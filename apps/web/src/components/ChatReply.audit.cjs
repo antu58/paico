@@ -68,7 +68,7 @@ const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
 const gated = ["race","receipt"].includes(action);
 const grant = action==="grant" || action==="decline";
-const progress=t("等待设备返回","Waiting for device");
+const progress=t("已在原任务中追加要求。","I updated the original task.");
 const conclusion=t("本次执行失败，任务仍未结项。","This run failed. The task is still open.");
 if (grant) {
   chat.active_turn_id=mine.turn_id="original";
@@ -258,11 +258,19 @@ async function verify(page,shot) {
     await stop.waitFor();
     await shot("parallel");
     function finish(index) {
-      workers[index].status="succeeded";
-      messages[index+1].task_card.status="done";
+      workers[index].status=index?"succeeded":"canceled";
+      messages[index+1].task_card.status=index?"done":"canceled";
       emit("worker.updated");
     }
+    const note=t("已追加引导","Guidance added");
+    messages[2].task_card.progress_note=note;
+    emit("worker.updated");
+    await msg("two").filter({hasText:note}).waitFor();
+    assert.equal(await loc(".handoff-card").count(),2);
+    assert.equal(await bubble.count(),0);
+    await work.filter({hasText:"2"}).waitFor();
     finish(0);
+    await msg("one").filter({hasText:t("已取消","Canceled")}).waitFor();
     await work.filter({hasText:"1"}).waitFor();
     assert.equal(await bubble.count(),0);
     await shot("remaining");

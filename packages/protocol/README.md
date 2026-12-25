@@ -27,6 +27,8 @@
 
 Worker 执行输出仅供节点本地提取最终答复，工具调用和过程日志不进入节点消息流。
 
+支持 `worker_steer_supported` 的节点通过 `worker_resume` 接收追加引导。末项 `guidance` 非空、选项为空，`question_id` 是本次指令标识，不代表卡片决定。完整 `resume_history` 按序保留决定和引导，合计最多 32 条。新命令取代尚未开工的旧命令；ACK 仅表示持久接收，开工帧绑定当前命令。取消优先，待决不接受引导。
+
 `worker_question` 可附带 `session_ref`（执行器会话引用）；`worker_resume` 携带 Job、原问题 ID 和用户决定，可保留原问题标题与摘要。`cancel` 是每张有效卡片的独立动作，不要求模型在 options 中声明；服务端可使用 WorkerOptionAllowed 校验。
 
 `worker_command_ack` 确认持久接单，重连后使用 `worker_reconcile` 与 `worker_reconcile_result` 对账未开工指令，避免重复执行。

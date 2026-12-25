@@ -84,6 +84,7 @@ export function allowedTools(grant){
 }
 
 const domains={
+  executions:"设备执行 设备任务 运行中 活跃 排队 worker executions",
   working_folders:"文件夹 目录 桌面 folder directory desktop ~/",
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
@@ -97,10 +98,11 @@ const aliases={
   files:"引用 下载 预览 reference download preview",artifact:"作品 图表 设计稿 原型 网页 chart html svg mockup",transfer:"传输 复制 移动 copy move",
   ask:"提问 决策 选择 decision approval",request:"申请 执行 admission",index:"索引 热层 核实 全量 MEMORY.md",
   request_grant:"授权 grant",
+  inspect:"进展 进度 progress",steer:"追加 引导 纠偏 补充 更改要求 steer guidance",
   trigger_update:"更新 升级 重启 update upgrade restart",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
-  forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 stop",
+  forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 打断 停掉 停止 中断 stop interrupt",
 };
 function schema(grant,op){
   const properties={...op.properties};
@@ -617,7 +619,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
+      if(["steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -632,7 +634,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const preserveMemory=response.ok&&name==="read_memory_index"&&privateMemory(scope)&&
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
       const preserveTaskPaths=name==="dispatch_worker"&&grantedNames(scope).has("request_folder_grant")&&preserveOwnerProjectPaths(scope)||
-        workbench&&["devices.list","cards.send","cards.finish",
+        workbench&&["devices.list","executions.inspect","executions.list","cards.send","cards.finish",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";

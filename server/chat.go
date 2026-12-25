@@ -91,7 +91,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
+	case "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -173,6 +173,22 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		return
 	case "list_connectors", "send_connector_message":
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
+		return
+	case "cancel_worker", "steer_worker":
+		var guidance string
+		if tool == "steer_worker" {
+			guidance = required(i.str("guidance"))
+		}
+		jsonOut(w, 200, a.controlMemberWorker(ctx, p, safeID(i.str("worker_id")), &call, guidance))
+		return
+	case "list_workers":
+		i["session_id"], i["active_only"] = jsonString(call.Session), mustJSON(true)
+		a.collaborationTool(w, ctx, tool, call, i)
+		return
+	case "inspect_worker_progress":
+		worker := safeID(i.str("worker_id"))
+		require(exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4", p.UserID, bot, call.Session, worker), 403, "task access denied")
+		a.inspectWorkerProgress(w, ctx, call, worker)
 		return
 	case "send_to_bot", "list_collaborations", "reply_collaboration":
 		a.collaborationTool(w, ctx, tool, call, i)

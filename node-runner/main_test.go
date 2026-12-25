@@ -24,7 +24,7 @@ func idleLoad(context.Context) (float64, float64) { return 0, -1 }
 func runJob(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job) (question *protocol.WorkerQuestionPayload) {
 	conn.liveProgress.enqueue(j.ID, j.Engine, 1)
 	defer conn.liveProgress.remove(j.ID)
-	return runJobStarted(ctx, c, cache, conn, j, false)
+	return runJobStarted(ctx, c, cache, conn, j, nil)
 }
 
 func (q *workerQueue) cancel(id string, job *protocol.Job) {

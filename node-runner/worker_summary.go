@@ -42,6 +42,8 @@ type workerSummary struct {
 	secrets            []string
 	profileHome        string
 	sessionRef         string
+	persistSession     func(string) error
+	sessionErr         error
 	failureDiagnostic  string
 	pendingTools       map[string]string
 	permissionFailures map[string]string
@@ -328,6 +330,9 @@ func (s *workerSummary) captureSession(ref string) {
 		s.failed = true
 		return
 	}
+	if s.sessionRef == "" && s.persistSession != nil {
+		s.sessionErr = s.persistSession(ref)
+	}
 	s.sessionRef = ref
 }
 
@@ -423,7 +428,7 @@ func (s *workerSummary) event(line []byte) {
 		case "init":
 			s.usageModel(e.Model)
 			if sessionIDPattern.MatchString(e.SessionID) {
-				s.sessionRef = e.SessionID
+				s.captureSession(e.SessionID)
 			}
 		case "message":
 			if e.Role == "assistant" {
@@ -522,7 +527,7 @@ func (s *workerSummary) event(line []byte) {
 		}
 		s.captureSession(ref)
 	} else if (s.engine == "codex" || s.engine == "claude") && sessionIDPattern.MatchString(ref) {
-		s.sessionRef = ref
+		s.captureSession(ref)
 	}
 	if s.engine == "zcode" && event.Type == "result" && event.Response != "" {
 		s.set(event.Response)
@@ -798,7 +803,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 	case "init":
 		s.live.event("status", "执行器开始处理", "")
 		if sessionIDPattern.MatchString(event.ConversationID) {
-			s.sessionRef = event.ConversationID
+			s.captureSession(event.ConversationID)
 		}
 	case "result":
 		s.live.resetDelta()
@@ -819,7 +824,7 @@ func (s *workerSummary) agyEvent(line []byte) {
 				s.failureDiagnostic = "Agy conversation ID changed"
 				return
 			}
-			s.sessionRef = ref
+			s.captureSession(ref)
 		} else if !s.failed {
 			s.failed = true
 			return

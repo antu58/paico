@@ -83,7 +83,8 @@ func (a *app) acknowledgeWorkerCommand(ctx context.Context, user, node, generati
 func markWorkerResumeStarted(ctx context.Context, t *sql.Tx, user, node, worker, command, decision string) {
 	exec(ctx, t, `UPDATE worker_commands SET started_at=now()
 		WHERE user_id=$1 AND node_id=$2 AND worker_id=$3 AND command_type='worker_resume'
-		  AND started_at IS NULL AND ($4='' OR id=$4 OR decision_id=$5)`, user, node, worker, command, decision)
+		  AND started_at IS NULL AND (id=$4 OR decision_id=$5 OR $4='' AND NOT EXISTS (
+            SELECT FROM workers WHERE user_id=$1 AND id=$3 AND resume_history->-1 ? 'guidance'))`, user, node, worker, command, decision)
 }
 
 // A durable local queue may survive a disconnect, but it cannot resume a

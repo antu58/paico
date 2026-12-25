@@ -79,7 +79,7 @@ func (f *collaborationFixture) direct(token, name string, args any, status int, 
 		}
 		switch name {
 		case "cancel_worker":
-			jsonOut(w, 200, f.a.cancelMemberWorker(ctx, call.Actor, i.str("worker_id"), &call))
+			jsonOut(w, 200, f.a.controlMemberWorker(ctx, call.Actor, i.str("worker_id"), &call, ""))
 		default:
 			f.a.collaborationTool(w, ctx, name, call, i)
 		}

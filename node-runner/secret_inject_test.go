@@ -97,7 +97,7 @@ printf '%s\n' "$M4_ENV" >&2
 			defer log.SetOutput(log.Writer())
 			log.SetOutput(&diagnostics)
 			done := make(chan struct{})
-			go func() { defer close(done); runJobStarted(ctx, c, &cache{}, conn, j, false) }()
+			go func() { defer close(done); runJobStarted(ctx, c, &cache{}, conn, j, nil) }()
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 
 			if mode == "cancel" || mode == "timeout" {

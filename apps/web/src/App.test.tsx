@@ -3724,7 +3724,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await update([worker,{...worker,worker_id:"two"}],turn);
     expect(bubbles()).toHaveLength(0);
     expect(host.querySelector(".stop-response")).toBeTruthy();
-    await update([worker],turn);
+    await update([worker,{...worker,worker_id:"two",status:"canceled"}],turn);
+    expect(host.querySelector(".composer-overlay [data-kind=device]")?.textContent).toContain("1");
     expect(bubbles()).toHaveLength(0);
     await f.sendEvent(event("delta",1,{delta:"Checking"}));
     expect(bubbles()[0].textContent).toContain("Checking");

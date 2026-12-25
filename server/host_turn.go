@@ -198,6 +198,10 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,w.task_id,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
+   FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+   WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND w.status IN ('queued','running','waiting_user')
+   ORDER BY w.created_at DESC LIMIT 20`, p.UserID, j.bot, j.session))
 			payload["device_workspaces"] = many(ctx, t, `SELECT id AS node_id,coalesce(nullif(alias,''),name) AS name,
 			  metrics->'user_home' AS user_home,coalesce(metrics->'working_folders','[]') AS working_folders
 			  FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND online AND supports_agents AND device_type IN ('desktop','server') ORDER BY id`, p.UserID, p.Subject)

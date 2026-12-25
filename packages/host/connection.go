@@ -264,7 +264,10 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 			if l.Accept == nil {
 				break
 			}
-			if m.WorkerID != j.ID || m.Decision == nil || m.Decision.QuestionID == "" || len(j.ResumeHistory) == 0 || j.ResumeHistory[len(j.ResumeHistory)-1] != *m.Decision {
+			if m.WorkerID != j.ID || m.Decision == nil || m.Decision.QuestionID == "" || len(j.ResumeHistory) > 32 || len(j.ResumeHistory) == 0 || j.ResumeHistory[len(j.ResumeHistory)-1] != *m.Decision {
+				return nil
+			}
+			if d := m.Decision; d.Guidance != "" && (m.CommandID == "" || d.QuestionID != m.DecisionID || d.OptionID != "" || d.CustomInput != "") {
 				return nil
 			}
 			return l.Accept(m)

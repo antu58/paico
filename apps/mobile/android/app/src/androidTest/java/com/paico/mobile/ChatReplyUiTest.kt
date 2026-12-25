@@ -167,7 +167,8 @@ class ChatReplyUiTest {
             count = n
             rows = listOf(question) + (1..2).map { i ->
                 val card = HandoffCard("mac-$i", "request", null, null, null, "Mac $i", "pai", "device",
-                    null, task, null, time, i.toLong(), null, null, if (i <= count) "running" else "done", null, null, true)
+                    null, task, null, time, i.toLong(), null, null, if (i <= count) "running" else if (i == 2) "canceled" else "done",
+                    if (count == 1 && i == 1) model.t("已追加引导", "Guidance added") else null, null, true)
                 Message("assistant", "", "card-$i", createdAt = time, task_card = card)
             }
         }
@@ -175,7 +176,9 @@ class ChatReplyUiTest {
         stage("parallel")
         devices(1)
         stage("remaining")
-        stage("progress", text = if (dark) "Checking files" else "还在核对")
+        compose.onNodeWithText(model.t("已取消", "Canceled"), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(model.t("已追加引导", "Guidance added"), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        stage("progress", text = if (dark) "I updated the original task." else "已在原任务中追加要求。")
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.end", "s-1",
                 json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to 2, "status" to "completed")))

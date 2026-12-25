@@ -202,6 +202,7 @@ type WorkerQuestionPayload struct {
 	AllowCustomInput bool           `json:"allow_custom_input,omitempty"`
 }
 type WorkerDecisionPayload struct {
+	Guidance        string `json:"guidance,omitempty"`
 	QuestionTitle   string `json:"question_title,omitempty"`
 	QuestionSummary string `json:"question_summary,omitempty"`
 	QuestionID      string `json:"question_id"`
@@ -519,6 +520,7 @@ type Message struct {
 	Secrets                     []SecretMeta        `json:"secrets,omitempty"`
 	PiWorkerSupported           bool                `json:"pi_worker_supported,omitempty"`
 	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
+	WorkerSteerSupported        bool                `json:"worker_steer_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
 	FolderGrantSupported        bool                `json:"folder_grant_supported,omitempty"`

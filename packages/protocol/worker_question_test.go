@@ -14,14 +14,15 @@ func TestWorkerQuestionTransportAndValidation(t *testing.T) {
 		t.Fatal("invalid bounded question")
 	}
 	clean.SessionRef = "session"
+	guidance := WorkerDecisionPayload{QuestionID: "next", Guidance: "only inspect"}
 	decision := WorkerDecisionPayload{QuestionID: "fixture", OptionID: "yes", OptionLabel: "继续", CustomInput: "备注", QuestionTitle: clean.Title, QuestionSummary: clean.Summary}
-	wire := Message{Type: WorkerResume, SessionRef: "session", Job: &Job{ID: "fixture", SessionRef: "session", ResumeHistory: []WorkerDecisionPayload{decision}}, Decision: &decision, Question: &clean}
+	wire := Message{Type: WorkerResume, SessionRef: "session", Job: &Job{ID: "fixture", SessionRef: "session", ResumeHistory: []WorkerDecisionPayload{decision, guidance}}, Decision: &decision, Question: &clean}
 	b, err := json.Marshal(wire)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out Message
-	if err = json.Unmarshal(b, &out); err != nil || out.Decision == nil || out.Job == nil || out.Job.ResumeHistory[0] != decision || out.Question == nil || out.Question.Kind != "decision" || out.SessionRef != "session" || out.Job.SessionRef != "session" || out.Question.SessionRef != "session" {
+	if err = json.Unmarshal(b, &out); err != nil || out.Decision == nil || out.Job == nil || out.Job.ResumeHistory[0] != decision || out.Job.ResumeHistory[1] != guidance || out.Question == nil || out.Question.Kind != "decision" || out.SessionRef != "session" || out.Job.SessionRef != "session" || out.Question.SessionRef != "session" {
 		t.Fatalf("transport: %+v %v", out, err)
 	}
 	if got := out.Question.Options[0]; got.Label != q.Options[0].Label || got.Description != "可保留原文" || !got.Recommended {

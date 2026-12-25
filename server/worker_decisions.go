@@ -211,11 +211,18 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
+	changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+	syncWorker(ctx, t, p.UserID, worker)
+	a.resumeWorker(ctx, t, job, decision)
+	return false
+}
+
+func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decision workerDecision) {
 	job.Skills = []protocol.Skill{}
 	rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
 			JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version)
 			JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id)
-			WHERE ws.user_id=$1 AND ws.worker_id=$2 AND NOT s.builtin ORDER BY ws.skill_id,ws.version`, p.UserID, worker)
+			WHERE ws.user_id=$1 AND ws.worker_id=$2 AND NOT s.builtin ORDER BY ws.skill_id,ws.version`, job.UserID, job.ID)
 	must(err)
 	for rows.Next() {
 		var skill protocol.Skill
@@ -227,11 +234,8 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	err = rows.Err()
 	rows.Close()
 	must(err)
-	changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
-	syncWorker(ctx, t, p.UserID, worker)
-	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, qid, &decision)
-	onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
-	return false
+	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, decision.QuestionID, &decision)
+	onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
 }
 
 // Cancel using the worker's own ID, not a possibly already confirmed card.
@@ -257,29 +261,80 @@ func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx := who(r), r.Context()
 	worker := safeID(r.PathValue("id"))
-	jsonOut(w, 200, a.cancelMemberWorker(ctx, p, worker, nil))
+	jsonOut(w, 200, a.controlMemberWorker(ctx, p, worker, nil, ""))
 }
 
-func (a *app) cancelMemberWorker(ctx context.Context, p actor, worker string, call *callContext) map[string]string {
-	defer logWorkerFailure("worker_cancel", worker, time.Now())
+// Serialize control, owner decisions and device outcomes under the same user lock.
+// A blank instruction is cancellation, never a free-form owner decision.
+func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, call *callContext, guidance string) map[string]any {
+	defer logWorkerFailure("worker_control", worker, time.Now())
 	job := workerJob{Job: protocol.Job{ID: worker, UserID: p.UserID}}
-	var session, status, questionID string
+	result := map[string]any{"worker_id": worker}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if call != nil {
 			requireWorkspaceTurn(ctx, t, *call)
-			require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", p.UserID, call.Bot, worker), 403, "task access denied")
+			require(call.pass().direct, 403, "owner required")
 		}
-		err := t.QueryRowContext(ctx, `SELECT node_id,local_path,status,COALESCE(session_id,''),COALESCE(pending_question_id,'')
-            FROM workers WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, worker).Scan(&job.NodeID, &job.Path, &status, &session, &questionID)
+		var status, session, question, summary, generation, owner string
+		var history, refs []byte
+		err := t.QueryRowContext(ctx, `SELECT w.bot_id,w.node_id,w.engine,w.local_path,w.task,w.model,w.thinking,w.provider,w.speed,coalesce(w.task_id,''),w.status,coalesce(w.session_id,''),coalesce(w.pending_question_id,''),w.log_summary,w.resume_history,w.session_ref,n.owner_subject,coalesce(n.connection_id,''),c.secret_refs
+ FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+ JOIN task_cards c ON (c.user_id,c.id)=(w.user_id,w.id)
+ WHERE w.user_id=$1 AND w.id=$2 FOR UPDATE OF w`, p.UserID, worker).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.TaskID, &status, &session, &question, &summary, &history, &job.SessionRef, &owner, &generation, &refs)
+		if call != nil {
+			require(err != sql.ErrNoRows && call.Bot == job.BotID && call.Session == session, 403, "task access denied")
+			result["accepted"] = false
+		}
 		require(err != sql.ErrNoRows, 404, "task not found")
 		must(err)
-		require(status == "queued" || status == "running" || status == "waiting_user", 409, "task is no longer active")
-		require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
-		cancelWorkerTx(ctx, t, job, session, firstConfigured(questionID, id()))
+		result["session_id"], result["status"] = session, status
+		if status != "queued" && status != "running" && status != "waiting_user" {
+			require(call != nil, 409, "task is no longer active")
+			result["log_summary"] = a.collaborationSummary(summary, 1600)
+			return
+		}
+		require(owner == p.Subject, 403, "device owner mismatch")
+		if guidance == "" {
+			cancelWorkerTx(ctx, t, job, session, firstConfigured(question, id()))
+			result["status"] = "canceled"
+			if call != nil {
+				result["accepted"] = true
+			}
+			onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+			return
+		}
+		if status == "waiting_user" {
+			result["reason"] = "owner_decision_required"
+			return
+		}
+		receipt := toolIntent(ctx)
+		if receipt.lookup(ctx, t) != "" {
+			result["accepted"] = true
+			return
+		}
+		a.nodesMu.Lock()
+		node := a.nodes[nodeKey(p.UserID, job.NodeID)]
+		a.nodesMu.Unlock()
+		if node == nil || node.generation != generation || !node.steerSupported {
+			result["reason"] = "device_unavailable_or_update_required"
+			return
+		}
+		must(json.Unmarshal(history, &job.ResumeHistory))
+		if len(job.ResumeHistory) >= 32 {
+			result["reason"] = "history_limit"
+			return
+		}
+		must(json.Unmarshal(refs, &job.SecretRefs))
+		d := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: id(), Guidance: guidance}}
+		job.ResumeHistory = append(job.ResumeHistory, d)
+		note := localized(userLanguage(ctx, t, p.UserID), "已追加引导", "Guidance added")
+		changed(ctx, t, `UPDATE workers SET resume_history=$3,log_summary=$4,updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), note)
+		receipt.save(ctx, t, worker)
+		a.resumeWorker(ctx, t, job, d)
+		result["accepted"] = true
 	})
-	a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID)
-	return map[string]string{"worker_id": worker, "status": "canceled", "session_id": session}
+	return result
 }
 
 func (a *app) workerCanceled(ctx context.Context, user, node string) {

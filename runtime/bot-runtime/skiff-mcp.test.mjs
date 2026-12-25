@@ -17,6 +17,15 @@ const close=server=>new Promise(resolve=>{server.close(resolve);server.closeAllC
 const userA="a".repeat(32),userB="b".repeat(32),bot="c".repeat(32),tokenA="1".repeat(64),tokenB="2".repeat(64);
 const body=(user=userA,token=tokenA,extra={})=>({user_id:user,bot_id:bot,session_key:"d".repeat(64),turn_id:"e".repeat(32),permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench",token,allowed_tools:["lookup_bots","lookup_nodes","dispatch_worker","search_workspace","send_to_bot","forward_to_session","list_collaborations","cancel_collaboration"],...extra});
 
+test("device execution discovery follows the owner grant",()=>{
+  const grant=body(userA,tokenA,{allowed_tools:["lookup_nodes","list_tasks","dispatch_worker","list_workers","inspect_worker_progress","cancel_worker","steer_worker"]});
+  for(const [query,verb] of [["查看活跃设备任务","list"],["设备执行进度","inspect"],["打断设备任务","cancel"],["停掉刚才那个","cancel"],["追加引导","steer"],["steer worker","steer"]]){
+    const action="executions."+verb;
+    assert.ok(findActions(grant,query).actions?.some(x=>x.action===action),query);
+    assert.ok(!findActions(body(),query).actions?.some(x=>x.action===action));
+  }
+});
+
 const json=(res,status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value))};
 const readBody=async req=>{const chunks=[];for await(const chunk of req)chunks.push(chunk);return chunks.length?JSON.parse(Buffer.concat(chunks)):{}};
 async function rpc(url,token,method,params={},notification=false,id=1){
@@ -414,7 +423,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,39);
+  assert.equal(Object.keys(catalog).length,43);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -429,6 +438,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const sample=f=>f.enum?.[0]??({string:"value",integer:1,boolean:false,object:{},array:["x"]})[f.type];
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
+    if(input.activity)input.activity="a".repeat(32);
     if(input.paths)input.paths=["/sample.txt"];
     if(action==="secrets.save")Object.assign(input,{name:"BUILD_KEY",value:"fixture"});
     if(op.timing)input.cron_expr="0 0 * * *";

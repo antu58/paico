@@ -2453,14 +2453,14 @@ struct HandoffRow: View {
             let action = card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) :
                 incoming ? p.text("收到 " + name + " 的协作", "Received from " + name) :
                 (device ? p.text("调用 ", "Using ") : p.text("交办给 ", "Delegated to ")) + name
-            let suffix = source ? card.task_code ?? "" : title
+            let suffix = source ? card.task_code ?? "" : device && card.active && title.isEmpty ? card.progress_note ?? "" : title
             ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),
                                status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask,
                                stop: card.active && !incoming ? stop : nil) {
                 if !title.isEmpty { Text(title).fontWeight(.medium) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
-                    if let note = card.progress_note, !note.isEmpty { Text(NativeMarkdown.summary(note)) }
+                    if let note = card.progress_note, !note.isEmpty, note != suffix { Text(NativeMarkdown.summary(note)) }
                 }
                 if card.isReference {
                     Text(card.referenceHint(chinese: p.chinese))

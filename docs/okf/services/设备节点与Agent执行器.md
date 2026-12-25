@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-24T23:08:00+08:00" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T01:33:35.821Z" }
 ---
 
 # 节点体系与生命周期
@@ -120,7 +120,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **目录权限**：禁止上报本机登录凭据。无目标目录的实体机任务在 `state_dir/empty-work/<worker_id>/` 启动；显式路径受下述[三层检查](#本机原生项目归属)约束。[^maintenance]
 - **保护用户文件**：有目标目录的本机 Worker 默认在独立副本中执行，保留依赖、未跟踪文件和 Git 忽略文件。macOS 优先 APFS 克隆，Linux 优先 OverlayFS 或 fuse-overlayfs，再尝试 reflink；不可用时独立复制。待决不发布，失败、取消或撤权丢弃；成功时按授权根复核基线，逐文件原子回写，冲突则保留变更与清单、在回执和报告中列出，节点不代为提交或推送。跨卷、超出预检规模或遇到管道、套接字时，有独立托管主目录和受支持沙箱的执行器可按授权根互斥直连本次目录；写入立即生效，失败或取消不回滚。[^runner]
 - **排队**：最大工作占用默认 85%，限 50%–90%，托管宿主由部署端锁定。CPU 或可读 GPU 达到阈值时排队，约每秒复测，回落后按序放行；不按数量限流。Linux 优先使用容器 CPU 配额。排队项计入活跃心跳且可取消。同一任务在途去重，无法确认进程退出时不重启，连续三次启动异常后熔断。[^runner][^host]
-- **续跑**：按 Worker 保存会话引用。仅使用本任务保存的标识和 CLI 公开事件，不读取厂商转录。引用缺失或不匹配时明确失败，不重发原任务。Unix 和 Windows 分别管理进程组。[^runner]
+- **续跑**：按 Worker 保存会话引用。仅使用本任务保存的标识和 CLI 公开事件，不读取厂商转录。公开标识首次出现即持久化。主人直发轮可查看、取消或引导本会话设备执行。排队时合并，运行时只中断当前步骤，保留工作区和上下文；首次标识到达前沿用任务和已有进展。原卡决策续跑仍校验本地引用。Unix 和 Windows 分别管理进程组。[^runner]
 
 有效 `device_question`（兼容 `worker_question`） 即使混在正文或代码块中也转待确认；明确缺少执行能力则报失败。权限诊断仅在确认工作目录根本身受限时显示 `/`。[^runner]
 
@@ -172,7 +172,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 | --- | --- |
 | `worker_running` | Worker ID（续跑开工时附带 `command_id`/`decision_id`），标志着任务已从排队真正开始执行并写入服务端 `started_at` |
 | `worker_question` | 固定结构化权限或决策挂起请求（`kind=permission/decision`、`title`、`summary`、`guide?`、`blocked_path?`、`options`、`allow_custom_input?`、`session_ref?`），`node-runner` 在工具/输出层逐行检测未解决的真实系统权限错误（`Operation not permitted`/`EACCES`/`Permission denied`/`Read-only file system`；内置文件护栏拒绝与成功摘要引用错误文本均不发权限卡；有未解决的结构化工具失败或真实失败证据才转为权限卡片）；服务端发卡前校验 32 轮上限后写入原会话 `worker-decision` 卡片并置 `waiting_user` |
-| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端在同一事务写入 `worker_commands`（含外键级联清理与 `started_at`），提交后推送节点；节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
+| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 主人直发轮的追加引导与原卡决定共用至多 32 条有序历史，待决时只允许主人决定或取消。用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端在同一事务写入 `worker_commands`（含外键级联清理与 `started_at`），提交后推送节点；节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
 | `heartbeat` | `active_worker_ids`：当前活跃 Worker ID 集合（含排队中与等待用户确认中的任务）；空数组表示空闲 |
 | `worker_report_chunk` | 长结果从执行引擎最终正文提取、脱敏后按 UTF-8 边界分块，每帧正文最多 32 KiB，携带总字节数和字节偏移。Core 按账户预留空间，复核连接、执行、任务代次和连续性。 |
 | `worker_result` | 设备执行终态与脱敏摘要（最多 1,600 字符），空答复不能报成功。长报告核对字节数、SHA-256 和敏感内容后随终态原子发布。总量受存储配额和实际资源约束，未能保存时保留执行结果并提示报告不可用。[^runner][^devices] |

@@ -279,6 +279,7 @@ func (b *cloudPathBoundary) cleanDecisionHistory(history []protocol.WorkerDecisi
 		decision.QuestionTitle = b.clean(decision.QuestionTitle)
 		decision.QuestionSummary = b.clean(decision.QuestionSummary)
 		decision.OptionLabel = b.clean(decision.OptionLabel)
+		decision.Guidance = b.clean(decision.Guidance)
 		decision.CustomInput = b.clean(decision.CustomInput)
 	}
 	return clean

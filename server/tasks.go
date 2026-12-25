@@ -77,15 +77,17 @@ const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.
     LEFT JOIN decisions owner ON c.kind='decision' AND (owner.user_id,owner.session_id,owner.id)=(c.user_id,c.origin_session_id,c.id)
     LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
 
+const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_history->-1 ? 'guidance' THEN left(w.log_summary,240) ELSE c.progress_note END`
+
 const cardProjection = cardFields + `
     CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description),1600) END AS description,
-    c.progress_note,CASE WHEN $4<>'' AND ` + resultOnRequest + ` THEN c.result_summary
+    ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND ` + resultOnRequest + ` THEN c.result_summary
         WHEN NOT c.need_callback AND owner.status<>'pending' THEN left(coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status),1600)
         WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary` + cardTables
 
 const chatCardProjection = cardFields + `
     CASE WHEN ` + referenceCard + ` THEN '' ELSE left(c.description,1600) END AS description,
-    CASE WHEN NOT (` + referenceCard + `) THEN c.progress_note END AS progress_note,
+    CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
     CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
         AND ` + resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'
@@ -97,7 +99,7 @@ const chatCardProjection = cardFields + `
 const taskActivities = `SELECT c.id,c.task_id,coalesce(c.from_bot_id,c.to_bot_id) AS bot_id,coalesce(c.origin_session_id,c.target_session_id) AS session_id,
     CASE WHEN c.to_kind='device' THEN 'device_run' WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
-    coalesce(nullif(left(c.result_summary,1600),''),nullif(c.progress_note,''),nullif(c.title,''),left(c.description,160)) AS summary,
+    coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)

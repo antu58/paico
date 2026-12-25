@@ -7710,7 +7710,8 @@ final class PaiCoTests: XCTestCase {
             app.workspace.workers = (0..<count).map { Worker(id: "mac-\($0)", bot_id: bot.id, task: task, status: "running",
                 node_id: "preview-mac", engine: "codex", log_summary: "", session_id: chat.id) }
             for i in 1..<chat.messages.count {
-                chat.messages[i].task_card?.status = i <= count ? "running" : "done"
+                chat.messages[i].task_card?.status = i <= count ? "running" : (i == 2 ? "canceled" : "done")
+                chat.messages[i].task_card?.progress_note = i == 1 && count == 1 ? p.text("已追加引导", "Guidance added") : nil
             }
             app.conversations = [chat]
             app.workspace.sessions = [chat]
@@ -7732,7 +7733,8 @@ final class PaiCoTests: XCTestCase {
         }
         try await stage("parallel", "dispatch", 2, false)
         try await stage("remaining", "dispatch", 1, false)
-        try await stage("progress", "dispatch", 1, false, p.text("还在核对", "Checking files"))
+        XCTAssertEqual(chat.messages[2].task_card?.displayStatus, "canceled")
+        try await stage("progress", "dispatch", 1, false, p.text("已在原任务中追加要求。", "I updated the original task."))
         try await stage("async", nil, 1, false)
         try await stage("wake", "receipt", 0, true)
         let result = p.text("检查完毕。", "Review complete.")

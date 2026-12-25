@@ -50,6 +50,7 @@ type nodeConn struct {
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
+	steerSupported        bool
 	disconnected          bool
 	engines               map[string]bool
 	// Only the socket read loop accesses the previous explicit missing set.
@@ -172,6 +173,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
+		steerSupported:        m.WorkerSteerSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
@@ -497,7 +499,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
 					}
 				}
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=$5,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, retire)
+				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, retire)
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)

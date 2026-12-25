@@ -796,7 +796,7 @@ func workerFailureClass(ctx context.Context, reason string) string {
 	}
 }
 
-func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, alreadyStarted bool) (question *protocol.WorkerQuestionPayload) {
+func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, steps *workerSteps) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
 		return
 	}
@@ -975,7 +975,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("invalid model or thinking configuration")
 		return
 	}
-	if !alreadyStarted {
+	if steps == nil || steps.current.commandID == "" {
 		if err := conn.StartWorker(j.ID, "", ""); err != nil {
 			return
 		}
@@ -991,6 +991,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
+	guidanceOnly := resume && j.SessionRef == "" && !slices.ContainsFunc(j.ResumeHistory, func(d protocol.WorkerDecisionPayload) bool { return d.Guidance == "" })
 	sessionEngine := isolatedCLI(j.Engine) || protocol.ManagedCLI(j.Engine)
 	var saved workerSession
 	var refErr error
@@ -998,6 +999,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		saved, refErr = readWorkerSession(c, j.ID, j.Engine)
 	}
 	firstLaunch := resume && refErr == nil && saved.firstLaunch(j.SessionRef)
+	fresh := guidanceOnly && refErr == nil && saved.Engine == ""
 	var target string
 	if c.shared != nil {
 		workspace, err = prepareSharedWorkspace(ctx, c, j.ID)
@@ -1031,7 +1033,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 			// An invalid directory on a later decision cannot manufacture
 			// a new pre-launch marker after a real session record was lost.
-			if sessionEngine && resume && (refErr != nil || saved.Engine == "" || saved.PreLaunch && !firstLaunch) {
+			if sessionEngine && resume && !fresh && (refErr != nil || saved.Engine == "" || saved.PreLaunch && !firstLaunch) {
 				fail(unrecoverableSession)
 				return
 			}
@@ -1097,11 +1099,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	promptJob := j
-	promptJob.Task = rules + "\n" + paths.clean(j.Task) + decisionContext(paths.cleanDecisionHistory(j.ResumeHistory))
+	promptJob.Task = rules + "\n" + paths.clean(j.Task)
 	// Resume only from the runner-owned record for this worker, never an
 	// arbitrary remote-supplied CLI argument.
 	promptJob.SessionRef = ""
-	if sessionEngine && resume && !firstLaunch {
+	if sessionEngine && resume && !firstLaunch && !fresh {
 		// Resume only by the exact runner-owned ID. Never consult a private
 		// transcript and never fall back to launching the job again.
 		promptJob.SessionRef = saved.Ref
@@ -1213,6 +1215,15 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			d = c.agyModels.executionDiscovery(e.Executable)
 		}
 	}
+	baseTask := promptJob.Task
+	var progress string
+launchStep:
+	stepCtx, err := steps.begin(ctx, &j)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	promptJob.Task = baseTask + progress + decisionContext(paths.cleanDecisionHistory(j.ResumeHistory))
 	var injection secretInjection
 	if withSecrets {
 		injection.items, err = conn.secrets.Resolve(j.BotID, j.SecretRefs)
@@ -1242,6 +1253,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		args = slices.Insert(args, len(args)-1, "--add-dir", containerWork)
 	}
 	if firstLaunch {
+		firstLaunch = false
 		if err := consumePreLaunchSession(c, j.ID); err != nil {
 			fail("task session persistence failed")
 			return
@@ -1281,6 +1293,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	defer result.closeReports()
 	result.paths = paths
 	result.injected = injection.matcher
+	if !withSecrets && sessionEngine && promptJob.SessionRef == "" {
+		result.persistSession = func(ref string) error {
+			return saveWorkerSession(c, j.ID, j.Engine, ref, saved.Usage, binding)
+		}
+	}
 	if home != "" {
 		result.secrets = append(result.secrets, cliSecrets(home, j.Engine)...)
 	}
@@ -1295,16 +1312,16 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	var cmd *exec.Cmd
 	if box != nil {
-		cmd, err = box.command(ctx, c, promptJob, e.Executable, args, files, agentEnv, injection.items...)
+		cmd, err = box.command(stepCtx, c, promptJob, e.Executable, args, files, agentEnv, injection.items...)
 		if err != nil {
 			failCode("agent_start_failed", 0)
 			return
 		}
 	} else {
 		if c.shared != nil {
-			cmd = sharedCommand(ctx, c, e.Executable, args, files, approved)
+			cmd = sharedCommand(stepCtx, c, e.Executable, args, files, approved)
 		} else {
-			cmd = exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
+			cmd = exec.CommandContext(stepCtx, e.Executable, e.commandArgs(args)...)
 			configureProcess(cmd)
 		}
 		cmd.Dir = launchDir
@@ -1396,7 +1413,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		result.live.finishDelta()
 	}
 	stderrProgress.flush()
-	conn.liveProgress.phase(j.ID, "finishing", "正在整理执行结果")
 	if box != nil {
 		box.uncertain = box.drain() != nil
 		if box.uncertain || ctx.Err() != nil || box.transfer(c, true) != nil {
@@ -1404,8 +1420,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	if result.sessionErr != nil {
+		fail("task session persistence failed")
+		return
+	}
+	again := steps.again() && ctx.Err() == nil
 	sessionRef := result.sessionRef
-	if promptJob.SessionRef != "" && (sessionRef != "" || j.Engine == "codex" || j.Engine == "claude") && sessionRef != promptJob.SessionRef {
+	if promptJob.SessionRef != "" && (sessionRef != "" || !again && (j.Engine == "codex" || j.Engine == "claude")) && sessionRef != promptJob.SessionRef {
 		fail(unrecoverableSession)
 		return
 	}
@@ -1418,6 +1439,22 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
+	if again {
+		// The old process has exited and the container has been drained. Do not
+		// publish, release or reopen the workspace between steps.
+		if sessionEngine && !withSecrets && sessionRef != "" {
+			promptJob.SessionRef = sessionRef
+			saved.Usage = result.usage.baseline()
+		} else if !withSecrets {
+			snapshot := conn.liveProgress.snapshot(j.ID)
+			progress = "\nWork in progress in this workspace (reference only): " + snapshot.CurrentActivity + "\n" + snapshot.OutputTail
+		}
+		result.closeReports()
+		injection.close()
+		clear(material)
+		goto launchStep
+	}
+	conn.liveProgress.phase(j.ID, "finishing", "正在整理执行结果")
 	suspend := func(q *protocol.WorkerQuestionPayload, category string) *protocol.WorkerQuestionPayload {
 		if withSecrets {
 			failAs(category, retryWithCredentials)
@@ -1662,6 +1699,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	registration.DeviceSecretKey = store.PublicKey()
 	registration.WorkerLiveProgressSupported = true
+	registration.WorkerSteerSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = c.shared == nil

@@ -1812,7 +1812,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
             device -> model.t("调用 $name", "Using $name")
             else -> model.t("交办给 $name", "Delegated to $name")
         }
-        val suffix = if (source) card.task_code.orEmpty() else title
+        val suffix = if (source) card.task_code.orEmpty() else if (device && card.active && title.isBlank()) card.progress_note.orEmpty() else title
         ActivityDisclosure(model, card.id, listOf(action, suffix).filter { it.isNotBlank() }.joinToString(" · "),
             card.displayStatus, card.task_id, device, peer, stop = if (card.active && !incoming) ({
                 if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
@@ -1820,7 +1820,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
             if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
             if (!card.receipt) {
                 Text(remember(card.description) { markdownSummary(card.description) })
-                card.progress_note?.takeIf { it.isNotBlank() }?.let { Text(remember(it) { markdownSummary(it) }) }
+                card.progress_note?.takeIf { it.isNotBlank() && it != suffix }?.let { Text(remember(it) { markdownSummary(it) }) }
             }
             if (card.isReference) {
                 Text(card.referenceHint(model.display.english()))

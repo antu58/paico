@@ -307,7 +307,7 @@ func decisionContext(history []protocol.WorkerDecisionPayload) string {
 		return ""
 	}
 	encoded, _ := json.Marshal(history)
-	return "\nPrior task decisions. No new permissions. Do not repeat completed side effects.\n" + string(encoded)
+	return "\nTask decisions and updated guidance in order. Later guidance supersedes conflicting instructions. No new permissions. Do not repeat completed side effects.\n" + string(encoded)
 }
 
 const chooseTaskDirectory = "choose_task_directory"

@@ -118,10 +118,10 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
       (computer ? (zh?"调用 ":"Using ") : (zh?"交办给 ":"Delegated to "))+name;
     return <ActivityDisclosure id={card.id} className="handoff-card" device={computer} stopButton={!incoming && stopButton}
       icon={computer ? <Monitor size={16}/> : peer ? <Avatar bot={peer} size={16}/> : <BotIcon size={16}/>}
-      heading={[action,source?card.task_code:title].filter(Boolean).join(" · ")} status={normalized} lang={lang} openTask={openTask}>
+      heading={[action,source?card.task_code:title || (computer && active && card.progress_note)].filter(Boolean).join(" · ")} status={normalized} lang={lang} openTask={openTask}>
       {title && <strong>{title}</strong>}
       {!receipt && <span>{markdownSummary(card.description)}</span>}
-      {active && card.progress_note && <span>{markdownSummary(card.progress_note)}</span>}
+      {active && (!computer || title) && card.progress_note && <span>{markdownSummary(card.progress_note)}</span>}
       {reference ? <><span>{hint}</span><ReferenceDetail {...{card,api,lang}}/></> : <>
         {card.result_summary && <span>{markdownSummary(card.result_summary)}</span>}
         <CardFiles {...{card,api,lang}}/>

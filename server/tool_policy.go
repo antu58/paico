@@ -42,7 +42,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
 			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
 		{p.direct, true, []string{"create_pai", "create_schedule", "update_schedule", "delete_schedule"}},
-		{p.direct, false, []string{"search_workspace", "propose_transfer", "trigger_update", "request_folder_grant"}},
+		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "cancel_worker", "steer_worker", "search_workspace", "propose_transfer", "trigger_update", "request_folder_grant"}},
 		{p.direct || p.internal && c.AllowOwnerWorkerMemorySave && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact"}},
 		{p.upkeep, false, []string{"remember_fact", "forget_fact"}},
 		{p.upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
