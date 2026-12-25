@@ -34,6 +34,7 @@ import (
 var migrations embed.FS
 
 type app struct {
+	seats                       *seatPolicy
 	deviceUsage                 func(context.Context, deviceUsage)
 	extensions                  map[string]hostExtensions
 	sourceSecret                string
@@ -435,7 +436,11 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 			}
 			return v[0]
 		}
-		require(host == a.gatewayIP && h("X-Gateway-Service") == "skiff" && h("X-Gateway-Operation-ID") == op && h("X-Gateway-Authenticated") == "true" && h("X-Gateway-Context-Version") == "1" && h("X-Gateway-Principal-Type") == "user", 401, "trusted gateway user required")
+		service := "skiff"
+		if strings.HasPrefix(r.URL.Path, "/push/") {
+			service = "skiff-push-devices"
+		}
+		require(host == a.gatewayIP && h("X-Gateway-Service") == service && h("X-Gateway-Operation-ID") == op && h("X-Gateway-Authenticated") == "true" && h("X-Gateway-Context-Version") == "1" && h("X-Gateway-Principal-Type") == "user", 401, "trusted gateway user required")
 		subject := h("X-User-Subject")
 		expires, err := time.Parse(time.RFC3339Nano, h("X-User-Token-Expires-At"))
 		require(subject != "" && h("X-Gateway-Issuer") == a.issuer && err == nil && expires.After(time.Now()), 401, "invalid or expired user")
@@ -443,7 +448,15 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 		lang := region.Negotiate(r.Header.Values("Accept-Language"), preferred)
 		w.Header().Set("Content-Language", lang)
 		ctx := context.WithValue(r.Context(), languageKey{}, lang)
-		handler(w, r.WithContext(context.WithValue(ctx, contextKey{}, actor{subject, user, expires})))
+		r = r.WithContext(context.WithValue(ctx, contextKey{}, actor{subject, user, expires}))
+		if a.seats != nil {
+			var ok bool
+			r, ok = a.admitSeat(w, r, op)
+			if !ok {
+				return
+			}
+		}
+		handler(w, r)
 	}
 }
 func who(r *http.Request) actor { return r.Context().Value(contextKey{}).(actor) }
@@ -500,6 +513,11 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle", a.generateChatSessionTitle)
 	add("POST", "/api/v1/bots/{id}/chat", "plainChat", a.plainChat)
 	add("GET", "/api/me", "me", a.me)
+	add("GET", "/api/v1/seats", "readSeat", a.seatHTTP)
+	add("GET", "/api/v1/seats/stream", "streamSeat", a.seatStream)
+	add("POST", "/api/v1/seats/swap", "swapSeat", a.seatHTTP)
+	add("POST", "/api/v1/seats/cancel", "cancelSeat", a.seatHTTP)
+	add("POST", "/api/v1/seats/logout", "logoutSeat", a.seatHTTP)
 	base := "/api/v1"
 
 	add("GET", base+"/me/profile", "getUserProfile", a.getUserProfile)
@@ -639,6 +657,12 @@ func (a *app) handler() http.Handler {
 	}
 	for _, rt := range a.adminRoutes() {
 		m.HandleFunc(rt.Method+" "+rt.Path, a.adminAuth(rt.Method != "GET", rt.Handler))
+	}
+	if a.seats != nil {
+		m.HandleFunc("GET /notifications/stream", a.auth("streamWorkspaceEvents", a.seatProxy))
+		m.HandleFunc("POST /push/v1/devices/register", a.auth("registerPushDevice", a.seatProxy))
+		m.HandleFunc("POST /push/v1/devices/{deviceId}/heartbeat", a.auth("heartbeatPushDevice", a.seatProxy))
+		m.HandleFunc("DELETE /push/v1/devices/{deviceId}", a.auth("unregisterPushDevice", a.seatProxy))
 	}
 	if upstream := os.Getenv("PUSH_SERVICE_URL"); upstream != "" {
 		m.Handle("/push/v1/admin/", a.pushAdminProxy(upstream))
@@ -783,6 +807,7 @@ func main() {
 		log.Fatalf("cannot acquire Core leadership: %v", err)
 	}
 	defer releaseCoreLock(leader)
+	a.configureSeats(ctx)
 	go monitorCoreLock(ctx, leader, stop)
 	a.initRecommendedSkills(ctx)
 	a.refreshBuiltinSkills(ctx)

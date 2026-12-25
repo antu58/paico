@@ -1869,8 +1869,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if selfUpdate {
 		tokens.updater.Store(conn)
 	}
+	operations.kernel = kernel
 	if ctrl := tokens.control; ctrl != nil {
-		operations.kernel = kernel
 		operations.config.SelfUpdate = selfUpdate
 		ctrl.operations.Store(operations)
 		defer ctrl.operations.Store(nil)
@@ -1894,6 +1894,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		Initial:  initial, Changes: folderChanges,
 		Sample: func(ctx context.Context) protocol.Message { return samples.nodeSnapshot(ctx, c, false) },
 		Heartbeat: func(message protocol.Message) error {
+			message.RunnerBusy = operations.health(false).Busy
 			c.projectFolders(&message)
 			message.OSVersion = osVersion
 			return samples.heartbeat(conn, message)
@@ -1901,6 +1902,12 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		Reconcile: queue.reconcile, Accept: queue.accept,
 		Dispatch: func(j protocol.Job) { operations.dispatch(queue, j) },
 		Handle: func(m protocol.Message) bool {
+			if (m.Type == "seat_drain" || m.Type == "seat_resume") && m.ConnectionID == generation && validID.MatchString(m.RequestID) {
+				if operations.seatFence(m.RequestID, m.Type == "seat_drain") {
+					wg.Go(func() { operations.reportSeat(m.RequestID) })
+				}
+				return true
+			}
 			if m.Type == protocol.ReviewRequest && registration.ReviewSupported {
 				wg.Go(func() { _ = conn.Send(reviewReply(child, c, conn.generation, m)) })
 				return true
@@ -2030,14 +2037,12 @@ func main() {
 	}
 	for ctx.Err() == nil {
 		if err = connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
-			if ctrl := tokens.control; ctrl != nil {
-				if deviceRevoked(err) {
-					fmt.Fprintln(ctrl, "SKIFF_REVOKED")
-					return
-				}
-				if ctrl.draining.Load() {
-					return
-				}
+			if deviceRevoked(err) {
+				fmt.Fprintln(tokens.output(), "SKIFF_REVOKED")
+				return
+			}
+			if ctrl := tokens.control; ctrl != nil && ctrl.draining.Load() {
+				return
 			}
 			log.Printf("connection lost: %v", err)
 		}

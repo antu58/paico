@@ -100,6 +100,8 @@ type incomingTransfer struct {
 type deviceOperations struct {
 	admission       sync.Mutex
 	draining        bool
+	updateDrain     bool
+	seatReservation string
 	kernel          *host.Kernel
 	output          io.Writer
 	resources       resourceReceivers
@@ -136,10 +138,11 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 func (d *deviceOperations) health(drain bool) desktopHealth {
 	d.admission.Lock()
 	defer d.admission.Unlock()
-	d.draining = d.draining || drain
+	d.updateDrain = d.updateDrain || drain
+	d.draining = d.updateDrain || d.seatReservation != ""
 	h := desktopHealth{Draining: d.draining, Workers: d.conn.ActiveWorkerIDs()}
 	if d.kernel != nil {
-		h.Turns = d.kernel.ActiveTurns(d.draining)
+		h.Turns = d.kernel.ActiveTurns(d.updateDrain)
 	}
 	d.mu.Lock()
 	h.Transfers = len(d.transfers)

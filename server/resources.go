@@ -10,7 +10,11 @@ import (
 
 func (a *app) me(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
-	jsonOut(w, 200, map[string]any{"subject": p.Subject, "user_id": p.UserID})
+	v := map[string]any{"subject": p.Subject, "user_id": p.UserID}
+	if seat := currentSeat(r.Context()); seat != nil {
+		v["seat"] = seat
+	}
+	jsonOut(w, 200, v)
 }
 
 const botMCP = `COALESCE((SELECT json_agg(m.id ORDER BY m.id) FROM bot_mcp_servers bm JOIN mcp_servers m ON (m.user_id,m.id)=(bm.user_id,bm.server_id) WHERE bm.user_id=x.user_id AND bm.bot_id=x.id AND m.enabled),'[]') AS mcp_server_ids`

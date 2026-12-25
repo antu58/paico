@@ -45,6 +45,7 @@ export type UserStatus = ComponentType<{subject: string; lang: Lang}>;
 export type HostExtensions = {
   sync: HostSync;
   registered?: Readonly<Partial<Record<Exclude<Slot,"node.detail"|Entry>,ComponentType<Context>> & Record<Entry,ComponentType<EntryProps>>> & {
+    "seat.subscription"?: ComponentType<{lang: Lang; close: () => void; confirmed: () => void}>;
     "operations.panels"?: readonly OperationsPanel[];
     "operations.userStatus"?: UserStatus;
     "operations.userRowActions"?: readonly UserRowAction[];

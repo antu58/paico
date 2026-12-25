@@ -42,6 +42,9 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	var setup string
 	var c hostChat
 	must(q.QueryRowContext(ctx, `SELECT setup_status,host_node_id,host_epoch,chat_engine,chat_model,chat_thinking,chat_provider,chat_speed FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&setup, &node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed))
+	if a.seats != nil && seatDraining(ctx, q, p.UserID, node, node) {
+		return nil, hostError{"PAI_HOST_OFFLINE", node, true}
+	}
 	if setup != "ready" {
 		return nil, hostError{"HOST_INITIALIZING", node, true}
 	}

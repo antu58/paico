@@ -55,7 +55,7 @@ func versionSnapshot(v protocol.NodeVersion, kind string) any {
 }
 
 func requireNotDraining(ctx context.Context, t *sql.Tx, user, source, target string) {
-	require(!exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id IN ($2,$3) AND online AND metrics->>'update_status' IN ('draining','installing')`, user, source, target), 409, "device updating")
+	require(!seatDraining(ctx, t, user, source, target) && !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id IN ($2,$3) AND online AND metrics->>'update_status' IN ('draining','installing')`, user, source, target), 409, "device updating")
 }
 
 // Admission of workers, transfers and the drain fence share the account lock.

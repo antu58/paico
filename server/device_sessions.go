@@ -14,6 +14,7 @@ import (
 )
 
 type deviceTicket struct {
+	seatID     string
 	actor      actor
 	node, kind string
 	until      time.Time
@@ -44,6 +45,9 @@ func sessionCapability(kind string) string {
 
 func (a *app) connectedDevice(ctx context.Context, p actor, node, kind string) *nodeConn {
 	a.requireDevice(ctx, p, node, sessionCapability(kind))
+	if a.seats != nil {
+		require(!seatDraining(ctx, a.db, p.UserID, node, node), 409, "device draining")
+	}
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
@@ -74,7 +78,11 @@ func (a *app) issueDeviceTicket(w http.ResponseWriter, r *http.Request) {
 	if a.deviceTickets == nil {
 		a.deviceTickets = map[string]deviceTicket{}
 	}
-	a.deviceTickets[key] = deviceTicket{p, node, kind, until}
+	seat := ""
+	if v := currentSeat(r.Context()); v != nil {
+		seat = v.AttemptID
+	}
+	a.deviceTickets[key] = deviceTicket{seat, p, node, kind, until}
 	a.nodesMu.Unlock()
 	jsonOut(w, 201, map[string]string{"ticket": key})
 }
@@ -98,6 +106,9 @@ func (a *app) sessionAuth(op, kind string, handler http.HandlerFunc) http.Handle
 		}
 		a.nodesMu.Unlock()
 		require(ok && ticket.until.After(time.Now()), 401, "invalid or expired session ticket")
+		if ticket.seatID != "" {
+			require(a.seatLive(r.Context(), ticket.seatID), 423, "seat_pending")
+		}
 		p := ticket.actor
 		require(exists(r.Context(), a.db, "SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL", p.UserID, p.Subject), 403, "user access denied")
 		handler(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
@@ -181,6 +192,11 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 	session := &deviceSession{kind: kind, output: make(chan protocol.Message, 64), done: make(chan struct{})}
 	require(n.addSession(key, session), 409, "device session limit reached")
 	defer n.removeSession(key)
+	// Recheck after publishing the session: a concurrent exchange either
+	// sees this device as busy or fences this open before any command.
+	if a.seats != nil {
+		require(!seatDraining(r.Context(), a.db, p.UserID, node, node) && (n.seatID == "" || a.seatLive(r.Context(), n.seatID)), 409, "device unavailable")
+	}
 	ctx := context.Background()
 	exec(ctx, a.db, "INSERT INTO device_session_audit(id,user_id,owner_subject,node_id,kind) VALUES($1,$2,$3,$4,$5)", key, p.UserID, p.Subject, node, kind)
 	defer a.db.ExecContext(ctx, "UPDATE device_session_audit SET closed_at=now() WHERE id=$1", key)
