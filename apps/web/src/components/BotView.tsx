@@ -905,11 +905,13 @@ export function BotView({
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
               const question=isQuestion(m);
               const answer=question && m.card_status==="confirmed" && answers.get(m.message_id);
+              const failed = m.role === "assistant" && m.status === "failed";
+              const reason = failed && (m.error?.trim() || m.content.trim());
               const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
               const cardOnly = m.role === "assistant" && (workspace || m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
-              const text = trimmed && !cardOnly ? body : undefined;
+              const text = trimmed && !cardOnly && !failed ? body : undefined;
               const markdown = text && <Markdown lang={lang} content={text} cache={markdownCache} />;
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
@@ -954,8 +956,8 @@ export function BotView({
                     {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
-                      : m.status === "failed" ? <div className="failed-turn">
-                      <small role="status">{m.error ? cleanClientError(m.error, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
+                      : failed ? <div className="failed-turn">
+                      <small role="status">{reason ? cleanClientError(reason, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
                       {m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
                         setSending(true);
                         try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
@@ -968,7 +970,6 @@ export function BotView({
                       : target?.kind==="question" && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : markdown}
-                    {m.status === "failed" && m.resource_card && markdown}
                     {m.resource_card && resources && updateResource && <CanvasResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
                       message={m} owner={state.account?.user_id ?? ""} session={session.session_id} zh={zh}

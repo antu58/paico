@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -80,6 +81,11 @@ case "$1" in
  case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
  input=$(/bin/cat)
  case "$input" in
+ *failure-auth*) echo '401 Unauthorized /private/never-return' >&2; exit 1;;
+ *failure-timeout*) echo 'request timed out /private/never-return' >&2; exit 1;;
+ *failure-native*) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"never-return"}]}}'; exit 0;;
+ *failure-empty*) echo '{"result":"  "}'; exit 0;;
+ *failure-exit*) echo 'never-return' >&2; exit 7;;
  *memory_upkeep*friday*T-123*|*memory_upkeep*T-123*friday*)
  case "$input" in
  *'"staged":true'*) echo '{"result":"done"}';;
@@ -221,6 +227,35 @@ esac
 			read(protocol.TurnStream)
 			if !strings.Contains(string(read(protocol.TurnFinish).Payload), "headless reply") {
 				t.Fatal("stdio reply")
+			}
+			if kind != "desktop" {
+				return
+			}
+			for i, tc := range []struct{ input, want string }{
+				{"auth", "CLI_AUTH_REQUIRED"}, {"timeout", "MODEL_TIMEOUT"}, {"native", "CLI_ACTION_DENIED"},
+				{"empty", "EMPTY_REPLY"}, {"exit", "CLI_EXIT"},
+			} {
+				input, want := tc.input, tc.want
+				frame.TurnID = fmt.Sprintf("%032x", i+1)
+				send(protocol.TurnOffer, protocol.TurnOfferPayload{TurnEngine: e, Mode: "direct", Deadline: time.Now().Add(3 * time.Second)})
+				read(protocol.TurnReady)
+				send(protocol.TurnStart, protocol.TurnStartPayload{TurnEngine: e, AllowedTools: []string{}, Input: json.RawMessage(`{"message":"failure-` + input + `"}`), MemoryMode: "read_only", ExpiresAt: time.Now().Add(6 * time.Second)})
+				payload := read(protocol.TurnFinish).Payload
+				var v protocol.TurnFinishPayload
+				if json.Unmarshal(payload, &v) != nil || v.Status != "failed" || v.Code != want || v.Text != nil || v.Stage != "inference" || v.ElapsedMS <= 0 || strings.Contains(string(payload), "never-return") {
+					t.Fatal("unsafe or incomplete finish", input, v.Code)
+				}
+				if input == "exit" && (v.ExitCode == nil || *v.ExitCode != 7) {
+					t.Fatal("exit code lost")
+				}
+				files, _ := filepath.Glob(filepath.Join(c.StateDir, "hosts", "*", "turn-failures.jsonl"))
+				if len(files) != 1 {
+					t.Fatal("missing local summary")
+				}
+				data, err := os.ReadFile(files[0])
+				if err != nil || !strings.Contains(string(data), frame.TurnID) || !strings.Contains(string(data), want) || strings.Contains(string(data), "never-return") || strings.Contains(string(data), "failure-") {
+					t.Fatal("unsafe or missing summary")
+				}
 			}
 		})
 	}

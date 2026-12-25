@@ -229,7 +229,8 @@ func (a *app) removeQueuedMessage(ctx context.Context, conn *sql.Conn, p actor, 
 		// recent preview. Reproject it from remaining authoritative messages.
 		exec(cleanup, t, `UPDATE bot_sessions SET updated_at=now(),
 			last_message_at=coalesce((SELECT m.created_at FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 1),created_at),
-			last_message_preview=coalesce((SELECT left(coalesce(nullif(btrim(m.content),''),
+			last_message_preview=coalesce((SELECT left(coalesce(
+				CASE WHEN m.role='assistant' AND m.status='failed' THEN nullif(btrim(m.error),'') END,nullif(btrim(m.content),''),
 				(SELECT filename FROM session_attachments a WHERE a.session_id=$2 AND a.message_id=m.id AND NOT a.deleting ORDER BY a.created_at,a.id LIMIT 1),''),160)
 				FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 1),'')
 			WHERE user_id=$1 AND id=$2`, p.UserID, session)

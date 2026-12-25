@@ -39,7 +39,7 @@ class ChatReplyUiTest {
         bitmap.recycle()
     }
 
-    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false) {
+    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList()) {
         val fixture = PreviewEndpoint(dark)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
@@ -63,6 +63,7 @@ class ChatReplyUiTest {
                     else "**访谈安排**\n先介绍原型，再请参与者试用新版会话列表，最后留出时间讨论体验。我会把建议整理好，在明天的例会上同步。")
             }
         }
+        if (failures.isNotEmpty()) rows = listOf(rows.first { it.id == "u" }) + failures
         val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
@@ -123,7 +124,24 @@ class ChatReplyUiTest {
         waitFor { app.preview && app.signedIn && !app.busy }
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         waitFor { app.viewedConversation == "s-1" && !app.busy }
-        tag("pending-replies").assertIsDisplayed()
+        if (failures.isEmpty()) tag("pending-replies").assertIsDisplayed()
+    }
+
+    @Test fun failureLight() = failure(false)
+    @Test fun failureDark() = failure(true)
+
+    private fun failure(dark: Boolean) {
+        val reasons = if (dark) listOf("Model request timed out. Try again.", "The model returned no reply.")
+            else listOf("模型请求超时，请重试", "模型未返回答复")
+        open(dark, failures = reasons.mapIndexed { i, reason ->
+            Message("assistant", if (i == 0) "" else reason, "failed$i", status = "failed",
+                error = reason, replyToMessageId = "u", retryable = true, createdAt = time)
+        })
+        reasons.forEachIndexed { i, reason ->
+            compose.onAllNodesWithText(reason, useUnmergedTree = true).assertCountEquals(1)
+            tag("retry-failed$i").assertIsDisplayed().assertIsEnabled()
+        }
+        shot(if (dark) "failure-dark" else "failure-light")
     }
 
     private fun draft(text: String) = tag("composer-input").performTextReplacement(text)

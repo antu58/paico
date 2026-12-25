@@ -7692,6 +7692,32 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(card.task_card?.to_kind, "device")
         XCTAssertFalse(try XCTUnwrap(session.messages.last).content.isEmpty)
 
+        try await chatScreenshots(app, preferences, bot, session, "pure-worker-cards")
+    }
+
+    @MainActor func testReplyFailureScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        var session = Conversation(id: "failed", botID: bot.id)
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        p.language = pad ? .en : .zh
+        session.messages = [ChatMessage(id: "source", user: true, content: p.text("核对访谈时间", "Check the interview time"))]
+        for (i, reason) in [p.text("模型请求超时，请重试", "Model request timed out. Try again."), p.text("模型未返回答复", "The model returned no reply.")].enumerated() {
+            var m = ChatMessage(id: "failed\(i)", user: false, content: i == 0 ? "" : reason)
+            m.status = "failed"; m.error = reason; m.reply_to_message_id = "source"; m.retryable = true
+            XCTAssertNil(m.transcriptText)
+            XCTAssertTrue(m.allowsRetry)
+            session.messages.append(m)
+        }
+        app.conversations = [session]
+        app.workspace.sessions = [session]
+        try await chatScreenshots(app, p, bot, session, "failure")
+    }
+
+    @MainActor private func chatScreenshots(_ app: AppState, _ preferences: Preferences, _ bot: Bot, _ session: Conversation, _ name: String) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
@@ -7709,7 +7735,7 @@ final class PaiCoTests: XCTestCase {
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
             let attachment = XCTAttachment(image: image)
-            attachment.name = "pure-worker-cards-" + label
+            attachment.name = name + "-" + label
             attachment.lifetime = .keepAlways
             add(attachment)
         }
@@ -8020,6 +8046,17 @@ final class PaiCoTests: XCTestCase {
         failure.reply_to_message_id = sent.id; failure.status = "failed"
         XCTAssertFalse(sent.allowsRetry)
         XCTAssertTrue(failure.replyFailed && failure.allowsRetry)
+        XCTAssertNil(failure.transcriptText)
+        failure.error = "  "
+        XCTAssertEqual(failure.failureReason, "Unavailable")
+        failure.error = "Timed out"
+        XCTAssertEqual(failure.failureReason, "Timed out")
+        failure.content = ""
+        XCTAssertNil(failure.transcriptText)
+        XCTAssertEqual(failure.failureReason, "Timed out")
+        sent.status = "failed"
+        XCTAssertEqual(sent.transcriptText, "Check")
+        sent.status = "sent"
         XCTAssertTrue([sent, failure].persistedTurn("attempt"))
         failure.retryable = false
         XCTAssertFalse(failure.allowsRetry)

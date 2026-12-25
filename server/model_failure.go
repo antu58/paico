@@ -33,6 +33,54 @@ const (
 	modelRejected         modelFailure = "model_rejected"
 )
 
+// The host reports a category, never display text. Only the registered
+// connection determines whether the user can fix a local login.
+type turnFailure struct {
+	modelFailure
+	cloud bool
+}
+
+func (f turnFailure) Unwrap() error { return f.modelFailure }
+func (f turnFailure) reason() string {
+	if !f.cloud {
+		switch f.modelFailure {
+		case cliAuthRequired:
+			return "本机智能体登录已失效，请在设备上重新登录"
+		case cliNotFound:
+			return "本机智能体无法启动，请检查安装状态"
+		case cliModelUnavailable:
+			return "当前模型不可用，请切换模型"
+		case cliQuotaExhausted:
+			return "当前模型额度不足，请切换模型"
+		case "cli_exit":
+			return "智能体异常退出，请检查设备上的智能体"
+		}
+	}
+	switch f.modelFailure {
+	case modelTimeout:
+		return "模型请求超时，请重试"
+	case "model_network":
+		return "模型网络连接失败，请稍后重试"
+	case "model_rate_limited":
+		return "模型请求过于频繁，请稍后重试"
+	case "cli_exit":
+		return "云端智能体异常退出，请稍后重试"
+	case "cli_invalid_tool":
+		return "派派发起了无效的工具请求"
+	case "host_storage_unavailable":
+		return "派派所在设备暂时无法读取数据"
+	case "host_timeout":
+		return "派派所在设备响应超时"
+	case "host_agent_unavailable":
+		return "派派所在设备的智能体不可用"
+	case "host_model_unavailable":
+		return "当前模型不可用，请切换模型"
+	case "runtime_failed":
+		return "回复失败，请重试"
+	}
+	return f.modelFailure.reason()
+}
+
 func failureClass(err error) modelFailure {
 	var category modelFailure
 	switch {

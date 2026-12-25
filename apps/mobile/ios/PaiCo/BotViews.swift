@@ -2768,7 +2768,13 @@ private struct MessageTimestamp: ViewModifier {
 }
 
 extension ChatMessage {
+    var failureReason: String {
+        let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return reason.isEmpty ? content.trimmingCharacters(in: .whitespacesAndNewlines) : reason
+    }
+
     var transcriptText: String? {
+        if replyFailed { return nil }
         if question_card?.workspaceRequest == true && workspaceAction?.folderGrant != false { return nil }
         if replyQuestion {
             return [content, question_card?.description, workerDecision?.summary, question_card?.title]
@@ -2867,7 +2873,7 @@ struct FailedMessageActions: View {
     var disabled = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            let reason = message.error ?? message.content
+            let reason = message.failureReason
             Label(reason.isEmpty ? p.text("回复失败，请重试", "The reply failed. Try again.") : p.cliHint(reason) ?? reason, systemImage: "exclamationmark.circle")
                 .font(.system(size: 12))
                 .foregroundStyle(SkiffTheme.danger)

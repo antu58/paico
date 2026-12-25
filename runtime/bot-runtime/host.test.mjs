@@ -56,7 +56,8 @@ fi
     run({tool:'dispatch_worker',args:{task:'copy private example'}}),
     run({tool:'shell',args:{}},{allowed_tools:['shell']})]) {
     assert.equal(blocked.status, 1);
-    assert.equal(blocked.stdout + blocked.stderr, '');
+    assert.equal(blocked.stderr, '');
+    assert.equal(JSON.parse(blocked.stdout).type,'failure');
   }
 });
 
@@ -107,6 +108,65 @@ console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopRea
   assert.equal(run().status,1);
 });
 
+test('Codex 0.180 exec JSONL: diagnostics, terminal errors and native actions are distinct', {skip}, t => {
+  const cwd=mkdtempSync(join(tmpdir(),'paico-codex-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'managed');
+  writeFileSync(executable,`#!/bin/sh
+/bin/cat >/dev/null
+case "$*" in *"--ignore-user-config --ignore-rules --strict-config"*"--sandbox read-only"*"--disable shell_tool"*"--disable code_mode_host"*) ;; *) exit 42;; esac
+echo "$DIAGNOSTIC /private/never-return" >&2
+/bin/cat events
+exit "$EXIT"
+`,{mode:0o700});
+  const message={type:'item.completed',item:{id:'item_1',type:'agent_message',text:'ok'}};
+  const end={type:'turn.completed',usage:{input_tokens:0,output_tokens:0}};
+  function run(rows,status=0,stderr='') {
+    const turn={engine:'codex',input:{message:'never-return'},allowed_tools:['lookup_nodes']};
+    writeFileSync(join(cwd,'events'),rows.map(r=>JSON.stringify(r)).join('\n'));
+    const r=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,
+      env:{HOME:cwd,EXIT:String(status),DIAGNOSTIC:stderr},input:JSON.stringify({executable,turn,memory:''})+'\n'});
+    assert.equal(r.stderr,'');
+    assert.doesNotMatch(r.stdout,/private|never-return|Unauthorized/);
+    return r.stdout.trim().split('\n').map(JSON.parse);
+  }
+  const warning={type:'item.completed',item:{id:'item_0',type:'error',severity:'warning',message:'Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable \`features.code_mode_host\` and install \`codex-code-mode-host\`.'}};
+  const start=[{type:'thread.started',thread_id:'fixture'},warning,{type:'turn.started'}];
+  // Real 0.180.0 sequence after an SSE response closes before response.completed.
+  const transient={type:'error',message:'Reconnecting... 1/1 (stream disconnected before completion: stream closed before response.completed)'};
+  assert.equal(run([...start,transient,message,end]).at(-1).text,'ok');
+  assert.equal(run([...start,{type:'item.updated',item:{type:'todo_list',items:[]}},message,end],0,'401 Unauthorized').at(-1).text,'ok');
+  assert.equal(run([{...warning,item:{...warning.item,message:'another warning'}},message,end]).at(-1).text,'ok');
+  const error={message:'unexpected status 401 Unauthorized: never-return'};
+  for(const [rows,status,stderr,code] of [
+    [[...start,{type:'error',...error},{type:'turn.failed',error}],1,'','CLI_AUTH_REQUIRED'],
+    [[{type:'turn.failed',error:{message:'model_not_found'}}],1,'','CLI_MODEL_UNAVAILABLE'],
+    [[{type:'error',message:'insufficient_quota'}],1,'','CLI_QUOTA_EXHAUSTED'],
+    [[{type:'item.completed',item:{type:'error',message:'request timed out'}}],1,'','MODEL_TIMEOUT'],
+    [[],1,'connection refused','MODEL_NETWORK'],
+    [[message],3,'','CLI_EXIT'],
+    [[message],0,'','CLI_INCOMPLETE'],
+    [[message,end,message],0,'','CLI_INCOMPLETE'],
+    [[],1,'You exceeded your current quota','CLI_QUOTA_EXHAUSTED'],
+    [[],1,'429 too many requests','MODEL_RATE_LIMITED'],
+    [[...start,transient],1,'','MODEL_NETWORK'],
+    [[...start,transient,{type:'turn.failed',error},message,end],0,'','CLI_AUTH_REQUIRED'],
+    [[...start,{type:'item.completed',item:{id:'item_1',type:'tool_call',tool:'shell'}},message,end],0,'','CLI_ACTION_DENIED'],
+    [[end],0,'','EMPTY_REPLY'],
+    [[message,{type:'turn.failed',error:{message:'never-return'}}],1,'','RUNTIME_FAILED'],
+    [[{type:'item.started',item:{type:'mcp_tool_call',arguments:'never-return'}},message,end],0,'','CLI_ACTION_DENIED'],
+    [[{type:'item.completed',item:{type:'unknown_action'}},message,end],0,'','CLI_INCOMPLETE'],
+  ]) {
+    const frames=run(rows,status,stderr);
+    assert.equal(frames.length,1);
+    assert.equal(frames[0].code,code);
+    assert.equal(frames[0].type,'failure');
+    assert.equal(frames[0].stage,'inference');
+    if(code!=='CLI_ACTION_DENIED'&&code!=='CLI_INCOMPLETE')assert.equal(frames[0].exit_code,status);
+    assert.ok(frames[0].elapsed_ms>=0);
+  }
+});
+
 test('native actions fail closed without forwarding CLI diagnostics or tool arguments', {skip}, t => {
   for (const [engine, row] of [
     ['claude',{type:'system',subtype:'init',tools:['Read','Bash']}],
@@ -133,6 +193,10 @@ ${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
     const r = spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env:{HOME:cwd,PI_CODING_AGENT_DIR:cwd},
       input:JSON.stringify({executable,script:executable,turn,memory:''})+'\n'});
     assert.equal(r.status,1,engine);
-    assert.equal(r.stdout+r.stderr,'',engine);
+    assert.equal(r.stderr,'',engine);
+    const failure=JSON.parse(r.stdout);
+    assert.equal(failure.type,'failure');
+    if(engine!=='agy'&&row.item?.type!=='error')assert.equal(failure.code,'CLI_ACTION_DENIED');
+    assert.doesNotMatch(r.stdout,/private|native action/);
   }
 });

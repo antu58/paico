@@ -44,7 +44,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 				text := "Still waiting"
 				v := protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text}
 				if mode == "fast-timeout" {
-					v.Status, v.Text = "failed", nil
+					v.Status, v.Text, v.Code = "failed", nil, "MODEL_TIMEOUT"
 				}
 				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, v)))
 				var committed protocol.TurnCommittedPayload
@@ -68,7 +68,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			if mode == "restart" {
 				a.recoverChatTurns(ctx)
 			} else {
-				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "failed"})))
+				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "CLI_AUTH_REQUIRED"})))
 				next(protocol.TurnCommitted)
 			}
 			var note string

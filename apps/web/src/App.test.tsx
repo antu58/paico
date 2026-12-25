@@ -2954,7 +2954,7 @@ describe("device activity and directed messages", () => {
     const plain = {...chat.messages[1], source:null, message_id:"plain"};
     chat.messages = [...chat.messages, plain].flatMap(m => [{...m, status:"sent"}, {
       message_id:"reply-"+m.message_id, role:"assistant" as const, reply_to_message_id:m.message_id,
-      source:m.source, content:"", created_at:m.created_at, status:"failed"
+      source:m.source, content:m===plain?"Legacy":"", error:m===plain?" ":m.source?.kind==="forward"?"Timed out":"", created_at:m.created_at, status:"failed"
     }]);
     localStorage.setItem("skiff.language", "en");
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
@@ -2962,7 +2962,8 @@ describe("device activity and directed messages", () => {
     await openSource("Tasks");
     expect(host.querySelector(".user-message .failed-turn")).toBeNull();
     const rows = [...host.querySelectorAll<HTMLElement>('.assistant-message[data-message-status="failed"]')];
-    expect(rows.map(row => row.querySelector(".failed-turn [role=status]")?.textContent)).toEqual(Array(3).fill("The reply failed. Try again."));
+    expect(rows.map(row => row.querySelector(".failed-turn [role=status]")?.textContent)).toEqual(["The reply failed. Try again.", "Timed out", "Legacy"]);
+    expect(rows[2].textContent?.split("Legacy")).toHaveLength(2);
     const retries = rows.map(row => row.querySelector<HTMLButtonElement>(".failed-turn button"));
     expect(retries.map(button => button?.textContent)).toEqual([undefined, "Retry", "Retry"]);
     const mutate = vi.spyOn(api, "mutate");

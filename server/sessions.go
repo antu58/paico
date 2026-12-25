@@ -364,7 +364,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 	// Failures are attempt projections, not answers. The unique reply slot
 	// remains available for the formal response (including a stopped fragment).
 	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,error,status,turn_id,created_at,webhook_origin,queue_input)
-		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant',$3,$3,'failed',$2,clock_timestamp(),m.webhook_origin,
+		SELECT md5('reply-failure:'||m.id||':'||$2),$1,'assistant','',$3,'failed',$2,clock_timestamp(),m.webhook_origin,
 			jsonb_strip_nulls(jsonb_build_object('failed_source',m.id,'source',m.queue_input->'source','retryable',
 				NOT m.webhook_origin AND NOT (m.queue_input ? 'effect_attempted') AND coalesce(m.queue_input->'source'->>'kind','') NOT IN ('schedule','collaboration','admission')
 				AND EXISTS(SELECT FROM bot_sessions s WHERE s.id=m.session_id AND `+workbenchSession+`)

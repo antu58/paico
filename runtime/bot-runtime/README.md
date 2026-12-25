@@ -2,6 +2,8 @@
 
 开源入口为 Node 24 的 `host.mjs`，由 [node-runner](../../node-runner/README.md) 在每轮独立目录中通过 stdio 调用，不开 HTTP 端口。CLI 只输出文本或结构化工具请求；本地主本写入由宿主校验证据，业务工具必须经 Core `tool.call` 授权。镜像构建仅将 `actions/` 的纯契约交给 Go 服务。
 
+Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间的 `error` 不是原生操作；`turn.failed`、缺少成功终帧、原生工具调用或异常退出都不得交付结果。诊断仅以固定分类、阶段、耗时和退出码进入 `turn.finish`；本机按轮次保留在账号宿主目录的 `turn-failures.jsonl`（256 KiB 轮转一次），不保留 CLI 原文。
+
 ## MCP 工具契约
 
 常驻入口最多五个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory` 直接读写个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。

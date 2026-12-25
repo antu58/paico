@@ -32,6 +32,11 @@ const second = row("second","assistant",t("几点出发？","When shall we leave
     worker_id:"worker",question_id:"time",kind:"decision",title:"Hidden",summary:t("几点出发？","When shall we leave?"),options:[]}}});
 if (action==="question" && !zh) second.content="When should we leave if we want enough time to see both exhibitions, stop for lunch and catch the last train home?";
 const messages = [mine,pai,first,second];
+if(action==="failure") {
+  const old=t("模型未返回答复","The model returned no reply.");
+  messages.splice(1,3,...[t("模型请求超时，请重试","Model request timed out. Try again."),old].map((error,i)=>
+    row("failure"+i,"assistant",i?old:"",{error,status:"failed",reply_to_message_id:mine.id,retryable:true})));
+}
 const draft = action==="retry"?t("十点见。","Let's meet at ten."):t("先看东馆。","East Gallery first.");
 if (action==="long") pai.content+=t("本月每周一至周五，从上午九点开放到下午五点。","Open Monday through Friday, from nine in the morning until five.").repeat(3);
 if (action==="legacy") {
@@ -137,6 +142,13 @@ async function signIn(page,account) {
 async function verify(page,shot) {
   const loc=selector=>page.locator(selector);
   const msg=id=>loc("#message-"+id);
+  if(action==="failure") {
+    for(const m of messages.slice(1)) {
+      await msg(m.id).locator(".failed-turn button:enabled").waitFor();
+      assert.equal((await msg(m.id).innerText()).split(m.error).length,2);
+    }
+    return shot("failure");
+  }
   const input=loc(".composer textarea"),send=loc(".composer .send-button");
   const cancel=loc(".composer .quote-cancel"),quote=loc(".composer .quote-link");
   const pill=loc(".composer-overlay .reply-bookmark");
@@ -472,7 +484,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

@@ -118,12 +118,14 @@ case "$1" in
    *) exit 41;;
   esac
   /bin/cat >/dev/null
+  echo '{"type":"error","message":"Reconnecting... 1/1 (stream disconnected before completion)"}'
   if test -f issued; then echo '{"type":"item.completed","item":{"type":"agent_message","text":"accepted by Core"}}'; else
     : > issued
     /bin/cat <<'JSON'
 `+string(command)+`
 JSON
-  fi;;
+  fi
+  echo '{"type":"turn.completed"}' ;;
  *) exit 42;;
 esac
 `)

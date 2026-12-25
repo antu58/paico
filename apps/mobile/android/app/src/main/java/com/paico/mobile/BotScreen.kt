@@ -1030,7 +1030,7 @@ internal fun messageTime(value: String, zone: ZoneId = ZoneId.systemDefault(), t
 }
 
 internal val Message.transcriptText: String?
-    get() = if (question_card?.kind == "workspace-action") null
+    get() = if (replyFailed || question_card?.kind == "workspace-action") null
     else if (isQuestion) listOf(text, question_card?.description, question_card?.worker_decision?.summary,
         question_card?.title).firstOrNull { !it.isNullOrBlank() }
     else text.takeIf { it.isNotBlank() && (role == "user" ||

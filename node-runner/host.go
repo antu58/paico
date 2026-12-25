@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -167,16 +166,16 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 
 func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
 	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
-		return "", nil, os.ErrPermission
+		return "", nil, host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	e, release, ok := c.toolbox.acquire(d.Engine)
 	if !ok {
-		return "", nil, os.ErrNotExist
+		return "", nil, host.RuntimeFailure{Code: "CLI_NOT_FOUND", Stage: "setup"}
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
 	if !e.supportsChat(ctx, managedVersion(ctx, e)) {
-		return "", nil, os.ErrPermission
+		return "", nil, host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
 	if err != nil {
@@ -210,6 +209,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	for scan.Scan() {
 		var v struct {
 			protocol.ToolCallPayload
+			host.RuntimeFailure
 			Type, Text string
 			Changes    []host.Change
 		}
@@ -227,13 +227,15 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 			if err = enc.Encode(r); err != nil {
 				return "", nil, err
 			}
+		case "failure":
+			return "", nil, v.RuntimeFailure
 		case "finish":
 			return v.Text, v.Changes, nil
 		default:
 			return "", nil, os.ErrInvalid
 		}
 	}
-	return "", nil, errors.New("host runtime stopped")
+	return "", nil, host.RuntimeFailure{Code: "RUNTIME_FAILED", Stage: "runtime"}
 }
 
 // Runs on the local controlling terminal only. Never forward login I/O over WS.

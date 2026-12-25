@@ -297,7 +297,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 	streamStatus, replyID := "canceled", foregroundReplyID(j.Session, j.Turn)
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, j.User)
-		if runErr == nil {
+		if _, fromHost := runErr.(turnFailure); runErr == nil || fromHost {
 			h := j.hostJob.host
 			if !d.app.hostOwns(ctx, t, h.n, h.frame) || !h.live(ctx, t) {
 				return

@@ -149,10 +149,38 @@ type TurnStreamPayload struct {
 }
 
 type TurnFinishPayload struct {
-	Seq    int64   `json:"seq"`
-	Status string  `json:"status"` // succeeded, failed, canceled
-	Text   *string `json:"text,omitempty"`
-	Code   string  `json:"code,omitempty"`
+	Seq       int64   `json:"seq"`
+	Status    string  `json:"status"` // succeeded, failed, canceled
+	Text      *string `json:"text,omitempty"`
+	Code      string  `json:"code,omitempty"`
+	Stage     string  `json:"stage,omitempty"`
+	ElapsedMS int64   `json:"elapsed_ms,omitempty"`
+	ExitCode  *int    `json:"exit_code,omitempty"`
+}
+
+// Hosts and Core both receive untrusted frames. No diagnostic text crosses
+// either boundary, including when an older peer omits the optional fields.
+func (v *TurnFinishPayload) SanitizeFailure() {
+	v.Text = nil
+	switch v.Code {
+	case CodeHostStorageUnavailable, CodeHostTimeout, CodeHostAgentUnavailable, CodeHostModelUnavailable,
+		"CLI_ACTION_DENIED", "CLI_INCOMPLETE", "CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE",
+		"CLI_QUOTA_EXHAUSTED", "CLI_INPUT_TOO_LARGE", "MODEL_IMAGE_UNSUPPORTED", "MODEL_TIMEOUT", "MODEL_NETWORK",
+		"MODEL_RATE_LIMITED", "EMPTY_REPLY", "CLI_EXIT", "CLI_INVALID_TOOL":
+	default:
+		v.Code = "RUNTIME_FAILED"
+	}
+	switch v.Stage {
+	case "setup", "inference", "tool":
+	default:
+		v.Stage = "runtime"
+	}
+	if v.ElapsedMS < 0 || v.ElapsedMS > 86400000 {
+		v.ElapsedMS = 0
+	}
+	if v.ExitCode != nil && (*v.ExitCode < -1 || *v.ExitCode > 255) {
+		v.ExitCode = nil
+	}
 }
 
 type TurnCommittedPayload struct {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +20,14 @@ import (
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
 )
+
+type RuntimeFailure struct {
+	Code     string `json:"code"`
+	Stage    string `json:"stage"`
+	ExitCode *int   `json:"exit_code"`
+}
+
+func (f RuntimeFailure) Error() string { return f.Code }
 
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
@@ -290,12 +299,12 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		delete(k.offers, m.RequestID)
 		if time.Now().After(r.offer.Deadline) || !k.runtime.Ready(data.TurnEngine) || data.ExpiresAt.Before(time.Now()) || !validCanvasInput(data) {
-			k.reply(m, protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "HOST_TIMEOUT"})
+			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostTimeout, Stage: "setup"})
 			return true
 		}
 		page, err := p.read("")
 		if err != nil {
-			k.reply(m, protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "HOST_STORAGE_UNAVAILABLE"})
+			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
 			return true
 		}
 		content := ""
@@ -305,7 +314,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
 			if !p.safe(*page.Content) {
 				cancel()
-				k.reply(m, protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable})
+				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
 				return true
 			}
 			next, delta := projectMemory(data.TurnEngine, k.sessions[m.BotID+m.SessionID], page)
@@ -371,6 +380,46 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	}
 	return true
 }
+
+func (k *Kernel) finish(m protocol.Message, end protocol.TurnFinishPayload) error {
+	if end.Status == "failed" {
+		end.SanitizeFailure()
+		k.recordFailure(m.TurnID, end)
+	}
+	return k.reply(m, protocol.TurnFinish, end)
+}
+
+// Keep a bounded, account-local journal outside the Pai memory tree. A
+// diagnostic write must never prevent the authoritative finish.
+func (k *Kernel) recordFailure(turn string, end protocol.TurnFinishPayload) {
+	const name = "turn-failures.jsonl"
+	root, err := os.OpenRoot(k.root)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if st, err := root.Lstat(name); err == nil {
+		if !st.Mode().IsRegular() {
+			return
+		}
+		if st.Size() >= 256<<10 && root.Rename(name, name+".1") != nil {
+			return
+		}
+	}
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() && singleLink(f, st) {
+		_ = json.NewEncoder(f).Encode(struct {
+			At   time.Time `json:"at"`
+			Turn string    `json:"turn_id"`
+			protocol.TurnFinishPayload
+		}{time.Now().UTC(), turn, end})
+	}
+}
+
 func (k *Kernel) changed(m protocol.Message) {
 	m.RequestID = nonce()
 	m.SessionID = ""
@@ -485,6 +534,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			return out, ctx.Err()
 		}
 	}
+	started := time.Now()
 	text, changes, err := k.runtime.Run(ctx, d, page, stream, tool)
 	if t.memory != nil {
 		changes = append(t.memory.changes, changes...)
@@ -508,8 +558,22 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 			t.changes = changes
 		}
+	} else {
+		var f RuntimeFailure
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+			end.Code = "MODEL_TIMEOUT"
+		case errors.As(err, &f):
+			end.Code, end.Stage, end.ExitCode = f.Code, f.Stage, f.ExitCode
+		case err == nil && ctx.Err() == nil:
+			end.Code = "CLI_INCOMPLETE"
+			if strings.TrimSpace(text) == "" {
+				end.Code = "EMPTY_REPLY"
+			}
+		}
+		end.ElapsedMS = time.Since(started).Milliseconds()
 	}
-	if k.reply(m, protocol.TurnFinish, end) != nil {
+	if k.finish(m, end) != nil {
 		t.cancel()
 		delete(k.turns, m.TurnID)
 	}

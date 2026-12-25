@@ -18,7 +18,7 @@
 | □ F3 接入与终端 | K4、K5 | 干净 Mac、Windows、自建 Server 接入到首聊；旧设备重开、同号另端免刷新。手机/平板首建与编辑头像、取消、保存、转屏重开无丢稿。 |
 | □ F4 同步 | K4、K5 | 前后台往返、聚焦和 SSE 重连期间缓存画面零闪烁，等值不重建、差量原位合入；同号第二节点两轮上下线，四次增量齐；选模行和浮层不闪、不重建、草稿保留，权限未恢复零写，撤权即清。 |
 | □ F5 模型与计量 | K4 | 对话/执行双默认、单派覆盖与清除路由正确；适用时实核托管宿主接入、同代保活、注销断连及独立账本，缺计量不算零。 |
-| □ F6 核心业务 | K6 | 真问答、跨会话记忆与整理、技能换版、MCP 和联网有独立回执；同一任务重开保号、画布跨端保存只交付一次。 |
+| □ F6 核心业务 | K6 | 真问答、跨会话记忆与整理、技能换版、MCP 和联网有独立回执；同一任务重开保号、画布跨端保存只交付一次。宿主失败可追溯、无原文泄露，四端新旧失败仅展示一次。 |
 | □ F7 数据与执行 | K7 | 两设备断线重连清副本不删原件；合成秘密不泄漏，外部入口不提权，原卡授权竞答只生效一次，撤销阻断排队和在跑。 |
 | □ F8 升级 | K2、K5、K8 | 真实旧签名包匿名冷启、断网、强更、菜单兜底、坏包拒绝、确认安装或商店跳转，升级后旧数据可用。 |
 
@@ -115,6 +115,9 @@ Apple `PaiCoTests/PaiCoTests/testInitialSnapshotRecoveryAndSessionBoundary`：�
 `node packages/flat-avatars/verify-assets.mjs` 后按 [Apple](apps/mobile/ios/README.md#签名与测试)、[Android](apps/mobile/android/README.md#定向截图) 的隔离设备命令跑 [UI 选测](tests/SELECTORS.md#ui)。Apple 选 `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`，Android 选 `MemberProfileUiTest#rotateAvatarEditor`、`TransferSettingsUiTest#preloginUpdateGate`。iOS/iPadOS **17.0 最低**、18 回归点与当前系统分列，Android 最低与当前分列。真机或模拟器核深浅、宽窄、浮层；更新状态注入不证明匿名请求。
 
 ### K6 任务、画布与真实问答
+
+- 回复失败：Node 24 单跑 `node --test runtime/bot-runtime/host.test.mjs`，按 Host v1 隔离条件跑 `go test -race -count=1 -v ./packages/host ./node-runner ./server -run '^Test(HostRunner|HostLoop|HostFailureReasons|HostTurnFailure|DeviceHandoffReceiptHistory|HostSecretSaveMasksTurn|HostDesktopReregistration)$'`，授权派工另选 `TestHostWorkerRevoke/codex`。Codex 0.180 警告、进度和重连中的 `error` 不阻断成功终帧，缺 `turn.completed` 不派工；真实原生动作拒绝，登录、超时、空答、异常退出按码结算，日志和终帧无原文。核对同代续期、断线换代、迟到终帧、已派发回执优先及禁止自动重放。
+- 失败气泡：Web/Electron 选 `App.test.tsx -t 'retains the failure status'` 与 `ChatReply.audit.cjs` 的 `failure`，Apple 选 `PaiCoTests/testReplyFailureBelongsToAssistant`、`PaiCoTests/testReplyFailureScreenshots`，Android 选 `WorkerTasksTest.directedSourcesAndQueueOwnership`、`ChatReplyUiTest#failureLight` 和 `#failureDark`。核对新记录、旧双字段和仅旧正文都只有一条原因，重试遵循权限，发送原文、停止片段和任务卡不丢。
 
 ```sh
 go test -race -count=1 -v ./server -run '^Test(Quoted.*|ChatIntentReceipt|ExactClientMessage)$'

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -323,11 +324,17 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			reply.Text = *v.Text
 		}
 		result := protocol.TurnCommittedPayload{Status: v.Status}
-		if x.card != nil {
-			var err error
-			if !ok {
-				err = context.Canceled
+		var err error
+		if !ok {
+			v.SanitizeFailure()
+			exit := -1
+			if v.ExitCode != nil {
+				exit = *v.ExitCode
 			}
+			log.Printf("event=turn_failure turn_id=%s stage=%s elapsed_ms=%d exit_code=%d code=%s cloud=%t", m.TurnID, v.Stage, v.ElapsedMS, exit, v.Code, n.TrustedCloud)
+			err = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
+		}
+		if x.card != nil {
 			if saved, message := a.collaborationDispatcher().commitOutcome(x.card, reply, err); saved {
 				l.mu.Lock()
 				delete(l.turns, m.TurnID)
@@ -340,7 +347,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		key := foregroundReplyID(m.SessionID, m.TurnID)
-		stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok)
+		stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok, chatFailureReason(err, ""))
 		l.mu.Lock()
 		delete(l.turns, m.TurnID)
 		l.mu.Unlock()

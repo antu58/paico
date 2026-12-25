@@ -263,6 +263,20 @@ var messageEN = map[string]string{
 	"连接器配置不完整":                              "Connector configuration incomplete.",
 	"入站地址与样例签名校验通过":                         "Inbound URL and sample signature verified.",
 	"入站配置或签名无效":                             "Invalid inbound configuration or signature.",
+
+	"本机智能体登录已失效，请在设备上重新登录": "Sign in to the local agent again on the device.",
+	"本机智能体无法启动，请检查安装状态":    "The local agent could not start. Check its installation.",
+	"当前模型不可用，请切换模型":        "This model is unavailable. Choose another model.",
+	"当前模型额度不足，请切换模型":       "This model is out of quota. Choose another model.",
+	"模型请求超时，请重试":           "Model request timed out. Try again.",
+	"模型网络连接失败，请稍后重试":       "Could not connect to the model. Try again later.",
+	"模型请求过于频繁，请稍后重试":       "Too many model requests. Try again later.",
+	"智能体异常退出，请检查设备上的智能体":   "The agent exited unexpectedly. Check the agent on the device.",
+	"云端智能体异常退出，请稍后重试":      "The cloud agent exited unexpectedly. Try again later.",
+	"派派发起了无效的工具请求":         "The Pai requested an invalid tool operation.",
+	"派派所在设备暂时无法读取数据":       "The device hosting this Pai cannot read its data.",
+	"派派所在设备响应超时":           "The device hosting this Pai timed out.",
+	"派派所在设备的智能体不可用":        "The agent on the device hosting this Pai is unavailable.",
 }
 var messageZH = map[string]string{
 	"owner approval required for secrets":                        "密钥操作需主人审批",
