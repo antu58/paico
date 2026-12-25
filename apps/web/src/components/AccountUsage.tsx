@@ -18,6 +18,15 @@ function count(value: number) {
   return value;
 }
 
+function formatTokenUsage(value: number, lang: Lang) {
+  if (value < 1_000) return String(value);
+  const millions = value >= 999_950;
+  const step = millions ? 100_000n : 100n;
+  const tenths = (BigInt(value) + step / 2n) / step;
+  const exact = value.toLocaleString(lang);
+  return <abbr title={exact} aria-label={exact}>{`${tenths / 10n}.${tenths % 10n}${millions ? "M" : "K"}`}</abbr>;
+}
+
 function totals(rows: ModelUsage[] | null) {
   if (rows === null) return null;
   let chat = 0, execution = 0;
@@ -98,12 +107,11 @@ function UsageCard({ session, lang }: Props) {
   if (summary === "revoked") return null;
   const zh = lang === "zh";
   const title = zh ? "Token 用量" : "Token usage";
-  const format = new Intl.NumberFormat(lang).format;
   const subtitle = summary === undefined ? (zh ? "加载中…" : "Loading…")
     : summary === "error" ? (zh ? "暂时无法加载" : "Usage unavailable")
     : summary === null ? (zh ? "暂无用量数据" : "No usage data")
-    : (zh ? "累计已用 " : "All-time used ") + format(summary.used)
-      + (summary.limit === null ? "" : (zh ? " / 额度 " : " / Limit ") + format(summary.limit));
+    : <>{zh ? "累计已用 " : "All-time used "}{formatTokenUsage(summary.used, lang)}
+      {summary.limit !== null && (zh ? " / 额度 " : " / Limit ") + summary.limit.toLocaleString(lang)}</>;
   return <>
     <div className="profile-card usage-card">
       <button type="button" className="profile-item" aria-haspopup="dialog" onClick={() => setOpen(true)}>
@@ -123,7 +131,6 @@ function UsageDetails({ session, lang }: Props) {
   const selected = session.detail(days);
   const data = useSyncExternalStore(selected.subscribe, selected.snapshot);
   const zh = lang === "zh";
-  const format = new Intl.NumberFormat(lang).format;
   return <>
     <div className="usage-periods" role="group" aria-label={zh ? "统计周期" : "Period"}>
       {periods.map(n => <button type="button" key={n} aria-pressed={days === n} onClick={() => setDays(n)}>
@@ -135,14 +142,14 @@ function UsageDetails({ session, lang }: Props) {
         : data === "error" ? (zh ? "暂时无法加载" : "Usage unavailable")
         : data === null ? (zh ? "暂无用量数据" : "No usage data")
         : data !== "revoked" && <>
-          <div className="usage-total">{zh ? "周期总量" : "Period total"}<strong className={format(data.total).length > 11 ? "long-total" : undefined}>{format(data.total)}</strong></div>
+          <div className="usage-total">{zh ? "周期总量" : "Period total"}<strong>{formatTokenUsage(data.total, lang)}</strong></div>
           <dl>
-            <div><dt>{zh ? "对话" : "Chat"}</dt><dd>{format(data.chat)}</dd></div>
-            <div><dt>{zh ? "执行" : "Execution"}</dt><dd>{format(data.execution)}</dd></div>
+            <div><dt>{zh ? "对话" : "Chat"}</dt><dd>{formatTokenUsage(data.chat, lang)}</dd></div>
+            <div><dt>{zh ? "执行" : "Execution"}</dt><dd>{formatTokenUsage(data.execution, lang)}</dd></div>
           </dl>
           <h3>{zh ? "按模型" : "By model"}</h3>
           {data.models.length ? <dl>{data.models.map(([name, total]) =>
-            <div key={name}><dt>{name}</dt><dd>{format(total)}</dd></div>)}</dl>
+            <div key={name}><dt>{name}</dt><dd>{formatTokenUsage(total, lang)}</dd></div>)}</dl>
             : (zh ? "本周期暂无用量" : "No usage this period")}
         </>}
     </div>

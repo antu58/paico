@@ -3,6 +3,20 @@ import XCTest
 @testable import PaiCo
 
 @MainActor final class AccountUsageTests: XCTestCase {
+    func testTokenFormatting() {
+        let cases: [(Int64, String)] = [
+            (0, "0"), (547, "547"), (999, "999"),
+            (1000, "1.0K"), (1050, "1.1K"), (12935, "12.9K"),
+            (999949, "999.9K"), (999950, "1.0M"), (999999, "1.0M"),
+            (1000000, "1.0M"), (1049999, "1.0M"), (1050000, "1.1M"),
+            (1200000, "1.2M"), (1000000000, "1000.0M"), (9007199254740991, "9007199254.7M"),
+            (.max, "9223372036854.8M")
+        ]
+        for (value, expected) in cases {
+            XCTAssertEqual(formatTokenUsage(value), expected, "\(value)")
+        }
+    }
+
     private func grant(_ hosts: HostWorkspace, _ granted: Bool) async throws {
         var page = HostExample.page(kind: "cloud", online: false)
         var onboarding = page["onboarding"] as! [String: Any]
@@ -186,8 +200,8 @@ extension AccountUsageTests {
                 if period == .today { return nil }
                 if period == .month { throw SkiffError.invalidResponse }
                 return try .init(models: [
-                    .init(name: "Atlas", chat: 35_000, execution: 12_334),
-                    .init(name: "Ember", chat: 1_200, execution: 3_412)
+                    .init(name: "Atlas-Research-Large-Context-2026-12", chat: 999_949, execution: 1_050),
+                    .init(name: "Ember", chat: 0, execution: 12_935)
                 ])
             })
             var frames = [CGRect]()
@@ -199,7 +213,7 @@ extension AccountUsageTests {
             frames = [try XCTUnwrap(frames.last)]
             try XCTUnwrap(advance).resume(returning: dark
                 ? .init(used: 12_345_678_912, limit: 90_000_000_000)
-                : .init(used: 0, limit: 1_000_000))
+                : .init(used: 999_950, limit: 1_000_000))
             try await capture("after")
             let changes = frames.count
             readiness.live = false

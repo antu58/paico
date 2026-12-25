@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
@@ -99,8 +101,8 @@ internal fun AccountUsageCard(
                 if (selected != null) detail?.load(scope, canRead) { usage(selected) }
             }
             val value = summary.result?.getOrNull()
-            val caption = if (value == null) status(model, summary.result, live) else {
-                val used = numbers.format(value.used)
+            fun caption(exact: Boolean = false) = if (value == null) status(model, summary.result, live) else {
+                val used = if (exact) numbers.format(value.used) else formatTokenUsage(value.used)
                 model.t("累计已用 $used", "All-time used $used") +
                     (value.limit?.let { model.t(" / 额度 ", " / Limit ") + numbers.format(it) } ?: "")
             }
@@ -123,14 +125,14 @@ internal fun AccountUsageCard(
                             val style = MaterialTheme.typography.bodySmall
                             val template = model.t("累计已用 # / 额度 #,###,###", "All-time used # / Limit #,###,###")
                             val lines = rememberTextMeasurer().measure(template, style, constraints = constraints).lineCount
-                            Text(caption, style = style, color = linear.secondary, minLines = lines)
+                            Text(caption(), Modifier.semantics { contentDescription = caption(true) }, style = style, color = linear.secondary, minLines = lines)
                         }
                     }
                     LinearChevronRight(color = linear.secondary, size = 14.dp)
                 }
             }
             if (selected != null && detail != null) {
-                UsageSheet(model, title, numbers, selected, detail.result, live) { days = it }
+                UsageSheet(model, title, selected, detail.result, live) { days = it }
             }
         }
     }
@@ -146,7 +148,7 @@ private fun status(model: AppModel, result: Result<*>?, live: Boolean) = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UsageSheet(
-    model: AppModel, title: String, numbers: NumberFormat, days: Int,
+    model: AppModel, title: String, days: Int,
     result: Result<PeriodUsage?>?, live: Boolean, select: (Int?) -> Unit
 ) {
     val t = model::t
@@ -170,19 +172,19 @@ private fun UsageSheet(
             else {
                 Column {
                     Text(t("周期总量", "Period total"), color = linear.secondary)
-                    Text(numbers.format(data.total), style = MaterialTheme.typography.headlineLarge,
+                    Text(formatTokenUsage(data.total), tokenUsageLabel(data.total), style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.Bold, color = linear.ink)
                 }
                 Column {
-                    UsageLine(t("对话", "Chat"), numbers.format(data.chat))
+                    UsageLine(t("对话", "Chat"), data.chat)
                     HorizontalDivider(color = ProfileStyle.separator)
-                    UsageLine(t("执行", "Execution"), numbers.format(data.execution))
+                    UsageLine(t("执行", "Execution"), data.execution)
                 }
                 if (data.models.isNotEmpty()) Column {
                     Text(t("按模型", "By model"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
                     data.models.entries.forEachIndexed { index, (name, count) ->
                         if (index > 0) HorizontalDivider(color = ProfileStyle.separator)
-                        UsageLine(name, numbers.format(count))
+                        UsageLine(name, count)
                     }
                 }
             }
@@ -191,10 +193,10 @@ private fun UsageSheet(
 }
 
 @Composable
-private fun UsageLine(label: String, value: String) {
+private fun UsageLine(label: String, value: Long) {
     FlowRow(Modifier.fillMaxWidth().padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, Modifier.padding(end = 12.dp), color = linear.ink)
-        Text(value, color = linear.ink, fontWeight = FontWeight.Medium)
+        Text(formatTokenUsage(value), tokenUsageLabel(value), color = linear.ink, fontWeight = FontWeight.Medium)
     }
 }

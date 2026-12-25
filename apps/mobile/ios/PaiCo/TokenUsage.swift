@@ -1,5 +1,17 @@
 import SwiftUI
 
+func formatTokenUsage(_ value: Int64) -> String {
+    guard value >= 1_000 else { return String(value) }
+    let millions = value >= 999_950
+    let step: Int64 = millions ? 100_000 : 100
+    let tenths = value / step + (value % step >= step / 2 ? 1 : 0)
+    return "\(tenths / 10).\(tenths % 10)" + (millions ? "M" : "K")
+}
+
+func tokenUsageText(_ value: Int64) -> Text {
+    Text(formatTokenUsage(value)).accessibilityLabel(Text(value, format: .number))
+}
+
 struct TokenUsage: Decodable, Equatable {
     struct Model: Decodable, Equatable {
         let model, series: String
@@ -41,7 +53,7 @@ struct TokenUsageView: View {
                     if let total = data.total_tokens {
                         VStack(spacing: 4) {
                             Text(p.text("总消耗", "Total tokens")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                            Text(total.formatted()).font(.largeTitle.bold()).minimumScaleFactor(0.6).lineLimit(1)
+                            tokenUsageText(total).font(.largeTitle.bold()).minimumScaleFactor(0.6).lineLimit(1)
                         }
                         section(p.text("派派", "Pais"), data.bots)
                         section(p.text("工作节点设备", "Execution devices"), data.nodes)
@@ -93,7 +105,7 @@ struct TokenUsageView: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
             Spacer(minLength: 12)
-            Text(tokens.formatted()).lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
+            tokenUsageText(tokens).lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1)
         }
     }
 }

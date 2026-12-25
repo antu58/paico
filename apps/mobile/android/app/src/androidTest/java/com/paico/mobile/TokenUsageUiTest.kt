@@ -40,6 +40,10 @@ class TokenUsageUiTest {
         compose.onNodeWithText("7 日").performClick()
         compose.onNodeWithText("gpt-5.4").assertIsDisplayed()
         compose.onNodeWithText("claude-sonnet-4-6").performScrollTo().assertIsDisplayed()
+        for (text in listOf("32.1K", "25.0K", "18.0K", "7.0K")) {
+            compose.onNodeWithText(text).assertIsDisplayed()
+        }
+        compose.onAllNodesWithText("7.1K").assertCountEquals(2)
         captureUxScreenshot("token-usage-light")
         compose.runOnIdle {
             model.changeLanguage(Language.en)

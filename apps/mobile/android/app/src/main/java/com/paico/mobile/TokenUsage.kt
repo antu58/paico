@@ -19,9 +19,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.text.NumberFormat
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+
+internal fun formatTokenUsage(value: Long): String {
+    if (value < 1_000) return value.toString()
+    val millions = value >= 999_950
+    val step = if (millions) 100_000L else 100L
+    val tenths = value / step + if (value % step >= step / 2) 1 else 0
+    return "${tenths / 10}.${tenths % 10}" + if (millions) "M" else "K"
+}
+
+internal fun tokenUsageLabel(value: Long) = Modifier.semantics { contentDescription = value.toString() }
 
 internal data class TokenUsage(val total_tokens: Long?, val bots: List<Group>, val nodes: List<Group>) {
     data class Group(val name: String, val total_tokens: Long, val models: List<Model>)
@@ -86,14 +97,13 @@ internal fun TokenUsageScreen(model: AppModel, back: () -> Unit) {
                 usage == null -> CircularProgressIndicator()
                 usage.total_tokens == null -> Text(t("暂无 Token 用量记录", "No token usage reported"), color = linear.secondary)
                 else -> {
-                    val numbers = remember { NumberFormat.getIntegerInstance() }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(t("总消耗", "Total tokens"), color = linear.secondary)
-                        Text(numbers.format(usage.total_tokens), style = MaterialTheme.typography.headlineLarge,
+                        Text(formatTokenUsage(usage.total_tokens), tokenUsageLabel(usage.total_tokens), style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold, color = linear.ink)
                     }
-                    UsageSection(t("派派", "Pais"), usage.bots, numbers)
-                    UsageSection(t("工作节点设备", "Execution devices"), usage.nodes, numbers)
+                    UsageSection(t("派派", "Pais"), usage.bots)
+                    UsageSection(t("工作节点设备", "Execution devices"), usage.nodes)
                 }
             }
         }
@@ -101,7 +111,7 @@ internal fun TokenUsageScreen(model: AppModel, back: () -> Unit) {
 }
 
 @Composable
-private fun UsageSection(title: String, groups: List<TokenUsage.Group>, numbers: NumberFormat) {
+private fun UsageSection(title: String, groups: List<TokenUsage.Group>) {
     if (groups.isEmpty()) return
     ProfileCard(title) {
         groups.forEachIndexed { index, group ->
@@ -109,12 +119,12 @@ private fun UsageSection(title: String, groups: List<TokenUsage.Group>, numbers:
             Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(group.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = linear.ink)
-                    Text(numbers.format(group.total_tokens), fontWeight = FontWeight.SemiBold, color = linear.ink)
+                    Text(formatTokenUsage(group.total_tokens), tokenUsageLabel(group.total_tokens), fontWeight = FontWeight.SemiBold, color = linear.ink)
                 }
                 for (item in group.models) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(item.model.ifEmpty { item.series }, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
-                        Text(numbers.format(item.total_tokens), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                        Text(formatTokenUsage(item.total_tokens), tokenUsageLabel(item.total_tokens), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
                     }
                 }
             }

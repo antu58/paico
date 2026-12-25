@@ -31,7 +31,7 @@ final class TokenUsageTests: XCTestCase {
                     requests += 1
                     return data
                 }
-            }.environmentObject(p).environmentObject(state).environment(\.locale, p.locale))
+            }.environmentObject(p).environmentObject(state).environment(\.locale, p.locale).environment(\.scenePhase, .active))
             window.rootViewController = host
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(550))
