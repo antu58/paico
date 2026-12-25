@@ -801,7 +801,7 @@ struct BotChat: View {
                                         )
                                         .id(action.proposal_id)
                                     } else if message.question_card?.workspaceRequest == true {
-                                        Text(p.text("无法核对申请，请重新申请。", "Cannot verify this request. Request again."))
+                                        Text(p.text("无法处理此申请。", "This request is unavailable."))
                                             .font(.footnote).foregroundStyle(SkiffTheme.muted)
                                     } else if !message.replyQuestion, let decision = message.workerDecision {
                                         WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
@@ -2333,7 +2333,8 @@ struct ExecutionRouteView: View {
             }
             let native = state.deviceWorkspace.nodes.contains { $0.id == selected && ["desktop", "server"].contains($0.type) }
             if native {
-                SkiffTextField(placeholder: p.text("起始目录（可选）", "Starting directory (optional)"), text: $directory, fill: SkiffTheme.canvas)
+                SkiffTextField(placeholder: p.text("起始目录（可选）", "Starting directory (optional)"), text: $directory, axis: .vertical, lineLimit: 1...5, fill: SkiffTheme.canvas)
+                    .onChange(of: directory) { _, value in directory = value.filter { !$0.isNewline } }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }

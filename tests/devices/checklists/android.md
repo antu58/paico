@@ -17,3 +17,4 @@
 - [自动] `ModelPickerTest#registrationReadback` 验证回显优先取设备建议，其次用已提交的值，缺失不猜。云端共享组件保留原位置参数调用，云端渠道和摘要不含智能体。
 - [自动] `ModelPickerUiTest#managedAuthorization` 保留托管共享组件的位置参数；无明确外层授权、重复目录或目录带引擎时不允许保存，不能取首条或发送引擎。
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。
+- [实拍复核] `Stage2TasksWorkspaceUiTest#startingDirectory` 在实体设备执行卡后还有一条技能确认时输入长路径，软键盘出现后输入框、光标和确认按钮仍在视口内，折行不改变原路径。

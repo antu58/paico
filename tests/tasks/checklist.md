@@ -38,3 +38,6 @@
 - [自动] `go test ./server -run DeviceAttachments`：同一正文，派派可带附件；设备仅可省略或传空数组，旧非空输入不得建单。
 - [人工必核] dev 轻载体 01–05：单向委托只回一次；打回重审按原任务多轮修订后终签；并行两派各回一次再汇总；不点名按在手任务查表交接；运行中追加引导后取消，不再启动或冒报成功。
 - [人工必核] dev 轻载体 10：一次性短定时仅触发一次；用真实文件引用跨机复制，对照两端内容摘要与目标，不能把本机路径当交付。
+- [人工必核] 在 iPhone 和 iPad 打开受阻任务，列表和详情各显示一次受阻，失败动态不显示为待确认或已取消。完成标准为空或只有空白时不显示标签，有值时和长摘要均能换行。
+- [自动] Android `TaskCodesTest#blockedOwnerActions`、`Stage2TasksWorkspaceUiTest#blockedOwnerActions` 从无待决卡的受阻任务修改标题、恢复进行中、完成或取消，按原版本提交，未改状态时保留受阻，过期版本返回冲突，失败摘要仍可回读。
+- [自动] Web/Electron `Tasks.test.tsx`、iOS `PaiCoTests/testTerminalNote`、Android `TaskCodesTest#terminalNote` 只在完成或取消详情显示匹配的说明，去除空白和重复摘要。四端复核中英文长文和浅深主题，取消原因用普通正文。

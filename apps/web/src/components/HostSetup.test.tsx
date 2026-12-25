@@ -41,6 +41,7 @@ it("offers setup instructions and downloads without a manual refresh", async () 
     expect(document.querySelectorAll("dialog")).toHaveLength(1);
     const modal = document.querySelector("dialog")!;
     expect(modal.textContent).toContain(detail);
+    expect(modal.textContent).toMatch(/直接读写.*不会撤销/);
     if (!i) expect(modal.querySelector("a")?.getAttribute("href")).toBe("/download");
     else expect(modal.textContent).not.toContain("打开官网下载页");
     expect(modal.textContent).not.toMatch(/刷新状态|再次刷新/);

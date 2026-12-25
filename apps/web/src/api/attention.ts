@@ -1,4 +1,5 @@
 import type { Message, Workspace, WorkspaceAction } from "./models";
+import { isWorkspaceCard, validWorkspaceAction } from "./workspaceAction";
 import type { Lang } from "../preferences";
 
 export function workspaceActionLabel(action: WorkspaceAction["action"], lang: Lang): string {
@@ -31,6 +32,7 @@ export function attentionEntries(state: Workspace, lang: Lang): AttentionEntry[]
   const targets = new Set<string>();
   for (const session of state.sessions) {
     for (const m of session.messages) {
+      if (m.question_card && isWorkspaceCard(m.question_card) && (m.execution_route || !validWorkspaceAction(m.question_card))) continue;
       const base = {session: session.session_id, bot: session.bot_id, message: m.message_id};
       if (hasPendingCard(m)) {
         const title = m.question_card?.kind==="agent-approval" ? [state.tasks?.find(t=>t.id===m.question_card?.task_id)?.code,m.question_card.description].filter(Boolean).join(" · ") : m.question_card?.kind==="workspace-action" && m.question_card.workspace_action ? workspaceActionLabel(m.question_card.workspace_action.action, lang) : (m.question_card?.kind === "worker-decision" && m.question_card.worker_decision?.title) || m.question_card?.title ||

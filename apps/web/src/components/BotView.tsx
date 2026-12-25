@@ -206,7 +206,7 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const run=async(action:()=>Promise<boolean>)=>{setBusy(true);try{await action();}finally{setBusy(false);}};
   return <div className="question-card">
     {route.status!=="ready"&&options.length>0&&<QuestionOptions field={{id:"execution_node",label:t("选择设备","Choose a device"),mode:"single",options:options.map(n=>({id:n.id,label:nodeNameForId(nodes,n.id,n.name,lang),online:n.online,recommended:n.recommended})),custom_input:false}} selected={selected} setSelected={value=>{setSelected(value);setPath("");}} custom={custom} setCustom={setCustom} disabled={disabled||busy} lang={lang}/>}
-    {folderHost&&<Field label={t("起始目录（可选）","Starting directory (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
+    {folderHost&&<Field label={t("起始目录（可选）","Starting directory (optional)")}><textarea className="starting-directory" rows={1} value={path} onChange={e=>setPath(e.target.value.replace(/[\r\n]/g,""))} disabled={disabled||busy}/></Field>}
     <div className="actions">
       {(node||route.node_id)&&<button className="secondary" onClick={()=>openNode(node||route.node_id!)}>{t("查看设备","View device")}</button>}
       {!disabled&&<button className="secondary ghost" disabled={busy} onClick={()=>void run(cancel)}>{t("取消","Cancel")}</button>}

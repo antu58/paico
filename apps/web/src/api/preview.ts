@@ -5,7 +5,7 @@ import { nodeDisplayName, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
 import { hasPendingCard, needsAttention } from "./attention";
 import { publicWorkspace } from "./publicWorkspace";
-import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, skillScope, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -553,6 +553,7 @@ export function createPreviewApi(
                 avatar_updated_at: null,
               })
             : state.profile,
+          skills:state.skills.map(skill=>skill.scope===undefined ? skill : {...skill,scope:skillScope(skill.scope)}),
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
@@ -922,7 +923,7 @@ export function createPreviewApi(
       if (template.installed) return state.skills.find(s=>s.skill_id===template.installed_skill_id)!;
       const skill: Skill = {skill_id:uid("skill"), recommended_skill_id:template.id, name:template.name, description:template.description,
         version:"1", source_type:"manual", source_ref:"", content:template.content || "",
-        tags:[...template.tags], recommended_roles:[...template.recommended_roles],
+        scope:skillScope(template.scope), tags:[...template.tags], recommended_roles:[...template.recommended_roles],
         reference_count:template.reference_count, references:template.references?.map(ref=>({...ref}))};
       save({...state,skills:[...state.skills,skill]});
       return skill;

@@ -61,10 +61,19 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   }
   const toggle=sys.locator("h3 button");
   await sys.locator("li").last().waitFor();
-  assert.equal(await sys.locator("li").count(),4);
+  assert.equal(await sys.locator("li").count(),5);
+  assert.match(await sys.innerText(),/位置不存在|Not found/);
+  assert.match(await sys.innerText(),/检查失败|Check failed/);
   assert.doesNotMatch(await sys.innerText(),/预授权|完全磁盘|Authorize all|Full Disk|重新检测|Check again/);
   await sys.scrollIntoViewIfNeeded();
   await photo("mixed");
+  await page.getByRole("button",{name:/智能体使用说明|About agents/}).click();
+  const help=page.locator(".agent-help-popup");
+  await help.waitFor();
+  await photo("agents");
+  assert.match(await help.innerText(),/不会撤销|won’t undo/);
+  await page.keyboard.press("Escape");
+  await help.waitFor({state:"hidden"});
   assert.equal(await sys.locator(".granted").count(),1);
   assert.match(await sys.innerText(),/未检查|Not checked/);
   assert.equal(await sys.locator(".denied").count(),1);
@@ -73,6 +82,13 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();
   assert.doesNotMatch(await sys.innerText(),/刷新列表|Refresh list|上次检查|Last check/);
+  for (const i of [0,2,3,4]) {
+    await sys.locator(".folder-result").nth(i).click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("button",{name:/打开系统设置|Open System Settings/}).count(),0);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+  }
   await sys.getByRole("button",{name:/如何开启 · 文稿|How to allow · Documents/}).click();
   await dialog.getByText(/可能会询问|may ask/).waitFor();
   assert.deepEqual(await history(),["list"]);

@@ -49,6 +49,7 @@ import {
   type WorkspaceSyncOptions,
   type ActiveChatStream,
   type Skill,
+  skillScope,
   type RecommendedSkill,
   type Session,
   type Message,
@@ -137,6 +138,7 @@ const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(r
 // The skill write endpoints may return skill_id while snapshots use id.
 function mapSkill(s: Row): Skill {
   return normalizeSkillMetadata<Skill>({skill_id:s.skill_id || s.id,name:s.name,description:s.description,version:String(s.version),
+    scope:skillScope(s.scope),
     source_type:s.source_type==="external" || s.source_type==="link" ? "link" : "manual",
     source_ref:String(s.source_ref || ""),content:String(s.content || ""),builtin:s.builtin===true,
     recommended_roles:s.recommended_roles||[],tags:s.tags||[],
@@ -1003,6 +1005,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
           description: s.description,
           recommended_roles:s.recommended_roles||[],tags:s.tags||[],
         };
+        if (!old || (s.scope && s.scope !== old.scope))
+          payload.scope = s.scope === "pai" ? "bot" : s.scope === "device" ? "worker" : "both";
         if (s.source_type === "link" && (!old || old.source_type !== "link" || old.source_ref !== s.source_ref))
           payload.source_ref = s.source_ref;
         else if (s.source_type === "manual" && (!old || old.source_type !== "manual" || s.content !== old.content))

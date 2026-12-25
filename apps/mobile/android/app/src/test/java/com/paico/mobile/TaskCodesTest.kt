@@ -5,6 +5,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun terminalNote() {
+        val task = Task("t", title = "Review", summary = "Checked", status = "blocked", completion_note = " Ready ", cancel_reason = "Changed")
+        assertNull(task.terminalNote)
+        assertEquals("Ready", task.copy(status = "done").terminalNote)
+        assertNull(task.copy(status = "done", completion_note = " ").terminalNote)
+        assertEquals("Changed", task.copy(status = "canceled").terminalNote)
+        assertNull(task.copy(status = "canceled", cancel_reason = " Checked ").terminalNote)
+    }
+
+    @Test fun blockedOwnerActions() = runBlocking {
+        for (status in listOf("doing", "done", "canceled")) {
+            val repo = Repository(PreviewEndpoint(true), "preview")
+            val blocked = repo.tasks(status = "blocked").tasks.single()
+            val edited = repo.patchTask(blocked.id, title = "Changed", version = blocked.version).task
+            assertEquals("blocked", edited.status)
+            assertEquals("Changed", edited.title)
+            val stale = runCatching { repo.completeTask(blocked.id, blocked.version) }.exceptionOrNull()
+            assertEquals(409, (stale as ApiFailure).status)
+            when (status) {
+                "doing" -> repo.patchTask(edited.id, status = status, version = edited.version)
+                "done" -> repo.completeTask(edited.id, edited.version)
+                else -> repo.cancelTask(edited.id, edited.version)
+            }
+            val current = repo.tasks("all", taskId = blocked.id).tasks.single()
+            assertEquals(status, current.status)
+            assertEquals(blocked.summary, current.summary)
+        }
+    }
+
     @Test fun taskCommandsPreserveObservedVersionAndCreationIntent() = runBlocking {
         val writes = mutableListOf<com.google.gson.JsonObject>()
         val endpoint = object : Endpoint by PreviewEndpoint(true) {
@@ -95,9 +124,6 @@ class TaskCodesTest {
             assertEquals(listOf(state), repo.tasks(status = state).tasks.map { it.status })
         }
         assertEquals(listOf("T-007", "T-006"), repo.tasks(status = "planned").tasks.planQueue().map { it.code })
-        val blocked = open.tasks.single { it.status == "blocked" }
-        assertEquals(409, (runCatching { repo.patchTask(blocked.id, title = "Changed") }.exceptionOrNull() as ApiFailure).status)
-        assertEquals(blocked, repo.tasks(taskId = blocked.id).tasks.single())
         assertTrue(open.tasks.any { it.activities.isNotEmpty() })
         val started = repo.startTask("t-006")
         assertEquals("doing", started.task.status)

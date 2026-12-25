@@ -16,7 +16,7 @@ export function WorkspaceActionQuestion({card, status, state, lang, disabled, su
   const inFlight=useRef(false);
   const {show} = useToast();
   if (!validWorkspaceAction(card)) return <section className="question-card workspace-action-card">
-    {zh?"无法核对这项申请，请重新申请或更新客户端。":"Cannot verify this request. Ask again or update the app."}
+    {zh?"无法处理此申请。":"This request is unavailable."}
   </section>;
   const answer=async(choice:"confirm"|"cancel")=>{
     if(inFlight.current||status||disabled)return;

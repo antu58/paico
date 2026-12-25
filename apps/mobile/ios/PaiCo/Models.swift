@@ -934,6 +934,12 @@ struct WorkspaceTask: Codable, Identifiable, Equatable {
     var closed_at: String? = nil
     var activities: [TaskActivity] = []
 
+    var terminalNote: String? {
+        let value = status == "done" ? completion_note : status == "canceled" ? cancel_reason : nil
+        guard let note = value?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty,
+              note != summary.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return note
+    }
     var isActive: Bool { status != "done" && status != "canceled" }
     var isPlanned: Bool { status == "planned" }
     var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }

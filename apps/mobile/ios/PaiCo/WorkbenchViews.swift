@@ -873,7 +873,7 @@ struct TaskCardView: View {
                 MemberAvatar(bot: bot, size: 14)
             }
             Text(memberName).lineLimit(1)
-            if task.status == "blocked" {
+            if !detail && task.status == "blocked" {
                 Text(p.taskStatus(task.status)).foregroundStyle(SkiffTheme.statusAttention).fixedSize()
             }
             Spacer(minLength: 0)
@@ -968,9 +968,12 @@ struct TaskCardView: View {
                 Text(task.title).font(.title2.bold()).padding(.top, 8)
                 meta
                 if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
-                if let done = task.done_means, !done.isEmpty { Text(p.text("完成标准：", "Done when: ") + done) }
+                if let done = task.done_means?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty { Text(p.text("完成标准：", "Done when: ") + done) }
                 if !task.summary.isEmpty && task.description != task.summary {
                     Text(task.summary).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                }
+                if let note = task.terminalNote {
+                    Text((task.status == "done" ? p.text("完成说明：", "Completion note: ") : p.text("取消原因：", "Cancellation reason: ")) + note)
                 }
                 Divider().padding(.top, 8)
                 TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source)
