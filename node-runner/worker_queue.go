@@ -62,6 +62,9 @@ func (s *workerSteps) begin(ctx context.Context, j *protocol.Job) (context.Conte
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if s.pending != nil {
+		if err := q.ctx.Err(); err != nil {
+			return nil, err
+		}
 		next := s.pending
 		if err := q.updateCommand(j.ID, next.commandID, "started"); err != nil {
 			return nil, err

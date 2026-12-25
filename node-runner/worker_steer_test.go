@@ -32,7 +32,7 @@ func TestWorkerSteerPublicSession(t *testing.T) {
 }
 
 func TestWorkerSteer(t *testing.T) {
-	for _, mode := range []string{"queued", "reconnect", "running", "early"} {
+	for _, mode := range []string{"queued", "reconnect", "running", "early", "handover"} {
 		t.Run(mode, func(t *testing.T) {
 			c, j, _ := localFixture(t, "codex", `set -eu
 case "$*" in
@@ -65,7 +65,8 @@ esac`)
 			defer func() { cancel(); wg.Wait() }()
 			q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}, probing: mode == "queued" || mode == "reconnect"}
 			q.submitDispatch(j, "")
-			if mode == "running" || mode == "early" {
+			running := !q.probing
+			if running {
 				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 				for deadline := time.Now().Add(5 * time.Second); ; {
 					_, err := os.Stat(c.Engines[j.Engine].Executable + ".started")
@@ -79,17 +80,30 @@ esac`)
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
+			sent := 0
 			for _, note := range []string{"first", "second"} {
 				d := protocol.WorkerDecisionPayload{QuestionID: note, Guidance: note}
 				j.ResumeHistory = append(j.ResumeHistory, d)
+				if mode == "handover" {
+					if note == "first" {
+						continue
+					}
+					// Drop the transport at the durable handover, before another process starts.
+					q.mu.Lock()
+					q.steps[j.ID].interrupt = cancel
+					q.mu.Unlock()
+				}
+				sent++
 				job := j
 				m := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, DecisionID: note, CommandID: "cmd-" + note, Job: &job, Decision: &d}
 				if err := q.accept(m); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if mode == "reconnect" {
-				for range 2 {
+			acks := 0
+			if mode == "reconnect" || mode == "handover" {
+				acks = sent
+				for range acks {
 					requireFrame(t, frames, protocol.WorkerCommandAck, j.ID)
 				}
 				cancel()
@@ -121,10 +135,6 @@ esac`)
 				q.startLocked()
 				q.mu.Unlock()
 			}
-			acks := 0
-			if mode == "reconnect" {
-				acks = 2
-			}
 			for {
 				select {
 				case m := <-frames:
@@ -133,13 +143,13 @@ esac`)
 						acks++
 					case protocol.WorkerRunning:
 					case protocol.WorkerResult:
-						if acks != 2 || m.Status != "succeeded" || m.Log != "merged" || len(frames) > 0 {
+						if acks != sent || m.Status != "succeeded" || m.Log != "merged" || len(frames) > 0 {
 							t.Fatal(acks, m)
 						}
 						if _, err := os.Stat(filepath.Join(j.Path, "complete")); err != nil {
 							t.Fatal(err)
 						}
-						if _, err := os.Stat(filepath.Join(j.Path, "partial")); (err == nil) != (mode == "running" || mode == "early") {
+						if _, err := os.Stat(filepath.Join(j.Path, "partial")); (err == nil) != running {
 							t.Fatal("lost progress or launched too soon")
 						}
 						return

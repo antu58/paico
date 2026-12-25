@@ -1194,7 +1194,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 				return
 			}
 			defer func() {
-				if question == nil {
+				if question == nil && isolated != nil {
 					if e := isolated.close(); e != nil {
 						log.Printf("event=workspace_cleanup_failed worker_id=%s", j.ID)
 					}
@@ -1215,11 +1215,36 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			d = c.agyModels.executionDiscovery(e.Executable)
 		}
 	}
+	if c.shared == nil && c.toolbox != nil {
+		if gh, release, ok := c.toolbox.acquire("github"); ok {
+			defer release()
+			for i, entry := range agentEnv {
+				if path, ok := strings.CutPrefix(entry, "PATH="); ok {
+					agentEnv[i] = "PATH=" + filepath.Dir(gh.Executable) + string(os.PathListSeparator) + path
+					break
+				}
+			}
+		}
+	}
 	baseTask := promptJob.Task
 	var progress string
 launchStep:
 	stepCtx, err := steps.begin(ctx, &j)
 	if err != nil {
+		// The accepted successor has not started. Keep the same private snapshot
+		// for reconciliation; an incomplete snapshot must never be reopened.
+		if errors.Is(err, context.Canceled) && isolated != nil {
+			if isolated.suspend(context.WithoutCancel(ctx), c, binding) == nil {
+				isolated = nil
+			} else {
+				// Never retry against a fresh copy after a failed snapshot.
+				frame := &protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "failed", Log: "无法保留任务工作区"}
+				terminal = steps.q.updateCommandOutcome(j.ID, steps.pending.commandID, "handled", frame) == nil
+				if !terminal {
+					diagnose("worker_failure", "workspace_suspend_failed", 0)
+				}
+			}
+		}
 		_ = conn.Close()
 		return
 	}
@@ -1276,17 +1301,6 @@ launchStep:
 		if _, err := readAgyProfile(home); err != nil {
 			fail("Agy 登录资料无效")
 			return
-		}
-	}
-	if c.shared == nil && c.toolbox != nil {
-		if gh, release, ok := c.toolbox.acquire("github"); ok {
-			defer release()
-			for i, entry := range agentEnv {
-				if path, ok := strings.CutPrefix(entry, "PATH="); ok {
-					agentEnv[i] = "PATH=" + filepath.Dir(gh.Executable) + string(os.PathListSeparator) + path
-					break
-				}
-			}
 		}
 	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
@@ -1424,7 +1438,7 @@ launchStep:
 		fail("task session persistence failed")
 		return
 	}
-	again := steps.again() && ctx.Err() == nil
+	again := steps.again() && (ctx.Err() == nil || c.shared == nil && steps.q.ctx.Err() != nil)
 	sessionRef := result.sessionRef
 	if promptJob.SessionRef != "" && (sessionRef != "" || !again && (j.Engine == "codex" || j.Engine == "claude")) && sessionRef != promptJob.SessionRef {
 		fail(unrecoverableSession)

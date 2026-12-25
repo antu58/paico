@@ -110,6 +110,12 @@ func TestWorkerControl(t *testing.T) {
 	}
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND pending_question_id IS NOT NULL AND resume_history='[]'", w)
 	use("cancel", w, "", 200)
+	connectProgressFixture(t, f, "legacy", false)
+	legacy := f.worker(f.origin, f.bots[0], "legacy", "running")
+	if r := use("steer", legacy, "only inspect", 200); r["reason"] != "device_unavailable_or_update_required" || r["accepted"] != false {
+		t.Fatal(r)
+	}
+	f.fact("SELECT FROM workers WHERE id=$1 AND resume_history='[]'", legacy)
 	limit := f.worker(f.origin, f.bots[0], "desk", "running")
 	exec(f.ctx, f.a.db, "UPDATE workers SET resume_history=(SELECT jsonb_agg(jsonb_build_object('question_id',g::text,'guidance','check')) FROM generate_series(1,32) g) WHERE id=$1", limit)
 	if r := use("steer", limit, "more", 200); r["reason"] != "history_limit" {

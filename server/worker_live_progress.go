@@ -144,6 +144,7 @@ func (a *app) workerProgressRow(ctx context.Context, call callContext, worker st
 	require(!errors.Is(err, sql.ErrNoRows), 403, "task access denied")
 	must(err)
 	row.LiveSource = "database"
+	row.TaskSummary = a.receiptSafeText(row.TaskSummary)
 	row.LogSummary = a.receiptSafeText(row.LogSummary)
 	row.Failure = storedFailure(row.Status, row.LogSummary)
 	if row.Failure != nil {
