@@ -66,6 +66,11 @@ final class AppState: ObservableObject {
     @Published var recommendedSkillsLoaded = false
     @Published var installingRecommendedSkillID: String?
 
+    @Published var admission = SeatAdmission()
+    @Published var seatSubmitting = false
+    @Published var subscription: SeatPresentation?
+    var seatStream: Task<Void, Never>?
+    var seatSubscription: (@MainActor (@escaping () -> Void, @escaping () -> Void) -> AnyView)? { nil }
     @Published var session: AuthSession?
     @Published var identityProfile: IdentityPerson?
     @Published var endpoint: any WorkspaceRepository = RemoteWorkspaceRepository()
@@ -294,6 +299,7 @@ final class AppState: ObservableObject {
         transfers = DeviceTransferController(defaults: preferences.defaults, storage: storage)
         avatarCache = BotAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("SkiffBotAvatars", isDirectory: true))
         userAvatarCache = UserAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("UserAvatars", isDirectory: true))
+        auth.http.seats.state = self
         if transport == nil && !storage.isIsolated {
             networkMonitor.pathUpdateHandler = { [weak self] path in
                 let available = path.status == .satisfied
@@ -303,14 +309,19 @@ final class AppState: ObservableObject {
         }
     }
     deinit {
+        seatStream?.cancel()
         initialTransferRefresh?.cancel()
         networkMonitor.cancel(); notificationTask?.cancel(); syncTask?.cancel(); authRefreshTask?.cancel(); toastTask?.cancel(); pushRetryTask?.cancel()
         for task in avatarPulseTasks.values { task.cancel() }
     }
-    var signedIn: Bool { session != nil || preview }
+    var signedIn: Bool { (session != nil && !admission.blocked) || preview }
     var updateRequired: Bool { auth.http.upgrade.required || appUpdate?.force_update == true }
     var authScreenState: AuthScreenState {
         if updateRequired { return .updateRequired }
+        if !preview, session != nil {
+            if admission.blocked { return .seats }
+            if transportAccount == nil { return .loading }
+        }
         return loading ? .loading : (signedIn ? .signedIn : .signedOut)
     }
     var repository: Repository { Repository(auth: auth) }
@@ -331,6 +342,7 @@ final class AppState: ObservableObject {
     func perform(chatSession: String? = nil, concurrentChat: Bool = false, automatic: Bool = false,
                  retrySessionIDs: Set<String> = [], onFailure: (() -> Void)? = nil, _ action: () async throws -> Void) async -> Bool {
         let startedInScene = sceneGeneration
+        let epoch = admission.epoch
         if let chatSession {
             guard concurrentChat || !sendingConversationIDs.contains(chatSession) else { return false }
             sendingConversationCounts[chatSession, default: 0] += 1
@@ -359,10 +371,12 @@ final class AppState: ObservableObject {
             try await action()
             return true
         } catch SkiffError.expired {
+            guard epoch == admission.epoch else { return false }
             resetWorkspace()
             error = SkiffError.expired
             return false
         } catch {
+            guard epoch == admission.epoch else { return false }
             if automatic && (!sceneActive || MobileConnectionFailure.isTransient(error) || Task.isCancelled) {
                 requestSync(workspace: true, transfers: false, refreshNodes: retrySessionIDs.isEmpty,
                             refreshTasks: retrySessionIDs.isEmpty, refreshIdentity: retrySessionIDs.isEmpty,

@@ -234,6 +234,8 @@ final class Preferences: ObservableObject {
         case TransferError.folderUnavailable: text("无法访问接收文件夹，请重新选择。", "The receive folder is unavailable. Select it again.")
         case SkiffError.invalidGateway: text("连接地址无效。", "Invalid connection address.")
         case SkiffError.invalidCallback, SkiffError.noChallenge: text("登录验证已失效，请重新发送验证码。", "Sign-in session expired. Please request a new verification code.")
+        case SeatExit.drained: text("当前任务已完成，这台设备已按你的选择退出登录。", "The current task finished and this device was signed out as requested.")
+        case SeatExit.replaced: text("你已在另一台设备上确认退出这台设备。", "You signed out this device from another device.")
         case SkiffError.expired: text("登录已过期，请重新登录。", "Your session expired. Sign in again.")
         case SkiffError.storage: text("无法访问 Keychain。", "Keychain is unavailable.")
         case SkiffError.invalidNodeAlias: text("设备名称最多 60 个字符，不能含换行或控制字符。", "Device names can have at most 60 characters and no line breaks or control characters.")

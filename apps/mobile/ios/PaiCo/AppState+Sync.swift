@@ -40,7 +40,8 @@ extension AppState {
         if !deviceRemoved, sceneActive, transport == nil { transfers.startConnection(userID: account.user_id, name: name) }
     }
     func startAuthRefresh() {
-        guard sceneActive, authRefreshTask == nil, !preview, let identity = session else { return }
+        guard sceneActive, authRefreshTask == nil, !preview, let identity = session,
+              admission.phase != .cancelling, admission.phase != .cancelFailed else { return }
         let service = auth
         authRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -48,12 +49,12 @@ extension AppState {
                     let value = try await service.validSession()
                     // SSE cannot drive a delta until the first reload installs an account and cursor.
                     for delay in [1, 2, 4, 8, 15] {
-                        guard self?.workspace.account == nil else { break }
+                        guard self?.workspace.account == nil, self?.admission.blocked == false else { break }
                         try await Task.sleep(for: .seconds(delay))
                         guard let self else { return }
                         if self.busy { for await busy in self.$busy.values where !busy { break } }
                         guard !Task.isCancelled, self.sceneActive, self.session == identity else { return }
-                        guard self.workspace.account == nil else { break }
+                        guard self.workspace.account == nil, !self.admission.blocked else { break }
                         await self.refresh(automatic: true)
                     }
                     let delay = max(value.refreshToken == nil ? 1 : 5, value.expiresAt.timeIntervalSinceNow - (value.refreshToken == nil ? 0 : 120))
@@ -73,6 +74,7 @@ extension AppState {
         scene.active = active
         deviceTools.setForeground(active)
         if !active {
+            stopSeatStream()
             flushDrafts()
             authRefreshTask?.cancel(); authRefreshTask = nil
             stopNotifications()
@@ -97,6 +99,20 @@ extension AppState {
     // a possibly suspended stream. A new generation resets both backoff loops.
     func recoverConnectedWorkspace(restartNode: Bool = false) async {
         guard sceneActive, session != nil, !preview else { return }
+        if admission.watching {
+            let wasPending = admission.phase == .pending
+            stopSeatStream()
+            let epoch = admission.epoch
+            await refreshSeat(epoch: epoch)
+            guard epoch == admission.epoch, sceneActive else { return }
+            startSeatStream()
+            if wasPending && admission.phase == .active { return }
+        }
+        if admission.blocked {
+            if admission.phase == .checking { await refresh(automatic: true) }
+            if admission.phase == .pending { startAuthRefresh() }
+            return
+        }
         stopNotifications()
         // Entering background already stops the node socket. A brief inactive
         // phase (e.g. a system sheet) must not interrupt an active file transfer.
@@ -130,7 +146,7 @@ extension AppState {
         error = SkiffError.expired
     }
     func startNotifications() {
-        guard sceneActive, notificationTask == nil, !preview, let session,
+        guard !admission.blocked, sceneActive, notificationTask == nil, !preview, let session,
               let account = transportAccount else { return }
         let generation = streamGeneration
         let lastEventID = lastNotificationEventID
@@ -358,7 +374,7 @@ extension AppState {
                         let baseTools = AppState.deviceToolSnapshots(self.workspace.nodes)
                         var base = self.syncBase
                         if refreshIdentity {
-                            let account: Account = try await self.repository.get("/api/me")
+                            guard let account = try await self.readIdentity() else { return }
                             guard account.user_id == base.account?.user_id else { throw SkiffError.expired }
                             base.account = account
                         }

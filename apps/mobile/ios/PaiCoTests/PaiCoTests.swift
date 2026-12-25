@@ -8292,7 +8292,7 @@ final class PaiCoTests: XCTestCase {
                 }
             }
             await app.restore()
-            XCTAssertEqual(app.authScreenState, .signedIn)
+            XCTAssertEqual(app.authScreenState, failure == "/api/me" || failure == "switch" ? .loading : .signedIn)
             XCTAssertNil(app.workspace.account)
             XCTAssertNil(app.newRecord)
             if failure == "switch" {

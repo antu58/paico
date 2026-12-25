@@ -181,15 +181,21 @@ extension AppState {
     }
     func signOut() async {
         await perform {
+            stopSeatStream()
             hosts?.disconnect()
             deviceTools.detach()
             await unregisterPush()
+            if admission.phase == .active { try? await revokeSeat("logout", fields: [:], token: auth.validSession().token) }
             try await auth.logout()
             await resetWorkspace().value
         }
     }
     @discardableResult
-    func resetWorkspace() -> Task<Void, Never> {
+    func resetWorkspace(keepingSession: Bool = false) -> Task<Void, Never> {
+        stopSeatStream()
+        admission = SeatAdmission()
+        seatSubmitting = false
+        subscription = nil
         hosts?.reset(nil)
         deviceTools.detach()
 
@@ -204,7 +210,8 @@ extension AppState {
         lastNotificationEventID = nil
         initialAccount = nil
         approvalRequests.removeAll()
-        session = nil; identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
+        if !keepingSession { session = nil }
+        identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
         workspace = Workspace()
 
         zoneSync = nil

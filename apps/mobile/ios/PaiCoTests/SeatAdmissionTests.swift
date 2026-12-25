@@ -1,0 +1,57 @@
+import XCTest
+@testable import PaiCo
+
+final class SeatAdmissionTests: XCTestCase {
+    func testDeviceOrderAndWaiting() throws {
+        let data = Data("""
+        {"status":"pending","attempt_id":"abc","limit":20,"used":20,
+         "devices":[
+            {"seat_id":"w","name":"Web","kind":"web","seat_state":"active","connected":true,"busy":false,"recommended":true},
+            {"seat_id":"d","name":"Desk","kind":"desktop","seat_state":"draining","connected":true,"busy":true,"recommended":false},
+            {"seat_id":"t","name":"Tab","kind":"tablet","seat_state":"active","connected":false,"busy":false,"recommended":true}],
+         "waiting":{"seat_id":"d","name":"Desk","reservation_id":"r"}}
+        """.utf8)
+        let seat = try JSONDecoder().decode(Seat.self, from: data)
+        XCTAssertTrue(seat.complete)
+        XCTAssertEqual(seat.devices?.filter(\.recommended).map(\.id), ["w", "t"])
+        XCTAssertEqual(seat.devices?.filter { !$0.recommended }.map(\.id), ["d"])
+        var gate = SeatAdmission()
+        _ = gate.apply(seat, epoch: gate.epoch)
+        XCTAssertTrue(gate.blocked)
+        XCTAssertTrue(gate.watching)
+        XCTAssertEqual(gate.snapshot?.waiting?.reservation_id, "r")
+        let other = try JSONDecoder().decode(Seat.self, from: Data(#"{"status":"cancelled","attempt_id":"x"}"#.utf8))
+        XCTAssertEqual(gate.apply(other, epoch: gate.epoch), .none)
+        let evicted = try JSONDecoder().decode(Seat.self, from: Data(#"{"status":"evicted","reason":"evicted_by_swap"}"#.utf8))
+        XCTAssertEqual(gate.apply(evicted, epoch: gate.epoch), .exit)
+        gate.cancel()
+        XCTAssertFalse(gate.watching)
+        XCTAssertEqual(gate.apply(evicted, epoch: gate.epoch), .none)
+    }
+
+    func testActivation() throws {
+        var gate = SeatAdmission()
+        let epoch = gate.epoch
+        func value(_ fields: String) throws -> Seat { try JSONDecoder().decode(Seat.self, from: Data(fields.utf8)) }
+        let pending = try value(#"{"status":"pending","attempt_id":"a","limit":2,"used":2,"devices":[]}"#)
+        let committed = try value(#"{"status":"active","attempt_id":"a","activation_id":"x"}"#)
+        XCTAssertEqual(gate.apply(pending, epoch: epoch), .none)
+        for data in [#"{"status":"active","attempt_id":"a"}"#, #"{"status":"active","attempt_id":"a","activation_id":" "}"#,
+                     #"{"status":"active","attempt_id":"b","activation_id":"x"}"#] {
+            XCTAssertEqual(gate.apply(try value(data), epoch: epoch), .none)
+            XCTAssertEqual(gate.phase, .pending)
+        }
+        var cancelled = gate
+        cancelled.cancel()
+        XCTAssertEqual(cancelled.apply(committed, epoch: epoch), .none)
+        XCTAssertEqual(cancelled.apply(committed, epoch: cancelled.epoch), .none)
+        XCTAssertEqual(gate.apply(committed, epoch: epoch), .activate)
+        XCTAssertEqual(gate.apply(committed, epoch: epoch), .none)
+        XCTAssertEqual(gate.apply(pending, epoch: epoch), .none)
+        XCTAssertEqual(gate.phase, .active)
+        gate = SeatAdmission()
+        XCTAssertEqual(gate.apply(pending, epoch: gate.epoch), .none)
+        XCTAssertEqual(gate.apply(committed, epoch: epoch), .none)
+        XCTAssertEqual(gate.phase, .pending)
+    }
+}
