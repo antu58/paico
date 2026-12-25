@@ -11,7 +11,7 @@ export type VerificationReceipt = {identifier?: string};
 type Reauthenticate = (receipt: VerificationReceipt) => Promise<void>;
 
 export interface Profile {
-  id: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
+  id: string; sub?: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
 }
 export interface PanelProps {
   client: AccountClient;

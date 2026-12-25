@@ -16,6 +16,7 @@
 .ops-shell nav a[aria-current] { background: var(--selected); color: var(--text); font-weight: 500; }
 .ops-shell nav a[aria-current] svg { color: var(--accent-text); }
 .ops-shell main { padding: 30px max(28px, (100% - 1240px) / 2); overflow: auto; container-type: inline-size; }
+.ops-shell .ops-extension { padding-inline: 28px; }
 .ops-heading, .ops-actions, .ops-pages, .ops-toggle, .ops-import-mode, .ops-modal :is(.actions, .entity-row, .dialog-toolbar) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ops-heading, .ops-modal :is(.entity-row, .dialog-toolbar) { justify-content: space-between; gap: 14px; }
 .ops-heading { margin-bottom: 20px; }

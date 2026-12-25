@@ -1,15 +1,34 @@
+import type { UserRowAction, UserStatus } from "../components/HostExtensions";
 import { currentLanguage } from "../preferences";
 import { useCopyText } from "../components/useCopyText";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { PersonalToken } from "../api/account";
-import { Modal } from "../components/overlays";
+import { Modal, Popover } from "../components/overlays";
 import { resourcePath, t, writeJSON, type PanelProps, type Profile } from "./api";
 import { Button, ConfirmDialog, Field, PageHeader, Refresh, ResponsiveTable, Status, EmptyList, formatDate } from "./ui";
 
 const path = "/admin/users";
 const limit = 20;
-export function UsersPanel({client, profile, onError, notify}: PanelProps & {profile: Profile}) {
+function More({subject, actions}: {subject: string; actions: readonly UserRowAction[]}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [selected, select] = useState<string>();
+  const action = actions.find(a => a.id === selected);
+  const lang = currentLanguage();
+  const title = t("更多", "More");
+  return <>
+    <button ref={anchor} className="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{title}</button>
+    {open && <Popover className="agent-menu" anchor={anchor} label={title} placement="below" close={() => setOpen(false)}>
+      {actions.map(a => <button key={a.id} onClick={() => {setOpen(false); select(a.id);}}>{a.label[lang]}</button>)}
+    </Popover>}
+    {action && <action.Dialog subject={subject} lang={lang} close={() => select(undefined)}/>}
+  </>;
+}
+
+export function UsersPanel({client, profile, onError, notify, StatusExtra, rowActions}: PanelProps & {
+  profile: Profile; StatusExtra?: UserStatus; rowActions?: readonly UserRowAction[];
+}) {
   const [page, setPage] = useState({users: [] as Profile[], total: 0, offset: 0});
   const [busy, setBusy] = useState(true);
   const [create, setCreate] = useState(false);
@@ -43,8 +62,10 @@ export function UsersPanel({client, profile, onError, notify}: PanelProps & {pro
     {page.users.length ? <ResponsiveTable headers={headers}>{page.users.map(user => <tr key={user.id}>
       <td data-label={headers[0]}>{user.name}</td><td data-label={headers[1]}>{user.email || user.phone}</td>
       <td data-label={headers[2]}>{user.is_admin ? t("管理员", "Administrator") : t("用户", "User")}</td>
-      <td data-label={headers[3]}><Status active={!user.disabled}>{user.disabled ? t("已禁用", "Disabled") : t("正常", "Active")}</Status></td>
+      <td data-label={headers[3]}><Status active={!user.disabled}>{user.disabled ? t("已禁用", "Disabled") : t("正常", "Active")}</Status>
+        {StatusExtra && user.sub && <StatusExtra subject={user.sub} lang={currentLanguage()} />}</td>
       <td data-label={headers[4]} className="action-cell">
+        {user.sub && !!rowActions?.length && <More key={user.sub} subject={user.sub} actions={rowActions}/>}
         {!user.disabled && <Button appearance="quiet" disabled={busy} onClick={() => setTokenUser(user)}>{t("访问令牌", "Tokens")}</Button>}
         <Button disabled={busy || user.id === profile.id} onClick={() => user.disabled ? void save(user.id, {disabled: false}) : setTarget(user)}>{user.disabled ? t("启用", "Enable") : disable}</Button>
       </td>

@@ -1,5 +1,5 @@
 import {HostAcquisition,acquisitionLifetime} from "./useHostAcquisition";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, type LucideIcon } from "lucide-react";
 import { useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
 import type { ExtensionKey } from "../api/hostSnapshot";
 import type { HostSync } from "../api/hostSync";
@@ -22,32 +22,50 @@ const permissions = {
   "node.detail":"node_detail",
   "node.list.banner":"node.list.banner",
   "account.extensions":"account_extensions",
-  "operations.panels":"operations_panels",
 } as const satisfies Record<string,ExtensionKey>;
 type Slot = keyof typeof permissions;
 type Context = {lang: Lang} & (
   | {slot:"node.detail"; nodeId:string}
-  | {slot:"operations.panels"; administrator:boolean}
-  | {slot:Exclude<Slot,"node.detail" | "operations.panels">}
+  | {slot:Exclude<Slot,"node.detail">}
 );
 type Entry="host.acquire"|"node.list.banner";
 type EntryProps={slot:Entry;lang:Lang;onHostAcquired:(nodeId:string)=>void};
+export type OperationsPanel = {
+  id: string;
+  label: Record<Lang, string>;
+  icon: LucideIcon;
+  Panel: ComponentType<{lang: Lang}>;
+};
+export type UserRowAction = {
+  id: string;
+  label: Record<Lang, string>;
+  Dialog: ComponentType<{subject: string; lang: Lang; close: () => void}>;
+};
+export type UserStatus = ComponentType<{subject: string; lang: Lang}>;
 export type HostExtensions = {
   sync: HostSync;
   registered?: Readonly<Partial<Record<Exclude<Slot,"node.detail"|Entry>,ComponentType<Context>> & Record<Entry,ComponentType<EntryProps>>> & {
+    "operations.panels"?: readonly OperationsPanel[];
+    "operations.userStatus"?: UserStatus;
+    "operations.userRowActions"?: readonly UserRowAction[];
     // A pure resolver returns the complete agent section or declines this node.
     "node.detail"?: (context: Extract<Context,{slot:"node.detail"}> & {deviceType:string}) => ReactElement | null;
   }>;
 };
+
+const idle = () => () => {};
+export function useOperationsExtensions(extensions: HostExtensions | undefined, administrator: boolean) {
+  const sync = extensions?.sync;
+  const state = useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed);
+  if (administrator && !desktop && state?.onboarding.extensions.operations_panels === true) return extensions?.registered;
+}
 
 // The build entry supplies component references. The network can only grant
 // a named slot and can never supply markup, scripts or a destination.
 export function HostExtension({extensions,children=null,...context}: Context & {extensions: HostExtensions;children?:ReactElement|null}) {
   const {sync,registered} = extensions;
   const key = context.slot;
-  // Keep mounted customer views, never an operations grant, across a transport gap.
-  const state = useSyncExternalStore(sync.observe, () => key==="account.extensions" ? sync.snapshot :
-    key==="operations.panels" ? sync.confirmed : sync.deviceDisplay);
+  const state = useSyncExternalStore(sync.observe, () => key==="account.extensions" ? sync.snapshot : sync.deviceDisplay);
   const accept=useContext(HostAcquisition);
   const granted=state?.onboarding.extensions[permissions[key]]===true;
   const lease=useMemo(()=>({until:Infinity,used:false}),[key,accept,granted]);
@@ -69,7 +87,6 @@ export function HostExtension({extensions,children=null,...context}: Context & {
     const section=registered[key]?.({...context,deviceType:device.device_type});
     return isValidElement(section) ? section : children;
   }
-  if (context.slot === "operations.panels" && (desktop || !context.administrator)) return null;
   const Component = registered[key];
   return Component ? <Component key={sync.session} {...context}/> : null;
 }
