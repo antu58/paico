@@ -130,7 +130,7 @@ remotion-dev/remotion#7099。
 实测方法（渲后做，同管线量准一次通用）：
 
 ```bash
-ffmpeg -i out/promo.mp4 -vn -acodec pcm_s16le /tmp/render-audio.wav
+ffmpeg -i out/promo.mp4 -vn -acodec pcm_s16le out/render-audio.wav
 ```
 
 拿 2–3 个尖锐 SFX 的**原文件**对渲出音轨做归一化交叉相关（numpy

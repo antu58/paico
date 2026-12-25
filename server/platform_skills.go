@@ -563,8 +563,8 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		{"okf-generate", "OKF 文档生成", "生成与维护 OKF 知识文档", "developer", []string{"文档", "开发", "通用"}},
 		{"okf-consume", "OKF 文档消费", "查询与理解 OKF 知识文档", "general", []string{"文档", "通用"}},
 		{"okf-audit", "OKF 文档审查", "检查文档质量与代码一致性", "developer", []string{"文档", "审查", "开发"}},
-		{"ui-auto-test", "UI 自动化测试", "跨平台界面自动化测试", "qa", []string{"测试", "自动化", "UI"}},
-		{"flow-closure-audit", "业务逻辑闭环审查", "审查业务流程闭环与跨端一致性", "qa", []string{"测试", "审查", "通用"}},
+		{"engineering-ops", "工程运维", "核对环境配置与部署差异，排查故障，验证备份、升级和回退", "ops", []string{"运维", "部署", "开发"}},
+		{"engineering-test", "工程测试", "维护测试清单，按需求定向回归并核验发版准出证据", "qa", []string{"测试", "质量", "开发"}},
 		{"video-shotcraft", "产品宣传视频制作（Video Shotcraft）", "用真实页面、Remotion、镜头卡与 Ink Press 模板制作产品宣传片，支持配乐与音效对齐。", "design", []string{"视频", "宣传片", "设计"}},
 	}
 	// Only localize metadata on first import. The packaged documents and any
@@ -574,13 +574,13 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 			name, description string
 			tags              []string
 		}{
-			paicoDesignSeedSlug:  {"PaiCo Design Style", "Interface guidelines for Web, Electron, iOS, iPadOS and Android", []string{"Design", "UI", "General"}},
-			"okf-generate":       {"Write OKF docs", "Create and maintain OKF knowledge bundles", []string{"Docs", "Development", "General"}},
-			"okf-consume":        {"Read OKF docs", "Find and understand OKF knowledge", []string{"Docs", "General"}},
-			"okf-audit":          {"Audit OKF docs", "Check document quality and consistency with code", []string{"Docs", "Review", "Development"}},
-			"ui-auto-test":       {"UI automation", "Cross-platform UI testing and visual review", []string{"Testing", "Automation", "UI"}},
-			"flow-closure-audit": {"Workflow audit", "Review workflows and cross-platform consistency", []string{"Testing", "Review", "General"}},
-			"video-shotcraft":    {"Video Shotcraft", "Make product videos from real pages with Remotion, shot cards, music and sound effects", []string{"Video", "Marketing", "Design"}},
+			paicoDesignSeedSlug: {"PaiCo Design Style", "Interface guidelines for Web, Electron, iOS, iPadOS and Android", []string{"Design", "UI", "General"}},
+			"okf-generate":      {"Write OKF docs", "Create and maintain OKF knowledge bundles", []string{"Docs", "Development", "General"}},
+			"okf-consume":       {"Read OKF docs", "Find and understand OKF knowledge", []string{"Docs", "General"}},
+			"okf-audit":         {"Audit OKF docs", "Check document quality and consistency with code", []string{"Docs", "Review", "Development"}},
+			"engineering-ops":   {"Engineering Operations", "Check deployment drift, troubleshoot incidents and verify backups, upgrades and rollbacks", []string{"Ops", "Deployment", "Development"}},
+			"engineering-test":  {"Engineering Testing", "Maintain test checklists, run targeted regressions and verify release readiness", []string{"Testing", "Quality", "Development"}},
+			"video-shotcraft":   {"Video Shotcraft", "Make product videos from real pages with Remotion, shot cards, music and sound effects", []string{"Video", "Marketing", "Design"}},
 		}
 		for i, seed := range seeds {
 			if copy, ok := labels[seed.slug]; ok {
@@ -590,6 +590,18 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 	}
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()
+	tx(ctx, a.db, func(t *sql.Tx) {
+		rows, err := t.QueryContext(ctx, `DELETE FROM recommended_skills WHERE source_type='builtin_seed'
+			AND slug IN ('ui-auto-test','flow-closure-audit') RETURNING id`)
+		must(err)
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			must(rows.Scan(&key))
+			onTransactionCommit(t, detachSkillFiles(t, skillDirectory(a.root, "_platform", "recommended-skills"), safeID(key)))
+		}
+		must(rows.Err())
+	})
 	for idx, seed := range seeds {
 		var cleanup func()
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -598,9 +610,15 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 			n, err := res.RowsAffected()
 			must(err)
 			skipImport := n == 0 || exists(ctx, t, "SELECT 1 FROM recommended_skills WHERE slug=$1", seed.slug)
-			if !skipImport && seed.slug == paicoDesignSeedSlug && exists(ctx, t, "SELECT 1 FROM platform_settings WHERE key='recommended_skill_seed:'||$1", previousDesignSeedSlug) {
-				cleanup = a.upgradeDesignSeed(ctx, t, seed.description)
-				skipImport = true
+			if seed.slug == paicoDesignSeedSlug {
+				slug := seed.slug
+				if !skipImport && exists(ctx, t, `SELECT 1 FROM platform_settings WHERE key='recommended_skill_seed:'||$1
+					UNION ALL SELECT 1 FROM recommended_skills WHERE slug=$1 AND source_type='builtin_seed' AND source_ref=$1`, previousDesignSeedSlug) {
+					slug, skipImport = previousDesignSeedSlug, true
+				}
+				if skipImport {
+					cleanup = a.upgradeDesignSeed(ctx, t, slug, seed.description)
+				}
 			}
 			if skipImport {
 				exec(ctx, t, "UPDATE recommended_skills SET tags=$2,updated_at=now() WHERE source_type='builtin_seed' AND slug=$1 AND COALESCE(array_length(tags,1),0)=0", seed.slug, pq.Array(seed.tags))

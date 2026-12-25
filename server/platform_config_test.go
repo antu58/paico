@@ -173,7 +173,7 @@ func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 
 func TestPaicoDesignRecommendedPackage(t *testing.T) {
 	body, files := loadRecommendedSeed(paicoDesignSeedSlug)
-	if !strings.HasPrefix(body, "---\nname: "+paicoDesignSeedSlug+"\n") || !strings.Contains(body, "\n# PaiCo设计风格\n") {
+	if !strings.HasPrefix(body, "---\nname: "+paicoDesignSeedSlug+"\n") || !strings.Contains(body, "\n# PaiCo设计风格\n") || !strings.Contains(body, `version: "2.2.0"`) {
 		t.Fatal("unexpected design slug or title")
 	}
 	if len(skillFileManifest(files)) != 4 {
@@ -244,6 +244,54 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 		ref := got["files"].([]any)[0].(map[string]any)
 		if ref["path"] != "references/custom.md" || ref["content"] != "Custom reference" {
 			t.Fatal("upgrade changed the administrator's reference")
+		}
+	})
+	t.Run("refresh registered paico stock only", func(t *testing.T) {
+		a := platformTestApp(t)
+		a.initRecommendedSkills(ctx)
+		// Stock 2.1.0 from 704e4afd, including its last reference-only revision.
+		const oldHash = "4b13cd693d33a7b35d02bd13e12ef680bcad005ffb7a3eb5a0ccf24d47d3fa69"
+		manifest := []protocol.SkillReference{
+			{Path: "references/DESIGN.md", Size: 6870, Hash: "3d9226035a0a5592e8c5656c2fa0f99b99cccff35f57ea4e1de2154480f2117e"},
+			{Path: "references/cross-platform-craft.md", Size: 5261, Hash: "b7c7c40232001592da0c517d770aa43b9f57f3283f5d95cfd57b5c991b6e00e9"},
+			{Path: "references/visual-craft.md", Size: 3770, Hash: "5317e43dff4aeac425e785654bebb0dbb02821d5c79bf73ff301e395faa9c37b"},
+			{Path: "references/workspace-patterns.md", Size: 15096, Hash: "97e1ec027657729d6005a0e51ba470cf50c68cc6bca692eba9308a1f0dcea872"},
+		}
+		var key string
+		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", paicoDesignSeedSlug).Scan(&key))
+		reset := func(source, hash string) {
+			exec(ctx, a.db, `UPDATE recommended_skills SET name='Custom',enabled=false,source_type=$2,content='previous',content_hash=$3,references_manifest=$4 WHERE id=$1`, key, source, hash, string(mustJSON(manifest)))
+			a.initRecommendedSkills(ctx)
+		}
+		assertPreserved := func(source, hash string) {
+			t.Helper()
+			reset(source, hash)
+			if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND content='previous' AND references_manifest=$2", key, string(mustJSON(manifest))) {
+				t.Fatal("overwrote an administrator edit")
+			}
+		}
+		assertPreserved("manual", oldHash)
+		assertPreserved("builtin_seed", digest("previous"))
+		stock := manifest[0].Hash
+		manifest[0].Hash = digest("edited")
+		assertPreserved("builtin_seed", oldHash)
+		manifest[0].Hash = stock
+		reset("builtin_seed", oldHash)
+		a.initRecommendedSkills(ctx)
+		body, files := loadRecommendedSeed(paicoDesignSeedSlug)
+		refs := skillFileManifest(files)
+		if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND content=$2 AND content_hash=$3 AND references_manifest=$4 AND name='Custom' AND NOT enabled", key, body, digest(body), string(mustJSON(refs))) {
+			t.Fatal("registered stock package not refreshed in place")
+		}
+		readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", key, "files"), refs)
+	})
+	t.Run("recognize legacy seed without registration", func(t *testing.T) {
+		a := platformTestApp(t)
+		key := createPrevious(a, input{"content": mustJSON("# Custom")}, nil)
+		exec(ctx, a.db, "DELETE FROM platform_settings WHERE key='recommended_skill_seed:'||$1", previousDesignSeedSlug)
+		a.initRecommendedSkills(ctx)
+		if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND slug=$2 AND content='# Custom'", key, paicoDesignSeedSlug) {
+			t.Fatal("duplicated an unregistered legacy seed instead of migrating it")
 		}
 	})
 	t.Run("keep deleted seed absent", func(t *testing.T) {

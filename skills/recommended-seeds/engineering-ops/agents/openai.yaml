@@ -1,0 +1,4 @@
+interface:
+  display_name: "工程运维"
+  short_description: "核对环境契约与声明漂移，只读排障，验证备份、受控变更与回退，隔离凭据和记录"
+  default_prompt: "使用 $engineering-ops 只读核对目标环境的声明漂移、备份可恢复性与回退条件，列出准出阻塞项。"

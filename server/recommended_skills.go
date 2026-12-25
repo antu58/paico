@@ -24,7 +24,7 @@ func loadRecommendedSeed(slug string) (string, map[string][]byte) {
 	body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	must(err)
 	files := map[string][]byte{}
-	for _, sub := range []string{"references", "scripts"} {
+	for _, sub := range []string{"references", "scripts", "assets", "agents"} {
 		if _, err := os.Stat(filepath.Join(dir, sub)); os.IsNotExist(err) {
 			continue
 		}
@@ -48,25 +48,50 @@ func loadRecommendedSeed(slug string) (string, map[string][]byte) {
 	return string(body), files
 }
 
-func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, description string) func() {
+func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, slug, description string) func() {
 	var key, hash string
 	var raw []byte
 	err := t.QueryRowContext(ctx, `SELECT id,content_hash,references_manifest FROM recommended_skills
-		WHERE slug=$1 AND source_type='builtin_seed' AND source_ref=$1 FOR UPDATE`, previousDesignSeedSlug).Scan(&key, &hash, &raw)
+		WHERE slug=$1 AND source_type='builtin_seed' AND source_ref=$1 FOR UPDATE`, slug).Scan(&key, &hash, &raw)
 	if err == sql.ErrNoRows {
 		// Carry the seed registration forward even if an administrator deleted the entry.
 		return nil
 	}
 	must(err)
 	// Keep the catalog ID so installed copies and their version snapshots stay linked.
-	exec(ctx, t, `UPDATE recommended_skills SET slug=$2,source_ref=$2,
+	if slug == previousDesignSeedSlug {
+		exec(ctx, t, `UPDATE recommended_skills SET slug=$2,source_ref=$2,
 		description=CASE WHEN description='跨平台界面设计规范' THEN $3 ELSE description END,updated_at=now() WHERE id=$1`, key, paicoDesignSeedSlug, description)
+	}
 	var refs []protocol.SkillReference
 	must(json.Unmarshal(raw, &refs))
-	// Published v1 packages had two manifests. Refresh only the stock text and files.
+	// Admin edits can retain builtin_seed. Match the complete published package,
+	// including reference-only revisions (v1, then v2.0–2.1 in Git order).
 	switch digest(hash + string(mustJSON(refs))) {
 	case "e3d55598925eeb571b50c706f49475078b4f36de9350d90c00016af7ec73f114",
-		"fc8a859e0c8b3ffde3076ac82e9ecf925b3b492436e841fd07207b02882385f9":
+		"fc8a859e0c8b3ffde3076ac82e9ecf925b3b492436e841fd07207b02882385f9",
+		"f52d789a80beef07f9a3b2e5178caba74d8ba4c99915d1d02a18df62c469789b",
+		"08129f6af41f8c69015b3cd7482c4abe048f3122d1ec2fd0f55ef759e284137e",
+		"196fb21c2bf289a9100bef9a5c47cf5aef9a4239d04e5b87ea34184b29246f51",
+		"5731d635d88e7234768fbdb4c26fce0c600d09699c6e5ede143eb37f6da4807c",
+		"dc92114326cc9e392a10ffc823b86f993d6b9b2615c7e835ed3f1f4b00b5e4b3",
+		"67c40220bf56d32f8681d9a58629c0293fd0fdd8241f0875993b063cc0d0392f",
+		"5111b43397d5db98add0e035ae4e515a0e42fa7c75a9a0262c369faf85e5fd2f",
+		"78923c00fa23dd31e364dcd55f31571e632b2e9e6cd03474c179b62a5e1ac44f",
+		"5850aa2257e016115e66fc06b87a1bd4e872b2a51173efcb8e0def58dd0ee2f2",
+		"6d89caf4bdb97c46bd7a7c409a5aac02c0cfcb7009e92584aa29820f34a36449",
+		"b7a532185c8dfdcc92b94a1ebcbbaa37f0e500fc043f5b8c56d6077d487e16be",
+		"24549bd95c512f2cfaffb583a79f49f3ebd6d201f86e8a96e183594627ef6790",
+		"1f87f58eeb2f3a6276f191223d1f8a0e69547c2c0abc77dffc2657bc203b0fa1",
+		"7e82cff933611af4e56d2e8682d1dbb7b0d9f8b6c71943451bf066a8657fe954",
+		"7d74cb9984df5c456f4447f57f314cec7e47e893c54d15166e3374ffbd1cc87e",
+		"506dded0d091102b08e5dda04e97f686438bef0b929ede3ef0d85bfc36deead6",
+		"1de8f8a5ad78bd68da72b1c4a9856d560532384ef768b01f4f5bb3d5a92baac3",
+		"57d07cdc8f55021d5386962f66b7e703aeb319b6f17b6b8903c35a8fa6ca4a22",
+		"37d6e6453bc0cbc4417b2effe056e062b78340a1c74a36890ecb3130158fcf72",
+		"b4a16c241b5a16e9e005a3a219b4d69020a5f47c6cc25cdc42ee2e8e2930b373",
+		"7390ff0ff584d607f3150f8df3833e7b64617f55763393f330f7b47a878b9c32",
+		"a5698b043f3358c009999809c6d400cad9dc48eb816aa338bb4007b14246173a":
 		body, files := loadRecommendedSeed(paicoDesignSeedSlug)
 		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)
 	}
