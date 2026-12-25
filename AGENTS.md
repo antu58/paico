@@ -26,7 +26,8 @@
 
 ## 测试与运维
 
-按 [测试章程](TESTING.md) 和 [业务索引](tests/index.md) 选测，单条足够不跑整组。改需求先改清单；修缺陷补反例与脱敏回放。记录隔离和严格校验使用已安装的 `engineering-test`，不把技能脚本复制进仓库。
+改需求、修 Bug、选测回归、补用例或发版准出时，先加载 `engineering-test` Skill，按 [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md) 定向执行。
+改需求先改清单，修缺陷补反例与脱敏回放；单条足够不跑整组。记录与校验使用已安装的 Skill 脚本，不复制进仓库。
 
 连接环境、部署、备份、升级与回退先读 [OPS.md](OPS.md)，按 `engineering-ops` 核对隔离。凭据仅存本地 `.ops.local/` 或受控外部来源，运维与测试记录分开。
 
