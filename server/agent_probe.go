@@ -96,20 +96,30 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	multi := p.Engine == "pi-agent" || p.Engine == "opencode"
 	qualified := false
 	for _, model := range input.Models {
-		if multi && model.Provider != "" && model.Model != "" {
-			qualified = true
-		}
 		if model.ID == "" {
 			model.ID, model.Name = model.Model, model.ModelLabel
 			if multi {
 				model.ID = model.Provider + "/" + model.Model
 			}
 		}
-		if len(p.Models) >= protocol.MaxAgentModelCapabilities || !protocol.ValidAgentModelID(model.ID) || seen[model.ID] {
+		if len(p.Models) >= protocol.MaxAgentModelCapabilities || !protocol.ValidAgentModelID(model.ID) {
 			continue
 		}
-		seen[model.ID] = true
-		m := protocol.AgentModelCapability{ID: model.ID, Name: model.Name}
+		if model.Provider != "" && (!protocol.ValidProvider(model.Provider) || multi && (!protocol.ValidAgentModelID(model.Model) || model.ID != model.Provider+"/"+model.Model) || !multi && model.Model != "" && model.Model != model.ID) {
+			continue
+		}
+		key := model.ID
+		if p.Engine == "codex" {
+			key = firstConfigured(model.Provider, "openai") + "\x00" + model.ID
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		qualified = qualified || model.Provider != ""
+		m := protocol.AgentModelCapability{ID: model.ID, Name: firstConfigured(model.Name, model.ModelLabel)}
+		m.Provider, m.ProviderLabel, m.CustomProvider = model.Provider, model.ProviderLabel, model.CustomProvider
+		m.Thinking, m.Speed = model.Thinking, model.Speed
 		if len(m.Name) > 128 || m.Name == "" || strings.ContainsAny(m.Name, "/\\\x00\r\n\t") {
 			m.Name = m.ID
 		}

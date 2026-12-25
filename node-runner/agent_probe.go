@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -157,22 +156,6 @@ func hasAuthFields(v map[string]any) bool {
 		}
 	}
 	return false
-}
-
-var tomlSetting = regexp.MustCompile(`^\s*(model|model_reasoning_effort)\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?$`)
-
-func probeTOML(path string) map[string]string {
-	result := map[string]string{}
-	s := bufio.NewScanner(bytes.NewReader(readProbeFile(path)))
-	for s.Scan() {
-		if strings.HasPrefix(strings.TrimSpace(s.Text()), "[") {
-			break
-		}
-		if m := tomlSetting.FindStringSubmatch(s.Text()); m != nil {
-			result[m[1]] = m[2] + m[3]
-		}
-	}
-	return result
 }
 
 type modelDiscovery struct {
@@ -614,6 +597,8 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	home := progressFirst(e.home, managedHome())
 	root := func(parts ...string) string { return filepath.Join(append([]string{home}, parts...)...) }
 	d := modelDiscovery{thinking: map[string][]string{}, speeds: map[string][]string{}}
+	var channel codexChannel
+	var providers map[string]any
 	ready := false
 	switch name {
 	case "codex":
@@ -622,14 +607,25 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 			return p
 		}
 		ready = len(probeJSONFile(filepath.Join(dir, "auth.json"))) > 0 || hasEnv("OPENAI_API_KEY")
-		cfg := probeTOML(filepath.Join(dir, "config.toml"))
-		d.defaultModel, d.defaultThinking = cfg["model"], cfg["model_reasoning_effort"]
-		d.codexModels(probeJSONFile(filepath.Join(dir, "models_cache.json"))["models"])
+		var valid bool
+		channel, valid = activeCodexChannel()
+		if !valid {
+			return p
+		}
+		d.defaultModel, d.defaultThinking = channel.Model, channel.Thinking
+		cache := probeJSONFile(filepath.Join(dir, "models_cache.json"))
+		if source := field(cache, "model_provider"); source == channel.ID || source == "" && channel.ID == "openai" {
+			d.codexModels(cache["models"], "")
+		} else if source == "" && channel.Model != "" {
+			// A legacy cache has no provider tag. Only the model explicitly
+			// configured for this channel can be matched to its local entry.
+			d.codexModels(cache["models"], channel.Model)
+		}
 		// Device login need not create a cache. Ask this exact binary for
 		// its offline catalog, without a network request or an inference.
-		if !localOnly && e.managed == "codex" && len(d.models) == 0 {
+		if channel.ID == "openai" && !localOnly && e.managed == "codex" && len(d.models) == 0 {
 			if out, err := managedCommand(ctx, e, "debug", "models", "--bundled"); err == nil {
-				d.codexModels(probeJSON([]byte(out))["models"])
+				d.codexModels(probeJSON([]byte(out))["models"], "")
 			}
 		}
 	case "claude":
@@ -698,6 +694,18 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	case "pi-agent":
 		if e.managed != "" && !localOnly {
 			d.piModels(ctx, e)
+			providers, _ = probeJSONFile(root(".pi", "agent", "models.json"))["providers"].(map[string]any)
+			for id, v := range providers {
+				cfg, _ := v.(map[string]any)
+				models, _ := cfg["models"].([]any)
+				for _, row := range models {
+					m, _ := row.(map[string]any)
+					key := id + "/" + field(m, "id")
+					if slices.Contains(d.models, key) {
+						d.addNamed(key, field(m, "name"))
+					}
+				}
+			}
 			ready = len(d.models) > 0
 			cfg := probeJSONFile(root(".pi", "agent", "settings.json"))
 			if model := field(cfg, "defaultProvider") + "/" + field(cfg, "defaultModel"); slices.Contains(d.models, model) {
@@ -707,7 +715,9 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		}
 	case "opencode":
 		if e.managed != "" && !localOnly {
-			ready = d.openCodeModels(ctx, e, probeJSONFile(root(".config", "opencode", "opencode.json")))
+			cfg := probeJSONFile(root(".config", "opencode", "opencode.json"))
+			providers, _ = cfg["provider"].(map[string]any)
+			ready = d.openCodeModels(ctx, e, cfg)
 		}
 	case "qwen":
 		cfg := probeJSONFile(root(".qwen", "settings.json"))
@@ -754,7 +764,18 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	if e.home != "" && len(managedTools[name].authFiles) > 0 {
 		clean := newWorkerSummary(name, nil, "")
 		clean.secrets = cliSecrets(home, name)
-		d.models = slices.DeleteFunc(d.models, func(id string) bool { return clean.redactCredentials(id) != id })
+		d.models = slices.DeleteFunc(d.models, func(id string) bool {
+			if clean.redactCredentials(d.names[id]) != d.names[id] {
+				delete(d.names, id)
+			}
+			return clean.redactCredentials(id) != id
+		})
+		for id, v := range providers {
+			cfg, _ := v.(map[string]any)
+			if s := field(cfg, "name"); clean.redactCredentials(s) != s {
+				delete(providers, id)
+			}
+		}
 		if clean.redactCredentials(d.defaultModel) != d.defaultModel {
 			d.defaultModel = ""
 		}
@@ -831,7 +852,15 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		if id == d.defaultModel {
 			p.DefaultThinking = effort
 		}
-		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: progressFirst(d.names[id], id), IsDefault: id == d.defaultModel, SupportedThinkingLevels: supported, DefaultThinking: effort, ModelOption: protocol.ModelOption{SpeedLevels: d.speeds[id]}})
+		opt := protocol.ModelOption{SpeedLevels: d.speeds[id]}
+		if name == "codex" {
+			opt.Provider, opt.ProviderLabel, opt.CustomProvider = channel.ID, channel.Name, channel.ID != "openai"
+		} else if provider, _, ok := strings.Cut(id, "/"); ok {
+			if cfg, ok := providers[provider].(map[string]any); ok {
+				opt.ProviderLabel, opt.CustomProvider = field(cfg, "name"), true
+			}
+		}
+		p.Models = append(p.Models, protocol.AgentModelCapability{ID: id, Name: progressFirst(d.names[id], id), IsDefault: id == d.defaultModel, SupportedThinkingLevels: supported, DefaultThinking: effort, ModelOption: opt})
 	}
 	p.PopulateModels()
 	return p
@@ -863,6 +892,10 @@ func reportAgentProbes(ctx context.Context, c config, localOnly bool) (*[]string
 }
 
 func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, cache *agyModelsCache) (*[]string, *[]protocol.AgentProbeStatus) {
+	return scanAgentModels(ctx, c, localOnly, cache, nil)
+}
+
+func scanAgentModels(ctx context.Context, c config, localOnly bool, cache *agyModelsCache, entry *protocol.ModelRegistration) (*[]string, *[]protocol.AgentProbeStatus) {
 	discovery := c.discovery
 	if discovery == nil {
 		discovery = &agentDiscovery{}
@@ -881,6 +914,11 @@ func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, c
 		}
 	}
 	if ctx.Err() == nil {
+		discovery.preferences.Lock()
+		defer discovery.preferences.Unlock()
+		if !c.modelPreferences(statuses, entry) && entry != nil {
+			return nil, nil
+		}
 		discovery.publish(seq, &result, &statuses)
 	}
 	return &result, &statuses

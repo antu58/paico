@@ -3,6 +3,8 @@ package protocol
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -16,7 +18,9 @@ type ModelQuery struct {
 }
 type ModelResolution struct {
 	ModelSelection
-	Source string `json:"source"`
+	ProviderLabel string `json:"provider_label"`
+	ModelLabel    string `json:"model_label"`
+	Source        string `json:"source"`
 }
 
 func CodexSpeed(s string) bool {
@@ -39,6 +43,36 @@ type ModelSelection struct {
 
 var providerLabels = map[string]string{"openai": "OpenAI", "openai-codex": "OpenAI Codex", "anthropic": "Anthropic", "google": "Google", "alibaba": "Alibaba Cloud", "moonshot": "Moonshot AI", "deepseek": "DeepSeek"}
 
+type ModelRegistration struct {
+	ModelSelection
+	ProviderName string `json:"provider_name"`
+}
+
+func PublicLabel(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= 60 &&
+		!strings.ContainsAny(s, "/\\\u2028\u2029") && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+}
+
+func ValidProvider(s string) bool { return ValidAgentModelID(s) && !strings.Contains(s, "/") }
+
+func (m ModelOption) Accepts(r ModelRegistration) bool {
+	return m.CustomProvider && m.Engine == r.Engine && m.Provider == r.Provider && m.Model == r.Model &&
+		(r.Thinking == "" || r.Thinking == m.Thinking || slices.Contains(m.ThinkingLevels, r.Thinking)) &&
+		(r.Speed == "" || r.Speed == m.Speed || slices.Contains(m.SpeedLevels, r.Speed))
+}
+
+func SuggestedLevel(levels []string, neutral string, preferences ...string) string {
+	for _, v := range preferences {
+		if slices.Contains(levels, v) {
+			return v
+		}
+	}
+	if len(levels) > 0 {
+		return levels[0]
+	}
+	return neutral
+}
+
 func (p *AgentProbeStatus) PopulateModels() {
 	for i := range p.Models {
 		m := &p.Models[i]
@@ -50,7 +84,9 @@ func (p *AgentProbeStatus) PopulateModels() {
 				m.ModelLabel = m.Model
 			}
 		case "codex":
-			m.Provider = "openai"
+			if m.Provider == "" {
+				m.Provider = "openai"
+			}
 		case "claude":
 			m.Provider = "anthropic"
 		case "gemini", "agy":
@@ -62,7 +98,10 @@ func (p *AgentProbeStatus) PopulateModels() {
 		default:
 			m.Provider = p.Engine
 		}
-		m.ProviderLabel = providerLabels[m.Provider]
+		m.CustomProvider = m.CustomProvider && providerLabels[m.Provider] == "" && (p.Engine == "codex" || p.Engine == "pi-agent" || p.Engine == "opencode")
+		if !PublicLabel(m.ProviderLabel) || m.ProviderLabel == m.Provider {
+			m.ProviderLabel = providerLabels[m.Provider]
+		}
 		if m.ProviderLabel == "" {
 			m.ProviderLabel = m.Provider
 		}
@@ -70,6 +109,8 @@ func (p *AgentProbeStatus) PopulateModels() {
 		if m.SpeedLevels == nil {
 			m.SpeedLevels = []string{}
 		}
+		m.Thinking = SuggestedLevel(m.ThinkingLevels, "off", m.Thinking, m.DefaultThinking, p.DefaultThinking, "medium")
+		m.Speed = SuggestedLevel(m.SpeedLevels, "standard", m.Speed, "standard", "default")
 		m.SupportsChat, m.SupportsWorker = p.SupportsChat, p.Runnable
 	}
 }

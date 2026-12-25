@@ -172,3 +172,141 @@ it("dismisses once without a device lease and requires an explicit negative rece
   reply({status:200,body:{}});
   await expect(command.dismissGuide(signal)).rejects.toThrow();
 });
+
+const channel={engine:"codex",provider:"channel-7",model:"gpt-6.3-sol"};
+const levels={thinking:"high",speed:"fast"};
+const registration={...channel,...levels,provider_name:"飞天橙子"};
+const receipt={...channel,...levels,custom_provider:true,provider_label:"飞天橙子",model_label:"GPT-6.3 Sol",thinking_levels:["medium","high"],
+  speed_levels:["default","fast"],supports_chat:true,supports_worker:true};
+function modelState() {
+  const sample=vectors.complete.body;
+  return decodeHosts({...sample,nodes:[{...sample.nodes[0],capabilities:{...sample.nodes[0].capabilities,register_models:true},model_catalog:[receipt]}]});
+}
+
+it("registers and renames by exact source, never writes defaults or forwards unrelated metadata",async()=>{
+  const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
+  const input={...registration,custom_provider:true,provider_label:"untrusted",extra:"ignored",supports_chat:false,speed_levels:["fast"]};
+  reply({status:200,body:receipt});
+  expect(await command.registerModel(node,input,signal)).toEqual(receipt);
+  const [path,init,replay]=fetcher.mock.lastCall!;
+  expect(path).toBe("/api/v1/nodes/"+node.node_id+"/models");
+  expect(init.method).toBe("PUT");
+  expect(JSON.parse(init.body)).toStrictEqual(registration);
+  expect(replay).toBe(false);
+  const added={...channel,provider:"channel-8",provider_name:"New"};
+  reply({status:200,body:{...receipt,provider:added.provider,provider_label:"New"}});
+  await command.registerModel(node,added,signal);
+  expect(JSON.parse(fetcher.mock.lastCall![1].body)).toStrictEqual(added);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("blocks invalid names, capabilities and stale registration requests before sending",async()=>{
+  const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
+  const write=(patch:Partial<typeof registration>)=>command.registerModel(node,{...registration,...patch},signal);
+  for(const provider_name of [" ","a\nb","a\u2028b","x".repeat(61)])await expect(write({provider_name})).rejects.toThrow();
+  for(const bad of [{provider:"source/key"},{provider:"https://example.test"},{model:"../model"},
+    {engine:"other"},{thinking:"low"},{speed:"priority"},{provider:"channel-8"}])
+    await expect(write(bad)).rejects.toThrow();
+  for(const patch of [{online:false},{owned:false},{device_type:"cloud"},{model_catalog:null},
+    {capabilities:{...node.capabilities,register_models:false}},{agents:[]}]){
+    state.nodes=[{...node,...patch}];
+    await expect(command.registerModel(state.nodes[0],{...channel,provider_name:"New",model:"other"},signal)).rejects.toThrow();
+  }
+  state.nodes=[{...node,host_revision:"r2"}];
+  await expect(write({})).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("rejects missing model IDs before a manual registration can reach the device",async()=>{
+  const state=modelState(),command=hostCommands("",()=>state);
+  const input={...channel,provider_name:"New"};
+  for(const model of [null,undefined]) {
+    await expect(command.registerModel(state.nodes[0],Object.assign({},input,{model}),signal)).rejects.toMatchObject({code:"INVALID_INPUT"});
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("accepts only neutral defaults on Pai receipts without selectable levels",async()=>{
+  const state=modelState(),node=state.nodes[0],bot=state.bots[0],command=hostCommands("",()=>state);
+  node.model_catalog=[{...receipt,thinking_levels:[],speed_levels:[],thinking:"off",speed:"standard"}];
+  const decorated={...channel,reasoning_effort:"high",provider_label:"ignored"};
+  const choose=()=>command.chooseModel(bot,"r1",decorated,signal);
+  reply({status:200,body:{...bot,chat_model:{...channel,thinking:"off",speed:"standard"}}});
+  await choose();
+  expect(JSON.parse(fetcher.mock.lastCall![1].body)).toStrictEqual({chat_model:channel});
+  reply({status:200,body:{...bot,chat_model:{...channel,speed:"fast"}}});
+  await expect(choose()).rejects.toThrow();
+});
+
+it("rejects missing grants and prevents a hand-entered model from bypassing a built-in channel",async()=>{
+  const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
+  const register=()=>command.registerModel(node,registration,signal);
+  for(const key of ["register_models","configure_agents"] as const) {
+    for(const grant of [undefined,false]) {
+      Object.assign(node.capabilities,{[key]:grant});
+      await expect(register()).rejects.toThrow();
+    }
+    node.capabilities[key]=true;
+  }
+  for(const custom_provider of [false,undefined]) {
+    node.model_catalog=[{...receipt,custom_provider}];
+    await expect(register()).rejects.toThrow();
+    await expect(command.registerModel(node,{...channel,provider_name:"New",model:"other"},signal)).rejects.toThrow();
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+  node.model_catalog=[receipt,{...receipt,engine:"pi-agent",custom_provider:false}];
+  const added={...channel,provider_name:"New",model:"other"};
+  reply({status:200,body:{...receipt,model:"other",provider_label:"New"}});
+  await command.registerModel(node,added,signal);
+  expect(JSON.parse(fetcher.mock.lastCall![1].body)).toStrictEqual(added);
+});
+
+it("requires the registered identity, name and levels in a successful receipt and ignores raw failures",async()=>{
+  const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
+  const register=()=>command.registerModel(node,registration,signal);
+  for(const patch of [{custom_provider:false},{custom_provider:undefined},{provider:"CHANNEL-7"},{engine:"pi-agent"},{model:"other"},{provider_label:"old"},
+    {speed:"default"},{thinking:"medium"},{speed_levels:["default"]},{supports_chat:undefined}]){
+    reply({status:200,body:{...receipt,...patch}});
+    await expect(register()).rejects.toThrow();
+  }
+  for(const [status,code] of [[400,"INVALID_INPUT"],[403,"HOST_FORBIDDEN"],[404,"HOST_NOT_FOUND"],
+    [409,"HOST_MODEL_UNAVAILABLE"],[409,"HOST_MODEL_UNSUPPORTED"],[409,"HOST_MANAGED"],[409,"PAI_HOST_OFFLINE"]] as const){
+    reply({status,body:{code,message:"private failure"}});
+    await expect(register()).rejects.toMatchObject({status,code,message:expect.not.stringContaining("private failure")});
+  }
+  for(const status of [400,403,404,409,412,500]){
+    reply({status,body:{code:"private failure",message:"private failure"}});
+    await expect(register()).rejects.toMatchObject({status,message:expect.not.stringContaining("private failure")});
+  }
+});
+
+it("sends only current managed choices, keeps host headers and refuses a substituted receipt",async()=>{
+  const state=modelState(),node=state.nodes[0],bot=state.bots[0],command=hostCommands("",()=>state);
+  node.device_type="cloud";
+  node.managed_models=true;
+  node.model_catalog=[{...receipt,engine:undefined}];
+  state.onboarding.extensions.node_detail=true;
+  const input={provider:channel.provider,model:channel.model,...levels};
+  const decorated={...input,custom_provider:true,provider_label:"ignored",inherited:true};
+  const choose=()=>command.chooseModel(bot,"r1",decorated,signal);
+  reply({status:200,body:{...bot,chat_model:input}});
+  await choose();
+  const [,init]=fetcher.mock.lastCall!;
+  expect(init.headers).toMatchObject({"X-Pai-Host-Epoch":"1","X-Pai-Host-Revision":"r1"});
+  expect(JSON.parse(init.body)).toStrictEqual({chat_model:input});
+  reply({status:200,body:{...bot,chat_model:{...input,provider:"other"},effective_chat_model:input}});
+  await expect(choose()).rejects.toThrow();
+  await expect(command.chooseModel(bot,"r1",{...input,engine:""},signal)).rejects.toThrow();
+  node.managed_models=false;
+  await expect(choose()).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("does not confirm an in-flight registration after revocation",async()=>{
+  const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
+  reply({status:200,body:receipt});
+  const result=command.registerModel(node,registration,signal);
+  state.nodes=[{...node,capabilities:{...node.capabilities,register_models:false}}];
+  await expect(result).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledOnce();
+});

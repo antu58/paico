@@ -228,9 +228,12 @@ extension HostDevice {
         return name.isEmpty ? AgentProbe.label(engine) : name
     }
 
+    func chatModelTitle(_ chat: HostPai.Chat) -> String {
+        agent_probes?.first { $0.engine == chat.engine }?.models?.first { $0.id == chat.model }?.hostTitle ?? chat.model ?? ""
+    }
+
     func chatSummary(_ chat: HostPai.Chat, chinese: Bool) -> String {
-        let model = agent_probes?.first { $0.engine == chat.engine }?.models?.first { $0.id == chat.model }
-        return [chatAgentName(chat.engine), model?.hostTitle ?? chat.model ?? "",
+        [chatAgentName(chat.engine), chatModelTitle(chat),
                 NodeAgent.thinkingLabel(chat.thinking ?? "", chinese: chinese)]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -315,16 +318,21 @@ extension AppState {
 }
 
 extension ModelContext {
+    private func matches(_ receipt: ModelSelection?, _ value: ModelSelection?) -> Bool {
+        var saved = receipt
+        if value?.thinking == nil, saved?.thinking == "off" { saved?.thinking = nil }
+        if value?.speed == nil, saved?.speed == "standard" { saved?.speed = nil }
+        return saved == value
+    }
+
     func patchDefault(_ value: ModelSelection?, auth: AuthService) async throws {
         guard let value, value.engine != nil, !target.canInherit, accepts(value) else { throw SkiffError.invalidInput }
         let field = target == .worker ? "default_worker_model" : "default_chat_model"
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
         let data = try await auth.hostWrite(Repository.base + "/nodes/" + nodeID, method: "PATCH", fields: [field: json])
         let receipt = try JSONDecoder().decode(HostDevice.self, from: data)
-        var saved = target == .worker ? receipt.default_worker_model : receipt.default_chat_model
-        if value.thinking == nil, saved?.thinking == "off" { saved?.thinking = nil }
-        if value.speed == nil, saved?.speed == "standard" { saved?.speed = nil }
-        guard receipt.node_id == nodeID, saved == value else {
+        let saved = target == .worker ? receipt.default_worker_model : receipt.default_chat_model
+        guard receipt.node_id == nodeID, matches(saved, value) else {
             throw SkiffError.invalidResponse
         }
     }
@@ -341,6 +349,87 @@ extension ModelContext {
             fields: ["chat_model": json], headers: ["X-Pai-Host-Epoch": String(epoch), "X-Pai-Host-Revision": revision])
         let receipt = try JSONDecoder().decode(Receipt.self, from: data)
         guard receipt.id == id, receipt.host_node_id == nodeID, receipt.host_epoch == epoch,
-              receipt.chat_model == value else { throw SkiffError.invalidResponse }
+              matches(receipt.chat_model, value) else { throw SkiffError.invalidResponse }
+    }
+}
+
+struct ModelRegistration: Equatable {
+    let host: HostDevice
+    let owner: HostWorkspace.AccountScope
+    let generation: UUID
+
+    var engines: [String] { (host.agents ?? []).filter(\.enabled).map(\.engine) }
+    var catalog: [ModelOption] {
+        (host.model_catalog ?? []).filter { $0.custom_provider == true && engines.contains($0.engine ?? "") }
+    }
+
+    func fields(_ value: ModelSelection, name: String) -> [String: String]? {
+        // Match ValidAgentModelID. Only model IDs may include a namespace separator.
+        func validID(_ id: String) -> Bool {
+            id.wholeMatch(of: #/[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}/#) != nil &&
+                !id.contains("..") && !id.contains("://") && !id.dropFirst().hasPrefix(":/")
+        }
+        let label = name.trimmingCharacters(in: .whitespaces)
+        guard let engine = value.engine, engines.contains(engine),
+              !label.isEmpty, label.unicodeScalars.count <= 60, label.rangeOfCharacter(from: .newlines.union(.controlCharacters)) == nil,
+              validID(value.provider), !value.provider.contains("/"), validID(value.model) else { return nil }
+        let channel = (host.model_catalog ?? []).filter { $0.engine == engine && $0.provider == value.provider }
+        guard channel.allSatisfy({ $0.custom_provider == true }) else { return nil }
+        let models = channel.filter { $0.model == value.model }
+        guard models.count <= 1, models.first?.accepts(value) ?? (value.thinking == nil && value.speed == nil) else { return nil }
+        var body = ["engine": engine, "provider": value.provider, "provider_name": label, "model": value.model]
+        body["thinking"] = value.thinking
+        body["speed"] = value.speed
+        return body
+    }
+
+    @MainActor static func message(_ error: SkiffError, _ p: Preferences) -> String {
+        if case .http(_, let code) = error {
+            switch code {
+            case "HOST_MODEL_UNSUPPORTED": return p.text("请先更新设备端。", "Update the device app first.")
+            case "HOST_MODEL_UNAVAILABLE": return p.text("渠道或模型不可用。", "Channel or model unavailable.")
+            case "HOST_FORBIDDEN": return p.text("没有修改权限。", "You don’t have permission to edit this device.")
+            case "HOST_NOT_FOUND": return p.text("找不到设备。", "Device not found.")
+            case "HOST_MANAGED": return p.text("无法在派派空间添加模型。", "Models can’t be added in Pai Space.")
+            case "PAI_HOST_OFFLINE": return p.text("设备已离线。", "Device offline.")
+            case "INVALID_INPUT": return p.text("请检查渠道和模型信息。", "Check the channel and model details.")
+            default: break
+            }
+        }
+        return p.text("保存失败，请重试。", "Couldn’t save. Try again.")
+    }
+}
+
+extension AppState {
+    func registrationContext(_ host: HostDevice) -> ModelRegistration? {
+        guard let hosts, let owner = hosts.account, session?.origin == owner.origin, workspace.account?.user_id == owner.userID,
+              !pushSigningOut, host.owned == true, host.showModelAgent, host.online,
+              host.capabilities?.configure_agents == true, host.capabilities?.register_models == true,
+              hosts.current?.nodes[host.node_id] == host, host.agents?.contains(where: \.enabled) == true else { return nil }
+        return ModelRegistration(host: host, owner: owner, generation: hosts.lease(host.node_id))
+    }
+
+    func registerModel(_ value: ModelSelection, name: String, in context: ModelRegistration) async throws -> ModelOption {
+        let host = context.host
+        guard registrationContext(host) == context, let fields = context.fields(value, name: name) else { throw SkiffError.invalidInput }
+        let path = Repository.base + "/nodes/" + HTTPClient.segment(host.node_id) + "/models"
+        let data = try await auth.sessionRequest(path, method: "PUT", fields: fields, expected: 200) {
+            self.registrationContext(host) == context
+        }
+        guard hosts?.account == context.owner, session?.origin == context.owner.origin,
+              workspace.account?.user_id == context.owner.userID else { throw CancellationError() }
+        let item = try JSONDecoder().decode(ModelOption.self, from: data)
+        func matches(_ expected: String?, _ received: String?, _ levels: [String]) -> Bool {
+            guard let expected else { return true }
+            return expected == received && levels.contains(expected)
+        }
+        guard item.value == ModelSelection(provider: value.provider, model: value.model, engine: value.engine),
+              item.provider_label == fields["provider_name"], item.custom_provider == true,
+              matches(value.thinking, item.thinking, item.thinking_levels),
+              matches(value.speed, item.speed, item.speed_levels) else {
+            throw SkiffError.invalidResponse
+        }
+        requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
+        return item
     }
 }

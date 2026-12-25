@@ -193,6 +193,96 @@ final class HostSetupTests: XCTestCase {
 }
 
 extension HostSetupTests {
+    @MainActor func testModelAppearance() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), store: store,
+                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        var page = HostExample.page()
+        var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+        let gpt = ["provider":"custom", "engine":"codex", "model":"gpt-6.3-sol"]
+        let pi = ["provider":"openai", "engine":"pi-agent", "model":"gpt-6.3-astra"]
+        let codex = ["provider":"openai", "engine":"codex", "model":"gpt-6.3-astra"]
+        let basic = gpt.merging(["model":"local-basic"]) { _, new in new }
+        host["model_catalog"] = [gpt, codex, pi, basic].map { value -> [String: Any] in
+            var item: [String: Any] = value
+            item["provider_label"] = value == gpt || value == basic ? "飞天橙子" : "OpenAI"
+            item["custom_provider"] = value == gpt || value == basic
+            item["model_label"] = ""
+            item["thinking_levels"] = value == basic ? [] : ["high", "medium"]
+            item["speed_levels"] = value == basic ? [] : ["standard", "fast"]
+            item["supports_chat"] = true
+            item["supports_worker"] = true
+            return item
+        }
+        host["capabilities"] = ["configure_agents":true, "register_models":true]
+        host["default_worker_model"] = pi.merging(["thinking":"high", "speed":"standard"]) { _, new in new }
+        for language in [Language.zh, .en] {
+            p.language = language
+            window.overrideUserInterfaceStyle = p.chinese == pad ? .dark : .light
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            hosts.modelWriter = { _ in { _ in XCTFail("Opening a picker must not write") } }
+            func capture<V: View>(_ name: String, _ view: V, large: Bool = false) async throws {
+                window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(app)
+                    .environment(\.locale, p.locale).dynamicTypeSize(large ? .xxxLarge : .large))
+                window.makeKeyAndVisible()
+                try await screenshot(window, "marks-\(language.rawValue)-\(name)")
+            }
+            for speed in ["standard", "fast"] {
+                host["default_chat_model"] = gpt.merging(["thinking":"high", "speed":speed]) { _, new in new }
+                page["nodes"] = [host]
+                app.workspace = try await HostExample.install(page, on: hosts)
+                let chat = try XCTUnwrap(hosts.modelContext("desk", .chat))
+                let worker = try XCTUnwrap(hosts.modelContext("desk", .worker))
+                XCTAssertEqual(chat.initial?.speed, speed)
+                XCTAssertEqual(worker.initial?.speed, "standard")
+                try await capture(speed, ModelPicker(hosts: hosts, context: chat), large: !p.chinese)
+                if speed == "fast" {
+                    let device = try XCTUnwrap(app.workspace.nodes.first)
+                    try await capture("device", NavigationStack { NodeDetail(node: device) })
+                    try await capture("agents", ManageAgentsView(nodeID: "desk"))
+                    try await capture("worker", ModelPicker(hosts: hosts, context: worker))
+                    let live = try XCTUnwrap(hosts.current?.nodes["desk"])
+                    let registration = try XCTUnwrap(app.registrationContext(live))
+                    try await capture("registry", ModelRegistrationForm(context: registration,
+                        selection: try XCTUnwrap(chat.initial), name: "飞天橙子"))
+                    let fixed = ModelSelection(provider: "custom", model: "local-basic", engine: "codex")
+                    XCTAssertEqual(Set(try XCTUnwrap(registration.fields(fixed, name: "飞天橙子")).keys), ["engine","model","provider","provider_name"])
+                    try await capture("registry-fixed", ModelRegistrationForm(context: registration, selection: fixed, name: "飞天橙子"))
+                    hosts.modelWriter = nil
+                    var cloud = HostExample.page(kind: "cloud")
+                    var remote = try XCTUnwrap((cloud["nodes"] as? [[String: Any]])?.first)
+                    var option = try XCTUnwrap((host["model_catalog"] as? [[String: Any]])?.first { ($0["engine"] as? String) == "pi-agent" })
+                    option["engine"] = nil
+                    option["model_label"] = "GPT-6.3 Astra · Research and development workspace"
+                    option["speed_levels"] = []
+                    remote["model_catalog"] = [option]
+                    remote["default_chat_model"] = ["provider":"openai", "model":"gpt-6.3-astra", "thinking":"high"]
+                    cloud["nodes"] = [remote]
+                    app.workspace = try await HostExample.install(cloud, on: hosts)
+                    let context = try XCTUnwrap(hosts.modelContext("desk", .pai(HostExample.bot)))
+                    XCTAssertFalse(context.showAgent)
+                    try await capture("cloud", ModelPicker(hosts: hosts, context: context), large: true)
+                    let bot = try XCTUnwrap(app.workspace.bots.first)
+                    try await capture("cloud-info", NavigationStack {
+                        BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
+                    }, large: true)
+                }
+            }
+        }
+    }
+
     @MainActor func testConcreteChatModel() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
@@ -233,7 +323,7 @@ extension HostSetupTests {
             let context = try XCTUnwrap(hosts.modelContext("desk", target))
             let value = try XCTUnwrap(context.initial)
             XCTAssertEqual(value, model)
-            XCTAssertEqual(value.summary(context.option(value), p), "OpenAI · Codex · gpt-6.3-astra · " + p.text("中 · 标准", "Medium · Standard"))
+            XCTAssertEqual(value.summary(context.option(value), p, showAgent: context.showAgent), "Codex · OpenAI · gpt-6.3-astra · " + p.text("中 · 标准", "Medium · Standard"))
             var writes = [ModelSelection?]()
             hosts.modelWriter = { _ in { writes.append($0) } }
             func render(_ editing: Bool, _ name: String) async throws {

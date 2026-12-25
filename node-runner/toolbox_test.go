@@ -173,7 +173,7 @@ esac
 	conn, frames := workerSocket(t)
 	c.DeviceType, c.discovery = "desktop", &agentDiscovery{box: b}
 	ops := newDeviceOperations(t.Context(), c, "", conn)
-	ops.handleProbeAgents(strings.Repeat("a", 32))
+	ops.handleProbeAgents(protocol.Message{RequestID: strings.Repeat("a", 32)})
 	resp := requireFrame(t, frames, protocol.ProbeAgentsResult, "")
 	ops.wg.Wait()
 	if resp.Error != "" || resp.AgentProbes == nil {

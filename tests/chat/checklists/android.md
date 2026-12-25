@@ -56,3 +56,11 @@
 
 - [自动] `SyncDeltaTest.thinkingTime` 用单调时钟回放，核对只有实时开始事件能起计，排队、空快照和陌生轮不补计；2999/3000 毫秒、整分、跨分钟和小时中英文正确。重复事件、切会话、断线或后台暂停与同轮同序空前缀和工作台双重确认后恢复不重置或串轮，跳序、待确认或授权、设备执行、首字、失败、停止和完成清除计时。
 - [实拍复核] [隔离包](../../../apps/mobile/android/README.md#定向截图) 运行 `ThinkingTimeUiTest#waitingForReply`，在手机、平板、折叠外屏和带分隔铰链的内屏（`viewport=fold-wide`，860×680 dp）逐图核对合成对话浅深色、中英文与大字长名称。满三秒前只有三点，随后浅灰时长在名称右侧单行，三点、头像、滚动位置不变，首字后时长消失，读屏不逐秒播报。
+
+## 模型品牌与速度
+
+- [自动] `ModelPickerTest#modelBrand`、`#engineAndProviderBrands`、`#fastIcon` 核对厂商、引擎与有效模型分别按真实来源识别。Agy 下 GPT 显示 OpenAI，未知来源及自定义模型不猜品牌。仅已生效 fast 且能力未否认时显示闪电，其他值、缺失或不支持均不亮。
+- [自动] `ModelPickerTest#hostSummary`、`#exactSourceAndIndependentLevels`、`HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 核对实体与派派空间的供应商、模型、思考强度、速度。实体按引擎和供应商组合区分渠道；优先采用生效记录真实标签，缺失时取完整三元键唯一命中的目录标签，再回退原 ID。缺值、失效分别显示未知、不可用，空能力显示关闭和标准且不提交相应档位；派派空间无首项图标、智能体字段或占位。
+- [实拍复核] 隔离包 `HostFlowUiTest#concreteChatModel`、`ModelPickerUiTest#brandAndSpeed`、`#hostScope` 和 `#separateDefaultsAndResetDependentFields` 在手机、平板、折叠内外屏宽度检查中英浅深与长名大字。派派信息及设备默认对话、执行摘要均为供应商、模型、思考强度、速度四段，实体只有渠道前的智能体原色标，不显示智能体文字或重复模型标。逐图核对宽屏单行、窄屏自适应换行不截强度与速度，中文速度词整体换行，读屏保留原文（`ModelPickerTest#speedWrap`），只有快速有亮黄实心闪电。切换渠道重校下游，同名模型选对来源，未选、不支持不误报。模型未声明某维能力时，该行静态显示关闭或标准，无下拉、无点击、无闪电，不下发该维。
+- [自动] `ModelPickerTest#effectiveWithoutCatalog` 和 `HostFlowUiTest#concreteChatModel` 验证目录为空、暂缺该行或未同步仍展示明确生效及继承的模型名、渠道名与档位，失效配置不冒充生效。无效目录不提供保存。
+- [自动] `HostClientTest#modelWriteRequiresCurrentGrantAndMatchingResponse` 与 `ModelPickerTest#modelRoutes` 覆盖实体模型缺引擎、托管目录重复或携带引擎时拒绝保存。托管还需授权，不能靠目录授予写权限。

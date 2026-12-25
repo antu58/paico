@@ -14,10 +14,11 @@ import (
 // configuration or standard CLI names on PATH enter this cache. No network
 // queries or child processes run under its mutex.
 type agentDiscovery struct {
-	box   *toolbox
-	mu    sync.Mutex
-	paths map[string]engine
-	seq   uint64
+	preferences sync.Mutex
+	box         *toolbox
+	mu          sync.Mutex
+	paths       map[string]engine
+	seq         uint64
 
 	// Keep the newest completed probe for heartbeats too; a slow background
 	// scan must not overwrite a newer explicit scan.

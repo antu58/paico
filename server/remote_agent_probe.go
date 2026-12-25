@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -70,6 +73,64 @@ func (a *app) manageNodeCLI(w http.ResponseWriter, r *http.Request) {
 	require(m.Error != "busy", 409, "CLI_BUSY: 正在处理该工具")
 	require(m.Error == "", 409, "CLI_UNAVAILABLE: 设备暂不支持此操作")
 	jsonOut(w, 202, map[string]string{"action": action})
+}
+
+// Register preferences only after a fresh, owner-bound local scan. The
+// device never accepts endpoints, credentials or client-supplied capabilities.
+func (a *app) registerNodeModel(w http.ResponseWriter, r *http.Request) {
+	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
+	reject := func(code string) { panic(hostError{code, node, false}) }
+	if !a.owner(ctx, a.db, p) {
+		reject("HOST_FORBIDDEN")
+	}
+	h := a.hosts(ctx, a.db, p)[node]
+	if h == nil {
+		reject("HOST_NOT_FOUND")
+	}
+	if !h.Owned {
+		reject("HOST_FORBIDDEN")
+	}
+	if h.DeviceType == "cloud" {
+		reject("HOST_MANAGED")
+	}
+	if !h.Capabilities.ConfigureAgents || !hardwareDevice(h.DeviceType) {
+		reject("HOST_FORBIDDEN")
+	}
+	if !h.Online {
+		reject("PAI_HOST_OFFLINE")
+	}
+	if !h.conn.registerModels {
+		reject("HOST_MODEL_UNSUPPORTED")
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+	var i input
+	var v protocol.ModelRegistration
+	if err != nil || json.Unmarshal(raw, &i) != nil || i == nil {
+		reject("INVALID_INPUT")
+	}
+	for k, val := range i {
+		if !slices.Contains([]string{"engine", "provider", "provider_name", "model", "thinking", "speed"}, k) || string(val) == "null" {
+			reject("INVALID_INPUT")
+		}
+	}
+	if json.Unmarshal(raw, &v) != nil || !validAgentKind(v.Engine) || !protocol.ValidProvider(v.Provider) || !protocol.ValidAgentModelID(v.Model) || !protocol.PublicLabel(v.ProviderName) {
+		reject("INVALID_INPUT")
+	}
+	if !slices.ContainsFunc(h.Agents, func(a hostAgent) bool { return a.Engine == v.Engine && a.Enabled && a.Authorized }) {
+		reject("HOST_MODEL_UNAVAILABLE")
+	}
+	reply := h.conn.deviceRPC(ctx, protocol.Message{Type: protocol.ProbeAgentsRequest, Payload: mustJSON(v)}, agentProbeTimeout, "AGENT_PROBE")
+	if reply.Error == "" {
+		if now := a.hosts(ctx, a.db, p)[node]; now != nil && now.conn == h.conn {
+			for _, m := range now.catalog() {
+				if m.Accepts(v) && m.ProviderLabel == v.ProviderName && (v.Speed == "" || v.Speed == m.Speed) && (v.Thinking == "" || v.Thinking == m.Thinking) {
+					jsonOut(w, 200, m)
+					return
+				}
+			}
+		}
+	}
+	reject("HOST_MODEL_UNAVAILABLE")
 }
 
 func (a *app) probeNodeAgents(w http.ResponseWriter, r *http.Request) {

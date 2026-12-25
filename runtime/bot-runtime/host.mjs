@@ -18,7 +18,7 @@ async function receive(optional=false) {
   return JSON.parse(value);
 }
 
-function invocation(executable,script,turn) {
+function invocation(executable,script,turn,codex) {
   if(!isAbsolute(executable)) throw new Error('unsupported adapter');
   for(const value of [turn.provider,turn.model,turn.thinking,turn.speed]) {
     if(value&&!/^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,199}$/.test(value)) throw new Error('invalid selection');
@@ -31,6 +31,12 @@ function invocation(executable,script,turn) {
     const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl','code_mode','code_mode_only','code_mode_host'];
     const args=['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
       '--sandbox','read-only','--config','approval_policy="never"','--web-search','disabled',...off.flatMap(k=>['--disable',k]),...model];
+    if(turn.provider&&turn.provider!=='openai'){
+      if(codex?.id!==turn.provider||!/^\w[\w-]*$/.test(codex.id)||!codex.base_url)throw new Error('unsupported provider');
+      const id=JSON.stringify(codex.id);
+      args.push('--config','model_provider='+id,'--config',
+        'model_providers.'+codex.id+'={name='+id+',base_url='+JSON.stringify(codex.base_url)+',wire_api="responses",requires_openai_auth='+(codex.requires_openai_auth===true)+'}');
+    }
     if(turn.speed)args.push('--config','service_tier='+JSON.stringify(turn.speed));
     if(turn.thinking) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
@@ -297,9 +303,9 @@ async function main() {
     await run(frame);
   }while(pooled);
 }
-async function run({executable,script,turn,memory}){
+async function run({executable,script,turn,memory,codex}){
   if(pooled&&turn.engine!=='pi-agent')throw new Failure('CLI_ACTION_DENIED');
-  const command=session?null:invocation(executable,script,turn);
+  const command=session?null:invocation(executable,script,turn,codex);
   if(pooled)session??=piSession(executable,command);
   const contracts=Object.fromEntries(Object.values(catalog).filter(op=>(op.host||op.direct)&&turn.allowed_tools.includes(op.backend))
     .map(({backend,description,properties,required,anyOf,oneOf})=>[backend,{description,properties,required,anyOf,oneOf}]));

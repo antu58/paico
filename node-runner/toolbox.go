@@ -702,6 +702,10 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	if ready {
 		p.Status, p.Available, p.Runnable = "ready", true, true
 		p.SupportsChat = piChat || name != "pi-agent" && e.supportsChat(ctx, p.Version)
+		if name == "codex" {
+			ch, ok := activeCodexChannel()
+			p.SupportsChat = p.SupportsChat && ok && (ch.ID == "openai" || ch.URL != "")
+		}
 		if older(p.Version, p.LatestVersion) {
 			p.Status = "update_available"
 		}

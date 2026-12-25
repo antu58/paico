@@ -56,6 +56,7 @@ type nodeConn struct {
 	toolSupported         bool
 	folderGrantSupported  bool
 	managedCLISupported   bool
+	registerModels        bool
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
@@ -189,6 +190,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
 		folderGrantSupported:  personal && m.FolderGrantSupported,
+		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported, registrationDone: make(chan struct{}),

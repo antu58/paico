@@ -36,7 +36,7 @@ function AgentLoginDialog({engine, name, node, lang, close}: {
   engine:AgentKind; name:string; node:Node; lang:"zh"|"en"; close:()=>void;
 }) {
   return <Modal explicitClose className="device-tool-modal" close={close} closeLabel={lang==="zh"?"关闭":"Close"}
-    title={<><ServiceMark provider={engine}/>{lang==="zh" ? `登录 ${name}` : `Sign in to ${name}`}</>}>
+    title={<><ServiceMark engine={engine}/>{lang==="zh" ? `登录 ${name}` : `Sign in to ${name}`}</>}>
     <TerminalSession node={node} lang={lang} login={engine} close={close}/>
   </Modal>;
 }
@@ -97,7 +97,7 @@ export function ManagedCLI({row, name, node, lang, disabled, toggle, menu, child
   }
   return <div className="agent-compact-row managed-cli" ref={starting ? revealInstall : undefined}>
     <div className="agent-card-header">
-      {leading}
+      {leading ?? <ServiceMark engine={engine}/>}
       <div className="agent-card-info"><strong>{name}</strong>
         {row.managed && row.supports_chat===false && ready && <div className="muted small">{t("仅执行任务","Tasks only")}</div>}
         {label&&<div className="muted small" role="status">{label}</div>}

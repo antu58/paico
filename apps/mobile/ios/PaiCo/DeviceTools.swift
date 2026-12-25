@@ -725,7 +725,8 @@ struct DeviceLoginForm<Content: View>: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 7) {
-                    icon.foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
+                    icon.resizable().scaledToFit().frame(width: 20, height: 20)
+                        .foregroundStyle(SkiffTheme.ink).accessibilityHidden(true)
                     Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                 }.accessibilityAddTraits(.isHeader)
             }

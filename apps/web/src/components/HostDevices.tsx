@@ -1,3 +1,4 @@
+import {ServiceMark} from "./ServiceMark";
 import { MonitorOff, WifiOff } from "lucide-react";
 import { RiverEmpty } from "./RiverEmpty";
 import { createContext, useContext, useSyncExternalStore } from "react";
@@ -110,6 +111,7 @@ export function AgentSummary({device,lang,stale}: {device: Device; lang: Lang; s
   if (!agents.length) return null;
   return <Section title={zh ? "智能体" : "Agents"}>
     {agents.map(agent => <div className="agent-compact-row agent-card-header" key={agent.id}>
+      {device.device_type!=="cloud" && <ServiceMark engine={agent.engine}/>}
       <strong className="agent-card-info" title={agent.name}>{agent.name || (zh ? "智能体" : "Agent")}</strong>
       {!stale && device.online && <span className="muted small">{agent.ready ? (zh ? "就绪" : "Ready") : (zh ? "不可用" : "Unavailable")}</span>}
     </div>)}

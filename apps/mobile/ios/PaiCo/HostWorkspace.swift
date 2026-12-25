@@ -58,6 +58,7 @@ struct EffectiveModel: Decodable, Equatable {
     let provider, model: String
     let reasoning_effort, speed, inherited_from, engine: String?
     let inherited: Bool
+    var provider_label, model_label, thinking, reasoning: String?
 }
 
 struct HostDevice: Decodable, Equatable {
@@ -78,6 +79,7 @@ struct HostDevice: Decodable, Equatable {
 
     struct Capabilities: Decodable, Equatable {
         let chat, memory_read, worker, move: Bool?
+        var register_models: Bool?
         fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat, working_folders: Bool?
     }
     struct Agent: Decodable, Equatable {

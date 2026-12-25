@@ -19,6 +19,8 @@ type hostError struct {
 func (e hostError) write(w http.ResponseWriter) {
 	status := 409
 	switch e.code {
+	case "HOST_FORBIDDEN":
+		status = 403
 	case "HOST_TIMEOUT":
 		status = 504
 	case "HOST_NOT_FOUND", "MEMORY_ENTRY_NOT_FOUND":
@@ -167,8 +169,8 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	}
 	row["default_chat_model"] = mustJSON(publicModel(h.DefaultChatModel))
 	row["default_worker_model"] = mustJSON(publicModel(h.DefaultWorkerModel))
-	row["effective_chat_model"] = mustJSON(effectiveModel(h.DefaultChatModel, ""))
-	row["effective_worker_model"] = mustJSON(effectiveModel(h.DefaultWorkerModel, ""))
+	row["effective_chat_model"] = mustJSON(h.effectiveModel(h.DefaultChatModel, ""))
+	row["effective_worker_model"] = mustJSON(h.effectiveModel(h.DefaultWorkerModel, ""))
 	row["model_catalog"] = mustJSON(h.catalog())
 	if h.ManagedModels {
 		row["managed_models"] = mustJSON(true)
@@ -178,7 +180,11 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 		delete(row, "default_worker_engine")
 	}
 	c := h.Capabilities
-	row["capabilities"] = mustJSON(map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "working_folders": c.WorkingFolders, "move": false})
+	caps := map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "working_folders": c.WorkingFolders, "move": false}
+	if c.ConfigureAgents && h.conn != nil && h.conn.registerModels {
+		caps["register_models"] = true
+	}
+	row["capabilities"] = mustJSON(caps)
 }
 func (h *hostSnapshot) storage(bot string, epoch int64) string {
 	if h == nil || !h.Online {
@@ -286,7 +292,7 @@ func (r hostRoster) decorate(b map[string]any) {
 	b["effective_chat"] = nil
 	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && (c.Provider == "" && c.Engine == "" || c.Provider != "" && !h.supports(c.ModelSelection, true)) {
 		b["inherited"] = true
-		b["effective_chat_model"] = effectiveModel(h.DefaultChatModel, "device")
+		b["effective_chat_model"] = h.effectiveModel(h.DefaultChatModel, "device")
 	}
 	if s == "ready" {
 		var effective hostChat
@@ -295,7 +301,7 @@ func (r hostRoster) decorate(b map[string]any) {
 		if s == "ready" && !h.ManagedModels {
 			b["effective_chat"] = effective
 			b["inherited"] = effective.Source == "host_default"
-			b["effective_chat_model"] = effectiveModel(&effective.ModelSelection, effective.Source)
+			b["effective_chat_model"] = h.effectiveModel(&effective.ModelSelection, effective.Source)
 		}
 	}
 	if status, _ := b["setup_status"].(string); s == "ready" && status != "" && status != "ready" {
@@ -313,6 +319,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 	ctx := r.Context()
 	a.requireOwner(r)
 	var b map[string]any
+	var resolved *protocol.ModelResolution
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
@@ -361,6 +368,17 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 					panic(hostError{hostCode(s), node, false})
 				}
 			}
+			if h.ManagedModels {
+				var override *protocol.ModelSelection
+				if choice.Provider != "" {
+					override = &choice.ModelSelection
+				}
+				resolved = a.managedResolution(ctx, p, node, "chat", override)
+				if override != nil && (resolved == nil || resolved.Source != "bot" || resolved.Provider != choice.Provider || resolved.Model != choice.Model ||
+					choice.Thinking != "" && resolved.Thinking != choice.Thinking || choice.Speed != "" && resolved.Speed != choice.Speed) {
+					panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
+				}
+			}
 			changed(ctx, t, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5,chat_provider=$6,chat_speed=$7 WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot, choice.Engine, choice.Model, choice.Thinking, choice.Provider, choice.Speed)
 			delete(i, "chat_model")
 			delete(i, "chat")
@@ -370,6 +388,10 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 		}
 		b = a.hostBot(ctx, t, p, bot)
 	})
+	if resolved != nil {
+		b["inherited"] = resolved.Source != "bot"
+		b["effective_chat_model"] = effectiveModel(*resolved)
+	}
 	a.invalidateHost(p, "", bot, "")
 	a.syncHosts(p)
 	jsonOut(w, 200, b)

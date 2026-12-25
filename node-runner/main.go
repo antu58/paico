@@ -540,6 +540,9 @@ func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
 	if j.Model != "" {
 		args = append(args, "-m", j.Model)
 	}
+	if j.Provider != "" {
+		args = append(args, "-c", "model_provider="+strconv.Quote(j.Provider))
+	}
 	if j.Speed != "" {
 		args = append(args, "-c", "service_tier="+strconv.Quote(j.Speed))
 	}
@@ -1792,6 +1795,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = c.shared == nil
+	registration.RegisterModels = c.shared == nil && c.StateDir != ""
 	registration.ManagedCLISupported = c.toolbox != nil
 	registration.FolderGrantSupported = c.shared == nil && c.folders != nil
 	registration.UserCLISupported = c.shared != nil

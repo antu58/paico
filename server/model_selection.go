@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -22,8 +21,14 @@ func (a *app) managedResolution(ctx context.Context, p actor, node, kind string,
 	}
 	var out protocol.ModelResolution
 	code := n.askHost(ctx, protocol.Message{Type: protocol.ResolveModel, RequestID: id(), ConnectionID: n.generation, Payload: mustJSON(map[string]any{"kind": kind, "model": override})}, protocol.ModelResolved, 3*time.Second, &out)
-	if code != "" || out.Engine != "" || !protocol.ValidAgentModelID(out.Provider) || !protocol.ValidAgentModelID(out.Model) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+	if code != "" || out.Engine != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
 		return nil
+	}
+	if !protocol.PublicLabel(out.ProviderLabel) {
+		out.ProviderLabel = out.Provider
+	}
+	if !protocol.PublicLabel(out.ModelLabel) {
+		out.ModelLabel = out.Model
 	}
 	return &out
 }
@@ -39,7 +44,7 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 	for k, v := range fields {
 		require((k == "engine" && !managed || k == "provider" || k == "model" || k == "thinking" || k == "reasoning" || k == "speed") && string(v) != "null", 400, invalid)
 	}
-	require((managed || validAgentKind(c.Engine)) && protocol.ValidAgentModelID(c.Provider) && !strings.Contains(c.Provider, "/") && protocol.ValidAgentModelID(c.Model), 400, invalid)
+	require((managed || validAgentKind(c.Engine)) && protocol.ValidProvider(c.Provider) && protocol.ValidAgentModelID(c.Model), 400, invalid)
 	if v, ok := fields["reasoning"]; ok {
 		var level string
 		require(json.Unmarshal(v, &level) == nil && (fields["thinking"] == nil || c.Thinking == level), 400, invalid)
@@ -139,23 +144,11 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 			}
 			score = rank
 			best = &protocol.ModelSelection{Engine: p.Engine, Provider: m.Provider, Model: m.Model,
-				Thinking: firstLevel(m.ThinkingLevels, thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
-				Speed:    firstLevel(m.SpeedLevels, speed, "standard", "default")}
+				Thinking: protocol.SuggestedLevel(m.ThinkingLevels, "", thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
+				Speed:    protocol.SuggestedLevel(m.SpeedLevels, "", speed, "standard", "default")}
 		}
 	}
 	return best
-}
-
-func firstLevel(levels []string, preferences ...string) string {
-	for _, v := range preferences {
-		if slices.Contains(levels, v) {
-			return v
-		}
-	}
-	if len(levels) > 0 {
-		return levels[0]
-	}
-	return ""
 }
 
 func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *hostSnapshot) {
@@ -182,11 +175,29 @@ func sameModel(x, y *protocol.ModelSelection) bool { return x == y || x != nil &
 // The wire format makes non-configurable dimensions explicit without passing
 // unsupported flags to a native CLI.
 // Only resolved models carry inheritance. Keep these display fields out of saved selections.
-func effectiveModel(c *protocol.ModelSelection, source string) any {
-	if c == nil || c.Provider == "" || c.Model == "" {
+func (h hostFacts) effectiveModel(c *protocol.ModelSelection, source string) any {
+	if c == nil {
 		return nil
 	}
-	v := *c
+	v := protocol.ModelResolution{ModelSelection: *c, Source: source}
+	for _, p := range h.Probes {
+		if p.Engine != c.Engine {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Provider == c.Provider && m.Model == c.Model {
+				v.ProviderLabel, v.ModelLabel = m.ProviderLabel, m.ModelLabel
+				break
+			}
+		}
+	}
+	return effectiveModel(v)
+}
+func effectiveModel(resolved protocol.ModelResolution) any {
+	v, source := resolved.ModelSelection, resolved.Source
+	if v.Provider == "" || v.Model == "" {
+		return nil
+	}
 	v.Thinking = firstConfigured(v.Thinking, "off")
 	v.Speed = firstConfigured(v.Speed, "standard")
 	if source == "host_default" {
@@ -196,11 +207,13 @@ func effectiveModel(c *protocol.ModelSelection, source string) any {
 	}
 	return struct {
 		protocol.ModelSelection
-		Reasoning string `json:"reasoning"`
-		Effort    string `json:"reasoning_effort"`
-		Inherited bool   `json:"inherited"`
-		Source    string `json:"inherited_from,omitempty"`
-	}{v, v.Thinking, v.Thinking, source != "", source}
+		ProviderLabel string `json:"provider_label"`
+		ModelLabel    string `json:"model_label"`
+		Reasoning     string `json:"reasoning"`
+		Effort        string `json:"reasoning_effort"`
+		Inherited     bool   `json:"inherited"`
+		Source        string `json:"inherited_from,omitempty"`
+	}{v, firstConfigured(resolved.ProviderLabel, v.Provider), firstConfigured(resolved.ModelLabel, v.Model), v.Thinking, v.Thinking, source != "", source}
 }
 
 func publicModel(c *protocol.ModelSelection) any {

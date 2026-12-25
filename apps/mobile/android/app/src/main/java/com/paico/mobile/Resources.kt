@@ -714,7 +714,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     if (n.hasDeviceStorage && (client == null || host?.owned == true)) {
                                         DeviceDisks(n, model.display.english(), displayed && host?.online != false)
                                     }
-                                    if (client != null && details != null && (details.hasModels ||
+                                    if (client != null && details != null && (details.hasModels || details.registrationEngines.isNotEmpty() ||
                                             details.effectiveChatModel != null || details.effectiveWorkerModel != null))
                                         HostModels(model, client, details)
                                     if (if (client == null) n.isPhysical && n.device_type == "desktop" else host?.capabilities?.workingFolders == true) Panel {
@@ -737,7 +737,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     else if (agents.isNotEmpty()) Panel {
                                         Heading(model.t("智能体", "Agents"))
                                         agents.forEach { agent ->
-                                            Text(agent.name.ifBlank { if (n.isCloud) model.t("托管智能体", "Managed agent") else agent.engine })
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (!n.isCloud) ServiceIcon(engineMark(agent.engine))
+                                                Text(agent.name.ifBlank { if (n.isCloud) model.t("托管智能体", "Managed agent") else agent.engine })
+                                            }
                                         }
                                     }
                                 } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -872,6 +875,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    ServiceIcon(engineMark(engine))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(label,
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = linear.ink)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -18,6 +19,66 @@ func (f *agentProbeFixture) patchSelection(node, bot, body string, status int) {
 	w := httptest.NewRecorder()
 	f.h.ServeHTTP(w, r)
 	assertProbeHTTP(f.t, w, status, "")
+}
+
+func TestHostModelChannel(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p := protocol.AgentProbeStatus{Engine: "codex", Found: true, Version: "0.180.0", Managed: true, Available: true, Runnable: true, SupportsChat: true, Status: "ready", Models: []protocol.AgentModelCapability{{ID: "same", Name: "Sol", ModelOption: protocol.ModelOption{Provider: "channel-7", ProviderLabel: "旧名", CustomProvider: true, SpeedLevels: []string{"default", "fast"}}, SupportedThinkingLevels: []string{"high"}}}}
+	p.PopulateModels()
+	probes := []protocol.AgentProbeStatus{p}
+	ws := f.connect("desk", true, nil, nil, &probes)
+	f.connect("old", false, nil, nil, &probes)
+	row := func() map[string]any {
+		return platformObject(t, f.call(f.p.Subject, "GET", "/nodes/desk", "getNode", ""))
+	}
+	if row()["capabilities"].(map[string]any)["register_models"] != true {
+		t.Fatal("missing capability")
+	}
+	put := func(node, body string) *httptest.ResponseRecorder {
+		return f.call(f.p.Subject, "PUT", "/nodes/"+node+"/models", "registerNodeModel", body)
+	}
+	const body = `{"engine":"codex","provider":"channel-7","model":"same","provider_name":"飞天橙子","speed":"fast"}`
+	assertProbeHTTP(t, put("old", body), 409, "HOST_MODEL_UNSUPPORTED")
+	assertProbeHTTP(t, put("other", body), 404, "HOST_NOT_FOUND")
+	exec(t.Context(), f.a.db, "UPDATE agent_nodes SET supports_agents=false WHERE id='desk'")
+	assertProbeHTTP(t, put("desk", body), 403, "HOST_FORBIDDEN")
+	exec(t.Context(), f.a.db, "UPDATE agent_nodes SET supports_agents=true WHERE id='desk'")
+	for _, bad := range []string{"null", "{", strings.Replace(body, "provider_name", "provider_label", 1), strings.Replace(body, "飞天橙子", "bad/name", 1), strings.Replace(body, "飞天橙子", strings.Repeat("名", 61), 1), strings.Replace(body, `"fast"`, "null", 1)} {
+		assertProbeHTTP(t, put("desk", bad), 400, "INVALID_INPUT")
+	}
+	ch := make(chan *httptest.ResponseRecorder, 1)
+	go func() { ch <- put("desk", body) }()
+	m := readAgentProbeFrame(t, ws)
+	if m.Type != protocol.ProbeAgentsRequest || !strings.Contains(string(m.Payload), "飞天橙子") {
+		t.Fatal("not rescanned")
+	}
+	p.Models[0].ProviderLabel = "飞天橙子"
+	p.Models[0].Speed = "fast"
+	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: m.RequestID, DetectedEngines: &[]string{"codex"}, AgentProbes: &probes}))
+	w := <-ch
+	assertProbeHTTP(t, w, 200, "")
+	opt := platformObject(t, w)
+	if opt["provider_label"] != "飞天橙子" || opt["thinking"] != "high" || opt["speed"] != "fast" {
+		t.Fatal(opt)
+	}
+	r := row()
+	page := platformObject(t, f.call(f.p.Subject, "GET", "/workspace", "workspaceSnapshot", ""))
+	found := false
+	for _, item := range page["nodes"].([]any) {
+		n := item.(map[string]any)
+		if n["node_id"] == "desk" {
+			found = n["model_catalog"].([]any)[0].(map[string]any)["provider_label"] == "飞天橙子"
+		}
+	}
+	if !found {
+		t.Fatal("workspace lost label")
+	}
+	for _, key := range []string{"effective_chat_model", "effective_worker_model"} {
+		v := r[key].(map[string]any)
+		if v["provider"] != "channel-7" || v["model_label"] != "Sol" || v["provider_label"] != "飞天橙子" || v["speed"] != "default" {
+			t.Fatal(key, v)
+		}
+	}
 }
 
 func TestHostModelFirstLoginLogout(t *testing.T) {
@@ -93,6 +154,10 @@ func TestHostModelSelection(t *testing.T) {
 	f.patchSelection("desk", bot, `{"chat_model":{"engine":"codex","provider":"other","model":"same"}}`, 409)
 	check := func(engine, speed, thinking string) {
 		b := a.hostBot(ctx, a.db, p, bot)
+		var summary map[string]any
+		if json.Unmarshal(mustJSON(b["effective_chat_model"]), &summary) != nil || summary["provider_label"] != "OpenAI" || summary["model_label"] != "same" || summary["engine"] != engine {
+			t.Fatal("incomplete bot summary", summary)
+		}
 		if (b["chat_model"] == nil) != (engine == "pi-agent") {
 			t.Fatal("override did not round trip")
 		}

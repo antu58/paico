@@ -27,7 +27,7 @@ internal data class HostProbe(
 internal data class HostCapabilities(
     val chat: Boolean, val memoryRead: Boolean, val worker: Boolean, val manageCli: Boolean,
     val probeAgents: Boolean, val configureAgents: Boolean, val configureChat: Boolean,
-    val workingFolders: Boolean, val move: Boolean
+    val workingFolders: Boolean, val move: Boolean, val registerModels: Boolean = false
 )
 
 internal data class HostNode(
@@ -155,17 +155,20 @@ private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
     val row = obj(key) ?: return null
     val provider = row.str("provider").trim().ifEmpty { return null }
     val model = row.str("model").trim().ifEmpty { return null }
-    return EffectiveModel(ModelSelection(provider, model, row.str("reasoning_effort").ifBlank { null },
-        row.str("speed").ifBlank { null }, row.optional("engine")), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") })
+    val thinking = row.str("thinking").ifBlank { row.str("reasoning").ifBlank { row.str("reasoning_effort") } }
+    return EffectiveModel(ModelSelection(provider, model, thinking.ifBlank { null },
+        row.str("speed").ifBlank { null }, row.optional("engine")), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") },
+        row.optional("provider_label"), row.optional("model_label"))
 }
 
+internal fun JsonObject.modelOption() = ModelOption(text("provider"), optional("provider_label").orEmpty(),
+    text("model"), optional("model_label").orEmpty(), ids("thinking_levels"), ids("speed_levels"),
+    flag("supports_chat"), flag("supports_worker"), optional("engine"), optional("thinking"), optional("speed"),
+    allows("custom_provider"))
+
 internal fun JsonObject.catalog(): List<ModelOption>? =
-    get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { item ->
-        with(item.asJsonObject) {
-            ModelOption(text("provider"), str("provider_label"), text("model"), str("model_label"),
-                ids("thinking_levels"), ids("speed_levels"), flag("supports_chat"), flag("supports_worker"), optional("engine"))
-        }
-    }?.also { models -> models.unique { Triple(it.provider, it.engine, it.model) } }
+    get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { it.asJsonObject.modelOption() }
+        ?.also { models -> models.unique { Triple(it.provider, it.engine, it.model) } }
 
 private fun JsonObject.hostNode(): HostNode {
     val id = text("node_id")
@@ -188,7 +191,7 @@ private fun JsonObject.hostNode(): HostNode {
     val capabilities = HostCapabilities(caps.allows("chat"), caps.allows("memory_read"), caps.allows("worker"),
         editable && caps.allows("manage_cli"), editable && caps.allows("probe_agents"),
         editable && caps.allows("configure_agents"), editable && caps.allows("configure_chat"),
-        editable && caps.allows("working_folders"), caps.allows("move"))
+        editable && caps.allows("working_folders"), caps.allows("move"), editable && caps.allows("register_models"))
     val agents = if (!attached) emptyList() else rows("agents").map {
         HostAgent(it.text("id").also { key -> require(key.matches(hostRecordId)) }, it.text("engine"), it.str("name"),
             it.flag("enabled"), it.flag("ready"), it.str("auth_status"), if (editable) it.str("model") else "",

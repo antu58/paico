@@ -186,7 +186,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 		}
 	case protocol.ProbeAgentsRequest:
 		if validID.MatchString(m.RequestID) {
-			d.handleProbeAgents(m.RequestID)
+			d.handleProbeAgents(m)
 		}
 	case protocol.WorkerProgressRead:
 		if validID.MatchString(m.RequestID) && validID.MatchString(m.WorkerID) {
@@ -248,8 +248,8 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 
 const remoteAgentProbeTimeout = 12 * time.Second
 
-func (d *deviceOperations) handleProbeAgents(requestID string) {
-	response := protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: requestID}
+func (d *deviceOperations) handleProbeAgents(request protocol.Message) {
+	response := protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: request.RequestID}
 	if d.config.shared != nil {
 		response.Error = protocol.AgentProbeUnavailable
 		_ = d.conn.Send(response)
@@ -273,7 +273,16 @@ func (d *deviceOperations) handleProbeAgents(requestID string) {
 				b.mu.Unlock()
 			}
 			response.Tools = d.config.discovery.scanTools(ctx, false)
-			response.DetectedEngines, response.AgentProbes = reportAgentProbesWithCache(ctx, d.config, false, cache)
+			var entry *protocol.ModelRegistration
+			if len(request.Payload) > 0 && (json.Unmarshal(request.Payload, &entry) != nil || entry == nil) {
+				response.Error = protocol.AgentProbeUnavailable
+				_ = d.conn.Send(response)
+				return
+			}
+			response.DetectedEngines, response.AgentProbes = scanAgentModels(ctx, d.config, false, cache, entry)
+			if response.AgentProbes == nil {
+				response.Error = protocol.AgentProbeUnavailable
+			}
 			if d.ctx.Err() != nil {
 				return
 			}

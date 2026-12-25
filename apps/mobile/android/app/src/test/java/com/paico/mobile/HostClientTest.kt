@@ -248,6 +248,112 @@ class HostClientTest {
         assertEquals(2,writes)
     }
 
+    @Test fun registerModelNeverReplays() = runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("{}"))
+            val endpoint = client(Gateway(server.url("/").toString())).endpoint
+            val failure = runCatching { endpoint.request("/api/v1/nodes/desk/models", "PUT", json()) }.exceptionOrNull()
+            assertEquals(1, server.requestCount)
+            assertEquals(503, (failure as ApiFailure).status)
+        }
+    }
+
+    @Test fun registerDeviceModel() = runBlocking {
+        val data = hostBody("complete")
+        val device = data.rows("nodes").single()
+        val caps = device.obj("capabilities")!!
+        fun host() = data.hostSnapshot(null, true, false).nodes.values.single()
+        assertFalse(host().capabilities.registerModels)
+        caps.addProperty("register_models", false)
+        assertFalse(host().capabilities.registerModels)
+        caps.addProperty("register_models", "true")
+        assertFalse(host().capabilities.registerModels)
+        caps.addProperty("register_models", true)
+        assertTrue(host().capabilities.registerModels)
+        for (key in listOf("configure_agents", "register_models")) {
+            caps.remove(key)
+            assertTrue(host().registrationEngines.isEmpty())
+            caps.addProperty(key, false)
+            assertTrue(host().registrationEngines.isEmpty())
+            caps.addProperty(key, true)
+        }
+        val option = ModelOption("channel-7", "Original", "gpt-6.3-sol", "", listOf("high"), listOf("fast"),
+            true, true, "codex", custom_provider = true)
+        val builtIn = option.copy(provider = "openai", custom_provider = false)
+        device.add("model_catalog", gson.toJsonTree(listOf(option, builtIn, option.copy(model = "sibling"))))
+        val choice = ModelSelection(option.provider, option.model, "high", "fast", "codex")
+        val name = "飞天橙子"
+        var response = option.copy(provider_label = name)
+        var status = 200
+        var writes = 0
+        var revoke = false
+        lateinit var client: HostClient
+        client = client(transport = Transport { path, method, body, headers ->
+            when {
+                path == "/api/me" -> HttpReply(identity)
+                method == "GET" -> HttpReply(data)
+                else -> {
+                    writes++
+                    assertEquals("/api/v1/nodes/desk-1/models", path)
+                    assertEquals("PUT", method)
+                    assertEquals("no-store", headers["Cache-Control"])
+                    val expected = if (writes == 2)
+                        json("engine" to "codex", "provider" to "channel-8", "model" to "local-model", "provider_name" to name)
+                    else json("engine" to "codex", "provider" to "channel-7", "model" to "gpt-6.3-sol",
+                        "provider_name" to name, "thinking" to "high", "speed" to "fast")
+                    assertEquals(expected, JsonParser.parseString(body))
+                    if (revoke) client.sync.connectionReady(false)
+                    HttpReply(gson.toJsonTree(response), status)
+                }
+            }
+        })
+        client.sync.connectionReady(true)
+        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
+        val host = client.sync.current!!.nodes.values.single()
+        suspend fun refused(node: HostNode = host, selection: ModelSelection = choice, label: String = name) {
+            assertTrue(runCatching { client.registerModel(node, selection, label) }.isFailure)
+        }
+        assertEquals(listOf("codex"), host.registrationEngines)
+        assertTrue(host.copy(capabilities = host.capabilities.copy(registerModels = false)).registrationEngines.isEmpty())
+        assertTrue(host.copy(agents = host.agents.map { it.copy(enabled = false) }).registrationEngines.isEmpty())
+        for (invalid in listOf("", "  ", "a\nb", "x".repeat(61))) refused(label = invalid)
+        for (invalid in listOf(choice.copy(engine = "pi-agent"), choice.copy(provider = "other"),
+            choice.copy(model = "other"), choice.copy(provider = "https://example.test"), choice.copy(speed = "normal"))) refused(selection = invalid)
+        for (invalid in listOf(host.copy(deviceType = "cloud"), host.copy(online = false),
+            host.copy(owned = false), host.copy(revision = "changed"))) refused(node = invalid)
+        for (invalid in listOf("../name", "name/../model", "a".repeat(201), "C:/local", "bad|name", "a://test", "-name")) {
+            refused(selection = ModelSelection(invalid, "abc", engine = "codex"))
+            refused(selection = ModelSelection("channel-8", invalid, engine = "codex"))
+        }
+        refused(selection = ModelSelection("vendor/channel", "model", engine = "codex"))
+        assertTrue(validModelKey("family/model-1.2:4b+small@2026"))
+        assertTrue(validModelKey("_".repeat(200)))
+        refused(selection = choice.copy(provider = "openai"))
+        refused(selection = ModelSelection("openai", "new", engine = "codex"))
+        assertEquals(0, writes)
+        assertEquals(response, client.registerModel(host, choice, name))
+        response = response.copy(provider = "channel-8", model = "local-model")
+        assertEquals(response, client.registerModel(host, ModelSelection("channel-8", "local-model", engine = "codex"), name))
+        response = option.copy(provider_label = name)
+        status = 201
+        refused()
+        status = 200
+        response = option
+        refused()
+        response = option.copy(provider_label = name, provider = "another")
+        refused()
+        response = option.copy(provider_label = name, custom_provider = false)
+        refused()
+        response = option.copy(provider_label = name, speed = "standard")
+        refused()
+        response = option.copy(provider_label = name, thinking = "high", speed = "fast")
+        revoke = true
+        refused()
+        refused()
+        assertEquals(8, writes)
+    }
+
     @Test fun writesDeviceDefaultsIndependently() = runBlocking {
         val data = hostBody("complete")
         val device = data.rows("nodes").single()
@@ -311,7 +417,11 @@ class HostClientTest {
         val value = ModelSelection("org", "m", speed = "fast", engine = "codex")
         assertFalse(client.canEditModel(host.copy(capabilities = host.capabilities.copy(chat = false)), pai))
         assertFalse(client.canEditModel(host.copy(capabilities = host.capabilities.copy(configureChat = false)), pai))
-        assertFalse(client.canEditModel(host.copy(deviceType = "cloud"), pai))
+        val cloud = host.copy(deviceType = "cloud")
+        assertFalse(client.canEditModel(cloud.copy(managedModels = true), pai))
+        client.authorizeManagedModel = { _, _ -> true }
+        assertFalse(client.canEditModel(cloud, pai))
+        assertTrue(client.canEditModel(cloud.copy(managedModels = true), pai))
         for (invalid in listOf(value.copy(speed = null), value.copy(thinking = "low"), value.copy(engine = "other")))
             assertTrue(runCatching { client.saveModel(host, pai, invalid) }.isFailure)
         assertTrue(runCatching { client.saveModel(host, pai.copy(epoch = 2), value) }.isFailure)
@@ -331,14 +441,14 @@ class HostClientTest {
         row.add("chat_model", com.google.gson.JsonNull.INSTANCE)
         val device = data.rows("nodes").single()
         val model = ModelOption("org", "Vendor", "m", "Model", emptyList(), emptyList(), true, false)
-        device.add("model_catalog", gson.toJsonTree(listOf(model)))
+        device.add("model_catalog", gson.toJsonTree(listOf(model, model.copy(engine = "codex"))))
         var writes = 0
         val client = client(transport = Transport { path, method, body, _ ->
             HttpReply(when {
                 path == "/api/me" -> identity
                 method == "PATCH" -> {
                     writes++
-                    assertEquals(json("chat_model" to json("provider" to "org", "model" to "m")),
+                    assertEquals(json("chat_model" to json("provider" to "org", "model" to "m", "engine" to "codex")),
                         JsonParser.parseString(body))
                     row.deepCopy().apply { addProperty("host_epoch", 2) }
                 }
@@ -349,7 +459,11 @@ class HostClientTest {
         Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
         val host = client.sync.current!!.nodes.values.single()
         val pai = client.sync.current!!.bots.values.single()
-        val stale = runCatching { client.saveModel(host, pai, ModelSelection("org", "m")) }.exceptionOrNull()
+        val missing = ModelSelection("org", "m")
+        assertTrue(runCatching { client.saveModel(host, pai, missing) }.isFailure)
+        assertTrue(runCatching { client.writeDefault!!(host, false, missing) }.isFailure)
+        assertEquals(0, writes)
+        val stale = runCatching { client.saveModel(host, pai, missing.copy(engine = "codex")) }.exceptionOrNull()
         assertEquals(409, (stale as? ApiFailure)?.status)
         assertEquals(1, writes)
         assertNull(client.sync.current!!.bots.values.single().chatModel)

@@ -1,6 +1,6 @@
 import { HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
 import { useState, type ReactNode } from "react";
-import { ServiceMark, serviceMark } from "./ServiceMark";
+import { ServiceMark, engineMark } from "./ServiceMark";
 import { ChevronLeft, Bot, Laptop, Server } from "lucide-react";
 import { deviceEngineNames } from "../api/agentModels";
 import type { AgentKind, Node } from "../api/models";
@@ -107,7 +107,7 @@ function ToolboxRows({lang,node,user,toggle,enabled,signIn}:Toolbox & {lang:Lang
         {toolbox.rows.map(row => <ManagedCLI inlineToggle key={JSON.stringify([user,node.node_id,node.created_at,row.engine])}
           row={row} node={node} lang={lang} name={engineName(row.engine)}
           leading={<span className="host-agent-mark" aria-hidden>
-            {serviceMark(row.engine) ? <ServiceMark provider={row.engine}/> : <Bot size={20}/>}
+            {engineMark(row.engine) ? <ServiceMark engine={row.engine}/> : <Bot size={20}/>}
           </span>}
           disabled={blocked} toolbox signIn={signIn} toggle={enabled => toggle(row.engine, enabled)}/>)}
       </div>}

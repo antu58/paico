@@ -213,3 +213,29 @@ it("requires a new connection and snapshot after a hidden window, freeze, sign-o
     stream.abort();
   }
 });
+
+it("keeps catalog suggestions separate from effective labels and reads legacy effort aliases",()=>{
+  const raw=fixture();
+  const key={engine:"codex",provider:"channel-7",model:"gpt-6.3-sol"};
+  const option={...key,provider_label:"旧名",model_label:"Sol",thinking:"medium",speed:"default",
+    thinking_levels:["medium","high"],speed_levels:["default","fast"],supports_chat:true,supports_worker:true};
+  const labels={provider_label:"飞天橙子",model_label:"GPT-6.3 Sol"};
+  for(const field of ["thinking","reasoning","reasoning_effort"]){
+    const resolved={...key,...labels,[field]:"high",speed:"fast",inherited:false};
+    const state=decodeHosts({...raw,nodes:[{...raw.nodes[0],model_catalog:[option],effective_worker_model:resolved}],
+      bots:[{...raw.bots[0],chat_model:resolved,effective_chat_model:resolved}]});
+    expect(state.nodes[0].model_catalog).toEqual([option]);
+    for(const value of [state.nodes[0].effective_worker_model,state.bots[0].effective_chat_model])
+      expect(value).toMatchObject({...labels,thinking:"high",speed:"fast"});
+    expect(state.bots[0].chat_model).toEqual({...key,thinking:"high",speed:"fast"});
+  }
+});
+
+it("allows registration only with an explicit physical grant",()=>{
+  const raw=fixture();
+  for(const [device_type,grant,expected] of [["desktop",undefined,false],["desktop",1,false],["server",true,true],["cloud",true,false]] as const){
+    const state=decodeHosts({...raw,nodes:[{...raw.nodes[0],device_type,capabilities:{register_models:grant}}],
+      bots:[{...raw.bots[0],effective_chat:null}]});
+    expect(state.nodes[0].capabilities.register_models).toBe(expected);
+  }
+});

@@ -63,7 +63,7 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 		row := a.hostBot(r.Context(), a.db, who(r), safeID(r.PathValue("id")))
 		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", row["chat_model"]); resolved != nil {
 			row["inherited"] = resolved.Source != "bot"
-			row["effective_chat_model"] = effectiveModel(&resolved.ModelSelection, resolved.Source)
+			row["effective_chat_model"] = effectiveModel(*resolved)
 		}
 		jsonOut(w, 200, row)
 		return

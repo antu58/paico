@@ -191,7 +191,15 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	private := false
 	defer func() { pool.put(proc, stop() && ctx.Err() == nil && success) }()
 	enc := json.NewEncoder(proc.in)
-	if err = enc.Encode(map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}); err != nil {
+	frame := map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}
+	if d.Engine == "codex" && d.Provider != "" && d.Provider != "openai" {
+		ch, valid := activeCodexChannel()
+		if !valid || ch.ID != d.Provider || ch.URL == "" {
+			return "", host.RuntimeFailure{Code: "HOST_MODEL_UNAVAILABLE", Stage: "setup"}
+		}
+		frame["codex"] = ch
+	}
+	if err = enc.Encode(frame); err != nil {
 		return "", err
 	}
 	for frame := range proc.frames {

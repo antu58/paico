@@ -1304,7 +1304,272 @@ extension HostWorkspaceTests {
         return MockProtocol.json(page)
     }
 
+    func testSourceSummary() async throws {
+        let hosts = HostExample.connected()
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        p.language = .zh
+        func load(_ kind: String, label: String = "飞天橙子", saved: ModelSelection? = nil) async throws -> ModelContext {
+            var page = HostExample.page(kind: kind)
+            var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+            func option(_ agent: String, _ provider: String, _ name: String, _ model: String) -> [String: Any] {
+                var row: [String: Any] = ["provider": provider, "provider_label": name, "model": model, "model_label": "",
+                    "thinking_levels": ["high"], "speed_levels": ["standard", "fast"], "supports_chat": true, "supports_worker": true]
+                if kind != "cloud" { row["engine"] = agent }
+                return row
+            }
+            let sol = option("codex", "custom", label, "gpt-6.3-sol")
+            let pi = option("pi-agent", "openai", "OpenAI", "gpt-6.3-astra")
+            host["model_catalog"] = kind == "cloud" ? [pi] : [
+                option("pi-agent", "custom", "other", "gpt-6.3-sol"),
+                option("codex", "alternate", "another", "gpt-6.3-sol"),
+                option("codex", "openai", "OpenAI", "gpt-6.3-astra"), sol, pi]
+            var chat = kind == "cloud" ? pi : sol
+            chat["thinking"] = "high"
+            chat["speed"] = "fast"
+            host["default_chat_model"] = chat
+            host["default_worker_model"] = pi.merging(["thinking": "high", "speed": "standard"]) { _, new in new }
+            page["nodes"] = [host]
+            if let saved {
+                var bot = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+                bot["chat_model"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved))
+                page["bots"] = [bot]
+            }
+            try await hosts.refresh { _ in MockProtocol.json(page) }
+            return try XCTUnwrap(hosts.modelContext("desk", pai))
+        }
+        func summary(_ context: ModelContext) throws -> String {
+            let value = try XCTUnwrap(context.initial)
+            return value.summary(context.option(value), p, showAgent: context.showAgent)
+        }
+        let desktop = try await load("desktop")
+        XCTAssertEqual(try summary(desktop), "Codex · 飞天橙子 · gpt-6.3-sol · 高 · 快速")
+        XCTAssertEqual(try summary(XCTUnwrap(hosts.modelContext("desk", .worker))), "Pi · OpenAI · gpt-6.3-astra · 高 · 标准")
+        let same = try XCTUnwrap(desktop.options).filter { $0.providerName == "OpenAI" }
+        XCTAssertEqual(Set(same.map(\.source)).count, 2)
+        var writes: [ModelSelection] = []
+        hosts.modelWriter = { _ in { writes.append(try XCTUnwrap($0)) } }
+        var current = desktop
+        for item in same {
+            var value = item.value
+            value.thinking = "high"
+            value.speed = "standard"
+            try await hosts.saveModel(value, in: current)
+            XCTAssertEqual(writes.last, value)
+            current = try await load("desktop", saved: writes.last)
+            XCTAssertEqual(current.initial, value)
+            XCTAssertEqual(try summary(current), (item.engine == "codex" ? "Codex" : "Pi") + " · OpenAI · gpt-6.3-astra · 高 · 标准")
+        }
+        let renamed = try await load("desktop", label: "新名字")
+        XCTAssertEqual(try summary(renamed), "Codex · 新名字 · gpt-6.3-sol · 高 · 快速")
+        XCTAssertNil(hosts.revalidated(desktop))
+        let server = try await load("server", label: "custom")
+        XCTAssertEqual(try summary(server), "Codex · custom · gpt-6.3-sol · 高 · 快速")
+        let cloud = try await load("cloud")
+        XCTAssertFalse(cloud.showAgent)
+        XCTAssertEqual(try summary(cloud), "OpenAI · gpt-6.3-astra · 高 · 快速")
+        XCTAssertNotEqual(hosts.current?.nodes["desk"]?.capabilities?.configure_chat, true)
+        XCTAssertNil(try XCTUnwrap(cloud.initial).engine)
+        XCTAssertNil(hosts.revalidated(server))
+        p.language = .en
+        let noLevels = ModelOption(provider: "custom", provider_label: " ", model: "test", model_label: "Demo",
+                                   thinking_levels: [], speed_levels: [], supports_chat: true, supports_worker: false, engine: nil)
+        XCTAssertEqual(noLevels.value.summary(noLevels, p), "custom · Demo · Off · Standard")
+        XCTAssertEqual(noLevels.value.summary(nil, p), "custom · test · Unknown · Unknown")
+        let unlabeled: [String: Any] = ["provider": "openai", "model": "gpt-5.4", "thinking_levels": [],
+                                        "speed_levels": ["standard"], "supports_chat": true, "supports_worker": true]
+        let item = try JSONDecoder().decode(ModelOption.self, from: MockProtocol.json(unlabeled))
+        XCTAssertEqual(item.value.summary(item, p), "openai · gpt-5.4 · Off · Unknown")
+        var stale = item.value
+        stale.speed = "fast"
+        XCTAssertEqual(stale.summary(item, p), "openai · gpt-5.4 · Off · Unavailable")
+        XCTAssertFalse(stale.showsFastIcon(in: item.speed_levels))
+        var page = HostExample.page()
+        var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+        var bot = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+        let retired = ["engine":"codex", "provider":"old", "model":"retired"]
+        host["model_catalog"] = []
+        host["default_chat_model"] = retired
+        host["default_worker_model"] = retired
+        bot["chat_model"] = retired
+        page["bots"] = [bot]
+        page["nodes"] = [host]
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        for target in [ModelTarget.chat, .worker, pai] {
+            XCTAssertNil(try XCTUnwrap(hosts.modelContext("desk", target)).initial)
+        }
+        let effective: [String: Any] = ["engine":"codex", "provider":"custom", "provider_label":"Orange",
+            "model":"gpt-6.3-sol", "model_label":"Sol", "thinking":"high", "speed":"fast", "inherited":true]
+        host["effective_chat_model"] = effective
+        page["nodes"] = [host]
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        for target in [ModelTarget.chat, pai] {
+            let context = try XCTUnwrap(hosts.modelContext("desk", target))
+            XCTAssertEqual(context.initial?.speed, "fast")
+            XCTAssertEqual(context.labels?.provider_label, "Orange")
+        }
+        bot["effective_chat_model"] = effective.merging(["model_label":"Override"]) { _, new in new }
+        page["bots"] = [bot]
+        try await hosts.refresh { _ in MockProtocol.json(page) }
+        let override = try XCTUnwrap(hosts.modelContext("desk", pai))
+        XCTAssertEqual(override.initial?.model, "gpt-6.3-sol")
+        XCTAssertEqual(override.labels?.model_label, "Override")
+    }
+
+    func testEffectiveModelLabels() throws {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        p.language = .zh
+        var wire: [String: Any] = ["provider":"channel-7", "model":"gpt-6.3-sol", "engine":"codex", "inherited": true,
+            "provider_label": "飞天橙子", "model_label":"Sol", "thinking":"high", "reasoning":"low", "reasoning_effort":"medium", "speed":"fast"]
+        func decode() throws -> EffectiveModel { try JSONDecoder().decode(EffectiveModel.self, from: MockProtocol.json(wire)) }
+        XCTAssertEqual(try decode().label(p), "飞天橙子 · Sol · 高 · 快速")
+        wire["thinking"] = nil
+        XCTAssertEqual(try decode().selection.thinking, "low")
+        wire["reasoning"] = nil
+        XCTAssertEqual(try decode().selection.thinking, "medium")
+        wire["provider_label"] = nil
+        wire["model_label"] = nil
+        XCTAssertEqual(try decode().label(p), "channel-7 · gpt-6.3-sol · 中 · 快速")
+    }
+
+    func testModelRegistration() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                             store: store, transport: MockProtocol.session(), storage: storage)
+        try store.write(.init(token: "test", email: "", expiresAt: .distantFuture, origin: Gateway.local))
+        state.session = try await state.auth.restore()
+        let hosts = try XCTUnwrap(state.hosts)
+        hosts.reset(HostExample.account)
+        _ = hosts.receive(.ready, from: HostExample.account)
+        var snapshot = HostExample.page()
+        var host = try XCTUnwrap((snapshot["nodes"] as? [[String: Any]])?.first)
+        let entry: [String: Any] = ["engine": "codex", "provider":"channel-7", "provider_label":"Orange", "model":"gpt-6.3-sol",
+            "model_label":"Sol", "supports_chat":true, "supports_worker":true, "thinking_levels":["high"], "speed_levels":["standard","fast"]]
+        host["model_catalog"] = [entry.merging(["custom_provider":true]) { _,new in new },
+                                 entry.merging(["custom_provider":true, "model":"other"]) { _,new in new },
+                                 entry.merging(["provider":"builtin", "custom_provider":false]) { _,new in new },
+                                 entry.merging(["provider":"openai"]) { _,new in new }]
+        for flags in [["configure_agents":true], ["register_models":true],
+                      ["configure_agents":false, "register_models":true], ["configure_agents":true, "register_models":false]] {
+            host["capabilities"] = flags
+            snapshot["nodes"] = [host]
+            state.workspace = try await HostExample.install(snapshot, on: hosts)
+            XCTAssertNil(state.registrationContext(try XCTUnwrap(hosts.current?.nodes["desk"])))
+        }
+        host["capabilities"] = ["configure_agents":true, "register_models":true]
+        snapshot["nodes"] = [host]
+        state.workspace = try await HostExample.install(snapshot, on: hosts)
+        // Keep the refresh queued so it cannot race with the PUT transport assertion.
+        state.scene.active = false
+        let original = try XCTUnwrap(hosts.current?.nodes["desk"])
+        let item = try XCTUnwrap(original.model_catalog?.first)
+        let value = ModelSelection(provider: "channel-7", model: "gpt-6.3-sol", thinking: "high", speed: "fast", engine: "codex")
+        let name = "飞天橙子"
+        let context = try XCTUnwrap(state.registrationContext(original))
+        let unknown = ModelSelection(provider:"channel-8", model:"second", engine:"codex")
+        XCTAssertEqual(context.fields(unknown, name: name), ["engine":"codex", "provider":"channel-8", "provider_name":name, "model":"second"])
+        func allows(_ provider: String, _ model: String) -> Bool {
+            context.fields(ModelSelection(provider: provider, model: model, engine: "codex"), name: name) != nil
+        }
+        let limit = String(repeating: "a", count: 200)
+        XCTAssertTrue(allows("_a@b+c:1", "_group/model@v1+fast"))
+        XCTAssertTrue(allows(limit, limit))
+        XCTAssertFalse(allows("a/b", "model"))
+        for id in ["", ".a", "-a", "a..b", "/a", "C:/a", "a/../b", "a://b", "a b", "a\n", limit + "a"] {
+            XCTAssertFalse(allows(id, "model"), id)
+            XCTAssertFalse(allows("custom", id), id)
+        }
+        XCTAssertNotNil(context.fields(ModelSelection(provider:"channel-7", model:"other", thinking:"high", speed:"standard", engine:"codex"), name:name))
+        XCTAssertNil(context.fields(ModelSelection(provider:"builtin", model:"second", engine:"codex"), name:name))
+        XCTAssertNil(context.fields(ModelSelection(provider:"openai", model:"second", engine:"codex"), name:name))
+        XCTAssertNil(context.fields(ModelSelection(provider:"channel-8", model:"second", speed:"fast", engine:"codex"), name:name))
+        XCTAssertNil(context.fields(ModelSelection(provider:"channel-8", model:"second", engine:"agy"), name:name))
+        for language in [Language.zh, .en] {
+            state.preferences.language = language
+            let codes = ["HOST_MODEL_UNSUPPORTED", "HOST_MODEL_UNAVAILABLE", "HOST_FORBIDDEN", "HOST_NOT_FOUND", "HOST_MANAGED", "PAI_HOST_OFFLINE", "INVALID_INPUT", "private payload"]
+            let messages = codes.map { ModelRegistration.message(.http(409, $0), state.preferences) }
+            XCTAssertEqual(Set(messages).count, codes.count)
+            for (message, code) in zip(messages, codes) { XCTAssertFalse(message.contains(code)) }
+        }
+        var requests = 0
+        var code = 200
+        var response = entry.merging(["custom_provider":true, "thinking":"high", "speed":"fast"]) { _,new in new }
+        response["provider_label"] = name
+        defer { MockProtocol.respond = nil }
+        MockProtocol.respond = { request in
+            requests += 1
+            XCTAssertEqual(request.httpMethod, "PUT")
+            XCTAssertEqual(request.url?.path, "/api/v1/nodes/desk/models")
+            let body: Any
+            if let data = request.httpBody { body = try JSONSerialization.jsonObject(with: data) }
+            else {
+                let stream = try XCTUnwrap(request.httpBodyStream)
+                stream.open()
+                defer { stream.close() }
+                body = try JSONSerialization.jsonObject(with: stream)
+            }
+            XCTAssertEqual(body as? [String: String], ["engine": "codex", "provider":"channel-7", "provider_name":name,
+                "model":"gpt-6.3-sol", "thinking":"high", "speed":"fast"])
+            return (code, MockProtocol.json(response))
+        }
+        func reject(_ name: String, _ choice: ModelSelection) async {
+            do {
+                _ = try await state.registerModel(choice, name: name, in: context)
+                XCTFail("Invalid registration")
+            } catch {}
+        }
+        for invalid in ["", " ", "multi\nline", String(repeating: "a", count: 61)] { await reject(invalid, value) }
+        await reject(name, item.value)
+        XCTAssertEqual(requests, 0)
+        code = 403
+        await reject(name, value)
+        code = 200
+        response["engine"] = "pi-agent"
+        await reject(name, value)
+        response["engine"] = "codex"
+        response["custom_provider"] = false
+        await reject(name, value)
+        response["custom_provider"] = true
+        XCTAssertEqual(requests, 3)
+        XCTAssertFalse(state.pendingNodes)
+        let registered = try await state.registerModel(value, name: name, in: context)
+        XCTAssertEqual(registered.provider_label, name)
+        XCTAssertEqual(requests, 4)
+        XCTAssertTrue(state.pendingNodes)
+        XCTAssertNil(hosts.current?.nodes["desk"]?.default_chat_model)
+        XCTAssertNil(hosts.current?.nodes["desk"]?.default_worker_model)
+        host["capabilities"] = ["configure_agents":true, "register_models":false]
+        snapshot["nodes"] = [host]
+        state.workspace = try await HostExample.install(snapshot, on: hosts)
+        await reject(name, value)
+        hosts.reset(nil)
+        await reject(name, value)
+        XCTAssertEqual(requests, 4)
+        XCTAssertNil(state.registrationContext(original))
+    }
+
+    func testServiceMarks() throws {
+        let engine = ["codex", "claudecode", "geminicli", "antigravity", nil, "githubcopilot",
+                      "cursor", "kimi", "pi", "opencode", "qwen"]
+        XCTAssertEqual(AgentProbe.supportedEngines.map(ServiceMark.engine), engine)
+        XCTAssertNil(ServiceMark.engine("custom"))
+        for mark in Set((engine + ["chatgpt", "gemini", "grok", "claude", "minimax", "deepseek"]).compactMap({ $0 })) {
+            let image = try XCTUnwrap(UIImage(named: "Model-\(mark)"), mark)
+            XCTAssertNotEqual(image.renderingMode, .alwaysTemplate, mark)
+        }
+        XCTAssertEqual(ServiceMark.agentModel("gpt-5.4", engine: "agy").brand, "chatgpt")
+        XCTAssertEqual(ServiceMark.agentModel("claude-opus-5-5", engine: "copilot").brand, "claude")
+        XCTAssertNil(ServiceMark.agentModel("gpt-5.4", engine: "custom").brand)
+        XCTAssertNil(ServiceMark.agentModel("gpt-5.4", engine: "pi-agent").brand)
+        XCTAssertNil(ServiceMark.agentModel("gpt-5.4", engine: "gemini").brand)
+    }
+
     func testModelBrand() {
+        var custom = ModelOption(provider: "openai", provider_label: "Orange", model: "gpt-4o", model_label: "",
+                                 thinking_levels: [], speed_levels: [], supports_chat: true, supports_worker: true, engine: "codex")
+        XCTAssertEqual(custom.brand, "chatgpt")
+        custom.custom_provider = true
+        XCTAssertNil(custom.brand)
         for mark in ["chatgpt", "claude", "gemini", "deepseek", "qwen", "kimi", "minimax", "grok"] {
             XCTAssertNotNil(UIImage(named: "Model-\(mark)"), mark)
         }
@@ -1339,6 +1604,7 @@ extension HostWorkspaceTests {
         for speed in [nil, "priority", "standard", "default", "normal", "turbo", "unknown"] {
             value.speed = speed
             XCTAssertFalse(value.showsFastIcon(in: nil))
+            XCTAssertFalse(value.showsFastIcon(in: ["standard", "fast"]))
         }
     }
 
@@ -1443,6 +1709,25 @@ extension ModelSettingsTests {
 
     func testPatchOnlyChatModelAndHostVersion() async throws {
         let hosts = HostExample.connected()
+        let missing = ModelSelection(provider: "one", model: "same")
+        for kind in ["desktop", "server", "cloud"] {
+            var page = HostExample.page(kind: kind)
+            var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
+            host["model_catalog"] = [["provider":"one", "model":"same", "supports_chat":true, "supports_worker":true,
+                                       "thinking_levels":[], "speed_levels":[]] as [String: Any]]
+            page["nodes"] = [host]
+            try await hosts.refresh { _ in MockProtocol.json(page) }
+            for target in [ModelTarget.chat, .worker, pai] {
+                XCTAssertFalse(try XCTUnwrap(hosts.modelContext("desk", target)).accepts(missing))
+            }
+        }
+        for alias in ["reasoning", "reasoning_effort"] {
+            let data = MockProtocol.json(["provider":"one", "model":"same", alias:"high"])
+            let decoded = try JSONDecoder().decode(ModelSelection.self, from: data)
+            XCTAssertEqual(decoded.thinking, "high")
+            let fields = try JSONDecoder().decode([String:String].self, from: JSONEncoder().encode(decoded))
+            XCTAssertNil(fields[alias])
+        }
         try await hosts.refresh { _ in page() }
         let context = try XCTUnwrap(hosts.modelContext("desk", pai))
         let store = SkiffStorage(mode: .isolatedFresh).makeSessionStore()
@@ -1458,13 +1743,13 @@ extension ModelSettingsTests {
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 XCTAssertEqual(request.url?.path, "/api/v1/nodes/desk")
                 var node = nodes[0]
-                node[field] = ["engine": "pi-agent", "provider": "one", "model": "same", "thinking": "", "speed": ""]
+                node[field] = ["engine": "pi-agent", "provider": "one", "model": "same", "thinking": "off", "speed": "standard"]
                 return (200, MockProtocol.json(node))
             }
             try await XCTUnwrap(hosts.modelContext("desk", target)).patchDefault(plain, auth: auth)
         }
         let selection = ModelSelection(provider: "one", model: "same", thinking: "high", speed: "fast", engine: "codex")
-        for value in [selection, nil] {
+        for value in [selection, plain, nil] {
             MockProtocol.respond = { request in
                 XCTAssertEqual(request.httpMethod, "PATCH")
                 XCTAssertEqual(request.url?.path, "/api/v1/bots/" + HostExample.bot)
@@ -1484,8 +1769,15 @@ extension ModelSettingsTests {
                 if let value {
                     XCTAssertEqual(try JSONDecoder().decode(ModelSelection.self, from: MockProtocol.json(fields["chat_model"]!)), value)
                 } else { XCTAssertTrue(fields["chat_model"] is NSNull) }
-                return (200, MockProtocol.json(["id": HostExample.bot, "host_node_id": "desk", "host_epoch": 1,
-                                                "chat_model": fields["chat_model"]!]))
+                var echo = try XCTUnwrap(fields["chat_model"])
+                if value == plain {
+                    var copied = try XCTUnwrap(echo as? [String: String])
+                    XCTAssertEqual(copied, ["engine":"pi-agent", "provider":"one", "model":"same"])
+                    copied["thinking"] = "off"
+                    copied["speed"] = "standard"
+                    echo = copied
+                }
+                return (200, MockProtocol.json(["id": HostExample.bot, "host_node_id": "desk", "host_epoch": 1, "chat_model": echo]))
             }
             try await context.patchPai(value, auth: auth)
         }

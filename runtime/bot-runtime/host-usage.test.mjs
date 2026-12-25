@@ -22,6 +22,7 @@ switch('${engine}'){
     for(const type of ['message_update','message_end','turn_end'])send({type,message});
     break;
   case 'codex':
+    if(!process.argv.includes('--ignore-user-config')||!process.argv.includes('model_provider="channel-7"')||!process.argv.some(v=>v.startsWith('model_providers.channel-7=')))process.exit(1);
     send({type:'item.completed',item:{type:'agent_message',text}});
     send({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:3,output_tokens:4,reasoning_output_tokens:2}});
     break;
@@ -33,8 +34,10 @@ switch('${engine}'){
     send({response:text,stats:{models:{fixture:{tokens:{prompt:10,cached:3,candidates:2,thoughts:2,total:14}}}}});
 }`,{mode:0o700});
     const turn={engine,model:'fixture',allowed_tools:['list_tasks'],input:{}};
+    const codex=engine==='codex'?{id:'channel-7',base_url:'https://example.invalid/v1'}:undefined;
+    turn.provider=codex?.id;
     const r=spawnSync(process.execPath,[adapter],{cwd,env:{PI_CODING_AGENT_DIR:cwd},encoding:'utf8',timeout:5000,
-      input:JSON.stringify({turn,executable,script:executable,memory:''})+'\n{"ok":true}\n'});
+      input:JSON.stringify({turn,codex,executable,script:executable,memory:''})+'\n{"ok":true}\n'});
     assert.equal(r.status,0);
     const frames=r.stdout.trim().split('\n').map(JSON.parse);
     assert.equal(frames[0].type,'tool');

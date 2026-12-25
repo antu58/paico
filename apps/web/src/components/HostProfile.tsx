@@ -8,7 +8,8 @@ import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
 import {RefreshHostContext,deviceName} from "./HostRoute";
 import {useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
-import {HostModels,ModelValue,effectiveSummary} from "./ModelPicker";
+import {agentModelMark,engineMark,ServiceMark} from "./ServiceMark";
+import {HostModels,ModelValue,modelParts} from "./ModelPicker";
 import {Modal} from "./overlays";
 
 type Props={id:string;lang:Lang};
@@ -91,11 +92,14 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   const valid=revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
   if(!engines.length)return null;
   const value=bot.effective_chat_model;
-  const summary=value ? effectiveSummary(value,lang) : effective ? [label(effective.engine),currentModel?.name || effective.model,effort].filter(Boolean).join(" · ") : zh?"重新选择":"Choose again";
+  const parts=value && modelParts(value,lang,true,undefined,value);
+  const legacy=effective ? [zh?"未知":"Unknown",
+    currentModel?.name || effective.model || (zh?"未知":"Unknown"),effort || (zh?"未知":"Unknown"),zh?"标准":"Standard"].join(" · ") : zh?"重新选择":"Choose again";
+  const summary=parts ? Object.values(parts).join(" · ") : effective ? label(effective.engine)+" · "+legacy : legacy;
   return <>
     <button className="host-choice model-row" title={summary} aria-label={title+": "+summary} onClick={()=>{revision.current=node.host_revision;select(initial);fail(false);show(true);}}>
       <span>{title}</span>
-      {value ? <ModelValue value={value} lang={lang}/> : <span>{summary}</span>}
+      {value && parts ? <ModelValue value={value} parts={parts}/> : <span className="model-value">{effective && <ServiceMark engine={effective.engine}/>}{legacy}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
@@ -119,17 +123,17 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
       }} footer={<button type="submit" className="primary" disabled={!valid || busy}>{zh?"保存":"Save"}</button>}>
       <fieldset disabled={busy} className="host-creation">
         <label>{zh?"智能体":"Agent"}
-          <select ref={firstField} value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
+          <select className="brand-select" data-mark={engineMark(draft?.engine)} ref={firstField} value={draft?.engine??""} onChange={e=>select(e.target.value ? {engine:e.target.value,model:"",thinking:""} : null)}>
             {!draft && <option value="" disabled>{zh?"请选择":"Choose"}</option>}
             {draft && !engine && <option disabled value={draft.engine}>{zh?"不可用":"Unavailable"}</option>}
-            {engines.map(e=><option key={e.engine} value={e.engine}>{label(e.engine)}</option>)}
+            {engines.map(e=><option data-mark={engineMark(e.engine)} key={e.engine} value={e.engine}>{label(e.engine)}</option>)}
           </select>
         </label>
         {draft && engine && <label>{zh?"模型":"Model"}
-          <select value={draft.model} onChange={e=>select({...draft,model:e.target.value,thinking:""})}>
+          <select className="brand-select" data-mark={agentModelMark(draft.engine,draft.model)} value={draft.model} onChange={e=>select({...draft,model:e.target.value,thinking:""})}>
             <option value="">{zh?"跟随智能体":"Use agent default"}</option>
             {draft.model && !model && <option disabled value={draft.model}>{zh?"不可用":"Unavailable"}</option>}
-            {engine.models.map(m=><option key={m.id} value={m.id}>{m.name || m.id}</option>)}
+            {engine.models.map(m=><option data-mark={agentModelMark(draft.engine,m.id)} key={m.id} value={m.id}>{m.name || m.id}</option>)}
           </select>
         </label>}
         {draft && model && (model.supported_thinking_levels.length>0 || draft.thinking) && <label>{zh?"思考强度":"Reasoning"}

@@ -423,6 +423,9 @@ func BoundWorkerSummary(s string) string {
 
 // ModelOption is safe to project to an owner without runtime or credential details.
 type ModelOption struct {
+	CustomProvider bool     `json:"custom_provider,omitempty"`
+	Thinking       string   `json:"thinking,omitempty"`
+	Speed          string   `json:"speed,omitempty"`
 	Engine         string   `json:"engine,omitempty"`
 	Provider       string   `json:"provider"`
 	ProviderLabel  string   `json:"provider_label"`
@@ -574,6 +577,7 @@ type Message struct {
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
 	FolderGrantSupported        bool                `json:"folder_grant_supported,omitempty"`
+	RegisterModels              bool                `json:"register_models,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`

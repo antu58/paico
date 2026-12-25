@@ -73,14 +73,16 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
     var editing by remember(client, pai.id, pai.epoch, host.id) { mutableStateOf(false) }
     val effective = pai.effectiveChat
     val active = choices.find { it.engine == effective?.engine }
-    val value = pai.effectiveChatModel?.summary(model.display.english()) ?:
-        if (active == null || effective == null) model.t("重新选择", "Choose again")
-        else effective.summary(host, model.display.english())
+    val en = model.display.english()
+    val selected = pai.effectiveChatModel?.value ?: effective?.takeIf { active != null && it.model.isNotBlank() }?.let {
+        ModelSelection("", it.model, it.thinking.ifBlank { null }, engine = it.engine)
+    }
     LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
         enabled = client.sync.deviceDisplay?.bots?.get(pai.id) == pai) {
-        Text(model.t("对话模型", "Chat model"), color = linear.ink)
-        ModelValue(pai.effectiveChatModel?.value, null, model.display.english(), value)
-        LinearChevronRight()
+        val legacy = host.probes.find { it.engine == selected?.engine }?.models?.find { it.id == selected?.model }
+        ModelValue(model.t("对话模型", "Chat model"), selected?.presentation(emptyList(), en, host.deviceType, pai.effectiveChatModel,
+            legacy.takeIf { pai.effectiveChatModel == null }),
+            if (active == null || effective == null) model.t("重新选择", "Choose again") else effective.summary(host, en))
     }
     ProfileDivider()
     if (editing) {
@@ -95,13 +97,14 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
         LinearDialog(onDismissRequest = { editing = false }, title = { Text(model.t("对话模型", "Chat model")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Choice(model.t("智能体", "Agent"), chosen?.engine.orEmpty(),
-                        choices.map { it.engine to it.name.ifBlank { it.engine } },
-                        { engine -> draft = if (engine.isBlank()) null else HostChat(engine, "", "", null) })
+                    ModelField(model.t("渠道", "Channel"), "provider", chosen?.engine, choices.map { it.engine },
+                        null, true, { model.t("未知", "Unknown") }, mark = ::engineMark, description = ::agentLabel) {
+                        if (it != chosen?.engine) draft = HostChat(it, "", "", null)
+                    }
                     if (chosen != null && choices.any { it.engine == chosen.engine }) {
                         Choice(model.t("模型", "Model"), chosen.model,
                             listOf("" to inherit) + models.map { it.id to it.name.ifBlank { it.id } },
-                            { draft = chosen.copy(model = it, thinking = "") })
+                            { draft = chosen.copy(model = it, thinking = "") }, mark = { agentModelMark(chosen.engine, it) })
                         if (levels.isNotEmpty()) Choice(model.t("思考", "Thinking"), chosen.thinking,
                             listOf("" to model.t("选择强度", "Choose effort")) +
                                 thinkingOptions(model.display.english()).filter { it.first in levels },

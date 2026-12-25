@@ -123,7 +123,7 @@ it("keeps legacy chat settings editable when only effective model metadata arriv
   const bot={...http.complete.body.bots[0],effective_chat_model:{provider:"Studio",model:"Helper",inherited:true,inherited_from:"device"}};
   publish({...http.complete.body,bots:[bot]});
   act(()=>root.render(<HostProfile id={bot.id} lang="en"/>));
-  expect(button("Chat agent")?.title).toBe("Studio · Helper");
+  expect(button("Chat agent")?.title).toBe("Unknown · Studio · Helper · Unknown · Unknown");
   await click("Chat agent");
   expect(document.querySelector("select")).not.toBeNull();
 });

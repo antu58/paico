@@ -97,22 +97,18 @@ struct HostInformation: View {
                 }
                 .font(.subheadline).frame(minHeight: 44)
                 let scope = hosts.configuration(id, display: true)
-                let summary = pai.effective_chat_model?.label(p) ?? pai.effective_chat.map { node.chatSummary($0, chinese: p.chinese) }
                 if node.hasModelSettings || pai.chat_model?.selection != nil || (pai.effective_chat_model != nil && node.readyChatProbes.isEmpty) {
                     ModelSettingRow(host: node, target: .pai(id))
-                } else if scope != nil || summary != nil {
+                } else if scope != nil || pai.effective_chat_model != nil || (node.showModelAgent && pai.effective_chat != nil) {
+                    let legacy = pai.effective_chat_model == nil ? pai.effective_chat : nil
+                    let value = pai.effective_chat_model?.selection ?? legacy.map {
+                        ModelSelection(provider: "", model: $0.model ?? "", thinking: $0.thinking, engine: $0.engine)
+                    }
                     Button { editor = scope } label: {
-                        HStack(spacing: 8) {
-                            Text(p.text("对话模型", "Chat model")).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            CompactModelValue(value: pai.effective_chat_model?.selection,
-                                              fallback: summary ?? p.text("当前选择不可用", "Selection unavailable"))
-                            if scope != nil {
-                                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
-                            }
-                        }
-                        .font(.subheadline)
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                        ModelSummaryRow(title: p.text("对话模型", "Chat model"),
+                            value: CompactModelValue(value: value, showAgent: node.showModelAgent,
+                                agentTitle: legacy.map(node.chatModelTitle), effective: pai.effective_chat_model, fallback: p.text("当前选择不可用", "Selection unavailable")),
+                            disclosure: scope != nil)
                     }
                     .buttonStyle(.plain).disabled(hosts.deviceDisplay == nil)
                     .accessibilityIdentifier("host-chat-model")
@@ -179,7 +175,9 @@ struct HostChatPicker: View {
             })) {
                 if choice == nil { Text(p.text("选择", "Choose")).tag("").disabled(true) }
                 if let choice, probe == nil { Text(p.text("不可用", "Unavailable")).tag(choice.engine).disabled(true) }
-                ForEach(node.chatProbes, id: \.engine) { Text(node.chatAgentName($0.engine)).tag($0.engine) }
+                ForEach(node.chatProbes, id: \.engine) { probe in
+                    Label { Text(node.chatAgentName(probe.engine)) } icon: { ServiceMark.agent(probe.engine) }.tag(probe.engine)
+                }
             }
             if choice != nil, !models.isEmpty {
                 Picker(p.text("模型", "Model"), selection: Binding(get: { choice?.model ?? "" }, set: {
@@ -190,7 +188,11 @@ struct HostChatPicker: View {
                     if let value = choice?.model, !value.isEmpty, !models.contains(where: { $0.id == value }) {
                         Text(p.text("不可用", "Unavailable")).tag(value).disabled(true)
                     }
-                    ForEach(models) { Text($0.hostTitle).tag($0.id) }
+                    ForEach(models) { item in
+                        Label { Text(item.hostTitle) } icon: {
+                            ServiceMark.image(ServiceMark.agentModel(item.id, engine: probe?.engine ?? "").brand)
+                        }.tag(item.id)
+                    }
                 }
             }
             if !levels.isEmpty {

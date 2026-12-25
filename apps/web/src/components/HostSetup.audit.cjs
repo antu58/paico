@@ -1,6 +1,7 @@
 // From apps/web with Playwright on NODE_PATH and Electron installed in apps/desktop:
 // SKIFF_QA_DIR=<absolute current tests/.runs/run-id> node src/components/HostSetup.audit.cjs
 const {chromium, _electron} = require("playwright");
+const {checkMark, checkAssets} = require("./ServiceMark.audit.cjs");
 const assert = require("node:assert/strict");
 const {join, sep} = require("node:path");
 const {realpathSync, mkdtempSync, writeFileSync} = require("node:fs");
@@ -19,7 +20,7 @@ async function audit(electron, origin) {
     });
   `);
   const app = electron ? await _electron.launch({executablePath:require("../../../desktop/node_modules/electron"),
-    args:["--user-data-dir=" + profile, entry]}) :
+    args:["--user-data-dir=" + profile, "--force-color-profile=srgb", entry]}) :
     await chromium.launchPersistentContext(profile, {channel:"chrome"});
   try {
     const page = electron ? await app.firstWindow({timeout:10000}) : app.pages()[0];
@@ -31,18 +32,22 @@ async function audit(electron, origin) {
           const rect = el.getBoundingClientRect();
           return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
         })));
-      await page.screenshot({path:join(output, name+".png"),animations:"disabled",scale:"css"});
+      return page.screenshot({path:join(output, name+".png"),animations:"disabled",scale:"css"});
     };
     for (const narrow of [false,true]) {
       await page.setViewportSize({width:narrow ? 360 : 960,height:720});
       await page.goto(origin+"/?scene=desktop"+(narrow?"&dark&en":""));
       await page.getByText("Codex").waitFor();
       assert.equal(await page.getByText(/暂不|Not now/).count(), 1);
-      await page.getByRole("button",{name:narrow?"Enable":"启用",exact:true}).waitFor();
+      await page.getByRole("button",{name:narrow?"Enable":"启用",exact:true}).first().waitFor();
       assert.doesNotMatch(await page.locator(".host-step").innerText(), /安装|install/i);
-      await shot((electron?"":"chrome-")+(narrow ? "compact" : "wide"));
+      const image=await shot((electron?"":"chrome-")+(narrow ? "compact" : "wide"));
+      for (const mark of ["pi","cursor","opencode","githubcopilot"]) {
+        await checkMark(image,page.locator('.host-agent-mark [data-mark="'+mark+'"]'),mark);
+      }
     }
     if (electron) return;
+    await checkAssets(page);
     for (const wide of [true,false]) {
       const suffix = wide ? "" : "&dark&en";
       const size = wide ? "wide" : "phone";

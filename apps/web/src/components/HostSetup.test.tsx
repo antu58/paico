@@ -103,7 +103,7 @@ it("uses the managed local catalog, resumes on sign-in and always allows dismiss
   await draw();
   expect(document.querySelector("dialog")).toBe(dialog);
   expect(document.body.textContent).not.toMatch(/跳过|工作文件夹|custom/);
-  expect(document.querySelector(".host-agent-mark [data-mark=chatgpt]")).not.toBeNull();
+  expect(document.querySelector(".host-agent-mark [data-mark=codex]")).not.toBeNull();
   expect(document.body.textContent).toContain("启用至少一个支持对话的智能体");
   expect(button("启用").title).toBe("启用 Codex");
   await click("启用");

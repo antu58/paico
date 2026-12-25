@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--inspector|--guide|--toolbox|--setup|--agent-login|--storage|--notice|--resume [--managed]]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--brands|--models [--managed]|--inspector|--guide|--toolbox|--setup|--agent-login|--storage|--notice|--resume [--managed]]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -18,7 +18,8 @@ const streams=new Set();
 let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
 let busyTool=false,missingOperation=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
-const agentLogin=process.argv.includes("--agent-login");
+const brands=process.argv.includes("--brands");
+const agentLogin=brands || process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
 const resume=process.argv.includes("--resume");
 const storage=process.argv.includes("--storage");
@@ -60,6 +61,25 @@ const server=http.createServer(async(req,res)=>{
     return;
   }
   let body="";for await(const chunk of req)body+=chunk;
+  if(process.argv.includes("--models") && path===v.bot.path+"/topics")
+    return send({main_session:state.sessions[0],items:[],has_more:false});
+  if(brands && req.method==="PATCH" && path==="/api/v1/nodes/"+state.nodes[0].node_id){
+    const input=JSON.parse(body);
+    assert.deepEqual(input,{default_worker_model:{engine:"codex",provider:"openai",model:"gpt-6.3-astra",thinking:"high",speed:"standard"}});
+    return send(Object.assign(state.nodes[0],input));
+  }
+  if(brands && req.method==="PUT" && path==="/api/v1/nodes/"+state.nodes[0].node_id+"/models"){
+    const desk=state.nodes[0],input=JSON.parse(body);
+    if(input.provider==="channel-8"){
+      assert.deepEqual(input,{engine:"codex",provider:"channel-8",provider_name:"Studio",model:"studio-1"});
+      const added={...desk.model_catalog[0],provider:"channel-8",provider_label:"Studio",model:"studio-1",model_label:"Studio 1"};
+      desk.model_catalog.push(added);
+      return send(added);
+    }
+    assert.deepEqual(input,{engine:"codex",provider:"channel-7",provider_name:"Orange",model:"gpt-6.3-sol",thinking:"high",speed:"fast"});
+    for(const m of desk.model_catalog)if(m.engine===input.engine && m.provider===input.provider)m.provider_label=input.provider_name;
+    return send(desk.model_catalog[0]);
+  }
   if(toolbox && path.endsWith("/cli/codex")){
     assert.deepEqual(JSON.parse(body),{action:"logout"});
     return send({action:"logout"},202);
@@ -197,7 +217,7 @@ async function audit(origin,electron) {
       webPreferences:{preload:${notice||inspector?JSON.stringify(require.resolve("../../../desktop/dist/preload.js")):"undefined"}}});global.win.loadURL("about:blank");});
   `);
   const app=electron?await _electron.launch({executablePath:require("../../../desktop/node_modules/electron"),
-    args:["--user-data-dir="+profile,entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block",hasTouch:touch,isMobile:touch});
+    args:["--user-data-dir="+profile,...(brands?["--force-color-profile=srgb"]:[]),entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block",hasTouch:touch,isMobile:touch});
   const page=electron?await app.firstWindow({timeout:10000}):app.pages()[0];
   if((notice || inspector) && electron)await app.evaluate(({ipcMain,Notification}, origin)=>{
     const notices=new global.NativePushNotices(({title,body})=>{
@@ -237,8 +257,9 @@ async function audit(origin,electron) {
       .map(a=>a.finished.catch(()=>{}))));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
       [...document.querySelectorAll("dialog[open]")].every(d=>{const r=d.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;})));
-    await page.screenshot({path:join(out,name+".png"),animations:"disabled",scale:"css"});
+    const image=await page.screenshot({path:join(out,name+".png"),animations:"disabled",scale:"css"});
     console.log("verified",name);
+    return image;
   };
   await page.addInitScript(({electron})=>{
     if(window!==window.top || location.protocol!=="http:")return;
@@ -318,7 +339,7 @@ async function audit(origin,electron) {
     await save.click();
     await page.locator("dialog.modal").waitFor({state:"detached"});
     assert.deepEqual(patches,[[v.choose_chat.request,"1","r1"]]);
-    await page.getByText(electron?"Codex · A · Low":"Codex · A · 低",{exact:true}).waitFor();
+    await page.getByTitle(electron?"Codex · Unknown · A · Low · Standard":"Codex · 未知 · A · 低 · 标准",{exact:true}).waitFor();
     assert(await focused(page.locator(".host-choice")));
   };
   const verifyResend=async prefix=>{
@@ -1020,6 +1041,7 @@ async function audit(origin,electron) {
         else await page.setViewportSize({width,height:844});
         switchTo("complete");
         patches=[];
+        Object.assign(state.sessions[0],{is_main:true,topic_status:null,user_id:account.user_id});
         const node=state.nodes[0],pai=state.bots[0],prefix=[managed?"managed":"physical",electron?"desktop":"web",en?"en":"zh"].join("-");
         if(managed){
           Object.assign(node,{device_type:"cloud",is_cloud_pc:true,managed_models:true,default_chat_engine:"managed"});
@@ -1037,51 +1059,65 @@ async function audit(origin,electron) {
         await paiStatus.waitFor();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
-        const fields=[managed?"OpenAI":"OpenAI · Codex",option.model_label,en?"Medium":"中",en?"Standard":"标准"];
+        const fields=[...(managed?[]:["Codex"]),"OpenAI",option.model_label,en?"Medium":"中",en?"Standard":"标准"];
         const check=async()=>{
           await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
           await row.click();
-          assert.deepEqual(await selects.evaluateAll(items=>items.map(el=>el.selectedOptions[0].text)),fields);
+          assert.deepEqual(await selects.evaluateAll(items=>items.map(el=>el.selectedOptions[0].text)),managed ? fields : fields.slice(1));
           assert.doesNotMatch(await selects.first().innerText(),/跟随|default/i);
+          if(managed){
+            assert.doesNotMatch(await row.evaluate(el=>el.outerHTML),/codex|agent|智能体/i);
+            assert.doesNotMatch(await page.locator(".model-fields").evaluate(el=>el.outerHTML),/codex|agent|智能体/i);
+          }
           assert(await save.isDisabled());
         };
         await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
         const measure=async(fast,long=false)=>{
           assert.equal(await row.locator(".model-fast").count(),Number(fast));
-          assert.match(await row.locator('.service-mark[data-mark="chatgpt"]').evaluate(el=>getComputedStyle(el).maskImage),/^url\(/);
+          assert.equal(await row.locator(".service-mark").count(),managed?0:1);
+          if(!managed)assert.match(await row.locator('[data-mark="codex"]').evaluate(el=>getComputedStyle(el).backgroundImage),/^url\(/);
           assert.equal(await row.locator(".lucide-box").count(),0);
           const result=await row.evaluate(el=>{
-            const r=el.getBoundingClientRect(),name=el.querySelector(".model-name");
-            const nodes=[el.firstElementChild,...el.querySelector(".model-value").children,el.lastElementChild];
-            const pane=el.closest(".bot-panel"),scroll=el.closest(".panel-scroll");
-            return {width:r.width,pane:pane.offsetWidth,overflow:scroll.scrollWidth>scroll.clientWidth,clipped:name.scrollWidth>name.clientWidth, accessible:el.getAttribute("aria-label").endsWith(el.title),
-              aligned:nodes.every(n=>{const b=n.getBoundingClientRect();return b.width>0 && b.left>=r.left-1 && b.right<=r.right+1 &&
-                Math.abs(b.y+b.height/2-r.y-r.height/2)<=1;}),
-              sameHeight:[...el.parentElement.querySelectorAll(".host-origin")].every(n=>n.offsetHeight===el.offsetHeight)};
+            const r=el.getBoundingClientRect(),value=el.querySelector(".model-value");
+            const levels=value.querySelector(".model-levels"),pane=el.closest(".bot-panel");
+            const inside=[...el.querySelectorAll("span,svg,i")].every(n=>[...n.getClientRects()].every(b=>
+              b.left>=r.left-1 && b.right<=r.right+1 && b.top>=r.top-1 && b.bottom<=r.bottom+1));
+            return {pane:pane.offsetWidth,inside,inline:levels.offsetHeight<=parseFloat(getComputedStyle(levels).fontSize)*2,levels:levels.textContent,full:value.textContent===el.title.replace(/^Codex · /,"") &&
+              el.getAttribute("aria-label").endsWith(el.title) && levels.scrollWidth<=levels.clientWidth};
           });
           console.log(prefix,result);
-          assert(result.aligned && result.accessible && result.sameHeight && !result.overflow);
+          assert(result.inside && result.inline && result.full);
+          assert.equal(result.levels,[en?"Medium":"中",fast?(en?"Fast":"快速"):(en?"Standard":"标准")].join(" · "));
           if(!en)assert(result.pane>=280 && result.pane<=300);
-          if(long || !en)assert.equal(result.clipped,long);
+          if(long)assert.match(await row.innerText(),/Extra long/);
         };
         if(!en)await page.locator(".bot-panel:visible").evaluate(el=>(el.closest("dialog")||el).style.width="296px");
         await measure(false);
         await shot(prefix+"-priority");
         await check();
-        assert.deepEqual((await selects.nth(3).locator("option").allTextContents()).slice(1),
+        assert.deepEqual((await selects.last().locator("option").allTextContents()).slice(1),
           en?["Standard","Fast"]:["标准","快速"]);
-        assert.equal(await selects.nth(3).inputValue(),"priority");
+        assert.equal(await selects.last().inputValue(),"priority");
+        assert.equal(await page.locator(".model-fields .model-fast").count(),0);
         await shot(prefix+"-editor");
+        if(managed)assert.equal(await selects.first().locator("[data-mark]").count(),0);
+        await selects.first().click();
+        await shot(prefix+"-channels");
+        await page.keyboard.press("Escape");
+        await selects.last().click();
+        await shot(prefix+"-speeds");
+        await page.keyboard.press("Escape");
         for(let i=0;i<5;i++)await afterSync(()=>emit("node.updated"));
-        await selects.nth(3).selectOption("fast");
+        await selects.last().selectOption("fast");
         await save.click();
-        await page.getByTitle([...fields.slice(0,3),en?"Fast":"快速"].join(" · "),{exact:true}).waitFor();
+        await page.getByTitle([...fields.slice(0,-1),en?"Fast":"快速"].join(" · "),{exact:true}).waitFor();
         await measure(true);
         await shot(prefix+"-fast");
         await row.click();
-        assert.equal(await selects.nth(3).inputValue(),"fast");
-        assert.equal(await selects.nth(3).locator("option:checked").innerText(),en?"Fast":"快速");
+        assert.equal(await selects.last().inputValue(),"fast");
+        assert.equal(await selects.last().locator("option:checked").innerText(),en?"Fast":"快速");
         assert(await save.isDisabled());
+        assert.equal(await page.locator(".model-fields .model-fast").count(),1);
         await shot(prefix+"-reopened");
         await page.locator("dialog:has(.model-fields) header button").click();
         assert.deepEqual(patches,[[{chat_model:{...choice,speed:"fast"}},"1","r1"]]);
@@ -1096,13 +1132,19 @@ async function audit(origin,electron) {
         await measure(false);
         await shot(prefix+"-standard");
         await check();
-        assert.equal(await selects.nth(3).inputValue(),"standard");
+        assert.equal(await selects.last().inputValue(),"standard");
         await page.locator("dialog:has(.model-fields) header button").click();
         node.model_catalog=[{...option,model_label:"Extra long multilingual model name for a narrow inspector"}];
         pai.effective_chat_model=effective;
         await afterSync(()=>emit("node.updated"));
+        await row.evaluate(el=>el.style.fontSize="20px");
         await measure(false,true);
         await shot(prefix+"-long");
+        await row.click();
+        await page.locator(".model-fields").evaluate(el=>el.querySelectorAll("label,select").forEach(node=>node.style.fontSize="22px"));
+        await selects.last().selectOption("fast");
+        await shot(prefix+"-large");
+        await page.locator("dialog:has(.model-fields) header button").click();
         node.model_catalog=[];
         node.default_chat_model=node.effective_chat_model=pai.effective_chat_model=null;
         await afterSync(()=>emit("node.updated"));
@@ -1161,6 +1203,23 @@ async function audit(origin,electron) {
       const install={engine:agentLogin?"claude":"agy",managed:true,found:false,runnable:false,status:"not_installed",progress:{action:"install",bytes:0,total:20}};
       Object.assign(desk,{name:"Studio",supports_terminal:true,model_catalog:[],tools:[{id:"github",name:"GitHub",manageable:true,installed:true,logged_in:true,status:"logged_in",account_label:"demo"}],
         agent_probes:[{engine:"codex",managed:true,found:true,runnable:false,status:"needs_login"},install]});
+      if(brands){
+        const chat={provider:"channel-7",engine:"codex",model:"gpt-6.3-sol"};
+        const google={provider:"google",engine:"agy",model:"gemini-3-pro"};
+        const worker={provider:"openai",engine:"pi-agent",model:"gpt-6.3-astra"};
+        const common={supports_chat:true,supports_worker:true,thinking_levels:["high"],speed_levels:["standard","fast"]};
+        Object.assign(desk.capabilities,{configure_agents:true,register_models:true});
+        Object.assign(desk,{default_chat_model:{...chat,thinking:"high",speed:"fast"},default_worker_model:{...worker,thinking:"high",speed:"standard"},
+          model_catalog:[{...common,...chat,provider_label:"飞天橙子",model_label:chat.model,custom_provider:true,thinking:"high",speed:"fast"},
+            {...common,...chat,provider_label:"飞天橙子",model:"second",model_label:"Second",custom_provider:true},
+            {...common,...worker,engine:"codex",provider_label:"OpenAI",model_label:worker.model},
+            {...common,...worker,provider_label:"OpenAI",model_label:worker.model},
+            {...common,...chat,engine:"pi-agent",provider_label:"飞天橙子",model_label:chat.model},
+            {...common,...worker,provider:"xai",provider_label:"xAI",model:"grok-4",model_label:"Grok 4"},
+            {...common,...google,provider_label:"Google",model_label:"Gemini 3 Pro",speed_levels:[]}],
+          agent_probes:[desk.agent_probes[0],...["claude","agy","gemini","kimi","pi-agent","opencode","qwen"].map(engine=>
+            ({engine,managed:true,found:true,available:true,runnable:true,status:"ready"}))]});
+      }
       await page.addInitScript(rows=>{
         if(!window.skiffDesktop)return;
         window.catalog=rows;
@@ -1182,6 +1241,7 @@ async function audit(origin,electron) {
       });
       if(agentLogin){
         Object.assign(desk.tools[0],{logged_in:false,status:"logged_out",supports_remote_login:true,account_label:""});
+        const initialCatalog=structuredClone(desk.model_catalog);
         const probe=desk.agent_probes[0];
         const dialog=page.locator("dialog[open]");
         const cancel=dialog.getByRole("button",{name:/取消登录|Cancel sign-in/});
@@ -1227,10 +1287,97 @@ async function audit(origin,electron) {
         for(const dark of [false,true]){
           const prefix=(electron?"electron":"web")+(dark?"-en-dark":"-zh-light");
           await page.setViewportSize(dark?{width:820,height:540}:{width:1360,height:920});
+          if(brands){
+            desk.model_catalog=structuredClone(initialCatalog);
+            desk.default_worker_model.engine="pi-agent";
+          }
           Object.assign(probe,{status:"needs_login",runnable:false,available:false});
           await go(dark);
           await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
           await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
+          if(brands){
+            const {checkMark}=require("./ServiceMark.audit.cjs");
+            await visible(".managed-cli");
+            await visible('.managed-cli [data-mark="codex"]');
+            await visible('.device-models [data-mark="pi"]');
+            await visible('.device-models [data-mark="codex"]');
+            await shot(prefix+"-agents");
+            const rows=page.locator(".device-models .model-row");
+            await rows.nth(1).click();
+            await visible(".model-fields select");
+            await shot(prefix+"-worker");
+            const fields=page.locator(".model-fields select");
+            for(const [index,name] of ["channels","models"].entries()){
+              await fields.nth(index).click();
+              const image=await shot(prefix+"-"+name);
+              if(index===0) {
+                const sameName=fields.first().locator("option").filter({hasText:/^OpenAI$/});
+                assert.deepEqual(await sameName.evaluateAll(items=>items.map(item=>item.dataset.mark)),["codex","pi"]);
+                await checkMark(image,sameName.last(),"pi");
+              }
+              await page.keyboard.press("Escape");
+            }
+            const channels=fields.first();
+            assert.equal(await channels.inputValue(),JSON.stringify(["pi-agent","openai"]));
+            await channels.selectOption(JSON.stringify(["codex","openai"]));
+            assert.equal(await fields.nth(1).inputValue(),"");
+            assert.equal(await channels.getAttribute("data-mark"),"codex");
+            await fields.nth(1).selectOption("gpt-6.3-astra");
+            await fields.nth(2).selectOption("high");
+            await fields.nth(3).selectOption("standard");
+            await shot(prefix+"-same-name");
+            await page.locator("dialog .primary").click();
+            await rows.nth(1).locator('[data-mark="codex"]').waitFor();
+            await rows.nth(1).click();
+            assert.equal(await channels.inputValue(),JSON.stringify(["codex","openai"]));
+            await shot(prefix+"-switched");
+            await channels.selectOption(JSON.stringify(["pi-agent","xai"]));
+            await fields.nth(1).click();
+            await checkMark(await shot(prefix+"-grok"),fields.nth(1).locator('[data-mark="grok"]'),"grok");
+            await page.keyboard.press("Escape");
+            await channels.selectOption(JSON.stringify(["agy","google"]));
+            await fields.nth(1).selectOption("gemini-3-pro");
+            assert.equal(await fields.count(),3);
+            await shot(prefix+"-unsupported");
+            await page.keyboard.press("Escape");
+            const register=page.locator(".model-register");
+            await register.click();
+            await channels.selectOption(JSON.stringify(["codex"]));
+            await page.locator('input[name="provider"]').fill("channel-8");
+            await page.locator('input[name="provider_name"]').fill("Studio");
+            await page.locator('input[name="model"]').fill("studio-1");
+            await shot(prefix+"-register");
+            await page.locator("dialog .primary").click();
+            const receipt=page.locator("dialog .model-value");
+            await receipt.waitFor();
+            assert.match(await receipt.innerText(),/Studio 1/);
+            await shot(prefix+"-receipt");
+            await page.keyboard.press("Escape");
+            await register.click();
+            await channels.selectOption(JSON.stringify(["codex","channel-7"]));
+            await page.locator('input[name="provider_name"]').fill("Orange");
+            await page.locator('input[name="model"]').fill("gpt-6.3-sol");
+            const speed=fields.last();
+            assert.equal(await speed.inputValue(),"fast");
+            assert(await speed.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".modal-body").getBoundingClientRect().bottom));
+            await shot(prefix+"-rename");
+            await page.locator("dialog .primary").click();
+            await receipt.waitFor();
+            assert.match(await receipt.innerText(),/Orange/);
+            await page.keyboard.press("Escape");
+            await rows.first().getByText("Orange",{exact:true}).waitFor();
+            assert.equal(desk.default_worker_model.engine,"codex");
+            assert.equal(desk.model_catalog[1].provider_label,"Orange");
+            assert.equal(desk.model_catalog[4].provider_label,"飞天橙子");
+            assert.equal(desk.default_chat_model.provider,"channel-7");
+            await shot(prefix+"-readback");
+            await start("Codex");
+            await visible('dialog [data-mark="codex"]');
+            await shot(prefix+"-login");
+            await cancel.click();
+            await closed;
+            continue;
+          }
           await page.locator(".device-tool .secondary").click();
           await visible("dialog code");
           await keepOpen();
@@ -1594,8 +1741,8 @@ async function audit(origin,electron) {
       await visible(".managed-cli");
       assert.equal(await button("跳过，先远程使用").count(),0);
       assert.equal(await page.locator(".host-agent-mark").count(),2);
-      await visible(".host-agent-mark [data-mark=chatgpt]");
-      await visible(".host-agent-mark svg");
+      await visible(".host-agent-mark [data-mark=codex]");
+      await visible(".host-agent-mark [data-mark=claudecode]");
       await shot("electron-required");
       await page.reload();await visible(".managed-cli");
       let release;

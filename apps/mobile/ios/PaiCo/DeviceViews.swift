@@ -236,6 +236,7 @@ private struct ManagedCLIRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            ServiceMark.agentIcon(probe.engine)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.system(size: 14, weight: .semibold))
                 if let status { Text(status).font(.caption).foregroundStyle(SkiffTheme.muted) }
@@ -327,6 +328,7 @@ struct NodeAgentRow: View {
                 ManagedCLIRow(node: node, probe: probe, onEdit: onEdit, onReset: onResetCards)
             } else {
             HStack(spacing: 6) {
+                ServiceMark.agentIcon(agent.engine)
                 Text(agent.name.isEmpty ? AgentProbe.label(agent.engine) : agent.name)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(SkiffTheme.ink)
@@ -671,7 +673,7 @@ struct NodeDetail: View {
                     }
 
                     if let host, host.host_attached, host.owned == true, !node.isCloud,
-                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil {
+                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil || state.registrationContext(host) != nil {
                         DeviceModelDefaults(host: host)
                     }
 
@@ -1461,6 +1463,7 @@ struct ManageAgentsView: View {
                             } else {
                             let enabled = node?.externalAgent(engine)?.enabled ?? false
                             HStack(spacing: 12) {
+                                ServiceMark.agentIcon(engine)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(AgentProbe.label(engine))
                                         .font(.system(size: 14, weight: .medium))
@@ -1558,11 +1561,19 @@ struct NodeAgentEditor: View {
                                     if let model = agent.model, !model.isEmpty, selected == nil {
                                         Text(model + " · " + p.text("暂不可用", "Unavailable")).tag(model)
                                     }
-                                    ForEach(catalog.models) { item in Text(item.id).tag(item.id) }
+                                    ForEach(catalog.models) { item in
+                                        Label { Text(item.id) } icon: {
+                                            ServiceMark.image(ServiceMark.agentModel(item.id, engine: agent.engine).brand)
+                                        }.tag(item.id)
+                                    }
                                 }
                             } label: {
                                 SkiffSurfaceRow(title: p.text("模型", "Model"), trailing: {
                                     HStack(spacing: 6) {
+                                        if let selected {
+                                            ServiceMark.image(ServiceMark.agentModel(selected.id, engine: agent.engine).brand)
+                                                .resizable().scaledToFit().frame(width: 16, height: 16).accessibilityHidden(true)
+                                        }
                                         Text(agent.model ?? "")
                                             .font(.system(size: 13.5))
                                             .foregroundStyle(SkiffTheme.muted)
@@ -1826,7 +1837,7 @@ struct TerminalView: View {
     private func signIn(_ engine: String) -> some View {
         let name = AgentProbe.label(engine)
         let challenge = ManagedLoginChallenge.parse(engine, connection.output)
-        return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: Image(systemName: "terminal"),
+        return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: ServiceMark.agent(engine),
                                prefix: "agent-login", cancel: { dismiss() }) {
             if !node.online || state.networkAvailable == false {
                 DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))

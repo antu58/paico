@@ -1242,27 +1242,31 @@ class HostFlowUiTest {
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun verify(en: Boolean) {
             val phase = if (en) "fallback-en" else "initial-zh"
-            tag("host-chat").performScrollTo().assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · " +
+            tag("host-chat").performScrollTo().assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · " +
                 if (en) "Medium · Standard" else "中 · 标准")
             shot("model-info-$phase")
             tag("host-chat").performClick()
             tag("model-inherit").assertDoesNotExist()
-            tag("model-provider").assertTextContains("OpenAI · Codex")
+            tag("model-agent").assertDoesNotExist()
+            tag("model-provider").assertTextContains("OpenAI").assertContentDescriptionEquals("Codex")
             tag("model-name").assertTextContains(initial.model)
             tag("model-thinking").assertTextContains(if (en) "Medium" else "中")
             tag("model-speed").assertTextContains(if (en) "Standard" else "标准")
             tag("model-save").assertIsNotEnabled()
+            compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
             shot("model-picker-$phase")
         }
         verify(false)
         tag("model-speed").performClick()
         tag("speed-0").assertTextContains("标准")
         tag("speed-1").assertTextContains("快速").performClick()
+        compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
+        shot("model-picker-fast-zh")
         tag("model-save").assertIsEnabled().performClick()
         val changed = initial.copy(speed = "fast")
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
-        tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 快速")
+        tag("host-chat").assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · 中 · 快速")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
         shot("model-fast-zh")
         compose.runOnIdle {
@@ -1270,7 +1274,7 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value?.speed == "standard" }
-        tag("host-chat").assertContentDescriptionEquals("OpenAI · Codex · ${initial.model} · 中 · 标准")
+        tag("host-chat").assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · 中 · 标准")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
         shot("model-standard-zh")
         compose.runOnIdle {
@@ -1285,11 +1289,21 @@ class HostFlowUiTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle {
             node.add("model_catalog", com.google.gson.JsonArray())
-            node.add("default_chat_model", com.google.gson.JsonNull.INSTANCE)
-            bot.remove("effective_chat_model")
+            bot.obj("effective_chat_model")!!.apply {
+                addProperty("provider_label", "Live channel")
+                addProperty("model_label", "Running model")
+            }
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.nodes?.values?.single()?.modelCatalog?.isEmpty() == true }
+        tag("host-chat").assertContentDescriptionEquals("Codex · Live channel · Running model · Medium · Standard")
+        shot("model-empty-effective")
+        compose.runOnIdle {
+            bot.remove("effective_chat_model")
+            model.refreshHosts()
+        }
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel == null }
+        tag("host-chat").assertTextContains("No models available")
         tag("host-chat").performClick()
         tag("model-provider").assertDoesNotExist()
         tag("model-save").assertIsNotEnabled()

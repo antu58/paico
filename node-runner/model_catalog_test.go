@@ -18,6 +18,27 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestModelChannelCodex(t *testing.T) {
+	home := isolatedAgentHome(t)
+	writeAgentFixture(t, home, ".codex/config.toml", `model_provider = "channel-7"
+model = "same"
+[model_providers.channel-7]
+name = "飞天橙子"
+base_url = "https://example.invalid/v1"
+wire_api = "responses"
+`, 0600)
+	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"same","display_name":"Sol","supported_reasoning_levels":["high"],"service_tiers":["fast"]},{"slug":"other"}]}`, 0600)
+	p := probeResolvedAgent(t.Context(), engine{Executable: "codex"}, "codex", false, true, nil)
+	raw, _ := json.Marshal(p)
+	if len(p.Models) != 1 || !p.Models[0].Matches("channel-7", "same", "high", "fast") || p.Models[0].ModelLabel != "Sol" || !p.Models[0].CustomProvider || p.Models[0].ProviderLabel != "飞天橙子" || strings.Contains(string(raw), "example.invalid") {
+		t.Fatal("wrong provider or private endpoint in probe")
+	}
+	args := executionArguments(protocol.Job{Engine: "codex", Provider: "channel-7", Model: "same"}, engine{}, nil, nil)
+	if !slices.Contains(args, `model_provider="channel-7"`) {
+		t.Fatal("worker not pinned")
+	}
+}
+
 func TestModelCatalogArguments(t *testing.T) {
 	home := isolatedAgentHome(t)
 	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"fast"},{"id":"unexpected"}]},{"slug":"ordinary"}]}`, 0600)
@@ -39,6 +60,49 @@ func TestModelCatalogArguments(t *testing.T) {
 	}
 }
 
+func TestModelChannelPi(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	home := isolatedAgentHome(t)
+	writeAgentFixture(t, home, "pi", `#!/bin/sh
+case "$*" in
+ *--list-models) echo 'channel-7 same 8k 2k no no';;
+ *) exit 1;;
+esac
+`, 0700)
+	writeAgentFixture(t, home, ".pi/agent/models.json", `{"providers":{"channel-7":{"name":"飞天橙子","models":[{"id":"same","name":"Sol"}]}}}`, 0600)
+	e := engine{Executable: filepath.Join(home, "pi"), managed: "pi-agent", home: home}
+	p := probeResolvedAgent(t.Context(), e, e.managed, false, false, nil)
+	if len(p.Models) != 1 || p.Models[0].ProviderLabel != "飞天橙子" || p.Models[0].ModelLabel != "Sol" || !p.Models[0].CustomProvider {
+		t.Fatal(p.Models)
+	}
+}
+
+func TestModelChannelRegistration(t *testing.T) {
+	c := config{StateDir: t.TempDir(), UserID: "owner", NodeID: "desk", discovery: &agentDiscovery{}}
+	p := protocol.AgentProbeStatus{Engine: "pi-agent", Available: true, Runnable: true, Models: []protocol.AgentModelCapability{
+		{ID: "one/same", ModelOption: protocol.ModelOption{CustomProvider: true}, SupportedThinkingLevels: []string{"low", "high"}}, {ID: "two/same", ModelOption: protocol.ModelOption{CustomProvider: true}}, {ID: "openai/same"}}}
+	p.PopulateModels()
+	entry := protocol.ModelRegistration{ModelSelection: protocol.ModelSelection{Engine: p.Engine, Provider: "one", Model: "same", Thinking: "high"}, ProviderName: "飞天橙子"}
+	for _, bad := range []string{"missing", "openai", "two"} {
+		wrong := entry
+		wrong.Provider = bad
+		if c.modelPreferences([]protocol.AgentProbeStatus{p}, &wrong) {
+			t.Fatal("unverified capability")
+		}
+	}
+	if !c.modelPreferences([]protocol.AgentProbeStatus{p}, &entry) {
+		t.Fatal("valid request rejected")
+	}
+	p.Models[0].ProviderLabel = "one"
+	p.Models[0].Thinking = "low"
+	c.modelPreferences([]protocol.AgentProbeStatus{p}, nil)
+	if p.Models[0].ProviderLabel != "飞天橙子" || p.Models[0].Thinking != "high" || p.Models[1].ProviderLabel != "two" {
+		t.Fatal(p.Models)
+	}
+}
+
 func TestOpenCodeProviderCatalog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")
@@ -51,9 +115,10 @@ case "$*" in
  *) exit 1;;
 esac
 `, 0700)
+	writeAgentFixture(t, home, ".config/opencode/opencode.json", `{"provider":{"two":{"name":"飞天橙子"}}}`, 0600)
 	e := engine{Executable: filepath.Join(home, "opencode"), managed: "opencode", home: home}
 	p := probeResolvedAgent(t.Context(), e, e.managed, false, false, nil)
-	if len(p.Models) != 2 || p.Models[0].Provider != "one" || p.Models[0].SupportsChat || p.Models[1].Provider != "two" || !slices.Equal(p.Models[1].ThinkingLevels, []string{"high"}) {
+	if len(p.Models) != 2 || p.Models[0].Provider != "one" || p.Models[0].SupportsChat || p.Models[1].Provider != "two" || p.Models[1].ProviderLabel != "飞天橙子" || !slices.Equal(p.Models[1].ThinkingLevels, []string{"high"}) {
 		t.Fatalf("invalid catalog: %+v", p)
 	}
 	c := config{discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}

@@ -1,16 +1,47 @@
+[data-mark="antigravity"] { --service-icon:url("./service-marks/antigravity.svg"); }
 [data-mark="chatgpt"] { --service-icon:url("./service-marks/chatgpt.svg"); }
-[data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
 [data-mark="claude"] { --service-icon:url("./service-marks/claude.svg"); }
-[data-mark="gemini"] { --service-icon:url("./service-marks/gemini.svg"); }
+[data-mark="claudecode"] { --service-icon:url("./service-marks/claudecode.svg"); }
+[data-mark="codex"] { --service-icon:url("./service-marks/codex.svg"); }
+[data-mark="cursor"] { --service-icon:url("./service-marks/cursor.svg"); }
 [data-mark="deepseek"] { --service-icon:url("./service-marks/deepseek.svg"); }
-[data-mark="qwen"] { --service-icon:url("./service-marks/qwen.svg"); }
-[data-mark="kimi"] { --service-icon:url("./service-marks/kimi.svg"); }
+[data-mark="gemini"] { --service-icon:url("./service-marks/gemini.svg"); }
+[data-mark="geminicli"] { --service-icon:url("./service-marks/geminicli.svg"); }
+[data-mark="github"] { --service-icon:url("./service-marks/github.svg"); }
+[data-mark="githubcopilot"] { --service-icon:url("./service-marks/githubcopilot.svg"); }
+[data-mark="google"] { --service-icon:url("./service-marks/google.svg"); }
 [data-mark="grok"] { --service-icon:url("./service-marks/grok.svg"); }
+[data-mark="kimi"] { --service-icon:url("./service-marks/kimi.svg"); }
 [data-mark="minimax"] { --service-icon:url("./service-marks/minimax.svg"); }
+[data-mark="opencode"] { --service-icon:url("./service-marks/opencode.svg"); }
+[data-mark="pi"] { --service-icon:url("./service-marks/pi.svg"); }
+[data-mark="qwen"] { --service-icon:url("./service-marks/qwen.svg"); }
 .service-mark {
-  content:""; display:inline-block; width:20px; height:20px; flex:none;
+  display:inline-block; width:20px; height:20px; flex:none;
+  background:var(--service-icon) center/contain no-repeat;
+}
+.service-mark[data-mark="github"] {
   mask:var(--service-icon) center/contain no-repeat; background:var(--text);
 }
-.service-mark[data-mark="google"] {
-  width:18px; height:18px; mask:none; background:url("./service-marks/google.svg") center/contain no-repeat;
+select.brand-select[data-mark] {
+  background-image:var(--service-icon),var(--select-chevron);
+  background-position:12px center,right 11px center;
+  background-size:16px,12px;
+  padding-left:36px;
+}
+@supports (appearance:base-select) {
+  .brand-select, .brand-select::picker(select) { appearance:base-select; }
+  .brand-select::picker-icon { display:none; }
+  .brand-select::picker(select) {
+    max-width:min(100%, 92vw); border:0; border-radius:10px;
+    background:var(--floating-bg); color:var(--text); padding:4px;
+    box-shadow:var(--floating-shadow);
+  }
+  .brand-select option { padding:8px; border-radius:6px; overflow-wrap:anywhere; }
+  .brand-select option:checked { background:var(--selection-bg); }
+  .brand-select option:hover { background:var(--hover); }
+  .brand-select option[data-mark]::before {
+    content:""; flex:none; width:16px; height:16px;
+    background:var(--service-icon) center/contain no-repeat;
+  }
 }

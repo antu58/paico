@@ -3,6 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
+- [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到含引号、换行、前导短横线和记忆的超 40 KiB 输入；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
 - [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：本机长记忆保留索引线索与全文位置，默认最多注入 8 KiB 正文，不改原件。

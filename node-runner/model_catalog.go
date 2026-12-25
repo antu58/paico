@@ -10,15 +10,21 @@ import (
 )
 
 // Only advertise effort and service tier IDs actually listed for this model.
-func (d *modelDiscovery) codexModels(raw any) {
+func (d *modelDiscovery) codexModels(raw any, only string) {
 	rows, _ := raw.([]any)
 	for _, r := range rows {
 		m, _ := r.(map[string]any)
 		if visibility := field(m, "visibility"); visibility != "" && visibility != "list" {
 			continue
 		}
-		d.addJSONModels([]any{r})
 		id := progressFirst(field(m, "slug"), field(m, "id"))
+		if only != "" && id != only {
+			continue
+		}
+		d.addJSONModels([]any{r})
+		if label := field(m, "display_name"); label != "" {
+			d.addNamed(id, label)
+		}
 		if id != "" && d.defaultThinking == "" && (id == d.defaultModel || d.defaultModel == "" && len(d.models) == 1) {
 			d.defaultThinking = field(m, "default_reasoning_level")
 		}
@@ -75,8 +81,8 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 		var reply struct {
 			Data struct {
 				Models []struct {
-					Provider, ID     string
-					ThinkingLevelMap map[string]*string
+					Provider, ID, Name string
+					ThinkingLevelMap   map[string]*string
 				}
 			}
 		}
@@ -85,6 +91,9 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 		}
 		for _, m := range reply.Data.Models {
 			id := m.Provider + "/" + m.ID
+			if slices.Contains(d.models, id) {
+				d.addNamed(id, m.Name)
+			}
 			if !reasoning[id] {
 				continue
 			}

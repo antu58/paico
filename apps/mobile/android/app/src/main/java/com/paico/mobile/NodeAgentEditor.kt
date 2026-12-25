@@ -27,7 +27,7 @@ internal fun NodeAgentEditor(model: AppModel, node: Node, initial: NodeAgent, cl
         }
         AgentModelThinkingFields(
             model.display.english(), catalog, modelName, thinking,
-            { modelName = it }, { thinking = it }, enabled = !model.busy
+            { modelName = it }, { thinking = it }, enabled = !model.busy, engine = initial.engine
         )
     }
 }

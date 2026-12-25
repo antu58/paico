@@ -55,11 +55,11 @@ internal fun effectiveAgentConfig(catalog: AgentModelCatalog?, agent: NodeAgent)
 @Composable
 internal fun AgentModelThinkingFields(english: Boolean, catalog: AgentModelCatalog?,
                                       modelName: String, thinking: String, setModel: (String) -> Unit,
-                                      setThinking: (String) -> Unit, enabled: Boolean = true) {
+                                      setThinking: (String) -> Unit, enabled: Boolean = true, engine: String = "") {
     Choice(localized(english, "模型", "Model"), modelName, catalog?.ids.orEmpty().map { it to it }, { next ->
         setModel(next)
         setThinking(effectiveThinking(catalog, next, thinking))
-    }, enabled)
+    }, enabled, mark = { agentModelMark(engine, it) })
     val options = supportedThinking(catalog, modelName, english)
     if (options.isNotEmpty()) Choice(localized(english, "思考", "Thinking"), thinking, options, setThinking, enabled)
 }

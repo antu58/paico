@@ -293,7 +293,7 @@ func TestHostManagedAdmission(t *testing.T) {
 	must(f.a.db.QueryRow("SELECT id FROM node_agents WHERE node_id=$1", node).Scan(&agent))
 	for _, tc := range []struct{ method, path, op, body string }{
 		{"GET", "/cli/codex", "getNodeCLI", ""}, {"POST", "/cli/codex", "manageNodeCLI", `{"action":"install"}`},
-		{"POST", "/probe-agents", "probeNodeAgents", "{}"}, {"POST", "/agents", "createNodeAgent", `{"engine":"codex"}`},
+		{"PUT", "/models", "registerNodeModel", "{}"}, {"POST", "/probe-agents", "probeNodeAgents", "{}"}, {"POST", "/agents", "createNodeAgent", `{"engine":"codex"}`},
 		{"PATCH", "/agents/" + agent, "updateNodeAgent", `{"enabled":false}`}, {"DELETE", "/agents/" + agent, "deleteNodeAgent", ""},
 		{"PATCH", "", "updateNode", `{"default_worker_engine":""}`},
 	} {
@@ -363,7 +363,7 @@ func managedLoop(t *testing.T, independent bool) {
 		h := f.headers(p.Subject, "nodeSocket")
 		m := managedRegister(p.UserID, node)
 		if engine == "managed" {
-			m.ManagedModels = independent
+			m.ManagedModels, m.ResolveModels = independent, independent
 			h = http.Header{}
 			h.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
 		} else {
@@ -414,7 +414,14 @@ func managedLoop(t *testing.T, independent bool) {
 		go func() {
 			defer close(done)
 			defer k.Close()
-			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: k.Handle, Dispatch: func(j protocol.Job) {
+			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: func(m protocol.Message) bool {
+				if m.Type != protocol.ResolveModel {
+					return k.Handle(m)
+				}
+				m.Type = protocol.ModelResolved
+				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "fast"})
+				return c.Send(m) == nil
+			}, Dispatch: func(j protocol.Job) {
 				jobs <- j
 				_ = c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "succeeded", Log: "checked"})
 			}})
@@ -471,6 +478,7 @@ func managedLoop(t *testing.T, independent bool) {
 			t.Fatal("managed directory created a CLI")
 		}
 		f.patchSelection("pool", bot, `{"chat_model":{"engine":"codex","model":"same","provider":"pool-a"}}`, 400)
+		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"warp"}}`, 409)
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
 		row := call("GET", "/nodes/pool", "getNode", "", 200)
 		b := a.hostBot(ctx, a.db, p, bot)

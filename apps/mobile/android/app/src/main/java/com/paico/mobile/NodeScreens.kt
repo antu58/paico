@@ -428,6 +428,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
     } else status
     Column(Modifier.fillMaxWidth().padding(horizontal = if (edit == null) 0.dp else 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
+            ServiceIcon(engineMark(engine), Modifier.padding(end = 8.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
                 if (label.isNotBlank()) Text(label, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
@@ -509,6 +510,7 @@ internal fun NodeAgentCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                ServiceIcon(engineMark(agent.engine))
                 Layout(modifier = Modifier.weight(1f).clipToBounds(), content = {
                     Text(
                         name, modifier = Modifier.testTag("agent-name-${agent.id}"),
@@ -658,12 +660,7 @@ internal fun ManagedLoginDialog(model: AppModel, remote: DeviceApi?, node: Node,
         onDismissRequest = {},
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EngineBrand(when (engine) {
-                    "codex" -> "openai-codex"
-                    "agy", "gemini" -> "google"
-                    "copilot" -> "github-copilot"
-                    else -> null
-                })
+                ServiceIcon(engineMark(engine))
                 Text(model.t("登录 $name", "Sign in to $name"))
             }
         },

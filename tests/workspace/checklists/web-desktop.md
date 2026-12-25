@@ -20,3 +20,5 @@
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile navigation|navigation glyphs'` 核对底栏对话、设备、通知、我的四项，任务与定时任务归我的，待你处理随当前账号的任务列表变化，换号后不沿用旧详情或筛选。宽屏按全局搜索、对话、设备、任务、技能、MCP 服务排列，通知在头像上方。
 - [实拍复核] `tests/tasks/ui/task-tabs-browser.audit.cjs` 核对手机账户概要下的任务行、无待办与待你处理两态、窄屏大字热区，详情覆盖列表时其下的入口不可聚焦，状态靠右紧邻箭头，逐项打开宽屏入口，通知浮层状态和标题分行显示，缩窄后显示唯一通知页，横竖切换、短窗和键盘焦点下无裁切、重叠或重复入口。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile search|localizes notifications'` 核对手机对话首页搜索、新建顺序，搜索聚焦和返回位置、通知独立页与处理后消点，返回保留通知滚动位置，无派派时保留搜索和单个新建入口，聊天隐藏底栏。跨宽度保持当前会话，桌面铃铛在头像上方。
+- [自动] `npm --prefix apps/web test -- HostSetup.test.tsx` 验证接入向导工具箱使用 Codex、Claude Code 各自的引擎标，登录与启用操作保持可用。
+- [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 切换宿主关闭旧草稿，按有效配置重绘派派详情，托管摘要与选项不外露 Agent，既有建派只选择宿主，不新增模型写入。

@@ -11,14 +11,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -64,12 +68,13 @@ internal data class ModelSelection(
 internal data class ModelOption(
     val provider: String, val provider_label: String, val model: String, val model_label: String,
     val thinking_levels: List<String>, val speed_levels: List<String>,
-    val supports_chat: Boolean, val supports_worker: Boolean, val engine: String? = null
+    val supports_chat: Boolean, val supports_worker: Boolean, val engine: String? = null,
+    val thinking: String? = null, val speed: String? = null, val custom_provider: Boolean = false
 ) {
     val source get() = provider to engine
+    val brand get() = if (custom_provider) null else ModelSelection(provider, model, engine = engine).brand
     val title get() = model_label.ifBlank { model }
-    val vendor get() = provider_label.ifBlank { provider }
-    val tool get() = engine?.let { id -> externalAgents.find { it.first == id }?.second ?: id }
+    val vendor get() = provider_label.trim().ifBlank { provider }
     fun accepts(choice: ModelSelection): Boolean {
         fun matches(levels: List<String>, value: String?) =
             if (levels.isEmpty()) value == null else !value.isNullOrBlank() && value in levels
@@ -78,10 +83,27 @@ internal data class ModelOption(
     }
 }
 
-internal fun List<ModelOption>.forUse(worker: Boolean) = filter { if (worker) it.supports_worker else it.supports_chat }
+internal fun List<ModelOption>.forUse(worker: Boolean, deviceType: String): List<ModelOption> {
+    val local = physical(deviceType)
+    if (!local && (deviceType != "cloud" || any { it.engine != null } ||
+            distinctBy { it.provider to it.model }.size != size)) return emptyList()
+    return filter { (!local || !it.engine.isNullOrBlank()) && if (worker) it.supports_worker else it.supports_chat }
+}
 
-private fun List<ModelOption>.option(value: ModelSelection?) =
+internal fun List<ModelOption>.option(value: ModelSelection?) =
     singleOrNull { it.source == value?.source && it.model == value.model }
+
+// A server-confirmed selection remains authoritative when the catalog is partial or unavailable.
+internal fun List<ModelOption>?.currentModel(value: ModelSelection?, effective: EffectiveModel?,
+                                             inherited: EffectiveModel?, default: ModelSelection?): EffectiveModel? {
+    fun known(choice: ModelSelection?): EffectiveModel? {
+        val item = this?.option(choice ?: return null) ?: return null
+        fun available(level: String?, levels: List<String>) = level == null || levels.isEmpty() || level in levels
+        return if (available(choice.thinking, item.thinking_levels) && available(choice.speed, item.speed_levels))
+            EffectiveModel(choice, null) else null
+    }
+    return effective ?: known(value) ?: inherited ?: known(default)
+}
 
 internal fun levelLabel(value: String, en: Boolean) = when (value) {
     "fast" -> if (en) "Fast" else "快速"
@@ -94,52 +116,78 @@ internal fun levelLabel(value: String, en: Boolean) = when (value) {
     else -> thinkingLabel(value, en).takeUnless { it == "—" } ?: if (en) "Other" else "其他"
 }
 
-internal data class EffectiveModel(val value: ModelSelection, val inheritedFrom: String?) {
-    fun summary(en: Boolean) = value.summary(emptyList(), en)
+internal data class EffectiveModel(
+    val value: ModelSelection, val inheritedFrom: String?, val providerLabel: String? = null, val modelLabel: String? = null
+) {
+    fun summary(en: Boolean) = value.presentation(emptyList(), en, "cloud", this).text
 }
 
-private fun ModelSelection.summary(options: List<ModelOption>, en: Boolean): String {
-    val selected = options.option(this)
-    return listOfNotNull(selected?.vendor ?: provider, selected?.tool ?: engine,
-        selected?.title ?: model, thinking?.let { levelLabel(it, en) }, speed?.let { levelLabel(it, en) }).joinToString(" · ")
+internal fun physical(type: String) = type == "desktop" || type == "server"
+internal fun agentLabel(engine: String?) = when (engine) {
+    "pi-agent" -> "Pi"
+    else -> externalAgents.find { it.first == engine }?.second ?: engine
+}
+
+internal data class ModelPresentation(val agent: String?, val icon: Int?, val title: String, val speed: String, val fast: Boolean) {
+    val displaySpeed get() = if (speed.any { it in '\u4e00'..'\u9fff' }) speed.toList().joinToString("\u2060") else speed
+    val text get() = "$title · $speed"
+    val spoken get() = if (agent == null) text else "$agent · $text"
+}
+
+internal fun levelText(value: String?, levels: List<String>?, fallback: String, en: Boolean) = when {
+    levels?.isEmpty() == true -> levelLabel(fallback, en)
+    value.isNullOrBlank() -> if (en) "Unknown" else "未知"
+    levels?.contains(value) == false -> if (en) "Unavailable" else "不可用"
+    else -> levelLabel(value, en)
+}
+
+internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean, deviceType: String,
+                                         effective: EffectiveModel? = null, legacy: ModelCapability? = null): ModelPresentation {
+    val item = options.option(this)
+    val labels = effective?.takeIf { it.value.source == source && it.value.model == model }
+    val vendor = labels?.providerLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.vendor ?: provider.ifBlank { if (en) "Unknown" else "未知" }
+    val title = labels?.modelLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.title ?: legacy?.name?.ifBlank { model } ?: model
+    val agent = engine.takeIf { physical(deviceType) }
+    val effort = levelText(thinking, item?.thinking_levels ?: legacy?.supported_thinking_levels, "off", en)
+    val speeds = if (legacy != null) emptyList() else item?.speed_levels
+    return ModelPresentation(agentLabel(agent), agent?.let(::engineMark), "$vendor · $title · $effort",
+        levelText(speed, speeds, "standard", en), showsFastIcon(speeds))
 }
 
 @Composable
-internal fun RowScope.ModelValue(value: ModelSelection?, item: ModelOption?, en: Boolean, summary: String) {
-    val muted = linear.secondary
-    Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = summary },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallback: String, chevron: Boolean = true) {
+    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, Modifier.padding(end = 8.dp), color = linear.ink)
         if (value == null) {
-            Text(summary, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            return@Row
-        }
-        val brand = remember(value) { value.brand }
-        if (brand != null) {
-            Icon(painterResource(brand), null, Modifier.size(16.dp), tint = muted)
-        } else Canvas(Modifier.size(16.dp)) {
-            scale(size.width / 24f, pivot = Offset.Zero) {
-                drawPath(Path().apply {
-                    moveTo(12f, 2f); lineTo(21f, 7f); lineTo(21f, 17f); lineTo(12f, 22f)
-                    lineTo(3f, 17f); lineTo(3f, 7f); close()
-                    moveTo(3f, 7f); lineTo(12f, 12f); lineTo(21f, 7f)
-                    moveTo(12f, 12f); lineTo(12f, 22f)
-                }, muted, style = Stroke(1.8f))
+            Text(fallback, color = linear.secondary)
+        } else {
+            val description = buildAnnotatedString {
+                if (value.icon != null) { appendInlineContent("agent"); append("\u00a0") }
+                append(value.title.replace(" · ", "\u00a0· "))
+                append("\u00a0· ")
+                if (value.fast) { appendInlineContent("bolt"); append("\u00a0") }
+                append(value.displaySpeed)
             }
+            val slot = Placeholder(1.1.em, 1.1.em, PlaceholderVerticalAlign.TextCenter)
+            Text(description, Modifier.clearAndSetSemantics { contentDescription = value.spoken },
+                color = linear.secondary, inlineContent = mapOf(
+                    "agent" to InlineTextContent(slot) { ServiceIcon(value.icon) },
+                    "bolt" to InlineTextContent(slot) { FastIcon() }
+                ))
         }
-        Spacer(Modifier.width(8.dp))
-        Text(item?.title ?: value.model, Modifier.weight(1f, fill = false), color = linear.ink,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        value.thinking?.let { Text(levelLabel(it, en), Modifier.padding(start = 5.dp), color = muted, maxLines = 1) }
-        if (value.showsFastIcon(item?.speed_levels)) {
-            Spacer(Modifier.width(5.dp))
-            Canvas(Modifier.size(15.dp).testTag("model-fast")) {
-                scale(size.width / 24f, pivot = Offset.Zero) {
-                    drawPath(Path().apply {
-                        moveTo(14f, 1f); lineTo(3f, 14f); lineTo(11f, 14f)
-                        lineTo(9f, 23f); lineTo(21f, 10f); lineTo(13f, 10f); close()
-                    }, Color(0xFFE9A51A))
-                }
-            }
+    }
+    if (chevron) LinearChevronRight()
+}
+
+@Composable
+private fun FastIcon() {
+    Canvas(Modifier.size(15.dp).testTag("model-fast")) {
+        scale(size.width / 24f, pivot = Offset.Zero) {
+            drawPath(Path().apply {
+                moveTo(14f, 1f); lineTo(3f, 14f); lineTo(11f, 14f)
+                lineTo(9f, 23f); lineTo(21f, 10f); lineTo(13f, 10f); close()
+            }, Color(0xFFFFBF00))
         }
     }
 }
@@ -149,10 +197,10 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
     val english = model.display.english()
     val live = client.sync.deviceDisplay?.nodes?.get(host.id) == host && host.owned && host.attached &&
         (pai == null || client.sync.deviceDisplay?.bots?.get(pai.id) == pai)
-    key(client, host.id, pai?.id, pai?.epoch) {
+    key(client, host.id, host.deviceType, pai?.id, pai?.epoch) {
         if (pai != null) {
-            ModelRow(english, host.modelCatalog?.forUse(false), pai.chatModel, host.online, false,
-                pai = true, default = host.effectiveChatModel?.value ?: host.defaultChatModel,
+            ModelRow(english, host.modelCatalog?.forUse(false, host.deviceType), pai.chatModel, host.online, false,
+                deviceType = host.deviceType, pai = true, default = host.defaultChatModel, inherited = host.effectiveChatModel,
                 effective = pai.effectiveChatModel, revision = host.revision, loading = !live,
                 failed = client.failed && !live, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
@@ -164,8 +212,12 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
         } else {
             val writer = client.writeDefault
             ModelDefaults(english, host.modelCatalog, host.defaultChatModel, host.defaultWorkerModel, host.online,
-                revision = host.revision, loading = !live, failed = client.failed && !live,
+                deviceType = host.deviceType, revision = host.revision, loading = !live, failed = client.failed && !live,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
+                registrationEngines = host.registrationEngines,
+                register = if (!live || client.failed || client.sync.current?.nodes?.get(host.id) !== host) null else { choice, name ->
+                    client.registerModel(host, choice, name).also { if (model.hosts === client) model.refreshHosts() }
+                },
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
                 save = if (writer == null) null else { worker, choice ->
                     if (client.sync.current?.nodes?.get(host.id) != host || client.failed)
@@ -181,18 +233,34 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
 internal fun ModelDefaults(
     english: Boolean, catalog: List<ModelOption>?, chat: ModelSelection?, worker: ModelSelection?, online: Boolean,
     revision: String = "", loading: Boolean = false, failed: Boolean = false,
+    allowChat: Boolean = false, allowWorker: Boolean = false,
+    effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
+    save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
+) = ModelDefaults(english, catalog, chat, worker, online, revision, loading, failed, allowChat, allowWorker,
+    effectiveChat, effectiveWorker, deviceType = "cloud", save = save)
+
+@Composable
+internal fun ModelDefaults(
+    english: Boolean, catalog: List<ModelOption>?, chat: ModelSelection?, worker: ModelSelection?, online: Boolean,
+    revision: String = "", loading: Boolean = false, failed: Boolean = false,
     allowChat: Boolean = true, allowWorker: Boolean = true,
     effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
+    deviceType: String, registrationEngines: List<String> = emptyList(),
+    register: (suspend (ModelSelection, String) -> ModelOption)? = null,
     save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
 ) {
     ProfileCard {
-        ModelRow(english, catalog?.forUse(false), chat, online, false,
-            revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
+        ModelRow(english, catalog?.forUse(false, deviceType), chat, online, false,
+            deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
             save = save?.let { { choice -> it(false, requireNotNull(choice)) } })
         ProfileDivider()
-        ModelRow(english, catalog?.forUse(true), worker, online, true,
-            revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
+        ModelRow(english, catalog?.forUse(true, deviceType), worker, online, true,
+            deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
+        if (physical(deviceType) && online && allowWorker && !loading && !failed && registrationEngines.isNotEmpty() && register != null) {
+            ProfileDivider()
+            RegisterModel(english, catalog.orEmpty(), registrationEngines, revision, deviceType, register)
+        }
     }
 }
 
@@ -200,7 +268,7 @@ internal fun ModelDefaults(
 @Composable
 private fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
-    effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, revision: String = "",
+    deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
@@ -211,20 +279,23 @@ private fun ModelRow(
         worker -> t("默认执行", "Default execution")
         else -> t("默认对话", "Default chat")
     }
-    val current = effective?.value ?: if (pai && catalog != null && options.option(value) == null) default else value ?: default
+    val resolved = catalog.currentModel(value, effective, inherited, default)
+    val current = resolved?.value ?: value?.takeIf { options.option(it) != null }
     val item = options.option(current)
-    val initial = if (pai && catalog?.isEmpty() == true) null else current?.copy(
+    val initial = current?.copy(
         thinking = current.thinking.takeUnless { item?.thinking_levels?.isEmpty() == true },
         speed = current.speed.takeUnless { item?.speed_levels?.isEmpty() == true })
     val empty = t("没有可用模型", "No models available")
-    val summary = initial?.summary(options, en) ?: if (pai && catalog?.isEmpty() == true) empty else t("未设置", "Not set")
-    var open by remember { mutableStateOf(false) }
+    val fallback = when {
+        catalog?.isEmpty() == true -> empty
+        value != null || default != null -> t("不可用", "Unavailable")
+        else -> t("未设置", "Not set")
+    }
+    var open by remember(deviceType) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = linear.ink, maxLines = 1)
-        ModelValue(initial, item, en, summary)
-        LinearChevronRight()
+        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved), fallback)
     }
     if (!open) return
     val original = remember { initial }
@@ -260,26 +331,27 @@ private fun ModelRow(
             Text(title, color = linear.ink, style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 if (options.isNotEmpty() || selected != null) {
+                    val local = physical(deviceType)
                     val providers = options.distinctBy { it.source }
                     val models = options.filter { it.source == selected?.source }
-                    ModelField(t("供应商", "Provider"), "provider", selected?.source, providers.map { it.source },
-                        selected?.provider, !busy, { key -> providers.first { it.source == key }.let {
-                            it.vendor to it.tool
-                        } }) { draft = ModelSelection(it.first, "", engine = it.second) }
+                    val currentLabels = resolved?.takeIf { it.value.source == selected?.source && it.value.model == selected.model }
+                    ModelField(if (local) t("渠道", "Channel") else t("供应商", "Provider"), "provider",
+                        selected?.source, providers.map { it.source }, currentLabels?.providerLabel ?: selected?.provider, !busy, { key ->
+                            if (selected?.source == key && selected.model.isNotEmpty())
+                                currentLabels?.providerLabel?.takeIf { it.isNotBlank() } ?: active?.vendor ?: selected.provider
+                            else providers.first { it.source == key }.vendor
+                        }, mark = { if (local) it.second?.let(::engineMark) else null },
+                        description = { if (local) agentLabel(it.second) else null }) {
+                        if (it != selected?.source) draft = ModelSelection(it.first, "", engine = it.second)
+                    }
                     ModelField(t("模型", "Model"), "name", selected?.model, models.map { it.model },
-                        selected?.model, !busy, { id -> models.first { it.model == id }.title to null }) {
-                        draft = selected?.copy(model = it, thinking = null, speed = null)
+                        currentLabels?.modelLabel ?: selected?.model, !busy, { id ->
+                            currentLabels?.modelLabel?.takeIf { it.isNotBlank() && id == selected?.model } ?: models.first { it.model == id }.title
+                        },
+                        mark = { id -> models.find { it.model == id }?.brand }) {
+                        if (it != selected?.model) draft = selected?.copy(model = it, thinking = null, speed = null)
                     }
-                    if (active != null && selected != null) {
-                        if (active.thinking_levels.isNotEmpty()) ModelField(t("思考强度", "Thinking"), "thinking",
-                            selected.thinking, active.thinking_levels, selected.thinking?.let { levelLabel(it, en) }, !busy, { levelLabel(it, en) to null }) {
-                            draft = selected.copy(thinking = it)
-                        }
-                        if (active.speed_levels.isNotEmpty()) ModelField(t("速度", "Speed"), "speed",
-                            selected.speed, active.speed_levels, selected.speed?.let { levelLabel(it, en) }, !busy, { levelLabel(it, en) to null }) {
-                            draft = selected.copy(speed = it)
-                        }
-                    }
+                    if (active != null && selected != null) ModelLevels(en, active, selected, !busy) { draft = it }
                 }
                 val hint = blocked ?: when {
                     error != null -> t("保存失败，请重试", "Couldn’t save. Try again.")
@@ -317,27 +389,51 @@ private fun ModelRow(
 }
 
 @Composable
-private fun <T> ModelField(
+internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelection, enabled: Boolean, change: (ModelSelection) -> Unit) {
+    ModelField(if (en) "Thinking" else "思考强度", "thinking", selected.thinking, active.thinking_levels,
+        levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { levelLabel(it, en) }) {
+        change(selected.copy(thinking = it))
+    }
+    ModelField(if (en) "Speed" else "速度", "speed", selected.speed, active.speed_levels,
+        levelText(selected.speed, active.speed_levels, "standard", en), enabled, { levelLabel(it, en) },
+        fast = selected.showsFastIcon(active.speed_levels)) {
+        change(selected.copy(speed = it))
+    }
+}
+
+@Composable
+internal fun <T> ModelField(
     label: String, tag: String, value: T?, options: List<T>, fallback: String?, enabled: Boolean,
-    display: (T) -> Pair<String, String?>, change: (T) -> Unit
+    display: (T) -> String, mark: (T) -> Int? = { null },
+    description: (T) -> String? = { null }, fast: Boolean = false, change: (T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it == value }?.let(display)
+    fun Modifier.agent(option: T?) = option?.let(description)?.let { name ->
+        semantics { contentDescription = name }
+    } ?: this
     Box {
-        Row(Modifier.fillMaxWidth().testTag("model-$tag").clickable(enabled = enabled && options.isNotEmpty(),
-            role = Role.Button) { expanded = true }.heightIn(min = 52.dp).padding(vertical = 8.dp),
+        val action = if (options.isEmpty()) Modifier.semantics(mergeDescendants = true) {}
+            else Modifier.clickable(enabled = enabled, role = Role.Button) { expanded = true }
+        Row(Modifier.fillMaxWidth().testTag("model-$tag").agent(value).then(action)
+            .heightIn(min = 52.dp).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
-            Text(current?.toList()?.filterNotNull()?.joinToString(" · ") ?: fallback?.takeIf { it.isNotBlank() } ?: "—",
-                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = linear.ink,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End)
-            LinearChevronDown()
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                ServiceIcon(value?.let(mark), Modifier.size(18.dp))
+                if (fast) FastIcon()
+                Text(current ?: fallback?.takeIf { it.isNotBlank() } ?: "—",
+                    Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = linear.ink,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            }
+            if (options.isNotEmpty()) LinearChevronDown()
         }
-        LinearDropdownMenu(expanded && enabled, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
+        if (options.isNotEmpty()) LinearDropdownMenu(expanded && enabled, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
             options.forEachIndexed { index, option ->
-                val (title, detail) = display(option)
-                LinearDropdownItem(title, { expanded = false; change(option) }, Modifier.testTag("$tag-$index"),
-                    selected = option == value, subtitle = detail)
+                LinearDropdownItem(display(option), { expanded = false; change(option) }, Modifier.testTag("$tag-$index").agent(option),
+                    selected = option == value,
+                    leadingIcon = if (fast && option == value) ({ FastIcon() }) else mark(option)?.let { { ServiceIcon(it) } })
             }
         }
     }

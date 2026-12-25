@@ -69,7 +69,7 @@ func (f *agentProbeFixture) connect(node string, supported bool, engines []strin
 		<-done
 	})
 	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: f.version, NodeID: node, UserID: f.p.UserID, Name: node,
-		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, ManagedCLISupported: supported, Tools: tools,
+		Engines: engines, DetectedEngines: detected, AgentProbes: probes, ProbeAgentsSupported: supported, ManagedCLISupported: supported, RegisterModels: supported, Tools: tools,
 		Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	readHostRegistration(f.t, ws)
 	return ws

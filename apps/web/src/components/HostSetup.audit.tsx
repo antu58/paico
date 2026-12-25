@@ -20,6 +20,9 @@ root.render(
       device_type:"desktop", supports_agents:true, supports_terminal:true, agent_probes:[
         {engine:"codex", managed:true, found:false, runnable:false, status:"not_installed"},
         {engine:"claude", managed:true, found:true, runnable:false, status:"needs_login"},
+        ...(["pi-agent","cursor","opencode","copilot"] as const).map(engine=>({
+          engine, managed:true, found:true, runnable:true, status:"ready" as const,
+        })),
       ]}}/> :
   scene === "destination" ? <SettingsDialog lang={lang} language={lang} theme={theme} preview={false}
     setLanguage={close} setTheme={close} close={close}/> :

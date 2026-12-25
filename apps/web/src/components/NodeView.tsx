@@ -1,4 +1,6 @@
+import { ServiceMark, agentModelMark } from "./ServiceMark";
 import { HostModels } from "./ModelPicker";
+import { canRegisterModels } from "../api/hostCommands";
 import { AgentHelp } from "./AgentHelp";
 import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
@@ -203,7 +205,7 @@ function DeviceDetail({
             </>}
           </ManagedNodeActions>
           {device.online && ["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}/>}
-          {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
+          {(modelDefaults || device.effective_chat_model || device.effective_worker_model || canRegisterModels(device)) && <HostModels node={device} lang={lang} pending={pending}/>}
               <DeviceExtension device={device} lang={lang}/>
               {folders && ["desktop","server"].includes(deviceType(node)) &&
                 <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
@@ -406,6 +408,7 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
   const model = config.model ? config.model+((knownModel||agent.thinking)?" · "+thinkingLabel(knownModel?config.thinking:agent.thinking||"off",lang):"") : "";
   return <div className="agent-compact-row">
     <div className="agent-card-header">
+      <ServiceMark engine={agent.kind}/>
       <div className="agent-card-info">
         <div className="agent-name-line"><strong className="agent-name" title={name}>{name}</strong>{model&&<small className="agent-model-line" title={model}>{model}</small>}{current&&multipleAgents&&<span className="linear-pill agent-default-pill">{t("默认执行","Default")}</span>}{reason&&<span className="linear-pill agent-status-pill" role="status">{reason}</span>}</div>
       </div>
@@ -434,9 +437,9 @@ export function AgentConfigDialog({agent,lang,close,save,probe,pending}:{
  const levels=config.levels.length?config.levels:["off"];
  return <Modal className="agent-model-modal" title={t("模型设置","Model")} close={close} closeLabel={t("关闭","Close")} onSubmit={async e=>{e.preventDefault();if(pending||saving||!available)return;setSaving(true);try{if(await save({...agent,model:config.model,thinking:config.thinking}))close();}finally{setSaving(false);}}}>
   <Field label={t("模型","Model")}>
-    <select aria-label={t("模型","Model")} value={config.model} disabled={!catalog?.data.length} onChange={e=>{const next=effectiveConfig({model:e.target.value,thinking:config.thinking},catalog!);setDraft({model:next.model,thinking:next.thinking});}}>
+    <select className="brand-select" data-mark={agentModelMark(agent.kind,config.model)} aria-label={t("模型","Model")} value={config.model} disabled={!catalog?.data.length} onChange={e=>{const next=effectiveConfig({model:e.target.value,thinking:config.thinking},catalog!);setDraft({model:next.model,thinking:next.thinking});}}>
       {config.model&&!available&&<option value={config.model} disabled>{config.model}</option>}
-      {catalog?.data.map(m=><option key={m.id} value={m.id}>{m.name||m.id}</option>)}
+      {catalog?.data.map(m=><option data-mark={agentModelMark(agent.kind,m.id)} key={m.id} value={m.id}>{m.name||m.id}</option>)}
     </select>
   </Field>
   <Field label={t("思考","Thinking")}><select aria-label={t("思考","Thinking")} disabled={!available||levels.length===1} value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>{levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}</select></Field>
@@ -463,7 +466,7 @@ function HostAgentRow({row,node,lang,save,disabled}:{
   const name = agentLabel(row.engine);
   const zh = lang === "zh";
   return <div className="manage-agent-row">
-    <strong>{name}</strong>
+    <div><ServiceMark engine={row.engine}/><strong>{name}</strong></div>
     {row.status === "needs_login" ? <small className="muted">{zh ? "请在设备上登录" : "Sign in on the device"}</small>
       : <button ref={anchor} className="icon-button agent-more" aria-label={name+" · "+(zh?"更多":"More")} aria-expanded={open}
           disabled={disabled || busy} onClick={()=>setOpen(!open)}><Ellipsis size={18}/></button>}
@@ -512,7 +515,7 @@ export function ProbeAgentsDialog({node,lang,close,scan,save,readOnly=false,devi
    const checked=!!enabled[engine];
    const showSwitch=installed||checked;
    const status=available?t("可用","Available"):installed?(t("需登录","Sign in required")):row?t("未检测到","Not detected"):t("未扫描","Not scanned");
-   return <div className="manage-agent-row" key={engine}><div><strong>{name}</strong>{showSwitch&&<span className="linear-pill">{status}</span>}{available&&row?.version&&<small className="muted manage-agent-version">{row.version}</small>}{available&&!!row?.models?.length&&<small className="muted manage-agent-models" title={row.models.map(model=>model.name||model.id).join(" · ")}>{t(`${row.models.length} 个模型`,row.models.length===1?"1 model":`${row.models.length} models`)}</small>}</div>
+   return <div className="manage-agent-row" key={engine}><div><ServiceMark engine={engine}/><strong>{name}</strong>{showSwitch&&<span className="linear-pill">{status}</span>}{available&&row?.version&&<small className="muted manage-agent-version">{row.version}</small>}{available&&!!row?.models?.length&&<small className="muted manage-agent-models" title={row.models.map(model=>model.name||model.id).join(" · ")}>{t(`${row.models.length} 个模型`,row.models.length===1?"1 model":`${row.models.length} models`)}</small>}</div>
     {showSwitch?<Toggle label={name} checked={checked} disabled={scanning||busy||readOnly||(!checked&&(!node.online||!available))} onChange={async value=>{setBusy(true);try{
       if(!await save(engine,value))throw new Error();
       setEnabled(old=>({...old,[engine]:value}));show(t("智能体设置已更新","Agent settings updated"), {tone:"success"});

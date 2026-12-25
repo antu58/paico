@@ -848,7 +848,7 @@ fun Field(
 @Composable
 fun <T> Choice(
     label: String, value: T, options: List<Pair<T, String>>, change: (T) -> Unit,
-    enabled: Boolean = true, optionEnabled: (T) -> Boolean = { true }
+    enabled: Boolean = true, optionEnabled: (T) -> Boolean = { true }, mark: (T) -> Int? = { null }
 ) {
     var expanded by remember { mutableStateOf(false) }
     val currentLabel = options.find { it.first == value }?.second ?: "—"
@@ -867,6 +867,7 @@ fun <T> Choice(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                ServiceIcon(mark(value))
                 Text(
                     "$label: $currentLabel",
                     Modifier.weight(1f),
@@ -883,6 +884,7 @@ fun <T> Choice(
                 LinearDropdownItem(
                     text = name,
                     enabled = optionEnabled(key),
+                    leadingIcon = mark(key)?.let { { ServiceIcon(it) } },
                     selected = key == value,
                     onClick = { change(key); expanded = false }
                 )

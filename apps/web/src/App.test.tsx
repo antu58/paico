@@ -2005,7 +2005,7 @@ describe("composer toolbar", () => {
     expect(host.textContent).not.toContain("Historical switch");
     expect(host.querySelector('[data-message-id="old-switch"]')).toBeNull();
     await openDetails();
-    expect(document.querySelector(".bot-panel .host-choice")!.textContent).toMatch(/codex/i);
+    expect(document.querySelector(".bot-panel .host-choice")!.getAttribute("aria-label")).toMatch(/codex/i);
     expect((await api.load()).sessions.find(s=>s.session_id===chat.session_id)?.messages).toEqual(chat.messages);
   });
   it("surfaces a safe platform-unavailable error and keeps the draft", async () => {

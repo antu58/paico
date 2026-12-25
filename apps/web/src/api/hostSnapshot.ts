@@ -1,5 +1,5 @@
 const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","operations_panels"] as const;
-const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","working_folders","move"] as const;
+const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","register_models","working_folders","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
 const stages = ["host_required","first_pai_required","complete"] as const;
 export const hostDomains = ["onboarding","nodes","bots"];
@@ -60,8 +60,8 @@ function chat(value: unknown) {
   return {engine:required(r.engine), model:string(r.model ?? ""), thinking:string(r.thinking ?? "")};
 }
 export type ModelSelection = {provider:string; model:string; engine?:string; thinking?:string; speed?:string};
-export type ModelOption = Pick<ModelSelection,"provider"|"model"|"engine"> & {
-  provider_label:string; model_label:string; thinking_levels:string[]; speed_levels:string[];
+export type ModelOption = ModelSelection & {
+  provider_label:string; model_label:string; custom_provider?:boolean; thinking_levels:string[]; speed_levels:string[];
   supports_chat:boolean; supports_worker:boolean;
 };
 
@@ -71,23 +71,25 @@ export function matchesOption(value:ModelSelection,option:ModelOption) {
     (option.speed_levels.length ? option.speed_levels.includes(value.speed ?? "") : value.speed===undefined);
 }
 
-function modelKey(r: Row) {
-  return {provider:required(r.provider), model:required(r.model), ...(r.engine == null ? {} : {engine:required(r.engine)})};
+function modelFields(r:Row):ModelSelection {
+  const thinking=r.thinking || r.reasoning || r.reasoning_effort;
+  return {provider:required(r.provider),model:required(r.model),...(r.engine == null ? {} : {engine:required(r.engine)}),
+    ...(thinking ? {thinking:required(thinking)} : {}),...(r.speed ? {speed:required(r.speed)} : {})};
 }
-export function selection(value: unknown): ModelSelection | null | undefined {
-  if (value == null) return value;
-  const r = row(value);
-  return {...modelKey(r), ...(r.thinking ? {thinking:required(r.thinking)} : {}), ...(r.speed ? {speed:required(r.speed)} : {})};
+export function selection(value:unknown) {
+  return value == null ? value : modelFields(row(value));
+}
+export function modelOption(value:unknown):ModelOption {
+  const m=row(value);
+  return {...modelFields(m),provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
+    ...(m.custom_provider===true && {custom_provider:true}),
+    thinking_levels:unique(list(m.thinking_levels,required)),speed_levels:unique(list(m.speed_levels,required)),
+    supports_chat:flag(m.supports_chat),supports_worker:flag(m.supports_worker)};
 }
 function catalog(value: unknown): ModelOption[] | null | undefined {
   if (value === undefined) return;
   try {
-    const options = list(value, item => {
-      const m = row(item);
-      return {...modelKey(m), provider_label:string(m.provider_label), model_label:string(m.model_label),
-        thinking_levels:unique(list(m.thinking_levels,required)), speed_levels:unique(list(m.speed_levels,required)),
-        supports_chat:flag(m.supports_chat), supports_worker:flag(m.supports_worker)};
-    });
+    const options = list(value,modelOption);
     unique(options.map(m => JSON.stringify([m.provider,m.engine,m.model])));
     return options;
   } catch (error) {
@@ -95,14 +97,13 @@ function catalog(value: unknown): ModelOption[] | null | undefined {
     return null;
   }
 }
-export type EffectiveModel = ModelSelection & {inherited:boolean; inherited_from?:"platform"|"device"};
+export type EffectiveModel = ModelSelection & {provider_label?:string; model_label?:string; inherited:boolean; inherited_from?:"platform"|"device"};
 function effectiveModel(raw:unknown):EffectiveModel|undefined {
   if (raw == null) return;
   const m=row(raw);
-  return {...modelKey(m),inherited:flag(m.inherited),
-    inherited_from:m.inherited_from==null ? undefined : oneOf(m.inherited_from,["platform","device"] as const),
-    thinking:m.reasoning_effort ? required(m.reasoning_effort) : undefined,
-    speed:m.speed ? required(m.speed) : undefined};
+  return {...modelFields(m),inherited:flag(m.inherited),
+    provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
+    inherited_from:m.inherited_from==null ? undefined : oneOf(m.inherited_from,["platform","device"] as const)};
 }
 
 export function setupStatus(value:unknown) {
@@ -164,7 +165,7 @@ function node(value: unknown) {
   const managed_models = cloud && n.managed_models === true;
   if (cloud) {
     if (!managed_models) caps.configure_chat = false;
-    caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.working_folders = false;
+    caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.register_models = caps.working_folders = false;
   }
   const agents = attached ? list(n.agents ?? [],agent) : [];
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];
