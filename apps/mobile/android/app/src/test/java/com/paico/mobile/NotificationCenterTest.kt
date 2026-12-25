@@ -82,13 +82,13 @@ class NotificationCenterTest {
     }
 
     @Test fun primaryRoutesAndDetailNavigation() {
-        assertEquals(listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me), primaryPages)
+        assertEquals(listOf(Page.Bots, Page.Nodes, Page.Notifications, Page.Me), primaryPages)
         primaryPages.forEach {
             assertTrue(showBottomNavigation(false, it, false))
             assertFalse(showBottomNavigation(false, it, true))
             assertFalse(showBottomNavigation(true, it, false))
         }
-        listOf(Page.Skills, Page.Privacy, Page.Search).forEach {
+        listOf(Page.Tasks, Page.Skills, Page.Mcp, Page.Privacy, Page.Search, Page.Schedules).forEach {
             assertFalse(showBottomNavigation(false, it, false))
         }
     }

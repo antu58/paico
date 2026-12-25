@@ -36,9 +36,13 @@ class TaskCodesUiTest {
             compose.runOnIdle { model.enterPreview(PreviewEndpoint(english).apply { seedApprovals() }) }
         }
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
-        val wide = compose.activity.resources.configuration.screenWidthDp >= 600
-        val tabs = if (wide) listOf("Bots", "Tasks", "Skills", "Mcp", "Nodes")
-            else listOf("Bots", "Tasks", "Nodes", "Search", "Me")
+        val wide = compose.onAllNodesWithTag("rail-Bots").fetchSemanticsNodes().isNotEmpty()
+        val tabs = if (wide) listOf("Bots", "Nodes", "Tasks", "Skills", "Mcp")
+            else listOf("Bots", "Nodes", "Notifications", "Me")
+        fun openTasks() {
+            if (!wide) tag("nav-Me").performClick()
+            tag(if (wide) "rail-Tasks" else "me-entry-Tasks").performScrollTo().performClick()
+        }
         val prefix = if (wide) "rail-" else "nav-"
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(theme) }
@@ -47,7 +51,7 @@ class TaskCodesUiTest {
                 if (wide) b.top else b.left
             }
             assertEquals(positions.sorted(), positions)
-            tag(prefix + "Tasks").performClick()
+            openTasks()
             tag("structured-task-personal").assertIsDisplayed()
             shot("tasks", theme)
             tag("task-timeline").assertDoesNotExist()
@@ -77,7 +81,7 @@ class TaskCodesUiTest {
             shot("source", theme)
             if (!wide) compose.onNodeWithContentDescription(if (english) "Back to list" else "返回列表").performClick()
             if (english) continue
-            tag(prefix + "Tasks").performClick()
+            openTasks()
             tag("tasks-filter").performClick()
             shot("filter", theme)
             tag("tasks-filter-planned").performClick()
@@ -86,7 +90,8 @@ class TaskCodesUiTest {
             tag("tasks-filter").performClick()
             tag("tasks-filter-active").performClick()
             if (!wide) {
-                tag("nav-Me").performClick()
+                androidx.test.espresso.Espresso.pressBack()
+                tag("nav-Me").assertIsSelected()
                 tag("me-entry-Skills").performScrollTo().assertIsDisplayed()
                 tag("me-entry-Mcp").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText("通知中心").assertDoesNotExist()
@@ -188,7 +193,7 @@ class TaskCodesUiTest {
         compose.waitUntil(10_000) { model.workspace.tasks.none { it.code == "T-007" } }
 
         compose.waitUntil(10_000) { model.taskDetail == null }
-        if (!has("rail-Bots")) tag("nav-Bots").performClick()
+        if (!has("rail-Bots")) { back(); tag("nav-Bots").performClick() }
         tag("global-search-open").performClick()
         tag("global-search-query").performTextReplacement("t-007")
         tag("global-search-query").performImeAction()
@@ -212,8 +217,11 @@ class TaskCodesUiTest {
         tag("task-action-reopen-task-preview-history").performClick()
         compose.waitUntil(10_000) { model.workspace.tasks.any { it.code == "T-005" && it.status == "doing" } }
         compose.waitUntil(10_000) { model.taskDetail == null }
-        if (has("rail-Bots")) androidx.test.espresso.Espresso.pressBack()
-        tag(if (has("rail-Bots")) "rail-Tasks" else "nav-Tasks").performClick()
+        if (has("rail-Bots")) androidx.test.espresso.Espresso.pressBack() else {
+            back()
+            tag("nav-Me").performClick()
+        }
+        tag(if (has("rail-Bots")) "rail-Tasks" else "me-entry-Tasks").performClick()
         tag("tasks-query").performTextClearance()
         tag("tasks-filter").performClick()
         tag("tasks-filter-active").performClick()

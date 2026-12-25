@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RiverEmpty } from "./RiverEmpty";
-import { Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, History } from "lucide-react";
+import { ArrowLeft, Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, History } from "lucide-react";
 import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
 import type { Mutate } from "./BotView";
-import { Avatar, Modal, Field } from "./ui";
+import { Avatar, IconButton, Modal, Field } from "./ui";
 import { DialogActions, Popover } from "./overlays";
 
 type Lang="zh"|"en";
@@ -19,6 +19,10 @@ const statuses={
 const activeGroups = ["needs-you","doing","todo","planned"] as const;
 const groups = [...activeGroups, "done", "canceled"] as const;
 const groupOf = (task:Task) => task.status === "blocked" ? "needs-you" : task.status;
+
+export function taskAttention(tasks:Task[],lang:Lang) {
+  return tasks.some(t=>groupOf(t)==="needs-you") ? statuses["needs-you"][lang] : undefined;
+}
 
 const active=(t:Task)=>t.status!=="done"&&t.status!=="canceled";
 const activityStatuses:Record<string,[string,string]>={
@@ -228,8 +232,8 @@ function TaskGroups({tasks,compact,...props}:TaskViewProps & {tasks:Task[];compa
 
 export type TaskListPosition = {query:string; filter:"active"|typeof groups[number]; top:number};
 
-export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, position, ...props}:TaskViewProps & {
-  position:React.RefObject<TaskListPosition | null>; schedules:()=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
+export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, position, back, ...props}:TaskViewProps & {
+  back?:()=>void; position:React.RefObject<TaskListPosition | null>; schedules:()=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){
   const zh = props.lang === "zh";
   const [query,setQuery] = useState(position.current?.query ?? "");
@@ -266,6 +270,7 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
   const detail=tasks.find(t=>t.id===selected);
   return <div className="task-split"><div className="tasks-page">
     <header className="tasks-top workspace-page-header">
+      {back && <IconButton label={zh?"返回我的":"Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7}/></IconButton>}
       <h1 className="workspace-page-title">{zh?"任务":"Tasks"}</h1>
       <div className="actions"><NewPlan lang={props.lang} mutate={props.mutate}/></div>
     </header>

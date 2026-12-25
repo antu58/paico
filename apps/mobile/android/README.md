@@ -16,7 +16,7 @@
 
 - 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看，也可从手机「我的 → 偏好设置 → 更新」或平板「设置 → 更新」手动检查。默认仅检查正式版，开启「接收 Beta 版更新」后取两个通道中更高的版本，版本与构建号相同时优先正式版。点「下载更新」后才下载 APK，校验通过后保存到系统下载目录，由你确认安装。没有匹配的 APK 时可前往 Google Play 或官网下载页。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
-- 手机在对话列表右上角搜索消息、会话和任务，底栏第四项查看通知。平板在左轨搜索，头像上方的铃铛打开通知。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
+- 手机在对话列表右上角搜索消息、会话和任务，底栏第三项查看通知，从「我的 → 任务」打开任务列表。平板左轨依次为搜索、对话、设备、任务、技能和 MCP 服务，头像上方的铃铛打开通知。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 点派派头像或名称打开主会话，下方显示最近四个活跃话题。顶部话题标签可左右滑动，关闭标签会保留会话和草稿。
@@ -78,7 +78,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 搜索与空列表
 
-按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。手机另验五个底栏入口的顺序与触区、通知待处理角标、右上角搜索自动聚焦及切页返回后的搜索状态。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
+按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。手机另验四个底栏入口的顺序与触区、通知待处理角标、右上角搜索自动聚焦及切页返回后的搜索状态。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
 
 ### 任务与动态
 

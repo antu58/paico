@@ -355,6 +355,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val sequence = pushSequence
         fun current() = repository === repo && pushSequence == sequence && signedIn && !preview
         fun closeOverlays() {
+            taskDetail = null
             notificationOpen = false
             globalSearchOpen = false
             searchConversation = null

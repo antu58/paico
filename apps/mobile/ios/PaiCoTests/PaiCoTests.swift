@@ -3104,7 +3104,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.pendingNotifications, [notice])
         await app.dismissNotification(notice)
         XCTAssertFalse(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .nodes, .notifications, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.me))
         XCTAssertFalse(Area.tabletAreas.contains(.notifications))
         await app.signOut()
@@ -3169,7 +3169,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.workspace.activeScheduleCount, 1)
         XCTAssertNotEqual(active.creator_bot_id, active.executor_bot_id)
         XCTAssertFalse(paused.last_error.isEmpty)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .nodes, .notifications, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.schedules))
         let stop = await app.setScheduleEnabled(active.id, enabled: false)
         XCTAssertTrue(stop)
@@ -4181,7 +4181,7 @@ final class PaiCoTests: XCTestCase {
         await app.restore()
         XCTAssertEqual(app.pendingNotifications, [notice])
         XCTAssertTrue(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .nodes, .notifications, .me])
         await app.refreshNotifications()
         await app.retryNotification(notice)
         XCTAssertEqual(app.pendingNotificationActions, [notice.id])
@@ -10328,18 +10328,22 @@ final class GlobalSearchTests: XCTestCase {
     }
 
     @MainActor func testPhoneTabsPlaceNotificationsBeforeMeWithConsistentMetadata() {
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .nodes, .notifications, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.notifications))
-        XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .skills, .mcp, .nodes])
+        XCTAssertEqual(Area.tabletAreas, [.bots, .nodes, .tasks, .skills, .mcp])
+        XCTAssertEqual(Area.tabletAreas.map(\.phoneTab), [.bots, .nodes, .me, .me, .me])
+        XCTAssertEqual(Area.phoneTabs.map(\.phoneTab), Area.phoneTabs)
+        XCTAssertFalse(TaskFilter.needsYou.includes(WorkspaceTask(id: "running", title: "", status: "doing")))
+        XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "waiting", title: "", status: "needs-you")))
         XCTAssertEqual(TaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
         XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.notifications.icon, .notifications)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         prefs.language = .zh
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "任务", "设备", "通知", "我的"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "设备", "通知", "我的"])
         prefs.language = .en
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Tasks", "Devices", "Notifications", "Me"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Devices", "Notifications", "Me"])
     }
 
     func testUnicodeScalarOffsetsAndDefensiveFallback() throws {

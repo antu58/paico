@@ -305,20 +305,22 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     await tap(tab(0));await selected(main.id);
     assert.equal(await closes.count(),1);
     const nav=loc(".mobile-nav button");
+    const notifications=nav.filter({hasText:t("通知","Notifications")});
     const bell=loc(".rail-bottom .notification-trigger");
     if(mobile){
       await loc(".mobile-list-button").tap();
-      assert.deepEqual(await nav.allInnerTexts(),t(["对话","任务","设备","通知","我的"],["Chats","Tasks","Devices","Notifications","Me"]));
+      assert.deepEqual(await nav.allInnerTexts(),t(["对话","设备","通知","我的"],["Chats","Devices","Notifications","Me"]));
       assert((await loc(".sidebar-search").boundingBox()).x<(await loc(".sidebar-new-pai").boundingBox()).x);
-      await nav.nth(3).tap();
+      await notifications.tap();
       await loc(".notification-page").waitFor();
-      assert.equal(await nav.nth(3).locator(".notification-dot").evaluate(el=>getComputedStyle(el).backgroundColor),green);
+      assert.equal(await notifications.locator(".notification-dot").evaluate(el=>getComputedStyle(el).backgroundColor),green);
     }else{
       assert((await bell.boundingBox()).y<(await loc(".account-button").boundingBox()).y);
       await bell.click();
     }
     const notice=loc(".notification-item").filter({hasText:review});
     await notice.waitFor();
+    assert(await notice.evaluate(el=>el.querySelector("strong").getBoundingClientRect().bottom<=el.querySelector("span").getBoundingClientRect().top));
     await shot("notifications");
     if(mobile){
       await page.setViewportSize({width:960,height:820});
@@ -328,8 +330,8 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       assert.equal(await loc(".notification-center").count(),0);
       assert(await loc(".notification-page").evaluate(el=>el.contains(document.activeElement)));
       await page.setViewportSize({width,height:820});
-      await nav.nth(3).locator(".notification-dot").waitFor();
-      assert.equal(await nav.nth(3).getAttribute("aria-current"),"page");
+      await notifications.locator(".notification-dot").waitFor();
+      assert.equal(await notifications.getAttribute("aria-current"),"page");
       await notice.waitFor();
       await shot("notifications-restored");
     }
@@ -340,7 +342,7 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     if(mobile){
       await loc(".mobile-list-button").tap();
       await notice.waitFor();
-      await nav.nth(3).locator(".notification-dot").waitFor();
+      await notifications.locator(".notification-dot").waitFor();
       await nav.first().tap();
     }
     await rows.nth(2).locator('[data-status="attention"]').waitFor();

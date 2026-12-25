@@ -1,4 +1,5 @@
 // Run against a local Vite preview build, with Playwright on NODE_PATH and Chrome installed.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const {mkdirSync, writeFileSync} = require("node:fs");
 const {join} = require("node:path");
@@ -53,7 +54,8 @@ async function audit(page, width, lang, theme) {
     localStorage.setItem("skiff.theme",theme);
   },{theme,lang});
   await page.goto(url);
-  await loc(".mobile-nav").waitFor();
+  await check("navigation",loc(".mobile-nav button"));
+  assert.equal(result.targets.navigation.length,4);
   const member = loc(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
   assert.equal(await member.evaluate(el=>el.tagName),"BUTTON");
   await member.tap();
@@ -90,6 +92,8 @@ async function audit(page, width, lang, theme) {
 
   await loc(".mobile-list-button").tap();
   await nav(t("我的","Me"));
+  await check("me.tasks", button(loc(".profile-page"),t("任务","Tasks")));
+  assert.equal(result.targets["me.tasks"][0].h,48);
   const rows = loc(".profile-link");
   await check("me",rows);
   assert.deepEqual(await rows.allInnerTexts(),lang==="zh"?["技能","MCP 服务"]:["Skills","MCP servers"]);
@@ -164,7 +168,7 @@ async function audit(page, width, lang, theme) {
   await loc(".search-toolbar button").last().tap();
 
   const bounds = ".tasks-top,.tasks-scroll,.structured-tasks,.task-filters";
-  await nav(t("任务","Tasks"));
+  await openTasks(page,lang,"tap");
   await loc(".workspace-tasks .structured-task").first().waitFor();
   await shot("tasks",bounds);
   await check("tasks.filter",loc(".workspace-tasks .task-filter-menu, .workspace-tasks .task-filters button:visible"));

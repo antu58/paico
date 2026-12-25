@@ -559,6 +559,8 @@ code {
 .rail {
   position: relative;
   z-index: var(--layer-rail);
+  overflow-y: auto;
+  scrollbar-width: none;
   background: var(--rail);
   /* Draw the divider outside the rail so it doesn't shift the shared center axis. */
   box-shadow: 1px 0 0 var(--line);
@@ -616,6 +618,7 @@ code {
   border-radius: 50%;
 }
 .rail-bottom {
+  flex: none;
   margin-top: auto;
   width: 100%;
   display: flex;
@@ -2743,7 +2746,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   }
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     flex: none;
     height: calc(57px + env(safe-area-inset-bottom));
     padding: 4px 4px env(safe-area-inset-bottom);
@@ -3513,7 +3516,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .active-transfer:not(:has(.transfer-card)) { display:contents; }
 
 .tasks-page { display:flex; flex-direction:column; height:100%; min-width:0; min-height:0; }
-.tasks-top { justify-content:space-between; }
+.tasks-top h1 { flex:1; }
 .tasks-top .actions { margin:0; gap:8px; flex-wrap:nowrap; }
 .tasks-top button { white-space:nowrap; }
 @media (max-width: 389px) {
@@ -3695,7 +3698,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .notification-page { height:100%; overflow:auto; max-width:720px; padding:16px 10px; margin:auto; }
 .notification-page h1 { font-size:17px; margin:0 8px 12px; }
 .notification-page .notification-actions button { min-height:44px; }
-.notification-page button.notification-item { text-align:left; display:grid; gap:4px; }
+button.notification-item { text-align:left; display:grid; gap:4px; overflow-wrap:anywhere; }
 .notification-bell { display: inline-flex; position: relative; }
 .notification-dot { position: absolute; width: 6px; height: 6px; right: -1px; top: -1px; border-radius: 50%; background: var(--status-complete); box-shadow: 0 0 0 2px var(--sidebar); }
 .notification-trigger[aria-expanded="true"] { background: var(--selected); color: var(--text); }
@@ -4522,6 +4525,7 @@ button.structured-task-link:hover { background:var(--hover); }
   .workspace-tasks .task-filters [data-status] svg { display:none; }
 }
 @media (pointer:coarse), (max-width:767px) {
+  .rail :is(.rail-button, .account-button, .notification-trigger, .rail-brand),
   .task-detail header button, .task-more.icon-button, .workspace-tasks .task-filters button,
   .task-filter-menu { min-width:44px; min-height:44px; }
 }
@@ -4902,6 +4906,7 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .task-detail[data-status=doing] .task-mark { color:var(--status-running); }
 .task-detail:is([data-status=needs-you],[data-status=blocked]) .task-mark { color:var(--status-attention); }
 @media(max-width:950px){
+  .task-split:has(> .task-detail) .tasks-page { visibility:hidden; }
   .task-split .task-detail { position:absolute; inset:0; width:100%; z-index:3; border:0; }
   .task-detail { padding:14px 18px; }
   .task-detail header button { min-height:44px; }
@@ -5001,6 +5006,8 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
   border-radius: 0;
 }
 .profile-item > svg:first-child { color: var(--muted); flex: 0 0 20px; width: 20px; height: 20px; stroke-width: 1.6; }
+.profile-task-attention { margin-left: auto; font-size: 13px; color: var(--status-attention); }
+.profile-item > .profile-task-attention + svg:last-child { margin-left: 0; }
 .profile-item > strong { font-weight: 450; margin-right: auto; }
 .profile-item > svg:last-child, .profile-identity > svg, .profile-nickname > svg, .account-contact-toggle > svg {
   color: var(--profile-weak);

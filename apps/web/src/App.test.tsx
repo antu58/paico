@@ -1040,24 +1040,24 @@ describe("scheduled tasks", () => {
     await act(async () => {await vi.advanceTimersByTimeAsync(5000);});
     expect(load).toHaveBeenCalledTimes(3);
   });
-  it("keeps five mobile nav entries with Notifications beside Me, and Schedules under Tasks with a single back header", async () => {
+  it("keeps four mobile navigation entries with Notifications beside Me, and Schedules under Tasks with a single back header", async () => {
     localStorage.setItem("skiff.language","en");
     await render(390);
     const mobile = () => [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
-    expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Tasks","Devices","Notifications","Me"]);
-    await click(mobile()[4]);
+    expect(mobile().map(b=>b.textContent)).toEqual(["Chats","Devices","Notifications","Me"]);
+    await click(mobile()[3]);
     expect([...host.querySelectorAll(".profile-link")].map(b=>b.textContent)).toEqual(["Skills","MCP servers"]);
     expect(host.querySelector(".profile-identity")?.getAttribute("aria-label")).toBe("Account Center");
     expect(host.querySelector(".profile-page .user-avatar-trigger")).toBeNull();
     expect(host.querySelector(".profile-identity")?.parentElement?.querySelector(".cloud-storage")).toBeNull();
     expect(host.querySelector(".pai-engine-entry,.region-zone,.cloud-storage")).toBeNull();
     expect(host.querySelector(".profile-page")?.textContent).not.toContain("Sign out");
-    await click(mobile()[1]);
- const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
+    await click(titleButton("Tasks"));
+    const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
     await click(link);
     expect(host.querySelector(".schedules-top h1")?.textContent).toBe("Schedules");
     expect(host.querySelector(".context-sidebar")).toBeNull();
-    expect(mobile()[1].getAttribute("aria-current")).toBe("page");
+    expect(mobile()[3].getAttribute("aria-current")).toBe("page");
     expect(row("schedule-daily").textContent).toContain("Every day at 09:00");
     await click(titleButton("Back to tasks"));
     expect(host.querySelector(".tasks-top h1")?.textContent).toBe("Tasks");
@@ -1304,7 +1304,9 @@ describe("workspace title bar", () => {
     }
     const buttons = rail.querySelectorAll(".rail-button");
     expect(buttons).toHaveLength(6);
-    expect(buttons[4].getAttribute("aria-label")).toBe(lang==="zh"?"MCP 服务":"MCP servers");
+    expect([...buttons].map(button=>button.getAttribute("aria-label"))).toEqual(lang==="zh"
+      ? ["全局搜索","对话","设备","任务","技能","MCP 服务"]
+      : ["Global search","Chats","Devices","Tasks","Skills","MCP servers"]);
     expect(rail.querySelector('button[aria-label="连接器"],button[aria-label="Connectors"]')).toBeNull();
     for (const button of buttons) {
       expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
@@ -2735,7 +2737,7 @@ describe("global notifications and async member deletion", () => {
     events(); snapshot.notifications = [notification];
     localStorage.setItem("skiff.language", "en");
     await render(390);
-    const trigger = host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")[3];
+    const trigger = host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")[2];
     expect(trigger.textContent).toBe("Notifications");
     expect(trigger.querySelector(".notification-dot")).toBeTruthy();
     await click(trigger);
@@ -4624,7 +4626,7 @@ describe("global workspace search", () => {
     localStorage.setItem("skiff.preview.v2",JSON.stringify(previewStage2("zh")));
     await render(390);
     const mobileTabs=()=>[...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")];
-    expect(mobileTabs().map(b=>b.textContent)).toEqual(["对话","任务","设备","通知","我的"]);
+    expect(mobileTabs().map(b=>b.textContent)).toEqual(["对话","设备","通知","我的"]);
     const search=host.querySelector<HTMLButtonElement>(".sidebar-search")!;
     expect(search.nextElementSibling?.getAttribute("aria-label")).toBe("新建派派");
     await click(search);
@@ -4662,6 +4664,52 @@ describe("tasks and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it("keeps mobile navigation under Me and refreshes task attention on reconnect",async()=>{
+    let state:Workspace=fixture(), emit!:(event?:WorkspaceEvent)=>void;
+    const sync=vi.fn(async()=>state);
+    bridge.apiOverride={...api,load:async()=>state,sync,subscribe:async(_uid,_signal,callback)=>{emit=callback;}};
+    await render(390);
+    const tabs=host.querySelector(".mobile-nav")!;
+    await click(button(tabs,"我的"));
+    expect(titleButton("任务").textContent).toContain("待你处理");
+    expect(sync).not.toHaveBeenCalled();
+    await openTasks();
+    expect(button(tabs,"我的").getAttribute("aria-current")).toBe("page");
+    await click(button(list(),"待你处理"));
+    host.querySelector(".tasks-scroll")!.scrollTop=105;
+    await click(card(list(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
+    await click(host.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
+    expect(button(list(),"待你处理").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".tasks-scroll")!.scrollTop).toBe(105);
+    await click(titleButton("返回我的"));
+    expect(titleButton("任务").textContent).toContain("待你处理");
+    state={...state,tasks:state.tasks.filter(task=>task.status==="doing")};
+    await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
+    expect(sync).toHaveBeenCalledOnce();
+    expect(titleButton("任务").textContent).toBe("任务");
+    await openTasks();
+    expect(button(list(),"待你处理").getAttribute("aria-pressed")).toBe("true");
+  });
+  it("isolates mobile navigation when accounts share a task ID",async()=>{
+    let state:Workspace=fixture(),emit!:(event?:WorkspaceEvent)=>void;
+    bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,subscribe:async(_uid,_signal,callback)=>{emit=callback;}};
+    await render(390);
+    await click(button(host.querySelector(".mobile-nav")!,"我的"));
+    await openTasks();
+    await click(button(list(),"待你处理"));
+    await typeText(list().querySelector("input")!,"T-002");
+    await click(list().querySelector<HTMLButtonElement>(".structured-task-link")!);
+    expect(host.querySelector(".task-detail")).not.toBeNull();
+    const other={...state.tasks.find(t=>t.code==="T-002")!,title:"另一个账号",status:"doing" as const};
+    state={...state,account:{...state.account!,user_id:"other"},tasks:[other]};
+    await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
+    expect(host.querySelector(".task-detail")).toBeNull();
+    expect(list().querySelector("input")?.value).toBe("");
+    expect(button(list(),"未完成").getAttribute("aria-pressed")).toBe("true");
+    expect(list().textContent).toContain(other.title);
+    await click(titleButton("返回我的"));
+    expect(titleButton("任务").textContent).toBe("任务");
+  });
   it("groups unassigned and delegated tasks, keeps blocked visible and returns to the same filter", async()=>{
     const state=fixture();
     state.tasks.push({...state.tasks[0],id:"personal",code:"T-012",bot_id:"",bot_name:"",session_id:"",activities:[]});

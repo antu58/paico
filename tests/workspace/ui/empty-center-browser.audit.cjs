@@ -178,7 +178,7 @@ async function run() {
           const openLibrary=async (zh,en)=>{
             if(mobile) {
               await nav(t("我的","Me"));
-              await loc(".profile-link").filter({hasText:t(zh,en)}).click();
+              await loc(".profile-page").getByRole("button",{name:t(zh,en),exact:true}).click();
             } else await nav(t(zh,en));
           };
           await openLibrary("技能","Skills");
@@ -196,7 +196,7 @@ async function run() {
           await dialog.locator(".modal-title .icon-button").click();
           if(mobile) await closeList();
 
-          await nav(t("任务","Tasks"));
+          await openLibrary("任务","Tasks");
           await check("tasks",".workspace-tasks .river-empty",".workspace-tasks .river-content");
           await loc(".task-schedules").click();
           await check("schedules",".schedules-scroll",".schedules-empty",true);

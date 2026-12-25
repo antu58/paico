@@ -1,4 +1,5 @@
 // Loopback Preview only; run with NODE_PATH resolving playwright-core and a real Chrome installation.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const {mkdirSync} = require("node:fs");
 const {join} = require("node:path");
@@ -28,7 +29,7 @@ async function audit(browser, width, height, theme, lang) {
     };
     await page.goto(url);
     await page.locator(`html[data-theme=${theme}] [data-auth-state=signed-in]`).waitFor();
-    await button(page.locator(width<768?".mobile-nav":".rail"),zh?"任务":"Tasks").click();
+    await openTasks(page,lang);
     const drawer=page.locator("dialog.drawer-wide .task-detail"), global=page.locator(".workspace-tasks");
     const card=(scope,n)=>scope.locator(`[data-task-code="T-00${n}"]`);
     const start=zh?"开始执行":"Start task", cancel=zh?"取消任务":"Cancel task";

@@ -1,5 +1,6 @@
 // Real Chrome, disposable contexts only. Build Preview first, start vite preview,
 // then NODE_PATH=<playwright modules> python3 tests/run.py ui/chat/unused-session-browser.audit.cjs.
+const {openTasks}=require("../../shared/task-navigation.cjs");
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const {mkdirSync}=require("node:fs");
@@ -49,7 +50,11 @@ async function verify(page,width,theme,lang){
  };
  // Durable chat text is private to this tab and survives unmounting the chat view.
  const nav=loc(mobile?".mobile-nav":".rail");
- const roundTrip=async()=>{await btn(t("任务","Tasks"),nav).click();await btn(t("对话","Chats"),nav).click();};
+ const roundTrip=async()=>{
+   await openTasks(page,lang);
+   await btn(t("对话","Chats"),nav).click();
+   if(mobile)await openHistory();
+ };
  await openHistory();await input().fill("History unsent");await roundTrip();
  assert.equal(await input().inputValue(),"History unsent");
  await create().click();const empty=await selected();assert.match(empty,/^[0-9a-f]{32}$/);

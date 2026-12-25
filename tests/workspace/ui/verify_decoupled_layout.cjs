@@ -1,4 +1,5 @@
 /* Real headless Chrome against the preview build; no account credentials. */
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const fs = require('node:fs');
@@ -52,7 +53,7 @@ fs.mkdirSync(screenshots, { recursive: true });
       assert.doesNotMatch(await panel.innerText(),/MEMORY\.md|SOUL\.md|Worker|思考强度|挂载 Skills/);
       await shot('member-info');
       await (width<768?button('返回',panel):button('收起派派详情')).click();
-      await button('任务',page.locator(width<768?'.mobile-nav':'.rail')).click();
+      await openTasks(page,'zh');
       const title='核对交付内容';
       await button('新建任务',page.locator('.tasks-top')).click();
       await modal.locator("input").fill(title);

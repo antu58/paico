@@ -101,7 +101,7 @@ import {
 } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
-import { TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
+import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
 
 function NavTasks({size=24}: {size?:number|string}) {
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -112,12 +112,13 @@ function NavSchedules({size=24}: {size?:number|string}) {
 <path d="M3.6 12a8.4 8.4 0 1 0 2.4-5.9L3.5 8.5M3.5 4.2v4.3h4.3M12 7.8v4.5l3 1.7"/></svg>;
 }
 
+const chats = { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare } as const;
+const devices = { id: "nodes", zh: "设备", en: "Devices", icon: Monitor } as const;
+const tasks = { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks } as const;
 const nav = [
-  { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare },
-  { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks },
+  chats, devices, tasks,
   { id: "skills", zh: "技能", en: "Skills", icon: Box },
   { id: "mcp", zh: "MCP 服务", en: "MCP servers", icon: Server },
-  { id: "nodes", zh: "设备", en: "Devices", icon: Monitor },
   { id: "schedules", zh: "定时任务", en: "Schedules", icon: NavSchedules },
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
@@ -252,12 +253,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pagehide",stop);window.removeEventListener("pageshow",resume);
     };
   },[state?.account?.user_id,desktopAuthState.status]);
+  const [noticeOpen, setNoticeOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
   const [chatTask,setChatTask]=useState<string>();
   const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setSearchOpen(true);};
   useEffect(() => {
     setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
+    setNoticeOpen(false);
   }, [state?.account?.user_id]);
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
   const [failedSetup,setFailedSetup]=useState<string>();
@@ -338,8 +341,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const closePanelOnSelection = mobile;
   useEffect(() => {
     if (!mobile) setDrawer(false);
-    else setAccountPinned(false);
-  }, [mobile]);
+    else {
+      setAccountPinned(false);
+      if (noticeOpen) {
+        setNoticeOpen(false);
+        setPage("notifications");
+      }
+    }
+  }, [mobile, noticeOpen]);
   const localTurns = useLocalChatTurns(state?.account?.user_id);
   const [liveChatsRef]=useState(()=>new LiveChatStore());
   const [,bumpStreams]=useState(0);
@@ -1188,6 +1197,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   openPush.current = target=>{
     pendingTaskChat.current?.abort();
+    setNoticeOpen(false);
     setChatTask(undefined);setSearchTask(undefined);setSearchOpen(false);
     setAccountCenterOpen(false);setSettingsTab(undefined);setAccountPinned(false);
     if(target)selectSession(target.session,target.bot);
@@ -1756,7 +1766,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const decisions=attentionEntries(state,lang);
   const hasNotice=!!(decisions.length || state.notifications?.some(n=>n.status==="pending") || availableUpdate);
-  const notificationCenter = (standalone=false) => <NotificationCenter standalone={standalone} page={page==="notifications"?noticePage:undefined} decisions={decisions} openDecision={entry=>{
+  const notificationCenter = (standalone=false) => <NotificationCenter open={noticeOpen} setOpen={setNoticeOpen} standalone={standalone} page={page==="notifications"?noticePage:undefined} decisions={decisions} openDecision={entry=>{
     if(mobile)chatBack.current="notifications";
     // A waiting collaboration can arrive before its session or decision card.
     if(!entry.message && pushRef.current)return queuePush(entry);
@@ -1765,6 +1775,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
   }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
+  const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
   const showList = page !== "notifications" && page !== "profile" && page!=="tasks" && page !== "schedules";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
   const sessionTabs=bot && (!mobile || titleTabs.some(s=>!s.is_main)) &&
@@ -1862,7 +1873,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </RiverEmpty>
       )
     ) : page === "tasks" ? (
-          <WorkspaceTasks position={taskPosition} schedules={()=>switchPage("schedules")} historyRevision={taskHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
+          <WorkspaceTasks position={taskPosition} back={mobile ? ()=>switchPage("profile") : undefined} schedules={()=>switchPage("schedules")} historyRevision={taskHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
             key={userId} mutate={mutate} openTask={openTaskChat} state={state} lang={lang}/>
     ) : page === "skills" ? (
       currentSkill ? (
@@ -1913,25 +1924,32 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <div className="profile-page profile-canvas">
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1></div>
         <ProfileHero {...profileProps}/>
-        <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
-        <div className="profile-card">
-          {nav
-            .filter(n => mobile && (n.id==="skills" || n.id==="mcp"))
-            .map((n) => (
-              <button
-                className="profile-link profile-item"
-                key={n.id}
-                onClick={() => {
-                  switchPage(n.id);
-                  if (mobile && n.id === "skills") setDrawer(true);
-                }}
-              >
-                <n.icon size={20} />
-                {n[lang]}
-                <ChevronRight size={17} />
-              </button>
-            ))}
-        </div>
+        {mobile && <>
+          <button className="profile-item profile-card" aria-label={tasks[lang]} aria-description={attention} onClick={()=>switchPage(tasks.id)}>
+            <NavTasks size={20}/>{tasks[lang]}
+            {attention && <span className="profile-task-attention">{attention}</span>}
+            <ChevronRight size={17}/>
+          </button>
+          <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
+          <div className="profile-card">
+            {nav
+              .filter(n => n.id==="skills" || n.id==="mcp")
+              .map((n) => (
+                <button
+                  className="profile-link profile-item"
+                  key={n.id}
+                  onClick={() => {
+                    switchPage(n.id);
+                    if (n.id === "skills") setDrawer(true);
+                  }}
+                >
+                  <n.icon size={20} />
+                  {n[lang]}
+                  <ChevronRight size={17} />
+                </button>
+              ))}
+          </div>
+        </>}
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
         <button className="profile-item profile-card" onClick={()=>openSettings("updates")}>
@@ -2007,10 +2025,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openChats={() => switchPage("bots")} tabs={sessionTabs}
           bot={!mobile && !settingUp && page === "bots" ? bot : undefined} panelOpen={panel}
           togglePanel={() => setPanel(v => !v)} />}
-      <nav className="rail" aria-label="主导航">
-        {!desktop && !mobile && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
+      {!mobile && <nav className="rail" aria-label="主导航">
+        {!desktop && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
         <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
-        {nav.filter(n=>n.id!=="schedules" && (!mobile || n.id!=="mcp")).map((n) => (
+        {nav.filter(n=>n.id!=="schedules").map((n) => (
           <button
             key={n.id}
             title={n[lang]}
@@ -2023,7 +2041,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           </button>
         ))}
         <div className="rail-bottom">
-          {!mobile && notificationCenter()}
+          {notificationCenter()}
           <div className="account-wrap">
             <button
               ref={accountRef}
@@ -2049,7 +2067,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             )}
           </div>
         </div>
-      </nav>
+      </nav>}
       {page === "mcp" ? (
         <McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
           close={()=>switchPage("profile")} offlineNotice={offlineNotice}/>
@@ -2079,15 +2097,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }} />}
       {mobile && (page!=="bots" || chatList || settingUp) && <nav className="mobile-nav" aria-label={lang==="zh"?"手机导航":"Mobile navigation"}>
         {[
-          nav[0],
-          nav[1],
-          nav.find(n => n.id === "nodes")!,
+          chats, devices,
           { id: "notifications" as const, zh: "通知", en: "Notifications", icon: Bell },
           { id: "profile" as const, zh: "我的", en: "Me", icon: UserRound },
         ].map((n) => {
           const active = n.id === "profile"
-            ? ["profile", "skills", "mcp"].includes(page)
-            : page === n.id || (page==="schedules" && n.id==="tasks");
+            ? ["profile", "tasks", "schedules", "skills", "mcp"].includes(page)
+            : page === n.id;
           return (
             <button
               key={n.id}

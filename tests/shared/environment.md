@@ -49,7 +49,7 @@ python3 -B -m unittest discover -s scripts -p 'test_*.py'
 | 共享实现 | 使用与核验 |
 | --- | --- |
 | [编号调度](api_runner.py)、[脱敏客户端](api_common.py)、[回环宿主](host_fixture.py) | 编号只追加；[隔离与清场自测](test_e2e_harness.py)核参数、互斥、证据和回收。实跑另核 HTTPS、仓外 0600 授权文件、独占标志与宿主。 |
-| [浏览器驱动](browser.cjs)、[选择器反例](test_selection.py) | 页面脚本使用独立回环上下文；非法选择器不能回退为整组，零命中不通过。 |
+| [浏览器驱动](browser.cjs)、[宽窄屏任务入口](task-navigation.cjs)、[选择器反例](test_selection.py) | 页面脚本使用独立回环上下文；非法选择器不能回退为整组，零命中不通过。 |
 | [轨迹判分器](eval_harness.py)、[评测自测](test_eval_harness.py) | 三域按模块索引执行 `--replay`，只证明夹具与判分器。实测用 `--trajectories <脱敏文件>`，格式见下。 |
 | [共用只读夹具](../fixtures/) | 保留构建和原生工程依赖的画布、回环 CLI、设备与 MCP 合成样本，不写入真实配置。 |
 

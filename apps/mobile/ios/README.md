@@ -18,7 +18,7 @@
 
 - 点派派进入主会话，点下方标题进入最近的话题。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
-- 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
+- iPhone 和 iPad 窄窗从「我的 → 任务」进入列表，iPad 宽窗直接点左栏「任务」。有待办时，手机任务行显示「待你处理」。新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 派派「信息」直接显示并预选生效的对话模型，改选保存只影响该派派。思考强度和速度只在模型提供相应档位时显示。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
@@ -97,7 +97,7 @@
 iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。
 
 - `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话、历史阅读位置和草稿，并截图长标题与多标签。
-- `-only-testing:PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 核对 iPad 中英深浅外壳、左轨选中图标和五个入口。用 `PaiCoTests/HostSetupTests/testInspectorLayout` 检查三栏、双栏和独立详情断点，用 `PaiCoUITests/PaiCoUITests/testInlineInspector` 和 `testCompactInspectorBack` 实拍横竖屏、草稿和返回。
+- `-only-testing:PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 核对中英深浅主题下 iPhone 底栏仅有「对话、设备、通知、我的」，iPad 左栏依次为搜索、对话、设备、任务、技能、MCP 服务，通知在头像上方。核对选中图标与触区。用 `PaiCoTests/HostSetupTests/testInspectorLayout` 检查三栏、双栏和独立详情断点，用 `PaiCoUITests/PaiCoUITests/testInlineInspector` 和 `testCompactInspectorBack` 实拍横竖屏、草稿和返回。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
 - 账号安全用隔离包名和离线预览，在 iPhone 和 iPad 串行选测 `-only-testing:PaiCoUITests/PaiCoUITests/testAccountSignOutAndDeletionSafety`。核对设置、账号中心、退出取消与确认、双语注销提醒和短语改错、二次取消及错误验证码。用 `-only-testing:PaiCoTests/PaiCoTests/testAccountDeletionPhrase` 和 `-only-testing:PaiCoTests/PaiCoTests/testStage3ContactChangeAndDeletionPreviewContract` 验证逐字匹配与模拟请求约定。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
@@ -126,6 +126,7 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 
 - `-only-testing:PaiCoTests/TaskCodesTests` 和 `-only-testing:PaiCoTests/TaskReopenTests` 检查编号、版本、重开和设备执行独立性。
 - `-only-testing:PaiCoTests/WorkspaceDeltaStreamTests/testTaskDeltaReplacementAndOmission` 检查顶层 `tasks` 出现即替换、空数组清空、缺失保留。历史查询不写入活动列表。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testTaskTabs` 检查「我的」任务行、筛选和详情返回。用 `PaiCoTests/HostSetupTests/testTaskWindowChanges` 检查 iPad 宽窄切换，`PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 检查软键盘展开时横竖屏左栏底部仍可达。
 - `-only-testing:PaiCoUITests/TaskCodesUITests/testEnglishDark` 检查任务筛选、取消、历史编号直达、重开和手建任务。`-only-testing:PaiCoUITests/Stage2TasksWorkspaceUITests` 检查回到原卡、独立设备执行与冲突。
 
 账号扩展用量组件选测 `-only-testing:PaiCoTests/AccountUsageTests`。复用上述串行命令并设置隔离包名。测试在内存中注入合成数据，检查未注册、无授权、首次读取、分段切换、重连去重、迟到响应、撤权与同账号重新登录。手机与平板的分组卡和系统详情 Sheet 截图保存在 xcresult 附件。默认构建不注册该组件。

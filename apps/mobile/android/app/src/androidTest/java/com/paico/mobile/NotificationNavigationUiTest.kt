@@ -157,7 +157,7 @@ class NotificationNavigationUiTest {
             compose.closeChatMemberDetails("收起")
             if (!wide) back()
             route(Page.Tasks)
-            primary()
+            if (wide) primary() else phoneDetail()
             if (!wide) shot("$name-tasks")
             compose.onNodeWithTag("structured-task-link-task-preview-release").performClick()
             phoneDetail()

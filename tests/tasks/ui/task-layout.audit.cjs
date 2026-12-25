@@ -1,4 +1,5 @@
 // Run against the isolated preview build, with Playwright on NODE_PATH.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const {mkdirSync, writeFileSync} = require("node:fs");
 const {join, resolve} = require("node:path");
@@ -33,8 +34,7 @@ async function audit(page, platform, lang, theme, width, height) {
   },{lang,theme});
   await page.reload();
   await page.locator("html[data-theme="+theme+"]").waitFor();
-  await page.locator(width < 768 ? ".mobile-nav" : ".rail")
-    .getByRole("button",{name:lang==="zh" ? "任务" : "Tasks", exact:true}).click();
+  await openTasks(page,lang);
   const list = page.locator(".workspace-tasks");
   const first = list.locator(".structured-task-link").first();
   await first.waitFor();
@@ -88,7 +88,7 @@ async function audit(page, platform, lang, theme, width, height) {
     let app;
     try {
       app = await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
-        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--disable-gpu"],
+        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-gpu"],
         env:{...process.env, SKIFF_WEB_URL:url, SKIFF_GATEWAY_URL:"http://127.0.0.1:1", SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
       await assertDesktopUserData(app,profile.userData);
       const page = await app.firstWindow();

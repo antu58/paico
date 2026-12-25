@@ -121,7 +121,7 @@ module.exports = async (page, options = {}) => {
     await cleanup();
     if (mobile) {
       const nav = page.locator(".mobile-nav");
-      if (["任务", "对话", "设备"].includes(name)) await click(btn(name, nav));
+      if (["对话", "设备"].includes(name)) await click(btn(name, nav));
       else {
         await click(btn("我的", nav));
         await click(btn(name, detail()));

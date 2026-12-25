@@ -66,7 +66,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await open();
   await shortcut(); await search.waitFor({state:"hidden"});
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","任务","设备","通知","我的"]:["Chats","Tasks","Devices","Notifications","Me"]);
+    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","设备","通知","我的"]:["Chats","Devices","Notifications","Me"]);
     assert.equal(await page.locator(".topbar-actions").getByRole("button",{name:t("全局搜索","Global search")}).count(),0);
   }
   const entry=mobile?page.locator(".sidebar-search"):page.locator(".search-rail-button");
@@ -138,6 +138,13 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await capture("task-search");
   const openTask=async (id,query,code,status,stage)=>{
     const results=search.locator(".search-results");
+    if(mobile){
+      await page.setViewportSize({width:1024,height:660});
+      await page.locator(".search-rail-button").waitFor();
+      assert.equal(await search.count(),1);
+      assert.equal(await input.inputValue(),query);
+      await page.setViewportSize({width,height:844});
+    }
     await hit(id).scrollIntoViewIfNeeded();
     const top=await results.evaluate(el=>el.scrollTop);
     await hit(id).click();await search.waitFor({state:"hidden"});
@@ -149,6 +156,13 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     assert.equal(await detail.locator(".task-code").innerText(),code);
     assert.equal(await detail.getAttribute("data-status"),status);
     await capture(stage);
+    if(mobile){
+      await page.setViewportSize({width:1024,height:660});
+      await page.locator(".search-rail-button").waitFor();
+      assert.equal(await detail.locator(".task-code").innerText(),code);
+      await capture(stage+"-wide");
+      await page.setViewportSize({width,height:844});
+    }
     await detail.getByRole("button",{name:t("关闭","Close"),exact:true}).click();
     await hit(id).waitFor();
     assert.equal(await input.inputValue(),query);
@@ -189,7 +203,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     try{
       app=await _electron.launch({
         executablePath:require("../../../apps/desktop/node_modules/electron"),
-        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile,"--disable-gpu"],
+        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-gpu"],
         env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:45382",SKIFF_RUNNER_BINARY:join(profile,"no-runner")},
         timeout:30_000
       });

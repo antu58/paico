@@ -5,7 +5,7 @@
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 分别以 `--resume`、`--guide`、`--presence`、`--notice` 运行，逐帧确认前后台往返、失焦聚焦、SSE 短断流与通知回跳期间清态/加载/闪烁与卸载均为 0，点击通知按原 `session_id` 定位最新回复。
-- [实拍复核] `tests/workspace/ui/workspace-live-browser.audit.cjs` 与 `tests/workspace/ui/global-search-browser.audit.cjs` 验证双窗口实时增量、缺域保留/空域清除、历史任务编号全局搜索、关键词高亮与返回定位。
+- [实拍复核] `tests/workspace/ui/workspace-live-browser.audit.cjs` 与 `tests/workspace/ui/global-search-browser.audit.cjs` 验证双窗口实时增量、缺域保留/空域清除、历史任务编号全局搜索、关键词高亮与返回定位。搜索结果和任务详情在手机与宽屏间切换时各只保留一份，关闭详情后回到原结果。
 - [实拍复核] `tests/workspace/ui/sidebar-pattern-b-browser.audit.cjs`、`tests/workspace/ui/sidebar-b2-scenes-browser.audit.cjs` 与 `tests/workspace/ui/empty-center-browser.audit.cjs` 核对深浅宽窄侧栏分组、悬停、空组与空工作台居中布局。
 - [实拍复核] `tests/workspace/ui/pai-creation-browser.audit.cjs`、`tests/workspace/ui/soft-avatars-browser.audit.cjs`、`tests/workspace/ui/rail-and-member-panel.audit.js` 与 `tests/workspace/ui/web-member-panel.audit.js` 核对首派静态预览、头像编辑器拍照/重拍/取消保存、同一隔离上下文中跨页更新的会话状态与派派详情开合热区。
 - [自动] `apps/web/src/App.test.tsx` 筛选 `nonmodal Web|preferred sidebar|workspace title bar|narrow drawer`：Web ≥960px 保留手选列表状态，768–959px 打开详情暂收列表、恢复宽度后尊重原偏好，<768px 单页返回；Electron 仍以 1200px 区分并排与窄窗抽屉。
@@ -16,4 +16,7 @@
 - [自动] `tests/workspace/ui/verify_notifications_browser.py` 验证真实 Chrome 多标签页在屏状态上报与通知到达。
 - [自动] `apps/web/src/api/notifications.test.ts` 与 `apps/web/src/api/workspaceSync.test.ts` 验证 SSE 重连补拉、换号清游标与差量原位合入。
 - [自动] `tests/workspace/ui/browser-rail-polish.audit.js`、`tests/workspace/ui/layout-hierarchy-browser.audit.cjs`、`tests/workspace/ui/verify_decoupled_layout.cjs`、`tests/workspace/ui/overlay-browser.audit.js`、`tests/workspace/ui/remote-surfaces.audit.js`、`tests/workspace/ui/forms-feedback-browser.audit.cjs`、`tests/workspace/ui/core-audit-browser.audit.cjs`、`tests/workspace/ui/milestone-browser.audit.cjs`、`tests/workspace/ui/stage1-closure.audit.js` 核对浮层边界、表单反馈与核心布局无回归。
+- [自动] `SKIFF_QA_TASKS_ONLY=1 node tests/workspace/ui/workspace-live-browser.audit.cjs` 两个隔离窗口同步任务状态，手机任务行随服务端待处理变化，进入我的不清除提醒，失去任务后移除详情和提醒。
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile navigation|navigation glyphs'` 核对底栏对话、设备、通知、我的四项，任务与定时任务归我的，待你处理随当前账号的任务列表变化，换号后不沿用旧详情或筛选。宽屏按全局搜索、对话、设备、任务、技能、MCP 服务排列，通知在头像上方。
+- [实拍复核] `tests/tasks/ui/task-tabs-browser.audit.cjs` 核对手机账户概要下的任务行、无待办与待你处理两态、窄屏大字热区，详情覆盖列表时其下的入口不可聚焦，状态靠右紧邻箭头，逐项打开宽屏入口，通知浮层状态和标题分行显示，缩窄后显示唯一通知页，横竖切换、短窗和键盘焦点下无裁切、重叠或重复入口。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile search|localizes notifications'` 核对手机对话首页搜索、新建顺序，搜索聚焦和返回位置、通知独立页与处理后消点，返回保留通知滚动位置，无派派时保留搜索和单个新建入口，聊天隐藏底栏。跨宽度保持当前会话，桌面铃铛在头像上方。

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { UpdateState } from "../update-state";
@@ -18,10 +18,12 @@ it("opens from a native notification, counts the release and shows progress, ret
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
+  function Center() {
+    const [open,setOpen] = useState(false);
+    return <NotificationCenter open={open} setOpen={setOpen} lang="en" notifications={[]} deletingBots={new Set()} action={vi.fn()}/>;
+  }
   try {
-    await act(async () => root.render(<ToastProvider lang="en">
-      <NotificationCenter lang="en" notifications={[]} deletingBots={new Set()} action={vi.fn()}/>
-    </ToastProvider>));
+    await act(async () => root.render(<ToastProvider lang="en"><Center/></ToastProvider>));
     const publish = bridge.onUpdate.mock.calls[0][0];
     const release = {channel:"beta" as const, id:"r12", label:"1.0.2 (12)", forced:false, notes:"Faster startup"};
     const available: UpdateState = {beta:true, status:"available", release};

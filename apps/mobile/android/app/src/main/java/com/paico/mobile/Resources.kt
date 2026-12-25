@@ -44,7 +44,7 @@ internal fun Split(
     emptyDetail: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
-    val extension = page !in primaryPages
+    val extension = !LocalWide.current && page !in primaryPages
     ReportDetailVisibility(fullDetail || extension)
     BackHandler(fullDetail, onBack = clear)
     val background = if (!wide && !selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas

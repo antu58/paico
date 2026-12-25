@@ -412,6 +412,62 @@ extension HostSetupTests {
         XCTAssertEqual(row.count - 1 - (try XCTUnwrap(row.lastIndex(where: surface))), 16, accuracy: 1, label)
     }
 
+    @MainActor func testTaskWindowChanges() async throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        await app.startPreview(includeStage2: true)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        func show(_ tasks: TaskListState, height: CGFloat? = nil) {
+            window.rootViewController = UIHostingController(rootView: Workbench(initialArea: .tasks, initialTasks: tasks)
+                .frame(height: height)
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
+            window.makeKeyAndVisible()
+        }
+        show(TaskListState())
+        window.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+        for width: CGFloat in [960, 370, 600, 510, 834] {
+            window.frame = CGRect(x: 0, y: 0, width: width, height: width == 600 ? 352 : 834)
+            try await Task.sleep(for: .milliseconds(500))
+            try await screenshot(window, "Tasks-\(Int(width))")
+            XCTAssertEqual(window.bounds.width, width, accuracy: 1)
+        }
+        // A docked keyboard reduces usable height without switching to compact layout.
+        show(TaskListState(), height: 360)
+        try await screenshot(window, "Task-rail-short")
+        var view = window.hitTest(CGPoint(x: 28, y: window.bounds.midY), with: nil)
+        while let next = view, !(next is UIScrollView) { view = next.superview }
+        let rail = try XCTUnwrap(view as? UIScrollView)
+        let viewport = rail.bounds.inset(by: rail.adjustedContentInset)
+        XCTAssertEqual(viewport.width, 56, accuracy: 1)
+        XCTAssertGreaterThan(rail.contentSize.height, viewport.height)
+        rail.contentOffset.y = rail.contentSize.height - viewport.height - rail.adjustedContentInset.top
+        try await screenshot(window, "Task-rail-scrolled")
+        for offset: CGFloat in [32, 80] {
+            let point = rail.convert(CGPoint(x: 28, y: rail.contentSize.height - offset), to: window)
+            XCTAssertTrue(window.safeAreaLayoutGuide.layoutFrame.contains(point))
+            XCTAssertTrue(window.hitTest(point, with: nil)?.isDescendant(of: rail) == true)
+        }
+        let task = try XCTUnwrap(app.workspace.tasks.first { $0.code == "T-006" })
+        show(TaskListState(filter: .planned, query: task.code, selection: task))
+        for width: CGFloat in [960, 370, 834] {
+            window.frame.size.width = width
+            try await Task.sleep(for: .milliseconds(700))
+            try await screenshot(window, "Task-detail-\(Int(width))")
+        }
+        app.workspace.tasks.removeAll { $0.id == task.id }
+        try await Task.sleep(for: .milliseconds(500))
+        try await screenshot(window, "Task-return-query")
+        show(TaskListState())
+        app.workspace.tasks = []
+        try await screenshot(window, "Tasks-no-open")
+    }
+
     @MainActor func testInspectorLayout() async throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad inspector") }
         let storage = SkiffStorage(mode: .isolatedFresh)

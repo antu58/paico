@@ -1,5 +1,6 @@
 // Real Chrome / Electron, isolated localhost Preview. Build Preview first;
 // serve it on loopback and run with NODE_PATH resolving playwright.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert=require("node:assert/strict");
 const {mkdirSync,writeFileSync}=require("node:fs");
 const {join,resolve}=require("node:path");
@@ -19,8 +20,7 @@ async function audit(page,platform,theme,lang,width,height){
   await page.locator("[data-auth-state=signed-in]").waitFor();
   await page.locator(`html[data-theme=${theme}]`).waitFor();
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
-  const tasks=page.locator(width<768?".mobile-nav":".rail").getByRole("button",{name:t("任务","Tasks"),exact:true});
-  await tasks.click();
+  await openTasks(page,lang);
   const list=page.locator(".workspace-tasks"),card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
   const filter=async(key,name)=>{
     const select=list.locator(".task-filter-menu select");
@@ -50,7 +50,7 @@ async function audit(page,platform,theme,lang,width,height){
   await card(list,done).waitFor({state:"hidden"});
   await filter("active",t("未完成","Open"));
   await status(list,done,"doing");
-  await page.reload();await tasks.click();
+  await page.reload();await openTasks(page,lang);
   await status(list,done,"doing");
   actions=await menu(list,canceled);assert.equal(await actions.locator("button").count(),4);assert.equal(await reopen(actions).count(),0);
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();

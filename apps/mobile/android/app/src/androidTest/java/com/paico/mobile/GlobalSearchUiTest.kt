@@ -78,20 +78,24 @@ class GlobalSearchUiTest {
         val showIme = phone && InstrumentationRegistry.getArguments().getString("ime") == "true"
         if (phone) {
             awaitTag("primary-bottom-nav")
-            val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me)
+            val expectedOrder = listOf(Page.Bots, Page.Nodes, Page.Notifications, Page.Me)
             assertEquals(expectedOrder, primaryPages)
             val bounds = expectedOrder.map {
                 compose.onNodeWithTag("nav-${it.name}").assertTouchTarget().fetchSemanticsNode().boundsInRoot.left
             }
             assertEquals(bounds.sorted(), bounds)
-            val expectedLabels = if (english) listOf("Chats", "Tasks", "Devices", "Notifications", "Me")
-            else listOf("对话", "任务", "设备", "通知", "我的")
+            tag("nav-Tasks").assertDoesNotExist()
+            val expectedLabels = if (english) listOf("Chats", "Devices", "Notifications", "Me")
+            else listOf("对话", "设备", "通知", "我的")
             expectedOrder.zip(expectedLabels).forEach { (page, label) ->
-                compose.onNodeWithTag("nav-${page.name}").assertTextEquals(label)
+                val tab = compose.onNodeWithTag("nav-${page.name}")
+                if (english && page == Page.Notifications) tab.assert(hasText(label) or hasContentDescription(label))
+                else tab.assertTextEquals(label)
             }
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             tag("nav-Notifications").assertIsDisplayed()
-            compose.onNodeWithText(expectedLabels[3], useUnmergedTree = true)
+            compose.onNode((hasText(expectedLabels[2]) or hasText("Alerts")) and
+                hasAnyAncestor(hasTestTag("nav-Notifications")), useUnmergedTree = true)
                 .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertFalse(layouts.single().isLineEllipsized(0))
             assertTrue(tag("global-search-open").assertTouchTarget().fetchSemanticsNode().boundsInRoot.right <=
@@ -120,9 +124,30 @@ class GlobalSearchUiTest {
             compose.waitForIdle()
             captureUxScreenshot("global-search-$suffix-chats-list")
             // Tasks & Devices phone top bars must also NOT have a global search button.
-            tag("nav-Tasks").performClick()
-            compose.waitForIdle()
+            tag("nav-Me").performClick()
+            val entry = compose.onNodeWithTag("me-entry-Tasks")
+            val needsYou = if (english) "Needs You" else "待你处理"
+            entry.assertTouchTarget().assertTextContains(if (english) "Tasks" else "任务").assertTextContains(needsYou)
+            assertTrue(tag("usage-entry").fetchSemanticsNode().boundsInRoot.bottom <= entry.fetchSemanticsNode().boundsInRoot.top)
+            captureUxScreenshot("me-tasks-$suffix")
+            entry.performClick()
+            tag("primary-bottom-nav").assertDoesNotExist()
             tag("global-search-open").assertDoesNotExist()
+            tag("tasks-filter").performClick()
+            tag("tasks-filter-needs-you").performClick()
+            val pending = tag("structured-task-link-task-preview-config")
+            val top = pending.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            captureUxScreenshot("me-filtered-$suffix")
+            pending.performClick()
+            tag("task-detail").assertIsDisplayed()
+            captureUxScreenshot("me-detail-$suffix")
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            assertEquals(top, pending.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.onNodeWithTag("tasks-filter").assertTextContains(needsYou)
+            compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
+            tag("nav-Me").assertIsSelected()
+            entry.assertTextContains(needsYou)
+            captureUxScreenshot("me-return-$suffix")
             tag("nav-Nodes").performClick()
             compose.waitForIdle()
             tag("global-search-open").assertDoesNotExist()
@@ -305,6 +330,90 @@ class GlobalSearchUiTest {
         awaitTag("global-search-dialog")
         compose.onNodeWithContentDescription("Close search").performClick()
         tag("rail-Tasks").assertIsSelected()
+        tag("tasks-query").performTextReplacement("T-001")
+        tag("tasks-query").performImeAction()
+        tag("structured-task-link-task-preview-release").performClick()
+        compose.runOnIdle { width.value = 344.dp }
+        tag("task-detail").assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        tag("tasks-query").assertTextContains("T-001")
+        tag("primary-bottom-nav").assertDoesNotExist()
+        captureUxScreenshot("tasks-outer")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        tag("nav-Me").assertIsSelected()
+        tag("me-entry-Tasks").performClick()
+        compose.runOnIdle { width.value = available.dp }
+        tag("rail-Tasks").assertIsSelected()
+        tag("tasks-query").assertTextContains("T-001")
+        tag("notification-bell").performClick()
+        awaitTag("notification-center")
+        compose.runOnIdle { width.value = 599.dp }
+        awaitTag("nav-Notifications")
+        tag("nav-Notifications").assertIsSelected()
+        captureUxScreenshot("notifications-outer")
+        compose.runOnIdle { width.value = 600.dp }
+        awaitTag("notification-top-bar")
+        captureUxScreenshot("notifications-inner")
+        compose.runOnIdle { m.notificationOpen = false }
+        tag("rail-Tasks").assertIsSelected()
+        tag("tasks-query").assertTextContains("T-001")
+        compose.runOnIdle { m.page = Page.Me; fold.value = WorkspaceFold(true, pane, pane + 12.dp); width.value = available.dp }
+        tag("rail-Tasks").assertIsDisplayed()
+        for (page in listOf(Page.Tasks, Page.Skills, Page.Mcp)) tag("me-entry-$page").assertDoesNotExist()
+    }
+
+    @Test fun rotateTaskDetail() {
+        val m = model
+        compose.waitUntil(10_000) { !m.loading && !m.busy }
+        compose.enterPreviewIfSignedOut(m)
+        tag("nav-Me").performClick()
+        tag("me-entry-Tasks").performClick()
+        tag("all-tasks").performScrollToKey("task-preview-notes")
+        val task = tag("structured-task-link-task-preview-notes")
+        val top = task.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        task.performClick()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        try {
+            for (angle in listOf(android.app.UiAutomation.ROTATION_FREEZE_90, android.app.UiAutomation.ROTATION_FREEZE_0)) {
+                check(automation.setRotation(angle))
+                compose.waitUntil(10_000) { compose.activity.display?.rotation == angle }
+                automation.waitForIdle(500, 5_000)
+                tag("task-detail").assertIsDisplayed()
+                assertEquals("T-007", m.taskDetail?.code)
+                captureUxScreenshot("task-rotation-$angle")
+            }
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            tag("rail-Tasks").assertDoesNotExist()
+            assertEquals(top, task.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            tag("nav-Me").assertIsSelected()
+        } finally {
+            automation.setRotation(android.app.UiAutomation.ROTATION_UNFREEZE)
+        }
+    }
+
+    @Test fun shortRailWithKeyboard() {
+        val m = model
+        compose.waitUntil(10_000) { !m.loading && !m.busy }
+        compose.enterPreviewIfSignedOut(m)
+        awaitTag("rail-Tasks")
+        tag("rail-Tasks").performScrollTo().performClick()
+        tag("tasks-query").performClick().assertIsFocused()
+        val window = compose.activity.window.decorView
+        fun imeHeight() = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+        compose.waitUntil(5_000) { imeHeight() > 120 * compose.density.density }
+        val tags = listOf("global-search-open", "rail-Bots", "rail-Nodes", "rail-Tasks", "rail-Skills", "rail-Mcp")
+        val user = tag("tablet-user-menu-trigger")
+        val bell = tag("notification-bell")
+        for (id in tags) {
+            val bounds = tag(id).performScrollTo().assertTouchTarget().fetchSemanticsNode().boundsInRoot
+            val bottom = user.assertTouchTarget().fetchSemanticsNode().boundsInRoot.bottom
+            assertTrue(bottom <= window.height - imeHeight() + 1)
+            assertTrue(bounds.bottom <= bell.assertTouchTarget().fetchSemanticsNode().boundsInRoot.top)
+            if (id == tags.first() || id == tags.last()) captureUxScreenshot("keyboard-$id")
+        }
+        user.performClick()
+        tag("tablet-user-menu").assertIsDisplayed()
     }
 
     @Test fun emptyWorkspace() {
@@ -330,7 +439,12 @@ class GlobalSearchUiTest {
         listOf(Language.zh to Appearance.light, Language.en to Appearance.dark).forEach { (language, theme) ->
             compose.runOnIdle { m.changeLanguage(language); m.changeAppearance(theme) }
             for ((page, scene) in listOf(Page.Bots to River.Call, Page.Nodes to River.Crossing, Page.Tasks to River.Summit)) {
-                compose.runOnIdle { m.page = page }
+                if (page == Page.Tasks && isPhone()) {
+                    tag("nav-Me").performClick()
+                    compose.onNodeWithTag("me-entry-Tasks").assertTextEquals(if (language == Language.en) "Tasks" else "任务")
+                    captureUxScreenshot("me-without-pending-$theme")
+                    tag("me-entry-Tasks").performClick()
+                } else compose.runOnIdle { m.page = page }
                 awaitTag("river-$scene")
                 val panel = when (page) {
                     Page.Bots -> "member-list-empty"

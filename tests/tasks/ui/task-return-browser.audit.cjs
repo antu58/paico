@@ -1,4 +1,5 @@
 // Local preview only. Keep touch coordinates independent of Playwright auto-scrolling.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
 const { join } = require("node:path");
@@ -23,8 +24,7 @@ async function verify(browser, width, height, theme) {
       localStorage.setItem("skiff.theme",theme);
     },theme);
     await page.goto(url);
-    const tasks = find(".mobile-nav:visible,.rail:visible").getByRole("button",{name:"任务",exact:true});
-    await tasks.tap();
+    await openTasks(page,"zh","tap");
     // UI-05. Schedules and filters have independent navigation and state.
     const menu = find(".task-filter-menu select");
     await menu.selectOption("planned");
@@ -126,7 +126,7 @@ async function verify(browser, width, height, theme) {
     await hit(title,undefined,2);
     await find(".task-detail").waitFor();
     await find(".task-detail header .icon-button").last().click();
-    await tasks.tap();
+    await openTasks(page,"zh","tap");
     assert.equal(await scroll.evaluate(el=>el.scrollTop),top);
     if (width===320) {
       await page.evaluate(()=>{
@@ -139,7 +139,7 @@ async function verify(browser, width, height, theme) {
         localStorage.setItem(key,JSON.stringify(state));
       });
       await page.reload();
-      await tasks.tap();
+      await openTasks(page,"zh","tap");
       await first.waitFor();
       assert.ok(await first.evaluate(el=>{
         const title=el.querySelector("strong").getBoundingClientRect();

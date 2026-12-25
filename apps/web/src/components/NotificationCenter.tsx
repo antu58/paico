@@ -11,6 +11,8 @@ import { useToast } from "./Toast";
 export type NotificationCenterProps = {
   lang: "zh" | "en";
   standalone?:boolean;
+  open: boolean;
+  setOpen: (open:boolean)=>void;
   page?:{ref:RefObject<HTMLElement|null>;scrollTop:number};
   placement?: "above" | "below";
   notifications: readonly UserNotification[];
@@ -20,11 +22,10 @@ export type NotificationCenterProps = {
   action: (notification: UserNotification, action: "retry" | "dismiss") => Promise<void>;
 };
 
-export function NotificationCenter({ lang, standalone, page, placement="below", notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
+export function NotificationCenter({ lang, standalone, open, setOpen, page, placement="below", notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
   const zh = lang === "zh";
   const label = zh ? "通知中心" : "Notifications";
   const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<Record<string, "retry" | "dismiss">>({});
   const {show} = useToast();
   const locks = useRef(new Set<string>());
@@ -77,7 +78,7 @@ export function NotificationCenter({ lang, standalone, page, placement="below", 
     <h1>{zh?"通知":"Notifications"}</h1>{content}
   </section>;
   return <>
-    <button type="button" ref={anchor} className="icon-button notification-trigger" aria-label={label} aria-description={count ? (zh ? `${count} 条待处理通知` : `${count} pending notifications`) : undefined} title={label} aria-expanded={page ? undefined : open} aria-current={page && "page"} onClick={() => page ? page.ref.current?.focus({preventScroll:true}) : setOpen(v => !v)}>
+    <button type="button" ref={anchor} className="icon-button notification-trigger" aria-label={label} aria-description={count ? (zh ? `${count} 条待处理通知` : `${count} pending notifications`) : undefined} title={label} aria-expanded={page ? undefined : open} aria-current={page && "page"} onClick={() => page ? page.ref.current?.focus({preventScroll:true}) : setOpen(!open)}>
       <span className="notification-bell"><Bell size={19} strokeWidth={1.5} />{count > 0 && <span className="notification-dot" aria-label={zh ? "有待处理通知" : "Pending notifications"} />}</span>
     </button>
     {!page && open && <Popover anchor={anchor} label={label} placement={placement} className="notification-center" close={() => setOpen(false)}>

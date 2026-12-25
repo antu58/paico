@@ -103,7 +103,17 @@ class SessionTabsUiTest {
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.enterPreviewIfSignedOut(model)
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        val pages = listOf(Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Bots)
+        val pages = listOf(Page.Bots, Page.Nodes, Page.Tasks, Page.Skills, Page.Mcp)
+        val entries = listOf("global-search-open") + pages.map { "rail-$it" } +
+            listOf("notification-bell", "tablet-user-menu-trigger")
+        val bounds = entries.map { compose.onNodeWithTag(it).assertTouchTarget().fetchSemanticsNode().boundsInRoot }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.bottom <= b.top })
+        val window = compose.activity.window.decorView
+        val bottom = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom
+        assertEquals(window.height - bottom - 10 * compose.density.density, bounds.last().bottom, 1f)
+        compose.onNodeWithTag("global-search-open").performClick()
+        compose.onNodeWithTag("global-search-query").assertIsFocused()
+        compose.runOnIdle { model.globalSearchOpen = false }
         for (page in pages) {
             val dark = page == Page.Skills || page == Page.Nodes
             compose.runOnIdle {

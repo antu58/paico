@@ -1,5 +1,6 @@
 // Real Chrome and Electron, isolated local Preview only.
 // VITE_MODE=preview build; serve the build over loopback; run with NODE_PATH resolving playwright.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert=require("node:assert/strict");
 const {mkdirSync,writeFileSync}=require("node:fs");
 const {join,resolve}=require("node:path");
@@ -23,7 +24,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const bounds=async(locator)=>{
     const b=await locator.boundingBox();assert.ok(b&&b.x>=-1&&b.y>=-1&&b.x+b.width<=width+1&&b.y+b.height<=height+1,`${prefix} out of bounds ${JSON.stringify(b)}`);
   };
-  await page.locator(".rail").getByRole("button",{name:t("任务","Tasks"),exact:true}).click();
+  await openTasks(page,lang);
   const drawer=page.locator(".workspace-tasks"),modal=page.locator("dialog.modal[open]");
   const filter=key=>drawer.locator(key==="active"?".task-filters button[aria-pressed]:not([data-status])":".task-filters button[data-status="+key+"]").click();
   const card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
@@ -94,7 +95,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
     for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
       const context=await browser.newContext({viewport:{width:390,height:844},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
       try{const page=await context.newPage();await page.goto(url);await page.evaluate(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);},{theme,lang});await page.reload();
-        await page.locator(".mobile-nav button").nth(1).click();
+        await openTasks(page,lang);
         await page.locator(".structured-task").first().waitFor();
         await page.screenshot({path:join(out,`chrome-${theme}-${lang}-390-list.png`),animations:"disabled"});
         await page.locator(".structured-task-link").first().click();await page.locator(".task-detail").waitFor();

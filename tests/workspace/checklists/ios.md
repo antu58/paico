@@ -5,7 +5,7 @@
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，须分别覆盖 iPhone 竖屏窄布局与 iPad 分栏宽布局，不可互相替代。
 
 - [自动] `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 验证平板外壳、左轨选中底和图标的深浅色值，保留原有品牌强调色。
-- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作区只左上圆角、右底贴边，各页保留自身画布。切换五个入口，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
+- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作区只左上圆角、右底贴边，各页保留自身画布。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
 - [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 逐图核对 iPad 常规高度下 1000pt 起可显示三栏，720–999pt 先收列表，低于 720pt 走单页，暂收不覆盖手动偏好，调整窗口不重复请求已加载的消息。
 - [实拍复核] `PaiCoTests/HostSetupTests/testChatIdentity`、`PaiCoUITests/PaiCoUITests/testInlineInspector`、`testCompactInspectorBack`：iPad 1210pt 右栏 304pt，聊天 874→570pt，顶栏、消息和输入区一起让位，无压暗；逐图核对转屏、大字、窄窗单页返回。
 - [实拍复核] iPhone 跑 `PaiCoUITests/PaiCoUITests/testPhonePaiInformation` 与 `testPaiDetailsHistoryNavigation`，逐图确认信息和记录独占一页，原生分段控件上下边缘（距中心约 22pt）均可切换，原生返回或选会话后输入区可用。
@@ -16,4 +16,7 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 在 iPhone 与 iPad 采集深浅截图，确认头像边缘、44pt 按钮热区及空绑定触区符合 DESIGN.md（技能和连接器入口右对齐，中心距 iPhone 55pt、iPad 并排栏 44pt，按整点量取允许 1pt 分隔误差）。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。
-- [人工必核] iPhone 对话首页右上依次为搜索、新建派派。搜索自动聚焦，打开结果后返回保留筛选和位置。底栏依次为对话、任务、设备、通知、我的，聊天时隐藏。通知页沿用真实待处理列表，绿点随处理结果更新，打开页面不替用户做决定。iPad 左轨铃铛在头像上方，旋转和分栏不混淆搜索与通知。
+- [人工必核] iPhone 对话首页右上依次为搜索、新建派派。搜索自动聚焦，打开结果后返回保留筛选和位置。底栏仅对话、设备、通知、我的四项，聊天时隐藏。通知页沿用真实待处理列表，绿点随处理结果更新，打开页面不替用户做决定。iPad 左轨铃铛在头像上方，旋转和分栏不混淆搜索与通知。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskTabs` 逐图检查手机「我的」账号和用量后首行可进任务，待处理标记与列表一致，无任务时入口仍在。打开筛选、详情，返回保留列表位置和筛选，再返回我的。`PaiCoTests/HostSetupTests/testTaskWindowChanges` 逐图检查分栏、窄窗切换保留任务页和详情，任务移出活动列表后只弹回一层，原筛选和搜索仍在。窗口高度缩至 360 pt 后，将侧栏滚到底，通知和头像中心仍可触达。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 在已断开硬件键盘的平板上设置 `TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1`，待软键盘完全展开后逐图检查平板横竖屏任务筛选、输入值保持；左轨可滚动，通知和头像触区在键盘上方，不能只依赖可点击断言。
+- [人工必核] 任务、搜索与通知在 iPad 窄窗和分栏切换时沿用当前页面，聊天和搜索直达任务详情返回原来源。通知点击冷启等待会话恢复，断线重连不串号，退出或换号不带出原列表和详情。

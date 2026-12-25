@@ -18,7 +18,7 @@ async function audit(page,width,height,lang,theme) {
   const library=async name=>{
     if(!mobile) return nav(name);
     await nav(t("我的","Me"));
-    await loc(".profile-link").filter({hasText:name}).click();
+    await button(loc(".profile-page"),name).click();
   };
   const shot=async scene=>{
     await page.mouse.move(1,1);
@@ -71,7 +71,8 @@ async function audit(page,width,height,lang,theme) {
   await editor.waitFor({state:"hidden"});
   await loc(".toast .toast-close").first().click();
   if(mobile) await page.reload();
-  await library(t("定时任务","Schedules"));
+  await library(t("任务","Tasks"));
+  await loc(".task-schedules").click();
   const failure=loc(".schedule-last-error");
   await failure.waitFor();
   assert.equal(await failure.locator("details").evaluate(el=>el.open),false);

@@ -1127,13 +1127,17 @@ extension TaskFilter {
     }
 }
 
+struct TaskListState {
+    var filter: TaskFilter = .open
+    var query = ""
+    var selection: WorkspaceTask?
+}
+
 struct TaskListView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @State private var creating = false
-    @State private var filter: TaskFilter = .open
-    @State private var query = ""
-    @State private var selection: WorkspaceTask?
+    @Binding var list: TaskListState
     @State private var remote: [WorkspaceTask]?
     @State private var completed: Fetch?
     @State private var retry = 0
@@ -1146,6 +1150,7 @@ struct TaskListView: View {
         let retry: Int
     }
 
+    private var filter: TaskFilter { list.filter }
     private var unavailable: Bool {
         state.isHydratingWorkspace || (state.workspace.tasks.isEmpty && state.networkAvailable == false && !state.preview)
     }
@@ -1158,10 +1163,10 @@ struct TaskListView: View {
     var body: some View {
         let request = fetch
         let fetched = request != nil && completed == request ? remote : nil
-        let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: query)
+        let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: list.query)
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
-                                 query: $query, focused: $focused, identifier: "skiff-task-query")
+                                 query: $list.query, focused: $focused, identifier: "skiff-task-query")
             if unavailable {
                 WorkspaceUnavailable()
             } else if request != nil && completed != request {
@@ -1171,7 +1176,7 @@ struct TaskListView: View {
                     .foregroundStyle(SkiffTheme.danger)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
-                let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let searching = !list.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 if filter == .open && !searching {
                     RiverEmptyState(scene: .summit, title: fetched?.isEmpty == true ? p.text("暂无任务", "No tasks yet")
                                     : p.text("暂无未完成的任务", "No open tasks"), focused: focused)
@@ -1180,8 +1185,8 @@ struct TaskListView: View {
                                     : p.text("没有符合条件的任务", "No tasks match this filter"),
                                     focused: focused, actionTitle: searching ? p.text("清除搜索", "Clear search")
                                     : p.text("清除筛选", "Clear filter")) {
-                        if searching { query = "" }
-                        else { filter = .open }
+                        if searching { list.query = "" }
+                        else { list.filter = .open }
                     }
                 }
             } else {
@@ -1197,7 +1202,7 @@ struct TaskListView: View {
                                 // Each section owns its lazy rows so moved tasks cannot reuse a stale status.
                                 LazyVStack(spacing: 0) {
                                     ForEach(items) { task in
-                                        TaskCardView(task: task, open: { selection = task })
+                                        TaskCardView(task: task, open: { list.selection = task })
                                             .overlay(alignment: .bottom) {
                                                 if task.id != items.last?.id { Divider().padding(.leading, 24) }
                                             }
@@ -1224,7 +1229,7 @@ struct TaskListView: View {
                 Menu {
                     ForEach(TaskFilter.allCases) { selection in
                         Button {
-                            filter = selection
+                            list.filter = selection
                         } label: {
                             selection.menuLabel(p)
                         }
@@ -1240,8 +1245,8 @@ struct TaskListView: View {
                 .accessibilityIdentifier("skiff-task-filter")
             }
         }
-        .navigationDestination(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
-            if let selection { TaskDetail(initial: selection) }
+        .navigationDestination(isPresented: Binding(get: { list.selection != nil }, set: { if !$0 { list.selection = nil } })) {
+            if let selection = list.selection { TaskDetail(initial: selection) }
         }
         .sheet(isPresented: $creating) { NewTaskView() }
         .task(id: request) {

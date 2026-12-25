@@ -338,8 +338,8 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
     }
 }
 
-internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me)
-internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Me)
+internal val primaryPages = listOf(Page.Bots, Page.Nodes, Page.Notifications, Page.Me)
+internal val railPages = listOf(Page.Bots, Page.Nodes, Page.Tasks, Page.Skills, Page.Mcp, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
 
@@ -529,22 +529,20 @@ private fun TabletRail(
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            Modifier.size(width = RailWidth, height = 52.dp)
-                .clickable(role = Role.Button) { onSelect(Page.Bots) }
-                .semantics { contentDescription = model.t("派派协作", "PaiCo") },
-            contentAlignment = Alignment.Center
-        ) {
-            BrandIcon(Modifier.size(28.dp))
-        }
-        Spacer(Modifier.height(4.dp))
-        GlobalSearchAction(model, compact = true)
-        Spacer(Modifier.height(4.dp))
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Box(
+                Modifier.size(width = RailWidth, height = 52.dp)
+                    .clickable(role = Role.Button) { onSelect(Page.Bots) }
+                    .semantics { contentDescription = model.t("派派协作", "PaiCo") },
+                contentAlignment = Alignment.Center
+            ) {
+                BrandIcon(Modifier.size(28.dp))
+            }
+            GlobalSearchAction(model, compact = true)
             railPages.filterNot { it == Page.Me }.forEach { page ->
                 val selected = current == page || current == Page.Schedules && page == Page.Tasks
                 val title = pageTitle(model, page)
@@ -596,11 +594,12 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
                 },
                 label = {
                     val title = pageTitle(model, page)
-                    if (page == Page.Notifications && model.display.english()) BoxWithConstraints {
+                    if (page == Page.Notifications && model.display.english()) BoxWithConstraints(
+                        Modifier.clearAndSetSemantics { contentDescription = title }
+                    ) {
                         val style = LocalTextStyle.current.copy(fontSize = 10.sp, letterSpacing = 0.sp)
                         val compact = rememberTextMeasurer().measure(title, style).size.width > constraints.maxWidth
                         Text(if (compact) "Alerts" else title,
-                            if (compact) Modifier.clearAndSetSemantics { contentDescription = title } else Modifier,
                             maxLines = 1, letterSpacing = 0.sp, autoSize = TextAutoSize.StepBased(10.sp, 12.sp))
                     } else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         autoSize = TextAutoSize.StepBased(10.sp, 12.sp))
@@ -1103,6 +1102,9 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
     ) {
         PageGlyph(page, size = 20.dp, tint = linear.secondary)
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
+        if (page == Page.Tasks && model.workspace.tasks.any(TaskFilter.NeedsYou::includes)) {
+            Text(taskStatusLabel(model, TaskFilter.NeedsYou.wire), color = linear.danger, style = MaterialTheme.typography.labelMedium)
+        }
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
 }
@@ -1285,10 +1287,13 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 ProfileHero(model) { accountOpen = true }
                 if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                 model.hosts?.slot(HostSlot.Account)
-                if (!wide) ProfileCard(model.t("扩展", "Extensions")) {
-                    MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
-                    ProfileDivider(icon = true)
-                    MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
+                if (!LocalWide.current) {
+                    ProfileCard { MeEntry(model, pageTitle(model, Page.Tasks), Page.Tasks) }
+                    ProfileCard(model.t("扩展", "Extensions")) {
+                        MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
+                        ProfileDivider(icon = true)
+                        MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
+                    }
                 }
                 if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences")) { updatesOpen = true }
                 ProfileCard(model.t("关于", "About")) {

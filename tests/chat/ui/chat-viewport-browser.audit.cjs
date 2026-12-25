@@ -1,5 +1,6 @@
 // Run with SKIFF_QA_URL pointing to a VITE_MODE=preview dev server.
 // Disposable Chrome contexts only. Reduced heights model a docked keyboard.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const {join} = require("node:path");
@@ -25,6 +26,7 @@ async function verify(browser, lang, theme) {
       localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
     }, lang);
     await page.reload();
+    await page.locator(".sidebar-session-row").filter({hasText:"Release"}).tap();
     const composer = page.locator(".composer textarea");
     await composer.waitFor();
     const draft = "确认上线前的设备与各平台负责人。\nPlease verify the full release checklist before publishing.";
@@ -72,7 +74,7 @@ async function verify(browser, lang, theme) {
     await resize(390,500);
     assert.equal(await scroll.evaluate(el=>el.scrollTop),0);
     await resize(320,568);
-    await page.locator(".mobile-nav button").nth(1).click();
+    await openTasks(page,lang);
     for(const button of await page.locator(".tasks-top button").all()) await inside(button);
     await page.locator(".tasks-top .primary").click();
     await inside(page.locator("dialog[open]").last());

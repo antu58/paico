@@ -159,7 +159,7 @@ module.exports = async (page) => {
   async function openPage(name, item) {
     await closeAll();
     if (mobile) {
-      if (name === "任务" || name === "Pai")
+      if (name === "设备" || name === "对话")
         await click(btn(name, page.locator(".mobile-nav")));
       else {
         await click(btn("我的", page.locator(".mobile-nav")));
@@ -259,7 +259,7 @@ module.exports = async (page) => {
         }
       });
       await run("会话 / 思考强度 / 默认 Agent / 只读记忆", async () => {
-        await openPage("Pai", /测试小秘书/);
+        await openPage("对话", /测试小秘书/);
         if (await btn("展开 派派详情").count())
           await click(btn("展开 派派详情"));
         const panel = page.locator(".bot-panel");

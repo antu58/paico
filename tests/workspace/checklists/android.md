@@ -4,7 +4,7 @@
 
 原生工程位于 `apps/mobile/android/`，须分别在手机竖屏与平板双形态验收，不可用平板替代手机窄屏。
 
-- [自动] `WorkspaceLayoutTest` 覆盖手机与折叠外屏横放、平展内屏、599/600 dp 分屏、短窗和竖向/横向铰链。只有可用空间足够的平板或内屏显示左轨，分隔处不跨栏，手机对话、任务、设备、通知、我的五项底栏随详情显隐。核验浅深色外壳和选中态令牌。
+- [自动] `WorkspaceLayoutTest` 覆盖手机与折叠外屏横放、平展内屏、599/600 dp 分屏、短窗和竖向/横向铰链。只有可用空间足够的平板或内屏显示左轨，分隔处不跨栏，手机对话、设备、通知、我的四项底栏随详情显隐。核验浅深色外壳和选中态令牌。
 - [实拍复核] `SessionTabsUiTest#tabletResizeKeepsConversationAndDraft` 逐图核对宽窄往返、双屏和桌面姿态下输入区与列表不跨铰链，选中会话和草稿不变。
 - [人工必核] 折叠真机在对话、任务、设备和搜索页展开再合拢，核验外屏横竖均为手机路由、底栏随详情显隐，内屏菜单可切页，铰链不盖住操作，草稿与阅读位置、返回路径不变，切换尺寸不重复请求。横屏切到系统三键导航，右侧导航栏不挤窄左轨热区。
 - [自动] `HostSyncTest.foregroundResumeCache` 与 `HostSyncTest.stableDisplayDuringReconnect` 验证回前台与重连期间缓存原位更新、不闪烁、撤权即清。
@@ -13,8 +13,14 @@
 - [实拍复核] `MemberProfileUiTest#rotateAvatarEditor`、`SidebarB2UiTest#busyLightAndDark` 与 `PaiInformationUiTest#phonePaiInformation` 采集手机和平板深浅截图，核对转屏头像编辑、侧栏对齐与派派信息页。
 - [实拍复核] `LauncherAssetsUiTest` 在手机和平板密度下核对三只彩色水母分离、单色伞盖空心与双眼实心。
 - [人工必核] 在 Android 最低支持版本与当前版本实机或隔离模拟器核验从首次接入到首聊、同号另端免刷新与跨端头像更新回读。
-- [实拍复核] `SessionTabsUiTest#primaryRailSelection` 与 `#widePaiDetailsToggleUsesLocalizedAccessibilityLabels` 在平板逐图核对深浅中英、切页及右栏开合。状态栏背后与左轨同底，白色工作区仅左上小圆角、右下贴边，保留页内画布和会话选中。左轨仅当前项浅灰底加粗线框，无侧线，读屏选中且触区至少 48dp。
+- [实拍复核] `SessionTabsUiTest#primaryRailSelection` 与 `#widePaiDetailsToggleUsesLocalizedAccessibilityLabels` 在平板按搜索、对话、设备、任务、技能、MCP 服务依次核对位置与实际入口，通知在头像上方。逐图核对深浅中英、切页及右栏开合。状态栏背后与左轨同底，白色工作区仅左上小圆角、右下贴边，保留页内画布和会话选中。左轨仅当前项浅灰底加粗线框，无侧线，读屏选中且触区至少 48dp。
 - [实拍复核] `SessionTabsUiTest#adaptiveChatWindow` 在手机和窄分屏逐图核对原生底栏及进入聊天时隐藏，返回恢复，无左轨、灰底或圆角。
-- [自动] `NotificationCenterTest.primaryRoutesAndDetailNavigation`、`SchedulesTest` 验证第四项为通知，搜索与聊天详情隐藏底栏，平板沿用左轨。
-- [实拍复核] `GlobalSearchUiTest#lightChinese`、`GlobalSearchUiTest#darkEnglish` 逐图检查手机对话首页右上搜索、加号顺序，搜索自动聚焦、键盘、筛选、结果跳转与返回恢复。核对底栏第四项通知的绿色待处理点、独立页面的真实列表，打开不误清，处理后消失。英文窄屏大字放不下 Notifications 时改用 Alerts，页标题和读屏仍是 Notifications；宽屏仅在左轨头像上方显示铃铛。
+- [自动] `NotificationCenterTest.primaryRoutesAndDetailNavigation`、`SchedulesTest` 验证第三项为通知，搜索、任务列表、定时任务与聊天详情隐藏底栏，平板沿用左轨。
+- [实拍复核] `GlobalSearchUiTest#lightChinese`、`GlobalSearchUiTest#darkEnglish` 逐图检查手机对话首页右上搜索、加号顺序，搜索自动聚焦、键盘、筛选、结果跳转与返回恢复。核对底栏第三项通知的绿色待处理点、独立页面的真实列表，打开不误清，处理后消失。英文窄屏大字放不下 Notifications 时改用 Alerts，页标题和读屏仍是 Notifications；宽屏仅在左轨头像上方显示铃铛。
 - [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 逐图核对搜索跨宽窄窗口、任务返回与铰链避让。切换 599/600 dp 时同一次搜索只请求一次，筛选、列表位置与返回页面不变。
+- [实拍复核] `GlobalSearchUiTest#lightChinese`、`#darkEnglish`、`#emptyWorkspace` 检查手机「我的」用量下方任务行与原列表「待你处理」状态一致，空态无提示，打开后不清除；详情返回保留筛选与滚动，列表再返回我的，宽屏不重复展示。
+- [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 在任务与通知页跨 599/600 dp 逐图检查列表、所选项和返回路径，展开后「我的」不再重复任务、技能和 MCP。
+- [自动] `TaskCodesUiTest#taskTabs`、`Stage4ScheduleUiTest#phoneAndTabletScheduleManagement` 检查任务和定时任务往返、原会话定位；`PushIntegrationTest` 和 `HostSyncTest.readCannotReturnAfterLogoutOrUseCache` 覆盖冷启动、重连及退出后旧会话不可复用。
+- [实拍复核] `HostFlowUiTest#settingsRevokeExtensionsWithoutRedirectingFiles` 检查无用量卡与收回账号扩展后任务行仍在；`HostFlowUiTest#restoredTaskDoesNotCoverHomeLink` 冷启恢复后从任务详情接收首页深链，不残留遮挡。前台重连保留任务筛选，退出并切号后无旧账号任务状态。
+- [实拍复核] `GlobalSearchUiTest#shortRailWithKeyboard` 横屏短窗弹出软键盘，铃铛和头像固定在键盘上方并完整可点，上方六项可滚动访问，无重叠、遮挡。
+- [实拍复核] `GlobalSearchUiTest#rotateTaskDetail` 在手机任务详情横竖旋转，核对同一详情、列表滚动位置及「我的」选中；转横后不能误显左轨。

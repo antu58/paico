@@ -1,5 +1,6 @@
 // Run against VITE_MODE=preview (dev server) with Playwright on NODE_PATH.
 // Electron needs apps/desktop built. Each launch uses isolated local storage.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const assert = require("node:assert/strict");
 const { mkdirSync } = require("node:fs");
 const { join, resolve } = require("node:path");
@@ -27,15 +28,6 @@ async function seed(page, lang, theme, mode) {
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-}
-
-async function tasks(page, lang) {
-  const mobile = page.locator(".mobile-nav");
-  const phone = await mobile.isVisible();
-  await page.locator(phone?".mobile-nav":".rail").getByRole("button", {
-    name: lang === "zh" ? "任务" : "Tasks", exact: true,
-  }).click();
-  await page.locator(".workspace-tasks").waitFor();
 }
 
 async function frame(locator) {
@@ -84,7 +76,7 @@ async function flow(page, platform, lang, theme, width) {
   }
   try {
     await seed(page, lang, theme, "dual");
-    await tasks(page, lang);
+    await openTasks(page, lang);
     const card = page.locator('.structured-task[data-task-code="T-001"]');
     const link = card.locator(".structured-task-link");
     await inside(page,link);
@@ -121,7 +113,7 @@ async function flow(page, platform, lang, theme, width) {
     await panel.locator(".runtime-stop").first().waitFor();
     await capture("running");
     await seed(page, lang, theme, "single");
-    await tasks(page, lang);
+    await openTasks(page, lang);
     await link.click();
     await source.click();
     await page.locator(target).waitFor();

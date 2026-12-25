@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { mkdirSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { execFileSync } = require("node:child_process");
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const { chromium, _electron } = require("playwright");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../apps/desktop/test/auth-session-harness.cjs");
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4287/";
@@ -27,7 +28,9 @@ async function audit(page, platform, theme, app) {
       try {
         assert.match(id, /^[1-9]\d*$/);
         execFileSync("screencapture", ["-x", "-o", "-l" + id, path]);
-        return;
+        // Stage Manager can return a thumbnail for an inactive window.
+        const image=await app.evaluate(({nativeImage},file)=>nativeImage.createFromPath(file).getSize(),path);
+        if (image.width>=1440 && Math.abs(image.width/image.height-1440/900)<0.01) return;
       } catch { console.warn("Window capture unavailable, saving Electron content",scene); }
     }
     await page.screenshot({path, animations:"disabled"});
@@ -54,11 +57,33 @@ async function audit(page, platform, theme, app) {
   await page.reload();
   await page.locator("html[data-theme="+theme+"] [data-auth-state=signed-in]").waitFor();
   const nav = page.locator(phone?".mobile-nav":".rail");
-  const labels = phone ? await nav.locator("button").allTextContents()
-    : await nav.locator(".rail-button:not(.search-rail-button)").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label")));
-  assert.deepEqual(labels,phone?["对话","任务","设备","搜索","我的"]:["对话","任务","技能","MCP 服务","设备"]);
   const button = (scope,name) => scope.getByRole("button",{name,exact:true});
-  await button(nav,"任务").click();
+  if (phone) {
+    assert.deepEqual(await nav.locator("button").allTextContents(),["对话","设备","通知","我的"]);
+    await button(nav,"我的").click();
+    const row = button(page.locator(".profile-page"),"任务");
+    assert.equal((await row.boundingBox()).height,48);
+    assert.match(await row.innerText(),/待你处理/);
+    assert(await row.evaluate(el=>{
+      const hint=el.querySelector("span").getBoundingClientRect(), arrow=el.lastElementChild.getBoundingClientRect();
+      return arrow.left-hint.right<=16 && arrow.left>=hint.right;
+    }));
+    await shot("me-attention");
+    await row.click();
+    assert.equal(await nav.locator("[aria-current]").innerText(),"我的");
+  } else {
+    assert.deepEqual(await nav.locator(".rail-button").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("aria-label"))),
+      ["全局搜索","对话","设备","任务","技能","MCP 服务"]);
+    await button(nav,"全局搜索").click();
+    await page.locator("dialog.global-search input:focus").waitFor();
+    await page.keyboard.press("Escape");
+    for(const [name,selector] of [["对话",".chat-sidebar"],["设备",".device-sidebar"],["技能",".context-sidebar .workspace-page-title"],["MCP 服务",".mcp-page"],["任务",".tasks-page"]]){
+      await button(nav,name).press("Enter");
+      await page.locator(selector).first().waitFor();
+      assert.equal(await nav.locator(".rail-button.active").getAttribute("aria-label"),name);
+      if (name==="技能") assert.equal(await page.locator(selector).first().innerText(),name);
+    }
+  }
   const list = page.locator(".workspace-tasks");
   await list.locator('[data-task-id="personal"]').waitFor();
   const groups = list.locator(".task-group > .task-label");
@@ -68,7 +93,20 @@ async function audit(page, platform, theme, app) {
   await shot("tasks");
   await list.locator('[data-task-id="personal"] .structured-task-link').click();
   await page.locator(".task-detail").waitFor();
+  if(phone){
+    assert.equal(await page.locator(".tasks-top button").first().isVisible(),false);
+    await page.setViewportSize({width:900,height:320});
+    await page.locator('.rail-button.active[aria-label="任务"]').waitFor();
+    assert.equal(await page.locator(".task-detail").count(),1);
+    await page.setViewportSize({width:390,height:844});
+    await button(nav,"我的").waitFor();
+    assert.equal(await page.locator(".task-detail").count(),1);
+  }
   await button(page.locator(".task-detail"),"关闭").click();
+  if(phone){
+    await button(page.locator(".tasks-top"),"返回我的").click();
+    await button(page.locator(".profile-page"),"任务").click();
+  }
   const row=list.locator('[data-task-id="task-preview-release"]');
   assert.equal(await row.locator(".task-timeline,p").count(),0);
   await row.locator(".structured-task-link").click();
@@ -100,7 +138,7 @@ async function audit(page, platform, theme, app) {
   await page.locator("#message-review-run.search-message-highlight").waitFor();
   await shot("source");
   assert.equal(await page.locator(".task-detail").count(),0);
-  await button(nav,"任务").click();
+  await openTasks(page,"zh");
   const filter = async label => {
     const menu = list.locator(".task-filter-menu select");
     if (await menu.isVisible()) await menu.selectOption({label});
@@ -124,10 +162,46 @@ async function audit(page, platform, theme, app) {
     await button(nav,"我的").click();
     assert.deepEqual(await page.locator(".profile-link").allTextContents(),["技能","MCP 服务"]);
     await shot("me");
+    await page.evaluate(()=>{
+      const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
+      state.tasks=[];state.task_history=[];
+      localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+      localStorage.setItem("skiff.language","en");
+    });
+    await page.setViewportSize({width:320,height:568});
+    await page.reload();
+    await button(nav,"Me").click();
+    await page.addStyleTag({content:".profile-item { font-size: 19px }"});
+    const entry=button(page.locator(".profile-page"),"Tasks");
+    assert.equal(await entry.innerText(),"Tasks");
+    assert(await nav.locator("button").evaluateAll(items=>items.every(el=>el.clientWidth>=44&&el.clientHeight>=44&&el.scrollWidth<=el.clientWidth)));
+    await shot("me-empty-en");
+    await entry.click();
+    await page.locator(".tasks-page .river-empty").waitFor();
+    await shot("empty-en");
+    await button(page.locator(".tasks-top"),"Back to Me").click();
+    await entry.waitFor();
+    await page.setViewportSize({width:844,height:225});
+    const bell=page.locator(".rail-bottom .notification-trigger");
+    await page.locator(".rail-button").last().focus();
+    await page.keyboard.press("Tab");
+    assert(await bell.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press("Tab");
+    await page.locator(".account-button:focus").waitFor();
+    assert(await page.locator(".account-button").evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+    await shot("rail-short-en");
+    await bell.click();
+    await page.locator(".notification-center").waitFor();
+    await shot("notice-short-en");
+    await page.setViewportSize({width:320,height:568});
+    await page.locator(".notification-page").waitFor();
+    assert.equal(await nav.locator("[aria-current]").innerText(),"Notifications");
+    assert.equal(await page.locator(".notification-center").count(),0);
+    await shot("notifications-en");
   } else await button(nav,"技能").click();
   assert.equal(await page.locator(".structured-task,.task-view-switch").count(),0);
   await page.waitForFunction(()=>!document.querySelector('[role="status"]')?.textContent?.includes("已新建任务"));
-  await shot("skills");
+  if(!phone) await shot("skills");
   assert.deepEqual(errors,[]);
   console.log("PASS",platform,theme);
 }
@@ -145,7 +219,7 @@ async function audit(page, platform, theme, app) {
     let app;
     try {
       app = await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
-        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--disable-gpu"],
+        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-gpu"],
         env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
       await assertDesktopUserData(app,profile.userData);
       const page = await app.firstWindow();

@@ -556,7 +556,7 @@ internal fun AllTasksScreen(model: AppModel) {
         filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        PageTopBar(model, model.t("任务", "Tasks")) {
+        PageTopBar(model, pageTitle(model, Page.Tasks), back = if (LocalWide.current) null else ({ model.page = Page.Me })) {
             LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }
         }
         Column(Modifier.widthIn(max = 750.dp).fillMaxWidth().align(Alignment.CenterHorizontally).weight(1f).imePadding()

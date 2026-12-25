@@ -1,6 +1,7 @@
 // Build: VITE_MODE=remote VITE_API_BASE=/ npm run build
 // Run with NODE_PATH resolving Playwright and Chrome installed. Uses a private
 // loopback fixture, two isolated profiles and the actual production renderer.
+const {openTasks} = require("../../shared/task-navigation.cjs");
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -107,6 +108,7 @@ async function pageFor(browser,origin,options,token){
     });
   }
   await page.goto(origin);await page.locator('[data-auth-state=signed-in]').waitFor();
+  if (options.width<768) await page.locator(".sidebar-pai-main").first().click();
   await page.locator('.bot-workspace[data-session-id=chat-live]').waitFor();
   return {context,page,options,errors};
 }
@@ -281,6 +283,7 @@ async function auditTasks(browser, origin) {
   reset();
   const task = {id:"notes",code:"T-001",title:"Draft release notes",status:"todo",activities:[],
     bot_id:"member",session_id:"chat-live",version:1,epoch:1,created_at:stamp(),updated_at:stamp()};
+  state.sessions[0].is_main=true;
   state.tasks=[task];
   const list = await pageFor(browser, origin, { width: 1280, theme: "light", lang: "en" }, "fixture-list");
   const detail = await pageFor(browser, origin, { width: 390, theme: "dark", lang: "zh" }, "fixture-detail");
@@ -288,7 +291,7 @@ async function auditTasks(browser, origin) {
     await eventually(() => clients.size === 2 && reads.filter(r => r.kind === "delta").length >= 2);
     const initial = reads.filter(r => r.kind === "full").length;
     await list.page.locator(".rail").getByRole("button",{name:"Tasks",exact:true}).click();
-    await detail.page.locator(".mobile-nav").getByRole("button",{name:"任务",exact:true}).click();
+    await openTasks(detail.page,"zh");
     const cards = [list,detail].map(view => view.page.locator('[data-task-id="notes"]'));
     for(const row of cards) assert.equal(await row.getAttribute("data-status"),"todo");
     await cards[1].locator(".structured-task-link").click();
@@ -316,9 +319,22 @@ async function auditTasks(browser, origin) {
     await eventually(()=>reads.slice(-2).every(r=>r.fields?.includes("nodes")&&!r.fields.includes("tasks")));
     assert.equal(await opened.getAttribute("data-status"),"doing");
     await opened.locator("header .icon-button").last().click();
+    await detail.page.getByRole("button",{name:"返回我的"}).click();
+    const entry=detail.page.locator(".profile-page").getByRole("button",{name:"任务",exact:true});
+    assert.equal(await entry.innerText(),"任务");
+    change([{...running,status:"needs-you",version:3}],"task.updated","task");
+    await entry.getByText("待你处理").waitFor();
+    await detail.page.screenshot({path:join(out,"needs-you.png")});
+    await entry.click();
+    await cards[1].locator(".structured-task-link").click();
+    await opened.waitFor();
     change([],"item.updated","item");
+    await opened.waitFor({state:"detached"});
     for(const row of cards) await row.waitFor({state:"detached"});
     for(const view of [list,detail]) assert.equal(await view.page.locator(".structured-task").count(),0);
+    await detail.page.getByRole("button",{name:"返回我的"}).click();
+    assert.equal(await entry.innerText(),"任务");
+    await detail.page.screenshot({path:join(out,"removed.png")});
     assert.equal(reads.filter(r => r.kind === "full").length,initial);
     assert.deepEqual([...list.errors,...detail.errors],[]);
     console.log("PASS list and open detail, task, worker and item SSE, omitted domain, terminal removal");

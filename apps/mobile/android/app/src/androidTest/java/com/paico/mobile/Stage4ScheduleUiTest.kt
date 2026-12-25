@@ -28,7 +28,10 @@ class Stage4ScheduleUiTest {
             return node(tag).assertIsDisplayed()
         }
         fun openSchedules() {
-            node(if (wide) "rail-Tasks" else "nav-Tasks").assertIsDisplayed().performClick()
+            if (model.page != Page.Tasks) {
+                if (!wide) node("nav-Me").performClick()
+                node(if (wide) "rail-Tasks" else "me-entry-Tasks").assertIsDisplayed().performClick()
+            }
             node("tasks-filter").performClick()
             node("tasks-filter-periodic").performScrollTo().performClick()
             node("schedule-screen").assertIsDisplayed()
@@ -56,7 +59,7 @@ class Stage4ScheduleUiTest {
                 compose.onNodeWithText(t("扩展", "Extensions")).assertIsDisplayed()
                 shot("me")
             }
-            node(if (wide) "rail-Tasks" else "nav-Tasks").performClick()
+            node(if (wide) "rail-Tasks" else "me-entry-Tasks").performClick()
             node("tasks-filter").performClick()
             node("tasks-filter-planned").performClick()
             node("tasks-query").performTextReplacement("T-")
@@ -73,7 +76,8 @@ class Stage4ScheduleUiTest {
             } else {
                 compose.onNodeWithContentDescription(t("返回", "Back")).assertIsDisplayed()
                 compose.onNodeWithContentDescription(t("返回", "Back")).performClick()
-                node("primary-bottom-nav").assertIsDisplayed()
+                node("primary-bottom-nav").assertDoesNotExist()
+                node("tasks-filter").assertTextContains(t("待规划", "Backlog"))
                 openSchedules()
             }
             node("schedule-active-count").assertTextEquals("1 / 20")

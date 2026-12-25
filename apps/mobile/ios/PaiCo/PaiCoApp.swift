@@ -635,8 +635,9 @@ enum NavigationIcon: String, CaseIterable {
 
 enum Area: String, CaseIterable, Identifiable {
     case bots, tasks, skills, mcp, nodes, notifications, schedules, me
-    static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .notifications, .me]
-    static let tabletAreas: [Self] = [.bots, .tasks, .skills, .mcp, .nodes]
+    static let phoneTabs: [Self] = [.bots, .nodes, .notifications, .me]
+    static let tabletAreas: [Self] = [.bots, .nodes, .tasks, .skills, .mcp]
+    var phoneTab: Self { Self.phoneTabs.contains(self) ? self : .me }
     var id: String { rawValue }
     var icon: NavigationIcon {
         switch self {
@@ -726,14 +727,16 @@ struct Workbench: View {
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.scenePhase) private var deviceScenePhase
     @State private var area: Area
-    init(initialArea: Area = .bots, initialTabs: SessionTabs = SessionTabs(), initialMemberInspector: Bool = false) {
+    init(initialArea: Area = .bots, initialTasks: TaskListState = TaskListState(),
+         initialTabs: SessionTabs = SessionTabs(), initialMemberInspector: Bool = false) {
         _area = State(initialValue: initialArea)
+        _tasks = State(initialValue: initialTasks)
         _tabs = State(initialValue: initialTabs)
         _memberInspector = State(initialValue: initialMemberInspector)
     }
     @State private var botPath: [Destination] = []
     @State private var pendingPhoneRoute: Destination?
-    @State private var taskPath: [Destination] = []
+    @State private var tasks: TaskListState
     @State private var nodePath: [Destination] = []
     @State private var profilePath = NavigationPath()
     @State private var skillSelection: String?
@@ -785,11 +788,9 @@ struct Workbench: View {
     private var sidebarWidth: CGFloat {
         min(304, max(232, (windowWidth * 0.27 + 40).rounded()))
     }
-    private var activePhoneTab: Area { Area.phoneTabs.contains(area) ? area : .me }
     private var showsPhoneTabBar: Bool {
-        switch activePhoneTab {
+        switch area {
         case .bots: botPath.isEmpty && !phoneSearch
-        case .tasks: taskPath.isEmpty
         case .nodes: nodePath.isEmpty
         case .me: profilePath.isEmpty
         case .notifications: true
@@ -853,7 +854,10 @@ struct Workbench: View {
             pendingPhoneRoute = nil
             memberInspector = false
             state.newRecord = nil
-            taskPath = []
+            tasks = TaskListState()
+            profilePath = NavigationPath()
+            state.showsNotificationCenter = false
+            area = .bots
             search = WorkspaceSearchState()
             state.showsGlobalSearch = false
             pendingSearchTarget = nil
@@ -921,12 +925,13 @@ struct Workbench: View {
                     } else { state.showsGlobalSearch = true }
                     return
                 }
-                if let destination = botPath.last {
+                if area == .bots, let destination = botPath.last {
                     let selected = state.chatConversation(state.activeConversation)
                     openTab(destination.id, selected?.botID == destination.id ? selected?.id : destination.conversation)
                 }
             } else {
                 phoneSearch = state.showsGlobalSearch
+                if phoneSearch { area = .bots }
                 state.showsGlobalSearch = false
                 if state.showsNotificationCenter {
                     state.showsNotificationCenter = false
@@ -966,7 +971,8 @@ struct Workbench: View {
                 botPath = [Destination(id: pai.id)]
             }
         }
-        .onChange(of: area) { _, _ in
+        .onChange(of: area) { previous, _ in
+            if previous == .tasks { tasks.selection = nil }
             state.hosts?.cancelAcquisition()
             state.hosts?.pendingPai = nil
         }
@@ -1062,9 +1068,7 @@ struct Workbench: View {
                 case .bots:
                     NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .tasks:
-                    NavigationStack(path: $taskPath) {
-                        TaskListView().id(state.workspace.account?.user_id)
-                    }
+                    NavigationStack { taskList }
                     .id(area)
                 case .nodes:
                     tabletNodesArea
@@ -1080,9 +1084,7 @@ struct Workbench: View {
                 case .notifications:
                     NavigationStack { NotificationList() }
                 case .me:
-                    NavigationStack {
-                        ProfileView(secondaryNavigation: true)
-                    }
+                    NavigationStack { TabletSettingsView() }
                     .id(area)
                 }
             }
@@ -1295,7 +1297,7 @@ struct Workbench: View {
     // MARK: - iPhone Minimal Shell
 
     private var phoneShell: some View {
-        let selection = Binding(get: { activePhoneTab }, set: { area = $0 })
+        let selection = Binding(get: { area.phoneTab }, set: { area = $0 })
         return Group {
             if UIDevice.current.userInterfaceIdiom == .phone {
                 TabView(selection: selection) {
@@ -1318,7 +1320,7 @@ struct Workbench: View {
             } else {
                 // Narrow iPad windows keep their existing bottom navigation.
                 VStack(spacing: 0) {
-                    phoneStack(activePhoneTab)
+                    phoneStack(area.phoneTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if showsPhoneTabBar {
                         NarrowPadTabBar(selection: selection)
@@ -1348,12 +1350,19 @@ struct Workbench: View {
         }.withRenderingMode(.alwaysOriginal)
     }
 
+    private var taskList: some View {
+        TaskListView(list: $tasks).id(state.workspace.account?.user_id)
+    }
+
+    // The same area is a rail destination or a child of Me, depending on the window.
+    private var profileSection: Binding<Area?> {
+        Binding(get: { area.phoneTab == .me && area != .me ? area : nil }, set: {
+            if area.phoneTab == .me { area = $0 ?? .me }
+        })
+    }
+
     @ViewBuilder private func phoneStack(_ tab: Area) -> some View {
         switch tab {
-        case .tasks:
-            NavigationStack(path: $taskPath) {
-                TaskListView().id(state.workspace.account?.user_id)
-            }
         case .nodes:
             NavigationStack(path: $nodePath) {
                 WorkspaceList(area: .nodes, botPath: $nodePath)
@@ -1362,7 +1371,16 @@ struct Workbench: View {
             NavigationStack { NotificationList() }
         case .me:
             NavigationStack(path: $profilePath) {
-                ProfileView(secondaryNavigation: true)
+                ProfileView(secondaryNavigation: true, section: profileSection)
+                    .navigationDestination(item: profileSection) { section in
+                        switch section {
+                        case .tasks: taskList
+                        case .skills: WorkspaceList(area: .skills, isRoot: false)
+                        case .mcp: MCPServersView().id(state.workspace.account?.user_id)
+                        case .schedules: SchedulesView(showsBackButton: true)
+                        default: EmptyView()
+                        }
+                    }
             }
         default:
             NavigationStack(path: $botPath) {
@@ -1712,7 +1730,7 @@ struct SessionTabBar: View {
     }
 }
 
-enum ProfileRoute: Hashable { case account, skills, schedules, privacy }
+enum ProfileRoute: Hashable { case account, privacy }
 
 // MARK: - iPhone "Me" Aggregated Page
 
@@ -1722,6 +1740,7 @@ struct ProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var size
     var secondaryNavigation: Bool
+    var section: Binding<Area?> = .constant(nil)
     @State private var accountSheet = false
 
     var body: some View {
@@ -1737,27 +1756,19 @@ struct ProfileView: View {
                     }
                     state.hostExtensions.view(.accountExtensions)
 
-                    // Extensions section
+                    ProfileGroup {
+                        sectionRow(.tasks)
+                            .accessibilityIdentifier("skiff-profile-tasks")
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup {
-                            NavigationLink(value: ProfileRoute.skills) {
-                                SkiffSurfaceRow(title: Area.skills.label(p), chevron: true, leading: {
-                                    Area.skills.icon.image(size: 17)
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .frame(width: 22)
-                                })
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-profile-skills")
+                            sectionRow(.skills)
+                                .accessibilityIdentifier("skiff-profile-skills")
                             ProfileSeparator(inset: 47)
-                            NavigationLink(value: SettingsRoute.mcp) {
-                                SkiffSurfaceRow(title: Area.mcp.label(p), chevron: true, leading: {
-                                    Area.mcp.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                                })
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("skiff-mcp")
+                            sectionRow(.mcp)
+                                .accessibilityIdentifier("skiff-mcp")
                         }
                     }
 
@@ -1798,13 +1809,11 @@ struct ProfileView: View {
             }
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
-        .navigationDestination(for: SettingsRoute.self) { SettingsDestination(route: $0) }
+        .navigationDestination(for: SettingsRoute.self) { _ in UpdateSettingsView() }
         .navigationDestination(for: ProfileRoute.self) { route in
             Group {
                 switch route {
                 case .account: AccountCenterView()
-                case .skills: WorkspaceList(area: .skills, isRoot: false)
-                case .schedules: SchedulesView(showsBackButton: true)
                 case .privacy: PrivacyPolicyView()
                 }
             }
@@ -1815,6 +1824,18 @@ struct ProfileView: View {
         }
     }
 
+    private func sectionRow(_ area: Area) -> some View {
+        Button { section.wrappedValue = area } label: {
+            SkiffSurfaceRow(title: area.label(p), chevron: true) {
+                area.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            } trailing: {
+                if area == .tasks, state.workspace.tasks.contains(where: TaskFilter.needsYou.includes) {
+                    Text(TaskFilter.needsYou.label(p)).font(.footnote).foregroundStyle(SkiffTheme.statusAttention)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 enum ProfileStyle {
@@ -2045,20 +2066,7 @@ struct PhysicalDevicesEmptyState: View {
     }
 }
 
-private enum SettingsRoute: Hashable { case mcp, updates }
-
-private struct SettingsDestination: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    let route: SettingsRoute
-
-    var body: some View {
-        switch route {
-        case .updates: UpdateSettingsView()
-        case .mcp: MCPServersView().id(state.workspace.account?.user_id)
-        }
-    }
-}
+private enum SettingsRoute: Hashable { case updates }
 
 private struct TokenUsageCard: View {
     @EnvironmentObject private var state: AppState
@@ -2124,7 +2132,7 @@ struct TabletSettingsView: View {
             }
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
-        .navigationDestination(for: SettingsRoute.self) { SettingsDestination(route: $0) }
+        .navigationDestination(for: SettingsRoute.self) { _ in UpdateSettingsView() }
         .navigationTitle(p.text("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

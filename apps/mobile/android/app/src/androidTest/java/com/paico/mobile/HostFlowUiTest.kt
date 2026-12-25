@@ -515,16 +515,55 @@ class HostFlowUiTest {
             HostSlot.Account to { Text("账号示例") }
         )))
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
-        render(model) { if (wide) TabletSettingsDialog(model) {} else MeScreen(model) }
+        if (!wide) compose.runOnIdle { model.page = Page.Me }
+        render(model) { if (wide) TabletSettingsDialog(model) {} else AuthStateContent(model) }
         val account = compose.onNodeWithText("账号示例")
         account.assertIsDisplayed()
         compose.onNodeWithTag("usage-entry").assertDoesNotExist()
+        val tasks = compose.onNodeWithTag("me-entry-Tasks")
+        if (wide) tasks.assertDoesNotExist() else tasks.assertTouchTarget()
         shot("settings-enabled")
         compose.runOnIdle { grant = false; model.refreshHosts() }
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.extensions?.isEmpty() == true }
         account.assertDoesNotExist()
+        if (wide) tasks.assertDoesNotExist() else tasks.assertTouchTarget()
         shot("settings-revoked")
         assertEquals(emptyList<String>(), legacyRequests)
+    }
+
+    @Test fun restoredTaskDoesNotCoverHomeLink() {
+        val model = settingsModel({ false }, HostExtensions())
+        render(model) { AuthStateContent(model) }
+        compose.runOnIdle {
+            model.page = Page.Tasks
+            model.taskDetail = Task("fixture", title = "原任务", code = "T-001")
+        }
+        compose.onNodeWithTag("task-detail").assertIsDisplayed()
+        compose.runOnIdle { model.receivePushLink("skiff://home") }
+        compose.waitUntil(10_000) { model.page == Page.Bots }
+        compose.onNodeWithTag("task-detail").assertDoesNotExist()
+        shot("push-home")
+        compose.runOnIdle { model.page = Page.Tasks }
+        val query = compose.onNodeWithTag("tasks-query")
+        query.performTextReplacement("T-909")
+        query.performImeAction()
+        compose.runOnIdle { model.setActive(false); model.setActive(true) }
+        connect()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current != null }
+        query.assertTextContains("T-909")
+        shot("reconnected")
+        compose.runOnIdle {
+            model.taskDetail = Task("fixture", title = "原任务", code = "T-001")
+            model.logout()
+        }
+        compose.waitUntil(10_000) { !model.signedIn && !model.busy }
+        assertEquals(null, model.taskDetail)
+        assertEquals(Page.Bots, model.page)
+        compose.enterPreviewIfSignedOut(model)
+        compose.runOnIdle { model.page = Page.Tasks }
+        query.assertTextContains("")
+        compose.onNodeWithTag("all-tasks").assertIsDisplayed()
+        shot("other-account")
     }
 
     private class AcquisitionEndpoint(initial: String) : Endpoint by PreviewEndpoint(false) {
