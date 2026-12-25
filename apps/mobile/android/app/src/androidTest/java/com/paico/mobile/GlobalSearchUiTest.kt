@@ -45,12 +45,13 @@ class GlobalSearchUiTest {
                     compose.onNodeWithContentDescription(back).performClick()
                 }
             }
+            if (exists("global-search-screen")) return
             awaitTag("primary-bottom-nav")
         }
-        tag("nav-Search").assertIsDisplayed().performClick()
+        tag("global-search-open").assertIsDisplayed().performClick()
         awaitTag("global-search-screen")
         tag("global-search-screen").assertIsDisplayed()
-        tag("primary-bottom-nav").assertIsDisplayed()
+        tag("primary-bottom-nav").assertDoesNotExist()
         compose.onAllNodesWithContentDescription(if (english) "Close search" else "关闭搜索").assertCountEquals(0)
         tag("global-search-open").assertDoesNotExist()
     }
@@ -77,19 +78,46 @@ class GlobalSearchUiTest {
         val showIme = phone && InstrumentationRegistry.getArguments().getString("ime") == "true"
         if (phone) {
             awaitTag("primary-bottom-nav")
-            val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
+            val expectedOrder = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me)
             assertEquals(expectedOrder, primaryPages)
             val bounds = expectedOrder.map {
                 compose.onNodeWithTag("nav-${it.name}").assertTouchTarget().fetchSemanticsNode().boundsInRoot.left
             }
             assertEquals(bounds.sorted(), bounds)
-            val expectedLabels = if (english) listOf("Chats", "Tasks", "Devices", "Search", "Me")
-            else listOf("对话", "任务", "设备", "搜索", "我的")
+            val expectedLabels = if (english) listOf("Chats", "Tasks", "Devices", "Notifications", "Me")
+            else listOf("对话", "任务", "设备", "通知", "我的")
             expectedOrder.zip(expectedLabels).forEach { (page, label) ->
                 compose.onNodeWithTag("nav-${page.name}").assertTextEquals(label)
             }
-            // Phone Chats list top bar must NOT have a global search button.
-            tag("global-search-open").assertDoesNotExist()
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            tag("nav-Notifications").assertIsDisplayed()
+            compose.onNodeWithText(expectedLabels[3], useUnmergedTree = true)
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(layouts.single().isLineEllipsized(0))
+            assertTrue(tag("global-search-open").assertTouchTarget().fetchSemanticsNode().boundsInRoot.right <=
+                tag("create-pai").fetchSemanticsNode().boundsInRoot.left)
+            tag("notification-bell").assertDoesNotExist()
+            compose.runOnIdle {
+                m.receiveNotification(WorkspaceEvent("event", "notification.created", "failure",
+                    json("id" to "failure", "kind" to "transfer.failed", "status" to "pending",
+                        "title" to "文件传输失败", "title_en" to "File transfer failed")))
+            }
+            tag("notification-pending-dot").assertIsDisplayed()
+            tag("nav-Notifications").performClick()
+            tag("notification-center").assertIsDisplayed()
+            tag("notification-pending-dot").assertIsDisplayed()
+            captureUxScreenshot("notifications-$suffix")
+            compose.runOnIdle {
+                m.receiveNotification(WorkspaceEvent("resolved", "notification.updated", "failure",
+                    json("id" to "failure", "status" to "dismissed")))
+            }
+            tag("notification-pending-dot").assertDoesNotExist()
+            tag("nav-Bots").performClick()
+            awaitTag("member-list")
+            tag("notification-center").assertDoesNotExist()
+            tag("nav-Bots").assertIsSelected()
+            tag("global-search-open").assertIsDisplayed()
+            compose.waitForIdle()
             captureUxScreenshot("global-search-$suffix-chats-list")
             // Tasks & Devices phone top bars must also NOT have a global search button.
             tag("nav-Tasks").performClick()
@@ -106,11 +134,10 @@ class GlobalSearchUiTest {
         tag("search-scope-all").assertDoesNotExist()
         captureUxScreenshot("global-search-$suffix-tab-empty")
         val emptyHeight = tag("global-search-query").fetchSemanticsNode().boundsInRoot.height
-        tag("global-search-query").performTouchInput { click() }.assertIsFocused()
+        tag("global-search-query").assertIsFocused()
         if (showIme) {
             val window = compose.activity.window
             val ime = android.view.WindowInsets.Type.ime()
-            compose.runOnIdle { window.insetsController?.show(ime) }
             compose.waitUntil(5_000) { window.decorView.rootWindowInsets.getInsets(ime).bottom > 120 * compose.density.density }
             compose.waitUntil(5_000) { tag("search-empty").fetchSemanticsNode().boundsInRoot.bottom <=
                 window.decorView.height - window.decorView.rootWindowInsets.getInsets(ime).bottom + 1 }
@@ -194,10 +221,12 @@ class GlobalSearchUiTest {
         tag("search-scope-tasks").assertIsSelected()
         if (phone) {
             val top = tag(history).fetchSemanticsNode().boundsInRoot.top
-            tag("nav-Search").assertIsSelected().performClick()
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
             tag("nav-Me").performClick()
             tag("nav-Me").assertIsSelected()
-            tag("nav-Search").performClick()
+            tag("nav-Bots").performClick()
+            openSearch()
+            tag("global-search-query").performImeAction()
             awaitTag(history)
             tag("search-scope-tasks").assertIsSelected()
             assertEquals(top, tag(history).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
@@ -256,7 +285,7 @@ class GlobalSearchUiTest {
         awaitTag("search-results")
         tag("global-search-screen").assertWidthIsEqualTo(pane)
         assertEquals(1, reads.get())
-        tag("nav-Bots").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         awaitTag("rail-Bots")
         tag("rail-Tasks").performClick()
         tag("rail-Tasks").assertIsSelected()

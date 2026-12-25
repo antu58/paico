@@ -8,6 +8,11 @@ const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:38132/";
 const out = process.env.SKIFF_QA_DIR;
 mkdirSync(out, { recursive: true });
+async function openQueue(page) {
+  await page.reload();
+  if(await page.evaluate(()=>innerWidth<768))await page.locator(".sidebar-pai-main").first().click();
+  await page.locator('.bot-workspace[data-session-id=qa-queue]').waitFor();
+}
 async function prepare(page, theme, lang) {
   page.setDefaultTimeout(15000);
   // Electron serves the renderer on its own trusted private loopback origin.
@@ -17,7 +22,7 @@ async function prepare(page, theme, lang) {
   await page.evaluate(async ({theme,lang}) => {
     const {previewSeed}=await import("/src/api/seed.ts");
     const state=previewSeed(lang), stamp=new Date().toISOString(), zh=lang==="zh";
-    state.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"发布准备":"Release preparation",status:"running",active_turn_id:null,
+    state.sessions=[{session_id:"qa-queue",is_main:true,bot_id:"bot-secretary",title:zh?"发布准备":"Release preparation",status:"running",active_turn_id:null,
       updated_at:stamp,last_message_at:stamp,last_message_preview:"",has_unread:false,unread_count:0,needs_you:false,
       messages:[],worker_ids:["worker-web"]}];
     state.workers=state.workers.filter(w=>w.worker_id==="worker-web").map(w=>({...w,session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"准备发布资料":"Prepare release materials",detail:zh?"正在整理交付物":"Organizing deliverables"}));
@@ -25,8 +30,7 @@ async function prepare(page, theme, lang) {
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
     localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
   },{theme,lang});
-  await page.reload();
-  await page.locator('.bot-workspace[data-session-id=qa-queue]').waitFor();
+  await openQueue(page);
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
 const runningOnly=process.argv[2]==="running";
@@ -134,7 +138,7 @@ async function review(page,lang,prefix) {
         });
         messages.push({...decision,created_at:stamp});
       }
-      s.sessions=[{session_id:"qa-queue",bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
+      s.sessions=[{session_id:"qa-queue",is_main:true,bot_id:"bot-secretary",title:"本周发布准备",status:reply?"running":"idle",
         active_turn_id:reply?"turn":null,last_message_at:stamp,updated_at:stamp,needs_you:scene==="decision",messages}];
       s.collaborations=collab?[order]:[];
       Object.assign(w,{session_id:"qa-queue",bot_id:"bot-secretary",title:zh?"整理发布资料":"Prepare release materials",detail:"正在生成任务结果",agent_id:"agent-mac-codex"});
@@ -142,7 +146,7 @@ async function review(page,lang,prefix) {
       s.tasks=[];s.notifications=[];s.schedules=[];
       localStorage.setItem("skiff.preview.v2",JSON.stringify(s));
     },{scene,lang,runningOnly});
-    await page.reload();
+    await openQueue(page);
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
@@ -215,14 +219,14 @@ async function review(page,lang,prefix) {
     }
     if(scene==="multi"){
       await stop.waitFor();
-      await dots.waitFor();
+      assert.equal(await dots.count(),0);
       assert.equal(await page.locator(".queued-turn").count(),1);
-      if(wide && !runningOnly){
-        const mark=page.locator(".session-tab.active .session-status-ring.running");
+      if(wide){
+        const mark=page.locator(".session-tabs .session-status-ring");
         await mark.waitFor({state:"detached"});
-        await page.getByRole("button",{name:"收起左侧栏",exact:true}).click();
-        await mark.waitFor();await capture("folded");
-        await page.getByRole("button",{name:"展开左侧栏",exact:true}).click();
+        await page.getByRole("button",{name:lang==="en"?"Collapse sidebar":"收起左侧栏",exact:true}).click();
+        assert.equal(await mark.count(),0);await capture("folded");
+        await page.getByRole("button",{name:lang==="en"?"Expand sidebar":"展开左侧栏",exact:true}).click();
         await mark.waitFor({state:"detached"});
       }
     }

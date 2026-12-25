@@ -188,7 +188,8 @@ class TaskCodesUiTest {
         compose.waitUntil(10_000) { model.workspace.tasks.none { it.code == "T-007" } }
 
         compose.waitUntil(10_000) { model.taskDetail == null }
-        if (has("rail-Bots")) tag("global-search-open").performClick() else tag("nav-Search").performClick()
+        if (!has("rail-Bots")) tag("nav-Bots").performClick()
+        tag("global-search-open").performClick()
         tag("global-search-query").performTextReplacement("t-007")
         tag("global-search-query").performImeAction()
         await("search-hit-task-task-preview-notes")

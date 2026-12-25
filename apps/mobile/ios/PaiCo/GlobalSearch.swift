@@ -284,7 +284,7 @@ struct GlobalSearchButton: View {
     var body: some View {
         Button { state.showsGlobalSearch.toggle() } label: {
             if railStyle {
-                Area.search.icon.image()
+                NavigationIcon.search.image()
                     .foregroundStyle(state.showsGlobalSearch ? SkiffTheme.ink : SkiffTheme.muted)
                     .frame(width: 34, height: 34)
                     .background(state.showsGlobalSearch ? SkiffTheme.selected : Color.clear,
@@ -292,7 +292,7 @@ struct GlobalSearchButton: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             } else {
-                Area.search.icon.image(size: 18)
+                NavigationIcon.search.image(size: 18)
                     .foregroundStyle(SkiffTheme.muted)
                     .frame(width: 32, height: 32)
                     .frame(minWidth: 44, minHeight: 44)
@@ -342,6 +342,7 @@ struct GlobalSearchContent: View {
     @State private var selectedTask: WorkspaceTask?
     @State private var openError: String?
     @FocusState private var searchFocused: Bool
+    @State private var didFocus = false
     // Track geometry without invalidating the whole result list for every pixel.
     private final class ReadingPosition { var ratio: CGFloat = 0 }
     @State private var reading = ReadingPosition()
@@ -372,7 +373,7 @@ struct GlobalSearchContent: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .navigationTitle(embedded ? Area.search.label(p) : p.text("全局搜索", "Search workspace"))
+        .navigationTitle(embedded ? p.text("搜索", "Search") : p.text("全局搜索", "Search workspace"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -388,9 +389,7 @@ struct GlobalSearchContent: View {
                 .accessibilityValue(request.filtered ? p.text("已筛选", "Filters applied") : p.text("未筛选", "No filters"))
                 .accessibilityIdentifier("skiff-search-filter")
             }
-            if embedded {
-                ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
-            } else {
+            if !embedded {
                 ToolbarItem(placement: .topBarTrailing) {
                     SkiffSheetButton(.close) { dismiss() }
                         .keyboardShortcut("k", modifiers: .command)
@@ -406,7 +405,10 @@ struct GlobalSearchContent: View {
             get: { openError != nil }, set: { if !$0 { openError = nil } }
         )) { Button(p.text("知道了", "OK"), role: .cancel) { openError = nil } }
         message: { Text(openError ?? "") }
-        .onAppear { if !embedded && request.query.isEmpty { searchFocused = true } }
+        .onAppear {
+            if !didFocus && (embedded || request.query.isEmpty) { searchFocused = true }
+            didFocus = true
+        }
         .onChange(of: request) { _, _ in opening = nil; search.selected = nil; search.anchor = nil; search.sheetPosition = 0 }
         .onChange(of: job.owner) { _, _ in
             selectedTask = nil

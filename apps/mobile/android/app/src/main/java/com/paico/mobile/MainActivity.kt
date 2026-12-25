@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -239,6 +241,7 @@ fun pageTitle(model: AppModel, page: Page) = when (page) {
     Page.Mcp -> model.t("MCP 服务", "MCP servers")
     Page.Nodes -> model.t("设备", "Devices")
     Page.Search -> model.t("搜索", "Search")
+    Page.Notifications -> model.t("通知", "Notifications")
     Page.Me -> model.t("我的", "Me")
     Page.Privacy -> model.t("隐私政策", "Privacy policy")
     Page.Schedules -> model.t("定时任务", "Schedules")
@@ -304,6 +307,15 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
                 drawCircle(tint, 6.8f * s, p(10.5f, 10.5f), style = Stroke(stroke))
                 line(15.6f, 15.6f, 20.5f, 20.5f)
             }
+            Page.Notifications -> {
+                val path = Path().apply {
+                    moveTo(5 * s, 17 * s); lineTo(7 * s, 14 * s); lineTo(7 * s, 9 * s)
+                    cubicTo(7 * s, 2.5f * s, 17 * s, 2.5f * s, 17 * s, 9 * s)
+                    lineTo(17 * s, 14 * s); lineTo(19 * s, 17 * s); close()
+                }
+                drawPath(path, tint, style = Stroke(stroke, join = StrokeJoin.Round, cap = StrokeCap.Round))
+                line(10f, 20.2f, 14f, 20.2f)
+            }
             Page.Privacy -> {
                 rect(5f, 3f, 14f, 18f, 2.2f)
                 line(8.5f, 8.5f, 15.5f, 8.5f)
@@ -326,7 +338,7 @@ fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.curr
     }
 }
 
-internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me)
+internal val primaryPages = listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me)
 internal val railPages = listOf(Page.Bots, Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Me)
 internal fun showBottomNavigation(wide: Boolean, page: Page, detail: Boolean) =
     !wide && page in primaryPages && !detail
@@ -343,17 +355,14 @@ internal fun ReportDetailVisibility(detail: Boolean) {
 @Composable
 internal fun PageTopBar(
     model: AppModel, title: String, back: (() -> Unit)? = null,
-    bell: Boolean = back == null, containerColor: Color = linear.canvas, actions: @Composable RowScope.() -> Unit = {}
+    containerColor: Color = linear.canvas, actions: @Composable RowScope.() -> Unit = {}
 ) {
     LinearTopBar(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         containerColor = containerColor,
         windowInsets = WindowInsets(0, 0, 0, 0),
         navigationIcon = { if (back != null) LinearIconAction("‹", model.t("返回", "Back"), back) },
-        actions = {
-            actions()
-            if (bell && !LocalWide.current) NotificationBell(model)
-        }
+        actions = actions
     )
 }
 
@@ -370,8 +379,17 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         val width = maxWidth - inset.calculateLeftPadding(LayoutDirection.Ltr) - inset.calculateRightPadding(LayoutDirection.Ltr)
         val (rail, wide, dual, singlePane) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
         val safePane = if (dual == null) singlePane else PaddingValues()
-        LaunchedEffect(rail, current) {
-            if (current != Page.Search) search.returnPage = current
+        var noticeReturn by rememberSaveable(model.topics) { mutableStateOf(Page.Bots) }
+        LaunchedEffect(rail, current, model.notificationOpen) {
+            if (current != Page.Notifications) noticeReturn = current
+            if (current != Page.Search && current != Page.Notifications) search.returnPage = current
+            if (!rail && model.notificationOpen) {
+                model.notificationOpen = false
+                model.page = Page.Notifications
+            } else if (rail && current == Page.Notifications) {
+                model.notificationOpen = true
+                model.page = noticeReturn
+            }
             if (!rail && model.globalSearchOpen) {
                 model.globalSearchOpen = false
                 model.page = Page.Search
@@ -384,8 +402,13 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             GlobalSearchDialog(model, search, singlePane)
         }
         var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
-        BackHandler(current !in (if (rail) railPages else primaryPages)) {
-            model.page = if (current == Page.Schedules) Page.Tasks else Page.Me
+        BackHandler(current == Page.Notifications || current !in (if (rail) railPages else primaryPages)) {
+            model.page = when (current) {
+                Page.Search -> search.returnPage
+                Page.Notifications -> noticeReturn
+                Page.Schedules -> Page.Tasks
+                else -> Page.Me
+            }
         }
         // Keep the covered list at the same height so its last hit stays anchored on return.
         val showBottomNav = showBottomNavigation(rail, current, detail)
@@ -432,6 +455,10 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                                         Page.Mcp -> McpScreen(model, wide)
                                         Page.Nodes -> NodeScreen(model, wide)
                                         Page.Search -> GlobalSearchScreen(model, search, wide)
+                                        Page.Notifications -> Column {
+                                            PageTopBar(model, pageTitle(model, current))
+                                            NotificationList(model, Modifier.fillMaxSize())
+                                        }
                                         Page.Me -> MeScreen(model, wide)
                                         Page.Privacy -> PrivacyScreen(model, wide)
                                         Page.Schedules -> ScheduleScreen(model, wide)
@@ -462,6 +489,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                 }
             }
         }
+        if (rail && model.notificationOpen) NotificationSheet(model)
         when (userDialog) {
             TabletUserAction.Account -> AccountCenter(model, true) { userDialog = null }
             TabletUserAction.Settings -> TabletSettingsDialog(model) { userDialog = null }
@@ -469,7 +497,6 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             null -> Unit
         }
     }
-    if (model.notificationOpen) NotificationSheet(model)
     model.referenceWarning?.let { pending ->
         LinearDialog(
             onDismissRequest = { model.resolveSkillDelete(false) },
@@ -543,10 +570,8 @@ private fun TabletRail(
             }
         }
         Spacer(Modifier.height(6.dp))
-        if (current != Page.Bots || model.workspaceBots.none { it.id == model.selection.bot }) {
-            NotificationBell(model, compact = true)
-            Spacer(Modifier.height(6.dp))
-        }
+        NotificationBell(model)
+        Spacer(Modifier.height(6.dp))
         TabletUserMenu(model, current, onUserAction)
     }
 }
@@ -561,11 +586,25 @@ private fun SkiffMobileBottomNav(model: AppModel, current: Page, onSelect: (Page
                 onClick = { onSelect(page) },
                 modifier = Modifier.testTag("nav-${page.name}"),
                 icon = {
-                    BadgedBox(badge = { if (page == Page.Bots && unreadChats) Badge() }) {
+                    BadgedBox(badge = {
+                        if (page == Page.Bots && unreadChats || page == Page.Notifications && model.hasPendingNotifications)
+                            Badge(modifier = if (page == Page.Notifications) Modifier.testTag("notification-pending-dot") else Modifier,
+                                containerColor = linear.unreadDot)
+                    }) {
                         PageGlyph(page, size = 24.dp)
                     }
                 },
-                label = { Text(pageTitle(model, page)) }
+                label = {
+                    val title = pageTitle(model, page)
+                    if (page == Page.Notifications && model.display.english()) BoxWithConstraints {
+                        val style = LocalTextStyle.current.copy(fontSize = 10.sp, letterSpacing = 0.sp)
+                        val compact = rememberTextMeasurer().measure(title, style).size.width > constraints.maxWidth
+                        Text(if (compact) "Alerts" else title,
+                            if (compact) Modifier.clearAndSetSemantics { contentDescription = title } else Modifier,
+                            maxLines = 1, letterSpacing = 0.sp, autoSize = TextAutoSize.StepBased(10.sp, 12.sp))
+                    } else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(10.sp, 12.sp))
+                }
             )
         }
     }
@@ -1264,7 +1303,7 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
 @Composable
 internal fun PrivacyScreen(model: AppModel, wide: Boolean) {
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        PageTopBar(model, pageTitle(model, Page.Privacy), back = { model.page = Page.Me }, bell = wide)
+        PageTopBar(model, pageTitle(model, Page.Privacy), back = { model.page = Page.Me })
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             PrivacyPolicyContent(
                 model,

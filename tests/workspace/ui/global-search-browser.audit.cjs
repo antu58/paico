@@ -66,14 +66,14 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await open();
   await shortcut(); await search.waitFor({state:"hidden"});
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","任务","设备","搜索","我的"]:["Chats","Tasks","Devices","Search","Me"]);
+    assert.deepEqual(await page.locator(".mobile-nav button").allInnerTexts(),lang==="zh"?["对话","任务","设备","通知","我的"]:["Chats","Tasks","Devices","Notifications","Me"]);
     assert.equal(await page.locator(".topbar-actions").getByRole("button",{name:t("全局搜索","Global search")}).count(),0);
   }
-  const entry=mobile?page.locator(".mobile-nav").getByRole("button",{name:t("搜索","Search"),exact:true}):page.locator(".search-rail-button");
+  const entry=mobile?page.locator(".sidebar-search"):page.locator(".search-rail-button");
   await assertInside(page,entry);
   await entry.click();await search.waitFor();
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("搜索","Search")]);
+    assert(await input.evaluate(el=>document.activeElement===el));
   }
   const scene=async id=>{
     const frame=search.locator(`.river-empty[data-scene="${id}"]`);
@@ -145,7 +145,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     await detail.waitFor();
     await page.waitForFunction(()=>{const box=document.querySelector("dialog.drawer-wide .task-detail")?.getBoundingClientRect();return box&&box.left>=-1&&Math.abs(box.right-innerWidth)<=1;});
     await assertInside(page,detail);
-    if(mobile)assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("搜索","Search")]);
+    if(mobile)assert.equal(await page.locator(".mobile-nav").isVisible(),false);
     assert.equal(await detail.locator(".task-code").innerText(),code);
     assert.equal(await detail.getAttribute("data-status"),status);
     await capture(stage);
@@ -160,7 +160,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await scope(2).click();await query("飞书 release");await hit("session-search-closed").waitFor();
   await hit("session-search-closed").click();await search.waitFor({state:"hidden"});
   if(mobile){
-    assert.deepEqual(await page.locator(".mobile-nav button.active").allInnerTexts(),[t("对话","Chats")]);
+    assert.equal(await page.locator(".mobile-nav").isVisible(),false);
   }
   await page.locator('.bot-workspace[data-session-id="session-search-closed"]').waitFor();
   await open();await scope(3).click();await query("t-005");await hit("task-preview-history").waitFor();

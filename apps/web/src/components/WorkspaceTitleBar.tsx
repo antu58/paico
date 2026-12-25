@@ -1,55 +1,32 @@
-import { sessionDisplayTitle } from "../api/sessions";
-import { memberDisplayName } from "../api/memberNames";
-import { useEffect, useRef, type CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus } from "lucide-react";
-import type { Session, Bot } from "../api/models";
+import type { Bot } from "../api/models";
 import { WindowControls } from "./WindowControls";
 import type { DesktopBridge } from "../desktop";
 import type { ResolvedTheme } from "../preferences";
 import { AppIcon } from "./AppIcon";
 import { IconButton } from "./ui";
-import { SessionChannel } from "./SessionChannel";
-import { SessionStatusRing } from "./SessionStatusRing";
-import { SessionMore, useTitleMenu } from "./SessionTitle";
-
 type Props = {
   lang: "zh" | "en";
   bridge?: DesktopBridge;
   theme: ResolvedTheme;
   openChats: () => void;
-  tabs: Session[];
-  bots: Bot[];
-  activeSessionId?: string;
+  tabs?: ReactNode;
   bot?: Bot;
   panelOpen: boolean;
   sidebarOpen: boolean;
-  sidebarRunningVisible?: boolean;
   toggleSidebar?: () => void;
   newMember?:()=>void;
   togglePanel: () => void;
-  selectSession: (id: string) => void;
 };
 
-export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, bot, panelOpen, sidebarOpen, sidebarRunningVisible, toggleSidebar, newMember, togglePanel, selectSession }: Props) {
+export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bot, panelOpen, sidebarOpen, toggleSidebar, newMember, togglePanel }: Props) {
   const chrome = bridge?.windowChrome;
   const zh = lang === "zh";
   const controls = chrome?.immersive ? chrome.controlsSide : "none";
   const style = {
     "--titlebar-inset-left": `${controls === "left" ? chrome?.insetLeft ?? 0 : 0}px`,
   } as CSSProperties;
-  const activeTab = useRef<HTMLDivElement>(null);
-  const titleMenu = useTitleMenu();
-  useEffect(() => {
-    const tab = activeTab.current;
-    if (!tab) return;
-    const reveal = () => tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    reveal();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(reveal);
-    observer.observe(tab.parentElement!);
-    observer.observe(tab);
-    return () => observer.disconnect();
-  }, [activeSessionId, tabs.length]);
   const panelToggle = <IconButton keepFocus={!bridge} label={panelOpen ? (zh ? "收起派派详情" : "Collapse Pai Details") : (zh ? "展开派派详情" : "Expand Pai Details")} onClick={togglePanel}>{panelOpen ? <PanelRightClose size={18} strokeWidth={1.6} /> : <PanelRightOpen size={18} strokeWidth={1.6} />}</IconButton>;
   return (
     <header className="workspace-titlebar" data-controls-side={controls} style={style}>
@@ -61,24 +38,8 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
       </div>
       <div className="workspace-titlebar-center">
         {bot && <>
-          <div className="session-tabs" role="tablist" aria-label={zh ? "已打开会话" : "Open chats"}>
-            {tabs.filter(session => session.bot_id === bot.bot_id).map(session => {
-              const owner = bots.find(b => b.bot_id === session.bot_id);
-              if (!owner) return null;
-              const active = session.session_id === activeSessionId;
-              const title=session.is_main ? (zh ? "主会话" : "Main") : sessionDisplayTitle(session,lang);
-              return <div className={`session-tab${active ? " active" : ""}${session.unread_count > 0 ? " unread" : ""}`} key={session.session_id} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}
-                onContextMenu={event=>titleMenu(session,event)}>
-                <button type="button" role="tab" aria-selected={active} aria-label={`${memberDisplayName(owner,lang)} · ${title}`} className="session-tab-select" onClick={() => selectSession(session.session_id)}>
-                  <SessionStatusRing session={session} lang={lang} hideRunning={active && sidebarOpen && sidebarRunningVisible} />
-                  <span className="session-tab-title">{title}</span>
-                  <SessionChannel session={session} lang={lang}/>
-                </button>
-              </div>;
-            })}
-          </div>
+          {tabs}
           <div className="workspace-titlebar-actions">
-            <SessionMore session={tabs.find(s=>s.session_id===activeSessionId)} lang={lang}/>
             {panelToggle}<WindowControls bridge={bridge} lang={lang} />
           </div>
         </>}

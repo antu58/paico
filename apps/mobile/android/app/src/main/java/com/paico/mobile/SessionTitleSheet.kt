@@ -28,19 +28,6 @@ internal fun EditTitleItem(model: AppModel, row: Conversation, dismiss: () -> Un
 }
 
 @Composable
-internal fun SessionTitleMenu(model: AppModel, row: Conversation?, details: (() -> Unit)? = null) {
-    if (details == null && (row == null || !model.canEditTitle(row))) return
-    var menu by remember(row?.id) { mutableStateOf(false) }
-    Box {
-        LinearIconAction("⋯", model.t("会话操作", "Conversation actions"), Modifier.testTag("session-title-menu")) { menu = true }
-        LinearDropdownMenu(menu, { menu = false }) {
-            if (details != null) LinearDropdownItem(model.t("详情", "Details"), { menu = false; details() })
-            if (row != null) EditTitleItem(model, row) { menu = false }
-        }
-    }
-}
-
-@Composable
 internal fun SessionTitleSheet(model: AppModel, editor: SessionTitleEditor) {
     val t = model::t
     val latest = editor.current()?.title ?: return

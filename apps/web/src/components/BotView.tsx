@@ -64,7 +64,7 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
 import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
@@ -78,7 +78,6 @@ import { TopicPanel } from "./SessionList";
 import { topicCard, topicReadOnly } from "../api/topics";
 import { TopicCard } from "./TopicCard";
 import { TopicStatusAction } from "./TopicStatusAction";
-import { SessionMore } from "./SessionTitle";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
@@ -440,7 +439,8 @@ export function BotView({
   panel,
   panelLayout,
   requestDeleteMember,
-  notificationEntry,
+  sessionTabs,
+  readingPositions,
   setPanel,
   stream,
   userAvatarUrl,
@@ -495,7 +495,8 @@ export function BotView({
   panel: boolean;
   panelLayout: "inline" | "drawer";
   requestDeleteMember: (bot: Bot) => void;
-  notificationEntry?: React.ReactNode;
+  sessionTabs?: React.ReactNode;
+  readingPositions?: import("../api/topicDirectory").ReadingPositions;
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
   stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; thinkingSince?: number; reply: string };
@@ -588,7 +589,7 @@ export function BotView({
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
-  const positions=useMemo(()=>new Map<string,{top:number;row?:string;offset?:number}>(),[state.account?.user_id]);
+  const positions=useMemo(()=>readingPositions ?? new Map(),[readingPositions,state.account?.user_id]);
   useLayoutEffect(() => {
     const id=session?.session_id;
     if(lastScrollSession.current!==id){
@@ -888,14 +889,12 @@ export function BotView({
             </button>
           </div>
           <div className="chat-heading">
-            <strong>{session?.topic_status ? sessionDisplayTitle(session,lang) : memberDisplayName(bot,lang)}</strong>
-            {session?.topic_status && <small>{memberDisplayName(bot,lang)} · {archived ? (zh?"已归档":"Archived") : (zh?"话题":"Topic")}</small>}
+            <strong>{memberDisplayName(bot,lang)}</strong>
+            {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>
             {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
           <div className="topbar-actions">
-            {notificationEntry}
-            <SessionMore session={session} lang={lang}/>
             <IconButton
               keepFocus={!desktop}
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
@@ -909,6 +908,8 @@ export function BotView({
             </IconButton>
           </div>
         </header>}
+        {mobile && sessionTabs}
+        {!mobile && session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;

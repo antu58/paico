@@ -29,6 +29,16 @@ class SessionTitleUiTest {
         var calls = 0
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.contains("/topics?")) {
+                    val bot = path.split('/')[4]
+                    val main = Conversation("main-$bot", bot, userId = "preview", isMain = true)
+                    val items = if (bot == "bot-1" && path.contains("status=active")) listOf(
+                        Conversation("s-1", bot, title, userId = "preview", isMain = false, topicStatus = "active"),
+                        Conversation("s-2", bot, if (english) "Requirements review" else "需求确认",
+                            userId = "preview", isMain = false, topicStatus = "active")
+                    ) else emptyList()
+                    return json("main_session" to main.wire(), "items" to items.map { it.wire() }, "has_more" to false)
+                }
                 if (path == "/api/v1/sessions/s-1/title/generate") {
                     if (++calls == 1) pause.await()
                     return json("title" to proposed)
@@ -42,7 +52,16 @@ class SessionTitleUiTest {
                     if (path.substringBefore('?') == "/api/v1/workspace") {
                         val rows = result.asJsonObject.getAsJsonArray("sessions")
                         rows.asList().removeIf { it.asJsonObject.str("id") !in setOf("s-1", "s-2", "s-3", "s-4") }
-                        result.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }.addProperty("title", title)
+                        result.asJsonObject.rows("sessions").filter { it.str("id") in setOf("s-1", "s-2") }.forEach {
+                            it.addProperty("is_main", false)
+                            it.addProperty("topic_status", "active")
+                            if (it.str("id") == "s-1") {
+                                it.addProperty("title", title)
+                                it.remove("connector_kind")
+                                it.remove("connector_id")
+                                it.remove("external_chat_id")
+                            }
+                        }
                     }
                 }
             }
@@ -62,6 +81,7 @@ class SessionTitleUiTest {
         compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
         if (compose.onAllNodesWithTag("member-list").fetchSemanticsNodes().isNotEmpty()) {
             val selected = compose.runOnIdle { model.selection }
+            compose.waitUntil(5_000) { model.memberShortcuts("bot-1").isNotEmpty() }
             compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-1"))
             compose.onNodeWithTag("conversation-row-s-1").performTouchInput { longClick() }
             tag("input").assertTextContains(title)
@@ -78,14 +98,14 @@ class SessionTitleUiTest {
                     .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 return layouts.single()
             }
-            val source = header("Feishu")
-            assertFalse(source.isLineEllipsized(0))
-            assertTrue(source.getLineRight(0) <= source.size.width && source.getLineBottom(0) <= source.size.height)
+            compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
             assertTrue(header("Coordinator").getLineEnd(0, visibleEnd = true) > 0)
         }
         compose.onNodeWithTag("composer-input").performTextReplacement("draft")
         val messages = compose.runOnIdle { session().messages }
-        tag("menu").performClick()
+        tag("menu").assertDoesNotExist()
+        compose.openChatHistory(if (english) "Details" else "详情")
+        compose.onNodeWithTag("session-actions-s-1").performScrollTo().performClick()
         tag("edit-s-1").performClick()
         val input = tag("input")
         input.assertIsDisplayed().assertTextContains(title)
@@ -116,18 +136,12 @@ class SessionTitleUiTest {
         tag("overwrite").performClick()
         compose.waitUntil(10_000) { session().title == "$proposed 2" }
         assertEquals(1, saves)
-        compose.onNodeWithTag("composer-input").assertTextContains("draft")
-        if (compose.onAllNodesWithTag("session-tabs-scroll").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-2"))
-            compose.onNodeWithTag("session-tab-s-2").performTouchInput { longClick() }
-            tag("edit-s-2").performClick()
-            tag("cancel").performClick()
-        }
-        compose.openChatHistory(if (english) "Details" else "详情")
         compose.onNodeWithTag("session-actions-s-2").performScrollTo().performClick()
         tag("edit-s-2").performClick()
         input.assertTextContains(if (english) "Requirements review" else "需求确认")
         tag("cancel").performClick()
+        compose.closeChatMemberDetails(if (english) "Close" else "收起")
+        compose.onNodeWithTag("composer-input").assertTextContains("draft")
         compose.runOnIdle {
             assertEquals("s-1", model.selection.conversation)
             assertEquals(messages, session().messages)

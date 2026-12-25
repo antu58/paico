@@ -53,6 +53,64 @@ import XCTest
         super.tearDown()
     }
 
+    func testCloseRequiresVisibleTitleAndHitArea() {
+        func visible(_ x: CGFloat) -> Bool {
+            TopicCloseVisibility.fits(CGRect(x: x, y: 0, width: 44, height: 44), in: 200)
+        }
+        XCTAssertFalse(visible(-12))
+        XCTAssertFalse(visible(0))
+        XCTAssertFalse(visible(12))
+        XCTAssertTrue(visible(44))
+        XCTAssertTrue(visible(156))
+        XCTAssertFalse(visible(175))
+    }
+
+    func testTabHistory() async throws {
+        let state = try await fixture()
+        let main = SessionTab(botID: bot, sessionID: "main")
+        let rows = (0...4).map { SessionTab(botID: bot, sessionID: String($0)) }
+        var tabs = SessionTabs()
+        tabs.open(main)
+        tabs.seed(main: main, recent: nil)
+        XCTAssertEqual(tabs.entries, [main])
+        tabs.open(rows[4])
+        var early = tabs
+        early.close(rows[4])
+        early.seed(main: main, recent: Array(rows.suffix(4)))
+        XCTAssertFalse(early.entries.contains(rows[4]))
+        tabs.seed(main: main, recent: Array(rows.prefix(4)))
+        XCTAssertEqual(tabs.entries, [main] + rows)
+        tabs.open(main)
+        tabs.open(rows[1])
+        tabs.open(rows[3])
+        state.setDraftText("Keep", sessionID: "old")
+        tabs.open(SessionTab(botID: bot, sessionID: "old"))
+        tabs.close(rows[0])
+        XCTAssertEqual(tabs.active?.sessionID, "old")
+        tabs.close(try XCTUnwrap(tabs.active))
+        XCTAssertEqual(tabs.active, rows[3])
+        XCTAssertEqual(state.draftText(for: "old"), "Keep")
+        tabs.close(rows[3])
+        XCTAssertEqual(tabs.active, rows[1])
+        tabs.close(main)
+        XCTAssertEqual(tabs.entries, [main, rows[1], rows[2], rows[4]])
+        tabs.open(SessionTab(botID: "other", sessionID: "other-main"))
+        tabs.open(main)
+        XCTAssertEqual(tabs.entries, [main, rows[1], rows[2], rows[4]])
+        for row in rows { tabs.close(row) }
+        tabs.seed(main: main, recent: Array(rows.suffix(4)))
+        XCTAssertEqual(tabs.entries, [main])
+        tabs.open(rows[4])
+        XCTAssertEqual(tabs.entries, [main, rows[4]])
+        tabs.close(rows[4])
+        XCTAssertEqual(tabs.active, main)
+        tabs.retain([])
+        XCTAssertTrue(tabs.entries.isEmpty)
+        tabs.open(main)
+        tabs.seed(main: main, recent: [rows[0]])
+        XCTAssertEqual(tabs.entries, [main, rows[0]])
+    }
+
     func testMainAndTopics() async throws {
         let state = try await fixture()
         XCTAssertEqual(state.initialChat(for: bot), "main")
@@ -260,7 +318,7 @@ extension TopicsTests {
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         func capture<V: View>(_ view: V, name: String, large: Bool = false) async throws {
-            window.overrideUserInterfaceStyle = p.chinese ? .light : .dark
+            window.overrideUserInterfaceStyle = p.chinese != large ? .light : .dark
             window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(state)
                 .environment(\.locale, p.locale).environment(\.scenePhase, .active)
                 .environment(\.dynamicTypeSize, large ? .accessibility1 : .large))
@@ -310,7 +368,9 @@ extension TopicsTests {
                 try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "main")
             }
             try await capture(NavigationStack { BotPanel(bot: member, selectedSession: "main", choose: { _ in }, initialInformation: false) }, name: "topics")
-            if !p.chinese {
+            if pad {
+                try await capture(Workbench(initialTabs: tabs), name: "large", large: true)
+            } else {
                 try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "large", large: true)
             }
             if p.chinese {

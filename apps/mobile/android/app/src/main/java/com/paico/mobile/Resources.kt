@@ -52,7 +52,7 @@ internal fun Split(
         if (!wide) PageTopBar(
             model, if (fullDetail) detailTitle else pageTitle(model, page),
             back = when { fullDetail -> clear; extension -> ({ model.page = Page.Me }); else -> null },
-            bell = !fullDetail && !extension, containerColor = background,
+            containerColor = background,
             actions = actions
         )
         // Resizing only changes the space assigned to each pane, not its composition identity.

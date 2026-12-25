@@ -99,7 +99,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     LaunchedEffect(Unit) { run { reload() } }
     LaunchedEffect(profile) { profile?.let(model::updateProfileIdentity) }
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).testTag("account-center")) {
-        PageTopBar(model, model.t("账号中心", "Account center"), back = close, bell = false, containerColor = ProfileStyle.canvas)
+        PageTopBar(model, model.t("账号中心", "Account center"), back = close, containerColor = ProfileStyle.canvas)
         if (busy) LinearProgressBar()
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 15.dp, vertical = 8.dp),

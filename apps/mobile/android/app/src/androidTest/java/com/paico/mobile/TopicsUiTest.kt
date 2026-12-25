@@ -3,9 +3,14 @@ package com.paico.mobile
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -17,6 +22,200 @@ import org.junit.Test
 class TopicsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun navigation() {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        val fixture = PreviewEndpoint(false)
+        val mains = (1..3).map { Conversation("m$it", "bot-$it", userId = "preview", isMain = true, beforeCursor = "") } +
+            Conversation("sec", "secretary", userId = "preview", isMain = true, beforeCursor = "")
+        val rows = (1..5).map {
+            Conversation("t$it", "bot-1", if (it <= 2) "日程" else "跨团队沟通与项目进度汇报及后续安排 $it",
+                userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "",
+                unreadCount = if (it == 1) 0 else 1, needsYou = it == 4, status = if (it >= 3) "running" else "idle",
+                messages = if (it != 1) emptyList() else (1..40).map { n -> Message("assistant", "项目进展 $n", "msg-$n") })
+        } + Conversation("single", "bot-2", "行程", userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "")
+        val writes = mutableListOf<String>()
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.contains("/topics?")) {
+                    val id = path.split('/')[4]
+                    val limit = path.substringAfter("limit=").substringBefore('&').toInt()
+                    val offset = path.substringAfter("offset=").toInt()
+                    val items = rows.filter { it.botId == id && path.contains("status=active") }
+                    return json("main_session" to mains.single { it.botId == id }.wire(),
+                        "items" to items.drop(offset).take(limit).map { it.wire() }, "has_more" to (offset + limit < items.size))
+                }
+                if (path.startsWith("/api/v1/sessions/") && method != "GET") {
+                    writes.add(path)
+                    return json()
+                }
+                return fixture.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        it.asJsonObject.add("sessions", gson.toJsonTree((mains + rows).map { row -> row.wire() }))
+                    }
+                }
+            }
+        }
+        var dark by mutableStateOf(false)
+        var outer by mutableStateOf(false)
+        var fold by mutableStateOf<WorkspaceFold?>(null)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, if (dark) 1.4f else 1f)) {
+                LinearTheme(dark) {
+                    SideEffect {
+                        val window = compose.activity.window
+                        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+                    }
+                    if (!model.preview) AuthStateContent(model) else {
+                        Box(Modifier.wrapContentWidth().widthIn(max = if (outer) 320.dp else Dp.Infinity)) { AppShell(model, fold) }
+                    }
+                }
+            }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        fun exists(id: String) = compose.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty()
+        fun await(id: String) = compose.waitUntil(10_000) { exists(id) }
+        fun shot(id: String) {
+            compose.waitForIdle()
+            android.os.SystemClock.sleep(350)
+            captureUxScreenshot("navigation-$id")
+        }
+        fun bounds(id: String) = tag(id).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun ids() = model.sessionTabs.entries.map { it.conversation }
+        fun openTab(id: String) = tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$id"))
+        await("conversation-row-t4")
+        val wide = exists("rail-Bots")
+        tag("conversation-row-t5").assertDoesNotExist()
+        if (wide) {
+            assertTrue(bounds("notification-bell").bottom <= bounds("tablet-user-menu-trigger").top + 1f)
+            tag("notification-bell").performClick()
+            tag("notification-center").assertIsDisplayed()
+            shot("notices")
+            compose.runOnIdle { model.notificationOpen = false }
+        }
+        shot("list")
+        tag("member-row-bot-1").performClick()
+        await("session-tab-m1")
+        tag("primary-bottom-nav").assertDoesNotExist()
+        assertEquals(listOf("m1", "t1", "t2", "t3", "t4"), ids())
+        val x = bounds("session-tab-m1").left
+        tag("session-tab-m1").assertIsSelected()
+        tag("session-tab-close-m1").assertDoesNotExist()
+        tag("session-title-menu").assertDoesNotExist()
+        shot("main")
+        compose.runOnIdle { model.updateComposerText(model.selection, "主行草稿") }
+        tag("session-tab-t1").performClick()
+        if (wide) tag("member-row-bot-1").assert(hasText("草稿").not())
+        tag("chat-history").performScrollToIndex(8)
+        tag("message-msg-9").assertIsDisplayed()
+        compose.runOnIdle { model.updateComposerText(model.selection, "草稿内容") }
+        tag("session-tab-m1").performClick()
+        tag("composer-input").assertTextContains("主行草稿")
+        if (wide) tag("conversation-row-t1").assertTextContains("草稿")
+        if (!wide) {
+            val offset = bounds("session-tab-t1").width
+            tag("session-tabs-scroll").performSemanticsAction(SemanticsActions.ScrollBy) { it(offset, 0f) }
+            tag("session-tab-close-t1").assertDoesNotExist()
+        }
+        tag("session-tabs-scroll").performTouchInput { swipeLeft() }
+        assertEquals(listOf("m1", "t1", "t2", "t3", "t4"), ids())
+        assertEquals(x, bounds("session-tab-m1").left, 1f)
+        openTab("t4")
+        tag("session-tab-t4").performClick()
+        tag("session-tab-t4").assertIsSelected()
+        val close = bounds("session-tab-close-t4")
+        val width = (close.right - bounds("session-tab-t4").left) / compose.density.density
+        println("selected width $width dp, main x ${x / compose.density.density} dp")
+        assertTrue(width <= 201f)
+        tag("session-tab-close-t4").assertTouchTarget()
+        assertEquals(x, bounds("session-tab-m1").left, 1f)
+        shot("scrolled")
+        openTab("t1")
+        tag("session-tab-t1").performClick()
+        tag("composer-input").assertTextContains("草稿内容")
+        tag("message-msg-9").assertIsDisplayed()
+        val before = writes.toList()
+        tag("session-tabs-scroll").performScrollToIndex(1)
+        tag("session-tab-close-t2").assertTouchTarget().performClick()
+        assertEquals("t1", model.selection.conversation)
+        assertEquals(before, writes)
+        tag("session-tabs-scroll").performScrollToIndex(0)
+        tag("session-tab-close-t1").performClick()
+        assertEquals("t4", model.selection.conversation)
+        tag("session-tab-m1").performClick()
+        for (id in listOf("t3", "t4")) {
+            tag("session-tabs-scroll").performScrollToIndex(0)
+            tag("session-tab-close-$id").performClick()
+        }
+        compose.runOnIdle { model.topics.receive(null); model.selectBot("bot-1") }
+        compose.waitUntil(5_000) { model.topics.list("bot-1")?.revision == model.topics.revision("bot-1") }
+        assertEquals(listOf("m1"), ids())
+        shot("closed")
+        compose.openChatHistory("详情")
+        await("topic-more")
+        tag("topic-more").performScrollTo().performClick()
+        compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t5" }
+        val fifth = compose.onNode(hasTestTag("conversation-row-t5") and hasAnyAncestor(hasTestTag("member-details")))
+        fifth.performScrollTo().performClick()
+        if (exists("member-details")) compose.closeChatMemberDetails("收起")
+        await("session-tab-t5")
+        tag("session-tab-t5").assertIsSelected()
+        assertEquals(rows.take(4).map { it.id }, model.memberShortcuts("bot-1").map { it.id })
+        compose.runOnIdle { dark = true; model.changeLanguage(Language.en) }
+        shot("dark")
+        if (wide) {
+            compose.runOnIdle {
+                model.updateComposerText(model.selection, "Outer")
+                outer = true
+            }
+            await("page-top-bar")
+            tag("session-tab-t5").assertIsSelected()
+            tag("composer-input").assertTextContains("Outer")
+            shot("outer")
+            compose.runOnIdle { model.notificationOpen = true }
+            await("notification-center")
+            tag("nav-Notifications").assertIsSelected()
+            shot("outer-notification")
+            val pane = (compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density / 2 - 6).dp
+            compose.runOnIdle { outer = false; fold = WorkspaceFold(true, pane, pane + 12.dp) }
+            await("rail-Bots")
+            await("notification-center")
+            tag("primary-bottom-nav").assertDoesNotExist()
+            shot("inner-notification")
+            compose.runOnIdle { model.notificationOpen = false }
+            tag("session-tab-t5").assertIsSelected()
+            tag("composer-input").assertTextContains("Outer")
+            shot("inner")
+            compose.runOnIdle { fold = null }
+        } else {
+            compose.onNodeWithContentDescription("Back to list").performClick()
+            tag("nav-Notifications").performClick()
+            tag("notification-center").assertIsDisplayed()
+            tag("nav-Notifications").assert(hasContentDescription("Notifications") or hasText("Notifications"))
+            shot("large-notification")
+            androidx.test.espresso.Espresso.pressBack()
+            await("member-list")
+            tag("nav-Bots").assertIsSelected()
+        }
+        tag("conversation-row-t1").performClick()
+        tag("composer-input").assertTextContains("草稿内容")
+        assertEquals(listOf("m1", "t5", "t1"), ids())
+        compose.runOnIdle { model.openChat("bot-2") }
+        await("session-tab-single")
+        assertEquals(listOf("m2", "single"), ids())
+        compose.runOnIdle { model.openChat("bot-3") }
+        await("composer-input")
+        assertEquals(listOf("m3"), ids())
+        tag("session-tabs-scroll").assertDoesNotExist()
+        if (!wide) tag("session-tab-m3").assertDoesNotExist()
+        shot("empty")
+        compose.runOnIdle { model.logout() }
+        compose.waitUntil(10_000) { !model.signedIn && !model.busy }
+        assertTrue(ids().isEmpty())
+        assertEquals("", model.composerText(Selection("bot-1", "t1")))
+    }
 
     @Test fun mainAndTopics() {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }

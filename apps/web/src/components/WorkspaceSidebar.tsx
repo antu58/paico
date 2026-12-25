@@ -7,6 +7,8 @@ import { SessionChannel } from "./SessionChannel";
 import { memberDisplayName } from "../api/memberNames";
 import {
   Box,
+  Hash,
+  Search,
   Plus,
   X,
 } from "lucide-react";
@@ -38,6 +40,7 @@ export type Page =
   | "mcp"
   | "nodes"
   | "schedules"
+  | "notifications"
   | "profile";
 function ListRow({
   active,
@@ -65,12 +68,10 @@ function ListRow({
 export function nodeListName(node: Node, lang: "zh" | "en") {
   return hostDeviceName(node,lang);
 }
-function SidebarStatus({status, lang, observe}: {
-  observe?: React.Ref<HTMLSpanElement>;
+function SidebarStatus({status, lang}: {
   status: SidebarSessionStatus;
   lang: "zh" | "en";
 }) {
-  // Shared tab/history rings still show completed read sessions.
   if (status === "complete-read") return <span className="sidebar-status-slot" aria-hidden="true"/>;
   const labels = {
     attention: {zh: "需要你", en: "Needs you"},
@@ -79,7 +80,7 @@ function SidebarStatus({status, lang, observe}: {
   };
   const label = labels[status][lang];
   return <span className="sidebar-status-slot" role="img" aria-label={label} title={label}>
-    <span ref={status === "running" ? observe : undefined} className="sidebar-status-mark" data-status={status} aria-hidden="true"/>
+    <span className="sidebar-status-mark" data-status={status} aria-hidden="true">{status==="attention" && label}</span>
   </span>;
 }
 
@@ -102,7 +103,7 @@ function PaiGroup({id, children}: {id?: string; children: ReactNode}) {
 
 export function WorkspaceSidebar({
   configuring,
-  observeRunning,
+  openSearch,
   state,
   mutate,
   page,
@@ -129,7 +130,7 @@ export function WorkspaceSidebar({
   page: Page;
   lang: "zh" | "en";
   sidebarTitle: string;
-  observeRunning?: React.Ref<HTMLSpanElement>;
+  openSearch?: ()=>void;
   sidebar: Session[];
   session?: Session;
   currentSkill?: Skill;
@@ -179,7 +180,7 @@ export function WorkspaceSidebar({
             disabled={Boolean(b.deleting_at)}
           >
             {identity}
-            {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} lang={lang} observe={current ? observeRunning : undefined}/>}
+            {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} lang={lang}/>}
           </button>
         </div>
         {!setup && topics.length > 0 && (
@@ -195,12 +196,13 @@ export function WorkspaceSidebar({
                 disabled={Boolean(b.deleting_at)}
                 title={sessionDisplayTitle(s,lang)}
               >
+                <Hash className="sidebar-hash" size={14} aria-hidden/>
                 <span className="session-label">
                   <span className="session-name">{preview ? <DraftPreview text={preview} lang={lang}/> : sessionDisplayTitle(s,lang)}</span>
                   <SessionSource sourceId={s.source_bot_id} bots={state.bots} lang={lang}/>
                 </span>
                 <SessionChannel session={s} lang={lang}/>
-                <SidebarStatus status={status} lang={lang} observe={s.session_id === session?.session_id ? observeRunning : undefined}/>
+                <SidebarStatus status={status} lang={lang}/>
               </button>
               <SessionMore session={s} lang={lang}/>
               </div>;
@@ -223,13 +225,8 @@ export function WorkspaceSidebar({
           </div>
           <h2 className={page!=="bots"?"workspace-page-title":undefined}>{sidebarTitle}</h2>
         </div>
-        {page === "bots" && <button
-          className="mobile-close icon-button"
-          aria-label={lang === "zh" ? "关闭列表" : "Close list"}
-          onClick={closeList}
-        >
-          <X size={19} />
-        </button>}
+        {page==="bots" && openSearch && <IconButton className="sidebar-search"
+          label={lang==="zh"?"全局搜索":"Global search"} onClick={openSearch}><Search size={19}/></IconButton>}
         {add && (
           <IconButton
             className={add==="bot" ? "sidebar-new-pai" : undefined}

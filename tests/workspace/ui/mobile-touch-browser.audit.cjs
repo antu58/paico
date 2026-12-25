@@ -54,11 +54,10 @@ async function audit(page, width, lang, theme) {
   },{theme,lang});
   await page.goto(url);
   await loc(".mobile-nav").waitFor();
-  await loc(".mobile-list-button").tap();
   const member = loc(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
   assert.equal(await member.evaluate(el=>el.tagName),"BUTTON");
-  await member.locator("xpath=../..").locator(".session-row").filter({has:loc(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().tap();
-  await loc('.bot-workspace[data-session-id="session-launch"]').waitFor();
+  await member.tap();
+  await loc(".bot-workspace").waitFor();
   await loc(".topbar-actions button").last().tap();
   const panel = loc(".bot-workspace > .phone-pai");
   const back = button(panel,t("返回","Back"));
@@ -89,6 +88,7 @@ async function audit(page, width, lang, theme) {
   await back.tap();
   await panel.waitFor({state:"hidden"});
 
+  await loc(".mobile-list-button").tap();
   await nav(t("我的","Me"));
   const rows = loc(".profile-link");
   await check("me",rows);
@@ -132,7 +132,8 @@ async function audit(page, width, lang, theme) {
     }
   }
   await account.locator(".modal-title button").tap();
-  await nav(t("搜索","Search"));
+  await nav(t("对话","Chats"));
+  await loc(".sidebar-search").tap();
   const searchField=loc(".search-input-row input");
   assert.ok(await searchField.evaluate(el=>{
     const context=document.createElement("canvas").getContext("2d");

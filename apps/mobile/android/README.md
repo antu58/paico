@@ -16,11 +16,11 @@
 
 - 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看，也可从手机「我的 → 偏好设置 → 更新」或平板「设置 → 更新」手动检查。默认仅检查正式版，开启「接收 Beta 版更新」后取两个通道中更高的版本，版本与构建号相同时优先正式版。点「下载更新」后才下载 APK，校验通过后保存到系统下载目录，由你确认安装。没有匹配的 APK 时可前往 Google Play 或官网下载页。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
-- 搜索消息、会话和任务。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
+- 手机在对话列表右上角搜索消息、会话和任务，底栏第四项查看通知。平板在左轨搜索，头像上方的铃铛打开通知。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
-- 点派派头像或名称，打开列表中的第一条会话。没有会话时直接新建，行尾写信按钮可单独新建。
-- 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。长期记忆仅显示摘要中的更新时间，设备离线或授权失效后隐藏时间。切到「会话记录」可打开指定会话。
+- 点派派头像或名称打开主会话，下方显示最近四个活跃话题。顶部话题标签可左右滑动，关闭标签会保留会话和草稿。
+- 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。长期记忆仅显示摘要中的更新时间，设备离线或授权失效后隐藏时间。切到「话题」可打开、新建、改名、归档或重新激活话题。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」直接显示并预选生效的对话模型，改选保存只影响该派派。思考强度和速度只在模型提供相应档位时显示。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -74,11 +74,11 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 验证账号后直接进入工作台，设备注册、状态检查和首次同步在后台进行。首次教学可随时点「暂不」，之后可在「设备 → 添加设备」查看接入方法，或点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
 
-按上面的隔离截图步骤在手机和平板分别运行 `SidebarB2UiTest#busyLightAndDark` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对分组头像 30dp、写信图标 22dp、热区 48dp，以及头像、名称和行内空白打开首条、空分组、行尾写信、键盘与草稿。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认个人头像未变，英文长名保留离线标签。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
+按上面的隔离截图步骤在手机和平板分别运行 `TopicsUiTest#navigation` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对侧栏主会话和话题状态、固定主标签、横滑、关闭重开、阅读位置与草稿，另用 `TopicsUiTest#mainAndTopics` 核对拆分、归档与恢复。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认个人头像未变，英文长名保留离线标签。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 
-按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。手机另验五个底栏入口的顺序与触区、重复点击与切页返回后的搜索状态。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
+按上面的隔离截图步骤选 [GlobalSearchUiTest](app/src/androidTest/java/com/paico/mobile/GlobalSearchUiTest.kt) 的单条用例。手机或平板选 `lightChinese`、`darkEnglish` 验证筛选、清除、分类计数和打开历史消息、会话、任务。手机另验五个底栏入口的顺序与触区、通知待处理角标、右上角搜索自动聚焦及切页返回后的搜索状态。需要实测软键盘时，先确认模拟器已开启硬件键盘下显示输入法，再传 `-e ime true`。用 `emptyWorkspace` 核对空对话、设备、任务和已全部完成的任务，用 `staleAndMissingCachedHistoryAndCancellation` 验证旧请求取消和结果失效。宽屏选 `foldResizeKeepsSearchAndPosition` 检查从任务详情返回的位置、599/600 dp 切换和模拟铰链。接口、分页计数及高亮用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.GlobalSearchTest`。
 
 ### 任务与动态
 

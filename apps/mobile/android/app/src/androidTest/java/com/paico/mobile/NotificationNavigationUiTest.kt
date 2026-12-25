@@ -36,7 +36,7 @@ class NotificationNavigationUiTest {
             androidx.test.espresso.Espresso.pressBack()
             compose.runOnIdle { model.page = Page.Bots; model.deleteBot("bot-1") }
             compose.waitUntil(10_000) { !model.busy && model.notificationCenter.hasPending }
-            compose.onNodeWithTag("notification-bell").performClick()
+            compose.notificationEntry().performClick()
             val failure = model.notificationCenter.pending.single()
             val name = model.workspace.bots.single { it.id == "bot-1" }.name
             compose.onNodeWithText(if (english) "Could not delete Pai $name" else "删除派派「$name」失败").assertIsDisplayed()
@@ -82,7 +82,7 @@ class NotificationNavigationUiTest {
                 compose.onNodeWithTag("brand-icon-dark", useUnmergedTree = true).assertDoesNotExist()
                 compose.onNodeWithTag("brand-icon-light", useUnmergedTree = true).assertDoesNotExist()
             }
-            compose.onNodeWithTag("notification-bell").assertIsDisplayed()
+            compose.notificationEntry().assertIsDisplayed()
         }
         fun openChat(bot: String, id: String) {
             compose.runOnIdle { model.openChat(bot, id) }
@@ -95,9 +95,9 @@ class NotificationNavigationUiTest {
         }
         fun bellLocation() {
             val bell = compose.onNodeWithTag("notification-bell").fetchSemanticsNode().boundsInRoot
-            val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
-            assertTrue(bell.right <= toggle.left + 1f)
-            assertEquals(toggle.center.y, bell.center.y, 1f)
+            val user = compose.onNodeWithTag("tablet-user-menu-trigger").fetchSemanticsNode().boundsInRoot
+            assertTrue(bell.bottom <= user.top + 1f)
+            assertEquals(user.center.x, bell.center.x, 1f)
         }
         fun currentTabs() {
             assertEquals(model.memberShortcuts(model.selection.bot).map { it.id }, model.sessionTabs.entries.map { it.conversation })
@@ -195,7 +195,7 @@ class NotificationNavigationUiTest {
             ready { model.notificationCenter.hasPending }
             assertTrue(model.workspace.bots.any { it.id == "bot-1" })
             compose.onNodeWithTag("notification-pending-dot", useUnmergedTree = true).assertExists()
-            compose.onNodeWithTag("notification-bell").performClick()
+            compose.notificationEntry().performClick()
             val failure = model.notificationCenter.pending.single()
             compose.onNodeWithText("仍有任务正在执行，请等待完成或停止后再重试。").assertIsDisplayed()
             compose.onNodeWithTag("notification-retry-${failure.id}").assertIsEnabled()

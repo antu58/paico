@@ -2,17 +2,33 @@ package com.paico.mobile
 
 import androidx.compose.ui.graphics.Color
 
-/** Tablet tabs and member shortcuts share one in-memory visibility policy. */
+/** The recent page seeds a Pai once. Main is pinned, represented by null in visit history. */
+internal data class TopicTabs(
+    val open: List<String> = emptyList(),
+    val history: List<String?> = emptyList(),
+    private val closedBeforeLoad: Set<String>? = emptySet()
+) {
+    fun seed(recent: List<String>): TopicTabs {
+        val closed = closedBeforeLoad ?: return this
+        return copy(open = (recent.take(4).filterNot { it in closed } + open).distinct(), closedBeforeLoad = null)
+    }
+
+    fun visit(id: String?, recent: List<String>?): TopicTabs {
+        val tabs = if (recent == null) this else seed(recent)
+        return tabs.copy(open = if (id == null || id in tabs.open) tabs.open else tabs.open + id,
+            history = history.filterNot { it == id } + id)
+    }
+
+    fun close(id: String) = if (id !in open) this else copy(
+        open = open - id, history = history - id, closedBeforeLoad = closedBeforeLoad?.plus(id)
+    )
+
+    fun retain(ids: Set<String>) = copy(open = open.filter { it in ids }, history = history.filter { it == null || it in ids })
+}
+
 internal data class SessionTabs(val entries: List<Selection> = emptyList(), val active: Selection? = null) {
     fun includingPending(pending: Selection?) =
         if (pending != null && pending !in entries) copy(entries = entries + pending) else this
-    fun close(selection: Selection): SessionTabs {
-        val index = entries.indexOf(selection)
-        if (index < 0) return this
-        val remaining = entries - selection
-        return SessionTabs(remaining, if (active == selection)
-            remaining.getOrNull(index) ?: remaining.lastOrNull() else active)
-    }
 }
 
 internal data class SessionShelf(
@@ -94,9 +110,6 @@ internal enum class SessionRingState(val sweep: Float, private val zh: String, p
     NeedsYou(270f, "需要你", "Needs you"),
     CompletedUnread(360f, "已完成，未读", "Completed, unread"),
     CompletedRead(360f, "已完成，已读", "Completed, read");
-
-    fun showsInTab(active: Boolean, sidebarRingVisible: Boolean) =
-        this != CompletedRead && !(this == Running && active && sidebarRingVisible)
 
     fun label(english: Boolean) = if (english) en else zh
 

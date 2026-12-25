@@ -634,8 +634,8 @@ enum NavigationIcon: String, CaseIterable {
 }
 
 enum Area: String, CaseIterable, Identifiable {
-    case bots, tasks, skills, mcp, nodes, search, schedules, me
-    static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .search, .me]
+    case bots, tasks, skills, mcp, nodes, notifications, schedules, me
+    static let phoneTabs: [Self] = [.bots, .tasks, .nodes, .notifications, .me]
     static let tabletAreas: [Self] = [.bots, .tasks, .skills, .mcp, .nodes]
     var id: String { rawValue }
     var icon: NavigationIcon {
@@ -645,7 +645,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .skills: .skills
         case .mcp: .mcp
         case .nodes: .devices
-        case .search: .search
+        case .notifications: .notifications
         case .schedules: .schedules
         case .me: .me
         }
@@ -658,7 +658,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .skills: "sparkles.rectangle.stack"
         case .mcp: "server.rack"
         case .nodes: "desktopcomputer"
-        case .search: "magnifyingglass"
+        case .notifications: "bell"
         case .schedules: "clock"
         case .me: "person.crop.circle"
         }
@@ -670,7 +670,7 @@ enum Area: String, CaseIterable, Identifiable {
         case .skills: p.text("技能", "Skills")
         case .mcp: p.text("MCP 服务", "MCP servers")
         case .nodes: p.text("设备", "Devices")
-        case .search: p.text("搜索", "Search")
+        case .notifications: p.text("通知", "Notifications")
         case .schedules: p.text("定时任务", "Schedules")
         case .me: p.text("我的", "Me")
         }
@@ -741,7 +741,7 @@ struct Workbench: View {
     @State private var memberInspector = false
     @State private var pinnedSidebar = true
     @State private var sidebarDrawer = false
-    @State private var visibleRunningSession: String?
+    @State private var phoneSearch = false
     @State private var pendingSearchTarget: SearchTarget?
     @State private var search = WorkspaceSearchState()
     @State private var phoneHit: SearchTarget?
@@ -749,20 +749,13 @@ struct Workbench: View {
         let ids = state.workspace.bots.map(\.id)
         return tabs.lastBotID.flatMap { ids.contains($0) ? $0 : nil } ?? state.workspace.orderedMembers.first?.id
     }
-    private var defaultTabs: [SessionTab] {
-        guard let id = currentBotID else { return [] }
-        return visibleTabs(for: id)
-    }
-    private func visibleTabs(for id: String) -> [SessionTab] {
-        var visible = state.mainSession(id).map { [SessionTab(botID: id, sessionID: $0.id)] } ?? []
-        if let active = tabs.active, active.botID == id, !visible.contains(active), state.chatConversation(active.sessionID) != nil {
-            visible.append(active)
-        }
-        return visible
+    private var mainTab: SessionTab? {
+        guard let id = currentBotID, let main = state.mainSession(id) else { return nil }
+        return SessionTab(botID: id, sessionID: main.id)
     }
     private var validTabs: Set<SessionTab> {
         let members = Set(state.workspace.bots.map(\.id))
-        return Set(state.conversations.filter { members.contains($0.botID) }.map {
+        return Set(state.conversations.filter { members.contains($0.botID) && $0.deleting_at == nil }.map {
             SessionTab(botID: $0.botID, sessionID: $0.id)
         }).union(state.newChatDrafts.values.filter { members.contains($0.botID) }.map {
             SessionTab(botID: $0.botID, sessionID: $0.draftSessionId)
@@ -795,11 +788,11 @@ struct Workbench: View {
     private var activePhoneTab: Area { Area.phoneTabs.contains(area) ? area : .me }
     private var showsPhoneTabBar: Bool {
         switch activePhoneTab {
-        case .bots: botPath.isEmpty
+        case .bots: botPath.isEmpty && !phoneSearch
         case .tasks: taskPath.isEmpty
         case .nodes: nodePath.isEmpty
-        case .search: phoneHit == nil
         case .me: profilePath.isEmpty
+        case .notifications: true
         default: false
         }
     }
@@ -819,6 +812,7 @@ struct Workbench: View {
             }
         }
         .background((isTablet && !standaloneDetail ? SkiffTheme.tabletShell : SkiffTheme.canvas).ignoresSafeArea())
+        .environment(\.workbenchTabs, $tabs)
         .environment(\.tabletChatWindow, UIDevice.current.userInterfaceIdiom == .pad && area == .bots ? tabletChat : nil)
         .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
             guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
@@ -827,10 +821,8 @@ struct Workbench: View {
         .onChange(of: state.workspace.listedDevices.map(\.id)) { _, ids in
             nodePath.removeAll { !ids.contains($0.id) }
         }
-        .onChange(of: defaultTabs, initial: true) { _, visible in
-            guard let botID = currentBotID else { return }
-            tabs.select(botID: botID, visible: visible)
-            if tabs.active == nil, let main = visible.first { tabs.open(main) }
+        .onChange(of: isTablet ? mainTab : nil, initial: true) { _, main in
+            if let main, tabs.active == nil { tabs.open(main) }
         }
         .onChange(of: validTabs) { _, valid in
             tabs.retain(valid)
@@ -838,7 +830,7 @@ struct Workbench: View {
         .onChange(of: state.workspace.bots.map(\.id)) { _, ids in
             botPath.removeAll { !ids.contains($0.id) }
             if let pendingPhoneRoute, !ids.contains(pendingPhoneRoute.id) { self.pendingPhoneRoute = nil }
-            if let id = tabs.lastBotID, !ids.contains(id) { tabs = SessionTabs(); memberInspector = false }
+            if let id = tabs.lastBotID, !ids.contains(id) { memberInspector = false }
             if let deleting = state.memberDeletionRequest, !ids.contains(deleting.id) { memberInspector = false }
         }
     }
@@ -854,8 +846,7 @@ struct Workbench: View {
             state.newRecord = value
         })
         return shell
-        .onChange(of: state.workspace.account?.user_id) { old, _ in
-            guard old != nil else { return }
+        .onChange(of: state.draftGeneration) {
             tabletChat = TabletChatWindow()
             botPath = []
             tabs = SessionTabs()
@@ -867,14 +858,26 @@ struct Workbench: View {
             state.showsGlobalSearch = false
             pendingSearchTarget = nil
             phoneHit = nil
+            phoneSearch = false
         }
-        .sheet(isPresented: $state.showsGlobalSearch, onDismiss: openSearchTarget) {
+        .onChange(of: state.showsGlobalSearch, initial: true) { _, show in
+            guard !isTablet, show else { return }
+            area = .bots
+            phoneSearch = true
+            state.showsGlobalSearch = false
+        }
+        .onChange(of: state.showsNotificationCenter, initial: true) { _, show in
+            guard !isTablet, show else { return }
+            area = .notifications
+            state.showsNotificationCenter = false
+        }
+        .sheet(isPresented: tabletSheet($state.showsGlobalSearch), onDismiss: openSearchTarget) {
             GlobalSearchContent(search: $search, embedded: false) { target in pendingSearchTarget = target }
                 .skiffSheetNavigation()
                 .presentationDetents([.large])
         }
         .sheet(item: $state.titleEdit) { edit in SessionTitleEditor(edit: edit) }
-        .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
+        .sheet(isPresented: tabletSheet($state.showsNotificationCenter)) { NotificationCenterSheet() }
         .modifier(MemberDeletionPrompt())
         .onChange(of: state.hosts?.guide == .visible ? owner : nil, initial: true) { _, candidate in
             if candidate != nil {
@@ -904,23 +907,32 @@ struct Workbench: View {
         .onChange(of: layout) { _, _ in sidebarDrawer = false }
         .onChange(of: isTablet) { _, expanded in
             if expanded {
-                if area == .search, let target = phoneHit {
-                    phoneHit = nil
-                    openSearchTarget(target)
+                if area == .notifications {
+                    area = .bots
+                    state.showsNotificationCenter = true
+                }
+                if area == .me { area = .bots }
+                if phoneSearch {
+                    phoneSearch = false
+                    if let target = phoneHit {
+                        phoneHit = nil
+                        if let active = tabs.active { openTab(active.botID, active.sessionID) }
+                        else { openSearchTarget(target) }
+                    } else { state.showsGlobalSearch = true }
                     return
                 }
-                if area == .search { state.showsGlobalSearch = true }
-                if area == .me || area == .search { area = .bots }
                 if let destination = botPath.last {
                     let selected = state.chatConversation(state.activeConversation)
                     openTab(destination.id, selected?.botID == destination.id ? selected?.id : destination.conversation)
                 }
             } else {
-                if state.showsGlobalSearch {
-                    state.showsGlobalSearch = false
-                    area = .search
+                phoneSearch = state.showsGlobalSearch
+                state.showsGlobalSearch = false
+                if state.showsNotificationCenter {
+                    state.showsNotificationCenter = false
+                    area = .notifications
                 }
-                botPath = tabs.active.map { [$0.destination] } ?? []
+                botPath = phoneSearch ? [] : tabs.active.map { [$0.destination] } ?? []
             }
         }
         .alert(p.text("删除会话？", "Delete conversation?"), isPresented: Binding(
@@ -931,6 +943,10 @@ struct Workbench: View {
         } message: { c in
             Text(state.deleteConfirmationMessage(c))
         }
+    }
+
+    private func tabletSheet(_ flag: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { isTablet && flag.wrappedValue }, set: { flag.wrappedValue = $0 })
     }
 
     private var pendingSetup: HostPai? {
@@ -989,9 +1005,11 @@ struct Workbench: View {
                 state.navigationRequest = nil
                 return
             }
-            let needsNewStack = area != .bots || (!botPath.isEmpty && botPath != [request])
+            let needsNewStack = area != .bots || (!botPath.isEmpty &&
+                (botPath != [request] || tabs.active?.sessionID != request.conversation))
             pendingSearchTarget = nil
             phoneHit = nil
+            phoneSearch = false
             state.showsNotificationCenter = false
             state.showsGlobalSearch = false
             memberInspector = false
@@ -999,7 +1017,7 @@ struct Workbench: View {
             area = .bots
             profilePath = NavigationPath()
             pendingPhoneRoute = nil
-            if request.id.isEmpty { botPath = []; tabs = SessionTabs() }
+            if request.id.isEmpty { botPath = [] }
             else if isTablet { openTab(request.id, request.conversation) }
             else if needsNewStack {
                 botPath = []
@@ -1059,8 +1077,8 @@ struct Workbench: View {
                         SchedulesView(showsBackButton: false)
                     }
                     .id(area)
-                case .search:
-                    NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
+                case .notifications:
+                    NavigationStack { NotificationList() }
                 case .me:
                     NavigationStack {
                         ProfileView(secondaryNavigation: true)
@@ -1126,23 +1144,18 @@ struct Workbench: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if !sidebarOpen { sidebarToggle }
-                SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 0) {
-                    NotificationBell(placement: .header)
-                    if !settingUp, let id = tabs.active?.sessionID {
-                        SessionTitleAction(id: id, placement: .header)
+                if let active = tabs.active, !settingUp {
+                    SessionTabBar(active: active) { openTab(active.botID, $0) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else { Spacer(minLength: 0) }
+                if !settingUp {
+                    TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
+                        memberInspector.toggle()
                     }
-                    if !settingUp {
-                        TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
-                            memberInspector.toggle()
-                        }
-                        .accessibilityAddTraits(memberInspector ? .isSelected : [])
-                        .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
-                        .accessibilityIdentifier("skiff-chat-member-details")
-                        .disabled(activeBot == nil)
-                    }
+                    .accessibilityAddTraits(memberInspector ? .isSelected : [])
+                    .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
+                    .accessibilityIdentifier("skiff-chat-member-details")
+                    .disabled(activeBot == nil)
                 }
             }
             .padding(.horizontal, 6)
@@ -1176,7 +1189,6 @@ struct Workbench: View {
             WorkspaceList(area: .bots, selected: activeBot?.id,
                           selectedSession: tabs.active?.sessionID, select: openTab,
                           embeddedSidebar: true)
-                .onPreferenceChange(VisibleRunningSession.self) { visibleRunningSession = $0 }
         }
         .frame(width: listWidth)
         .background(SkiffTheme.canvas)
@@ -1288,20 +1300,19 @@ struct Workbench: View {
             if UIDevice.current.userInterfaceIdiom == .phone {
                 TabView(selection: selection) {
                     ForEach(Area.phoneTabs) { tab in
-                        Group {
-                            // Search pushes both chats and tasks. Each destination hides the bar.
-                            if tab == .search {
-                                phoneStack(tab)
-                            } else {
-                                phoneStack(tab)
-                                    .toolbar(showsPhoneTabBar ? .visible : .hidden, for: .tabBar)
+                        phoneStack(tab)
+                            .toolbar(showsPhoneTabBar ? .visible : .hidden, for: .tabBar)
+                            .tabItem {
+                                if tab == .notifications, state.hasPendingNotifications {
+                                    Label { Text(tab.label(p)) } icon: { Image(uiImage: notificationIcon) }
+                                        .accessibilityIdentifier("skiff-phone-tab-notifications")
+                                        .accessibilityValue(p.text("有待处理通知", "Pending notifications"))
+                                } else {
+                                    Label(tab.label(p), image: tab.icon.rawValue)
+                                        .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
+                                }
                             }
-                        }
-                        .tabItem {
-                            Label(tab.label(p), image: tab.icon.rawValue)
-                                .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
-                        }
-                        .tag(tab)
+                            .tag(tab)
                     }
                 }
             } else {
@@ -1309,7 +1320,7 @@ struct Workbench: View {
                 VStack(spacing: 0) {
                     phoneStack(activePhoneTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if showsPhoneTabBar && activePhoneTab != .search {
+                    if showsPhoneTabBar {
                         NarrowPadTabBar(selection: selection)
                     }
                 }
@@ -1318,12 +1329,23 @@ struct Workbench: View {
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .background {
             Button {
-                if showsPhoneTabBar { area = .search }
-                else { state.showsGlobalSearch.toggle() }
+                if phoneSearch { phoneSearch = false }
+                else { state.showsGlobalSearch = true }
             } label: { EmptyView() }
             .keyboardShortcut("k", modifiers: .command)
             .accessibilityHidden(true)
         }
+    }
+
+    // Native tab items accept a single image. Bake the dot into that image so it
+    // follows the system tab in compact layouts, including the floating iOS 26 bar.
+    private var notificationIcon: UIImage {
+        let ink = area == .notifications ? UIColor.tintColor : .secondaryLabel
+        return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
+            UIImage(named: NavigationIcon.notifications.rawValue)?.withTintColor(ink).draw(at: .zero)
+            context.cgContext.setFillColor(UIColor(SkiffTheme.statusComplete).cgColor)
+            context.cgContext.fillEllipse(in: CGRect(x: 16, y: 0, width: 7, height: 7))
+        }.withRenderingMode(.alwaysOriginal)
     }
 
     @ViewBuilder private func phoneStack(_ tab: Area) -> some View {
@@ -1336,23 +1358,8 @@ struct Workbench: View {
             NavigationStack(path: $nodePath) {
                 WorkspaceList(area: .nodes, botPath: $nodePath)
             }
-        case .search:
-            NavigationStack {
-                VStack(spacing: 0) {
-                    GlobalSearchContent(search: $search, embedded: true, onOpen: openSearchTarget)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("skiff-search-tab")
-                    if UIDevice.current.userInterfaceIdiom != .phone {
-                        NarrowPadTabBar(selection: $area)
-                    }
-                }
-                .navigationDestination(item: $phoneHit) { target in
-                    if case .conversation(let bot, let session, _) = target {
-                        WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
-                            .toolbar(.hidden, for: .tabBar)
-                    }
-                }
-            }
+        case .notifications:
+            NavigationStack { NotificationList() }
         case .me:
             NavigationStack(path: $profilePath) {
                 ProfileView(secondaryNavigation: true)
@@ -1360,6 +1367,16 @@ struct Workbench: View {
         default:
             NavigationStack(path: $botPath) {
                 WorkspaceList(area: .bots, botPath: $botPath)
+                    .navigationDestination(isPresented: $phoneSearch) {
+                        GlobalSearchContent(search: $search, embedded: true, onOpen: openSearchTarget)
+                            .toolbar(.hidden, for: .tabBar)
+                            .navigationDestination(item: $phoneHit) { target in
+                                if case .conversation(let bot, let session, _) = target {
+                                    WorkspaceDetail(area: .bots, id: bot, requestedSession: session)
+                                        .toolbar(.hidden, for: .tabBar)
+                                }
+                            }
+                    }
             }
         }
     }
@@ -1378,12 +1395,12 @@ struct Workbench: View {
             if isTablet { area = .bots; openTab(botID, sessionID) }
         case .task: return
         }
-        if !isTablet { area = .search; phoneHit = target }
+        if !isTablet { phoneHit = target }
     }
 
     private func openTab(_ botID: String, _ sessionID: String?) {
         if tabs.lastBotID != botID {
-            tabs.select(botID: botID, visible: visibleTabs(for: botID))
+            tabs.select(botID: botID)
         }
         if state.hosts?.baseline?.bots[botID]?.needsSetup == true {
             memberInspector = false
@@ -1475,7 +1492,7 @@ private struct TabletIconRail: View {
 
             Spacer(minLength: 8)
 
-            if area != .bots { NotificationBell(placement: .rail) }
+            NotificationBell(placement: .rail)
             TabletUserMenu()
                 .padding(.bottom, 10)
         }
@@ -1486,6 +1503,7 @@ private struct TabletIconRail: View {
 
 private struct NarrowPadTabBar: View {
     @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
     @Binding var selection: Area
 
     var body: some View {
@@ -1500,6 +1518,11 @@ private struct NarrowPadTabBar: View {
                         VStack(spacing: 3) {
                             tab.icon.image()
                                 .frame(height: 22)
+                                .overlay(alignment: .topTrailing) {
+                                    if tab == .notifications && state.hasPendingNotifications {
+                                        Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
+                                    }
+                                }
                             Text(tab.label(p))
                                 .font(.caption2.weight(active ? .semibold : .medium))
                                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1566,69 +1589,124 @@ struct TabletChatWorkspace: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var workbenchTabs: Binding<SessionTabs>?
+}
+
+// A partially scrolled tab must not leave a detached close target beside Main.
+struct TopicCloseVisibility: ViewModifier {
+    @State private var visible = false
+
+    nonisolated static func fits(_ frame: CGRect, in width: CGFloat) -> Bool {
+        frame.minX >= 20 && frame.maxX <= width + 0.5
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            .onGeometryChange(for: Bool.self) { geometry in
+                Self.fits(geometry.frame(in: .scrollView), in: geometry.bounds(of: .scrollView)?.width ?? 0)
+            } action: { visible = $0 }
+    }
+}
+
 struct SessionTabBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Binding var tabs: SessionTabs
-    var visibleRunningSession: String?
+    @Environment(\.workbenchTabs) private var shared
+    @State private var local = SessionTabs()
+    let active: SessionTab
+    var compact = false
+    let choose: (String) -> Void
+
+    private var tabs: Binding<SessionTabs> { shared ?? $local }
+    private var main: SessionTab? {
+        state.mainSession(active.botID).map { SessionTab(botID: active.botID, sessionID: $0.id) }
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    let entries = tabs.entries
-                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, tab in
-                        if let conversation = state.chatConversation(tab.sessionID) {
-                            let active = tabs.active == tab
-                            let temporary = state.newChatDraft(for: tab.sessionID) != nil
-                            let status = SessionRingState(status: conversation.status, needsYou: conversation.needs_you, unread: conversation.unread)
-                            HStack(spacing: 0) {
-                                Button { state.revealConversation(tab.sessionID); tabs.open(tab, temporary: temporary) } label: {
-                                    HStack(spacing: 6) {
-                                        if !temporary && status.showsInTab(active: active, sidebarRingVisible: visibleRunningSession == conversation.id) {
-                                            SessionStatusRing(status: status).accessibilityHidden(true)
-                                        }
-                                        Text([conversation.displayTitle(chinese: p.chinese), conversation.channelLabel(p)].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.footnote.weight(active ? .semibold : conversation.unread ? .medium : .regular))
-                                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                            .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
-                                            .lineLimit(1)
-                                            .frame(maxWidth: 140, alignment: .leading)
+        let main = self.main
+        let topics = tabs.wrappedValue.entries.filter { $0.botID == active.botID && $0 != main }
+        HStack(spacing: 3) {
+            if let main, !compact || !topics.isEmpty {
+                tab(main, title: p.text("主会话", "Main"), fixed: true)
+                    .fixedSize(horizontal: true, vertical: false)
+                GeometryReader { pane in
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 3) {
+                                ForEach(topics) { entry in
+                                    if let row = state.chatConversation(entry.id), row.botID == entry.botID {
+                                        tab(entry, title: row.displayTitle(chinese: p.chinese), fixed: false)
+                                            .frame(maxWidth: min(200, pane.size.width))
+                                            .id(entry)
                                     }
-                                    .padding(.leading, 10)
-                                    .padding(.trailing, 10)
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .accessibilityAddTraits(active ? .isSelected : [])
-                                .accessibilityValue(temporary ? "" : status.accessibilityLabel(p))
-                                .accessibilityIdentifier("skiff-tablet-tab-" + tab.sessionID)
-                                .contextMenu { SessionTitleAction(id: tab.sessionID) }
-                            }
-                            .buttonStyle(.plain)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(SkiffTheme.chatSelection)
-                                        .frame(height: 30)
                                 }
                             }
-                            .overlay(alignment: .leading) {
-                                if !active, index > 0, entries[index - 1] != tabs.active {
-                                    SkiffTheme.hairlineBorder.frame(width: 1, height: 12)
-                                }
-                            }
-                            .id(tab)
                         }
+                        .onChange(of: topics.contains(active) ? active : nil, initial: true) { _, id in
+                            if let id { proxy.scrollTo(id) }
+                        }
+                        .onChange(of: pane.size.width) { proxy.scrollTo(active) }
                     }
                 }
-                .onGeometryChange(for: [CGFloat].self) { geometry in
-                    [geometry.bounds(of: .scrollView)?.width ?? 0, geometry.size.width]
-                } action: { _ in
-                    if let active = tabs.active { proxy.scrollTo(active) }
-                }
+                .frame(height: 44)
             }
-            .onChange(of: tabs.active) { _, active in
-                if let active { proxy.scrollTo(active) }
+        }
+        .onChange(of: active, initial: true) {
+            if tabs.wrappedValue.active != active { tabs.wrappedValue.open(active) }
+            seed()
+        }
+        .onChange(of: main) { seed() }
+        .onChange(of: state.topics.recent[active.botID] != nil) { seed() }
+    }
+
+    private func seed() {
+        guard let main else { return }
+        tabs.wrappedValue.seed(main: main, recent: state.topics.recent[active.botID].map { _ in
+            state.recentTopics(active.botID).map { SessionTab(botID: active.botID, sessionID: $0.id) }
+        })
+    }
+
+    private func tab(_ entry: SessionTab, title: String, fixed: Bool) -> some View {
+        let selected = active == entry
+        return HStack(spacing: 0) {
+            Button { if !selected { choose(entry.id) } } label: {
+                Text(title)
+                    .font(.footnote.weight(selected ? .semibold : .regular))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                    .lineLimit(1)
+                    .padding(.leading, 10)
+                    .padding(.trailing, fixed ? 10 : 0)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("skiff-tablet-tab-" + entry.id)
+            if !fixed {
+                Button {
+                    tabs.wrappedValue.close(entry)
+                    if selected, let next = tabs.wrappedValue.active { choose(next.id) }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(p.text("关闭标签，", "Close tab, ") + title)
+                .accessibilityIdentifier("skiff-close-session-" + entry.id)
+                .modifier(TopicCloseVisibility())
+            }
+        }
+        .buttonStyle(.plain)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(SkiffTheme.chatSelection).frame(height: 34)
             }
         }
     }

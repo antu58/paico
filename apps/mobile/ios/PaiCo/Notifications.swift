@@ -514,7 +514,7 @@ struct NotificationStream {
 struct NotificationBell: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    enum Placement { case toolbar, header, rail }
+    enum Placement { case toolbar, rail }
     var placement: Placement = .toolbar
 
     var body: some View {
@@ -523,14 +523,12 @@ struct NotificationBell: View {
             switch placement {
             case .toolbar:
                 bell
-            case .header:
-                bell.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             case .rail:
                 NavigationIcon.notifications.image(size: 20)
                     .foregroundStyle(SkiffTheme.muted)
                     .overlay(alignment: .topTrailing) {
                         if state.hasPendingNotifications {
-                            Circle().fill(SkiffTheme.unread).frame(width: 7, height: 7)
+                            Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
                         }
                     }
                     .frame(width: 44, height: 44)
@@ -544,9 +542,22 @@ struct NotificationBell: View {
 }
 
 struct NotificationCenterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NotificationList()
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { dismiss() }
+                        .accessibilityIdentifier("skiff-notification-close")
+                }
+            }
+            .skiffSheetNavigation()
+    }
+}
+
+struct NotificationList: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 0) {
             if !state.hasPendingNotifications {
@@ -600,13 +611,6 @@ struct NotificationCenterSheet: View {
         }
         .navigationTitle(p.text("通知中心", "Notifications"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { dismiss() }
-                    .accessibilityIdentifier("skiff-notification-close")
-            }
-        }
-        .skiffSheetNavigation()
         .task { await state.refreshNotifications() }
         .alert(p.text("提示", "Notice"), isPresented: Binding(
             get: { state.error != nil }, set: { if !$0 { state.error = nil } }

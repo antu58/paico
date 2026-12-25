@@ -46,7 +46,7 @@ data class DisplaySettings(val language: Language = Language.system, val appeara
         Appearance.dark -> true
     }
 }
-enum class Page { Bots, Tasks, Skills, Mcp, Nodes, Search, Me, Privacy, Schedules }
+enum class Page { Bots, Tasks, Skills, Mcp, Nodes, Search, Notifications, Me, Privacy, Schedules }
 data class ActionCompletion(val id: Long, val failure: Throwable?)
 
 internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (reason.trimEnd('。').uppercase()) {
@@ -574,9 +574,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal var topics by mutableStateOf(TopicDirectory(this))
         private set
-    internal val sessionTabs get() = listOfNotNull(topics.main(selection.bot), book.sessions.find {
-        it.botId == selection.bot && it.id == selection.conversation && it.isMain != true
-    }).asTabs(selection).withActiveDraft(draftRow(selection), selection)
+    internal val sessionTabs get() = topics.visible(selection).withActiveDraft(draftRow(selection), selection)
 
     internal fun mergeTopics(rows: List<Conversation>, mutation: Boolean = false) {
         val changes = rows.associateBy { it.id }.toMutableMap()
@@ -680,6 +678,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal var searchConversation by mutableStateOf<Selection?>(null)
     internal var globalSearchOpen by mutableStateOf(false)
+    internal var focusSearch = false
     internal var searchMessageTarget by mutableStateOf<SearchMessageTarget?>(null)
         private set
     private var searchTargetSequence = 0L
@@ -727,6 +726,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (repository !== repo) throw CancellationException("Workspace changed")
                         if (!allowConversation()) return@withLock
                         val loaded = session.copy(messages = messages, draft_attachments = drafts, beforeCursor = before)
+                            .mergeTopicState(book.sessions.find { it.id == sessionId })
                             .mergeResources(book.sessions.find { it.id == sessionId })
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
@@ -1368,7 +1368,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
-        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; taskDetail = null; globalSearchOpen = false; searchMessageTarget = null
+        pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; taskDetail = null; globalSearchOpen = false; focusSearch = false; searchMessageTarget = null
         searchConversation = null
         repository = null; signedIn = false; preview = false; retryRestore = false
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
@@ -1641,6 +1641,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (previousUserId != null && !sameAccount) {
             liveChatStreams = LiveChatStreams()
             topics = TopicDirectory(this)
+            selection = Selection()
             cancelResourceJobs()
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
@@ -1696,6 +1697,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
         if (book != nextBook) book = nextBook
+        topics.reconcile(removedBots)
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
         prepareCanvas()
         for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
@@ -1890,6 +1892,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             invalidateChatUpload()
         }
         selection = next
+        topics.visit(next)
     }
 
     private fun reconcileSelection() {
@@ -1914,31 +1917,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
 
-    internal fun closeSessionTab(tab: Selection) {
-        sessionDraft(tab)?.let { draft ->
-            val tabs = sessionTabs
-            discardDraft(draft)
-            if (selection == tab) updateSelection(tabs.close(tab).active ?: Selection(tab.bot))
-            return
-        }
-        val session = book.sessions.find { it.id == tab.conversation && it.botId == tab.bot && it.isMain != true } ?: return
-        fun hide() {
-            if (attachmentShellByBot[tab.bot] == tab.conversation) attachmentShellByBot.remove(tab.bot)
-            val tabs = sessionTabs
-            updateSessionShelf(sessionShelf.hide(session))
-            if (selection == tab) updateSelection(tabs.close(tab).active?.takeUnless { it == tab } ?: Selection(tab.bot))
-        }
-        if (session.connectorKind.isEmpty() || session.closedAt.isNotEmpty()) {
-            hide()
-        } else launchAction(quiet = true) {
-            val repo = repository ?: return@launchAction
-            val closed = repo.closeConversation(session.id)
-            if (repository !== repo) return@launchAction
-            book = book.copy(sessions = book.sessions.map { if (it.id == session.id) it.copy(closedAt = closed.closedAt) else it })
-            hide()
-            syncAfterWrite(repo)
-        }
-    }
+    internal fun closeSessionTab(tab: Selection) = topics.close(tab)
+
     private fun invalidateChatUpload() {
         uploadEpoch++
         attachmentPickerTarget = null

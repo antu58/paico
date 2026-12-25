@@ -61,7 +61,10 @@ internal fun GlobalSearchAction(model: AppModel, compact: Boolean = false) {
         Modifier.size(48.dp)
             .clip(LinearTokens.md)
             .testTag("global-search-open")
-            .clickable(role = Role.Button) { model.globalSearchOpen = true }
+            .clickable(role = Role.Button) {
+                model.focusSearch = true
+                if (compact) model.globalSearchOpen = true else model.page = Page.Search
+            }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
@@ -187,7 +190,7 @@ private fun FilterAction(model: AppModel, active: Boolean, enabled: Boolean, ope
     }
 }
 
-// The phone tab and the wide dialog share one cursor, including when a window changes size.
+// The phone page and the wide dialog share one cursor, including when a window changes size.
 internal class SearchSession(private val state: MutableState<SearchOptions>, val list: LazyListState) {
     var returnPage = Page.Bots
     var result by mutableStateOf<Result<SearchResponse>?>(null)
@@ -212,7 +215,7 @@ internal fun rememberSearchSession(model: AppModel): SearchSession {
     )) { mutableStateOf(SearchOptions("")) }
     val list = rememberLazyListState()
     val session = remember { SearchSession(state, list) }
-    // One request across the phone tab and tablet dialog, including an in-flight resize.
+    // One request across the phone page and tablet dialog, including an in-flight resize.
     val request = if (model.globalSearchOpen || model.page == Page.Search) session.options.copy(scope = SearchScope.All) else null
     LaunchedEffect(request, session.retry) {
         session.result = null
@@ -316,7 +319,7 @@ private fun GlobalSearchBody(
         val filter = @Composable {
             FilterAction(model, filtered, !opening) { dismissKeyboard(); showFilters = true }
         }
-        if (close == null) PageTopBar(model, pageTitle(model, Page.Search)) { filter() }
+        if (close == null) PageTopBar(model, pageTitle(model, Page.Search), back = { model.page = session.returnPage }) { filter() }
         else LinearTopBar(
             title = { Text(model.t("搜索", "Search")) },
             containerColor = if (floating) linear.floating else linear.canvas,
@@ -339,7 +342,13 @@ private fun GlobalSearchBody(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { dismissKeyboard() })
         )
-        if (close != null) LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+        LaunchedEffect(Unit) {
+            if (model.focusSearch) {
+                model.focusSearch = false
+                focus.requestFocus()
+                keyboard?.show()
+            }
+        }
         val result = session.result?.getOrNull()
         val hasResults = result != null && result.hits(scope).isNotEmpty()
         val tabs = !short && result != null && result.count(SearchScope.All) > 0

@@ -316,6 +316,10 @@ struct BotChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if showsConversationToolbar, let current {
+                SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), compact: true, choose: choose)
+                    .padding(.horizontal, 8)
+            }
             Group {
                 if let current {
                     if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -379,12 +383,7 @@ struct BotChat: View {
         .toolbar {
             if showsConversationToolbar {
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        if let current, current.is_main == false, current.connector_kind == nil {
-                            Text(current.displayTitle(chinese: p.chinese)).font(.headline)
-                            Text(headerTitle).font(.caption).foregroundStyle(SkiffTheme.muted)
-                        } else { Text(headerTitle).font(.headline) }
-                    }
+                    Text(headerTitle).font(.headline)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .lineLimit(1)
                     .accessibilityElement(children: .combine)
@@ -393,7 +392,6 @@ struct BotChat: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
-                    if let selected { SessionTitleAction(id: selected, placement: .toolbar) }
                     Button(p.text("派派详情", "Pai Details"), systemImage: "info.circle") { detailsSheet = true }
                         .accessibilityIdentifier("skiff-chat-member-details")
                 }

@@ -13,7 +13,7 @@ const out = realpathSync(process.env.SKIFF_QA_DIR);
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
-async function check(platform, width, theme, lang, chrome) {
+async function check(platform, width, theme, lang, chrome, count=31) {
   const app = platform === "electron", mobile = width < 768;
   const t = (zh, en) => lang === "zh" ? zh : en;
   const name = [platform, width, theme, lang].join("-");
@@ -27,11 +27,18 @@ async function check(platform, width, theme, lang, chrome) {
     message("regular",{content:t("周三上午还有空。","Wednesday morning is free.")}),
     message("note",{topic_message:{source_session_id:"source",source_bot_id:bot,ask:false,conclusion:t("已确认场地","Venue confirmed")}}),
     message("proposal",{topic_split:split})];
-  const topics=Array.from({length:31},(_,i)=>row("row"+i,i<2?t("同名","Duplicate"):t("备忘 ","Notes ")+i));
-  topics[1].unread_count=1;
-  topics[1].messages=[message("same",{session_id:topics[1].id,content:"Second ID"})];
+  const long=t("跨设备协作中的设计评审、历史记录整理和会前资料准备清单","Design review and meeting notes across devices");
+  const topics=Array.from({length:count},(_,i)=>row("row"+i,i<2?long:i<5?i+" "+long:t("备忘 ","Notes ")+i));
+  const review=t("选择评审日期","Select a review date");
+  if(count>=4){
+    topics[0].status="running";
+    topics[1].unread_count=1;
+    topics[1].messages=[message("same",{session_id:topics[1].id,content:"Second ID"})];
+    Object.assign(topics[2],{needs_you:true,status:"running",unread_count:1,messages:[
+      message("review",{session_id:topics[2].id,content:review,question_card:{kind:"item-decision",title:review}})]});
+  }
   const external={...row("inbound","Not a topic"),connector_kind:"feishu"};
-  const clients=new Set(),unexpected=[],writes=[];
+  const clients=new Set(),unexpected=[],writes=[],changes=[];
   let reads=0;
   let sequence=0, mode="accept", release;
   function emit(type,id,payload) {
@@ -53,6 +60,11 @@ async function check(platform, width, theme, lang, chrome) {
       return;
     }
     if (path === "/api/v1/workspace/streams") return send({streams:[]});
+    if(path==="/api/v1/search"){
+      const found=topics[4];
+      return send({messages:[],tasks:[],sessions:[{session_id:found.id,bot_id:bot,bot_name:workspace.bots[0].name,
+        title:found.title,last_message_at:now,highlights:[{start:0,end:1}]}],counts:{messages:0,sessions:1,tasks:0},has_more:{}});
+    }
     const rows=[external,...topics,main];
     if(/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path))
       return send({...workspace,sessions:rows.map(({topic_status,...s})=>s),tasks:[],skills:[],workers:[],schedules:[],connectors:[],notifications:[]});
@@ -70,6 +82,7 @@ async function check(platform, width, theme, lang, chrome) {
       return res.write("pending");
     }
     if(req.method==="GET")return send([]);
+    if(path.includes("/sessions/"))changes.push(path);
     let raw="";for await(const chunk of req)raw+=chunk;
     const data=JSON.parse(raw||"{}");
     if(current===main && path.endsWith("/topic-split")){
@@ -141,26 +154,225 @@ async function check(platform, width, theme, lang, chrome) {
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      await page.screenshot({path:join(out,name+"-"+step+".png")});
+      await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
     const proposal=loc(".topic-split"),create=proposal.locator(".primary");
     const editor=loc('dialog[open] input'),save=loc('dialog[open] .primary');
     await loc('[data-auth-state="signed-in"]').waitFor();
-    if(mobile && await heading.isVisible())await heading.click();
+    const tabs=loc(".session-tab"), titles=loc(".session-tab-title"), mainTab=tabs.first();
+    const track=loc(".topic-tabs"), closes=loc(".session-tab-close"), composer=loc(".composer textarea");
+    const selected=id=>loc('.bot-workspace[data-session-id="'+id+'"]').waitFor();
+    const tap=el=>mobile?el.tap():el.click();
+    const tab=index=>tabs.nth(index).locator(".session-tab-select");
+    const reconnect=async()=>{
+      const reread=page.waitForResponse(r=>r.url().includes("/workspace"));
+      for(const client of clients)client.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
+      await (await reread).finished();
+    };
+    const openRow=async index=>{
+      if(mobile)await loc(".mobile-list-button").tap();
+      await tap(rows.nth(index));
+    };
+    await heading.waitFor();
+    const visible=Math.min(4,count);
+    const green=theme==="light"?"rgb(38, 139, 73)":"rgb(82, 191, 120)";
+    if(count)await rows.nth(visible-1).waitFor();
+    assert.equal(await rows.count(),visible);
+    if(count>=4){
+      for(const [i,status] of ["running","complete-unread","attention"].entries())
+        assert.deepEqual(await rows.nth(i).locator("[data-status]").evaluateAll(es=>es.map(e=>e.dataset.status)),[status]);
+      assert.equal(await heading.locator("[data-status]").count(),0);
+      assert.equal(await rows.nth(1).locator("[data-status]").evaluate(el=>getComputedStyle(el).backgroundColor),green);
+      assert.equal(await loc(".sidebar-hash").count(),4);
+      const x=async el=>(await el.boundingBox()).x;
+      assert(Math.abs(await x(heading.locator("strong"))-await x(rows.first().locator(".session-name")))<1);
+    }
+    if(mobile){
+      await shot("list");
+      if(width===320)assert(await loc(".mobile-nav button").evaluateAll(items=>{
+        const rects=items.map(el=>{
+          const range=document.createRange();
+          range.selectNodeContents(el.lastChild);
+          return range.getBoundingClientRect();
+        });
+        return rects.every((r,i)=>r.left>=(i ? rects[i-1].right+2 : 0) && r.right<=innerWidth);
+      }));
+      await heading.tap();
+      assert(!await loc(".mobile-nav").isVisible());
+    }
     await create.waitFor();
     assert.equal(await page.getByText("compatibility text",{exact:true}).count(),0);
-    assert.equal(await loc(".session-tab-close,.sidebar-compose").count(),0);
-    if(!mobile){
-      await rows.nth(3).waitFor();assert.equal(await rows.count(),4);
-      assert.equal(await loc(".session-tab").count(),1);
-      assert.equal(await rows.nth(1).locator('[data-status="complete-unread"]').count(),1);
-      assert.equal(await heading.locator('[data-status="complete-unread"]').count(),0);
-      await shot("unread");
-      await rows.nth(1).click();await page.getByText("Second ID",{exact:true}).first().waitFor();
-      await heading.click();
+    assert.equal(await loc(".sidebar-compose,.workspace-titlebar-actions .session-more,.compact-chat-heading .session-more,.session-tabs [data-status]").count(),0);
+    if(count)await closes.nth(visible-1).waitFor({state:"attached"});
+    await shot("initial");
+    assert.equal(await closes.count(),visible);
+    assert.equal(await tabs.count(),mobile&&!count?0:visible+1);
+    if(!count && mobile)assert.equal(await loc(".session-tabs").count(),0);
+    if(count===4){
+      const point=await track.evaluate(el=>{
+        const first=el.querySelector(".session-tab");
+        el.scrollLeft=first.offsetWidth-26;
+        const box=el.getBoundingClientRect();
+        return {x:box.left+13,y:box.top+box.height/2,left:first.getBoundingClientRect().right-box.left};
+      });
+      assert(Math.abs(point.left-26)<1);
+      await page.waitForFunction(()=>!document.querySelector(".session-tab-close").checkVisibility({opacityProperty:true,visibilityProperty:true}));
+      await shot("edge");
+      await page.mouse.click(point.x,point.y);
+      assert.equal(await closes.count(),4);
+      await selected(main.id);
+      await track.evaluate(el=>el.scrollLeft=0);
+      await page.waitForFunction(()=>document.querySelector(".session-tab-close").checkVisibility({opacityProperty:true,visibilityProperty:true}));
     }
-    const composer=loc(".composer textarea");
+    if(count<=4){
+      if(count){await tap(tab(1));await selected("row0");await tap(tab(0));await selected(main.id)}
+      assert.deepEqual(unexpected,[]);
+      return console.log("PASS",name,count);
+    }
+    const initial=[t("主会话","Main"),...topics.slice(0,4).map(s=>s.title)];
+    assert.deepEqual(await titles.allTextContents(),initial);
+    const fixed=(await mainTab.boundingBox()).x;
+    const widths=await track.locator(".session-tab").evaluateAll(items=>items.map(el=>el.offsetWidth));
+    assert(widths.every(w=>w>0 && w<=200));
+    assert(await titles.nth(1).evaluate(el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).textOverflow==="ellipsis"));
+    assert((await tabs.nth(1).getAttribute("title") || await tab(1).getAttribute("title"))?.includes(long));
+    assert.equal(await mainTab.locator(".session-tab-close").count(),0);
+    if(!mobile){
+      if(!await loc(".bot-panel:visible").count())await button(page,t("展开派派详情","Expand Pai Details")).click();
+      await button(loc(".bot-panel"),t("话题","Topics")).click();
+      await loc(".all-session-row .session-row").nth(4).click();
+      await selected("row4");
+      assert.equal(await closes.count(),5);
+      assert(await track.evaluate(el=>el.scrollWidth>el.clientWidth));
+      await track.hover();
+      await page.mouse.wheel(0,-500);
+      await page.waitForFunction(()=>document.querySelector(".topic-tabs").scrollLeft===0);
+      await reconnect();
+      assert.equal(await track.evaluate(el=>el.scrollLeft),0);
+      await page.mouse.wheel(0,500);
+    }else{
+      const close=await closes.first().boundingBox();
+      assert(close.width>=44 && close.height>=44);
+      const box=await track.boundingBox();
+      const client=await browser.newCDPSession(page);
+      for(const [index,dx] of [0,40,90,160].entries())
+        await client.send("Input.dispatchTouchEvent",{type:index?"touchMove":"touchStart",touchPoints:[{x:box.x+box.width-28-dx,y:box.y+box.height/2}]});
+      await client.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      await client.detach();
+      assert.equal(await closes.count(),4);
+    }
+    await page.waitForFunction(()=>document.querySelector(".topic-tabs").scrollLeft>0);
+    assert.equal((await mainTab.boundingBox()).x,fixed);
+    console.log(name,{fixed,widths,scrollLeft:await track.evaluate(el=>el.scrollLeft)});
+    await shot("scroll");
+    if(!mobile){
+      await tab(5).focus();
+      await page.keyboard.press("Home");
+      await selected(main.id);
+      await page.keyboard.press("End");
+      await selected("row4");
+      assert(await tab(5).evaluate(el=>document.activeElement===el));
+      await page.keyboard.press("Delete");
+      await selected(main.id);
+      await button(page,t("收起派派详情","Collapse Pai Details")).click();
+      await tab(0).focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Enter");
+    }else await tap(tab(1));
+    await selected("row0");
+    await tap(closes.nth(1));await selected("row0");
+    assert.equal(topics[1].unread_count,1);
+    await openRow(1);
+    await page.getByText("Second ID",{exact:true}).first().waitFor();
+    await composer.fill("Topic only");
+    await tap(closes.last());
+    await selected("row0");
+    await tap(tab(0));
+    await selected(main.id);
+    for(let i=0;i<3;i++)await tap(closes.last());
+    await shot("closed");
+    assert.equal(await loc(".session-tab-close").count(),0);
+    assert.equal(await composer.inputValue(),"");
+    await reconnect();
+    assert.deepEqual(changes,[]);
+    if(mobile)await loc(".mobile-list-button").tap();
+    await tap(heading);
+    await create.waitFor();
+    assert.equal(await closes.count(),0);
+    await openRow(1);await selected("row1");
+    assert.equal(await composer.inputValue(),"Topic only");
+    await tap(tab(0));await selected(main.id);
+    assert.equal(await closes.count(),1);
+    const nav=loc(".mobile-nav button");
+    const bell=loc(".rail-bottom .notification-trigger");
+    if(mobile){
+      await loc(".mobile-list-button").tap();
+      assert.deepEqual(await nav.allInnerTexts(),t(["对话","任务","设备","通知","我的"],["Chats","Tasks","Devices","Notifications","Me"]));
+      assert((await loc(".sidebar-search").boundingBox()).x<(await loc(".sidebar-new-pai").boundingBox()).x);
+      await nav.nth(3).tap();
+      await loc(".notification-page").waitFor();
+      assert.equal(await nav.nth(3).locator(".notification-dot").evaluate(el=>getComputedStyle(el).backgroundColor),green);
+    }else{
+      assert((await bell.boundingBox()).y<(await loc(".account-button").boundingBox()).y);
+      await bell.click();
+    }
+    const notice=loc(".notification-item").filter({hasText:review});
+    await notice.waitFor();
+    await shot("notifications");
+    if(mobile){
+      await page.setViewportSize({width:960,height:820});
+      await bell.click();
+      await shot("notifications-wide");
+      assert.equal(await notice.count(),1);
+      assert.equal(await loc(".notification-center").count(),0);
+      assert(await loc(".notification-page").evaluate(el=>el.contains(document.activeElement)));
+      await page.setViewportSize({width,height:820});
+      await nav.nth(3).locator(".notification-dot").waitFor();
+      assert.equal(await nav.nth(3).getAttribute("aria-current"),"page");
+      await notice.waitFor();
+      await shot("notifications-restored");
+    }
+    const marking=page.waitForResponse(r=>r.url().endsWith("/row2/read"));
+    await tap(notice);await selected("row2");
+    await marking;
+    assert.equal(await closes.count(),2);
+    if(mobile){
+      await loc(".mobile-list-button").tap();
+      await notice.waitFor();
+      await nav.nth(3).locator(".notification-dot").waitFor();
+      await nav.first().tap();
+    }
+    await rows.nth(2).locator('[data-status="attention"]').waitFor();
+    const search=loc(mobile?".sidebar-search":".search-rail-button");
+    await tap(search);
+    const query=loc("dialog.global-search input");
+    await query.waitFor();assert(await query.evaluate(el=>document.activeElement===el));
+    await query.fill("4");
+    const result=loc('[data-search-hit="row4"]');
+    await result.waitFor();
+    if(mobile){
+      await loc(".search-filter-button").tap();
+      await loc(".search-options .search-scopes button").nth(2).tap();
+      await loc('.search-options button[type="submit"]').tap();
+    }
+    await shot("search");
+    await tap(result);await selected("row4");
+    await loc(".session-tab.active").filter({hasText:topics[4].title}).waitFor();
+    assert(await track.evaluate(el=>{
+      const box=el.getBoundingClientRect(),active=el.querySelector(".active").getBoundingClientRect();
+      return active.left>=box.left-1 && active.right<=box.right+1;
+    }));
+    await shot("historic");
+    if(mobile){
+      await loc(".mobile-list-button").tap();
+      await result.waitFor();
+      assert.equal(await query.inputValue(),"4");
+      assert.equal(await loc(".search-filter-button").getAttribute("data-active"),"true");
+      await button(page,t("关闭搜索","Close search")).tap();
+    }
+    assert.deepEqual(await rows.evaluateAll(es=>es.map(e=>e.title)),initial.slice(1));
+    await tap(heading);await create.waitFor();
     await composer.fill("Main only");
     await shot("main");
     await proposal.locator(".topic-edit").click();
@@ -251,9 +463,7 @@ async function check(platform, width, theme, lang, chrome) {
       assert.notEqual(selected,topics[0].id);
       release();
       await (await received).finished();
-      const reread=page.waitForResponse(r=>r.url().includes("/workspace"));
-      for(const client of clients)client.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
-      await (await reread).finished();
+      await reconnect();
       assert.equal(await current.getAttribute("data-session-id"),selected);
     }
     assert.deepEqual(unexpected,[]);
@@ -273,6 +483,9 @@ async function check(platform, width, theme, lang, chrome) {
 (async()=>{
   const chrome = await chromium.launch({channel:"chrome"});
   try {
+    await check("chrome",320,"dark","en",chrome,0);
+    await check("chrome",390,"light","zh",chrome,1);
+    await check("chrome",960,"dark","en",chrome,4);
     for (const width of [1360,360]) {
       await check("chrome",width,"light","zh",chrome);
       await check("chrome",width,"dark","en",chrome);

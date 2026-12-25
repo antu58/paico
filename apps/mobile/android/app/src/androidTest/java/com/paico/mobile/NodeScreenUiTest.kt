@@ -192,12 +192,11 @@ class NodeScreenUiTest {
                 model.page = Page.Nodes
             }
             compose.onNodeWithTag("node-row-demo-mac").assertIsDisplayed()
-            compose.onNodeWithTag("notification-bell").assertIsDisplayed()
+            compose.notificationEntry().assertIsDisplayed()
             compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
             for (name in listOf("筛选", "过滤", "搜索", "刷新", "Filter", "Search", "Refresh")) {
                 compose.onAllNodes((hasContentDescription(name) or hasText(name)) and hasClickAction()).fetchSemanticsNodes().let { buttons ->
-                    // The separate Search tab is part of the bottom navigation.
-                    assertTrue(buttons.all { it.boundsInRoot.top > compose.activity.resources.displayMetrics.heightPixels / 2 })
+                    assertTrue(buttons.isEmpty())
                 }
             }
             captureUxScreenshot("devices-" + theme.name)

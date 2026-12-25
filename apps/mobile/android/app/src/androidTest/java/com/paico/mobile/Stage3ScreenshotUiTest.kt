@@ -149,10 +149,10 @@ class Stage3ScreenshotUiTest {
             if (wide) {
                 val bell = compose.onNodeWithTag("notification-bell").fetchSemanticsNode().boundsInRoot
                 val tabs = compose.onNodeWithTag("session-tab-bar").fetchSemanticsNode().boundsInRoot
-                val add = compose.onNodeWithTag("tablet-new-chat").fetchSemanticsNode().boundsInRoot
+                val user = compose.onNodeWithTag("tablet-user-menu-trigger").fetchSemanticsNode().boundsInRoot
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
                 val details = compose.onNodeWithTag("member-details-top-bar").fetchSemanticsNode().boundsInRoot
-                assertTrue(bell.left >= tabs.left && bell.right <= add.left && add.right <= toggle.left + 1f)
+                assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
                 val divider = compose.onNodeWithTag("member-details-divider").fetchSemanticsNode().boundsInRoot
                 val side = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
                 assertEquals(tabs.bottom, divider.top, 2f)

@@ -17,11 +17,11 @@ const target:Session={...emptySession("created",id),is_main:false,topic_status:"
 const epoch={current:0};
 let root:ReturnType<typeof createRoot>;
 let result:ReturnType<typeof useTopicDirectory>;
-async function setup(){
+async function setup(row=target){
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   vi.useFakeTimers();
   root=createRoot(document.createElement("div"));
-  const seed={...previewSeed(),sessions:[target,main]};
+  const seed={...previewSeed(),sessions:[row,main]};
   let finish!:(value:{topic_split:TopicSplit;session:Session})=>void;
   const receipt=new Promise<{topic_split:TopicSplit;session:Session}>(resolve=>{finish=resolve;});
   const decide=vi.fn(()=>receipt),navigate=vi.fn();
@@ -34,7 +34,7 @@ async function setup(){
   const show=async(view:string)=>act(async()=>root.render(<Test view={view}/>));
   await show("main");
   const send=()=>result.actions.decide(main,"p","accept",proposal.title);
-  return {show,navigate,decide,client,send,finish:()=>finish({topic_split:accepted,session:target})};
+  return {show,navigate,decide,client,send,seed,finish:()=>finish({topic_split:accepted,session:target})};
 }
 afterEach(()=>{if(root)act(()=>root.unmount());vi.useRealTimers();vi.unstubAllGlobals()});
 it("does not guess Main from old data, duplicate flags, connectors or titles",()=>{
@@ -90,4 +90,50 @@ it("verifies an accepted link again if a previously listed topic was revoked",as
   await act(async()=>{await result.actions.page(id,"active",0)});
   await expect(result.actions.open(id,target.session_id,"split")).rejects.toThrow();
   expect(navigate).not.toHaveBeenCalled();
+});
+it("retains an explicit visit while its topic status is unconfirmed without repeating lookups on refresh",async()=>{
+  const {show,client}=await setup({...target,topic_status:undefined});
+  await show("created");
+  expect(result.tabIds).toEqual(["created"]);
+  expect(client.list).toHaveBeenCalledTimes(3); // recent, active, archived
+  await act(async()=>{result.invalidate(id);await vi.advanceTimersByTimeAsync(100)});
+  expect(client.list).toHaveBeenCalledTimes(4);
+  await show("main");
+  expect(result.tabIds).toEqual(["created"]);
+});
+
+it.each(["account","revoked"])("clears tabs and reading positions after %s changes",async mode=>{
+  const {show,seed}=await setup();
+  await show("created");
+  result.positions.set("created",{top:135});
+  expect(result.tabIds).toEqual(["created"]);
+  if(mode==="account")epoch.current++;
+  else seed.bots=seed.bots.filter(b=>b.bot_id!==id);
+  await show("main");
+  expect(result.tabs.size).toBe(mode==="account"?1:0);
+  expect(result.tabIds).toEqual([]);
+  expect(result.positions.size).toBe(0);
+});
+
+it("keeps a direct topic closed when the first recent page arrives late",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  root=createRoot(document.createElement("div"));
+  const state={...previewSeed(),sessions:[target,main]};
+  let finish!:()=>void;
+  const list=vi.fn(()=>new Promise<Awaited<ReturnType<TopicClient["list"]>>>(resolve=>{
+    finish=()=>resolve({main_session:main,items:[target],has_more:false});
+  }));
+  const client={list,decide:vi.fn(),proposal:vi.fn(),create:vi.fn(),change:vi.fn()};
+  const navigate=vi.fn();
+  function Test({selected}:{selected:string}){
+    result=useTopicDirectory(client,state,epoch,selected,id,selected,navigate);
+    return null;
+  }
+  await act(async()=>root.render(<Test selected="created"/>));
+  expect(result.tabIds).toEqual(["created"]);
+  await act(async()=>{result.closeTab("created");root.render(<Test selected="main"/>)});
+  expect(navigate).toHaveBeenCalledWith("main",id);
+  await act(async()=>finish());
+  expect(result.tabIds).toEqual([]);
+  expect(list).toHaveBeenCalledTimes(1);
 });

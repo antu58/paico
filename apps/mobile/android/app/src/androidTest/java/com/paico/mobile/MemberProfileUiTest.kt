@@ -358,13 +358,15 @@ class MemberProfileUiTest {
             checkToast("avatar-chat-$name")
             dismiss.performClick()
             if (compose.activity.resources.configuration.screenWidthDp < 768) {
-                compose.onNodeWithTag("notification-bell").assertTouchTarget().performClick()
-                compose.onNodeWithTag("notification-top-bar").assertIsDisplayed()
+                compose.onNodeWithContentDescription(if (english) "Back to list" else "返回列表").performClick()
+                compose.notificationEntry().assertTouchTarget().performClick()
+                compose.onNodeWithTag("notification-center").assertIsDisplayed()
                 compose.runOnIdle { model.showOperationToast("派派资料已更新", "Pai details updated") }
                 checkToast("notification-$name")
                 dismiss.performClick()
                 androidx.test.espresso.Espresso.pressBack()
-                compose.waitUntil(5000) { !model.notificationOpen }
+                compose.waitUntil(5000) { model.page == Page.Bots }
+                compose.runOnIdle { model.openChat("bot-1", "s-1") }
             }
             if (!english) {
                 compose.onNodeWithTag("composer-input").performClick()
@@ -533,7 +535,7 @@ class MemberProfileUiTest {
         ready(model) { model.notificationCenter.hasPending }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("member-delete-accepted").fetchSemanticsNodes().isEmpty() }
         assertTrue(model.workspace.bots.any { it.id == "bot-1" })
-        compose.onNodeWithTag("notification-bell").performClick()
+        compose.notificationEntry().performClick()
         compose.onNodeWithText("Tasks are still running. Wait for them to finish or stop them before retrying.").assertIsDisplayed()
         shot("delete-member-failure-dark")
         androidx.test.espresso.Espresso.pressBack()

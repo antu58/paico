@@ -47,7 +47,6 @@ internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
     Column(Modifier.fillMaxSize().background(linear.canvas).testTag("schedule-screen")) {
         PageTopBar(
             model, pageTitle(model, Page.Schedules), back = { model.page = Page.Tasks },
-            bell = false,
             actions = {
                 Text(
                     "${snapshot.activeCount} / ${snapshot.limits.max_active}",
