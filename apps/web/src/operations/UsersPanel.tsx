@@ -10,7 +10,7 @@ import { Button, ConfirmDialog, Field, PageHeader, Refresh, ResponsiveTable, Sta
 
 const path = "/admin/users";
 const limit = 20;
-type Selection = {subject: string; action: string; opener: HTMLButtonElement};
+type Selection = {user: Profile; action: string; opener: HTMLButtonElement; scroll: number};
 type Change = {user: Profile; kind: "grant" | "revoke" | "disable"};
 const changeTitle = (kind: Change["kind"]) => ({
   grant: t("设为管理员", "Make administrator"),
@@ -53,7 +53,7 @@ function More({user, busy, lock, actions, select, change, tokens, enable}: {
     {open && <Popover className="ops-user-menu" anchor={anchor} label={title} placement="below" autoFocus={false} close={() => setOpen(false)}>
       <div ref={menu} role="menu" aria-label={title} className="agent-menu" onKeyDown={navigate}>
         <button role="menuitem" disabled={!!roleLock} title={roleLock} onClick={() => choose(() => change({user, kind:role}))}>{changeTitle(role)}</button>
-        {actions?.map(a => <button role="menuitem" key={a.id} onClick={() => choose(() => select({action:a.id, subject:user.sub!, opener:anchor.current!}))}>{a.label[lang]}</button>)}
+        {actions?.map(a => <button role="menuitem" key={a.id} onClick={() => choose(() => select({action:a.id, user, opener:anchor.current!, scroll:anchor.current!.closest('main')?.scrollTop ?? 0}))}>{a.label[lang]}</button>)}
         <hr />
         {!user.disabled && <button role="menuitem" onClick={() => choose(tokens)}>{t("访问令牌", "Tokens")}</button>}
         <button role="menuitem" disabled={!!lock} title={lock} className={user.disabled ? undefined : "danger"}
@@ -75,11 +75,19 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
   const [selection, select] = useState<Selection>();
   const action = rowActions?.find(a => a.id === selection?.action);
   const closeAction = useCallback(() => {
-    selection?.opener.focus({preventScroll:true});
     select(undefined);
+    if (selection) requestAnimationFrame(() => {
+      const main = selection.opener.closest("main");
+      if (main) main.scrollTop = selection.scroll;
+      selection.opener.focus({preventScroll:true});
+    });
   }, [selection]);
   useLayoutEffect(() => {
     if (selection && !action) closeAction();
+    else if (selection) {
+      const main = selection.opener.closest("main");
+      if (main) main.scrollTop = 0;
+    }
   }, [selection, action, closeAction]);
   const [target, setTarget] = useState<Change>();
   const [tokenUser, setTokenUser] = useState<Profile>();
@@ -116,7 +124,7 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
   const soleAdmin = page.total === page.users.length && page.users.filter(u => u.is_admin && !u.disabled).length === 1;
   const term = query.trim().toLowerCase();
   const users = page.users.filter(user => !term || [user.name,user.email,user.phone].some(value => value?.toLowerCase().includes(term)));
-  return <>
+  const list = <>
     <PageHeader loading={busy} title={t("用户管理", "Users")} actions={<>
       <label className="task-search"><Search aria-hidden /><input type="search" placeholder={search} aria-label={search}
         value={query} onChange={event=>setQuery(event.target.value)} /></label>
@@ -144,7 +152,10 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
       {1 + page.offset / limit} / {Math.ceil(page.total / limit)}
       <Button disabled={page.offset + limit >= page.total || busy} onClick={() => {setQuery(""); void load(page.offset + limit);}}>{t("下一页", "Next")}</Button>
     </div>}
-    {selection && action && <action.Dialog subject={selection.subject} lang={currentLanguage()} close={closeAction} />}
+  </>;
+  return <>
+    <div hidden={!!action} style={action ? undefined : {display:"contents"}}>{list}</div>
+    {selection && action && <action.Dialog subject={selection.user.sub!} name={selection.user.name} email={selection.user.email} lang={currentLanguage()} close={closeAction} />}
     {create && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={add} close={() => setCreate(false)} dismissible={!busy}
       onSubmit={event => {
         event.preventDefault();

@@ -39,7 +39,7 @@ export type OperationsPanel = {
 export type UserRowAction = {
   id: string;
   label: Record<Lang, string>;
-  Dialog: ComponentType<{subject: string; lang: Lang; close: () => void}>;
+  Dialog: ComponentType<{subject: string; name: string; email?: string; lang: Lang; close: () => void}>;
 };
 export type UserStatus = ComponentType<{subject: string; lang: Lang}>;
 export type HostExtensions = {

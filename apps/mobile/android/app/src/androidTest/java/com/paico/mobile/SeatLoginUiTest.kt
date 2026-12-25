@@ -23,6 +23,19 @@ class SeatLoginUiTest {
     @Test fun noExtension() = render(2, false)
     @Test fun highestLimit() = render(20, true)
 
+    @Test fun seatPostIsNeverReplayed() = kotlinx.coroutines.runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setResponseCode(204))
+            val http = HttpTransport(Gateway(server.url("/").toString()))
+            val failure = runCatching {
+                http.send("$SEAT_PATH/cancel", "POST", "{}", mapOf("Cache-Control" to "no-store"))
+            }.exceptionOrNull()
+            assertEquals(503, (failure as ApiFailure).status)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun activationAnd423IsolateTheRealWorkspace() {
         val app = compose.activity.application
         val gateway = Gateway("http://127.0.0.1:1")

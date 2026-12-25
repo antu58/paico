@@ -47,14 +47,14 @@ it("keeps the public menu and gates only row extensions by grant and Identity su
   vi.stubGlobal("matchMedia", () => ({matches:false, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({access_token:"fixture"}))
     .mockResolvedValueOnce(Response.json({id:"admin",is_admin:true,disabled:false}))
-    .mockResolvedValueOnce(Response.json({users:[{id:"identity-id",sub:"account-sub"},{id:"no-sub"}],offset:0,total:2})));
+    .mockResolvedValueOnce(Response.json({users:[{id:"identity-id",sub:"account-sub",name:"Kai",email:"kai@example.test"},{id:"no-sub"}],offset:0,total:2})));
   history.replaceState(null, "", "/operations/?code=fixture&state=state");
   sessionStorage.setItem("paico.operations.pending", JSON.stringify({state:"state",verifier:"fixture",created:Date.now()}));
   const sample = (await import("../../../../packages/protocol/testdata/host-v1/http.json")).default.managed.body;
   const sync = new HostSync();
   sync.connection(true);
   const extensions = {sync,registered:{
-    "operations.userRowActions":[{id:"more-test",label:{zh:"查看",en:"View"},Dialog:({subject}:{subject:string})=><div role="dialog">{subject}</div>}],
+    "operations.userRowActions":[{id:"more-test",label:{zh:"查看",en:"View"},Dialog:({subject,name,email}:{subject:string;name:string;email?:string})=><div role="dialog">{subject} {name} {email}</div>}],
     "operations.userStatus":({subject}:{subject:string}) => <mark>{subject}</mark>}};
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -76,9 +76,11 @@ it("keeps the public menu and gates only row extensions by grant and Identity su
     act(()=>more[0].click());
     act(()=>view()!.click());
     expect(document.querySelector('[role=menu]')).toBeNull();
-    expect(container.querySelector('main > [role=dialog]')?.textContent).toBe("account-sub");
+    expect(container.querySelector('main > [role=dialog]')?.textContent).toBe("account-sub Kai kai@example.test");
+    expect(more[0].closest("[hidden]")).not.toBeNull();
     act(() => sync.connection(false));
     expect(container.querySelector("[role=dialog]")).toBeNull();
+    expect(more[0].closest("[hidden]")).toBeNull();
     sync.connection(true);
     const next = sync.begin();
     act(()=>next.publish(next.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false)));
