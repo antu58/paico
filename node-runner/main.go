@@ -860,6 +860,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 				reason = circuitBroken
 			}
 		}
+		if status != "succeeded" {
+			receipt.Review = nil
+		}
 		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure, receipt)
 		return status == "succeeded"
 	}
@@ -1165,6 +1168,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 		}
 	}
+	if j.DeliveryMode != "" && (j.DeliveryMode != protocol.ReviewOnly || generation == "" || j.TaskEpoch <= 0 || j.TaskID == "") {
+		failCode("workspace_prepare_failed", 0)
+		return
+	}
 	launchDir := approved
 	if generation != "" {
 		stage = "workspace"
@@ -1185,7 +1192,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 		isolated, err = openTaskWorkspace(ctx, c, j.ID, approved, binding, resume)
-		if e.allowsDirect(approved, err) {
+		if e.allowsDirect(approved, j.DeliveryMode, err) {
 			defer func() { <-lock }()
 			receipt.Mode = "direct_locked"
 			diagnose("worker_direct", workspaceCode(err), 0)
@@ -1202,6 +1209,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 					}
 				}
 			}()
+			if isolated.reviewEpoch != 0 && (j.DeliveryMode != protocol.ReviewOnly || isolated.reviewEpoch != j.TaskEpoch) {
+				fail(protocol.GrantRequired)
+				return
+			}
+			if j.DeliveryMode == protocol.ReviewOnly {
+				isolated.reviewEpoch = j.TaskEpoch
+			}
 			receipt.Mode = isolated.mode
 			launchDir = isolated.dir
 		}
@@ -1602,6 +1616,9 @@ launchStep:
 	}
 	if isolated != nil {
 		stage = "publish"
+		if j.DeliveryMode == protocol.ReviewOnly {
+			isolated.redact = result.redact
+		}
 		if err = isolated.commit(ctx, c, j.ID, target, approved, generation, &receipt); err != nil {
 			if errors.Is(err, grantRequired) {
 				fail(protocol.GrantRequired)
@@ -1729,6 +1746,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	registration.DeviceSecretKey = store.PublicKey()
 	registration.WorkerLiveProgressSupported = true
+	registration.ReviewSupported = c.shared == nil && c.folders != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")
 	registration.WorkerSteerSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ChatUploads = registration.MessageResources
@@ -1748,6 +1766,20 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	var wg sync.WaitGroup
 	operations := newDeviceOperations(child, c, token, conn)
 	operations.telemetry = samples
+	if registration.ReviewSupported {
+		wg.Go(func() {
+			timer := time.NewTicker(time.Hour)
+			defer timer.Stop()
+			for {
+				expireReviews(c, time.Now())
+				select {
+				case <-child.Done():
+					return
+				case <-timer.C:
+				}
+			}
+		})
+	}
 	defer func() {
 		cancel()
 		conn.Close()
@@ -1814,6 +1846,10 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		Reconcile: queue.reconcile, Accept: queue.accept,
 		Dispatch: func(j protocol.Job) { queue.submitDispatch(j, "") },
 		Handle: func(m protocol.Message) bool {
+			if m.Type == protocol.ReviewRequest && registration.ReviewSupported {
+				wg.Go(func() { _ = conn.Send(reviewReply(child, c, conn.generation, m)) })
+				return true
+			}
 			if m.Type == protocol.DeviceSecrets {
 				_ = conn.Send(store.Reply(m))
 				return true

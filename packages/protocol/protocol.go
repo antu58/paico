@@ -233,7 +233,35 @@ type WorkerDecisionPayload struct {
 // ProviderPool names only the credential source, never the job owner.
 const ProviderPool = "00000000000000000000000000000000"
 
+const (
+	ReviewOnly    = "review_only"
+	ReviewRequest = "workspace_review"
+	ReviewResult  = "workspace_review_result"
+)
+
+// Only owner inspection includes a redacted text preview.
+type WorkspaceReview struct {
+	Diff      string            `json:"diff,omitempty"`
+	ID        string            `json:"id"`
+	Version   string            `json:"version"`
+	Epoch     int64             `json:"epoch"`
+	Baseline  string            `json:"baseline"`
+	ExpiresAt int64             `json:"expires_at"`
+	Changes   []WorkspaceChange `json:"changes"`
+}
+type WorkspaceChange struct {
+	Path   string          `json:"path"`
+	Before *WorkspaceEntry `json:"before,omitempty"`
+	After  *WorkspaceEntry `json:"after,omitempty"`
+}
+type WorkspaceEntry struct {
+	Mode   uint32 `json:"mode"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
 type Job struct {
+	DeliveryMode  string                  `json:"delivery_mode,omitempty"`
+	TaskEpoch     int64                   `json:"task_epoch,omitempty"`
 	SecretRefs    []string                `json:"secret_refs,omitempty"`
 	AuthKind      string                  `json:"auth_kind,omitempty"`
 	TaskID        string                  `json:"task_id,omitempty"`
@@ -525,6 +553,7 @@ type WorkerUsage struct {
 
 type Message struct {
 	NodeVersion
+	ReviewSupported             bool                `json:"review_supported,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
 	ResolveModels               bool                `json:"resolve_models,omitempty"`
 	ManagedModels               bool                `json:"managed_models,omitempty"`

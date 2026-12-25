@@ -28,3 +28,9 @@
 - [自动] `PaiCoTests/SessionTitleTests/testConflict`、`testErrors`、`testScope` 核对会话增量冲突、过期回执、切号、临时会话和删除边界，失败保留输入，列表顺序、已读、消息、草稿和当前会话不变。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testSessionTitle` 在 iPhone、iPad 逐图检查中英文、深浅主题、预填选中、生成和撤销、保存后原标题原位替换，英文大字号下生成按钮实测热区至少 44 pt，键盘与系统导航按钮无遮挡，编辑其他会话保持原选择。
 - [人工必核] 窄屏与大字号下从当前会话更多、列表和记录长按、iPad 标签菜单打开，确认语音播报、中文选词、拖下关闭，另一台设备同步改名后须显示新标题且仅明确覆盖才提交，原阅读位置和输入区草稿不变。
+
+## 作品画布
+
+- [自动] `MessageResourceTests/testCanvasBoundary`、`testCanvasDebounce`、`testCanvasHandoff`：原生受控沙箱渲染，非法作品回退；快拖合并，重试不替换已冻结状态。
+- [实拍复核] `MessageResourceTests/testCanvasHostedCard`、`testCanvasViewer`、`testCanvasCore`：iPhone / iPad 逐张核对作品原卡、全屏预览与返回，深浅色按钮和整数滑杆不遮挡、选择保留。
+- [人工必核] 隔离 Core 点按钮、拖整数滑杆后核 PUT 保存；下条消息自动携带 `canvas_states`，ACK 后不重送。

@@ -166,6 +166,7 @@ Task 字段：`id,code,bot_id,bot_name,session_id,session_title,title,descriptio
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
 | list_tasks | `bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。IM 和 Webhook 不授予此操作 |
+| list_tasks 概览 | `overview:true` 可按派派、会话过滤，`limit` 默认 50、上限 100，以 `next_cursor` 续传 `cursor`。返回活跃任务及仍有设备执行、有效待决或待审包的任务，`total/running/queued/pending/reviews` 按授权全量统计，任务行列 `decision_ids/review_ids`；单行证据过多按任务 ID 续页合并。只读，无正文，不按任务状态推断设备在跑。 |
 | create_task | `title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 或 todo 排队 |
 | update_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status`；仅负责派派，blocked 只读，终态只能由主人通过 reopen 命令重开 |
 | ask_task | `task_id` 或 `task_code`、`question`、可选 `options` 与 `expected_version`，返回带原卡活动的 Task |
@@ -306,6 +307,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,node_id?,account_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
 | GET /workers；GET /workers/{id} | Worker 记录含 `user_id,id,task_id,bot_id,user_subject,session_id?,message_id?,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
+| POST /workers/{id}/review | 仅主人，`id` 即包 ID。派工指定 `delivery_mode:"review_only"` 与授权 `local_path`，要求支持隔离交付的在线物理设备。传 `{"action":"inspect"}` 读回基线、版本、代次、有效期及增改删前后模式和摘要；小文本附限长脱敏 diff，隐藏路径、二进制或已漂移内容不提供正文。传 `action:apply` 或 `discard` 须回传 `version` 与 `epoch`。已处置、过期、换代、撤权或冲突均拒绝，不自动重试。 |
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 

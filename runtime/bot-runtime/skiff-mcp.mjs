@@ -570,7 +570,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
 
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
-      if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"){
+      if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"&&!args.overview){
         const target=args.activity??args.task_id??args.task_code;
         const match=target?fresh.find(d=>d.refs.includes(target)):fresh.at(-1);
         if(match&&match.queries++>0){

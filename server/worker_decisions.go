@@ -218,6 +218,11 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 }
 
 func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decision workerDecision) {
+	err := t.QueryRowContext(ctx, `SELECT epoch FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID).Scan(&job.TaskEpoch)
+	if err != sql.ErrNoRows {
+		must(err)
+		job.DeliveryMode = protocol.ReviewOnly
+	}
 	job.Skills = []protocol.Skill{}
 	rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
 			JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version)

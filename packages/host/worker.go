@@ -175,7 +175,7 @@ func (c *Connection) FinishWorker(frame protocol.Message) {
 	}
 	if frame.Status == "canceled" {
 		failure := protocol.ExecutionFailure("execution_canceled", 0, false)
-		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason, Payload: frame.Payload}
+		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason}
 	} else if frame.Status == "failed" && frame.Failure == nil {
 		frame.Failure = protocol.LegacyFailure(frame.Log, false)
 	}

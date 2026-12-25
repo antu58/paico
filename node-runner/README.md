@@ -112,7 +112,8 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 - 副本模式在 `state_dir/worker-work/<worker_id>/merged` 执行。macOS 优先 APFS 克隆，Linux 优先 OverlayFS、fuse-overlayfs，再尝试 FICLONE；固定的容器绑定目录直接尝试克隆。不可克隆时独立复制，Windows 使用复制。实际模式见 `worker_result.payload.isolation_mode`（`apfs_cow`、`overlay`、`fuse-overlayfs`、`reflink_cow` 或 `copy_fallback`）。Linux 不为挂载提权。Overlay 的只读底层指向原目录，其他写者的更改可能在读取时可见。
 - 先比较卷，再分批检查元数据。跨卷、超出 2 万项、512 MiB 或深度边界，或发现套接字、命名管道时，具备独立托管主目录及原生写沙箱的 Codex、Agy、Claude Code 和 macOS Gemini CLI 可在本次授权目录互斥直连（`direct_locked`），不复制、哈希或发布整棵目录。直连与同授权根的快照、回写及其他直连互斥；写入立即生效，失败或取消不回滚。权限错误、已识别的越界链接和撤权不触发降级。
 - 副本单次扫描最多 25 万个条目、32 GiB、128 层；拒绝越界链接、外部 Git 目录指针及设备、管道等特殊文件。扫描成本随条目数和内容字节数增长。工作区隔离不是同用户恶意进程的系统级访问控制。
-- 副本以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
+- 副本以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。默认成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
+- macOS / Linux 物理节点可选 `delivery_mode:"review_only"`，必须指定授权目录；不允许降级直连。成功后在 `state_dir/worker-reviews/<worker_id>` 封存增量，七天内可由主人[查看、合入或丢弃](../server/README.md#对话提问卡片与执行路由)。合入复用原锁、冲突检查和逐文件回滚，整包拒绝含 `.git` 元数据的变更。未处置包过期后在连接或每小时清理。隔离交付只是不自动回写原目录，**不禁止工具向远端推送**。
 - 选测：`go test -race -count=1 ./node-runner ./packages/host -run '^Test(WorkerIsolation.*|WorkerLoadAdmission|WorkerUnconfirmedExit|WorkerLaunchCircuit|WorkerProcessTreeCancellation|Workspace.*|Linux.*|MaxWorkLoadPercent|QuotaCPU|WorkingFoldersRevoke)$'`。Linux 另在非 root、去除全部能力和禁止提升权限的容器中验回退。
 
 ### 本机 Codex/Agy 原生项目归属

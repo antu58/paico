@@ -118,7 +118,7 @@ func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n 
 					switch {
 					case status == "canceled":
 						item.Status = "canceled"
-					case (status == "queued" || status == "running") && pending:
+					case (status == "queued" || status == "running") && pending && (n.reviewSupported || !exists(ctx, t, "SELECT FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'", user, item.WorkerID)):
 						item.Status = "proceed"
 					}
 				}
@@ -158,8 +158,9 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT c.payload FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
         WHERE c.user_id=$1 AND c.node_id=$2 AND c.delivered_at IS NULL
+ AND ($3 OR c.payload#>>'{job,delivery_mode}' IS NULL)
           AND ((c.command_type='worker_resume' AND w.status IN ('queued','running')) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
-        ORDER BY c.created_at,c.id`, user, node)
+        ORDER BY c.created_at,c.id`, user, node, n.reviewSupported)
 	if err != nil {
 		log.Printf("read pending worker commands: %v", err)
 		return false

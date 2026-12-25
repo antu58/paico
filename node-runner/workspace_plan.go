@@ -41,7 +41,10 @@ func workspaceCode(err error) string {
 
 // Direct writes require both a private managed profile and a native write
 // sandbox. Never turn an access error or an unsafe link into a bypass.
-func (e engine) allowsDirect(source string, err error) bool {
+func (e engine) allowsDirect(source, delivery string, err error) bool {
+	if delivery != "" {
+		return false
+	}
 	if err != errWorkspaceLimit && err != errWorkspaceSpecial && err != syscall.EXDEV {
 		return false
 	}

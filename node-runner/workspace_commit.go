@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/antu58/paico/packages/protocol"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,9 +15,10 @@ import (
 )
 
 type workspaceReceipt struct {
-	Mode      string   `json:"isolation_mode,omitempty"`
-	Conflicts []string `json:"conflicts,omitempty"`
-	Evidence  string   `json:"evidence,omitempty"`
+	Review    *protocol.WorkspaceReview `json:"review,omitempty"`
+	Mode      string                    `json:"isolation_mode,omitempty"`
+	Conflicts []string                  `json:"conflicts,omitempty"`
+	Evidence  string                    `json:"evidence,omitempty"`
 }
 
 func workspaceDiff(before, after tree) []string {
@@ -123,19 +125,9 @@ func (w *taskWorkspace) preserve(ctx context.Context, c config, id string, src *
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	var deleted []string
-	for _, p := range changes {
-		if v, ok := after[p]; ok {
-			target := filepath.Join(dir, "files", p)
-			if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-				return err
-			}
-			if err = stageEntry(ctx, src, p, target, v); err != nil {
-				return err
-			}
-		} else {
-			deleted = append(deleted, p)
-		}
+	deleted, err := stageChanges(ctx, dir, src, after, changes)
+	if err != nil {
+		return err
 	}
 	b, err := json.Marshal(struct{ Conflicts, Changed, Deleted []string }{receipt.Conflicts, changes, deleted})
 	if err != nil {
@@ -148,6 +140,48 @@ func (w *taskWorkspace) preserve(ctx context.Context, c config, id string, src *
 	return nil
 }
 
+func stageChanges(ctx context.Context, dir string, src *os.Root, after tree, changes []string) ([]string, error) {
+	if err := os.Mkdir(filepath.Join(dir, "files"), 0700); err != nil {
+		return nil, err
+	}
+	var deleted []string
+	for _, p := range changes {
+		if v, ok := after[p]; ok {
+			target := filepath.Join(dir, "files", p)
+			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return nil, err
+			}
+			if err := stageEntry(ctx, src, p, target, v); err != nil {
+				return nil, err
+			}
+		} else {
+			deleted = append(deleted, p)
+		}
+	}
+	return deleted, nil
+}
+
+// Live lower edits can also survive as ordinary copied files after suspension.
+func (w *taskWorkspace) lowerOnly(name string, after tree) bool {
+	if w.unmount == nil {
+		v, ok := w.lower[name]
+		return ok && v == after[name]
+	}
+	for p := name; p != "."; p = filepath.Dir(p) {
+		upper := filepath.Join(filepath.Dir(w.dir), "upper", p)
+		if _, err := os.Lstat(upper); !os.IsNotExist(err) {
+			return false
+		}
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(upper), ".wh."+filepath.Base(p))); !os.IsNotExist(err) {
+			return false
+		}
+		if _, exists := after[filepath.Dir(p)]; exists {
+			break
+		}
+	}
+	return true
+}
+
 func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approved, generation string, receipt *workspaceReceipt) error {
 	if existingProjectDir(w.dir) != w.dir {
 		return os.ErrInvalid
@@ -157,29 +191,10 @@ func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approv
 		return err
 	}
 	changes := workspaceDiff(w.base, after)
-	if w.unmount != nil {
-		// Overlay lower changes by another writer are not worker edits.
-		changes = slices.DeleteFunc(changes, func(name string) bool {
-			upper := filepath.Join(filepath.Dir(w.dir), "upper", name)
-			if _, e := os.Lstat(upper); !os.IsNotExist(e) {
-				return false
-			}
-			if _, e := os.Lstat(filepath.Join(filepath.Dir(upper), ".wh."+filepath.Base(name))); !os.IsNotExist(e) {
-				return false
-			}
-			_, inLower := after[name]
-			// A deleted subtree can have a single whiteout at its root.
-			if !inLower {
-				for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
-					if _, ok := after[dir]; !ok {
-						return false
-					}
-				}
-			}
-			return true
-		})
+	if w.unmount != nil || w.lower != nil {
+		changes = slices.DeleteFunc(changes, func(path string) bool { return w.lowerOnly(path, after) })
 	}
-	if len(changes) == 0 {
+	if len(changes) == 0 && w.reviewEpoch == 0 {
 		return ctx.Err()
 	}
 	src, err := os.OpenRoot(w.dir)
@@ -187,6 +202,18 @@ func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approv
 		return err
 	}
 	defer src.Close()
+	return c.withWorkspace(ctx, generation, target, approved, func(dst *os.Root, fi fs.FileInfo) error {
+		if !os.SameFile(fi, w.original) {
+			return grantRequired
+		}
+		if w.reviewEpoch > 0 {
+			return w.seal(ctx, c, id, target, generation, src, dst, after, changes, receipt)
+		}
+		return w.merge(ctx, c, id, src, dst, after, changes, receipt)
+	})
+}
+
+func (c config) withWorkspace(ctx context.Context, generation, target, approved string, fn func(*os.Root, fs.FileInfo) error) error {
 	lock := c.workspaceLock(generation)
 	if lock == nil {
 		return grantRequired
@@ -199,17 +226,23 @@ func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approv
 	}
 	c.folders.RLock()
 	defer c.folders.RUnlock()
-	if c.grantLocked(approved) != generation || c.grantLocked(w.source) != generation || existingProjectDir(target) != approved || existingProjectDir(w.source) != w.source {
+	if c.grantLocked(approved) != generation || existingProjectDir(target) != approved || existingProjectDir(approved) != approved {
 		return grantRequired
 	}
-	dst, err := os.OpenRoot(w.source)
+	dst, err := os.OpenRoot(approved)
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	if fi, e := dst.Stat("."); e != nil || !os.SameFile(fi, w.original) {
+	fi, err := dst.Stat(".")
+	if err != nil {
 		return grantRequired
 	}
+	return fn(dst, fi)
+}
+
+func (w *taskWorkspace) merge(ctx context.Context, c config, id string, src, dst *os.Root, after tree, changes []string, receipt *workspaceReceipt) error {
+	var err error
 	receipt.Conflicts = w.conflicts(ctx, dst, changes, after)
 	if err = ctx.Err(); err != nil {
 		return err
@@ -219,6 +252,9 @@ func (w *taskWorkspace) commit(ctx context.Context, c config, id, target, approv
 		if len(receipt.Conflicts) == 0 {
 			return err
 		}
+	}
+	if w.reviewEpoch > 0 {
+		return errReviewConflict
 	}
 	if e := w.preserve(ctx, c, id, src, after, changes, receipt); e != nil {
 		return e

@@ -23,3 +23,9 @@
 - [自动] `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'memory update'` 验证工作台、历史分页与消息增量按消息 ID 去重，空正文保留，乱序按时间展示，同刻含记忆更新时按 ID 排序，跨多页重叠只显示一次。只有成功的系统消息可显示非零数量，负数、缺项、失败、普通系统消息、旧提示及派派详情失效事件均不触发。跨账号、会话隔离，重连和回前台不重复，不打断同一流式气泡、不滚动抢焦点、不改预览或未读、不弹通知。
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐张检查 Chrome 与 Electron 浅深、中英文、分栏与窄列大字。胶囊相对聊天列居中，前后留白，单类、双类按添加、更正、移除排列，三类或宽度不足显示合计，读屏含完整分类。文字自然换行，无裁切、图标、操作栏或重复提示。
 - [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆变化仍使旧的详情读取失效。
+
+## 作品画布
+
+- [自动] `canvasSurface.test.ts`、`canvasState.test.ts`、`App.test.tsx -t 718`：沙箱渲染只接受授权实例；按钮、整数滑杆切换与全屏返回不丢状态，丢 ACK 保留冻结快照。
+- [实拍复核] `node apps/web/test/canvas-preview.cjs --check`：逐张核对 samples 双作品、narrow 窄屏深色重试、chart 全屏无裁切；离线模拟回执不算真实发送。
+- [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。
