@@ -87,6 +87,49 @@ class SeatLoginTest {
         assertEquals(2, paths.count { it == "/api/v1/test" })
     }
 
+    @Test fun subscriptionUsesOnlyExactStaticMethodAndPath() = runBlocking {
+        val route = "/api/example"
+        val allowed = setOf("GET $route", "POST $route/check")
+        assertTrue(seatSubscriptionRequests.isEmpty())
+        assertTrue(allowed.permitsSubscription(route, "GET"))
+        assertTrue(allowed.permitsSubscription("$route/check", "POST"))
+        for (method in listOf("POST", "get", " GET", "GET ", "GET /api")) {
+            assertFalse(allowed.permitsSubscription(route, method))
+        }
+        for (path in listOf("$route/other", "${route}2", "/api/Example", "/api/exam")) {
+            assertFalse(allowed.permitsSubscription(path, "GET"))
+        }
+        for (path in listOf("//other.example/api/example", "https://other.example/api/example", "$route/",
+            "/api//example", "/api/./example", "/api/path/../example", "/api/%65xample", "/api/\\example",
+            "$route?q=1", "$route#fragment", "$route\n")) {
+            assertFalse((allowed + "GET $path").permitsSubscription(path, "GET"))
+        }
+        open()
+        assertTrue(runCatching { auth.request(route) }.isFailure)
+        assertEquals(listOf("/api/me"), paths)
+    }
+
+    @Test fun subscriptionResponseCannotEscapeCancellation() = runBlocking {
+        open()
+        val started = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<Unit>()
+        val result = async {
+            runCatching {
+                login.whilePending {
+                    started.complete(Unit)
+                    reply.await()
+                    json("ok" to true)
+                }
+            }
+        }
+        started.await()
+        handle = { _, _ -> throw IOException("Offline") }
+        login.cancel()
+        reply.complete(Unit)
+        assertTrue(result.await().exceptionOrNull() is CancellationException)
+        assertTrue(runCatching { login.whilePending { error("Unexpected access") } }.exceptionOrNull() is CancellationException)
+    }
+
     @Test fun swapWaitsForMatchingCommitOnlyAndRejectsOutOfOrderSnapshots() = runBlocking {
         open()
         val devices = login.snapshot!!.devices

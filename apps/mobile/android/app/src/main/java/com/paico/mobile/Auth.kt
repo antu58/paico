@@ -311,6 +311,12 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     internal val publicTransport = transport.withUpgradeGate { upgradeRequired.value = true }
     @Volatile internal var onSeatRequired: (() -> Unit)? = null
     @Volatile internal var restricted = false
+    @Volatile internal var pendingSeat: SeatLogin? = null
+
+    private fun pendingRequest(path: String, method: String) =
+        path == "/api/me" && method == "GET" ||
+            pendingSeat?.pending == true && seatSubscriptionRequests.permitsSubscription(path, method)
+
     private val clientHeaders = buildMap {
         put("X-Skiff-Client", "android")
         if (tablet) put("X-Skiff-Device-Kind", "tablet")
@@ -324,8 +330,10 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
 
     private val http = Transport { path, method, body, headers ->
         val owner = ownerGeneration
-        if (restricted && path != "/api/me" && path != "/api/logout" && path != "/oauth2/token" && !path.startsWith(SEAT_PATH))
-            throw CancellationException("Waiting for a seat")
+        if (restricted && !pendingRequest(path, method) && "$method $path" !in setOf(
+            "POST /api/logout", "POST /oauth2/token", "GET $SEAT_PATH", "POST $SEAT_PATH/swap",
+            "POST $SEAT_PATH/cancel", "POST $SEAT_PATH/logout"
+        )) throw CancellationException("Waiting for a seat")
         try {
             val reply = publicTransport.send(path, method, body, headers + clientHeaders + ("Accept-Language" to acceptLanguage()))
             if (path == "/api/me" && onSeatRequired != null && !restricted && reply.value.isJsonObject && reply.value.asJsonObject.obj("seat")?.str("status") == "pending")
@@ -540,9 +548,11 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             if (sessions.value == current) delay(15_000)
         }
     }
-    internal suspend fun <T> authorized(replay: Boolean = true, owner: Long? = null, allowRestricted: Boolean = false, send: suspend (String) -> T): T {
+    internal suspend fun <T> authorized(send: suspend (String) -> T): T = authorized(true, null, send = send)
+
+    private suspend fun <T> authorized(replay: Boolean, owner: Long?, path: String = "", method: String = "", send: suspend (String) -> T): T {
         val current = active(owner = owner)
-        if (restricted && !allowRestricted) throw CancellationException("Waiting for a seat")
+        if (restricted && !pendingRequest(path, method)) throw CancellationException("Waiting for a seat")
         return try { send(current.token) } catch (e: ApiFailure) {
             if (e.status != 401 || !replay) throw e
             send(active(current.token, owner).token)
@@ -692,7 +702,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
 
         private suspend fun load(path: String, range: LongRange?, receive: (Response) -> Unit) {
-            authorized<Unit>(owner = owner) { token ->
+            authorized<Unit>(replay = true, owner = owner) { token ->
                 suspendCancellableCoroutine { continuation ->
                     val request = attachmentRequest(path, token).header("Cache-Control", "no-store").apply {
                         if (range != null) header("Range", "bytes=${range.first}-${range.last}")
@@ -768,13 +778,17 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?,
                                    extra: Map<String, String> = emptyMap()): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val sensitive = owner != null || path == "/api/me" || path.endsWith("/chat") ||
+        val subscription = seatSubscriptionRequests.permitsSubscription(path, method)
+        val sensitive = subscription || owner != null || path == "/api/me" || path.endsWith("/chat") ||
             (method == "PATCH" && body?.has("chat") == true)
-        return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner, allowRestricted = path == "/api/me") { token ->
+        val login = if (subscription) pendingSeat ?: throw CancellationException() else null
+        return authorized(!sensitive || method == "GET" && !path.nodeMaintenance(), if (subscription) ownerGeneration else owner, path, method) { token ->
+            if (login != null && !login.pending) throw CancellationException()
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
             headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
             val reply = http.send(path, method, body?.toString(), headers)
+            if (login != null && !login.pending) throw CancellationException()
             if (path.substringBefore('?').endsWith("/topics")) check(reply.status == if (method == "POST") 201 else 200)
             if (path.registersModel(method)) check(reply.status == 200)
             if (path.endsWith("/topic-split") || path.endsWith("/topic")) check(reply.status == 200)

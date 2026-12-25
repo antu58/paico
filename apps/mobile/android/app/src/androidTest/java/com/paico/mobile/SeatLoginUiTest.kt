@@ -90,10 +90,12 @@ class SeatLoginUiTest {
                 }
             }
             var late: (() -> Unit)? = null
+            var slotModel: AppModel? = null
             val model = compose.runOnUiThread {
                 ViewModelProvider(compose.activity, viewModelFactory {
                     initializer {
                         AppModel(app, gateway, transport, seatSubscription = if (!extension) null else { close, confirmed ->
+                            slotModel = ViewModelProvider(compose.activity)[AppModel::class.java]
                             late = confirmed
                             TextButton(close) { Text("Close") }
                             TextButton(confirmed) { Text("Confirm") }
@@ -119,6 +121,7 @@ class SeatLoginUiTest {
                     val count = paths.size
                     compose.onNodeWithText("升级套餐").performClick()
                     compose.onNodeWithText("Close").performClick()
+                    assertSame(model, slotModel)
                     compose.runOnIdle { late!!() }
                     assertEquals(count, paths.size)
                     compose.onNodeWithText("升级套餐").performClick()

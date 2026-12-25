@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 
 import android.app.Application
@@ -222,6 +223,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             Language.system -> Locale.getDefault().toLanguageTag()
         }
     }
+    internal suspend fun seatSubscriptionRequest(path: String, method: String = "GET", body: JsonObject? = null): JsonElement {
+        require(seatSubscriptionRequests.permitsSubscription(path, method))
+        val login = seatLogin ?: throw CancellationException()
+        return login.whilePending { auth.request(path, method, body) }
+    }
+
     internal var usageRefresh by mutableLongStateOf(0)
         private set
     internal suspend fun tokenUsage(days: Int) = repository?.tokenUsage(days) ?: throw ApiFailure(401)

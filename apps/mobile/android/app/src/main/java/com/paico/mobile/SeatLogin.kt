@@ -8,6 +8,14 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.*
 import java.time.Instant
 
+// Registered at build time. Neither a server response nor a renderer can grant a route.
+internal val seatSubscriptionRequests: Set<String> = emptySet()
+private val subscriptionRoute = Regex("[A-Z]+ /api/[a-zA-Z0-9_~-]+(?:/[a-zA-Z0-9_~-]+)*")
+internal fun Set<String>.permitsSubscription(path: String, method: String): Boolean {
+    val key = "$method $path"
+    return key in this && subscriptionRoute.matches(key)
+}
+
 internal const val SEAT_PATH = "/api/v1/seats"
 internal fun JsonObject.seatRequired() = str("code") == "seat_pending" || str("error") == "seat_pending"
 
@@ -68,6 +76,13 @@ internal class SeatLogin(
     var cancelling by mutableStateOf(false)
         private set
 
+    internal val pending get() = listening && !admitted && snapshot != null
+
+    internal suspend fun <T> whilePending(request: suspend () -> T): T {
+        if (!pending) throw CancellationException()
+        return try { request() } finally { if (!pending) throw CancellationException() }
+    }
+
     suspend fun start(visible: Boolean) {
         this.visible = visible
         val token = auth.sessions.value ?: throw SessionExpired()
@@ -87,6 +102,7 @@ internal class SeatLogin(
         when (seat.text("status")) {
             "active" -> admit()
             "pending" -> {
+                auth.pendingSeat = this
                 if (attempt != null) snapshot = runCatching { seat.pendingSnapshot() }.getOrNull()
                 if (snapshot == null) load()
             }
@@ -100,6 +116,7 @@ internal class SeatLogin(
     private fun admit() {
         if (!listening || admitted) return
         admitted = true
+        auth.pendingSeat = null
         auth.restricted = false
         snapshot = null
         ready(account)
@@ -241,6 +258,7 @@ internal class SeatLogin(
 
     fun close() {
         closed = true
+        if (auth.pendingSeat === this) auth.pendingSeat = null
         stream?.cancel()
         mutation?.cancel()
         read?.cancel()
