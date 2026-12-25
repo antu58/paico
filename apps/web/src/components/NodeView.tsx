@@ -112,8 +112,9 @@ function DeviceDetail({
       void desktop?.runnerStatus().then(r=>{if(live&&!runnerBusy.current&&revision===runnerRevision.current)setRunnerState(r);}).catch(()=>{});
     };
     const foreground=()=>{if(!document.hidden)sync();};
+    const unsubscribe=desktop.onRunnerChange?.(sync);
     sync();window.addEventListener("focus",foreground);window.addEventListener("pageshow",foreground);document.addEventListener("visibilitychange",foreground);
-    return()=>{live=false;window.removeEventListener("focus",foreground);window.removeEventListener("pageshow",foreground);document.removeEventListener("visibilitychange",foreground);};
+    return()=>{live=false;unsubscribe?.();window.removeEventListener("focus",foreground);window.removeEventListener("pageshow",foreground);document.removeEventListener("visibilitychange",foreground);};
   },[node.node_id,node.online,node.device_type,busy,connected]);
   const [agentDraft, setAgentDraft] = useState<Agent | null>(null);
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
@@ -127,8 +128,10 @@ function DeviceDetail({
   const folders = caps.working_folders && device.online;
   const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const {signIn,dialog}=useAgentLogin(node,state.account?.user_id,lang,manageable && device.supports_terminal);
-  const update=useClientUpdate(node.node_update?.self_update !== true ?
-    {...node,node_update:undefined} : node,!!state.offline,lang,onUpdateAccepted,pending);
+  const update=useClientUpdate({...node,
+    node_update:node.node_update?.self_update ? node.node_update : undefined,
+    update_status:writable && runnerState?.draining ? "draining" : node.update_status,
+  },!!state.offline,lang,onUpdateAccepted,pending);
   const modelDefaults = device.model_catalog !== undefined || device.default_chat_model !== undefined || device.default_worker_model !== undefined;
   const desktopAgents = manageable && writable && caps.manage_cli;
   const canAdd = manageable && (desktopAgents || caps.probe_agents);

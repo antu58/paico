@@ -482,7 +482,7 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 
 主人可直接调用 `POST /api/v1/nodes/{nodeId}/update`（空请求体或 `{}`），向支持 `self_update` 的在线桌面发送更新指令，不生成会话确认卡。成功返回 202 `{"node_id":"<nodeId>","status":"checking"}`；请求无效返回 400，设备不存在或不属于本人返回 404，离线、不支持、连接失效或正在更新返回 409 `{"error":"..."}`。
 
-仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。每次都须在原会话的 workspace-action 卡确认，重连后旧卡失效。Linux 无头设备须在本机手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。draining / installing 拒绝新执行及传输，现有任务和文件传输结束后才替换。
+仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。每次都须在原会话的 workspace-action 卡确认，重连后旧卡失效。Linux 无头设备须在本机手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。draining / installing 拒绝新执行及传输。桌面界面重启保留本机执行，执行程序变化时等现有任务和文件传输结束后再切换。
 
 [DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。
 

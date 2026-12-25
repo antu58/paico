@@ -203,7 +203,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	ctx := context.Background()
 	// Register under the user lock, and fence the previous connection.
 	var old *nodeConn
-	blocked := false
+	blocked, revoked := false, false
 	func() {
 		a.registerMu.Lock()
 		defer a.registerMu.Unlock()
@@ -219,7 +219,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				return
 			}
 			if exists(ctx, t, "SELECT 1 FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2 AND expires_at>now() AND expires_at>=$3", p.UserID, nid, p.Expires) {
-				blocked = true
+				blocked, revoked = true, true
 				return
 			}
 			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
@@ -274,6 +274,9 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		a.nodesMu.Unlock()
 	}()
 	if blocked {
+		if revoked {
+			revokeDevice(ws)
+		}
 		return
 	}
 	if old != nil {

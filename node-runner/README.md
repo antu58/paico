@@ -12,6 +12,8 @@
 
 支持 `self_update` 的桌面节点只转发当前连接代次的 `trigger_update`。主人可[远程手动更新](../docs/okf/services/设备节点与Agent执行器.md#设备配置与客户端更新)，派派发起须经原卡确认。下载、校验和重启由桌面端完成。
 
+桌面端以 `-desktop-control` 独立启动。每个 `userData` 只允许一个实例，原子写入私有 `runner-instance.json`（0600）。回环控制连接双向核验每次启动的随机凭据、实例记录与目录，账号和节点绑定一致后才可续票；不按文件中的 PID 发信号。控制连接断开不影响云端连接。排空时拒绝新派工和新轮次，保留待决、续跑、结果与文件传输；支持远程更新的设备还须收到当前连接的 `update_idle`。显式停止与撤权不等待排空。
+
 ## Worker 生命周期与结果
 
 - 协商支持里程碑且未挂载设备密钥时，执行器可在独立助手消息中提交 [冻结事实](../runtime/bot-runtime/README.md#任务与动态)：`type=worker_milestone`，仅含 `milestone_key/version/digest/summary`。节点绑定连接代次、作业和递增序号，不解析工具日志猜测进度。里程碑不挂起进程，也不替代终态。
@@ -58,7 +60,7 @@ Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重�
 
 Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 禁用工具与扩展。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。
 
-工作文件夹不是聊天前提。限本机受保护的守护进程 stdin 每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
+工作文件夹不是聊天前提。本机受保护的控制通道（独立 Server 用 stdin）每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
 
 桌面与 Server 共用 `packages/host`。受限对话进程没有任意文件、命令或 MCP 权限；宿主统一维护 `AGENTS.md` 与 `CLAUDE.md`。模型仅用 `remember_fact` 和 `forget_fact` 更新记忆，`read_memory_index` 只读 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。用户工作文件夹仍需单独授权。
 

@@ -1686,6 +1686,7 @@ launchStep:
 }
 
 type tokenSource struct {
+	control     *desktopControl
 	starts      sync.Map
 	registered  atomic.Bool
 	local       config
@@ -1716,6 +1717,7 @@ func (t *tokenSource) read(r io.Reader) {
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		var update struct {
+			Control      string         `json:"control"`
 			Token        string         `json:"token"`
 			UpdateStatus string         `json:"update_status"`
 			ConnectionID string         `json:"connection_id"`
@@ -1726,11 +1728,14 @@ func (t *tokenSource) read(r io.Reader) {
 			Folders      *folderRequest `json:"folders"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &update) == nil {
+			if t.control != nil && update.Control != "" {
+				t.control.command(update.Control)
+			}
 			t.set(update.Token)
 			if validID.MatchString(update.ToolboxID) && t.local.toolbox != nil && t.registered.Load() {
 				rows := t.local.toolboxStatus()
 				data, _ := json.Marshal(rows)
-				fmt.Println("SKIFF_TOOLBOX", update.ToolboxID, string(data))
+				fmt.Fprintln(t.output(), "SKIFF_TOOLBOX", update.ToolboxID, string(data))
 			}
 			if update.Folders != nil {
 				t.handleFolders(*update.Folders)
@@ -1739,7 +1744,7 @@ func (t *tokenSource) read(r io.Reader) {
 				_ = c.Send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
 			}
 			if update.CacheID != "" {
-				respondCacheMaintenance(t.maintenance, update.CacheID, update.CacheAction)
+				t.respondCacheMaintenance(update.CacheID, update.CacheAction)
 			}
 		}
 	}
@@ -1802,6 +1807,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	var wg sync.WaitGroup
 	operations := newDeviceOperations(child, c, token, conn)
 	operations.telemetry = samples
+	operations.output = tokens.output()
 	if registration.ReviewSupported {
 		wg.Go(func() {
 			timer := time.NewTicker(time.Hour)
@@ -1859,12 +1865,25 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		}
 		defer kernel.Close()
 	}
-	if registration.SelfUpdate && validID.MatchString(generation) {
+	selfUpdate := registration.SelfUpdate && validID.MatchString(generation)
+	if selfUpdate {
 		tokens.updater.Store(conn)
-		fmt.Println("SKIFF_UPDATE registered", generation)
+	}
+	if ctrl := tokens.control; ctrl != nil {
+		operations.kernel = kernel
+		operations.config.SelfUpdate = selfUpdate
+		ctrl.operations.Store(operations)
+		defer ctrl.operations.Store(nil)
+		if ctrl.draining.Load() {
+			ctrl.cancel()
+			return nil
+		}
+	}
+	if selfUpdate {
+		fmt.Fprintln(tokens.output(), "SKIFF_UPDATE registered", generation)
 		defer func() {
 			tokens.updater.Store(nil)
-			fmt.Println("SKIFF_UPDATE disconnected", generation)
+			fmt.Fprintln(tokens.output(), "SKIFF_UPDATE disconnected", generation)
 		}()
 	}
 	wg.Go(func() {
@@ -1880,7 +1899,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			return samples.heartbeat(conn, message)
 		},
 		Reconcile: queue.reconcile, Accept: queue.accept,
-		Dispatch: func(j protocol.Job) { queue.submitDispatch(j, "") },
+		Dispatch: func(j protocol.Job) { operations.dispatch(queue, j) },
 		Handle: func(m protocol.Message) bool {
 			if m.Type == protocol.ReviewRequest && registration.ReviewSupported {
 				wg.Go(func() { _ = conn.Send(reviewReply(child, c, conn.generation, m)) })
@@ -1898,9 +1917,13 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 					_ = conn.Send(protocol.Message{Type: "update_status", Status: "failed", Error: "remote update unsupported"})
 				} else if m.ConnectionID == conn.generation && conn.generation != "" {
 					if m.Type == "trigger_update" {
-						fmt.Println("SKIFF_UPDATE trigger", conn.generation)
-					} else if validID.MatchString(m.RequestID) && operations.idleForUpdate() {
-						fmt.Println("SKIFF_UPDATE idle", conn.generation, m.RequestID)
+						if _, err := fmt.Fprintln(tokens.output(), "SKIFF_UPDATE trigger", conn.generation); err != nil {
+							_ = conn.Send(protocol.Message{Type: "update_status", Status: "failed", Error: "desktop unavailable"})
+						}
+					} else if ctrl := tokens.control; ctrl != nil {
+						ctrl.confirmIdle(m.RequestID)
+					} else if validID.MatchString(m.RequestID) && !operations.health(false).Busy {
+						fmt.Fprintln(tokens.output(), "SKIFF_UPDATE idle", conn.generation, m.RequestID)
 					}
 				}
 				return true
@@ -1920,6 +1943,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	})
 }
 func main() {
+	detached := flag.Bool("desktop-control", false, "use authenticated detached desktop control")
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")
 	probeLocalOnly := flag.Bool("probe-local-only", false, "with -probe-agents, scan local metadata without running Agent CLIs")
 	file := flag.String("config", "", "path to local JSON config")
@@ -1987,15 +2011,34 @@ func main() {
 		tokens.local = c
 		tokens.maintenance = &desktopCacheMaintenance{stateDir: c.StateDir, stateInfo: info}
 	}
-	go func() {
-		tokens.read(os.Stdin)
-		// Electron owns this pipe. EOF also covers crashes and Windows shutdown.
-		if c.DeviceType == "desktop" && (c.SelfUpdate || os.Getenv("PAICO_MANAGED_HOME") != "") {
-			cancel()
+	if *detached {
+		if tokens.local.DeviceType != "desktop" {
+			log.Fatal("detached control requires a desktop profile")
 		}
-	}()
+		ctrl, err := listenDesktop(tokens, cancel)
+		if err != nil {
+			log.Fatal("desktop control unavailable")
+		}
+		defer ctrl.close()
+	} else {
+		go func() {
+			tokens.read(os.Stdin)
+			if c.DeviceType == "desktop" && (c.SelfUpdate || os.Getenv("PAICO_MANAGED_HOME") != "") {
+				cancel()
+			}
+		}()
+	}
 	for ctx.Err() == nil {
 		if err = connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
+			if ctrl := tokens.control; ctrl != nil {
+				if deviceRevoked(err) {
+					fmt.Fprintln(ctrl, "SKIFF_REVOKED")
+					return
+				}
+				if ctrl.draining.Load() {
+					return
+				}
+			}
 			log.Printf("connection lost: %v", err)
 		}
 		select {

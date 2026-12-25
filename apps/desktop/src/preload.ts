@@ -117,6 +117,11 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   writeUserAvatarCache: (userId: string, sha256: string, bytes: Uint8Array): Promise<boolean> => ipcRenderer.invoke("skiff:user-avatar-cache-write", userId, sha256, bytes),
   clearUserAvatarCache: (userId?: string, keepSha256?: string | null): Promise<boolean> => ipcRenderer.invoke("skiff:user-avatar-cache-clear", userId, keepSha256),
   runnerStatus: () => ipcRenderer.invoke("skiff:runner-status"),
+  onRunnerChange: (listener:()=>void) => {
+    const receive=()=>listener();
+    ipcRenderer.on("skiff:runner-change",receive);
+    return ()=>ipcRenderer.off("skiff:runner-change",receive);
+  },
   skillCacheStats: (): Promise<SkillCacheStats> => ipcRenderer.invoke("skiff:skill-cache-stats"),
   clearSkillCache: (): Promise<SkillCacheResult> => ipcRenderer.invoke("skiff:skill-cache-clear"),
   configureRunner: (config: unknown) =>

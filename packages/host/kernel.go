@@ -64,6 +64,7 @@ type Kernel struct {
 	turns            map[string]*localTurn
 	nightly          map[string]*upkeep
 	prefixes         map[string]memoryPrefix
+	draining         bool
 }
 
 func nonce() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -91,6 +92,28 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 	})
 	return k, nil
 }
+
+// Already accepted offers can still start. A turn remains active through
+// TurnCommitted, including any tool approval and memory commit.
+func (k *Kernel) ActiveTurns(drain bool) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.draining = k.draining || drain
+	count := len(k.turns) + len(k.setups)
+	now := time.Now()
+	for _, r := range k.offers {
+		if now.Before(r.offer.Deadline) {
+			count++
+		}
+	}
+	for _, n := range k.nightly {
+		if now.Before(n.deadline) {
+			count++
+		}
+	}
+	return count
+}
+
 func (k *Kernel) Close() {
 	k.stop()
 	k.wg.Wait()
@@ -307,6 +330,10 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	case protocol.UpkeepResult:
 		k.applyNight(m, p)
 	case protocol.TurnOffer:
+		if k.draining {
+			k.reply(m, protocol.TurnReady, protocol.TurnReadyPayload{Code: protocol.CodeHostInitializing})
+			return true
+		}
 		var o protocol.TurnOfferPayload
 		now := time.Now()
 		for id, r := range k.offers {

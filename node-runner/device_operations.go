@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 	pty "github.com/aymanbagabas/go-pty"
 )
@@ -97,6 +98,10 @@ type incomingTransfer struct {
 }
 
 type deviceOperations struct {
+	admission       sync.Mutex
+	draining        bool
+	kernel          *host.Kernel
+	output          io.Writer
 	resources       resourceReceivers
 	resourceToken   string
 	ctx             context.Context
@@ -120,7 +125,7 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 		c.discovery = &agentDiscovery{box: c.toolbox}
 	}
 	return &deviceOperations{
-		ctx: ctx, conn: conn, resourceToken: token,
+		ctx: ctx, conn: conn, resourceToken: token, output: os.Stdout,
 		config:          c,
 		progressReaders: make(chan struct{}, 16),
 		probeReaders:    make(chan struct{}, 4),
@@ -128,33 +133,45 @@ func newDeviceOperations(ctx context.Context, c config, token string, conn *conn
 	}
 }
 
-func (d *deviceOperations) idleForUpdate() bool {
-	if !d.conn.Idle(func() bool {
-		if b := d.config.toolbox; b != nil {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			for _, op := range b.operations {
-				if op.cancel != nil {
-					return false
-				}
-			}
-		}
-		return true
-	}) {
-		return false
+func (d *deviceOperations) health(drain bool) desktopHealth {
+	d.admission.Lock()
+	defer d.admission.Unlock()
+	d.draining = d.draining || drain
+	h := desktopHealth{Draining: d.draining, Workers: d.conn.ActiveWorkerIDs()}
+	if d.kernel != nil {
+		h.Turns = d.kernel.ActiveTurns(d.draining)
 	}
 	d.mu.Lock()
-	active := len(d.transfers) + len(d.sessions)
+	h.Transfers = len(d.transfers)
+	h.Busy = len(d.sessions) != 0 || d.toolBusy || d.codexBusy
 	d.mu.Unlock()
 	d.resources.Lock()
-	defer d.resources.Unlock()
-	return active == 0 && len(d.resources.active) == 0
+	h.Transfers += len(d.resources.active)
+	d.resources.Unlock()
+	h.Busy = h.Busy || h.Transfers != 0 || h.Turns != 0 || len(h.Workers) != 0 || len(d.probeReaders) > 0
+	if b := d.config.toolbox; b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, op := range b.operations {
+			if op.cancel != nil {
+				h.Busy = true
+				break
+			}
+		}
+	}
+	return h
 }
 
 func (d *deviceOperations) handle(m protocol.Message) bool {
+	d.admission.Lock()
+	defer d.admission.Unlock()
 	switch m.Type {
 	case protocol.ResourceRequest:
 		if validID.MatchString(m.RequestID) && m.Resource != nil {
+			if d.draining && m.Resource.Op == "begin" {
+				_ = d.conn.Send(protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "BUSY"})
+				return true
+			}
 			d.handleResource(m)
 		}
 	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout, protocol.ToolManage:
@@ -317,7 +334,7 @@ func (d *deviceOperations) handleCodexResetCredits(m protocol.Message) {
 
 func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Signal) {
 	d.mu.Lock()
-	if len(d.transfers) >= 2 {
+	if d.draining || len(d.transfers) >= 2 {
 		d.mu.Unlock()
 		_ = d.conn.Send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: protocol.TransferBusy})
 		return
@@ -332,7 +349,7 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 		defer func() { d.mu.Lock(); delete(d.transfers, t.ID); d.mu.Unlock() }()
 		notify := func(state, path, reason string) {
 			raw, _ := json.Marshal(map[string]any{"id": t.ID, "file_name": t.FileName, "file_size": t.FileSize, "sha256": t.SHA256, "source_node_id": t.SourceNodeID, "source_name": t.SourceName, "status": state, "saved_path": path, "error_message": reason})
-			fmt.Fprintf(os.Stdout, "SKIFF_TRANSFER_EVENT %s\n", raw)
+			fmt.Fprintf(d.output, "SKIFF_TRANSFER_EVENT %s\n", raw)
 		}
 		send := func(m protocol.Message) error {
 			err := d.conn.Send(m)
@@ -356,6 +373,10 @@ func (d *deviceOperations) startSession(kind string, m protocol.Message) {
 	c := d.config
 	closeMessage := func(message string) {
 		_ = d.conn.Send(protocol.Message{Type: kind + "_close", SessionID: m.SessionID, Error: message})
+	}
+	if d.draining {
+		closeMessage("Device updating, retry later")
+		return
 	}
 	if (kind == "terminal" && c.DisableTerminal) || (kind == "desktop" && !c.EnableRemoteDesktop) {
 		closeMessage("Device capability disabled locally")

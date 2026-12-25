@@ -4,6 +4,7 @@ import type { Transfer } from "./api/nodeCapabilities";
 import type { AgentKind, AgentCapability, LocalFileRef } from "./api/models";
 export type RunnerState = {
   running: boolean;
+  draining?: boolean;
   configured: boolean;
   message?: string;
   node_id?: string;
@@ -105,6 +106,7 @@ export interface DesktopBridge {
   writeUserAvatarCache?(userId: string, sha256: string, bytes: Uint8Array): Promise<boolean>;
   clearUserAvatarCache?(userId?: string, keepSha256?: string | null): Promise<boolean>;
   runnerStatus(): Promise<RunnerState>;
+  onRunnerChange?(listener:()=>void):()=>void;
   skillCacheStats?(): Promise<SkillCacheStats>;
   clearSkillCache?(): Promise<SkillCacheResult>;
   configureRunner(config: {

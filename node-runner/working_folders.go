@@ -373,7 +373,7 @@ func (t *tokenSource) handleFolders(r folderRequest) {
 		paths = c.folders.list()
 	}
 	b, _ := json.Marshal(map[string]any{"id": r.ID, "ok": err == nil, "paths": paths})
-	fmt.Println("SKIFF_FOLDERS", string(b))
+	fmt.Fprintln(t.output(), "SKIFF_FOLDERS", string(b))
 }
 
 func taskTarget(j protocol.Job) string {

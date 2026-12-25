@@ -30,22 +30,30 @@ serverSettings.resolveProxy=async(settings,url,...args)=>{
 };
 let child;
 let scans=0;
-const spawn=childProcess.spawn, execFile=childProcess.execFile;
+const lifecycle=require("../dist/runner-lifecycle");
+const execFile=childProcess.execFile;
 childProcess.execFile=(file,...args)=>{
   if(file!==process.env.SKIFF_RUNNER_BINARY)return execFile(file,...args);
   scans++;
   throw Error("Unexpected discovery process");
 };
-childProcess.spawn=(file,args,options)=>{
-  if(file!==process.env.SKIFF_RUNNER_BINARY)return spawn(file,args,options);
+lifecycle.openRunner=async(data,file,configPath,env)=>{
+  assert.equal(data,profile);
+  assert.equal(file,process.env.SKIFF_RUNNER_BINARY);
   assert.equal(child?.exitCode??null,child?0:null,"old runner exits before reload");
-  configurations.push(JSON.parse(readFileSync(args[1])));
-  environments.push(options.env);
+  configurations.push(JSON.parse(readFileSync(configPath)));
+  environments.push(env);
   child=new EventEmitter();
   Object.assign(child,{exitCode:null,signalCode:null,pid:1000+configurations.length,stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()});
   const current=child;
-  current.kill=()=>{stops.push(current.pid);current.exitCode=0;queueMicrotask(()=>current.emit("exit",0,null));return true;};
+  current.socket=Object.assign(current,{writable:true,write:current.stdin.write.bind(current.stdin)});
+  current.lines=require("node:readline").createInterface({input:current.stdout});
+  current.health={};
+  current.finish=()=>{current.exitCode=0;current.emit("close");};
   return current;
+};
+lifecycle.stopInstance=async(_data,current)=>{
+  if(current){stops.push(current.pid);current.finish();}
 };
 async function check(window){
   await assertDesktopUserData({evaluate:fn=>fn({app})},profile);

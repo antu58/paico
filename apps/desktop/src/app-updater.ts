@@ -76,7 +76,7 @@ export class AppUpdater {
 
   constructor(private config: {
     gateway: () => string; settings: string; platform: "macos" | "windows"; arch: string; current: Build;
-    canInstall: Promise<boolean>; target: InstallTarget; drain?: () => Promise<boolean>; request: Request; publish: (state: UpdateState) => void;
+    canInstall: Promise<boolean>; target: InstallTarget; waitForNode?: () => boolean; request: Request; publish: (state: UpdateState) => void;
     notify: (release: NonNullable<UpdateState["release"]>) => boolean; quit: () => void;
   }) {
     this.state = { status: "idle", beta: readDesktopSettings(config.settings).betaUpdates === true };
@@ -229,10 +229,7 @@ export class AppUpdater {
       await download(artifact, origin, request, zip, progress);
       if (origin !== gateway()) throw Error("download");
       this.set({ beta, release, status: "verifying" });
-      await installArchive(zip, build, target, async () => {
-        this.set({ beta, release, status: "draining" });
-        return await this.config.drain?.() ?? false;
-      });
+      await installArchive(zip, build, target, this.config.waitForNode);
       this.set({ beta, release, status: "installing" });
       quit();
     } catch (err) {

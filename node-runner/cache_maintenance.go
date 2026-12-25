@@ -556,7 +556,8 @@ func (m *desktopCacheMaintenance) inspect(state *os.Root, id string, clear bool)
 	return inspectNodeCache(state, pins, trusted, clear)
 }
 
-func respondCacheMaintenance(m *desktopCacheMaintenance, id, action string) {
+func (t *tokenSource) respondCacheMaintenance(id, action string) {
+	m := t.maintenance
 	if m == nil || !validID.MatchString(id) || (action != "stats" && action != "clear") {
 		return
 	}
@@ -567,5 +568,5 @@ func respondCacheMaintenance(m *desktopCacheMaintenance, id, action string) {
 		Failed bool             `json:"failed"`
 	}{id, result, err != nil}
 	body, _ := json.Marshal(response)
-	fmt.Printf("SKIFF_CACHE_RESULT %s\n", body)
+	fmt.Fprintf(t.output(), "SKIFF_CACHE_RESULT %s\n", body)
 }

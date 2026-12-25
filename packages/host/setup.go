@@ -14,7 +14,7 @@ import (
 // Setup uses the chat sandbox, not a general-purpose shell or a memory turn.
 func (k *Kernel) startSetup(m protocol.Message, p *primary) {
 	var d protocol.TurnStartPayload
-	if p == nil || p.epoch != m.HostEpoch || !k.assignedSetup(m) || json.Unmarshal(m.Payload, &d) != nil || !k.runtime.Ready(d.TurnEngine) || d.ExpiresAt.After(time.Now().Add(4*time.Minute)) {
+	if k.draining || p == nil || p.epoch != m.HostEpoch || !k.assignedSetup(m) || json.Unmarshal(m.Payload, &d) != nil || !k.runtime.Ready(d.TurnEngine) || d.ExpiresAt.After(time.Now().Add(4*time.Minute)) {
 		k.reply(m, protocol.PaiSetupResult, protocol.PaiSetupOutput{})
 		return
 	}

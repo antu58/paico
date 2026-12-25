@@ -1,77 +1,59 @@
-const { test } = require("node:test");
-const assert = require("node:assert/strict");
-const { EventEmitter } = require("node:events");
-const { terminateChild } = require("../dist/runner-lifecycle.js");
-function child(onKill) {
-  const c = new EventEmitter();
-  c.exitCode = null;
-  c.signalCode = null;
-  c.signals = [];
-  c.kill = (signal) => {
-    c.signals.push(signal);
-    onKill(c, signal);
-    return true;
-  };
-  return c;
-}
-test("waits until graceful shutdown exits and clears listeners", async () => {
-  const c = child((c, signal) =>
-    queueMicrotask(() => c.emit("exit", null, signal)),
-  );
-  await terminateChild(c, 10, 10);
-  assert.deepEqual(c.signals, ["SIGTERM"]);
-  assert.equal(c.listenerCount("exit"), 0);
-  assert.equal(c.listenerCount("error"), 0);
-});
-test("escalates only after grace period and waits for actual exit", async () => {
-  const c = child((c, signal) => {
-    if (signal === "SIGKILL")
-      queueMicrotask(() => c.emit("exit", null, signal));
-  });
-  await terminateChild(c, 10, 10);
-  assert.deepEqual(c.signals, ["SIGTERM", "SIGKILL"]);
-  assert.equal(c.listenerCount("exit"), 0);
-});
-test("rejects a child that does not exit even after forced stop", async () => {
-  const c = child(() => {});
-  await assert.rejects(terminateChild(c, 5, 5), /停止期限/);
-  assert.equal(c.listenerCount("exit"), 0);
-  assert.equal(c.listenerCount("error"), 0);
-});
-test("does not signal an already exited process", async () => {
-  const c = child(() => {});
-  c.exitCode = 0;
-  await terminateChild(c);
-  assert.deepEqual(c.signals, []);
-});
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {execFileSync}=require("node:child_process");
+const {createHash}=require("node:crypto");
+const fs=require("node:fs");
+const {join,resolve}=require("node:path");
+const {openRunner,stopInstance}=require("../dist/runner-lifecycle");
+const {resolveDesktopTestUserData}=require("./auth-session-harness.cjs");
+const {runnerProfile}=require("../dist/runner-profile");
 
-test(
-  "reaps a real uncooperative child without an orphan",
-  { skip: process.platform === "win32" },
-  async () => {
-    const { spawn } = require("node:child_process");
-    const { once } = require("node:events");
-    const processUnderTest = spawn(
-      process.execPath,
-      [
-        "-e",
-        "process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)",
-      ],
-      { stdio: ["ignore", "pipe", "ignore"] },
-    );
-    try {
-      await once(processUnderTest.stdout, "data");
-      await terminateChild(processUnderTest, 30, 1500);
-      assert.equal(processUnderTest.signalCode, "SIGKILL");
-      assert.throws(() => process.kill(processUnderTest.pid, 0), {
-        code: "ESRCH",
-      });
-    } finally {
-      if (
-        processUnderTest.exitCode === null &&
-        processUnderTest.signalCode === null
-      )
-        processUnderTest.kill("SIGKILL");
+test("detached instance verifies directory, account and control, reuses equal binaries and replaces idle old ones",async t=>{
+  const a=resolveDesktopTestUserData(),b=resolveDesktopTestUserData();
+  t.after(a.cleanup);t.after(b.cleanup);
+  const data=a.userData, user="a".repeat(32),server="http://127.0.0.1:1";
+  const state=join(data,"runner-instance.json");
+  const first=join(data,"first"),second=join(data,"second");
+  for(const binary of [first,second])
+    execFileSync("go",["build",...(binary===second?["-ldflags=-s -w"]:[]),"-o",binary,"./node-runner"],{cwd:resolve(__dirname,"../../.."),timeout:120000});
+  const open=(root,binary=first,id=user)=>{
+    const p=runnerProfile(root,server,id);
+    const path=join(p.root,"runner-config.json");
+    fs.writeFileSync(path,JSON.stringify({server,user_id:id,node_id:p.node_id,state_dir:p.state,device_type:"desktop",client_version:"1.2.3"}));
+    return openRunner(root,binary,path,{SKIFF_TOKEN:"fixture",HOME:root,USERPROFILE:root,PAICO_MANAGED_HOME:p.home,PATH:"",SystemRoot:process.env.SystemRoot});
+  };
+  const instance=()=>JSON.parse(fs.readFileSync(state));
+  let r,s;
+  try {
+    r=await open(data);
+    const old=instance();
+    assert.equal(old.version,"1.2.3");
+    assert.equal(old.hash,createHash("sha256").update(fs.readFileSync(first)).digest("hex"));
+    assert.equal(JSON.stringify(old).includes("fixture"),false);
+    if(process.platform!=="win32"){
+      assert.equal(fs.statSync(state).mode&0o777,0o600);
+      assert.equal(Number(execFileSync("ps",["-o","pgid=","-p",String(old.pid)])),old.pid);
     }
-  },
-);
+    r.socket.destroy();r=undefined;
+    fs.writeFileSync(state,JSON.stringify({...old,key:"0".repeat(64)}));
+    try {await assert.rejects(open(data));} finally {fs.writeFileSync(state,JSON.stringify(old));}
+    fs.copyFileSync(state,join(b.userData,"runner-instance.json"));
+    await assert.rejects(open(b.userData));
+    fs.unlinkSync(join(b.userData,"runner-instance.json"));
+    s=await open(b.userData);
+    r=await open(data);
+    assert.equal(instance().pid,old.pid);
+    r.socket.destroy();r=undefined;
+    r=await open(data,second);
+    const replacement=instance().pid;
+    assert.notEqual(replacement,old.pid);
+    r.socket.destroy();r=undefined;
+    r=await open(data,second,"b".repeat(32));
+    assert.notEqual(instance().pid,replacement);
+    assert.notEqual(instance().binding,old.binding);
+    assert.equal(s.socket.writable,true);
+  } finally {
+    await Promise.all([stopInstance(data,r),stopInstance(b.userData,s)]);
+  }
+  assert.equal(fs.existsSync(state),false);
+});

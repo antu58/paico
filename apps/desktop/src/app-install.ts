@@ -161,7 +161,7 @@ export async function windowsSource(stage: string, build: Build) {
   return source;
 }
 
-export async function installArchive(zip: string, build: Build, current: InstallTarget, drain?: () => Promise<boolean>) {
+export async function installArchive(zip: string, build: Build, current: InstallTarget, waitForNode?: () => boolean) {
   const mac = process.platform === "darwin";
   const target = mac ? resolve(dirname(current.exe), "../..") : dirname(current.exe);
   if (current.packaged) {
@@ -199,7 +199,7 @@ export async function installArchive(zip: string, build: Build, current: Install
         `), { windowsHide:true, env:{...process.env, PAICO_STAGE:stage, PAICO_EXE:current.exe, PAICO_SOURCE:source} }).catch(() => { throw Error("identity"); });
     }
     if (!current.packaged) throw Error("development");
-    const waitNode = await drain?.() ? "1" : "0";
+    const waitNode = waitForNode?.() ? "1" : "0";
     const pid = String(process.pid);
     const helper = spawn(mac ? "/bin/sh" : ps(), mac
       ? ["-c", macHelper, "paico-update", pid, target, source, stage, download, basename(current.exe), ...(current.userData ? ["--user-data-dir=" + current.userData] : [])]

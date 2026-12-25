@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
 )
 
 func deviceCapabilities(c *protocol.DeviceCapabilities, engines []string) protocol.DeviceCapabilities {
@@ -453,6 +454,10 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 func validAgentKind(kind string) bool {
 	return allowedEngine[kind]
 }
+func revokeDevice(ws *websocket.Conn) {
+	_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "DEVICE_REVOKED"), time.Now().Add(time.Second))
+}
+
 func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	p, ctx, node := who(r), r.Context(), r.PathValue("nodeId")
 	require(validNode.MatchString(node) && !strings.HasPrefix(node, "browser-"), 400, "invalid device")
@@ -483,6 +488,7 @@ func (a *app) deleteNode(w http.ResponseWriter, r *http.Request) {
 	a.nodesMu.Unlock()
 	if old != nil {
 		old.closeSessions()
+		revokeDevice(old.ws)
 		_ = old.ws.Close()
 	}
 	w.WriteHeader(204)

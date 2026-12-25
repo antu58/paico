@@ -95,6 +95,8 @@ func Dial(ctx context.Context, server, token string, registration protocol.Messa
 	}
 	// Jobs may carry up to 50 bounded skill manifests, not their bodies.
 	ws.SetReadLimit(5 << 20)
+	stop := context.AfterFunc(ctx, func() { ws.Close() })
+	defer stop()
 	c := NewConnection(ws, registration.UserID, registration.NodeID)
 	registration.Type = "register"
 	registration.ProtocolVersion = protocol.NodeProtocol

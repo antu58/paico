@@ -27,7 +27,7 @@ import {
 } from "electron";
 import { checkChatPath, maxChatFileSelection, revealChatPath, selectChatPaths } from "./chat-files";
 import {AuthSessionStore,type DesktopAuthState,type PublicSession,type Session} from "./auth-session";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { Socket } from "node:net";
 import {
   existsSync,
   mkdirSync,
@@ -41,11 +41,10 @@ import { join, resolve } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { localOSVersion } from "./os-version";
-import { createInterface } from "node:readline";
 import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
 import { createPageServer } from "./page-server";
-import { terminateChild } from "./runner-lifecycle";
+import { openRunner, stopInstance, type Runner } from "./runner-lifecycle";
 import { SkillCacheControl } from "./skill-cache";
 import { FolderPermissions } from "./folder-permissions";
 import {
@@ -126,7 +125,7 @@ async function applyProxy() {
 }
 let window: BrowserWindow | null = null,
   tray: Tray | null = null,
-  runner: ChildProcess | null = null,
+  runner: Runner | null = null,
   quitting = false;
 let trustedOrigin = "";
 function chatFileDevice() {
@@ -203,18 +202,18 @@ let runnerConfig:
   | { server: string; user_id: string; token: string }
   | undefined;
 let runnerMessage = "";
-const nodeUpdate = new NodeUpdate(line => runner?.stdin?.write(line), () => !!runner);
+const nodeUpdate = new NodeUpdate(line => runner?.socket.write(line), () => !!runner);
 const skillCache = new SkillCacheControl();
 const folderReplies = new Map<string, (paths?: string[]) => void>();
 
 function localRunner(user: unknown) {
-  if (!runner?.stdin?.writable || !runnerConfig || runnerConfig.user_id !== user ||
+  if (!runner?.socket.writable || !runnerConfig || runnerConfig.user_id !== user ||
       authStore.publicSession()?.token !== runnerConfig.token) throw Error("Local device unavailable");
-  return runner;
+  return runner.socket;
 }
 
 // Read from the authenticated running process. Never spawn a discovery CLI.
-let toolboxRead: {child: ChildProcess; id: string; result: Promise<unknown>; finish: (rows?: unknown[])=>void} | undefined;
+let toolboxRead: {child: Socket; id: string; result: Promise<unknown>; finish: (rows?: unknown[])=>void} | undefined;
 function toolboxStatus(user: unknown, node: unknown) {
   const child = localRunner(user);
   if (node !== settings.node_id) throw Error("Local device unavailable");
@@ -226,33 +225,33 @@ function toolboxStatus(user: unknown, node: unknown) {
     const timer = setTimeout(fail,5000);
     finish = rows => {
       clearTimeout(timer);
-      child.off("exit",fail);
+      child.off("close",fail);
       if (toolboxRead?.id===id) toolboxRead=undefined;
-      if (rows && runner===child && runnerConfig && runnerConfig.user_id===user && authStore.publicSession()?.token===runnerConfig.token) resolve(rows);
+      if (rows && runner?.socket===child && runnerConfig && runnerConfig.user_id===user && authStore.publicSession()?.token===runnerConfig.token) resolve(rows);
       else reject(Error("Local toolbox unavailable"));
     }
-    child.once("exit",fail);
+    child.once("close",fail);
   });
   toolboxRead={child,id,finish,result};
-  child.stdin!.write(JSON.stringify({toolbox_id:id})+"\n",err=>{if(err) finish();});
+  child.write(JSON.stringify({toolbox_id:id})+"\n",err=>{if(err) finish();});
   return result;
 }
 
-function folderRequest(child: ChildProcess, action: "list"|"add"|"remove"|"select"|"check"|"reveal", paths: string[] = []) {
+function folderRequest(child: Socket, action: "list"|"add"|"remove"|"select"|"check"|"reveal", paths: string[] = []) {
   return new Promise<string[]>((resolve, reject) => {
     const id = randomUUID().replaceAll("-", "");
     const fail = () => finish();
     const timer = setTimeout(fail, 5000);
     function finish(result?: string[]) {
       clearTimeout(timer);
-      child.off("exit", fail);
+      child.off("close", fail);
       folderReplies.delete(id);
-      if (result && runner === child && runnerConfig && authStore.publicSession()?.token === runnerConfig.token) resolve(result);
+      if (result && runner?.socket === child && runnerConfig && authStore.publicSession()?.token === runnerConfig.token) resolve(result);
       else reject(Error("Working folder access unavailable"));
     }
-    child.once("exit", fail);
+    child.once("close", fail);
     folderReplies.set(id, finish);
-    child.stdin!.write(JSON.stringify({folders:{id,action,paths}})+"\n", err => { if(err) fail(); });
+    child.write(JSON.stringify({folders:{id,action,paths}})+"\n", err => { if(err) fail(); });
   });
 }
 
@@ -274,7 +273,7 @@ async function changeReceiveDir(dir:string) {
   if (runner && runnerConfig) {
     // Keep the live configuration (including token refreshes) while stopping.
     const previous = runner;
-    await terminateChild(previous);
+    await stopInstance(app.getPath("userData"), previous);
     if (runner === previous) runner = null;
     await startRunner();
   }
@@ -285,6 +284,7 @@ const osVersion = localOSVersion();
 function status() {
   return {
     running: runner !== null,
+    draining: !!runner?.draining,
     configured: existsSync(runnerBinary()) && Boolean(runnerConfig),
     message:
       runnerMessage ||
@@ -306,13 +306,9 @@ function status() {
 }
 async function stopRunner() {
   runnerConfig = undefined;
-  const child = runner;
-
-  if (child) {
-    runnerMessage = "已请求停止 node-runner。";
-    await terminateChild(child);
-    if (runner === child) runner = null;
-  }
+  await stopInstance(app.getPath("userData"), runner);
+  runner = null;
+  runnerMessage = "本机设备已停止。";
   return status();
 }
 let runnerQueue: Promise<unknown> = Promise.resolve();
@@ -320,6 +316,9 @@ function withRunnerLock<T>(operation: () => T | Promise<T>): Promise<T> {
   const result = runnerQueue.then(operation);
   runnerQueue = result.catch(() => undefined);
   return result;
+}
+function runnerChanged() {
+  if (!quitting && window && !window.isDestroyed()) window.webContents.send("skiff:runner-change");
 }
 async function startRunner() {
   if (quitting || runner) return status();
@@ -356,33 +355,31 @@ async function startRunner() {
   const directHosts =
     !gatewayProxy && proxy ? [new URL(activeConfig.server).hostname] : [];
   if (quitting || runnerConfig !== activeConfig || runner || !profile || activeConfig.token !== authStore.publicSession()?.token) return status();
-  runner = spawn(runnerBinary(), ["-config", configPath], {
-    env: {
-      ...runnerEnvironment(process.env, profile.home),
-      ...runnerProxy(proxy, directHosts),
-      SKIFF_TOKEN: activeConfig.token,
-      SKIFF_RECEIVED_DIR: currentReceiveDir(),
-      SKIFF_VNC_ADDR: process.env.SKIFF_VNC_ADDR || "127.0.0.1:5900",
-      SKIFF_ENABLE_REMOTE_DESKTOP:
-        process.env.SKIFF_ENABLE_REMOTE_DESKTOP || "false",
-    },
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
+  runner = await openRunner(app.getPath("userData"), runnerBinary(), configPath, {
+    ...runnerEnvironment(process.env, profile.home),
+    ...runnerProxy(proxy, directHosts),
+    SKIFF_TOKEN: activeConfig.token,
+    SKIFF_RECEIVED_DIR: currentReceiveDir(),
+    SKIFF_VNC_ADDR: process.env.SKIFF_VNC_ADDR || "127.0.0.1:5900",
+    SKIFF_ENABLE_REMOTE_DESKTOP: process.env.SKIFF_ENABLE_REMOTE_DESKTOP || "false",
   });
-  const child = runner;
+  const active = runner, child = runner.socket;
+  runnerChanged();
   nodeUpdate.disconnect();
-  child.once("exit", () => { if (runner === child) nodeUpdate.disconnect(); });
-  child.stdin?.on("error",()=>{});
-  runnerMessage = "node-runner 已启动；连接状态以云端注册表为准。";
-  child.stderr?.resume();
-  if(child.stdout)createInterface({input:child.stdout}).on("line",line=>{
+  runnerMessage = runner.draining ? "引擎待当前任务完成后自动切换" : "本机设备已启动。";
+  if (runner.health.generation) {
+    nodeUpdate.receive("SKIFF_UPDATE registered "+runner.health.generation);
+    if (!runner.draining && process.env.PAICO_WAIT_NODE === "1") child.write(JSON.stringify({connection_id:runner.health.generation,update_status:"current"})+"\n");
+    updateHealthy(true);
+  }
+  runner.lines.on("line",line=>{
     if (line.startsWith("SKIFF_UPDATE ")) {
-      if (runner === child && nodeUpdate.receive(line)) updateHealthy(true);
+      if (runner?.socket === child && nodeUpdate.receive(line)) updateHealthy(true);
       return;
     }
     if (line.startsWith("SKIFF_TOOLBOX ")) {
       const prefix = "SKIFF_TOOLBOX "+toolboxRead?.id+" ";
-      if (child===runner && toolboxRead && line.startsWith(prefix)) {
+      if (child===runner?.socket && toolboxRead && line.startsWith(prefix)) {
         try {
           const rows=JSON.parse(line.slice(prefix.length));
           if (Array.isArray(rows)) toolboxRead.finish(rows.map(({engine,managed,found,status,reason,progress})=>({engine,managed,found,status,reason,runnable:false,
@@ -392,14 +389,14 @@ async function startRunner() {
       return;
     }
     if (line.startsWith("SKIFF_FOLDERS ")) {
-      if (child === runner) try {
+      if (child === runner?.socket) try {
         const {id,ok,paths} = JSON.parse(line.slice("SKIFF_FOLDERS ".length));
         folderReplies.get(id)?.(ok && Array.isArray(paths) ? paths : undefined);
       } catch { /* invalid reply times out */ }
       return;
     }
     if(skillCache.receiveLine(child,line))return;
-    if(child!==runner || activeConfig!==runnerConfig || !line.startsWith("SKIFF_TRANSFER_EVENT "))return;
+    if(child!==runner?.socket || activeConfig!==runnerConfig || !line.startsWith("SKIFF_TRANSFER_EVENT "))return;
     try {
       const event=JSON.parse(line.slice("SKIFF_TRANSFER_EVENT ".length));
       if(typeof event.file_name!=="string"||!["completed","failed"].includes(event.status))return;
@@ -409,27 +406,15 @@ async function startRunner() {
       if(Notification.isSupported()){const note=new Notification({title,body:text});if(event.status==="completed"&&typeof event.saved_path==="string")note.on("click",()=>{if(activeConfig!==runnerConfig)return;try{shell.showItemInFolder(revealableFile(currentReceiveDir(),event.saved_path));}catch{/* Path may have moved. */}});note.show();}
     } catch { /* Ignore invalid process output. */ }
   });
-  child.once("error", (error) => {
-    if (runner !== child) return;
-    // A kill error can occur while the child is still alive. Keep its
-    // reference until a confirmed exit instead of orphaning it.
-    if (
-      child.pid === undefined ||
-      child.exitCode !== null ||
-      child.signalCode !== null
-    )
-      runner = null;
-    runnerMessage = "node-runner 进程异常：" + error.message;
-  });
-  child.once("exit", (code, signal) => {
-    if (runner !== child) return;
+  child.once("close", () => {
+    if (runner !== active) return;
     runner = null;
-    runnerMessage =
-      code === 0 || !runnerConfig
-        ? "node-runner 已停止。"
-        : "node-runner 已退出（" +
-          (code ?? signal) +
-          "）：请检查本机 Agent CLI 和 node-runner 配置。";
+    runnerChanged();
+    nodeUpdate.disconnect();
+    runnerMessage = "本机设备已停止。";
+    if (active.draining && !active.revoked && !quitting) void withRunnerLock(async () => {
+      if (runnerConfig === activeConfig && !runner && !quitting) await startRunner();
+    }).catch(()=>{ runnerMessage = "本机设备更新失败，请重试。"; });
   });
   return status();
 }
@@ -501,8 +486,8 @@ function installIpc() {
     if (!local || node !== local) return "NOT_LOCAL";
     const valid = (id: unknown) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
     if (!valid(card) || !valid(file)) return "ACCESS_REVOKED";
-    const config = runnerConfig, child = runner;
-    if (!config || !child?.stdin?.writable || authStore.publicSession()?.token !== config.token) return "NODE_OFFLINE";
+    const config = runnerConfig, child = runner?.socket;
+    if (!config || !child?.writable || authStore.publicSession()?.token !== config.token) return "NODE_OFFLINE";
     try {
       const response = await desktopSession().fetch(gateway()+"/api/v1/message-resources/"+card+"/files/"+file+"?reveal="+local, {
         credentials:"omit", redirect:"error", cache:"no-store", signal:AbortSignal.timeout(16000),
@@ -514,7 +499,7 @@ function installIpc() {
       }
       const {ticket, code} = await response.json();
       if (!response.ok) return ["NOT_FOUND","FILE_CHANGED","ACCESS_REVOKED","NODE_OFFLINE"].includes(code) ? code : "INTERRUPTED";
-      if (!valid(ticket) || config !== runnerConfig || child !== runner) return "ACCESS_REVOKED";
+      if (!valid(ticket) || config !== runnerConfig || child !== runner?.socket) return "ACCESS_REVOKED";
       const [path] = await folderRequest(child, "reveal", [ticket]).catch(() => []);
       if (!path || config !== runnerConfig || local !== chatFileDevice().node_id) return "ACCESS_REVOKED";
       shell.showItemInFolder(revealChatPath(path, node, local));
@@ -527,7 +512,7 @@ function installIpc() {
   handle("skiff:auth-state",()=>authStore.authState());
   handle("skiff:auth-retry-restore",()=>authStore.retryRestore());
   handle("skiff:auth-store",async(value:Session)=>{
-    if (runner || runnerConfig) await stopRunner();
+    await stopRunner();
     pushNotices.clear();
     resetProfile();
     return authStore.store(value);
@@ -664,8 +649,8 @@ function installIpc() {
   );
   handle("skiff:runner-status", async () => { if (authStore.publicSession()) await accountProfile(); return status(); });
   handle("skiff:toolbox-status", toolboxStatus, false, true);
-  handle("skiff:skill-cache-stats", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner, false), true);
-  handle("skiff:skill-cache-clear", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner, true), true);
+  handle("skiff:skill-cache-stats", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, false), true);
+  handle("skiff:skill-cache-clear", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, true), true);
   handle("skiff:runner-start", startRunner, true);
   handle("skiff:runner-stop", stopRunner, true);
   handle(
@@ -731,7 +716,7 @@ function installIpc() {
       activeUpdateNotice = undefined;
     });
     const updater = nodeUpdate.updater = new AppUpdater({
-      drain: () => nodeUpdate.drain(),
+      waitForNode: () => nodeUpdate.waitForNode(),
       gateway: () => gateway().replace(/\/+$/, ""), settings: join(app.getPath("userData"), "desktop-settings.json"),
       platform: process.platform === "darwin" ? "macos" : "windows",
       arch: process.arch, current: desktopBuild, canInstall: canInstallArchive(app.isPackaged, storagePolicy.useMockKeychain),
@@ -1040,8 +1025,8 @@ if (!primaryInstance) {
       });
       await applyProxy();
       authStore=new AuthSessionStore(storagePolicy.authFile,safeStorage,()=>connection,(url,init)=>net.isOnline()?desktopSession().fetch(url,init):Promise.reject(Error("Network offline")), (value:PublicSession|null)=>{
-        if(value&&runnerConfig){runnerConfig.token=value.token;if(runner?.stdin?.writable)runner.stdin.write(JSON.stringify({token:value.token})+"\n");}
-        if (!value) { resetProfile(); if (runnerConfig) void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
+        if(value&&runnerConfig){runnerConfig.token=value.token;if(runner?.socket.writable)runner.socket.write(JSON.stringify({token:value.token})+"\n");}
+        if (!value) { resetProfile(); void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-session-changed",value);
       }, (value:DesktopAuthState)=>{
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-state-changed",value);
@@ -1073,8 +1058,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   void withRunnerLock(async () => {
-    if (runner) await stopRunner();
-    else runnerConfig = undefined;
+    runner?.socket.end();
   })
     .then(async () => {
       powerSave?.dispose();
@@ -1094,9 +1078,9 @@ app.on("before-quit", (event) => {
     .catch((error) => {
       quitting = false;
       const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
-      dialog.showErrorBox(zh ? "无法退出派派协作" : "Could not quit PaiCo", (zh ? "本机设备未停止：" : "Local device did not stop: ") + String(error));
+      dialog.showErrorBox(zh ? "无法退出派派协作" : "Could not quit PaiCo", String(error));
     });
 });
 app.on("window-all-closed", () => {
-  /* tray keeps node-runner alive */
+  /* The tray stays available independently of the local device. */
 });

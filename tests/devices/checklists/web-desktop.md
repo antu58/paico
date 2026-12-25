@@ -4,6 +4,9 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/desktop test`：退出或更新后同一隔离目录、同一账号、同哈希重连原进程，异版空闲即切、忙时最后一项结束自动切换；拒绝伪造控制、目录串用和旧账号续票，停止、切号及登出清理实例。
+- [自动] `npm --prefix apps/web test -- NodeView.test.tsx`：设备详情在排空时显示自动切换提示，完成后恢复正常状态。
+
 - [自动] `npm --prefix apps/web test -- HostExtensions.test.tsx NodeActions.test.tsx`：资料变化后设备入口可保留展示、操作授权立即失效，回读撤权移除入口；菜单按设备能力显示，发送进度、完成和取消均回到原设备。
 
 - [实拍复核] `tests/devices/ui/device-secrets.audit.cjs` 覆盖 `phone-dark`、`electron-light` 等矩阵，核对未确认首载无添加、已确认空列表单行入口、掩码与撤权清场。

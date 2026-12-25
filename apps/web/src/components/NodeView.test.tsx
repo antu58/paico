@@ -216,7 +216,7 @@ describe("remote update",()=>{
    expect(mutate).not.toHaveBeenCalled();
    expect(action().textContent).toContain("检查更新");
    expect(action().disabled).toBe(true);
-   for(const [status,label] of Object.entries({checking:"检查",downloading:"下载",verifying:"校验",draining:"等待",installing:"安装",current:"最新",failed:"失败"})){
+   for(const [status,label] of Object.entries({checking:"检查",downloading:"下载",verifying:"校验",draining:"引擎待当前任务完成后自动切换",installing:"安装",current:"最新",failed:"失败"})){
      await draw({update_status:status});
      expect(panel().textContent).toContain(label);
      expect(action().disabled).toBe(!["current","failed"].includes(status));
@@ -460,6 +460,19 @@ it("665 never exposes cached cloud subscription percentages or device actions",a
  expect(host.querySelector(".quota-percent,.quota-track,.agent-more,.node-add-agent")).toBeNull();
  expect(host.textContent).not.toContain("Shared quota");
  expect(host.querySelector(".agent-compact-row [role=switch]")).toBeNull();
+});
+
+it("shows local drain and clears it on handoff without waiting for a workspace change",async()=>{
+ const {previewSeed}=await import("../api/seed");
+ const seed=previewSeed(),node={...seed.nodes.find(n=>n.node_id==="node-mac")!,local:true};
+ let draining=true,changed!:()=>void;
+ bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:node.node_id,running:true,draining}),
+  onRunnerChange:(fn:()=>void)=>{changed=fn;return ()=>{};}} as unknown as DesktopBridge;
+ await act(async()=>root.render(<NodeView node={node} state={seed} lang="en" mutate={async()=>true} openList={()=>{}}/>));
+ expect(host.textContent).toContain("The engine will switch automatically");
+ draining=false;
+ await act(async()=>changed());
+ expect(host.textContent).not.toContain("The engine will switch automatically");
 });
 
 it("reconfigures an actual remote-mode local runner after a stop cleared its native configuration",async()=>{

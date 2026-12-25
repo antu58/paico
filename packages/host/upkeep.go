@@ -44,7 +44,7 @@ func (k *Kernel) night(now time.Time) {
 
 func (k *Kernel) nightLocked(now time.Time) {
 	loc, e := time.LoadLocation(k.config.Timezone)
-	if e != nil || !k.config.UpkeepEnabled || now.In(loc).Hour() < k.config.NightlyHour || k.ctx.Err() != nil || k.runtime.Run == nil {
+	if k.draining || e != nil || !k.config.UpkeepEnabled || now.In(loc).Hour() < k.config.NightlyHour || k.ctx.Err() != nil || k.runtime.Run == nil {
 		return
 	}
 	day := now.In(loc).Format(time.DateOnly)

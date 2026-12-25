@@ -17,6 +17,7 @@
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；工作文件夹撤销销毁热进程。
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
+- [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
 - [自动] `TestHostProtocolAdmission` 与 `TestHostDesktopReregistration` 验证旧协议以 WS 1008 拒绝、重复预登记保留节点与协议且拒绝冒充设备类型。
 - [自动] `TestWorkingFolderGrantMCP` 与 `TestWorkingFoldersRevoke` 验证工作文件夹本机授权、拒绝父级/多根越权及撤销后拦截排队并停止关联进程。
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。

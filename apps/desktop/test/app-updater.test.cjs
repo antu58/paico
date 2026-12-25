@@ -334,25 +334,17 @@ test("checks only notify; only an explicit current-connection trigger starts a r
   assert.equal(updater.state.error, "checksum");
 });
 
-test("drain accepts only this generation's idle receipt and aborts on reconnect",async()=>{
+test("installation keeps a live generation without waiting for idle; reconnect invalidates the install",()=>{
   const {NodeUpdate}=require("../dist/node-update");
   const sent=[],bridge=new NodeUpdate(line=>sent.push(JSON.parse(line)),()=>true);
-  const gen="a".repeat(32), other="b".repeat(32);
+  const gen="a".repeat(32),other="b".repeat(32);
   bridge.receive("SKIFF_UPDATE registered "+gen);
   bridge.publish({status:"downloading",progress:0});
-  const wait=bridge.drain();
-  const req=sent.at(-1);
-  assert.equal(req.update_status,"draining");
-  bridge.receive("SKIFF_UPDATE idle "+other+" "+req.request_id);
-  bridge.receive("SKIFF_UPDATE idle "+gen+" "+other);
+  assert.equal(bridge.waitForNode(),true);
+  assert.equal(sent.some(m=>m.update_status==="draining"),false);
   bridge.receive("SKIFF_UPDATE disconnected "+gen);
-  await assert.rejects(wait,/drain/);
   bridge.receive("SKIFF_UPDATE registered "+other);
-  await assert.rejects(bridge.drain(),/disconnected/);
-  bridge.publish({status:"downloading",progress:0});
-  const next=bridge.drain();
-  bridge.receive("SKIFF_UPDATE idle "+other+" "+sent.at(-1).request_id);
-  assert.equal(await next,true);
+  assert.throws(()=>bridge.waitForNode(),/disconnected/);
 });
 
 test("remote check ignores a dismissed banner but cannot install a cached release after a failed check",async t=>{

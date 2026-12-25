@@ -187,6 +187,9 @@ async function check(page, platform, theme) {
   await dialog.getByText(/正在检查|检查中|checking/i).first().waitFor();
   assert.deepEqual(await page.evaluate(()=>window.calls.updates),[["node-mac"]]);
   assert.ok(await dialog.locator(".primary").isDisabled());
+  await page.evaluate(()=>window.deviceEvent("draining"));
+  await dialog.getByText(/引擎待当前任务完成后自动切换|engine will switch automatically/i).first().waitFor();
+  await shot("draining",dialog);
   await page.evaluate(()=>window.deviceEvent("installing"));
   await dialog.getByText(/安装|installing/i).first().waitFor();
   await page.evaluate(()=>window.deviceEvent(undefined,"rolled_back"));

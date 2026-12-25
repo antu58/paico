@@ -14,6 +14,39 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestDesktopDrainTurns(t *testing.T) {
+	bot, gen := nonce(), nonce()
+	var answer protocol.TurnReadyPayload
+	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "desk", gen, Runtime{Ready: func(protocol.TurnEngine) bool { return true }}, func(m protocol.Message) error { return json.Unmarshal(m.Payload, &answer) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	p, err := openPrimary(k.root, bot, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.stores[bot] = p
+	offer := protocol.Message{Type: protocol.TurnOffer, RequestID: nonce(), ConnectionID: gen, BotID: bot, HostEpoch: 1, SessionID: nonce(), TurnID: nonce(), Payload: marshal(protocol.TurnOfferPayload{Mode: "direct", TurnEngine: protocol.TurnEngine{MessageID: nonce()}, Deadline: time.Now().Add(time.Second)})}
+	k.Handle(offer)
+	if !answer.OK || k.ActiveTurns(true) != 1 {
+		t.Fatal("reservation lost")
+	}
+	offer.RequestID = nonce()
+	answer = protocol.TurnReadyPayload{}
+	k.Handle(offer)
+	if answer.OK || answer.Code == "" || k.ActiveTurns(false) != 1 {
+		t.Fatal("accepted new turn during drain")
+	}
+	k.mu.Lock()
+	clear(k.offers)
+	k.turns[nonce()] = &localTurn{}
+	k.mu.Unlock()
+	if k.ActiveTurns(false) != 1 {
+		t.Fatal("active turn not counted")
+	}
+}
+
 func TestCanvasInput(t *testing.T) {
 	row := fmt.Sprintf(`{"message_id":"%s","version":1,"state":{"focus":"B"}}`, nonce())
 	turn := protocol.TurnStartPayload{Origin: "owner_workbench"}

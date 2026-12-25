@@ -20,14 +20,34 @@ func (c *Connection) Heartbeat(m protocol.Message, apply func(*protocol.Message)
 	if apply != nil {
 		apply(&m)
 	}
+	ids := c.activeWorkerIDs()
+	m.Type = "heartbeat"
+	m.ActiveWorkerIDs = &ids
+	return c.sendLocked(m)
+}
+
+func (c *Connection) ActiveWorkerIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.activeWorkerIDs()
+}
+
+func (c *Connection) activeWorkerIDs() []string {
 	ids := make([]string, 0, len(c.active))
 	for id := range c.active {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	m.Type = "heartbeat"
-	m.ActiveWorkerIDs = &ids
-	return c.sendLocked(m)
+	return ids
+}
+
+// A replay must never terminate the original job during a handoff.
+func (c *Connection) RejectDispatch(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.active[id] && !c.canceled[id] {
+		c.outcomeLocked(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, Status: "failed", Log: "设备正在更新，请稍后重试。", Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)})
+	}
 }
 
 // Idle checks adapter activity in the same snapshot as Worker transitions.

@@ -1,4 +1,5 @@
-import { execFile, type ChildProcess } from "node:child_process";
+import type { Socket } from "node:net";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
@@ -27,9 +28,9 @@ function decodeResult(value: unknown): SkillCacheResult {
 // fall back to filesystem cleanup if a running (possibly older) runner fails
 // to respond. The offline CLI has no credentials and uses OS-level node locks.
 export class SkillCacheControl {
-  private pending = new WeakMap<ChildProcess, { id: string; receive: (value: unknown, failed: boolean) => void }>();
+  private pending = new WeakMap<Socket, { id: string; receive: (value: unknown, failed: boolean) => void }>();
 
-  receiveLine(child: ChildProcess, line: string): boolean {
+  receiveLine(child: Socket, line: string): boolean {
     const prefix = "SKIFF_CACHE_RESULT ";
     if (!line.startsWith(prefix)) return false;
     const request = this.pending.get(child);
@@ -41,7 +42,7 @@ export class SkillCacheControl {
     return true;
   }
 
-  run(binary: string, userData: string, runner: ChildProcess | null, clear: boolean): Promise<SkillCacheResult> {
+  run(binary: string, userData: string, runner: Socket | null, clear: boolean): Promise<SkillCacheResult> {
     if (!runner) {
       const args = ["-skill-cache-root", join(userData, "node-state")];
       if (clear) args.push("-skill-cache-clear");
@@ -55,7 +56,7 @@ export class SkillCacheControl {
       });
     }
     return new Promise((resolve, reject) => {
-      if (!runner.stdin?.writable || runner.exitCode !== null || runner.signalCode !== null || this.pending.has(runner)) {
+      if (!runner.writable || this.pending.has(runner)) {
         reject(Error("Local skill cache is unavailable"));
         return;
       }
@@ -64,7 +65,7 @@ export class SkillCacheControl {
         if (this.pending.get(runner)?.id !== id) return;
         this.pending.delete(runner);
         clearTimeout(timer);
-        runner.off("exit", stopped);
+        runner.off("close", stopped);
         runner.off("error", stopped);
         try {
           if (failed) throw Error();
@@ -74,10 +75,10 @@ export class SkillCacheControl {
       const stopped = () => finish();
       const timer = setTimeout(stopped, clear ? 60000 : 15000);
       this.pending.set(runner, { id, receive: finish });
-      runner.once("exit", stopped);
+      runner.once("close", stopped);
       runner.once("error", stopped);
       try {
-        runner.stdin.write(JSON.stringify({ cache_id: id, cache_action: clear ? "clear" : "stats" }) + "\n", error => { if (error) stopped(); });
+        runner.write(JSON.stringify({ cache_id: id, cache_action: clear ? "clear" : "stats" }) + "\n", error => { if (error) stopped(); });
       } catch { stopped(); }
     });
   }

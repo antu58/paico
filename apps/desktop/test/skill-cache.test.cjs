@@ -127,16 +127,16 @@ test("invalid sidecars protect the entire affected node but not other nodes", as
 
 test("a failed live request never falls back to offline deletion", async t=>{
   const f=fixture(t),row=f.version(1),control=new SkillCacheControl();
-  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),exitCode:null,signalCode:null});
-  child.stdin.once("data",data=>{
+  const child=new PassThrough();
+  child.once("data",data=>{
     const request=JSON.parse(data.toString());
     assert.equal(request.cache_action,"clear");
     assert.equal(control.receiveLine(child,"SKIFF_CACHE_RESULT "+JSON.stringify({id:"not-our-request",failed:false})),true);
-    queueMicrotask(()=>child.emit("exit",1,null));
+    queueMicrotask(()=>child.destroy());
   });
   await assert.rejects(control.run(binary,f.userData,child,true),/Could not inspect local skill cache/);
   assert.equal(fs.existsSync(row.dir),true);
-  assert.equal(child.listenerCount("exit"),0);
+  assert.equal(child.listenerCount("close"),0);
 });
 
 test("symlinks, hardlinks and unexpected files are never traversed or chmodded", {skip:process.platform==="win32"}, async t=>{
@@ -159,10 +159,35 @@ test("symlinks, hardlinks and unexpected files are never traversed or chmodded",
   assert.equal((await f.clear()).skippedNodes,1);assert.equal(fs.readFileSync(sentinel,"utf8"),"private");
 });
 
-test("real Electron main/preload IPC invokes the actual offline and running runner with isolated state", async t=>{
+test("real Electron cache IPC and detached handoff keep an active device session across restarts", async t=>{
   const f=fixture(t); const a=f.version(1),b=f.version(2);
   f.json(`worker-skills/${worker}.json`,[pin(1)]);
-  const gateway=createServer((req,res)=>res.end(req.url==="/api/me"?JSON.stringify({user_id:user}):"<!doctype html><title>Skill cache fixture</title>"));
+  const {WebSocketServer}=require("ws");
+  const session="e".repeat(32);
+  let peer,registrations=0;
+  const events=[];
+  const endpoint=require("node:net").createServer(socket=>{peer=socket;socket.write("before");});
+  await new Promise(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
+  const gateway=createServer((req,res)=>{
+    if(req.url==="/finish")peer.write("after");
+    res.end(req.url==="/api/me"?JSON.stringify({user_id:user}):"<!doctype html><title>Skill cache fixture</title>");
+  });
+  const ws=new WebSocketServer({server:gateway,path:"/ws/node"});
+  ws.on("connection",client=>client.on("message",raw=>{
+    const m=JSON.parse(raw);
+    const send=frame=>client.send(JSON.stringify(frame));
+    if(m.type==="register"){
+      send({type:"registered",user_id:user,node_id:m.node_id});
+      if(++registrations===1)send({type:"desktop_open",session_id:session});
+    }else if(m.type==="desktop_output"){
+      const value=Buffer.from(m.data,"base64").toString();
+      events.push(value);
+      if(value==="after")send({type:"terminal_open",session_id:worker});
+    }else if(m.type==="terminal_close"&&m.session_id===worker){
+      events.push(m.error);
+      peer.end();
+    }else if(m.type==="desktop_close")events.push("ended");
+  }));
   try{
     await new Promise((resolve,reject)=>{gateway.once("error",reject);gateway.listen(0,"127.0.0.1",resolve);});
     const origin="http://127.0.0.1:"+gateway.address().port;
@@ -173,7 +198,33 @@ test("real Electron main/preload IPC invokes the actual offline and running runn
     const env={...process.env,HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,CODEX_HOME:home,CLAUDE_CONFIG_DIR:home,PI_CODING_AGENT_DIR:home,SKIFF_WEB_URL:origin,SKIFF_GATEWAY_URL:origin,SKIFF_OIDC_CLIENT_ID:"skiff-local-cli",SKIFF_RUNNER_BINARY:binary,SKIFF_AGENT_CONFIG:"{}"};
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.CLOUD_NODE_SECRET;
-    await promisify(execFile)(require("electron"),[join(__dirname,"skill-cache-ipc.fixture.cjs"),"--user-data-dir="+f.userData,"--disable-gpu"],{env,timeout:45000,killSignal:"SIGKILL"});
+    const upgraded=join(buildProfile.userData,"upgraded");
+    execFileSync("go",["build","-ldflags=-s -w","-o",upgraded,"./node-runner"],{cwd:resolve(__dirname,"../../.."),timeout:120000});
+    env.SKIFF_ENABLE_REMOTE_DESKTOP="true";
+    env.SKIFF_ENABLE_TERMINAL="false";
+    env.SKIFF_VNC_ADDR="127.0.0.1:"+endpoint.address().port;
+    const launch=phase=>promisify(execFile)(require("electron"),[join(__dirname,"skill-cache-ipc.fixture.cjs"),"--user-data-dir="+f.userData,"--use-mock-keychain","--disable-gpu"],{env:{...env,PHASE:phase},timeout:45000,killSignal:"SIGKILL"});
+    const state=join(f.userData,"runner-instance.json");
+    try {
+      await launch("first");
+      const {pid}=JSON.parse(fs.readFileSync(state));
+      process.kill(pid,0);
+      for(let i=0;i<100&&!peer;i++)await new Promise(r=>setTimeout(r,30));
+      assert.ok(peer);
+      await launch("restore");
+      assert.equal(registrations,1);
+      env.SKIFF_RUNNER_BINARY=upgraded;
+      await launch("upgrade");
+      assert.deepEqual(events,["before","after","Device updating, retry later","ended"]);
+      assert.equal(fs.existsSync(state),false);
+    } finally {
+      if(fs.existsSync(state))await require("../dist/runner-lifecycle").stopInstance(f.userData);
+    }
     assert.equal(fs.existsSync(join(root,"skill-cache",skill,"1")),true);assert.equal(fs.existsSync(join(root,"skill-cache",skill,"2")),false);
-  }finally{await new Promise(resolve=>gateway.close(resolve));}
+  }finally{
+    peer?.destroy();endpoint.close();
+    for(const socket of ws.clients)socket.terminate();
+    ws.close();
+    await new Promise(resolve=>gateway.close(resolve));
+  }
 });

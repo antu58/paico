@@ -10,7 +10,7 @@ const stages:Record<string,[string,string]>={
   checking:["正在检查更新","Checking for updates"],
   downloading:["正在下载更新","Downloading update"],
   verifying:["正在校验更新包","Verifying update"],
-  draining:["等待任务和文件传输结束","Waiting for tasks and file transfers to finish"],
+  draining:["引擎待当前任务完成后自动切换","The engine will switch automatically when current tasks finish"],
   installing:["正在安装更新","Installing update"],
   current:["已是最新版本","Up to date"],
   failed:["上次更新失败，可重新检查。","Update failed. Check again."],
