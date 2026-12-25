@@ -50,6 +50,7 @@
 | F6 / K5 MCP 服务 | `mcp-browser.audit.cjs`、`MCPServersUITests/testManagement`、`McpUiTest` | 与技能同级，专属空态仅一个新增入口，分栏、返回与账号隔离正常。 |
 | F4 / K5 通知定位 | `HostWorkspace.audit.cjs --notice`、`PushIntegrationTest`、`testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy` | 点击后让回前台 SSE ready 抢先到达；以原 `session_id` 定向回读 `history_id`，显示原会话及最新回复，不误选新会话。 |
 | F5 / K5 已选模型 | `ModelPicker.test.tsx`、`HostWorkspace.audit.cjs --models`、`testConcreteChatModel`、`HostFlowUiTest#concreteChatModel` | 八品牌矢量标按生效模型显示；GPT 用 OpenAI 结形标而非立方体，快速闪电与图标并存，标准档无闪电，未知来源不冒用品牌。 |
+| F6 / K5 思考占位 | `App.test.tsx -t 'device work'`、`ChatReply.audit.cjs` 的 `device`、`WorkspaceDeltaStreamTests/testDeviceWork`、`PaiCoTests/testDeviceWorkScreenshots`、`SyncDeltaTest.deviceWork`、`ChatReplyUiTest#deviceLight` 和 `#deviceDark` | 首轮三点 → 设备执行 2→1 或本轮待确认时无空头像与三点，真实正文立即可见；仅等回执不锁发送，停止回复只跟前台轮。全部结束后，唤醒轮三点 → 正文 → 落库单条。核对失败、停止、切会话和回前台不残留。 |
 | F6 / K5 运行标记 | `App.test.tsx`、`testTaskTabs`、`testTaskActivityLoop`、`WorkerTasksUiTest` | 浅深小环和运行动态执行线分别用 `#FFA000`、`#FFBF37`，小字不染色。Web / Electron 聊天执行卡在 65% 时展开、收起均无底部 2px 进度线，下载、传输等真实进度保留。 |
 | F7 / K7 执行与回执 | `TestWorkspacePlan`、`TestWorkspaceDirectSerial`、`Test671FailureReceipt`、`TestOwnerDeviceBranches`、`TestDeviceHandoffReceiptHistory` | 跨卷 EXDEV、大目录仅在满足沙箱条件时互斥直连，诊断码可追溯，权限错误不得降级。主人直发嵌套回执仅末支给一次最终结论，速败后不追加过时等待文字。 |
 | F7 / K5 流式授权 | `TestWorkingFolderGrantMCP`、`ChatReply.audit.cjs` 的 grant / decline、`WorkingFolderGrantTests`、`FolderGrantUiTest` | 流式期工作文件夹原卡立即可同意或拒绝；双击只提交一次，跨端抢答仅一方成功，另一方回读；失效和离线不可提交。 |

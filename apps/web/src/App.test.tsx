@@ -3711,6 +3711,46 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(event("end",3,{status:"completed",message_id:"live-assistant"}),150);
     expect(host.querySelectorAll(".assistant-message")).toHaveLength(1);expect(f.load).toHaveBeenCalledTimes(1);
   });
+  it("hides only empty thinking during device work, then resumes on a new turn", async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    const worker={...previewSeed().workers[0],session_id:streamID,status:"running" as const};
+    const update=async (workers:Workspace["workers"],active_turn_id:string|null)=>{
+      f.revise({status:"running",active_turn_id,messages:[userMessage()]}).workers=workers;
+      await f.sendEvent({event_id:at(),type:"worker.updated",user_id:"user-owner",resource_type:"worker",
+        resource_id:worker.worker_id,occurred_at:at(),payload:{session_id:streamID}},150);
+    };
+    await update([{...worker,session_id:"elsewhere"}],turn);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    await update([worker,{...worker,worker_id:"two"}],turn);
+    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".stop-response")).toBeTruthy();
+    await update([worker],turn);
+    expect(bubbles()).toHaveLength(0);
+    await f.sendEvent(event("delta",1,{delta:"Checking"}));
+    expect(bubbles()[0].textContent).toContain("Checking");
+    await f.sendEvent(event("end",2,{status:"completed"}));
+    await update([worker],null);
+    expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
+    await update([],null);
+    expect(bubbles()).toHaveLength(0);
+    await update([],"receipt");
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+  });
+  it.each(["failed","canceled"])("does not revive %s thinking after device work or reconnect", async status=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
+    await f.sendEvent(event("start",0),150);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    await openHistory();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="打开会话 Dev previous"]')!);
+    expect(bubbles()).toHaveLength(0);
+    await f.sendEvent(event("end",1,{status}));
+    await click(findSession("开发派派",streamID));
+    expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
+    f.revise({status:"idle",active_turn_id:null});
+    await f.sendEvent(undefined,150);
+    expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
+  });
   it.each(["zh","en"] as const)("replaces the %s waiting dots in place with a streaming reply",async lang=>{
     localStorage.setItem("skiff.language",lang);
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));

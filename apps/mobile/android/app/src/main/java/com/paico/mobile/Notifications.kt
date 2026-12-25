@@ -175,10 +175,10 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
         return turn.takeUnless { it.isBlank() || it in retired || (entry?.ended == true && entry.stream.turnId == it) ||
             chat.messages.persistedTurn(it) }
     }
-    fun waitingRow(chat: Conversation): Message? {
+    fun waitingRow(chat: Conversation, deviceRunning: Boolean): Message? {
         val turn = foregroundTurn(chat) ?: return null
         val entry = entries[chat.id]
-        if (entry?.stream?.turnId == turn && entry.showedBody) return null
+        if (deviceRunning || entry?.stream?.turnId == turn && entry.showedBody) return null
         if (chat.messages.any { it.isPendingCard && (it.turnId == turn || it.activityTurnId == turn) }) return null
         return Message("assistant", "", "stream-$turn", turnId = turn)
     }

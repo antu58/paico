@@ -7695,6 +7695,53 @@ final class PaiCoTests: XCTestCase {
         try await chatScreenshots(app, preferences, bot, session, "pure-worker-cards")
     }
 
+    @MainActor func testDeviceWorkScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = UIDevice.current.userInterfaceIdiom == .pad ? .en : .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        var chat = Conversation(id: "review", botID: bot.id, status: "running")
+        let task = p.text("检查项目目录", "Check project folder")
+        chat.messages = [ChatMessage(id: "source", user: true, content: task)]
+        func stage(_ name: String, _ turn: String?, _ count: Int, _ dots: Bool, _ text: String = "") async throws {
+            chat.active_turn_id = turn
+            app.workspace.workers = (0..<count).map { Worker(id: "mac-\($0)", bot_id: bot.id, task: task, status: "running",
+                node_id: "preview-mac", engine: "codex", log_summary: "", session_id: chat.id) }
+            for i in 1..<chat.messages.count {
+                chat.messages[i].task_card?.status = i <= count ? "running" : "done"
+            }
+            app.conversations = [chat]
+            app.workspace.sessions = [chat]
+            app.liveChatStreams = LiveChatStreams()
+            if let turn, !text.isEmpty {
+                app.liveChatStreams.restore([.init(session_id: chat.id, bot_id: bot.id, turn_id: turn, seq: 1, text: text)], previous: [:])
+            }
+            let work = chat.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: [])
+            XCTAssertEqual(app.activeReply(in: chat), turn)
+            XCTAssertEqual(app.liveChatStreams.waitingRow(in: chat, deviceRunning: !work.workers.isEmpty) != nil, dots)
+            try await chatScreenshots(app, p, bot, chat, name)
+        }
+        try await stage("thinking", "dispatch", 0, true)
+        for i in 0..<2 {
+            var row = ChatMessage(id: "card-\(i)", user: false, content: "")
+            row.task_card = .previewDevice("mac-\(i)", task: task, status: "running")
+            row.task_card?.to_name = "Mac \(i + 1)"
+            chat.messages.append(row)
+        }
+        try await stage("parallel", "dispatch", 2, false)
+        try await stage("remaining", "dispatch", 1, false)
+        try await stage("progress", "dispatch", 1, false, p.text("还在核对", "Checking files"))
+        try await stage("async", nil, 1, false)
+        try await stage("wake", "receipt", 0, true)
+        let result = p.text("检查完毕。", "Review complete.")
+        try await stage("reply", "receipt", 0, false, result)
+        chat.messages.append(ChatMessage(id: "final", user: false, content: result))
+        chat.status = "idle"
+        try await stage("final", nil, 0, false)
+    }
+
     @MainActor func testReplyFailureScreenshots() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
@@ -9660,23 +9707,46 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(background.foregroundBusy)
     }
 
+    func testDeviceWork() throws {
+        var chat = Conversation(id: "s", botID: "b", status: "running")
+        chat.active_turn_id = "turn"
+        var streams = LiveChatStreams()
+        var card = ChatMessage(id: "confirm", user: false, content: "")
+        card.question_card = .init(kind: "item-decision", title: "", name: "", description: "", fields: [])
+        card.activity_turn_id = "turn"
+        chat.messages = [card]
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        chat.messages = []
+        XCTAssertTrue(streams.event(try streamEvent("snapshot", 1, text: " ")))
+        XCTAssertNotNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: true))
+        XCTAssertEqual(streams.foregroundTurn(in: chat), "turn")
+        XCTAssertTrue(streams.event(try streamEvent("delta", 2, delta: "正文")))
+        XCTAssertEqual(streams.message(for: "s")?.content, " 正文")
+        streams.restore([], previous: streams.entries)
+        XCTAssertNil(streams.foregroundTurn(in: chat))
+        chat.active_turn_id = "receipt"
+        XCTAssertNotNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: Conversation(id: "other", botID: "b"), deviceRunning: false))
+    }
+
     func testFirstDeltaWithoutStartReplacesWaitingRow() throws {
         var chat = Conversation(id: "s", botID: "b")
         var streams = LiveChatStreams()
-        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
         chat.active_turn_id = "turn"
-        let waiting = try XCTUnwrap(streams.waitingRow(in: chat))
+        let waiting = try XCTUnwrap(streams.waitingRow(in: chat, deviceRunning: false))
         XCTAssertFalse(waiting.user)
         XCTAssertTrue(streams.event(try streamEvent("delta", 1, delta: "好")))
         XCTAssertEqual(streams.message(for: "s")?.id, waiting.id)
         XCTAssertEqual(streams.message(for: "s")?.content, "好")
         XCTAssertEqual(streams.entries["s"]?.needsRecovery, false)
-        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
         XCTAssertTrue(streams.event(try streamEvent("snapshot", 2, text: "")))
-        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
         XCTAssertTrue(streams.event(try streamEvent("end", 3)))
         XCTAssertNil(streams.foregroundTurn(in: chat))
-        XCTAssertNil(streams.waitingRow(in: chat))
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
     }
 
     @MainActor func testBodyOnlyDeltasDoNotPublishWorkspace() async throws {

@@ -626,7 +626,8 @@ struct BotChat: View {
             return row
         }
         let outbox = state.outbox(for: session)
-        let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
+        let workers = runningWork.workers
+        let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session, deviceRunning: !workers.isEmpty) : nil
         let queued = Set(session.waitingQueue.map(\.id))
         let local = outbox.filter { $0.failed || !$0.explicitQueue }
         let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
@@ -635,7 +636,7 @@ struct BotChat: View {
         } + local.map(\.message)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
-        let standalone = runningWork.workers.filter { !handedOff.contains($0.id) }
+        let standalone = workers.filter { !handedOff.contains($0.id) }
         let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })

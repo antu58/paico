@@ -112,21 +112,37 @@ class SyncDeltaTest {
         assertEquals(1, parser.blocks("```\ncode\n\ncode\n```").size)
     }
 
+    @Test fun deviceWork() {
+        val chat = Conversation("s", "b", status = "running", activeTurnId = "t")
+        val card = Message("assistant", "", "confirm", QuestionCard("item-decision", "", "", "", emptyList()), activityTurnId = "t")
+        var state = LiveChatStreams().accept(event("snapshot", 1, text = " "))
+        assertNull(state.waitingRow(chat.copy(messages = listOf(card)), deviceRunning = false))
+        assertNotNull(state.waitingRow(chat, deviceRunning = false))
+        assertNull(state.waitingRow(chat, deviceRunning = true))
+        assertEquals("t", state.foregroundTurn(chat))
+        state = state.accept(event("delta", 2, "正文"))
+        assertEquals(" 正文", state.message("s")?.text)
+        state = state.restore(emptyList(), state.entries)
+        assertNull(state.foregroundTurn(chat))
+        assertNotNull(state.waitingRow(chat.copy(activeTurnId = "receipt"), deviceRunning = false))
+        assertNull(state.waitingRow(Conversation("other", "b"), deviceRunning = false))
+    }
+
     @Test fun firstDeltaWithoutStartReplacesWaitingRow() {
         val chat = Conversation("s", "b", activeTurnId = "t")
         var state = LiveChatStreams()
-        val waiting = requireNotNull(state.waitingRow(chat))
+        val waiting = requireNotNull(state.waitingRow(chat, deviceRunning = false))
         assertEquals("assistant", waiting.role)
         state = state.accept(event("delta", 1, "好"))
         assertEquals(waiting.id, state.message("s")?.id)
         assertEquals("好", state.message("s")?.text)
         assertFalse(state.entries.getValue("s").needsRecovery)
-        assertNull(state.waitingRow(chat))
+        assertNull(state.waitingRow(chat, deviceRunning = false))
         state = state.accept(event("snapshot", 2, text = ""))
-        assertNull(state.waitingRow(chat))
+        assertNull(state.waitingRow(chat, deviceRunning = false))
         state = state.accept(event("end", 3))
         assertNull(state.foregroundTurn(chat))
-        assertNull(state.waitingRow(chat))
+        assertNull(state.waitingRow(chat, deviceRunning = false))
     }
 
     @Test fun streamRecoveryAndAuthoritativeReplacementAreOrderedAndDeduplicated() {

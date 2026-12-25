@@ -39,7 +39,8 @@ class ChatReplyUiTest {
         bitmap.recycle()
     }
 
-    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList()) {
+    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
+                     workspace: ((JsonObject) -> Unit)? = null) {
         val fixture = PreviewEndpoint(dark)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
@@ -110,6 +111,7 @@ class ChatReplyUiTest {
                         add("draft_attachments", gson.toJsonTree(drafts))
                         addProperty("needs_you", rows.any { it.pendingAnswer })
                     }
+                    workspace?.invoke(response.asJsonObject)
                 }
                 return response
             }
@@ -124,7 +126,70 @@ class ChatReplyUiTest {
         waitFor { app.preview && app.signedIn && !app.busy }
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         waitFor { app.viewedConversation == "s-1" && !app.busy }
-        if (failures.isEmpty()) tag("pending-replies").assertIsDisplayed()
+        if (failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
+    }
+
+    @Test fun deviceLight() = device(false)
+    @Test fun deviceDark() = device(true)
+
+    private fun device(dark: Boolean) {
+        var count = 0
+        var turn: String? = "dispatch"
+        val task = if (dark) "Check project folder" else "检查项目目录"
+        val result = if (dark) "Review complete." else "检查完毕。"
+        val question = Message("user", task, "source", createdAt = time)
+        open(dark) { snapshot ->
+            val workers = (1..count).map { Worker("mac-$it", "bot-1", task, "running", "demo-mac", "codex", session_id = "s-1") }
+            snapshot.add("workers", gson.toJsonTree(workers))
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("active_turn_id", turn)
+                addProperty("status", if (turn != null || count > 0) "running" else "idle")
+                add("messages", gson.toJsonTree(rows.map { it.wire() }))
+            }
+        }
+        fun stage(name: String, dots: Boolean = false, text: String? = null) {
+            val before = reads
+            compose.runOnIdle { model.refresh() }
+            waitFor { reads > before && !model.busy }
+            if (text != null) compose.runOnIdle {
+                model.receiveLiveStream(WorkspaceEvent("1", "chat.stream.snapshot", "s-1",
+                    json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to 1, "text" to text)))
+            }
+            if (dots) tag("chat-thinking").assertIsDisplayed() else tag("chat-thinking").assertDoesNotExist()
+            if (turn == null) tag("composer-send").assertExists() else tag("stop-$turn").assertIsDisplayed()
+            if (count > 0) compose.onNodeWithText((if (dark) "Devices running" else "设备运行中") + " · $count", useUnmergedTree = true).assertIsDisplayed()
+            if (text != null) compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
+            shot("device-$name")
+        }
+        rows = listOf(question)
+        stage("thinking", dots = true)
+        fun devices(n: Int) {
+            count = n
+            rows = listOf(question) + (1..2).map { i ->
+                val card = HandoffCard("mac-$i", "request", null, null, null, "Mac $i", "pai", "device",
+                    null, task, null, time, i.toLong(), null, null, if (i <= count) "running" else "done", null, null, true)
+                Message("assistant", "", "card-$i", createdAt = time, task_card = card)
+            }
+        }
+        devices(2)
+        stage("parallel")
+        devices(1)
+        stage("remaining")
+        stage("progress", text = if (dark) "Checking files" else "还在核对")
+        compose.runOnIdle {
+            model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.end", "s-1",
+                json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to 2, "status" to "completed")))
+        }
+        turn = null
+        stage("async")
+        devices(0)
+        turn = "receipt"
+        stage("wake", dots = true)
+        stage("reply", text = result)
+        turn = null
+        rows = rows + Message("assistant", result, "final", turnId = "receipt", createdAt = time)
+        stage("final")
+        compose.onAllNodesWithText(result, substring = true, useUnmergedTree = true).assertCountEquals(1)
     }
 
     @Test fun failureLight() = failure(false)

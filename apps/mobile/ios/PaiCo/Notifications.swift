@@ -278,7 +278,7 @@ struct LiveChatStreams: Equatable {
     struct Entry: Equatable {
         let signal = StreamSignal()
         var stream: LiveChatStream
-        var visible: Bool { showedBody && !stream.text.isEmpty }
+        var visible: Bool { stream.text.contains { !$0.isWhitespace } }
         var ended = false
         var messageID: String?
         var pending: [Int: String] = [:]
@@ -337,9 +337,7 @@ struct LiveChatStreams: Equatable {
             entry.stream.text += delta
             entry.stream.seq += 1
         }
-        if !entry.showedBody && !entry.stream.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            entry.showedBody = true
-        }
+        entry.showedBody = entry.showedBody || entry.visible
     }
 
     mutating func restore(_ streams: [LiveChatStream], previous: [String: Entry]) {
@@ -400,8 +398,8 @@ struct LiveChatStreams: Equatable {
         return turn
     }
 
-    func waitingRow(in chat: Conversation) -> ChatMessage? {
-        guard let turn = foregroundTurn(in: chat),
+    func waitingRow(in chat: Conversation, deviceRunning: Bool) -> ChatMessage? {
+        guard !deviceRunning, let turn = foregroundTurn(in: chat),
               !chat.history.blocking.contains(turn),
               !(entries[chat.id].map { $0.stream.turn_id == turn && $0.showedBody } ?? false) else { return nil }
         var row = ChatMessage(id: "stream-" + turn, user: false, content: "")

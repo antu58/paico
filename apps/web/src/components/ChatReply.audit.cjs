@@ -51,8 +51,17 @@ if (action==="boundary") messages.push(
     expires_at:new Date(Date.now()+600000).toISOString()}}),
   row("resource","assistant","",{reply_kind:null,resource_card:{schema:1,id:"resource",kind:"files",rev:1,title:"Notes",
     items:[{id:"file",name:"notes.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"}]}}));
-const workspace = require("../../../../packages/protocol/testdata/host-v1/http.json").complete.body;
+const fixtures = require("../../../../packages/protocol/testdata/host-v1/http.json");
+const workspace = fixtures.complete.body;
+const workers = [];
 const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
+if (action==="device") {
+  mine.content=t("检查项目目录","Check project folder");
+  mine.turn_id=chat.active_turn_id="dispatch";
+  chat.status="running";
+  chat.needs_you=false;
+  messages.splice(1);
+}
 if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
 const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
 const calls = [], unexpected = [], clients = new Set();
@@ -92,12 +101,18 @@ const server = createServer(async (req,res)=>{
     return json({session_id:"chat",proposal_id:"proposal",status:messages[1].card_status});
   }
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
-  if (path==="/api/v1/workspace" || path==="/api/v1/workspace/delta") {
+  if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
+    if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
+      const node_id="pc-cloud";
+      workspace.nodes.push({...fixtures.managed.body.nodes[0],node_id,owned:true,is_cloud_pc:true,managed_models:true});
+      workspace.onboarding.configured_host_node_ids.push(node_id);
+      workspace.onboarding.ready_host_node_ids.push(node_id);
+    }
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
     const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
-      tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions});
+      tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
   if(action==="receipt" && path==="/api/v1/sessions/chat/messages"){
     const key=new URL(req.url,"http://localhost").searchParams.get("client_message_id");
@@ -217,14 +232,77 @@ async function verify(page,shot) {
     assert.equal(await quote.locator("strong").innerText(),source.role==="assistant"?"Mia":t("我","Me"));
     assert.equal(await input.inputValue(),draft);
   }
-  if (grant) {
-    let seq=0;
-    function emit(type, fields={}) {
-      const payload={session_id:"chat",bot_id:chat.bot_id,turn_id:chat.active_turn_id,...fields};
-      const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
-      assert.ok(clients.size);
-      for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+  let seq=0;
+  function emit(type, fields={}) {
+    const payload={session_id:"chat",bot_id:chat.bot_id,turn_id:chat.active_turn_id,...fields};
+    const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
+    assert.ok(clients.size);
+    for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+  }
+  if (action==="device") {
+    const dots=loc(".stream-thinking"),bubble=loc("[data-live-stream=true]"),stop=loc(".stop-response");
+    const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t("派派空间","PaiCo Space"):"MacBook Pro";
+    const work=loc(".composer-overlay [data-kind=device]");
+    await dots.waitFor();
+    await stop.waitFor();
+    await shot("thinking");
+    for (const id of ["one","two"]) {
+      workers.push({id,session_id:"chat",bot_id:chat.bot_id,node_id:device.node_id,task:mine.content,status:"running",engine:"codex"});
+      messages.push(row(id,"assistant","",{activity_turn_id:"dispatch",task_card:{id,kind:"request",created_at:now,
+        created_seq:workers.length,from_kind:"pai",to_kind:"device",to_name:name,status:"running",description:mine.content,need_callback:true}}));
     }
+    emit("message.created");
+    await work.filter({hasText:"2"}).waitFor();
+    assert.equal(await loc(".handoff-card").count(),2);
+    assert.equal(await bubble.count(),0);
+    await stop.waitFor();
+    await shot("parallel");
+    function finish(index) {
+      workers[index].status="succeeded";
+      messages[index+1].task_card.status="done";
+      emit("worker.updated");
+    }
+    finish(0);
+    await work.filter({hasText:"1"}).waitFor();
+    assert.equal(await bubble.count(),0);
+    await shot("remaining");
+    emit("chat.stream.start",{seq:0});
+    emit("chat.stream.delta",{seq:1,delta:progress});
+    await bubble.filter({hasText:progress}).waitFor();
+    await shot("progress");
+    chat.active_turn_id=null;
+    emit("chat.stream.end",{turn_id:"dispatch",seq:2,status:"completed"});
+    await stop.waitFor({state:"detached"});
+    await bubble.waitFor({state:"detached"});
+    await input.fill(draft);
+    assert.ok(await send.isEnabled());
+    await input.fill("");
+    await shot("async");
+    messages.push(row("receipt","assistant","",{task_card:{id:"receipt",kind:"receipt",created_at:now,
+      created_seq:3,from_kind:"device",to_kind:"pai",from_name:name,status:"pending",outcome:"succeeded",reply_to_message_id:"two",description:"",need_callback:false}}));
+    finish(1);
+    await work.waitFor({state:"detached"});
+    await msg("receipt").waitFor();
+    assert.equal(await bubble.count(),0);
+    chat.active_turn_id="wake";
+    emit("chat.stream.start",{seq:0});
+    await dots.waitFor();
+    await shot("wake");
+    const reply=t("检查完毕。","Review complete.");
+    emit("chat.stream.delta",{seq:1,delta:reply});
+    await bubble.filter({hasText:reply}).waitFor();
+    await shot("reply");
+    messages.push(row("final","assistant",reply,{turn_id:"wake"}));
+    chat.active_turn_id=null;
+    chat.status="idle";
+    emit("chat.stream.end",{turn_id:"wake",seq:2,status:"completed",message_id:"final"});
+    await msg("final").waitFor();
+    assert.equal(await bubble.count(),0);
+    assert.equal(await stop.count(),0);
+    return shot("final");
+  }
+  if (grant) {
+    assert.equal(await loc(".stream-thinking").count(),0);
     const live=t("正在准备项目","Preparing project");
     emit("chat.stream.start",{seq:0});
     emit("chat.stream.delta",{seq:1,delta:live});
@@ -484,7 +562,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["device","failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

@@ -529,10 +529,11 @@ export function BotView({
     stream?.session_id === session?.session_id ? stream : undefined;
   const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
   const turn = running?.ended ? undefined : running?.turn_id;
-  const waiting = turn && !running?.showedBody && !running?.reply.trim() && !session?.messages.some(m =>
+  const hasBody = running?.reply.trim();
+  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && !session?.messages.some(m =>
     (m.turn_id === turn || m.activity_turn_id === turn) && !m.card_status &&
     (m.execution_route || (m.question_card && m.question_card.kind !== "bot-collaboration")));
-  const activeTurn = waiting || running?.reply.trim() ? running?.turn_id : undefined;
+  const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
     if (!activeTurn) return;
     const parent = session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);

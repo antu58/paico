@@ -637,8 +637,10 @@ private fun Chat(
     val local = conversation?.let(model::localSends).orEmpty().filter {
         it.failed || !it.explicitQueue
     }
-    val waiting = remember(slot, conversation?.messages, conversation?.activeTurnId) {
-        if (live == null) conversation?.let(model.liveChatStreams::waitingRow) else null
+    val waiting = remember(slot, conversation, workerRows) {
+        if (live == null && conversation != null)
+            model.liveChatStreams.waitingRow(conversation, deviceRunning = workerRows.values.any { it.canCancel })
+        else null
     }
     val reserved = local.filter { it.canvas != null }.map { it.key }
     val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting, reserved) {
