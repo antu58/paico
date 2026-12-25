@@ -33,7 +33,7 @@
 
 根 `.ops.local/` 仅兜底存本地映射与受控引用，本人所有 `0700`，文件 `0600`。本地清单仅记用途、环境、来源与轮换。关闭回显与调试追踪；明文零入库、零日志，不进参数、截图、报告或构建上下文。禁止输出完整容器环境、进程参数和展开配置。存量安装保留原加密材料引用，独立推送库须与原有 `PUSH_MASTER_KEY` 配套恢复，禁止随机补值。
 
-**Redis 阻断项**：[local](../../deploy/local/docker-compose.yml) 与 [dev](../../deploy/dev/docker-compose.yml) 的启动命令 `--requirepass` 和健康探针 `redis-cli -a` 都把口令放入参数。涉及该路径的启动、重建和发布必须先改为受控只读配置及无口令参数探针，验证参数和日志无泄露后才解阻；仅遮挡终端或改用变量插值不算修复。
+**Redis 认证漂移**：[共享声明](../../deploy/redis.yml)通过标准输入加载默认用户的 ACL 摘要，探针用 `REDISCLI_AUTH`。仅在内存比对进程参数、容器 Cmd/Args、探针与日志，禁止 `--requirepass`、`-a` 或明文口令；容器环境仍含凭据，限制 Docker 访问，只输出判定。未认证 PING 须返回 NOAUTH、认证返回 PONG、探针健康；不符即阻断放行。
 
 根 `.gitignore` 精确命中 `/.ops.local/` 与 `/ops/.runs/`，实际生效、零跟踪，不忽略整个 `ops/`。隔离失败或无法重定向则拒绝落盘。用 Python 3.9+ 在 Git 根调用安装版 `engineering-ops`（`SKILL_DIR` 为其绝对目录），不复制 Skill 脚本：
 

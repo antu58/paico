@@ -1,0 +1,22 @@
+services:
+  redis:
+    image: redis:7.4.10-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?run up.sh}
+    command:
+      - sh
+      - -ec
+      - |
+        # Feed only the ACL digest to Redis; keep the image's privilege drop.
+        set -o pipefail
+        digest=$$(printf %s "$${REDISCLI_AUTH:?}" | sha256sum)
+        unset REDISCLI_AUTH
+        exec docker-entrypoint.sh redis-server - <<EOF
+        appendonly $${REDIS_APPENDONLY:-yes}
+        user default reset on #$${digest%% *} ~* &* +@all
+        EOF
+    healthcheck:
+      test: [CMD, redis-cli, -e, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30

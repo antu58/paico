@@ -41,7 +41,7 @@ python3 -B tests/check_release_exit.py
 python3 tests/run.py api --list
 python3 tests/run.py api --dry-run
 python3 tests/run.py api-read --case P-1 --dry-run
-(cd tests && python3 -B -m unittest shared.test_e2e_harness shared.test_selection shared.test_eval_harness chat.api.test_dev extensions.api.test_draw devices.api.test_secret_replay)
+(cd tests && python3 -B -m unittest shared.test_e2e_harness shared.test_selection shared.test_eval_harness chat.api.test_dev extensions.api.test_draw devices.api.test_secret_replay operations.api.test_redis_auth)
 python3 -B -m unittest discover -s deploy -p 'test_*.py'
 python3 -B -m unittest discover -s scripts -p 'test_*.py'
 ```

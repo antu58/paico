@@ -108,15 +108,9 @@ services:
   redis:
     restart: unless-stopped
     mem_limit: 192m
-    image: redis:7.4.10-alpine
-    command: [redis-server, --appendonly, "yes", --requirepass, "${REDIS_PASSWORD:?run up.sh}"]
+    extends: {file: ../redis.yml, service: redis}
     volumes: [redis-data:/data]
     networks: [backend]
-    healthcheck:
-      test: [CMD, redis-cli, -a, "${REDIS_PASSWORD}", ping]
-      interval: 2s
-      timeout: 3s
-      retries: 30
   identity-migrate:
     <<: *identity
     entrypoint: [/usr/local/bin/identity-migrate]

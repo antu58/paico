@@ -4,6 +4,8 @@
 
 本清单覆盖 `/operations/` 访问边界、云空间配额、Nginx 边缘与 Web 镜像、网关合同及数据库单基线升级恢复。
 
+- [自动] `tests/operations/api/test_redis_auth.py` 扫描当前发行版全部 Compose、部署模板和脚本，服务端与探针禁止用参数传 Redis 口令；数组、跨行和变量插值反例均须拦截。
+- [人工必核] 用一次性 Redis 和合成口令核未认证返回 NOAUTH、认证返回 PONG、探针 healthy；进程参数、容器 Cmd/Args、探针与日志无口令，清理隔离资源。
 - [自动] `tests/operations/api/cases.py` 经 `python3 tests/run.py api-read --case P-1` 验证匿名访问 `/operations`、`/operations/` 及静态资源均返回 404 且拒绝重定向。
 - [自动] `tests/operations/api/cases.py` 经 `python3 tests/run.py api --case P-8`、`--case P-9` 与 `--case P-10` 验证未知节点/额外参数拒绝、合成桌面受理 `checking` 与桌面重登记保留能力。
 - [自动] `deploy/test_contract_checks.py` 与 `deploy/verify_gateway_contract.py` 验证运行中 Core 操作清单与 Gateway 容器实际挂载逐项一致，缺失 `manageDeviceTool` 反例必败。
