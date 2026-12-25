@@ -4,6 +4,12 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
+- [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单、历史、当前会话与标签右键，临时会话不可改，生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、增量更新、顺序与聊天内容不变。模拟键盘压缩可视区后，编辑框和操作区仍可见。
+- [实拍复核] `tests/chat/ui/session-title.audit.cjs` 逐张复核 Chrome 宽窄屏与 Electron 中英文、深浅色的选中态、生成环、错误和冲突，确保输入区只有一层边界，冲突不叠加过期回执的通用报错，菜单不越界、主操作可见、窄屏触区不重叠。
+- [人工必核] 用两端同账号同时编辑并撤权，核对最新标题可见、明确覆盖前不提交、无权或已删除会话不能写入，切账号后旧建议不出现。用触屏大字和中文输入法确认键盘弹出时可编辑和保存。
+
 - [实拍复核] `tests/chat/ui/reply.audit.cjs` 覆盖 `race`、`receipt`、`question`、`device`、`failure`、`grant`、`decline` 动作，逐张核对五击只发一次、丢回执消退、待答胶囊、失败单条原因与流式原卡即时决策。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 验证 `transfer/retry` 与 `artifact/version` 等单动作，确认移动仅重试失败项且恶意 SVG 仅展示源码。
 - [实拍复核] `tests/chat/ui/repeat-copy.audit.cjs` 验证 Chrome 浅/窄深与 Electron 深色下连续三次复制仅显示一条顶部提示、上沿不动且草稿与引用保留。

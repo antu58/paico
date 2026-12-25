@@ -25,6 +25,8 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 会话标题编辑与 AI 候选（Web / Electron） | `npm --prefix apps/web test -- SessionTitle.test.tsx`，构建两端后 `python3 tests/run.py tests/chat/ui/session-title.audit.cjs` | 隔离本机模拟生成、保存、断连和跨端变更，核验输入、错误和实拍 |
+| 会话标题编辑与 AI 候选（原生） | iOS `-only-testing:PaiCoTests/SessionTitleTests`、`-only-testing:PaiCoUITests/PaiCoUITests/testSessionTitle`，Android `:app:testUiTestUnitTest --tests com.paico.mobile.SessionTitleTest`、`SessionTitleUiTest#lightChinese` 和 `#darkEnglish` | 按分端清单核对原生导航、取消、权限和回执竞态 |
 | 编号问答 `Q-1`–`Q-4` | `python3 tests/run.py api --suite chat --dry-run`（定义见 `tests/chat/api/cases.py`，单条如 `--case Q-2`） | 核对指定模型独立执行、同键幂等、独立搜索源与引用待答续轮 |
 | dev 定向问答与离线自测 | `python3 tests/run.py tests/chat/api/verify.py check` 与 `(cd tests && python3 -B -m unittest chat.api.test_dev -v)` | `check` 校验双受众换票与目录；获准后单跑 `PAICO_DEV_ALLOW=ask` 等 |
 | 会话标题保存与 AI 候选 | `go test -race -count=1 -v ./server -run '^Test(SessionTitle\|ActionBridgeReplay)$'`、`python3 -B -m unittest discover -s deploy -p test_contract_checks.py` | 隔离 PostgreSQL、宿主回环，核对权限、字符边界、SSE、取消和无写入；四端只在保存时改名 |

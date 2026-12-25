@@ -1095,6 +1095,20 @@ export function createPreviewApi(
         payload: linked.length ? {session_id: linked[0].session_id} : {}};
       for (const listener of listeners) listener(event);
     },
+    async generateChatSessionTitle(session,signal) {
+      signal.throwIfAborted();
+      const message=session.messages.filter(m=>m.role==="user" && m.content.trim()).at(-1);
+      if(!message)throw new RemoteRequestError("Not enough context",422,undefined,"INSUFFICIENT_CONTEXT");
+      return Array.from(message.content.trim()).slice(0,32).join("");
+    },
+    async updateChatSession(session,title,signal) {
+      signal.throwIfAborted();
+      const state=load(), current=state.sessions.find(s=>s.session_id===session.session_id && s.bot_id===session.bot_id);
+      if(!current || current.title!==session.title || current.deleting_at)throw Error("Chat changed");
+      const updated={...current,title,updated_at:now()};
+      publishSession(state,updated);
+      return updated;
+    },
     async prepareSession(botId,id) {
       const state=load();
       if(!validChatID(id))throw new RemoteRequestError("INVALID_SESSION_ID",400,undefined,"INVALID_SESSION_ID");

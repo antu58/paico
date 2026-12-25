@@ -10,6 +10,7 @@ import { AppIcon } from "./AppIcon";
 import { IconButton } from "./ui";
 import { SessionChannel } from "./SessionChannel";
 import { SessionStatusRing } from "./SessionStatusRing";
+import { SessionMore, useTitleMenu } from "./SessionTitle";
 
 type Props = {
   lang: "zh" | "en";
@@ -40,6 +41,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
     "--titlebar-inset-left": `${controls === "left" ? chrome?.insetLeft ?? 0 : 0}px`,
   } as CSSProperties;
   const activeTab = useRef<HTMLDivElement>(null);
+  const titleMenu = useTitleMenu();
   useEffect(() => {
     const tab = activeTab.current;
     if (!tab) return;
@@ -69,7 +71,8 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
               const active = session.session_id === activeSessionId;
               const temporary=temporarySessionIds.includes(session.session_id);
               const title=sessionDisplayTitle(session,lang);
-              return <div className={`session-tab${active ? " active" : ""}${session.unread_count > 0 ? " unread" : ""}`} key={session.session_id} data-temporary={temporary||undefined} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}>
+              return <div className={`session-tab${active ? " active" : ""}${session.unread_count > 0 ? " unread" : ""}`} key={session.session_id} data-temporary={temporary||undefined} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}
+                onContextMenu={event=>titleMenu(session,event)}>
                 <button type="button" role="tab" aria-selected={active} aria-label={`${memberDisplayName(owner,lang)} · ${title}`} className="session-tab-select" onClick={() => selectSession(session.session_id)}>
                   {!temporary&&<SessionStatusRing session={session} lang={lang} hideRunning={active && sidebarOpen && sidebarRunningVisible} />}
                   <span className="session-tab-title">{title}</span>
@@ -80,6 +83,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
             })}
           </div>
           <div className="workspace-titlebar-actions">
+            <SessionMore session={tabs.find(s=>s.session_id===activeSessionId)} lang={lang}/>
             <IconButton label={zh ? "新建会话" : "New chat"} onClick={newSession}><Plus size={18} strokeWidth={1.6} /></IconButton>
             {panelToggle}<WindowControls bridge={bridge} lang={lang} />
           </div>

@@ -586,14 +586,16 @@ struct GlobalSearchContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 if scope == .all || scope == .messages {
                     group(result, .messages, result.messages, id: \.id) { hit in
-                        row(title: Text(hit.session_title), excerpt: highlighted(hit.snippet, hit.highlights),
+                        row(title: Text(state.chatConversation(hit.session_id)?.title ?? hit.session_title),
+                            excerpt: highlighted(hit.snippet, hit.highlights),
                             source: source(hit.bot_name, hit.connector_kind, hit.closed_at),
                             date: hit.created_at, bot: hit.bot_id, fromUser: hit.role == "user")
                     } target: { .conversation(botID: $0.bot_id, sessionID: $0.session_id, messageID: $0.message_id) }
                 }
                 if scope == .all || scope == .sessions {
                     group(result, .sessions, result.sessions, id: \.id) { hit in
-                        row(title: highlighted(hit.title, hit.highlights),
+                        let title = state.chatConversation(hit.session_id)?.title ?? hit.title
+                        row(title: title == hit.title ? highlighted(title, hit.highlights) : Text(title),
                             excerpt: hit.last_message_preview.isEmpty ? nil : Text(hit.last_message_preview),
                             source: source(hit.bot_name, hit.connector_kind, hit.closed_at),
                             date: hit.last_message_at, bot: hit.bot_id)

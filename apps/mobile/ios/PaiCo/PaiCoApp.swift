@@ -882,6 +882,7 @@ struct Workbench: View {
                 .skiffSheetNavigation()
                 .presentationDetents([.large])
         }
+        .sheet(item: $state.titleEdit) { edit in SessionTitleEditor(edit: edit) }
         .sheet(isPresented: $state.showsNotificationCenter) { NotificationCenterSheet() }
         .modifier(MemberDeletionPrompt())
         .onChange(of: state.hosts?.guide == .visible ? owner : nil, initial: true) { _, candidate in
@@ -1145,6 +1146,9 @@ struct Workbench: View {
                     .disabled(activeBot == nil || settingUp || state.busy)
                     .accessibilityIdentifier("skiff-chat-new-conversation")
 
+                    if !settingUp, let id = tabs.active?.sessionID {
+                        SessionTitleAction(id: id, placement: .header)
+                    }
                     if !settingUp {
                         TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
                             memberInspector.toggle()
@@ -1629,6 +1633,7 @@ struct SessionTabBar: View {
                                 .accessibilityValue(temporary ? "" : status.accessibilityLabel(p))
                                 .accessibilityIdentifier("skiff-tablet-tab-" + tab.sessionID)
                                 .contextMenu {
+                                    SessionTitleAction(id: tab.sessionID)
                                     if !active {
                                         Button(p.text("关闭会话", "Close conversation"), systemImage: "xmark") {
                                             requestClose(tab, conversation)

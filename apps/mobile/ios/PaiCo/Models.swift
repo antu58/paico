@@ -1859,6 +1859,7 @@ final class ChatHistory: Equatable {
 }
 
 struct Conversation: Codable, Identifiable, Equatable {
+    var user_id: String?
     var id = UUID().uuidString
     var bot_id: String
     var title: String = ""
@@ -1964,7 +1965,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
+        case id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -1972,6 +1973,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         bot_id = try c.decode(String.self, forKey: .bot_id)
+        user_id = try c.decodeIfPresent(String.self, forKey: .user_id)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"
         connector_id = try c.decodeIfPresent(String.self, forKey: .connector_id)

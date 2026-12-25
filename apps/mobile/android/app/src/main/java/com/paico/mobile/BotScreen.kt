@@ -29,6 +29,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -278,6 +279,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         }
         hosts?.guide == GuideStep.Create -> PaiForm(model, guided = true) { model.finishGuide(hosts) }
     }
+    model.titleEditor?.let { SessionTitleSheet(model, it) }
     pendingCloseTab?.let { tab ->
         model.book.sessions.find { it.id == tab.conversation }?.let { session ->
             val warning = (sessionWarnings(model, session) + model.t(
@@ -489,7 +491,9 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
             .background(if (!selected) Color.Transparent else if (LocalWide.current) linear.chatSelection else linear.selectionBg)
-            .testTag("conversation-row-${session.id}").clickable(onClick = open)
+            .testTag("conversation-row-${session.id}").combinedClickable(
+                onClick = open, onLongClickLabel = model.titleLabel(),
+                onLongClick = if (model.canEditTitle(session)) ({ model.editTitle(session) }) else null)
             .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -574,6 +578,7 @@ private fun ConversationRow(
             LinearIconAction("⋯", model.t("会话操作", "Conversation actions") + " · " + title,
                 Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
             LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                EditTitleItem(model, session) { menu = false }
                 if (session.unread) LinearDropdownItem(model.t("标记已读", "Mark read"),
                     { menu = false; model.markRead(session.id) }, enabled = !model.busy)
                 if (session.connectorKind.isNotEmpty() && session.closedAt.isEmpty()) {
@@ -712,8 +717,9 @@ private fun Chat(
             ),
             title = {
                 val source = conversation?.let { sourceLabel(model, it) }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(model.memberName(member), Modifier.weight(1f, fill = false).paiStatus(model, member),
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(model.memberName(member), Modifier.paiStatus(model, member),
+                        style = if (source == null) LocalTextStyle.current else MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     source?.let { LinearStatus(it) }
                 }
@@ -734,6 +740,7 @@ private fun Chat(
                     Text(model.t("详情", "Details"), style = MaterialTheme.typography.bodySmall)
                 }
                 NotificationBell(model)
+                SessionTitleMenu(model, conversation)
             }
         )
         if (conversation == null) {

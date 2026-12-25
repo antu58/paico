@@ -159,6 +159,17 @@ final class PreviewRepository: WorkspaceRepository {
 
     func recordRead(_ state: AppState, id: String) async throws {}
 
+    func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String {
+        try await Task.sleep(for: .seconds(3))
+        return state.preferences.text("本周任务与发布计划", "Weekly tasks and release plan")
+    }
+
+    func updateChatSessionTitle(_ state: AppState, id: String, title: String) async throws -> Conversation {
+        guard var row = state.editableSession(id) else { throw SkiffError.invalidInput }
+        row.title = title
+        return row
+    }
+
     func resetConversation(_ state: AppState, id: String, status: String?, needsYou: Bool?) async throws {
         if let index = state.conversations.firstIndex(where: { $0.id == id }) { state.conversations[index].resetState(status: status, needsYou: needsYou) }
     }

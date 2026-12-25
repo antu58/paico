@@ -233,7 +233,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                nodeSecrets || path.paiMutation(method) || path.nodeMaintenance() || method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
+                nodeSecrets || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
+                    method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
                 toolRequest -> toolsHttp
@@ -650,11 +651,14 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
     }
 
-    internal fun mcpEndpoint(): Endpoint = object : Endpoint {
+    internal fun mcpEndpoint() = boundEndpoint("/api/v1/mcp-servers")
+    internal fun titleEndpoint() = boundEndpoint("/api/v1/sessions/")
+
+    private fun boundEndpoint(prefix: String): Endpoint = object : Endpoint {
         private val owner = ownerGeneration
 
         override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-            require(path.startsWith("/api/v1/mcp-servers"))
+            require(path.startsWith(prefix))
             val result = apiRequest(path, method, body, owner)
             if (owner != ownerGeneration) throw SessionExpired()
             return result
@@ -691,6 +695,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
             val reply = http.send(path, method, body?.toString(), headers)
+            if (path.endsWith("/title/generate") || path.endsWith("/state") && body?.has("title") == true) check(reply.status == 200)
             if (path.endsWith("/chat") && body?.has("canvas_states") == true) check(reply.status == 202)
             reply.value
         }

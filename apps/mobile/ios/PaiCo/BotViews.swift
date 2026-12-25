@@ -385,6 +385,7 @@ struct BotChat: View {
                     Button(p.text("新建会话", "New conversation"), systemImage: "square.and.pencil", action: createConversation)
                         .disabled(state.busy || preparing)
                         .accessibilityIdentifier("skiff-chat-new-conversation")
+                    if let selected { SessionTitleAction(id: selected, placement: .toolbar) }
                     Button(p.text("派派详情", "Pai Details"), systemImage: "info.circle") { detailsSheet = true }
                         .accessibilityIdentifier("skiff-chat-member-details")
                 }
@@ -3477,6 +3478,7 @@ struct BotPanel: View {
         else { Task { await state.deleteConversation(session) } }
     }
     @ViewBuilder private func historyActions(_ session: Conversation) -> some View {
+        SessionTitleAction(id: session.id)
         if session.connector_kind != nil, session.closed_at == nil {
             Button(p.text("关闭会话", "Close conversation"), systemImage: "archivebox") {
                 Task { _ = await state.closeConnectorConversation(session) }

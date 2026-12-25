@@ -91,7 +91,7 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
+const mapSession = (row: Row): Session => ({session_id:row.id,user_id:row.user_id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -188,13 +188,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   ): Promise<T> {
     const nodeAction = /^\/api\/v1\/nodes\/[^/]+\/(?:update|agents\/[^/]+\/reset-credits(?:\/consume)?)$/.test(path);
     const grant = path.endsWith("/workspace-action") && (body as Row)?.expected_version !== undefined;
+    const titleRequest = path.endsWith("/title/generate") || (path.endsWith("/state") && (body as Row)?.title !== undefined);
     if(nodeAction || grant)signal=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(30_000)]);
     const protectedRequest = path.startsWith(mcpPath);
     const sensitive = protectedRequest || /^\/api\/v1\/nodes\/[^/]+\/tools(?:\/|$)/.test(path);
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
-      ...(nodeAction || grant || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
+      ...(nodeAction || grant || titleRequest || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(sensitive ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
@@ -202,12 +203,13 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, method==="GET" || (!grant && !nodeAction && !protectedRequest && !path.endsWith("/chat")));
+    }, method==="GET" || (!titleRequest && !grant && !nodeAction && !protectedRequest && !path.endsWith("/chat")));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
     if (!r.ok) {
       const response = await r.json().catch(() => ({}));
+      if (titleRequest) throw new RemoteRequestError("Title request failed", r.status, undefined, response?.code);
       // Do not carry arbitrary CLI/provider diagnostics into client errors.
       if (sensitive) {
         const code = response?.code ?? (!protectedRequest && typeof response?.error === "string" ? response.error.match(/^(DEVICE_TOOL_[A-Z_]+|operation_not_found|route_not_found)(?::|$)/)?.[1] : undefined);
@@ -234,12 +236,25 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
+    if(titleRequest && r.status!==200)throw Error("Unconfirmed title");
     if(path.endsWith("/chat") && (body as Row)?.canvas_states && r.status!==202)throw Error("Unconfirmed canvas admission");
     if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
     return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
   }
   const toolPath = (node:string) => "/api/v1/nodes/"+encodeURIComponent(node)+"/tools";
   const path = (part: string) => "/api/v1" + part;
+  function titleTarget(session: Session, signal: AbortSignal) {
+    const generation=accountGeneration, identity=cacheIdentity;
+    return () => {
+      signal.throwIfAborted();
+      const current=cache.sessions.find(s=>s.session_id===session.session_id && s.bot_id===session.bot_id);
+      if(!current || current.deleting_at || (current.user_id && current.user_id!==userId) ||
+        generation!==authGeneration() || identity!==authIdentity() ||
+        !cache.bots.some(b=>b.bot_id===session.bot_id && !b.deleting_at))
+        throw new RemoteRequestError("Chat unavailable",403,undefined,"SESSION_ACCESS_DENIED");
+      return current;
+    };
+  }
   const connectorPath = (botId: string, id?: string) =>
     path("/bots/" + encodeURIComponent(botId) + "/connectors" + (id === undefined ? "" : "/" + encodeURIComponent(id)));
   const get = (part: string) => request<Row[]>(path(part));
@@ -1298,6 +1313,33 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         throw new RemoteRequestError(copy("头像校验失败", "Avatar verification failed."), 502);
       }
       return new Blob([bytes], { type: "image/png" });
+    },
+    async generateChatSessionTitle(session,signal) {
+      const current=titleTarget(session,signal);
+      current();
+      const result=await request(path("/sessions/"+encodeURIComponent(session.session_id)+"/title/generate"),"POST",{},signal);
+      current();
+      if(typeof result?.title!=="string" || !result.title.trim())throw Error("Missing title");
+      return result.title;
+    },
+    async updateChatSession(session,title,signal) {
+      const current=titleTarget(session,signal);
+      if(current().title!==session.title)throw Error("Title changed");
+      const row=await request(path("/sessions/"+encodeURIComponent(session.session_id)+"/state"),"PATCH",{title},signal);
+      if(row?.id!==session.session_id || row.bot_id!==session.bot_id || (row.user_id && row.user_id!==userId) ||
+        row.title!==title || !Number.isFinite(Date.parse(row.updated_at)))throw Error("Unconfirmed title");
+      // Apply just the title after outstanding reads. A newer delta owns the row.
+      const merge=loading.then(()=>{
+        const latest=current();
+        if(latest.title===title)return latest;
+        if(latest.title!==session.title || Date.parse(latest.updated_at)>Date.parse(row.updated_at))throw Error("Title changed");
+        const updated={...latest,title,updated_at:row.updated_at};
+        unfilteredCache={...unfilteredCache,sessions:unfilteredCache.sessions.map(s=>s.session_id===row.id?updated:s)};
+        cache=publicWorkspace(unfilteredCache);
+        return updated;
+      });
+      loading=merge.catch(()=>{});
+      return merge;
     },
     async prepareSession(botId,sessionId) {
       const row=await request<Row>(path("/bots/"+encodeURIComponent(botId)+"/sessions"),"POST",{session_id:sessionId});

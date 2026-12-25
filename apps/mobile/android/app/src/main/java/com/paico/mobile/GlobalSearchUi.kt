@@ -430,20 +430,23 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, i
     val time: String
     val bot: Bot?
     val titleHit = hit is SearchHit.SessionHit || (hit is SearchHit.TaskHit && hit.matchedField == "title" && hit.snippet == hit.title)
+    fun currentTitle(botId: String, id: String, fallback: String) =
+        model.book.sessions.find { it.id == id && it.botId == botId && it.hasTitleTarget(model.workspaceAccount?.user_id) }
+            ?.title?.ifBlank { fallback } ?: fallback
     fun attribution(name: String, connector: String, closedAt: String, author: String? = null) =
         listOfNotNull(author, name, searchChannelLabel(model, connector.ifBlank { "manual" }),
             if (closedAt.isNotBlank()) model.t("已关闭", "Closed") else null).joinToString(" · ")
     when (hit) {
         is SearchHit.MessageHit -> {
             bot = model.workspace.bots.find { it.id == hit.botId }
-            title = hit.sessionTitle.ifBlank { model.t("新会话", "New conversation") }
+            title = currentTitle(hit.botId, hit.sessionId, hit.sessionTitle).ifBlank { model.t("新会话", "New conversation") }
             snippet = hit.snippet
             source = attribution(hit.botName, hit.connector, hit.closedAt, if (hit.role == "user") model.t("你", "You") else null)
             time = hit.createdAt
         }
         is SearchHit.SessionHit -> {
             bot = model.workspace.bots.find { it.id == hit.botId }
-            title = hit.title
+            title = currentTitle(hit.botId, hit.id, hit.title)
             snippet = hit.preview
             source = attribution(hit.botName, hit.connector, hit.closedAt)
             time = hit.lastMessageAt
@@ -466,7 +469,8 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, i
         else PageGlyph(if (hit is SearchHit.TaskHit) Page.Tasks else Page.Bots, size = 24.dp, tint = linear.secondary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(searchAnnotated(title, if (titleHit) hit.ranges else emptyList(), emphasis), Modifier.weight(1f),
+                val originalTitle = hit !is SearchHit.SessionHit || hit.title == title
+                Text(searchAnnotated(title, if (titleHit && originalTitle) hit.ranges else emptyList(), emphasis), Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium, color = linear.ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(searchDate(model, time), style = MaterialTheme.typography.labelSmall, color = linear.secondary, maxLines = 1)

@@ -1,0 +1,122 @@
+package com.paico.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class SessionTitleUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun lightChinese() = exercise(false)
+    @Test fun darkEnglish() = exercise(true)
+
+    private fun exercise(english: Boolean) {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val fixture = PreviewEndpoint(english)
+        val pause = CompletableDeferred<Unit>()
+        var title = if (english) "Mobile planning" else "移动端规划"
+        val proposed = if (english) "Release plans" else "发布计划"
+        var saves = 0
+        var calls = 0
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/sessions/s-1/title/generate") {
+                    if (++calls == 1) pause.await()
+                    return json("title" to proposed)
+                }
+                if (path == "/api/v1/sessions/s-1/state") {
+                    saves++
+                    title = checkNotNull(body).str("title")
+                    return json("id" to "s-1", "bot_id" to "bot-1", "title" to title)
+                }
+                return fixture.request(path, method, body).also { result ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        val rows = result.asJsonObject.getAsJsonArray("sessions")
+                        rows.asList().removeIf { it.asJsonObject.str("id") !in setOf("s-1", "s-2", "s-3", "s-4") }
+                        result.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }.addProperty("title", title)
+                    }
+                }
+            }
+        }
+        fun tag(name: String) = compose.onNodeWithTag("session-title-$name")
+        fun shot(name: String) {
+            compose.waitForIdle()
+            captureUxScreenshot("session-title-${if (english) "en" else "zh"}-$name")
+        }
+        fun session() = model.book.sessions.first { it.id == "s-1" }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle {
+            model.changeLanguage(if (english) Language.en else Language.zh)
+            model.changeAppearance(if (english) Appearance.dark else Appearance.light)
+            model.enterPreview(endpoint)
+        }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        if (compose.onAllNodesWithTag("member-list").fetchSemanticsNodes().isNotEmpty()) {
+            val selected = compose.runOnIdle { model.selection }
+            compose.onNodeWithTag("member-list").performScrollToNode(hasTestTag("conversation-row-s-1"))
+            compose.onNodeWithTag("conversation-row-s-1").performTouchInput { longClick() }
+            tag("input").assertTextContains(title)
+            tag("cancel").performClick()
+            compose.runOnIdle { assertEquals(selected, model.selection) }
+        }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
+        compose.onNodeWithTag("composer-input").performTextReplacement("draft")
+        val messages = compose.runOnIdle { session().messages }
+        tag("menu").performClick()
+        tag("edit-s-1").performClick()
+        val input = tag("input")
+        input.assertIsDisplayed().assertTextContains(title)
+        tag("save").assertIsNotEnabled()
+        shot("edit")
+        input.performTextReplacement("👩🏽‍💻".repeat(16))
+        tag("save").assertIsNotEnabled()
+        input.performTextReplacement("draft")
+        input.performImeAction()
+        assertEquals(0, saves)
+        tag("generate").performClick()
+        tag("save").assertIsNotEnabled()
+        shot("generating")
+        tag("stop").performClick()
+        tag("generate").performClick()
+        input.assertTextContains(proposed)
+        shot("candidate")
+        tag("undo").performClick()
+        input.assertTextContains("draft")
+        tag("generate").performClick()
+        input.performTextReplacement("$proposed 2")
+        compose.runOnIdle { title = if (english) "Other plan" else "其他计划"; model.refresh() }
+        compose.waitUntil(10_000) { session().title == title && !model.busy }
+        tag("overwrite").assertIsDisplayed()
+        input.assertTextContains("$proposed 2")
+        shot("conflict")
+        assertEquals(0, saves)
+        tag("overwrite").performClick()
+        compose.waitUntil(10_000) { session().title == "$proposed 2" }
+        assertEquals(1, saves)
+        compose.onNodeWithTag("composer-input").assertTextContains("draft")
+        if (compose.onAllNodesWithTag("session-tabs-scroll").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-2"))
+            compose.onNodeWithTag("session-tab-s-2").performTouchInput { longClick() }
+            tag("edit-s-2").performClick()
+            tag("cancel").performClick()
+        }
+        compose.openChatHistory(if (english) "Details" else "详情")
+        compose.onNodeWithTag("session-actions-s-2").performScrollTo().performClick()
+        tag("edit-s-2").performClick()
+        input.assertTextContains(if (english) "Requirements review" else "需求确认")
+        tag("cancel").performClick()
+        compose.runOnIdle {
+            assertEquals("s-1", model.selection.conversation)
+            assertEquals(messages, session().messages)
+            assertEquals(1, saves)
+        }
+    }
+}

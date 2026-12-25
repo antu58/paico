@@ -4259,6 +4259,23 @@ describe("global workspace search", () => {
   function result(id:string) { return dialog().querySelector<HTMLButtonElement>(`[data-search-hit="${id}"]`)!; }
   function shortcut(meta = true) {return act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",metaKey:meta,ctrlKey:!meta,bubbles:true,cancelable:true}))); }
   async function submit(query:string) { await typeText(searchInput(),query); await act(async()=>vi.advanceTimersByTimeAsync(225)); }
+  it("updates visible search titles on session changes without stale highlight offsets",async()=>{
+    const state=previewSeed();
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();
+    await shortcut();
+    await submit("飞书 release");
+    const session=state.sessions.find(s=>s.session_id==="session-search-history")!;
+    const title=(id:string)=>result(id).querySelector(".search-hit-title")!;
+    expect(title(session.session_id).querySelector("mark")).not.toBeNull();
+    await act(async()=>{
+      await api.updateChatSession(session,"New title",new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(title(session.session_id).textContent).toBe("New title");
+    expect(title(session.session_id+"-user").textContent).toBe("New title");
+    expect(title(session.session_id).querySelector("mark")).toBeNull();
+  });
   it("opens with both shortcuts, highlights code points safely and jumps to the exact historical user message",async()=>{
     localStorage.setItem("skiff.preview.v2",JSON.stringify(previewSeed()));
     HTMLElement.prototype.scrollIntoView=vi.fn();

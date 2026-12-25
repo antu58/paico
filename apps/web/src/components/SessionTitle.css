@@ -1,0 +1,68 @@
+.sidebar-session-entry { position: relative; }
+.sidebar-session-entry .session-more { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
+.chat-sidebar .sidebar-session-entry:has(.session-more) .sidebar-session-row { padding-right: 44px; }
+.all-session-row .history-edit-title { position: relative; }
+.agent-menu .edit-title-action { gap: 7px; }
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .sidebar-session-entry:not(:hover,:focus-within) .session-more:not([aria-expanded=true]),
+  .workspace-titlebar:not(:hover,:focus-within) .session-more:not([aria-expanded=true]),
+  .all-session-row:not(:hover,:focus-within) .history-edit-title { opacity: 0; pointer-events: none; }
+  .chat-sidebar .sidebar-session-entry:not(:hover,:focus-within):has(.session-more[aria-expanded=false]) .sidebar-session-row { padding-right: var(--sidebar-row-end); }
+  .sidebar-session-entry .session-more { width: 28px; height: 28px; }
+}
+.modal.session-title-editor {
+  --dialog-width: 408px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  gap: 0;
+}
+.session-title-editor h2 { font-size: 17px; font-weight: 640; margin: 0 0 16px; line-height: 24px; }
+.title-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--subtle-fill);
+}
+.title-field:focus-within { outline: 1px solid var(--line-strong); }
+.modal.session-title-editor .title-field input {
+  flex: 1;
+  width: 100%;
+  font-size: 15px;
+  background: transparent;
+  padding: 0;
+  outline: 0;
+  border: 0;
+  box-shadow: none;
+}
+.title-field output { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.title-field input[aria-invalid=true] + output, .title-error { color: var(--danger); }
+.title-helper, .title-helper :is(button,span) {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 6px;
+}
+.title-helper { flex-wrap: wrap; gap: 2px 12px; margin: 2px 0; min-height: 40px; }
+.title-helper :is(button,span) { min-height: 34px; padding: 0 3px; border-radius: 6px; }
+.title-helper button:hover:enabled { background: var(--hover); }
+.title-helper .title-generate { color: var(--accent-text); font-weight: 500; }
+.title-helper i { width: 13px; height: 13px; border: 2px solid var(--status-running); border-right-color: transparent; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .title-helper i { animation: attachment-spin 1.2s linear infinite; }
+}
+#title-feedback { font-size: 13px; color: var(--ink-muted); overflow: auto; overflow-wrap: anywhere; }
+.session-title-editor .actions { margin-top: 10px; }
+.session-title-editor .actions button { min-height: 34px; min-width: 66px; padding: 6px 13px; }
+.session-title-editor .secondary { color: var(--muted); }
+@media (max-width: 767px), (any-pointer: coarse) {
+  .modal.session-title-editor { padding: 16px; overflow: auto; }
+  .modal.session-title-editor .title-field input { font-size: 16px; }
+  .session-title-editor .actions button, .title-helper button, .agent-menu button.edit-title-action { min-width: 44px; min-height: 44px; }
+  .icon-button.session-more, .icon-button.history-edit-title { width: 44px; height: 44px; }
+  .compact-chat-heading:has(.session-more) .topbar-actions { gap: 0; }
+  .compact-chat-heading:has(.session-more) { padding-inline: 3px; column-gap: 0; }
+}

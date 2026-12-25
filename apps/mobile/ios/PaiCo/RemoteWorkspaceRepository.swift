@@ -156,6 +156,25 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try Task.checkCancellation()
     }
 
+    func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String {
+        struct Candidate: Decodable { let title: String }
+        let result: Candidate = try await titleRequest(state, state.sessionPath(id, suffix: "/title/generate"), "POST", [:])
+        return result.title
+    }
+
+    func updateChatSessionTitle(_ state: AppState, id: String, title: String) async throws -> Conversation {
+        try await titleRequest(state, state.sessionPath(id, suffix: "/state"), "PATCH", ["title": title])
+    }
+
+    private func titleRequest<T: Decodable>(_ state: AppState, _ path: String, _ method: String, _ fields: [String: String]) async throws -> T {
+        guard let edit = state.titleEdit, let row = edit.current(in: state) else { throw CancellationError() }
+        let data = try await state.auth.sessionTitle(path, method: method, fields: fields) {
+            guard let latest = edit.current(in: state) else { return false }
+            return method != "PATCH" || latest.title == row.title
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     func resetConversation(_ state: AppState, id: String, status: String?, needsYou: Bool?) async throws {
         var fields: [String: Any] = [:]
         if let status { fields["status"] = status }

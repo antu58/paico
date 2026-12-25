@@ -10,6 +10,7 @@ import { CompactTime, Modal } from "./ui";
 import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
+import { EditTitleAction } from "./SessionTitle";
 
 export function DraftPreview({text, lang}: {text: DraftText; lang: "zh" | "en"}) {
   const preview = useSyncExternalStore(text.subscribe, text.read).trim().replace(/\s+/g, " ");
@@ -104,6 +105,7 @@ export function AllSessions({
                   {preview(s)}
                 </span>
               </button>
+              {!phone && !localIds.has(s.session_id) && <EditTitleAction session={s} lang={lang}/>}
               {!localIds.has(s.session_id) && <button
                 type="button"
                 className="icon-button session-delete"
@@ -157,6 +159,10 @@ export function AllSessions({
         ))}
       </div>
       {phone && menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
+        <EditTitleAction session={menu} lang={lang} beforeEdit={()=>{
+          anchor.current?.focus({preventScroll:true});
+          setMenuId(undefined);
+        }}/>
         <button className="danger" disabled={busy} onClick={()=>{
           anchor.current?.focus({preventScroll:true});
           setMenuId(undefined);

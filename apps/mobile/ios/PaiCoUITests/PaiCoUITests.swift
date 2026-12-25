@@ -2282,6 +2282,73 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["skiff-member-row-preview-member"].exists)
     }
 
+    @MainActor func testSessionTitle() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for lang in ["en", "zh"] {
+            for theme in ["light", "dark"] {
+                let key = "title-\(lang)-\(theme)"
+                let zh = lang == "zh"
+                app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-b2-sparse",
+                                       "--preview-" + lang, "--preview-" + theme]
+                if !zh { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+                app.launch()
+                XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+                let first = app.buttons["skiff-sidebar-session-pattern-review"]
+                if UIDevice.current.userInterfaceIdiom == .pad, !first.waitForExistence(timeout: 3) {
+                    app.buttons["skiff-toggle-sidebar"].tap()
+                }
+                XCTAssertTrue(first.waitForExistence(timeout: 8))
+                first.tap()
+                app.buttons["skiff-chat-more"].tap()
+                let edit = app.buttons[zh ? "编辑会话标题" : "Edit chat title"].firstMatch
+                edit.tap()
+                let field = app.textFields["skiff-title-field"]
+                XCTAssertTrue(field.waitForExistence(timeout: 4))
+                XCTAssertEqual(field.value as? String, zh ? "确认交付方案" : "Confirm delivery plan")
+                let save = app.buttons["skiff-title-save"]
+                XCTAssertFalse(save.isEnabled)
+                screenshot(key + "-selected")
+                field.typeText("Test")
+                XCTAssertEqual(field.value as? String, "Test")
+                let generate = app.buttons["skiff-title-generate"]
+                XCTAssertGreaterThanOrEqual(generate.frame.height, 44)
+                generate.tap()
+                let stop = app.buttons["skiff-title-stop"]
+                XCTAssertTrue(stop.waitForExistence(timeout: 3))
+                XCTAssertFalse(save.isEnabled)
+                screenshot(key + "-generating")
+                stop.tap()
+                XCTAssertEqual(field.value as? String, "Test")
+                generate.tap()
+                let undo = app.buttons["skiff-title-undo"]
+                XCTAssertTrue(undo.waitForExistence(timeout: 5))
+                XCTAssertNotEqual(field.value as? String, "Test")
+                screenshot(key + "-suggestion")
+                undo.tap()
+                XCTAssertEqual(field.value as? String, "Test")
+                app.buttons["skiff-title-cancel"].tap()
+                app.buttons["skiff-chat-member-details"].tap()
+                app.buttons[zh ? "会话记录" : "Chat history"].firstMatch.tap()
+                let second = app.buttons["skiff-history-session-pattern-progress"]
+                XCTAssertTrue(second.waitForExistence(timeout: 4))
+                second.press(forDuration: 0.8)
+                edit.tap()
+                XCTAssertTrue(field.waitForExistence(timeout: 4))
+                field.typeText("Release")
+                save.tap()
+                XCTAssertTrue(field.waitForNonExistence(timeout: 4))
+                XCTAssertTrue(second.label.contains("Release"))
+                let selected = app.buttons["skiff-history-session-pattern-review"]
+                XCTAssertTrue(selected.isSelected)
+                XCTAssertTrue(selected.label.contains(zh ? "确认交付方案" : "Confirm delivery plan"))
+                screenshot(key + "-history")
+                app.terminate()
+            }
+        }
+    }
+
     @MainActor func testPaiDetailsHistoryNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()

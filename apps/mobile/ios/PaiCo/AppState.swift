@@ -219,6 +219,9 @@ final class AppState: ObservableObject {
     }
     var loadingHistory = Set<String>()
     var conversationOwner: UUID?
+    @Published var titleEdit: SessionTitleEdit? {
+        didSet { oldValue?.cancel() }
+    }
     @Published var conversationToDelete: Conversation?
     @Published var newRecord: NewRecord?
     @Published var memberDeletionRequest: Bot?

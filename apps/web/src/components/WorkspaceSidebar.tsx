@@ -22,6 +22,7 @@ import type { Creation } from "./WorkspaceDialogs";
 import { Avatar, IconButton } from "./ui";
 import type { DraftPreviews } from "../api/chatDrafts";
 import { DraftPreview } from "./SessionList";
+import { SessionMore } from "./SessionTitle";
 import { SessionSource } from "./CollaborationCard";
 import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
@@ -192,8 +193,8 @@ export function WorkspaceSidebar({
             {ownSidebarSessions.map(s => {
               const status = sidebarSessionStatus(s);
               const preview = draftPreviews.get(s.session_id);
-              return <button
-                key={s.session_id}
+              return <div key={s.session_id} className="sidebar-session-entry">
+              <button
                 className={"session-row sidebar-session-row " + (s.session_id === session?.session_id ? "selected " : "") + (status !== "complete-read" ? "highlighted" : "")}
                 onClick={() => selectSession(s.session_id)}
                 disabled={Boolean(b.deleting_at)}
@@ -205,7 +206,9 @@ export function WorkspaceSidebar({
                 </span>
                 <SessionChannel session={s} lang={lang}/>
                 <SidebarStatus status={status} lang={lang} observe={s.session_id === session?.session_id ? observeRunning : undefined}/>
-              </button>;
+              </button>
+              <SessionMore session={s} lang={lang}/>
+              </div>;
             })}
           </div>
         )}

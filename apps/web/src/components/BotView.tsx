@@ -77,6 +77,7 @@ import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
 import { AllSessions } from "./SessionList";
+import { SessionMore } from "./SessionTitle";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
@@ -877,6 +878,7 @@ export function BotView({
             {session&&(composerDraft?.temporary||session.connector_kind&&!session.closed_at) &&
               <IconButton label={lang==="zh"?"关闭会话":"Close chat"} onClick={() => closeSession(session.session_id)}><X size={17}/></IconButton>}
             {notificationEntry}
+            <SessionMore session={session} lang={lang}/>
             <IconButton
               keepFocus={!desktop}
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}

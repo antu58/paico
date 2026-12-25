@@ -572,6 +572,37 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private val activeShortcuts by derivedStateOf { shortcuts(selection.bot, selection) }
     internal val sessionTabs get() = activeShortcuts.asTabs(selection)
         .withActiveDraft(draftRow(selection), selection).includingPending(pendingNewChat(selection.bot))
+
+    internal var titleEditor by mutableStateOf<SessionTitleEditor?>(null)
+        private set
+
+    internal fun canEditTitle(row: Conversation) = signedIn && row.hasTitleTarget(workspaceAccount?.user_id) &&
+        workspaceBots.any { it.id == row.botId && it.deletingAt.isBlank() }
+
+    internal fun editTitle(row: Conversation) {
+        val repo = repository ?: return
+        if (titleEditor != null) return
+        val account = workspaceAccount ?: return
+        fun current() = book.sessions.firstOrNull { it.id == row.id && it.botId == row.botId }?.takeIf {
+            repository === repo && workspaceAccount?.user_id == account.user_id &&
+                workspaceAccount?.subject == account.subject && canEditTitle(it)
+        }
+        titleEditor = SessionTitleEditor(current() ?: return, account.user_id, repo, viewModelScope, ::current) { saved ->
+            fun rename(rows: List<Conversation>) = rows.map {
+                if (it.id == saved.id && it.botId == saved.botId) it.copy(title = saved.title) else it
+            }
+            actionRevision++ // Discard any background snapshot that started before this receipt.
+            book = book.copy(sessions = rename(book.sessions))
+            workspace = workspace.copy(sessions = rename(workspace.sessions))
+            titleEditor = null
+        }
+    }
+
+    internal fun closeTitleEditor() {
+        titleEditor?.close()
+        titleEditor = null
+    }
+
     private fun beginDraft(bot: String): NewSessionDraft? {
         if (workspace.bots.none { it.id == bot && it.deletingAt.isEmpty() } || workspace.account == null) return null
         val (next, draft) = newSessionDrafts.getOrCreate(SessionDraftKey(draftAccountScope, bot))
@@ -1271,6 +1302,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        closeTitleEditor()
         hosts?.sync?.close()
         hosts = null
         cancelResourceJobs()
@@ -1635,6 +1667,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
         if (book != nextBook) book = nextBook
+        titleEditor?.let { if (it.current() == null) closeTitleEditor() }
         prepareCanvas()
         for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
         updateSessionShelf(sessionShelf.reconcile(book.sessions))
@@ -1820,6 +1853,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
         if (next != selection) {
+            closeTitleEditor()
             searchConversation = null
             memorySaveTracker.clearSession(selection.conversation)
             leaveComposer()

@@ -737,7 +737,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
                         val runtimeActivity: RuntimeActivity? = null,
-                        val beforeCursor: String? = null) {
+                        val beforeCursor: String? = null, val userId: String = "") {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -756,7 +756,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
         fun from(row: JsonObject) = Conversation(
-            id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"),
+            id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), userId = row.str("user_id"),
             beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.rows("messages").map(Message::from).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
@@ -1267,6 +1267,14 @@ class Repository(
     suspend fun retryMessage(sessionId: String, messageId: String) =
         objectAt("/sessions/${enc(sessionId)}/retry", "POST", json("message_id" to messageId))
     suspend fun markRead(id: String) { request("/sessions/${enc(id)}/read", "POST", json()) }
+    private val titleEndpoint = (endpoint as? AuthClient)?.titleEndpoint() ?: endpoint
+    internal suspend fun generateChatSessionTitle(id: String): String =
+        titleEndpoint.request("/api/v1/sessions/${enc(id)}/title/generate", "POST", json()).asJsonObject.getAsJsonPrimitive("title")
+            .also { require(it.isString) }.asString
+
+    internal suspend fun updateChatSession(id: String, title: String) =
+        Conversation.from(titleEndpoint.request("/api/v1/sessions/${enc(id)}/state", "PATCH", json("title" to title)).asJsonObject)
+
     suspend fun resetConversationState(id: String, status: String? = null, needsYou: Boolean? = null) {
         val payload = JsonObject().apply {
             status?.let { addProperty("status", it) }

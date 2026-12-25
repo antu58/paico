@@ -105,6 +105,7 @@ export type RuntimeActivity = {
   queued_messages: number;
 };
 export type Session = ChatDefaults & {
+  user_id?: string;
   runtime_activity?: RuntimeActivity;
   connector_id?: string | null;
   connector_kind?: ConnectorKind | null;
@@ -477,6 +478,8 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   dismissNotification?(id: string): Promise<UserNotification>;
   /** Reserve an upload scope without adding an unused shell to history. */
   prepareSession(botId: string, sessionId: string): Promise<Session>;
+  generateChatSessionTitle(session: Session, signal: AbortSignal): Promise<string>;
+  updateChatSession(session: Session, title: string, signal: AbortSignal): Promise<Session>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;

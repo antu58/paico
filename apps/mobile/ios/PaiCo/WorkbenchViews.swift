@@ -478,6 +478,8 @@ struct WorkspaceList: View {
                 .buttonStyle(.plain)
                 .accessibilityValue(status.accessibilityLabel(p))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .contextMenu { SessionTitleAction(id: c.id) }
+                .accessibilityActions { SessionTitleAction(id: c.id) }
                 .accessibilityIdentifier("skiff-sidebar-session-" + c.id)
                 .disabled(deleting)
             }

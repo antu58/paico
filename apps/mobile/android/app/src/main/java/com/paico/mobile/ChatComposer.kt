@@ -543,7 +543,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
 }
 
 @Composable
-private fun ActivitySpinner() {
+internal fun ActivitySpinner() {
     val color = linear.running
     val rotation = if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
         rememberInfiniteTransition(label = "activity").animateFloat(

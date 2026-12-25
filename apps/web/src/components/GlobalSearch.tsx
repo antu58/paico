@@ -1,7 +1,7 @@
 import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, CornerDownLeft, ClipboardList, LoaderCircle, MessageSquare, Search, SlidersHorizontal, X } from "lucide-react";
-import type { Bot, SkiffApi } from "../api/models";
+import type { Bot, Session, SkiffApi } from "../api/models";
 import { memberDisplayName } from "../api/memberNames";
 import { RemoteRequestError } from "../api/remote";
 import { highlightParts, searchGroups, trimSearch, validSearchQuery, type SearchConnector, type SearchGroup, type SearchHit, type SearchRange, type SearchResult, type SearchScope } from "../api/search";
@@ -21,15 +21,16 @@ const MAX_RESULTS = 20;
 export function HighlightedText({text, ranges}: {text: string; ranges?: readonly SearchRange[] | null}) {
   return <>{highlightParts(text, ranges).map(({text, marked}, i) => marked ? <mark key={i}>{text}</mark> : <span key={i}>{text}</span>)}</>;
 }
-function SearchHitContent({hit, lang, bot}: {hit: SearchHit; lang: Lang; bot?: Bot}) {
+function SearchHitContent({hit, lang, bot, sessions}: {hit: SearchHit; lang: Lang; bot?: Bot; sessions: Session[]}) {
   if (hit.group !== "tasks") {
     const item = hit.item;
     const message = "message_id" in item;
+    const title = sessions.find(s=>s.session_id===item.session_id && s.bot_id===item.bot_id)?.title;
     // Only localize an exact name match. Keep server redactions intact.
     const name = bot?.name === item.bot_name ? memberDisplayName(bot, lang) : item.bot_name;
     return <>
       <div className="search-hit-head">
-        <strong className="search-hit-title">{message ? item.session_title :
+        <strong className="search-hit-title">{message ? title || item.session_title : title && title!==item.title ? title :
           <HighlightedText text={item.title} ranges={item.highlights}/>}</strong>
         <CompactTime value={message ? item.created_at : item.last_message_at} lang={lang}/>
       </div>
@@ -64,11 +65,12 @@ type SearchProps = {
   position: React.RefObject<SearchPosition | null>;
   lang: Lang;
   bots: Bot[];
+  sessions: Session[];
   search: SkiffApi["search"];
   close: () => void;
   navigate: (hit: SearchHit, signal: AbortSignal) => Promise<void>;
 };
-export function GlobalSearch({lang, bots, search, close, navigate, position}: SearchProps) {
+export function GlobalSearch({lang, bots, sessions, search, close, navigate, position}: SearchProps) {
   const [query, setQuery] = useState(position.current?.query ?? "");
   const [filters, setFilters] = useState<Filters>(() => {
     const saved = position.current;
@@ -313,7 +315,7 @@ export function GlobalSearch({lang, bots, search, close, navigate, position}: Se
                 className={"search-hit" + (activeIndex === i ? " active" : "")} aria-selected={activeIndex === i} disabled={opening}
                 onMouseMove={() => setActive(i)} onClick={() => void openHit(hit)}>
                 {group === "tasks" ? <ClipboardList className="search-hit-icon" size={17} strokeWidth={1.55}/> : bot ? <Avatar size={24} bot={bot}/> : <MessageSquare className="search-hit-icon" size={17} strokeWidth={1.55}/>}
-                <div className="search-hit-body"><SearchHitContent hit={hit} lang={lang} bot={bot}/></div>
+                <div className="search-hit-body"><SearchHitContent hit={hit} lang={lang} bot={bot} sessions={sessions}/></div>
               </button>;
             })}
             {current?.has_more[group] && <p className="search-more">{label(lang, `仅显示前 ${items.length} 条，请缩小关键词`, `Showing the first ${items.length}. Refine your search.`)}</p>}

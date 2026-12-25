@@ -5,12 +5,16 @@
 	};
 	"objectVersion" = 56;
 	 "objects" = {
+        D85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleTests.swift; sourceTree = "<group>"; };
         E50300000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceTests.swift; sourceTree = "<group>"; };
+        D85800000000000000000002 = { isa = PBXBuildFile; fileRef = D85800000000000000000001; };
         E50300000000000000000002 = { isa = PBXBuildFile; fileRef = E50300000000000000000001; };
+        C85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleEditor.swift; sourceTree = "<group>"; };
         E50200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceView.swift; sourceTree = "<group>"; };
         E50500000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
         E50600000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreCanvas.swift; sourceTree = "<group>"; };
         E50400000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceViewer.swift; sourceTree = "<group>"; };
+        C85800000000000000000002 = { isa = PBXBuildFile; fileRef = C85800000000000000000001; };
         E50200000000000000000002 = { isa = PBXBuildFile; fileRef = E50200000000000000000001; };
         E50500000000000000000002 = { isa = PBXBuildFile; fileRef = E50500000000000000000001; };
         E50600000000000000000002 = { isa = PBXBuildFile; fileRef = E50600000000000000000001; };
@@ -291,6 +295,7 @@
                 "BB0000000000000000000015",
                 "BB0000000000000000000017",
                 "BB0000000000000000000019",
+                C85800000000000000000001,
                 E50200000000000000000001,
                 E50500000000000000000001,
                 E50600000000000000000001,
@@ -342,6 +347,7 @@
 				DC7130000000000000000003,
 				DC7680000000000000000003,
                 DC7130000000000000000005,
+				D85800000000000000000001,
 				E50300000000000000000001,
                 F20000000000000000000001,
 			);
@@ -567,6 +573,7 @@
                 DC7130000000000000000008,
                 DB7130000000000000000002,
                 DB7550000000000000000002,
+                C85800000000000000000002,
                 E50200000000000000000002,
                 E50500000000000000000002,
                 E50600000000000000000002,
@@ -676,6 +683,7 @@
 				DC8140000000000000000004,
 				DC7130000000000000000004,
 				DC7680000000000000000004,
+				D85800000000000000000002,
 				E50300000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;

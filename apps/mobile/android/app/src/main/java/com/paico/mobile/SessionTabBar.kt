@@ -141,12 +141,13 @@ internal fun SessionTabBar(
                 modifier = Modifier.testTag("tablet-new-chat")
             )
             LinearIconAction(
-                glyph = "⋯",
+                glyph = "ⓘ",
                 description = if (details) model.t("收起派派详情", "Hide Pai Details")
                     else model.t("展开派派详情", "Show Pai Details"),
                 modifier = Modifier.testTag("tablet-member-details"),
                 onClick = onDetails
             )
+            SessionTitleMenu(model, sessions[model.selection.conversation])
         },
         title = {
             val edge = linear.canvas
@@ -202,7 +203,7 @@ internal fun SessionTabBar(
                                         }
                                         .combinedClickable(
                                             role = Role.Tab, onClick = { onSelect(tab) },
-                                            onLongClickLabel = close, onLongClick = { menu = true }
+                                            onLongClickLabel = model.t("会话操作", "Conversation actions"), onLongClick = { menu = true }
                                         )
                                         .padding(start = 10.dp, end = if (active) 0.dp else 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -228,6 +229,7 @@ internal fun SessionTabBar(
                                 }
                                 // Closing an unread background tab must not mark it read first.
                                 LinearDropdownMenu(menu, { menu = false }) {
+                                    EditTitleItem(model, session) { menu = false }
                                     DropdownMenuItem(
                                         text = { Text(model.t("关闭会话", "Close conversation")) },
                                         modifier = Modifier.testTag("tab-menu-close"),

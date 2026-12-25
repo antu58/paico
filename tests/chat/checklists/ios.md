@@ -14,3 +14,13 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testReplyDraftLight`、`testReplyDraftDark`、`test710ResendConfirmation`、`testExecutionCardActions` 与 `test652SendFromHistoryWithKeyboard` 在 iPhone 竖屏与 iPad 横屏确认引用草稿、红叹号对齐、展开触区与软键盘下翻历史后流尾可见。
 - [实拍复核] `PaiCoTests/MessageResourceTests` 单选 `testMoveRetryThenConfirm` 及联调 `testLoopbackDownload` / `testLoopbackCancel`，核对资源版本号递增与回读一致。
 - [人工必核] 在真机跨午夜保持会话打开及切后台返回，分别确认消息日期标签按本地时区刷新且不丢输入草稿。
+
+## 会话标题（#858）
+
+使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.title858`，按 [iOS 定向命令](../../../apps/mobile/ios/README.md#签名与测试) 串行运行。接口使用隔离 URLProtocol，交互使用离线预览。
+
+- [自动] `PaiCoTests/SessionTitleTests/testDraft` 核对首尾空白、换行粘贴、原值、组合音标和组合表情的 60 / 61 码点边界，重生成后撤销恢复最近一次生成前的手改。
+- [自动] `PaiCoTests/SessionTitleTests/testRequests` 与 `testCancel` 核对仅显式生成 POST 空对象、仅保存 PATCH 标题，防重、取消及手改实际停止 URL 加载，迟到候选不覆盖，不调用会话停止。
+- [自动] `PaiCoTests/SessionTitleTests/testConflict`、`testErrors`、`testScope` 核对会话增量冲突、过期回执、切号、临时会话和删除边界，失败保留输入，列表顺序、已读、消息、草稿和当前会话不变。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testSessionTitle` 在 iPhone、iPad 逐图检查中英文、深浅主题、预填选中、生成和撤销、保存后原标题原位替换，英文大字号下生成按钮实测热区至少 44 pt，键盘与系统导航按钮无遮挡，编辑其他会话保持原选择。
+- [人工必核] 窄屏与大字号下从当前会话更多、列表和记录长按、iPad 标签菜单打开，确认语音播报、中文选词、拖下关闭，另一台设备同步改名后须显示新标题且仅明确覆盖才提交，原阅读位置和输入区草稿不变。

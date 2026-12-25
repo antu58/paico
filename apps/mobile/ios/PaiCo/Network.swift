@@ -292,7 +292,7 @@ struct HTTPClient {
     }
     func response(_ path: String, method: String = "GET", body: Data? = nil,
                   contentType: String = "application/json", token: String? = nil,
-                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false,
+                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false, titleEdit: Bool = false,
                   secretAccess: (@MainActor () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
@@ -303,13 +303,13 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = secretAccess != nil || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
             req.httpShouldHandleCookies = false
-            req.timeoutInterval = 25
+            req.timeoutInterval = titleEdit && method == "POST" ? 60 : 25
         }
         req.httpMethod = method
         req.httpBody = body
@@ -380,7 +380,7 @@ struct HTTPClient {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
             if memory { throw SkiffError.http(http.statusCode, "") }
-            if mcp || resourceLimit != nil { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
+            if mcp || titleEdit || resourceLimit != nil { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
             if deviceTools {
                 if http.statusCode == 401 { throw SkiffError.http(401, "") }
                 if http.statusCode == 404 && path.hasSuffix("/cancel") { throw DeviceToolFailure.loginNotFound }
@@ -703,6 +703,18 @@ actor AuthService {
             return result
         }
     }
+    func sessionTitle(_ path: String, method: String, fields: [String: String], active: @MainActor () -> Bool) async throws -> Data {
+        let epoch = generation
+        return try await authorized(replay: false) { token in
+            guard await active(), generation == epoch else { throw CancellationError() }
+            try Task.checkCancellation()
+            let (data, response) = try await http.response(path, method: method, body: JSONEncoder().encode(fields),
+                                                           token: token, titleEdit: true)
+            guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
+            return data
+        }
+    }
+
     func submitFolderGrant(_ path: String, body: Data, active: @MainActor () -> Bool) async throws -> FolderGrantReceipt {
         let epoch = generation
         return try await authorized(replay: false) { token in

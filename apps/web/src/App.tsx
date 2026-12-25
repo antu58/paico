@@ -79,6 +79,7 @@ import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { useVisibleIndicator } from "./components/useVisibleIndicator";
 import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
+import { SessionTitles } from "./components/SessionTitle";
 import { attentionEntries } from "./api/attention";
 import { version as webVersion } from "../package.json";
 import { UpdateGate } from "./components/AppUpdate";
@@ -322,7 +323,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{
     if(!state?.account)return;
     const shortcut=(event:KeyboardEvent)=>{
-      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create"))return;
+      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create,.session-title-editor[open]"))return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
@@ -2039,6 +2040,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
+    <SessionTitles state={state} temporary={id=>!!drafts.byId(id)} lang={lang} api={api} saved={(original,updated)=>{
+      if(currentEpoch!==authEpoch.current)return;
+      setState(prev=>prev?.account?.user_id===owner ? {...prev,sessions:prev.sessions.map(s=>
+        s.session_id===original.session_id && s.bot_id===original.bot_id && s.title===original.title &&
+        !s.deleting_at && Date.parse(s.updated_at)<=Date.parse(updated.updated_at)
+          ? {...s,title:updated.title,updated_at:updated.updated_at} : s)} : prev);
+    }}>
     <div
       data-auth-state="signed-in"
       data-connection-state={state.offline?"offline":"online"}
@@ -2195,8 +2203,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
-      {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
+      {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
+    </SessionTitles>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
     <ModelWriters.Provider value={writers}>
