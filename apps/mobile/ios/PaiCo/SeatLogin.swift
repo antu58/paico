@@ -141,7 +141,7 @@ extension AppState {
 
     func swapSeat(_ id: String) async {
         guard admission.phase == .pending, !seatSubmitting, let seat = admission.snapshot, seat.waiting == nil,
-              let attempt = seat.attempt_id, seat.devices?.contains(where: { $0.id == id && $0.seat_state == "active" }) == true else { return }
+              seat.complete, let attempt = seat.attempt, seat.devices?.contains(where: { $0.id == id && $0.seat_state == "active" }) == true else { return }
         let epoch = admission.epoch
         seatSubmitting = true
         defer { if epoch == admission.epoch { seatSubmitting = false } }
@@ -170,7 +170,7 @@ extension AppState {
     @discardableResult
     func cancelSeatLogin() -> Task<Void, Never>? {
         guard admission.phase == .pending || admission.phase == .cancelFailed,
-              let id = admission.snapshot?.attempt_id, !id.isEmpty, let session else { return nil }
+              let id = admission.snapshot?.attempt, let session else { return nil }
         admission.cancel()
         stopSeatStream()
         authRefreshTask?.cancel(); authRefreshTask = nil

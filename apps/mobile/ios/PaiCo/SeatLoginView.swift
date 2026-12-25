@@ -46,7 +46,7 @@ struct SeatLoginView: View {
                                 else { await state.refreshSeat(epoch: state.admission.epoch) }
                             }
                         }
-                        if state.admission.snapshot?.attempt_id?.isEmpty == false { cancelButton }
+                        if state.admission.snapshot?.attempt != nil { cancelButton }
                         else { Button(p.text("退出登录", "Sign out")) { Task { await state.signOut() } } }
                     }
                 }

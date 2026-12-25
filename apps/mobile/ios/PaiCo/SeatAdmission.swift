@@ -17,10 +17,15 @@ struct Seat: Codable, Equatable {
     let devices: [Device]?
     let waiting: Waiting?
 
+    var attempt: String? {
+        guard let attempt_id, !attempt_id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return attempt_id
+    }
+
     var complete: Bool {
-        guard let limit, [2, 4, 20].contains(limit), let devices, let attempt_id,
-              !attempt_id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return Set(devices.map(\.id)).count == devices.count && devices.allSatisfy { !$0.id.isEmpty }
+        guard let limit, [2, 4, 20].contains(limit), let devices, attempt != nil else { return false }
+        return Set(devices.map(\.id)).count == devices.count && devices.filter(\.recommended).count <= 3
+            && devices.allSatisfy { !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }
 
@@ -39,13 +44,15 @@ struct SeatAdmission {
         switch seat.status {
         case .evicted: return .exit
         case .cancelled:
-            return phase == .pending && seat.attempt_id == snapshot?.attempt_id ? .exit : .none
+            return phase == .pending && seat.attempt != nil && seat.attempt == snapshot?.attempt ? .exit : .none
         case .pending:
-            guard phase != .active, snapshot?.attempt_id == nil || snapshot?.attempt_id == seat.attempt_id else { return .none }
+            guard phase != .active, snapshot?.attempt == nil || snapshot?.attempt == seat.attempt,
+                  snapshot?.waiting == nil || seat.waiting != nil,
+                  snapshot?.complete != true || seat.complete else { return .none }
             phase = .pending
             snapshot = seat
         case .active:
-            guard phase == .pending, let attempt = snapshot?.attempt_id, !attempt.isEmpty,
+            guard phase == .pending, let attempt = snapshot?.attempt,
                   seat.attempt_id == attempt, let activation = seat.activation_id,
                   !activation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .none }
             phase = .active

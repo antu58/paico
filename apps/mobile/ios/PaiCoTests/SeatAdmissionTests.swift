@@ -20,6 +20,9 @@ final class SeatAdmissionTests: XCTestCase {
         XCTAssertTrue(gate.blocked)
         XCTAssertTrue(gate.watching)
         XCTAssertEqual(gate.snapshot?.waiting?.reservation_id, "r")
+        let stale = Data(#"{"status":"pending","attempt_id":"abc","limit":20,"used":20,"devices":[]}"#.utf8)
+        _ = gate.apply(try JSONDecoder().decode(Seat.self, from: stale), epoch: gate.epoch)
+        XCTAssertEqual(gate.snapshot?.waiting?.reservation_id, "r")
         let other = try JSONDecoder().decode(Seat.self, from: Data(#"{"status":"cancelled","attempt_id":"x"}"#.utf8))
         XCTAssertEqual(gate.apply(other, epoch: gate.epoch), .none)
         let evicted = try JSONDecoder().decode(Seat.self, from: Data(#"{"status":"evicted","reason":"evicted_by_swap"}"#.utf8))
@@ -27,6 +30,25 @@ final class SeatAdmissionTests: XCTestCase {
         gate.cancel()
         XCTAssertFalse(gate.watching)
         XCTAssertEqual(gate.apply(evicted, epoch: gate.epoch), .none)
+    }
+
+    func testMalformedSnapshots() throws {
+        func snapshot(_ ids: [String]) -> Seat {
+            let devices = ids.map { Seat.Device(seat_id: $0, name: "Web", kind: "web", seat_state: "active",
+                                                connected: true, busy: false, recommended: true, last_used_at: nil) }
+            return Seat(status: .pending, attempt_id: "a", activation_id: nil, reason: nil,
+                        limit: 4, used: 4, devices: devices, waiting: nil)
+        }
+        XCTAssertTrue(snapshot(["a", "b", "c"]).complete)
+        for ids in [["a", "a"], ["a", " "], ["a", "b", "c", "d"]] {
+            XCTAssertFalse(snapshot(ids).complete)
+        }
+        var gate = SeatAdmission()
+        let pending = Data(#"{"status":"pending","attempt_id":" ","limit":2,"used":2,"devices":[]}"#.utf8)
+        let active = Data(#"{"status":"active","attempt_id":" ","activation_id":"x"}"#.utf8)
+        _ = gate.apply(try JSONDecoder().decode(Seat.self, from: pending), epoch: gate.epoch)
+        XCTAssertEqual(gate.apply(try JSONDecoder().decode(Seat.self, from: active), epoch: gate.epoch), .none)
+        XCTAssertTrue(gate.blocked)
     }
 
     func testActivation() throws {
