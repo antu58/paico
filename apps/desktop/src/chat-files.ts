@@ -38,7 +38,14 @@ function inspectPath(value: unknown) {
 
 export function revealChatPath(value: unknown, nodeId: unknown, localNodeId: string | undefined) {
   if (!localNodeId || nodeId !== localNodeId) throw Error("Not on this device");
-  return inspectPath(value).path;
+  try {
+    const {path} = inspectPath(value);
+    if (path !== value) throw Error("ACCESS_REVOKED");
+    return path;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw Error(code === "ENOENT" || code === "ENOTDIR" ? "NOT_FOUND" : "ACCESS_REVOKED");
+  }
 }
 
 export function selectChatPaths(paths: unknown, device: ChatFileDevice): ChatFileSelection {

@@ -1,10 +1,37 @@
 package protocol
 
+import (
+	"path"
+	"strings"
+)
+
 const (
 	ResourceRequest = "resource_request"
 	ResourceResult  = "resource_result"
 	ResourceChunk   = 64 << 10
 )
+
+// Only seekable file references can exceed the transfer and upload limit.
+func ResourceMedia(name string) (kind, mime string) {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp4", ".m4v":
+		return "video", "video/mp4"
+	case ".mov":
+		return "video", "video/quicktime"
+	case ".webm":
+		return "video", "video/webm"
+	case ".pdf":
+		return "pdf", "application/pdf"
+	}
+	return "", ""
+}
+
+func ResourceFileLimit(name string) int64 {
+	if kind, _ := ResourceMedia(name); kind != "" {
+		return 512 << 20
+	}
+	return MaxCloudUploadBytes
+}
 
 // Only on the authenticated, account-bound runner connection. Root is a
 // directory admitted by Core, never an HTTP parameter. No bytes on inspect.

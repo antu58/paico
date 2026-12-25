@@ -39,9 +39,10 @@ type artifactVersion struct {
 	resourceFile
 }
 type resourceItem struct {
-	ID     string `json:"id"`
-	Node   string `json:"node_id"`
-	Device string `json:"device_name"`
+	ID      string `json:"id"`
+	Node    string `json:"node_id"`
+	Device  string `json:"device_name"`
+	Preview string `json:"preview_kind,omitempty"`
 	resourceFile
 	Status    string `json:"status,omitempty"`
 	Done      int64  `json:"bytes_done"`
@@ -55,6 +56,7 @@ type resourceSource struct {
 	Root, Path, Activity, Stamp string
 	Identity, SHA256            string
 	ChunkDigest                 string
+	Chunks                      []string `json:"chunks,omitempty"`
 }
 type resourceRecord struct {
 	Card        resourceCard     `json:"resource_card"`
@@ -79,6 +81,11 @@ func loadResource(ctx context.Context, q querier, p actor, key string) resourceR
 	must(err)
 	must(json.Unmarshal(raw, &rec))
 	require(rec.Card.Schema == 1 && rec.Card.ID == key, 409, "UNSUPPORTED: resource version")
+	if rec.Card.Kind == "files" {
+		for i := range rec.Card.Items {
+			rec.Card.Items[i].classify()
+		}
+	}
 	return rec
 }
 
@@ -253,16 +260,27 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root}})
 		t, r := out.Transfer, out.Resource
 		name := file[strings.LastIndexAny(file, "/\\")+1:]
-		require(t != nil && r != nil && t.FileName == name && protocol.ValidUploadName(name) && transferHash.MatchString(t.SHA256) && transferHash.MatchString(r.Identity) && t.FileSize >= 0 && t.FileSize <= protocol.MaxCloudUploadBytes && int64(len(r.Chunks)) == (t.FileSize+protocol.ResourceChunk-1)/protocol.ResourceChunk, 409, "INTERRUPTED: invalid snapshot")
+		require(t != nil && r != nil && t.FileName == name && protocol.ValidUploadName(name) && transferHash.MatchString(t.SHA256) && transferHash.MatchString(r.Identity) && t.FileSize >= 0 && int64(len(r.Chunks)) == (t.FileSize+protocol.ResourceChunk-1)/protocol.ResourceChunk, 409, "INTERRUPTED: invalid snapshot")
 		for _, sum := range r.Chunks {
 			require(transferHash.MatchString(sum), 409, "INTERRUPTED: invalid chunk")
 		}
-		src.Identity, src.SHA256, src.ChunkDigest = r.Identity, t.SHA256, digest(strings.Join(r.Chunks, ","))
-		kind, _, _ := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(path.Ext(name))))
-		if kind == "" {
-			kind = "application/octet-stream"
+		src.Identity, src.SHA256 = r.Identity, t.SHA256
+		if transfer || t.FileSize == 0 {
+			src.ChunkDigest = digest(strings.Join(r.Chunks, ","))
 		}
-		card.Items = append(card.Items, resourceItem{ID: id(), Node: node, Device: device, Status: card.Status, resourceFile: resourceFile{name, t.FileSize, kind}})
+		item := resourceItem{ID: id(), Node: node, Device: device, Status: card.Status, resourceFile: resourceFile{Name: name, Size: t.FileSize}}
+		if transfer {
+			require(t.FileSize <= protocol.MaxCloudUploadBytes, 413, "TOO_LARGE: transfer limit")
+			item.MIME, _, _ = mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(path.Ext(name))))
+			if item.MIME == "" {
+				item.MIME = "application/octet-stream"
+			}
+		} else {
+			require(t.FileSize <= protocol.ResourceFileLimit(name), 413, "TOO_LARGE: file limit")
+			item.classify()
+			src.Chunks = r.Chunks
+		}
+		card.Items = append(card.Items, item)
 		rec.Sources = append(rec.Sources, src)
 	}
 }
@@ -288,20 +306,7 @@ func (a *app) messageResource(w http.ResponseWriter, r *http.Request) {
 	if file := r.PathValue("file"); file != "" {
 		idx := slices.IndexFunc(card.Items, func(item resourceItem) bool { return item.ID == file })
 		require(card.Kind == "files" && idx >= 0, 404, "NOT_FOUND: file not found")
-		started := false
-		defer func() {
-			if e := recover(); e != nil && !started {
-				panic(e)
-			}
-		}() // Never append JSON to a truncated download.
-		a.streamResource(ctx, p, &rec, idx, func(data []byte) {
-			if !started {
-				resourceHeaders(w, card.Items[idx].resourceFile)
-				started = true
-			}
-			_, err := w.Write(data)
-			must(err)
-		})
+		a.readMessageFile(w, r, p, &rec, idx)
 		return
 	}
 	jsonOut(w, 200, card)
@@ -334,20 +339,28 @@ func (a *app) checkResource(ctx context.Context, p actor, rec *resourceRecord, i
 }
 
 func (a *app) streamResource(ctx context.Context, p actor, rec *resourceRecord, idx int, write func([]byte)) {
+	a.streamResourceRange(ctx, p, rec, idx, 0, rec.Card.Items[idx].Size, write)
+}
+
+func (a *app) streamResourceRange(ctx context.Context, p actor, rec *resourceRecord, idx int, start, end int64, write func([]byte)) {
 	src, item := rec.Sources[idx], rec.Card.Items[idx]
 	n := a.checkResource(ctx, p, rec, idx)
 	req := protocol.ResourceRPC{Op: "inspect", Root: src.Root, Path: src.Path, Identity: src.Identity}
-	out := resourceRPC(ctx, n, protocol.Message{Resource: &req})
-	require(out.Resource != nil && out.Transfer != nil && out.Resource.Identity == src.Identity && out.Transfer.SHA256 == src.SHA256 && out.Transfer.FileSize == item.Size && digest(strings.Join(out.Resource.Chunks, ",")) == src.ChunkDigest, 409, "FILE_CHANGED: source changed")
+	chunks := src.Chunks
+	if len(chunks) == 0 { // Pre-preview cards, empty files and transfers.
+		out := resourceRPC(ctx, n, protocol.Message{Resource: &req})
+		require(out.Resource != nil && out.Transfer != nil && out.Resource.Identity == src.Identity && out.Transfer.SHA256 == src.SHA256 && out.Transfer.FileSize == item.Size && digest(strings.Join(out.Resource.Chunks, ",")) == src.ChunkDigest, 409, "FILE_CHANGED: source changed")
+		chunks = out.Resource.Chunks
+	}
 	if item.Size == 0 {
 		write(nil)
 		return
 	}
-	for i, sum := range out.Resource.Chunks {
-		req.Op, req.Offset = "read", int64(i*protocol.ResourceChunk)
+	for offset := start - start%protocol.ResourceChunk; offset < end; offset += protocol.ResourceChunk {
+		req.Op, req.Offset = "read", offset
 		b := resourceRPC(ctx, n, protocol.Message{Resource: &req}).Data
-		require(int64(len(b)) == min(int64(protocol.ResourceChunk), item.Size-req.Offset) && digest(string(b)) == sum, 409, "FILE_CHANGED: source changed")
+		require(int64(len(b)) == min(int64(protocol.ResourceChunk), item.Size-offset) && digest(string(b)) == chunks[offset/protocol.ResourceChunk], 409, "FILE_CHANGED: source changed")
 		require(a.checkResource(ctx, p, rec, idx) == n, 409, "NODE_OFFLINE: source reconnected")
-		write(b)
+		write(b[max(0, start-offset):min(int64(len(b)), end-offset)])
 	}
 }

@@ -397,7 +397,8 @@ func TestMessageTransferRecovery(t *testing.T) {
 
 func TestMessageResourcePreview(t *testing.T) {
 	if os.Getenv("PAICO_RESOURCE_PREVIEW") != "1" {
-		t.Skip("opt-in preview, not a regression test")
+		checkFilePreviews(t, syntheticResources(t))
+		return
 	}
 	f := syntheticResources(t)
 	f.files("", "draft.md", "notes.txt")
@@ -416,7 +417,7 @@ func TestMessageResourcePreview(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			r.Header = make(http.Header)
+			r.Header = http.Header{"Range": r.Header.Values("Range")}
 			r.RemoteAddr = f.a.gatewayIP + ":1"
 			for k, v := range map[string]string{"X-Gateway-Service": "skiff", "X-Gateway-Operation-ID": rt.Op, "X-Gateway-Authenticated": "true", "X-Gateway-Context-Version": "1", "X-Gateway-Principal-Type": "user", "X-Gateway-Issuer": f.a.issuer, "X-User-Subject": f.p.Subject, "X-User-Token-Expires-At": f.p.Expires.Format(time.RFC3339Nano)} {
 				r.Header.Set(k, v)

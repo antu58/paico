@@ -4,6 +4,16 @@
 
 本清单覆盖跨端共通的对话契约、排队打断、画布与 AI 轨迹评测；四端界面交互与视觉差异见模块索引登记的分端清单。
 
+## 文件引用卡异地预览与下载
+
+- [自动] API：`TestMessageResourceIntegration`、`TestMessageResourcePolicy` 验证本人会话和来源授权、跨号拒绝、原件变化与离线失败、下载字节完整、卡片不含路径及内部指纹。
+- [自动] API：`TestMessageResourcePreview`、`TestMessageResourceClassification` 验证 Markdown、栅格图、视频、PDF 和文本分类；HTML/SVG 只读源码、文本最多 1 MiB 并提示截断，Office、压缩包、可执行与未知类型拒绝预览但可下载原件。
+- [自动] API：`TestMessageResourceRange` 验证视频/PDF 单段、跨块、末尾和开放区间 206 与精确长度、非法或越界 416；分段不绕过授权或快照校验，不整包回读。
+- [自动] 同机定位：`TestMessageResourceReveal` 与 `TestResourceReveal` 验证只允许原设备和有效授权，跨号、换机、撤权、移走、替换和链接逃逸均失败；原路径不进入 HTTP 响应。
+- [人工必核] UI（视觉橙实施时补齐实拍）：同一引用卡四端异地预览、拖动视频、下载后对照原件，离线或撤权不得回显旧正文；同机定位与各端差异按分端清单核验。
+
+## 对话与画布
+
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-1`（需独立观测器）核验指定宿主引擎与模型的短问答结果与独立 `executions` 记录一致。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-2` 验证同投递键重放只回复一次、同键异体 409 冲突拒绝且另一会话不可见。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-3` 验证联网检索同时命中独立 `search_sources` URL 与独占合成页正文隐藏码。

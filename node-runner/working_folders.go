@@ -30,6 +30,7 @@ type workingFolders struct {
 	file     string
 	entries  []folderGrant
 	selected map[string]os.FileInfo
+	reveal   localReveal
 	changed  chan chan struct{}
 }
 
@@ -289,6 +290,32 @@ func (c config) selectedFile(path string, info os.FileInfo) bool {
 	return selected != nil && (info == nil || os.SameFile(selected, info))
 }
 
+// Only the local desktop pipe can consume the most recent reveal ticket.
+// Reopen under the current grant and check the exact file identity again.
+type localReveal struct {
+	ticket  string
+	expires time.Time
+	request protocol.ResourceRPC
+}
+
+func (c config) takeReveal(ticket string) string {
+	f := c.folders
+	f.Lock()
+	pending := f.reveal
+	if ticket == "" || ticket != pending.ticket || time.Now().After(pending.expires) {
+		f.Unlock()
+		return ""
+	}
+	f.reveal = localReveal{}
+	f.Unlock()
+	pending.request.Op = "stat"
+	d := deviceOperations{config: c}
+	if d.resourceSource(protocol.Message{Resource: &pending.request}, &protocol.Message{}) != "" {
+		return ""
+	}
+	return pending.request.Path
+}
+
 type folderRequest struct {
 	ID     string   `json:"id"`
 	Action string   `json:"action"`
@@ -301,6 +328,7 @@ func (t *tokenSource) handleFolders(r folderRequest) {
 		return
 	}
 	var err error
+	var paths []string
 	switch {
 	case !t.registered.Load():
 		err = grantRequired
@@ -326,13 +354,19 @@ func (t *tokenSource) handleFolders(r folderRequest) {
 		if e != nil || info.Mode()&os.ModeSymlink != 0 || canonicalProjectPath(path) != path || c.grant(path) == "" && !c.selectedFile(path, info) {
 			err = grantRequired
 		}
+	case r.Action == "reveal" && len(r.Paths) == 1:
+		path := c.takeReveal(r.Paths[0])
+		if path == "" {
+			err = grantRequired
+		} else {
+			paths = []string{path}
+		}
 	case r.Action == "select":
 		c.selectFiles(r.Paths)
 	default:
 		err = grantRequired
 	}
-	var paths []string
-	if err == nil {
+	if err == nil && paths == nil {
 		paths = c.folders.list()
 	}
 	b, _ := json.Marshal(map[string]any{"id": r.ID, "ok": err == nil, "paths": paths})

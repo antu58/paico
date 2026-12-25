@@ -344,7 +344,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 [消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，只接受当前主人工作台直发轮次。主人设备结果回执也可发引用和作品，不可发传输提案。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
 
-文件每批同源 1–10 个，每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。
+文件每批同源 1–10 个，视频与 PDF 引用每个 ≤512 MiB，其余引用及传输每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。
 
 **隔离接口回归**（仓库根目录，Go 1.26 及模块缓存、Node 22.12+、本地 Docker 缓存 `postgres:16-alpine`）：
 

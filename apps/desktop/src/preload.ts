@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
     return ipcRenderer.invoke("skiff:inspect-local-paths", files.slice(0, 11).map(file => webUtils.getPathForFile(file)));
   },
   revealLocalFile: (path: string, nodeId: string): Promise<void> => ipcRenderer.invoke("skiff:reveal-local-file", path, nodeId),
+  revealResourceFile: async (cardId: string, fileId: string, nodeId: string): Promise<void> => {
+    const code = await ipcRenderer.invoke("skiff:reveal-resource-file", cardId, fileId, nodeId);
+    if (code) throw Error(code);
+  },
   appBuild: Number(process.argv.find(arg => arg.startsWith("--skiff-app-build="))?.slice("--skiff-app-build=".length)),
   appVersion: process.argv.find(arg => arg.startsWith("--skiff-app-version="))?.slice("--skiff-app-version=".length) || "",
   windowChrome,

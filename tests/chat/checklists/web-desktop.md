@@ -24,6 +24,11 @@
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐张检查 Chrome 与 Electron 浅深、中英文、分栏与窄列大字。胶囊相对聊天列居中，前后留白，单类、双类按添加、更正、移除排列，三类或宽度不足显示合计，读屏含完整分类。文字自然换行，无裁切、图标、操作栏或重复提示。
 - [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆变化仍使旧的详情读取失效。
 
+## 文件引用卡异地预览与下载
+
+- [自动] `apps/desktop/test/chat-files.test.cjs`、`apps/desktop/test/runner-config-ipc.test.cjs` 验证 Electron 同机原件定位、跨节点和非法路径拦截、原件移走与授权撤销错误，不向渲染进程返回路径。
+- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。Web 只提供异地下载；Electron 同机已授权原件能在系统文件夹定位，换机、撤权或原件移走不打开。
+
 ## 作品画布
 
 - [自动] `canvasSurface.test.ts`、`canvasState.test.ts`、`App.test.tsx -t 718`：沙箱渲染只接受授权实例；按钮、整数滑杆切换与全屏返回不丢状态，丢 ACK 保留冻结快照。

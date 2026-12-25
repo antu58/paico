@@ -8,6 +8,12 @@ const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
 test("runner isolates A → B → A, rejects stale configuration and shares authenticated toolbox reads", async () => {
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
   const gateway = createServer((req,res)=>{
+    if(req.url.startsWith("/api/v1/message-resources/")) {
+      res.setHeader("Content-Type","application/json");
+      if(req.headers.authorization!=="Bearer fixture" || !req.url.endsWith("?reveal=fixture-node")){res.statusCode=403;return res.end('{"code":"ACCESS_REVOKED"}');}
+      if(req.url.includes("/files/"+"c".repeat(32))){res.statusCode=404;return res.end('{"code":"NOT_FOUND"}');}
+      return res.end(JSON.stringify({ticket:"d".repeat(32)}));
+    }
     if(req.url==="/api/me")return res.end(JSON.stringify({user_id:(req.headers.authorization==="Bearer another-account"?"b":"a").repeat(32)}));
     if(req.url==="/oauth2/token")return res.end(JSON.stringify({access_token:"new-fixture-token",expires_in:900}));
     res.end("<!doctype html><title>Directory fixture</title>");

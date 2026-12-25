@@ -238,7 +238,7 @@ function toolboxStatus(user: unknown, node: unknown) {
   return result;
 }
 
-function folderRequest(child: ChildProcess, action: "list"|"add"|"remove"|"select"|"check", paths: string[] = []) {
+function folderRequest(child: ChildProcess, action: "list"|"add"|"remove"|"select"|"check"|"reveal", paths: string[] = []) {
   return new Promise<string[]>((resolve, reject) => {
     const id = randomUUID().replaceAll("-", "");
     const fail = () => finish();
@@ -494,8 +494,34 @@ function installIpc() {
     if (!local || local !== nodeId) throw Error("Not on this device");
     const selected = checkChatPath(path);
     await folderRequest(localRunner(runnerConfig?.user_id), "check", [selected]);
-    if (revealChatPath(selected, nodeId, local) !== selected) throw Error("Local file changed");
-    shell.showItemInFolder(selected);
+    shell.showItemInFolder(revealChatPath(selected, nodeId, local));
+  }, false, true);
+  handle("skiff:reveal-resource-file", async (card: unknown, file: unknown, node: unknown) => {
+    const local = chatFileDevice().node_id;
+    if (!local || node !== local) return "NOT_LOCAL";
+    const valid = (id: unknown) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
+    if (!valid(card) || !valid(file)) return "ACCESS_REVOKED";
+    const config = runnerConfig, child = runner;
+    if (!config || !child?.stdin?.writable || authStore.publicSession()?.token !== config.token) return "NODE_OFFLINE";
+    try {
+      const response = await desktopSession().fetch(gateway()+"/api/v1/message-resources/"+card+"/files/"+file+"?reveal="+local, {
+        credentials:"omit", redirect:"error", cache:"no-store", signal:AbortSignal.timeout(16000),
+        headers:{Authorization:"Bearer "+config.token},
+      });
+      if (!response.headers.get("Content-Type")?.startsWith("application/json")) {
+        await response.body?.cancel();
+        return "INTERRUPTED";
+      }
+      const {ticket, code} = await response.json();
+      if (!response.ok) return ["NOT_FOUND","FILE_CHANGED","ACCESS_REVOKED","NODE_OFFLINE"].includes(code) ? code : "INTERRUPTED";
+      if (!valid(ticket) || config !== runnerConfig || child !== runner) return "ACCESS_REVOKED";
+      const [path] = await folderRequest(child, "reveal", [ticket]).catch(() => []);
+      if (!path || config !== runnerConfig || local !== chatFileDevice().node_id) return "ACCESS_REVOKED";
+      shell.showItemInFolder(revealChatPath(path, node, local));
+    } catch (error) {
+      const code = (error as Error).message;
+      return code === "ACCESS_REVOKED" || code === "NOT_FOUND" ? code : "INTERRUPTED";
+    }
   }, false, true);
   handle("skiff:auth-session",()=>authStore.restore());
   handle("skiff:auth-state",()=>authStore.authState());
