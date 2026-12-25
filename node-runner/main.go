@@ -775,7 +775,7 @@ const (
 	retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
 	failureModelQuestion = "model_question"
 	failurePermission    = "permission_diagnostic"
-	failureApproval      = "engine_approval"
+	failureApproval      = "approval_required"
 	failurePreflight     = "preflight"
 )
 

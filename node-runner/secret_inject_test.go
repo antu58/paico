@@ -142,7 +142,7 @@ printf '%s\n' "$M4_ENV" >&2
 			if mode == "exit" && (result.Failure == nil || result.Failure.ExitCode != 7 || strings.Contains(result.Log, "M4_ENV")) {
 				t.Fatal("missing exit code or leaked secret handle")
 			}
-			if mode == "codex-approval" && (result.Log != approvalFailure || !strings.Contains(diagnostics.String(), "class="+failureApproval+" ")) {
+			if mode == "codex-approval" && (result.Log != approvalFailure || result.Failure == nil || result.Failure.Code != "approval_required" || !strings.Contains(diagnostics.String(), "class="+failureApproval+" ")) {
 				t.Fatal("incorrect engine approval outcome")
 			}
 			if class := map[string]string{"suspend": failurePermission, "question": failureModelQuestion, "codex-permission": failurePermission, "codex-question": failureModelQuestion}[mode]; class != "" && (!strings.Contains(diagnostics.String(), "class="+class+" ") || result.Log != retryWithCredentials) {
