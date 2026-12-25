@@ -81,7 +81,10 @@ func TestAsyncDeviceReport(t *testing.T) {
 				a.recoverCollaborationTurns(ctx)
 				drainDomainEvents(ctx, a)
 			}
-			f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND error='' AND EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content<>'' AND queue_input ? 'device_handoff')", mid)
+			// A settled dispatch already has its receipt on recovery. Only a
+			// timeout during execution needs the temporary handoff message.
+			f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND error='' AND EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content<>'' AND queue_input ? 'device_handoff')=$2", mid, !long)
+			f.fact("SELECT FROM task_cards WHERE kind='receipt' AND reply_to_card_id=$1 AND status='pending' HAVING count(*)=1", job.ID)
 			if len(report) > 0 {
 				f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND received_bytes=$2", job.ID, len(report))
 			} else {

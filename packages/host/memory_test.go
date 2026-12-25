@@ -290,6 +290,9 @@ func TestHostLegacyMemory(t *testing.T) {
 		if _, e = p.root.Stat("memory.sqlite"); !os.IsNotExist(e) {
 			t.Fatal("legacy db live")
 		}
+		if _, _, e = p.plan(nonce(), []Change{{Body: "old", Evidence: nonce()}}, nil); e != errForgotten {
+			t.Fatal("lost legacy correction")
+		}
 		if _, e = p.commit(t.Context(), nonce(), []Change{{Body: "obsolete", Evidence: nonce()}}, nil); e != errForgotten {
 			t.Fatal("lost withdrawal")
 		}

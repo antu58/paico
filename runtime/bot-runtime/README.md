@@ -22,7 +22,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 ## 个人记忆
 
-宿主按账号、节点、派派和代次核对轮次。创建和同步时用[同一模板](actions/agents.txt)管理 `AGENTS.md`、`CLAUDE.md`。模型只能查看记忆目录；原生 CLI 无任意路径、命令和外部工具权限。文件变更先暂存，主人轮次仅在 Core 确认提交并授权后落盘。
+宿主按账号、节点、派派和代次核对轮次。创建和同步时用[同一模板](actions/agents.txt)管理 `AGENTS.md`、`CLAUDE.md`。模型只能查看记忆目录；原生 CLI 无任意路径、命令和外部工具权限。文件变更先暂存，主人轮次仅在 Core 确认提交并授权后落盘。更正前的规范化指纹阻止旧快照另建条目或后台整理回填；主人仍可按原 ID 明确改回。遗忘后全部历史指纹进入墓碑。
 
 `read_memory_index` 查搜、`remember_fact` 归纳事实、`forget_fact` 按 `entry_id` 更正（传 `replacement`）或显式撤回。热页每行一个带 ID 和日期的事实，最新在前，超过 32 KiB 自动归档。首轮、换模型或重连注入完整热页；同会话已提交版本不变时不发送热页，变化时只发送新增、更正及撤下的 ID。按需搜索冷归档、长笔记和月度流水。
 
@@ -39,6 +39,12 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 ## 任务与动态
 
 Host v1 的 stdio 入口从同一目录按已签发操作裁剪 `tasks.create/update`、`schedules.*`、`cards.send/finish/milestone`。发卡目标分别绑定 `ask_task`、`send_to_bot` 或 `dispatch_worker`，Core 复核原目标和活轮次。原有 `dispatch_worker(node_id,task)` 仍可用。
+
+`cards.send(to="owner")` 可附最多 8 个不重复的 `options` 文本和从 0 起的 `recommended` 下标。推荐不代表批准。主人按原卡选择 `choice-N` 或自填，回执带 `option_id`、`option_label` 和 `answer`；无选项仍可引用回复。
+
+`resources.lease` 以账号、设备和命名资源为互斥范围，绑定当前派派、会话和任务代次。获取、续期需 `ttl_seconds`（1–86400），续期和归还核对 `lease_id`。忙时返回持有人和期限。`cards.send` 设备派工可携带租约，此时状态以执行退出为准，断线或超时本身不解锁。未声明资源的执行和设备外部进程不受仲裁。
+
+`tasks.wait_once` 在原任务登记一个事实和 RFC3339 `deadline`：`task.done` 指定另一任务，`milestone` 指定本任务的原卡与键，`resource.released` 指定设备和资源。事实时间不晚于截止时返回 `event`，否则返回 `timeout`；原会话忙或宿主不可用时延后领取，任务结项或换代后不再领取。等待不占用推理轮次，也不取消原执行或预留资源。
 
 `cards.milestone` 只发布当前可回调请求的冻结事实（`card_id`、`milestone_key`、正整数 `version`、64 位小写十六进制 `digest`、最多 240 字的 `summary`）。同键同版同摘要幂等，低版或冲突拒收，每项活动最多 16 条。仅主人来源、任务仍在执行且代次匹配时唤醒原请求会话；该轮只能在原任务范围内委派，既不是授权也不是最终结论。上游继续执行，成功或失败时仍单独回执。
 

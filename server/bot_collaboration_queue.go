@@ -124,7 +124,10 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
 	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
 	if errors.Is(err, sql.ErrNoRows) {
-		return d.claimMilestone(ctx)
+		if j := d.claimSignal(ctx, "wait_once", pendingWait); j != nil {
+			return j
+		}
+		return d.claimSignal(ctx, "milestone", pendingMilestone)
 	}
 	must(err)
 	var job *collaborationJob
@@ -237,17 +240,19 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		if j.Kind == "receipt" && j.From == "owner" {
 			// The card preview is bounded. Bind the full answer to its exact
 			// question even if another question has since taken the foreground.
-			var question, choice, answer, grantTurn string
+			var question, choice, option, answer, grantTurn string
 			must(t.QueryRowContext(ctx, `SELECT m.content,coalesce(d.answer_json->>'option_label',d.status),
+             `+taskOptionID+`,
              coalesce(d.answer_json->>'custom_input',nullif(c.result_summary,''),CASE WHEN d.status='declined' THEN 'declined' ELSE 'unconfirmed' END),
              CASE WHEN d.target_kind='working-folder-grant' THEN d.turn_id ELSE '' END
 			 FROM decisions d JOIN session_messages m ON (m.session_id,m.id)=(d.session_id,d.id)
              JOIN task_cards c ON (c.user_id,c.reply_to_card_id)=(d.user_id,d.id)
 			 WHERE d.user_id=$1 AND d.session_id=$2 AND d.task_id=$3 AND d.id=$4 AND c.id=$5
 			 AND ((d.kind='task-question' AND d.status='accepted' AND d.result_ref=$5)
-             OR (d.target_kind='working-folder-grant' AND d.status IN ('accepted','declined')))`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &answer, &grantTurn))
+             OR (d.target_kind='working-folder-grant' AND d.status IN ('accepted','declined')))`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &option, &answer, &grantTurn))
 			prompt := string(header) + "\n" + string(mustJSON(map[string]string{
 				"question":     d.app.receiptSafeText(mask.text(question)),
+				"option_id":    option,
 				"option_label": d.app.receiptSafeText(mask.text(choice)),
 				"answer":       d.app.receiptSafeText(mask.text(answer)),
 			}))
@@ -303,9 +308,12 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				return
 			}
 		}
-		if j.Kind == "milestone" {
-			// Internal wake: release only the parent session, never settle the source.
-			ok, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, true)
+		if j.Kind == "milestone" || j.Kind == "wait_once" {
+			// Release only the waiting session, never settle the source.
+			if j.Kind == "milestone" || runErr != nil || !j.hostJob.host.call.workspaceLive(ctx, t) {
+				reply = chatModelReply{}
+			}
+			ok, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, true)
 			if ok {
 				streamStatus = "completed"
 			}

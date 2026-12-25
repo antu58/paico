@@ -202,6 +202,7 @@ async function main() {
     if(op.targets){
       const fields=new Set(['to','description',...routes.flatMap(r=>r.fields)]);
       if(!turn.allowed_tools.includes('list_secrets'))fields.delete('secret_refs');
+      if(!turn.allowed_tools.includes('resource_lease'))fields.delete('lease_id');
       for(const k of Object.keys(properties))if(!fields.has(k))delete properties[k];
       properties.to={type:'string',pattern:'^('+routes.map(r=>r.pattern).join('|')+')$'};
     }

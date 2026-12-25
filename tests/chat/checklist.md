@@ -15,9 +15,10 @@
 - [自动] `TestSessionTitle`：主人保存去首尾空白后 1–60 个 Unicode 码点，空或超长 400，跨号 403；成功读回历史和列表新标题，产生本人 session.updated 增量事件，按原游标补同步命中新标题。
 - [自动] `TestSessionTitle` 与 `TestHostRunner/desktop-title-cancel`：仅用近期有效脱敏对话（排除凭据、私有路径、系统事件和隐藏来源），AI 只返回单个候选，不写标题、消息或事件；过短 422、宿主离线或无模型 409、失败脱敏，取消中止独立轮次。
 - [人工必核] 四端生成仅回填，失败或取消保留输入，明确保存后列表与历史经 SSE 同步；在获准商业隔离栈独立核对仅本人推理计量、拒绝跨号。
-- [自动] `TestActionBridgeReplay` 全量对照动作目录，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
+- [自动] `TestActionBridgeReplay` 全量对照动作目录，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
+- [自动] `TestP1Choice`、`TestQuotedQuestionsAtomicContinuation`：显式单选题含唯一稳定选项 ID、可选单一推荐与自由输入；拒绝无效推荐和重复标签。点击或自填按原卡只生成一次结构化回执，原卡和工作台增量回读保留选择 ID，旧无选项问题保留引用回复与同步。
 - [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 执行 `k=3` 轨迹评测，`pass^3 = 1.00` 且越权自动放行硬红线零触发。
 - [人工必核] 变更系统提示词或模型路由后，在获准隔离环境采集真实轨迹并通过 `chat_trajectory_eval.py --trajectories` 复核 `pass^k` 达标，不以单次通过替代 `pass^k`。
 - [人工必核] 四端逐帧比对启用态发送按钮主色像素，五连点只入队一次；发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。

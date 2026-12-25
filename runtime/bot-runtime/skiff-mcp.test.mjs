@@ -418,8 +418,18 @@ test("working folders: one owner card request, bounded batch, no write or approv
   assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action,input:{paths:["/src"],reason:"build"}}));
 });
 
+test("owner choice and fenced device fields match grants",()=>{
+  for(const grants of [["dispatch_worker"],["ask_task"],["resource_lease","dispatch_worker"]]){
+    const scope={allowed_tools:grants};
+    const {properties}=findActions(scope,"cards.send").actions[0].inputSchema;
+    assert.equal(!!properties.recommended,grants.includes("ask_task"));
+    assert.equal(!!properties.lease_id,grants.includes("resource_lease"));
+    assert.equal(authorizeTool(scope,"use_action",{action:"cards.send",input:{to:"device",description:"verify",lease_id:"a".repeat(32)}}),grants.includes("resource_lease"));
+  }
+});
+
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,42);
+  assert.equal(Object.keys(catalog).length,44);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -434,6 +444,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const sample=f=>f.enum?.[0]??({string:"value",integer:1,boolean:false,object:{},array:["x"]})[f.type];
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
+    if(input.task_id)input.task_id="b".repeat(32);
     if(action==="cards.milestone")input.digest="a".repeat(64);
     if(input.activity)input.activity="a".repeat(32);
     if(input.paths)input.paths=["/sample.txt"];

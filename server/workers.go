@@ -527,6 +527,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
 				if count > 0 && terminal {
+					a.releaseFinishedLeases(ctx, t, p.UserID, nid, m.WorkerID, nil)
 					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
 					if status == "succeeded" {
 						recordReview(ctx, t, p.UserID, m)
@@ -712,6 +713,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			failures = failNodeWorkers(ctx, t, user, node, "task no longer reported by the device", consecutive)
 		}
 		n.missingWorkers = missing
+		a.releaseFinishedLeases(ctx, t, user, node, "", active)
 	})
 	a.finalizeFailedWorkers(user, failures)
 	return updated
@@ -856,6 +858,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if job.TaskID == "" {
 			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
+		}
+		if i["lease_id"] != nil {
+			pinLease(ctx, t, call, job.TaskID, job.NodeID, required(i.str("lease_id")), job.ID)
 		}
 		var sessionID, messageID any
 		if len(origins) > 0 {

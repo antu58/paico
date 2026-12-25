@@ -4,6 +4,7 @@
 
 本模块以服务端与宿主契约为核心。会话内记忆更新提示见[各端会话清单](../chat/index.md#各端清单)。
 
+- [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活。
 - [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/external-chat.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，5–6 行同源职责含主动维护、只读目录与禁止明文密钥。
 - [自动] `TestActionBridgeReplay` 实收目录与跨运行时调用键一致，三记忆动作仅由宿主执行，Core 直接调用拒绝。Pi 供应商工具名中的点映射为下划线，授权列表不漏两项写入。
 - [自动] `TestHostMemoryTools`、`runtime/bot-runtime/host.test.mjs` 与 `runtime/bot-runtime/skiff-mcp.test.mjs`：可写轮次仅查搜、记住、更正或撤回三工具常驻，无需发现；只读仅查、禁读无记忆工具，拒绝自由文件改写及运行时夹带变更。凌晨整理只用同一套工具，保护锁定事实与撤回指纹。

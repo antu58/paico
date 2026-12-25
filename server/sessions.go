@@ -29,7 +29,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_
     ` + sessionDraftAttachments
 
 const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
-    ` + replyKind + ` AS reply_kind,` + publicQuote + ` AS quote,
+    CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'resource_card' END AS resource_card,

@@ -67,6 +67,13 @@ try {
   await invoke("tasks.read_report",{task_id:missing,report_id:missing},404);
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
+  const resource={task_id:task.id,device:"desk",resource:"ios-sim:iPad"};
+  const lease=await invoke("resources.lease",{...resource,op:"acquire",ttl_seconds:60});
+  assert.deepEqual(failures,[]);
+  assert.equal(lease.status,"acquired");
+  const wait=await invoke("tasks.wait_once",{...resource,event:"resource.released",deadline:new Date(Date.now()+60000).toISOString()});
+  assert.equal(wait.status,"registered");
+  await invoke("resources.lease",{...resource,op:"release",lease_id:lease.lease_id});
   await invoke("pais.list");
   await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
@@ -79,7 +86,7 @@ try {
   await invoke("connectors.list",{},403);
   await invoke("connectors.send",{connector_id:missing,text:"no"},403);
   await invoke("search.workspace",{query:"Bridge"});
-  await invoke("cards.send",{to:"owner",task_code:task.code,description:"Continue?",options:["Yes","No"]});
+  await invoke("cards.send",{to:"owner",task_code:task.code,description:"Continue?",options:["Yes","No"],recommended:0});
   assert.deepEqual([...seen].sort(),Object.keys(catalog).sort());
   assert.deepEqual(failures,[]);
 } finally {await bridge.close()}

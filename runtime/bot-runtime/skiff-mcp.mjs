@@ -50,7 +50,7 @@ export function allowedTools(grant){
   if(availableAction(grant,names,catalog["cards.send"])){
     const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
     const hints=[];
-    if(cardBackend(names,"owner"))hints.push("owner(free-text question)");
+    if(cardBackend(names,"owner"))hints.push("owner(see cards.send)");
     if(names.has("send_to_bot"))hints.push("pai:name(files)");
     if(names.has("dispatch_worker")){
       fields.local_path=S;
@@ -105,10 +105,11 @@ function schema(grant,op){
     const targets=Object.keys(cardTargets).filter(k=>cardBackend(names,k==="pai"?"pai:name":k));
     const allowed=new Set(["to","description",...targets.flatMap(k=>cardTargets[k].fields)]);
     if(!names.has("list_secrets"))allowed.delete("secret_refs");
+    if(!names.has("resource_lease"))allowed.delete("lease_id");
     for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
     properties.to={...properties.to,pattern:"^("+targets.map(k=>cardTargets[k].pattern).join("|")+")$"};
     description+=" "+
-      targets.map(k=>k+": "+cardTargets[k].fields.filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (free-text answer; no authorization)":"")).join("; ");
+      targets.map(k=>k+": "+cardTargets[k].fields.filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (single choice or free-text answer; no authorization)":"")).join("; ");
   }
   const schema=object(properties,op.required);
   if(description)schema.description=description;
@@ -599,7 +600,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
+      if(["resource_lease","wait_once","steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");

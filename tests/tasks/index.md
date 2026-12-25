@@ -17,6 +17,7 @@
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
 | 任务编号套件 `T-1`–`T-12` | `python3 tests/run.py api --suite tasks --dry-run`（定义见 `tests/tasks/api/cases.py`，单条如 `--case T-9`） | 覆盖不丢单、前后台并行、停后清零、多级接力、定向协作与离线诊断 |
+| 资源互斥、事件等待与原卡选择 | `go test -race -count=1 -v ./server -run '^TestP1'`、`node --test runtime/bot-runtime/host.test.mjs` | 独占临时 PostgreSQL，真实 Host + 合成推理，E03/E10 同任务交接回放入口 |
 | Host 授权与非终态里程碑 | `go test -race -count=1 -v ./server ./node-runner -run '^TestAudit866(HostHandoff\|HostToolParity\|MilestoneOverlap\|MilestoneFence\|WorkerMilestone)$'`、`node --test runtime/bot-runtime/host.test.mjs` | 独占 PostgreSQL、Node 24、临时 HOME 与脚本化 CLI；核对打包入口、权限交集、回调、时间屏障、设备帧与终态隔离 |
 | 任务交接 AI 轨迹评测 | `python3 tests/tasks/evals/task_handoff_eval.py --replay`（脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json`） | 设备回执不自动结项，E01 定向交接、E02 冻结并行及反例；固定离线轨迹，非真实模型实测 |
 | 任务与协作本机栈 UI | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/tasks/ui/verify_tasks_browser.py` | 真实本机栈验证任务创建、重开、协作与设备派工闭环 |

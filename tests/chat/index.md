@@ -34,6 +34,7 @@
 | 会话标题保存与 AI 候选 | `go test -race -count=1 -v ./server -run '^Test(SessionTitle\|ActionBridgeReplay)$'`、`python3 -B -m unittest discover -s deploy -p test_contract_checks.py` | 隔离 PostgreSQL、宿主回环，核对权限、字符边界、SSE、取消和无写入；四端只在保存时改名 |
 | 会话与附件本机接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/api/verify_sessions.py` 与 `tests/chat/api/verify_attachments.py` | 校验会话隔离、附件托管副本与清理 |
 | 前台排队与打断 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/e2e/verify_chat_queue.py`（双端浏览器驱动 `tests/chat/e2e/verify_chat_queue_browser.cjs`） | 持久排队、取消删附件、选中打断保存片段、纯停止自动排空 |
+| 结构化提问 | `go test -race ./server -run '^TestP1Choice'` | 原决策卡提交、同步读回与唤醒；需独占 PostgreSQL |
 | AI 行为轨迹评测（`pass^k`） | `python3 tests/chat/evals/chat_trajectory_eval.py --replay`（脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json`） | 验证普通引用不越权审批、显式回答仅续原任务一次与硬红线零触发 |
 | 会话内记忆更新 | `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'memory update'` 与 `python3 tests/run.py tests/chat/ui/memory-update.audit.cjs`（本机 Vite preview 模式和已构建桌面端），Apple `PaiCoTests/MemoryUpdateTests`、`PaiCoTests/HostSetupTests/testMemoryUpdateAppearance`，Android `MemoryUpdateTest`、`MemoryUpdateUiTest#conversationPills` | 仅保留系统消息中的变化数量，核对流式共存、分页去重、无打扰和分栏居中 |
 | 引用、消息资源与连续复制 UI | `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 390 zh question`、`python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light transfer/retry`、`python3 tests/run.py tests/chat/ui/repeat-copy.audit.cjs electron dark` | 单动作核对竞态、丢回执、移动重试、SVG 源码隔离与连续复制 |

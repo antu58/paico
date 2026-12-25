@@ -77,10 +77,19 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
       input:JSON.stringify({turn,executable,memory:''})+'\n{"ok":true}\n'});
     return JSON.parse(result.stdout.split('\n')[0]);
   }
+  for(const [name,backend] of [['resources.lease','resource_lease'],['tasks.wait_once','wait_once']]){
+    const {tools,contracts}=JSON.parse(run([backend]).text);
+    assert.ok(tools.includes(name));
+    assert.equal(contracts[name].additionalProperties,false);
+    assert.equal(run([backend],name,{}).tool,backend);
+    assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
+  }
   for(const [backend,to] of [['ask_task','owner'],['send_to_bot','pai:visual'],['dispatch_worker','device:desk']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
     assert.ok(tools.includes('cards.send'));
     assert.equal(contracts['cards.send'].additionalProperties,false);
+    assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
+    assert.ok(!contracts['cards.send'].properties.lease_id);
     const target=new RegExp(contracts['cards.send'].properties.to.pattern);
     for(const v of ['owner','pai:visual','device:desk']){
       assert.equal(target.test(v),v===to);

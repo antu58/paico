@@ -33,10 +33,18 @@ func (a *app) askTask(ctx context.Context, t *sql.Tx, user, task, session, quest
 	if i["options"] != nil {
 		require(json.Unmarshal(i["options"], &choices) == nil && len(choices) <= 8, 400, "invalid options")
 	}
+	recommended := -1
+	if i["recommended"] != nil {
+		require(json.Unmarshal(i["recommended"], &recommended) == nil && recommended >= 0 && recommended < len(choices), 400, "invalid recommendation")
+	}
+	labels := map[string]bool{}
 	options := []protocol.WorkerOption{}
 	for n, choice := range choices {
 		require(len([]rune(choice)) <= 120 && strings.TrimSpace(choice) != "", 400, "invalid option")
-		options = append(options, protocol.WorkerOption{ID: "choice-" + strconv.Itoa(n), Label: a.connectorText(choice, "")})
+		label := a.connectorText(strings.TrimSpace(choice), "")
+		require(label != "" && !labels[label], 400, "duplicate or empty option")
+		labels[label] = true
+		options = append(options, protocol.WorkerOption{ID: "choice-" + strconv.Itoa(n), Label: label, Recommended: n == recommended})
 	}
 	require(len([]rune(question)) <= 4000, 400, "question too long")
 	question = a.connectorText(required(question), "")

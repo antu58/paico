@@ -396,6 +396,7 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 			settleDecision(ctx, t, user, d.Session, d.ID, "revoked", nil)
 		}
 		if status == "done" || status == "canceled" {
+			onTransactionCommit(t, a.collaborationDispatcher().signal)
 			withdrawQueuedSchedules(ctx, t, user, key, "")
 			closeTaskAdmissions(ctx, t, user, key, grant)
 		}
@@ -409,7 +410,7 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 }
 
 func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) json.RawMessage {
-	scheduleFields(i, "task_id", "task_code", "title", "description", "summary", "status", "expected_version", "done_means", "completion_note", "cancel_reason", "question", "options")
+	scheduleFields(i, "task_id", "task_code", "title", "description", "summary", "status", "expected_version", "done_means", "completion_note", "cancel_reason", "question", "options", "recommended")
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)

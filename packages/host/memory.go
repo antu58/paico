@@ -533,7 +533,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 			if _, err := time.Parse(time.DateOnly, parts[0]); err != nil {
 				return nil, m, err
 			}
-			if strings.Contains(deleted, fingerprint(parts[2])) {
+			if h := fingerprint(parts[2]); strings.Contains(deleted, h) || m.superseded(h, "") {
 				return nil, m, errForgotten
 			}
 			if !strings.Contains(body, c.Body+"\n") {
@@ -618,13 +618,29 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 	return files, m, nil
 }
 
+// A correction fences older fingerprints against replay. An explicit
+// same-entry correction may restore one; upkeep cannot do that.
+func (m metadata) superseded(hash, restore string) bool {
+	for key, v := range m.Entries {
+		// Legacy imports list revisions newest first, native writes append.
+        if key != restore && len(v.Hashes) > 1 && slices.Contains(v.Hashes, hash) {
+			return true
+		}
+	}
+	return false
+}
+
 func remember(m metadata, f fact, deleted string, night *checkpoint) error {
 	v := m.Entries[f.id]
 	if night != nil && v.Locked {
 		return os.ErrPermission
 	}
 	h := fingerprint(f.body)
-	if strings.Contains(deleted, f.id+" ") || strings.Contains(deleted, h) {
+	restore := ""
+	if night == nil {
+		restore = f.id
+	}
+	if strings.Contains(deleted, f.id+" ") || strings.Contains(deleted, h) || m.superseded(h, restore) {
 		return errForgotten
 	}
 	v.Revision++

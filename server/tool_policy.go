@@ -18,6 +18,9 @@ type toolRule struct {
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
+	if p.mode == "wait_once" {
+		return []toolRule{{true, true, []string{"resource_lease", "dispatch_worker", "send_to_bot"}}}
+	}
 	if p.mode == "milestone" {
 		return []toolRule{{true, true, []string{"send_to_bot", "dispatch_worker"}}}
 	}
@@ -27,6 +30,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.direct, false, []string{"save_secret"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
+		{p.internal && c.RootOrigin == originOwner, true, []string{"resource_lease", "wait_once"}},
 		{p.execute, false, []string{"send_to_bot", "update_task"}},
 		{p.mode != "none", false, []string{"ask_task"}},
 		{p.workspace || p.execute, false, []string{"lookup_nodes", "lookup_bots"}},

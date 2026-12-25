@@ -81,7 +81,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			}
 		}
 	}
-	if pass.mode == "milestone" {
+	if pass.mode == "milestone" || pass.mode == "wait_once" {
 		require((i["task_id"] == nil || i.str("task_id") == call.SourceTaskID) && i["task_code"] == nil && i["secret_refs"] == nil, 403, "milestone scope")
 		i["task_id"] = jsonString(call.SourceTaskID)
 	} else if call.IngressID != "" {
@@ -100,7 +100,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
+	case "resource_lease", "wait_once", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -115,7 +115,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	require(!protocol.IsMemoryTool(tool), 403, "local memory only")
 
 	// A lost response must not replay an attempted side effect.
-	if pass.mode != "milestone" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
+	if pass.mode != "milestone" && pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
 		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
 	}
 
@@ -153,8 +153,12 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		taskResult(200, a.listTasksTool(ctx, call, i))
 		return
+	case "resource_lease", "wait_once":
+		require(modelAction, 403, "use_action required")
+		taskResult(200, a.coordinate(ctx, call, tool, i))
+		return
 	case "ask_task":
-		scheduleFields(i, "task_id", "task_code", "question", "options", "expected_version")
+		scheduleFields(i, "task_id", "task_code", "question", "options", "recommended", "expected_version")
 		required(i.str("question"))
 		i["status"] = mustJSON("needs-you")
 		taskResult(200, a.updateTaskTool(ctx, call, i))

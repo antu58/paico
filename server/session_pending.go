@@ -25,11 +25,17 @@ const publicCardStatus = `CASE d.status
  WHEN 'declined' THEN coalesce(d.revocation_reason,'denied') WHEN 'expired' THEN 'expired'
  WHEN 'revoked' THEN CASE WHEN d.revocation_reason='canceled' THEN 'canceled' ELSE 'expired' END END`
 
+// answer_json stores only the label and free text. Task option labels are
+// unique on the immutable original card; never infer an ID from free text.
+const taskOptionID = `coalesce((SELECT o->>'id' FROM jsonb_array_elements(d.payload_json#>'{card,worker_decision,options}') o WHERE o->>'label'=d.answer_json->>'option_label' LIMIT 1),'')`
+
 const publicQuestion = `CASE WHEN d.kind='item-decision' THEN
  (SELECT d.payload_json->'card' || jsonb_build_object('title',i.title,'description',concat_ws(E'\n',nullif(i.description,''),nullif(i.question_card->>'title',i.title),i.question_card->>'description'),
  'fields',i.question_card->'fields','version',i.version,'decision',CASE WHEN d.status='accepted' THEN i.decision END)
  FROM items i WHERE (i.user_id,i.id)=(d.user_id,d.task_id))
  WHEN d.answer_json IS NULL THEN d.payload_json->'card'
+ WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL
+ THEN jsonb_set(d.payload_json->'card','{worker_decision,answer}',d.answer_json||jsonb_build_object('option_id',` + taskOptionID + `))
  ELSE jsonb_set(d.payload_json->'card','{worker_decision,answer}',d.answer_json) END`
 
 const messageDecision = ` LEFT JOIN decisions d ON (d.user_id,d.session_id,d.id)=($1,m.session_id,m.id) `
