@@ -1,6 +1,8 @@
 package com.paico.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.*
@@ -76,6 +78,33 @@ class SeatLoginUiTest {
         assertEquals(1, paths.count { it == "$SEAT_PATH/swap" })
     }
 
+    // ComponentActivity does not run MainActivity's edge-to-edge setup.
+    private fun showSeat(model: AppModel) {
+        compose.setContent {
+            val dark = model.display.dark(false)
+            SideEffect {
+                val window = compose.activity.window
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            LinearTheme(dark) { AuthStateContent(model) }
+        }
+    }
+
+    private fun captureSeat(name: String, light: Boolean) {
+        compose.runOnIdle {
+            val window = compose.activity.window
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            assertEquals(light, bars.isAppearanceLightStatusBars)
+            assertEquals(light, bars.isAppearanceLightNavigationBars)
+        }
+        // SystemUI animates icon contrast independently of Compose's test clock.
+        android.os.SystemClock.sleep(400)
+        captureUxScreenshot(name)
+    }
+
     private fun render(limit: Int, extension: Boolean) {
         val app = compose.activity.application
         MockWebServer().use { server ->
@@ -116,15 +145,14 @@ class SeatLoginUiTest {
                     }
                 })[AppModel::class.java].apply { changeLanguage(Language.zh); changeAppearance(Appearance.light) }
             }
-            compose.setContent { LinearTheme(model.display.dark(false)) { AuthStateContent(model) } }
+            showSeat(model)
             compose.waitUntil(10_000) { !model.loading && !model.busy }
             assertNull(model.activeRepository)
             assertFalse(model.signedIn)
             fun shot(name: String) {
                 for (language in listOf(Language.en, Language.zh)) for (theme in listOf(Appearance.dark, Appearance.light)) {
                     compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(theme) }
-                    compose.waitForIdle()
-                    captureUxScreenshot("seat-$limit-$name-$language-$theme")
+                    captureSeat("fixture-seat-$limit-$name-$language-$theme", theme == Appearance.light)
                 }
             }
             if (limit == 20 || !extension) compose.onNodeWithText("升级套餐").assertDoesNotExist()

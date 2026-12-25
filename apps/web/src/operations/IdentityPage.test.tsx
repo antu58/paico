@@ -74,18 +74,25 @@ it("keeps the public menu and gates only row extensions by grant and Identity su
     expect(view()).toBeUndefined();
     act(()=>more[1].click());
     act(()=>more[0].click());
+    document.body.append(container);
+    const main=more[0].closest("main")!;
+    main.scrollTop=123;
     act(()=>view()!.click());
+    expect(main.scrollTop).toBe(0);
     expect(document.querySelector('[role=menu]')).toBeNull();
     expect(container.querySelector('main > [role=dialog]')?.textContent).toBe("account-sub Kai kai@example.test");
     expect(more[0].closest("[hidden]")).not.toBeNull();
     act(() => sync.connection(false));
     expect(container.querySelector("[role=dialog]")).toBeNull();
     expect(more[0].closest("[hidden]")).toBeNull();
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(more[0]);
+    expect(main.scrollTop).toBe(123);
     sync.connection(true);
     const next = sync.begin();
     act(()=>next.publish(next.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false)));
     expect(container.querySelector("[role=dialog]")).toBeNull();
-  } finally { await act(async () => root.unmount()); }
+  } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
 it("opens an authorized static page from the login hash and unmounts it on revocation", async () => {
