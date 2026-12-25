@@ -48,7 +48,7 @@ func historyPage(ctx context.Context, q querier, user, session string, limit int
 			(SELECT to_json(created_at)#>>'{}' || '/' || id FROM page ORDER BY created_at,id LIMIT 1) ELSE '' END
 	FROM (`+projectedMessages+` JOIN bot_sessions s ON s.id=m.session_id
 	WHERE s.user_id=$1 AND s.id=$2 AND (m.id IN (SELECT id FROM page) OR
-		($3 IS NULL AND (m.status='queued' OR d.status='pending' OR m.turn_id=s.active_turn_id)))) row`,
+		($3 IS NULL AND (m.status='queued' OR d.status='pending' OR m.queue_input#>>'{topic_split,status}'='pending' OR m.turn_id=s.active_turn_id)))) row`,
 		user, session, at, key, limit).Scan(&items, &next))
 	return items, next
 }

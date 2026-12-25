@@ -13,9 +13,12 @@ import (
 // Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
 func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, user, bot, session, turn string) {
 	var connectors, received bool
+	var main sql.NullBool
 	must(t.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM connectors WHERE user_id=$1 AND bot_id=$2 AND enabled),
-		EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2 AND target_session_id=$3 AND turn_id=$4 AND kind='request' AND from_kind='pai' AND status='running')`,
-		user, bot, session, turn).Scan(&connectors, &received))
+		EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2 AND target_session_id=$3 AND turn_id=$4 AND kind='request' AND from_kind='pai' AND status='running'),
+		(SELECT s.is_main FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND `+internalTopic+`)`,
+		user, bot, session, turn).Scan(&connectors, &received, &main))
+	payload["internal_chat"], payload["is_main"] = main.Valid, main.Bool
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
 	if received {
 		payload["can_publish_milestone"] = exists(ctx, t, "SELECT"+milestoneFrom+milestoneLive+" AND c.user_id=$1 AND c.target_session_id=$2 AND c.turn_id=$3", user, session, turn)
@@ -100,7 +103,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
+	case "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -142,6 +145,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "call_mcp_tool":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination))
+		return
+	case "suggest_topic_split", "list_topics", "read_topic", "send_topic":
+		require(modelAction, 403, topicDenied)
+		taskResult(200, a.topicTool(ctx, call, tool, i))
 		return
 	case "search_workspace":
 		jsonOut(w, 200, a.searchWorkspaceTool(ctx, call, i))

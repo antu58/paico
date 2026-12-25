@@ -8,12 +8,13 @@ import (
 // HostProtocol is negotiated independently from the Worker protocol.
 // Desktop, server and cloud registrations require Host v1; mobile file transfers omit it.
 const (
-	HostProtocol       = 1
-	ManagedEngine      = "managed"
-	SessionTitleOrigin = "session_title"
-	MaxHostFrameBytes  = 256 << 10
-	TurnOfferTimeout   = 3 * time.Second
-	MemoryReadTimeout  = 5 * time.Second
+	HostProtocol        = 1
+	ManagedEngine       = "managed"
+	SessionTitleOrigin  = "session_title"
+	TopicQuestionOrigin = "topic_question"
+	MaxHostFrameBytes   = 256 << 10
+	TurnOfferTimeout    = 3 * time.Second
+	MemoryReadTimeout   = 5 * time.Second
 
 	HostSync       = "host.sync"
 	HostState      = "host.state"

@@ -18,7 +18,7 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
-const chatSessionColumns = `id,user_id,bot_id,title,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+const chatSessionColumns = `id,user_id,bot_id,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
       SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
@@ -33,6 +33,7 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN m.queue_input->'resource_card' END AS resource_card,
+    m.queue_input->'topic_split' AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
     m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
@@ -223,6 +224,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
 		bot = a.chatSessionBot(ctx, conn, p, key)
 		validate := func(q querier) {
+			requireNotMain(ctx, q, p.UserID, key)
 			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
 			require(!exists(ctx, q, `SELECT 1 FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+`
 				UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (origin_session_id=$2 OR target_session_id=$2) AND status IN ('pending','running')`, p.UserID, key), 409, activeWorkersError)

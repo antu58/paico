@@ -188,6 +188,9 @@ func (a *app) startHost(j *foregroundJob) {
 		}
 		hints := map[string]any{"owner_memory_write": data.MemoryMode == "read_write"}
 		runtimeToolHints(ctx, t, hints, p.UserID, j.bot, j.session, j.turn)
+		if pass.direct && hints["internal_chat"] == true && hints["is_main"] != true {
+			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
+		}
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		x.grant = data.AllowedTools
@@ -220,7 +223,7 @@ func (a *app) startHost(j *foregroundJob) {
  WHERE m.session_id=$1 AND `+historyMessage+`
  AND m.created_at<(SELECT created_at FROM session_messages WHERE id=$2)
  AND (`+ownerHistory+`
- OR m.role='assistant' AND (m.id=$3 OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
+ OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))
  ORDER BY m.created_at DESC,m.id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID, welcomeMessageID(p.UserID), p.UserID)
 			var history []struct{ Role, Content string }

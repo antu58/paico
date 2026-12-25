@@ -300,6 +300,19 @@ test("parallel dispatch shares a single closing deadline; observation never wait
   }finally{await mcp.close();await close(core)}
 });
 
+test("topic split is direct only, cross-topic actions require explicit grants",()=>{
+  const proposal={title:"迁移",context_summary:"仅迁移历史订单"};
+  assert.equal(authorizeTool(complete,"suggest_topic_split",proposal),true);
+  assert.equal(authorizeTool(complete,"suggest_topic_split",{...proposal,title:"A".repeat(61)}),false);
+  for(const action of ["topics.list","topics.read","topics.send"]){
+    assert.ok(findActions(complete,action).actions.some(x=>x.action===action));
+    assert.equal(authorizeTool({...complete,allowed_tools:[]},"use_action",{action,input:{}}),false);
+  }
+  assert.equal(authorizeTool({...complete,allowed_tools:[]},"suggest_topic_split",proposal),false);
+  const rules=botTurnRules(complete);
+  for(const phrase of ["主会话","长线","明确","简单问答","一次性","外部","拒绝","suggest_topic_split"])assert.ok(rules.includes(phrase),phrase);
+});
+
 test("minimal default prompt and full id=1 MCP response fit audited budget",()=>{
   const prefix=botTurnRules({name:"艾拉",profile_notes:"",memory:"# Memory\n\n\n",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"})+"\n\n";
   const tools=allowedTools(complete);
@@ -313,13 +326,13 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.ok(Buffer.byteLength(botKernel())<=190);
   assert.match(prefix,/memory\.remember/);
   assert.equal(botTurnRules({name:"艾拉",external:true}),botKernel()+'\nData: {"name":"艾拉"}');
-  // Three closed schemas and the six-line owner contract.
+  // Closed schemas and the seven-line owner contract.
   assert.ok(Buffer.byteLength(rpc)<=2400);
   assert.ok(Z/1.65+(C-Z)/3.75<=800);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
-  assert.deepEqual(tools.map(t=>t.name),["tasks","send_card","memory","memory.remember","memory.forget","find_actions","use_action"]);
+  assert.deepEqual(tools.map(t=>t.name),["tasks","send_card","memory","memory.remember","memory.forget","suggest_topic_split","find_actions","use_action"]);
   assert.deepEqual(tools[0].inputSchema.properties.status,catalog["tasks.list"].properties.status);
   assert.deepEqual(tools[0].inputSchema.required,["action"]);
   assert.deepEqual(tools[1].inputSchema.required,["to","description"]);
@@ -419,7 +432,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,42);
+  assert.equal(Object.keys(catalog).length,46);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -666,7 +679,7 @@ test("decision metadata and business codes are projected without editing documen
 });
 
 test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
-  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].direct).sort(),["memory","memory.forget","memory.remember"]);
+  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].direct).sort(),["memory","memory.forget","memory.remember","suggest_topic_split"]);
   assert.deepEqual(findActions({...complete,permission:"memory_upkeep"},"title"),{domains:[]});
   for(const [action,op] of Object.entries(catalog))if(!op.direct)
     for(const q of [action,op.label,op.label_en])assert.ok(findActions(op.upkeep?{...complete,permission:"memory_upkeep"}:complete,q).actions.some(x=>x.action===action),q);
@@ -699,7 +712,7 @@ test("private snapshots stay scoped across owner, continuation, IM and upkeep",a
       assert.equal(botTurnRules(data).includes(data.memory),allowed);
       const agents=await snapshot("AGENTS.md");
       assert.equal(agents,await snapshot("CLAUDE.md"));
-      assert.equal(agents.trim().split("\n").length,6);
+      assert.equal(agents.trim().split("\n").length,7);
       for(const word of ["SOUL.md","MEMORY.md","只读","主动","memory.remember","memory.forget","明文密钥"])assert.ok(agents.includes(word));
       await rm(join(dir,"bot-workspace","AGENTS.md"));
       assert.match(await snapshot("SOUL.md"),/custom/);

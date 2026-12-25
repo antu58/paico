@@ -269,7 +269,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	exec(ctx, db, `INSERT INTO users(id,subject) VALUES($1,'attachment-owner'),($2,'attachment-other')`, user, other)
 	seedTestHost(ctx, db, user, other)
 	exec(ctx, db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Bot','file','bot.webp'),('fixture-host',$3,$4,'Other','file','bot.webp')`, user, bot, other, otherBot)
-	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$3,$4),($2,$3,$4)`, session, second, user, bot)
+	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id,is_main) VALUES($1,$3,$4,false),($2,$3,$4,true)`, session, second, user, bot)
 	fixture := &attachmentFileFixture{t: t, objects: map[string]*storedFixtureAttachment{}}
 	fileServer := httptest.NewServer(fixture)
 	defer fileServer.Close()
@@ -473,6 +473,8 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 			t.Fatal("attachment message serialization missing or leaked storage identity")
 		}
 	}
+	call("DELETE", "/api/v1/sessions/"+second, "deleteChatSession", owner, nil, "", 409)
+	fixture.check(t, 4)
 	// Failed remote removal is not reported as success or allowed to drop the
 	// DB reference. The released retention is restored for retry.
 	meta := readAttachmentMeta(ctx, db, user, image.ID, false)

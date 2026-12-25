@@ -39,7 +39,7 @@ func (a *app) deviceDisableTarget(ctx context.Context, t *sql.Tx, p actor, node,
 
 func sessionCanClose(ctx context.Context, t *sql.Tx, user, session string) bool {
 	return exists(ctx, t, `SELECT 1 FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL
-		AND s.active_turn_id IS NULL
+		AND NOT s.is_main AND s.active_turn_id IS NULL
 		AND NOT s.needs_you AND NOT skiff_session_pending(s.id)
 		AND NOT EXISTS(SELECT 1 FROM items i WHERE i.user_id=$1 AND i.session_id=s.id AND i.status IN `+taskActive+`)
 		AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=$1 AND w.session_id=s.id AND w.status IN `+collaborationActive+`)
