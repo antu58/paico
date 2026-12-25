@@ -87,7 +87,7 @@ internal data class LinearPalette(
     val dangerStrong: Color = Color(0xFFB84043),
     val successSurface: Color = raised,
     val warningSurface: Color = raised,
-    val unreadDot: Color = danger,
+    val unreadDot: Color = success,
     val surfaceHoverSoft: Color,
     val selectionBg: Color,
     val tabletShell: Color, val railSelection: Color, val railSelectionInk: Color,
@@ -102,7 +102,7 @@ internal data class LinearPalette(
 ) {
     val composerControlBg: Color get() = if (dark) Color(0xFF1E212A) else Color(0xFFF1F2F6)
     val userBubble: Color get() = if (dark) Color(0xFF17181C) else Color(0xFFF2F3F6)
-    val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else unreadDot
+    val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else Color(0xFFC44249)
     val paiAvatar: Color get() = composerControlBg
     val paiHeading: Color get() = if (dark) Color(0xFF969DAC) else Color(0xFF5E6575)
 }
@@ -119,7 +119,6 @@ internal val LinearDark = LinearPalette(
     floating = Color(0xFF1B1C1E), hairline = Color(0x14FFFFFF), floatingDivider = Color(0x12FFFFFF),
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFF17271C),
     warningSurface = Color(0xFF221E18),
-    unreadDot = Color(0xFFE06364),
     surfaceHoverSoft = Color(0xFF181A1D), selectionBg = Color(0xFF242630),
     tabletShell = Color(0xFF15181E), railSelection = Color(0xFF2A303A), railSelectionInk = Color(0xFFF0F3F8),
     chatSelection = Color(0xFF262C48),
@@ -142,7 +141,6 @@ internal val LinearLight = LinearPalette(
     floating = Color.White, hairline = Color(0x14111318), floatingDivider = Color(0x0F0F172A),
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFFEDF7EF),
     warningSurface = Color(0xFFFCF8EE),
-    unreadDot = Color(0xFFC44249),
     surfaceHoverSoft = Color(0xFFEEF0F3), selectionBg = Color(0xFFDFE3EC),
     tabletShell = Color(0xFFEFF1F4), railSelection = Color(0xFFDFE3E9), railSelectionInk = Color(0xFF252C39),
     chatSelection = Color(0xFFECEFFF),

@@ -47,7 +47,7 @@ class SchedulesTest {
     }
 
     @Test fun navigationStatusLimitsAndEmptyState() {
-        assertEquals(listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Search, Page.Me), primaryPages)
+        assertEquals(listOf(Page.Bots, Page.Tasks, Page.Nodes, Page.Notifications, Page.Me), primaryPages)
         assertEquals(listOf(Page.Bots, Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Me), railPages)
         assertFalse(showBottomNavigation(false, Page.Schedules, false))
         assertFalse(showBottomNavigation(true, Page.Schedules, false))

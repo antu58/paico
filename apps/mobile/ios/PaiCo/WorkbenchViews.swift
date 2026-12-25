@@ -27,53 +27,68 @@ struct SessionTab: Hashable, Identifiable {
 
 // Keep identities only: titles, avatars and statuses always come from the live workspace.
 struct SessionTabs: Equatable {
-    private(set) var entries: [SessionTab] = []
+    private var opened: [SessionTab] = []
+    private var history: [SessionTab] = []
+    private var mains: Set<SessionTab> = []
+    private var seeded: Set<SessionTab> = []
+    private var closedWhileLoading: Set<SessionTab> = []
     private(set) var active: SessionTab?
     private(set) var lastBotID: String?
     private(set) var temporary: SessionTab?
+    var entries: [SessionTab] { opened.filter { $0.botID == lastBotID } }
 
-    mutating func select(botID: String, visible: [SessionTab], activeDraft: SessionTab? = nil) {
-        if lastBotID != botID { active = nil; temporary = nil }
-        lastBotID = botID
-        let draft = activeDraft ?? temporary
-        temporary = draft == active && draft?.botID == botID && !visible.contains(where: { $0 == draft }) ? draft : nil
-        if let active, !visible.contains(active), temporary != active {
-            let index = entries.firstIndex(of: active) ?? 0
-            self.active = entries.dropFirst(index + 1).first(where: visible.contains)
-                ?? entries.prefix(index).reversed().first(where: visible.contains)
-                ?? visible.first
+    // nil means the first recent page is still loading. An empty page is authoritative.
+    mutating func seed(main: SessionTab, recent: [SessionTab]?) {
+        guard main.botID == lastBotID else { return }
+        if mains.insert(main).inserted {
+            opened.removeAll { $0 == main }
+            opened.insert(main, at: 0)
         }
-        entries = visible.filter { $0.botID == botID }
-        if let temporary { entries.append(temporary) }
+        guard let recent, seeded.insert(main).inserted else { return }
+        let initial = recent.prefix(4).filter { $0.botID == main.botID && $0 != main && !closedWhileLoading.contains($0) }
+        closedWhileLoading = closedWhileLoading.filter { $0.botID != main.botID }
+        opened.removeAll { initial.contains($0) }
+        opened.insert(contentsOf: initial, at: (opened.firstIndex(of: main) ?? 0) + 1)
+    }
+
+    mutating func select(botID: String, visible: [SessionTab] = []) {
+        if lastBotID != botID {
+            if let temporary { close(temporary) }
+            lastBotID = botID
+            active = nil
+        }
+        for tab in visible where tab.botID == botID && !opened.contains(tab) { opened.append(tab) }
     }
 
     mutating func open(_ tab: SessionTab, temporary isTemporary: Bool = false) {
-        if lastBotID != tab.botID { select(botID: tab.botID, visible: []) }
-        if let temporary, temporary != tab { entries.removeAll { $0 == temporary } }
-        temporary = isTemporary && (temporary == tab || !entries.contains(tab)) ? tab : nil
-        if !entries.contains(tab) { entries.append(tab) }
+        select(botID: tab.botID)
+        if let temporary, temporary != tab { close(temporary) }
+        temporary = isTemporary && (temporary == tab || !opened.contains(tab)) ? tab : nil
+        if !opened.contains(tab) { opened.append(tab) }
+        history.removeAll { $0 == tab }
+        history.append(tab)
         active = tab
-        lastBotID = tab.botID
     }
 
     mutating func close(_ tab: SessionTab) {
+        guard !mains.contains(tab), opened.contains(tab) else { return }
+        if !seeded.contains(where: { $0.botID == tab.botID }) { closedWhileLoading.insert(tab) }
+        opened.removeAll { $0 == tab }
+        history.removeAll { $0 == tab }
         if temporary == tab { temporary = nil }
-        retain(Set(entries.filter { $0 != tab }))
-    }
-
-    @MainActor @discardableResult
-    mutating func close(_ tab: SessionTab, in state: AppState, confirmed: Bool = false) -> Bool {
-        guard entries.contains(tab) else { return false }
-        if state.newChatDraft(for: tab.sessionID) != nil { state.discardNewChat(tab.sessionID) }
-        else if !state.collapseConversation(tab.sessionID, confirmed: confirmed) { return false }
-        close(tab)
-        return true
+        if active == tab { active = history.last { $0.botID == lastBotID } ?? entries.first }
     }
 
     mutating func retain(_ valid: Set<SessionTab>) {
-        guard let botID = lastBotID else { return }
+        opened.removeAll { !valid.contains($0) }
+        history.removeAll { !valid.contains($0) }
+        mains.formIntersection(valid)
+        seeded.formIntersection(valid)
+        closedWhileLoading.formIntersection(valid)
         if let temporary, !valid.contains(temporary) { self.temporary = nil }
-        select(botID: botID, visible: entries.filter { valid.contains($0) && $0 != temporary })
+        if let active, !valid.contains(active) {
+            self.active = history.last { $0.botID == lastBotID } ?? entries.first
+        }
     }
 }
 
@@ -85,9 +100,6 @@ enum SessionRingState: Equatable {
         if needsYou { self = .needsYou }
         else if status == "running" { self = .running }
         else { self = unread ? .completedUnread : .completedRead }
-    }
-    func showsInTab(active: Bool, sidebarRingVisible: Bool) -> Bool {
-        self == .needsYou || (self == .running && !(active && sidebarRingVisible))
     }
     var color: Color {
         switch self {
@@ -140,7 +152,7 @@ struct SessionStatusRing: View {
     }
 }
 
-// The sidebar uses compact marks; history and session tabs keep their shared rings.
+// Keep the status local to the conversation, including collaboration receipts.
 enum SidebarSessionStatus {
     static func resolve(_ conversation: Conversation, collaborations: [BotCollaboration]) -> SessionRingState {
         let related = collaborations.filter { $0.affectsSession(conversation.id) }
@@ -157,6 +169,7 @@ enum SidebarSessionStatus {
 }
 
 struct SidebarSessionStatusMark: View {
+    @EnvironmentObject private var p: Preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let status: SessionRingState
 
@@ -171,16 +184,19 @@ struct SidebarSessionStatusMark: View {
                     }
                 }
             case .needsYou:
-                ZStack {
-                    Circle().fill(SkiffTheme.statusAttention.opacity(0.22)).frame(width: 14, height: 14)
-                    Circle().fill(SkiffTheme.statusAttention).frame(width: 8, height: 8)
-                }
+                Text(status.accessibilityLabel(p))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(SkiffTheme.statusAttention)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(SkiffTheme.statusAttention.opacity(0.1), in: Capsule())
             case .completedUnread:
-                Circle().fill(SkiffTheme.statusAttention).frame(width: 8, height: 8)
+                Circle().fill(SkiffTheme.statusComplete).frame(width: 8, height: 8)
             case .completedRead:
-                Color.clear
+                EmptyView()
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityHidden(true)
     }
 
@@ -280,7 +296,16 @@ struct WorkspaceList: View {
             }
         }
         if isRoot && select == nil && !tabletRoot {
-            ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
+            if area == .bots {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(p.text("全局搜索", "Search workspace"), systemImage: "magnifyingglass") {
+                        state.showsGlobalSearch = true
+                    }
+                    .accessibilityIdentifier("skiff-global-search")
+                }
+            } else if area == .nodes {
+                ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
+            }
         }
         if area == .bots, !state.isHydratingWorkspace {
             ToolbarItem(placement: .topBarTrailing) { add(.member, title: p.text("新建派派", "New Pai")) }
@@ -376,7 +401,7 @@ struct WorkspaceList: View {
                             nodeTarget(node)
                         }
                         deviceFooter
-                    case .tasks, .me, .search, .schedules, .mcp: EmptyView()
+                    case .tasks, .me, .notifications, .schedules, .mcp: EmptyView()
                     }
                 }
                 .padding(.leading, area == .bots ? (embeddedSidebar ? 14 : 16) : (embeddedSidebar ? 8 : 12))
@@ -421,16 +446,14 @@ struct WorkspaceList: View {
                 HStack(spacing: SidebarGeometry.gap) {
                     MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
                     Text(name)
-                        .font(.subheadline.weight(selected || main?.unread == true ? .medium : .regular))
-                        .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.paiHeading)
+                        .font(.callout.weight(selected || main?.unread == true ? .semibold : .medium))
+                        .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if let status {
-                        SidebarSessionStatusMark(status: status)
-                            .frame(width: SidebarGeometry.controlWidth, height: SidebarGeometry.controlWidth)
-                    }
+                    if let status { SidebarSessionStatusMark(status: status).fixedSize() }
                 }
-                .frame(minHeight: SidebarGeometry.controlWidth)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 48)
                 .background(selected ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
             }
@@ -1340,47 +1363,31 @@ private struct ConversationPreview: View {
     }
 }
 
-struct VisibleRunningSession: PreferenceKey {
-    static let defaultValue: String? = nil
-    static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
-}
-
 struct SidebarSessionLabel: View {
-    @State private var visible = false
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     var conversation: Conversation
     var status: SessionRingState
     var selected = false
 
     var body: some View {
-        let highlighted = selected || status != .completedRead
-        HStack(spacing: 0) {
-            HStack(spacing: 5) {
-                Text(conversation.displayTitle(chinese: p.chinese))
-                    .font(.subheadline.weight(selected || conversation.unread ? .medium : .regular))
-                    .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                    .lineLimit(1)
-                if let channel = conversation.channelLabel(p) {
-                    Text(channel)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 4))
-                }
+        HStack(spacing: SidebarGeometry.gap) {
+            Text("#").font(.body).foregroundStyle(SkiffTheme.weak)
+                .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
+            Text(conversation.displayTitle(chinese: p.chinese))
+                .font(.subheadline.weight(selected || conversation.unread ? .medium : .regular))
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if status == .completedRead && state.hasTextDraft(conversation) {
+                Text(p.text("[草稿]", "[Draft]")).font(.caption2.weight(.medium))
+                    .foregroundStyle(SkiffTheme.draftPrefix)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).fixedSize()
+            } else {
+                SidebarSessionStatusMark(status: status).fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, SidebarGeometry.avatarSize + SidebarGeometry.gap)
-            SidebarSessionStatusMark(status: status)
-                .frame(width: SidebarGeometry.controlWidth, height: 44)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    let frame = proxy.frame(in: .scrollView)
-                    return frame.midY > 0 && frame.midY < (proxy.bounds(of: .scrollView)?.height ?? 0)
-                } action: { visible = $0 }
-                .preference(key: VisibleRunningSession.self, value: selected && visible && status == .running ? conversation.id : nil)
         }
+        .padding(.horizontal, 8)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -1397,7 +1404,7 @@ struct SessionLabel: View {
         let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if status != .completedRead { SidebarSessionStatusMark(status: status).frame(width: 14, height: 14) }
+                if status != .completedRead { SidebarSessionStatusMark(status: status).fixedSize() }
                 Text(title)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1451,7 +1458,7 @@ struct WorkspaceDetail: View {
                 if let node = state.deviceWorkspace.nodes.first(where: { $0.id == id }) {
                     NodeDetail(node: node, showsBackButton: showsBackButton)
                 } else { unavailable }
-            case .tasks, .me, .search, .schedules, .mcp: unavailable
+            case .tasks, .me, .notifications, .schedules, .mcp: unavailable
             }
         }
         .onChange(of: state.workspace.skills.map(\.id)) { _, ids in

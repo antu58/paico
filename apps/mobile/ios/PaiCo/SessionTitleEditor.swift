@@ -165,24 +165,10 @@ struct SessionTitleAction: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let id: String
-    enum Placement { case item, toolbar, header }
-    var placement = Placement.item
-
     var body: some View {
         if state.editableSession(id) != nil {
-            let edit = Button(p.text("编辑话题标题", "Edit topic title"), systemImage: "pencil") {
+            Button(p.text("编辑话题标题", "Edit topic title"), systemImage: "pencil") {
                 state.editSessionTitle(id)
-            }
-            if placement == .item {
-                edit
-            } else {
-                Menu { edit } label: {
-                    let label = Label(p.text("更多", "More"), systemImage: "ellipsis").labelStyle(.iconOnly)
-                    if placement == .header {
-                        label.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    } else { label }
-                }
-                .accessibilityIdentifier("skiff-chat-more")
             }
         }
     }

@@ -43,6 +43,10 @@ module.exports = async (page) => {
     await mark.waitFor({state:"visible"});
     assert(await mark.getAttribute("data-status") === state, "sidebar state mismatch: " + state);
     assert(await mark.evaluate(el => getComputedStyle(el).color) === color, "sidebar color mismatch: " + state);
+    if (state==="attention") {
+      assert(await mark.textContent()==="需要你","attention must keep its text");
+      return;
+    }
     const size = (state === "running" ? 12 : 7) + Number(page.viewportSize().width < 768);
     assert(await mark.evaluate((el,size)=>getComputedStyle(el).width === size+"px" && getComputedStyle(el).height === size+"px",size), "unexpected compact sidebar mark size");
     assert(await entry.locator(".session-status-ring").count()===0, "shared ring leaked into sidebar");
@@ -92,13 +96,13 @@ module.exports = async (page) => {
     });
     await peer.close();
     await page.bringToFront();
-    await page.waitForFunction(() => document.querySelector(".session-tabs .complete-unread"));
+    await page.waitForFunction(() => document.querySelector('.sidebar-status-mark[data-status="complete-unread"]'));
     await button(header(), "展开派派详情").click();
-    await button(panel(), "会话记录").click();
+    await button(panel(), "话题").click();
     for (const [i, [title, state]] of states.entries()) {
       await verifyShortcut(row(title), state, colors[theme][i]);
-      await verify(header().getByRole("tab", { name: "艾拉 · " + title }), state, colors[theme][i]);
-      await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
+      assert(await ring(header().getByRole("tab", { name: "艾拉 · " + title })).count()===0,"tabs are text only");
+      await verify(button(panel(), "打开话题 " + title), state, colors[theme][i]);
     }
     await screenshot(theme + "-1440-all-surfaces");
     await button(header(), "收起派派详情").click();
@@ -109,12 +113,12 @@ module.exports = async (page) => {
     await page.locator(".mobile-list-button").click();
     for (const [i, [title, state]] of states.entries()) await verifyShortcut(row(title), state, colors[theme][i]);
     await screenshot(theme + "-390-sidebar");
-    await page.keyboard.press("Escape");
+    await row(states[3][0]).click();
     await page.getByRole("button", { name: "展开 派派详情", exact: true }).click();
-    await button(panel(), "会话记录").click();
-    for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
+    await button(panel(), "话题").click();
+    for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开话题 " + title), state, colors[theme][i]);
     await screenshot(theme + "-390-details");
     await button(panel(), "返回").click();
   }
-  return "PASS: three compact sidebar marks and read leave blank and preserved 15px history/tab rings in desktop and mobile details, both themes; " + await page.evaluate(() => navigator.userAgent);
+  return "PASS: three compact sidebar marks and read leave blank and preserved 15px history rings in desktop and mobile details, both themes; " + await page.evaluate(() => navigator.userAgent);
 }

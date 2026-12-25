@@ -1,6 +1,8 @@
-import {useEffect,useMemo,useReducer,useRef} from "react";
+import {useEffect,useLayoutEffect,useMemo,useReducer,useRef} from "react";
 import type {Session,TopicSplit,Workspace} from "./models";
 import type {TopicActions,TopicClient,TopicStatus} from "./topics";
+
+export type ReadingPositions=Map<string,{top:number;row?:string;offset?:number}>;
 
 export function mainSession(rows:Session[],bot:string) {
   const main=rows.filter(s=>s.bot_id===bot && s.is_main===true && !s.deleting_at && !s.closed_at &&
@@ -22,6 +24,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     const current=()=>!!owner && generation===epoch.current && view.current.state?.account?.user_id===owner && !disposed;
     let disposed=false,running=0,version=0;
     const rows=new Map<string,Session>(),recent=new Map<string,string[]>(),mains=new Map<string,string>();
+    const tabs=new Map<string,{open:string[];history:string[];closedBeforeLoad?:Set<string>}>();
+    const positions:ReadingPositions=new Map();
     const checkSelected=new Set<string>();
     const resolutions=new Map<string,TopicSplit>(),busy=new Set<string>();
     const visible=new Map<string,number>(),waiting=new Set<string>(),loading=new Set<string>();
@@ -186,7 +190,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         }finally{busy.delete(proposal);}
       },
     };
-    return {actions,rows,recent,mains,failures,resolutions,watch,invalidate,recover,
+    return {actions,rows,recent,mains,tabs,positions,failures,resolutions,watch,invalidate,recover,
       async lookup(bot:string,id:string){
         try{await resolve(bot,id);render();}catch{ /* Unconfirmed sessions stay read-only. */ }
       },
@@ -203,12 +207,26 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
   useEffect(()=>{if(bot && !state?.offline)return directory.watch(bot)},[directory,bot,state?.offline]);
   const sessions=new Map((state?.sessions??[]).filter(s=>!s.user_id || s.user_id===owner).map(s=>[s.session_id,s]));
   const selectedRow=selected?sessions.get(selected):undefined;
+  const recent=bot ? directory.recent.get(bot) : undefined;
+  const ready=!!recent;
   useEffect(()=>{
-    if(client && bot && selected && selectedRow?.is_main===false && !selectedRow.connector_kind &&
+    if(client && bot && ready && selected && !selectedRow?.topic_status && selectedRow?.is_main===false && !selectedRow.connector_kind &&
       !selectedRow.source_bot_id && !selectedRow.collaboration_id && !directory.rows.has(selected))
       void directory.lookup(bot,selected);
-  },[directory,bot,selected,selectedRow?.is_main]);
+  },[directory,bot,selected,selectedRow?.is_main,selectedRow?.topic_status,ready]);
   const members=new Set(state?.bots.filter(b=>!b.deleting_at).map(b=>b.bot_id));
+  useLayoutEffect(()=>{
+    for(const id of directory.positions.keys()){
+      const row=sessions.get(id);
+      if(!row || row.deleting_at || !members.has(row.bot_id))directory.positions.delete(id);
+    }
+    for(const id of directory.tabs.keys())if(!members.has(id))directory.tabs.delete(id);
+    for(const [id,row] of directory.rows)if(!members.has(row.bot_id))directory.rows.delete(id);
+    for(const id of directory.recent.keys())if(!members.has(id)){
+      directory.recent.delete(id);
+      directory.mains.delete(id);
+    }
+  },[directory,state?.bots,state?.sessions]);
   for(const [id,topic] of directory.rows){
     if(!members.has(topic.bot_id))continue;
     const row=sessions.get(id);
@@ -224,5 +242,36 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       return split && m.topic_split?.status==="pending"?{...m,topic_split:split}:m;
     })});
   }
-  return {...directory,sessions:[...sessions.values()],actions:{...directory.actions,find:(id:string)=>sessions.get(id)}};
+  // Start with one bounded directory page. Later refreshes update row data only.
+  const group=bot ? directory.tabs.get(bot) : undefined;
+  const closedBeforeLoad=group ? group.closedBeforeLoad : new Set<string>();
+  const seed=closedBeforeLoad && recent ? recent.filter(id=>!closedBeforeLoad.has(id)) : [];
+  const open=new Set([...seed,...(group?.open ?? [])]);
+  const active=selected ? sessions.get(selected) : undefined;
+  if(active && active.bot_id===bot && !active.is_main)open.add(active.session_id);
+  for(const id of open){
+    const row=sessions.get(id);
+    if(!row || row.bot_id!==bot || row.is_main || row.deleting_at)open.delete(id);
+  }
+  const tabIds=bot && members.has(bot) ? [...open] : [];
+  const main=bot && (directory.mains.get(bot) ?? mainSession(state?.sessions??[],bot)?.session_id);
+  useLayoutEffect(()=>{
+    if(!bot || !members.has(bot))return;
+    const history=(group?.history ?? []).filter(id=>id!==selected && (id===main || open.has(id)));
+    if(selected && (selected===main || open.has(selected)))history.push(selected);
+    directory.tabs.set(bot,{open:tabIds,history,closedBeforeLoad:recent ? undefined : closedBeforeLoad});
+  });
+  function closeTab(id:string){
+    const current=bot && directory.tabs.get(bot);
+    if(!current || !current.open.includes(id))return;
+    current.open=current.open.filter(key=>key!==id);
+    current.history=current.history.filter(key=>key!==id);
+    current.closedBeforeLoad?.add(id);
+    if(id===selected){
+      const next=current.history.at(-1) ?? main;
+      if(next)view.current.navigate(next,bot);
+    }
+    render();
+  }
+  return {...directory,tabIds,closeTab,sessions:[...sessions.values()],actions:{...directory.actions,find:(id:string)=>sessions.get(id)}};
 }

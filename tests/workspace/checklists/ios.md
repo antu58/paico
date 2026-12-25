@@ -16,3 +16,4 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 在 iPhone 与 iPad 采集深浅截图，确认头像边缘、44pt 按钮热区及空绑定触区符合 DESIGN.md（技能和连接器入口右对齐，中心距 iPhone 55pt、iPad 并排栏 44pt，按整点量取允许 1pt 分隔误差）。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。
+- [人工必核] iPhone 对话首页右上依次为搜索、新建派派。搜索自动聚焦，打开结果后返回保留筛选和位置。底栏依次为对话、任务、设备、通知、我的，聊天时隐藏。通知页沿用真实待处理列表，绿点随处理结果更新，打开页面不替用户做决定。iPad 左轨铃铛在头像上方，旋转和分栏不混淆搜索与通知。

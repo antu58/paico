@@ -16,3 +16,4 @@
 - [自动] `tests/workspace/ui/verify_notifications_browser.py` 验证真实 Chrome 多标签页在屏状态上报与通知到达。
 - [自动] `apps/web/src/api/notifications.test.ts` 与 `apps/web/src/api/workspaceSync.test.ts` 验证 SSE 重连补拉、换号清游标与差量原位合入。
 - [自动] `tests/workspace/ui/browser-rail-polish.audit.js`、`tests/workspace/ui/layout-hierarchy-browser.audit.cjs`、`tests/workspace/ui/verify_decoupled_layout.cjs`、`tests/workspace/ui/overlay-browser.audit.js`、`tests/workspace/ui/remote-surfaces.audit.js`、`tests/workspace/ui/forms-feedback-browser.audit.cjs`、`tests/workspace/ui/core-audit-browser.audit.cjs`、`tests/workspace/ui/milestone-browser.audit.cjs`、`tests/workspace/ui/stage1-closure.audit.js` 核对浮层边界、表单反馈与核心布局无回归。
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile search|localizes notifications'` 核对手机对话首页搜索、新建顺序，搜索聚焦和返回位置、通知独立页与处理后消点，返回保留通知滚动位置，无派派时保留搜索和单个新建入口，聊天隐藏底栏。跨宽度保持当前会话，桌面铃铛在头像上方。

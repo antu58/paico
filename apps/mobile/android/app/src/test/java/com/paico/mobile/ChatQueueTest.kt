@@ -19,13 +19,6 @@ class ChatQueueTest {
         assertEquals(1, chat.copy(messages = listOf(head.copy(clientMessageId = null))).waitingQueue.size)
     }
 
-    @Test fun tabOnlyOmitsVisibleActiveRunningRing() {
-        assertFalse(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = true))
-        assertTrue(SessionRingState.Running.showsInTab(active = true, sidebarRingVisible = false))
-        assertTrue(SessionRingState.Running.showsInTab(active = false, sidebarRingVisible = true))
-        assertTrue(SessionRingState.NeedsYou.showsInTab(active = true, sidebarRingVisible = true))
-    }
-
     @Test fun controlBarTracksOnlyActiveWorkInTheSelectedChat() = kotlinx.coroutines.runBlocking {
         val preview = PreviewEndpoint(false).apply { seedActivityControls() }
         val repo = Repository(preview, "test")

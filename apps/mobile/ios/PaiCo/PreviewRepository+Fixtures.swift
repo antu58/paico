@@ -308,6 +308,17 @@ extension PreviewRepository {
                 .init(id: "pattern-old", botID: "preview-independent-manager", title: t("历史讨论", "Old discussion"), lastMessageAt: old)
             ]
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-topic-navigation") {
+            for (offset, i) in state.conversations.indices.enumerated() {
+                state.conversations[i].user_id = initialWorkspace.account?.user_id
+                state.conversations[i].last_message_at = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-Double(offset) * 60))
+            }
+            if let i = state.conversations.firstIndex(where: { $0.id == "pattern-read" }) {
+                state.conversations[i].title = state.preferences.text("同步本周各端品牌名称、入口调整和验收结论", "Review weekly branding updates and release acceptance notes")
+            }
+            state.setDraftText("Draft", sessionID: "pattern-unread")
+            state.setDraftText("Draft", sessionID: "pattern-manager-read")
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-notifications") {
             let old = ISO8601DateFormatter().string(from: Date.now.addingTimeInterval(-48 * 3600))
             state.conversations += [

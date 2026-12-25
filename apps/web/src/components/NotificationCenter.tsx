@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { Bell, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Bell, LoaderCircle, X } from "lucide-react";
 import type { AttentionEntry } from "../api/attention";
 import type { UserNotification } from "../api/models";
 import { notificationCopy } from "../api/notifications";
@@ -10,7 +10,8 @@ import { useToast } from "./Toast";
 
 export type NotificationCenterProps = {
   lang: "zh" | "en";
-  profile?:boolean;
+  standalone?:boolean;
+  page?:{ref:RefObject<HTMLElement|null>;scrollTop:number};
   placement?: "above" | "below";
   notifications: readonly UserNotification[];
   decisions?:AttentionEntry[];
@@ -19,7 +20,7 @@ export type NotificationCenterProps = {
   action: (notification: UserNotification, action: "retry" | "dismiss") => Promise<void>;
 };
 
-export function NotificationCenter({ lang, profile, placement="below", notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
+export function NotificationCenter({ lang, standalone, page, placement="below", notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
   const zh = lang === "zh";
   const label = zh ? "通知中心" : "Notifications";
   const anchor = useRef<HTMLButtonElement>(null);
@@ -28,7 +29,13 @@ export function NotificationCenter({ lang, profile, placement="below", notificat
   const {show} = useToast();
   const locks = useRef(new Set<string>());
   const pending = notifications.filter(n => n.status === "pending");
-  const update = useAppUpdate(setOpen);
+  const update = useAppUpdate(page ? undefined : setOpen);
+  useLayoutEffect(()=>{
+    const list=page?.ref.current;
+    if(!standalone || !list || !page)return;
+    list.scrollTop=page.scrollTop;
+    return ()=>{page.scrollTop=list.scrollTop};
+  },[standalone,page]);
   const candidate = update?.release ?? update?.manual;
   const count=pending.length+decisions.length+Number(Boolean(candidate));
   async function submit(n: UserNotification, kind: "retry" | "dismiss") {
@@ -44,13 +51,7 @@ export function NotificationCenter({ lang, profile, placement="below", notificat
       setBusy(prev => { const next = {...prev}; delete next[n.id]; return next; });
     }
   }
-  return <>
-    <button type="button" ref={anchor} className={profile?"profile-link":"icon-button notification-trigger"} aria-label={label} aria-description={count ? (zh ? `${count} 条待处理通知` : `${count} pending notifications`) : undefined} title={label} aria-expanded={open} onClick={() => setOpen(v => !v)}>
-      <span className="notification-bell"><Bell size={19} strokeWidth={1.5} />{count > 0 && <span className="notification-dot" aria-label={zh ? "有待处理通知" : "Pending notifications"} />}</span>
-      {profile && <>{label}<ChevronRight size={17}/></>}
-    </button>
-    {open && <Popover anchor={anchor} label={label} placement={placement} className="notification-center" close={() => setOpen(false)}>
-      <header className="notification-heading"><strong>{label}</strong><button type="button" className="icon-button" aria-label={zh ? "关闭通知中心" : "Close notifications"} onClick={() => { setOpen(false); anchor.current?.focus(); }}><X size={15} strokeWidth={1.5}/></button></header>
+  const content=<>
       {count === 0 ? <p className="notification-empty">{zh ? "暂无待处理通知" : "No pending notifications"}</p> : <div className="notification-items">
         {update && candidate && <UpdateCard state={update} zh={zh}/>}
         {decisions.map(entry=><button className="notification-item" key={entry.key} onClick={()=>{setOpen(false);openDecision?.(entry)}}>
@@ -71,6 +72,17 @@ export function NotificationCenter({ lang, profile, placement="below", notificat
           </article>;
         })}
       </div>}
+  </>;
+  if(standalone)return <section className="notification-page" ref={page?.ref} tabIndex={-1}>
+    <h1>{zh?"通知":"Notifications"}</h1>{content}
+  </section>;
+  return <>
+    <button type="button" ref={anchor} className="icon-button notification-trigger" aria-label={label} aria-description={count ? (zh ? `${count} 条待处理通知` : `${count} pending notifications`) : undefined} title={label} aria-expanded={page ? undefined : open} aria-current={page && "page"} onClick={() => page ? page.ref.current?.focus({preventScroll:true}) : setOpen(v => !v)}>
+      <span className="notification-bell"><Bell size={19} strokeWidth={1.5} />{count > 0 && <span className="notification-dot" aria-label={zh ? "有待处理通知" : "Pending notifications"} />}</span>
+    </button>
+    {!page && open && <Popover anchor={anchor} label={label} placement={placement} className="notification-center" close={() => setOpen(false)}>
+      <header className="notification-heading"><strong>{label}</strong><button type="button" className="icon-button" aria-label={zh ? "关闭通知中心" : "Close notifications"} onClick={() => { setOpen(false); anchor.current?.focus(); }}><X size={15} strokeWidth={1.5}/></button></header>
+      {content}
     </Popover>}
   </>;
 }

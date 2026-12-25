@@ -6,17 +6,17 @@
 
 - [自动] `npm --prefix apps/web test -- App.test.tsx chatStreams.test.ts -t 'thinking time|waiting dots|thinking after device'` 用单调假钟验证仅收到本轮开始后满 3 秒在名称右侧显示，整分、跨分、跨小时、重放、切会话、断线续计、排队、缺起点、首字、待确认、停止与失败；每秒不重刷消息、不滚动、不发请求。
 - [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、名右约 9 px，长名称让位，首字后无计时，头像、气泡、底部时间与操作不移位。
-- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对固定主会话与当前话题、建派、详情、通知的顺序及图标尺寸，不提供自由新建会话。
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
-- [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单、话题列表、当前话题与标签右键，主会话不可改，生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、增量更新、顺序与聊天内容不变。模拟键盘压缩可视区后，编辑框和操作区仍可见。
+- [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单、详情话题列表和标签右键，聊天顶栏不重复放菜单，主会话不可改。生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、标签同步更新、顺序与聊天内容不变。手机上滑到旧消息，切换话题、改变宽度、关标签后从列表重开，阅读位置和草稿均保留。模拟键盘压缩可视区后，编辑框和操作区仍可见。
 - [实拍复核] `tests/chat/ui/session-title.audit.cjs` 逐张复核 Chrome 宽窄屏与 Electron 中英文、深浅色的选中态、生成环、错误和冲突，确保输入区只有一层边界，冲突不叠加过期回执的通用报错，菜单不越界、主操作可见、窄屏触区不重叠。
 - [人工必核] 用两端同账号同时编辑并撤权，核对最新标题可见、明确覆盖前不提交、无权或已删除会话不能写入，切账号后旧建议不出现。用触屏大字和中文输入法确认键盘弹出时可编辑和保存。
 
 - [实拍复核] `tests/chat/ui/reply.audit.cjs` 覆盖 `race`、`receipt`、`question`、`device`、`failure`、`grant`、`decline` 动作，逐张核对五击只发一次、丢回执消退、待答胶囊、失败单条原因与流式原卡即时决策。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 验证 `transfer/retry` 与 `artifact/version` 等单动作，确认移动仅重试失败项且恶意 SVG 仅展示源码。
 - [实拍复核] `tests/chat/ui/repeat-copy.audit.cjs` 验证 Chrome 浅/窄深与 Electron 深色下连续三次复制仅显示一条顶部提示、上沿不动且草稿与引用保留。
-- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 与 `tests/chat/ui/first-person-cards.audit.cjs` 核对失败重发（710）、运行状态浮层与聊天展开执行卡（813）按钮同高、键盘焦点及窄屏换行。
+- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 与 `tests/chat/ui/first-person-cards.audit.cjs` 核对失败重发（710）、运行状态浮层与聊天展开执行卡（813）按钮同高、键盘焦点及窄屏换行。设备运行时隐藏空思考，收起列表后不往标签复制状态。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --inspector` 逐图核对详情开合与跨宽度返回时保留草稿、输入焦点和在读消息，Esc 仅关模型子窗，选择历史进入目标会话。
 - [实拍复核] `tests/chat/ui/session-switch-browser.audit.cjs` 与 `apps/web/src/components/HostWorkspace.audit.cjs`（`--models`）核对会话正文隔离、八品牌矢量标与快速闪电标识（标准档无闪电占位）。
 - [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/unused-session-browser.audit.cjs` 与 `tests/chat/ui/history-feedback-browser.audit.cjs` 核对气泡视口、跨日时间、四态状态环（运行中为芒果橙，侧栏宽屏 12px、手机 13px）与未用草稿边界。
@@ -37,7 +37,12 @@
 - [实拍复核] `node apps/web/test/canvas-preview.cjs --check`：逐张核对 samples 双作品、narrow 窄屏深色重试、chart 全屏无裁切；离线模拟回执不算真实发送。
 - [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。
 
-- [实拍复核] `tests/chat/ui/topics.audit.cjs` 核对真实 Chrome、Electron 宽窄中英深浅图。侧栏选中和红点各归一行，宽屏主会话与当前话题并列，信息与话题侧栏不盖聊天，窄屏无切换器。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
+- [自动] `npm --prefix apps/web test -- src/api/topicDirectory.test.tsx` 核对直达历史话题后立即切回主会话仍能找回原标签，首屏迟到不重开已关项，重连不反复翻页，切号或撤权清理打开项与阅读位置。
+- [自动] `tests/chat/ui/topics.audit.cjs` 覆盖 0、1、4、5+ 个话题，首次从主会话可切至最近四个，同名按 ID 区分。切回主会话、重连和侧栏补位不打乱标签。关闭后台项不切页，关闭当前项回到最近访问的仍打开项或主会话，关闭全部后不自动重开，重开保留草稿。关闭不归档、不标记后台已读、不写会话。
+- [自动] `tests/chat/ui/topics.audit.cjs` 横滚到首枚话题仅剩右端 26px 时，主会话旁不单独露出 ×，点该残片不关标签也不切页。320px 英文底栏相邻标题不重叠、不越界。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs` 逐张核对 Chrome、Electron 宽窄中英深浅图。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，右侧仅详情按钮，信息与话题并排可达。手机保留返回和身份，无话题不留空行。鼠标、键盘或触屏横滚仅移动话题区，主会话固定，标签无状态和分隔，长标题单行省略且含 × 不超过 200px，关闭热区完整。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
+- [自动] `tests/chat/ui/topics.audit.cjs` 手机对话列表右上依次为搜索和建派。搜索自动聚焦，筛选、结果跳转与返回保留上下文。底栏依次为对话、任务、设备、通知、我的，通知页可独立进入，未读绿色点不因进页消失，进入聊天隐藏底栏。
+- [自动] `tests/chat/ui/topics.audit.cjs` 手机通知页转宽屏后点左轨铃铛，焦点回到当前通知页，不叠加第二份通知。转回窄屏仍选中通知，未读点和原条目保留，可跳转并返回。
 - [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，话题行展示草稿且不重复排序，验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
 
 ## 聊天输入框粘贴文件

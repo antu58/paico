@@ -13,6 +13,28 @@ class TopicsTest {
     private fun card(state: String) = json("id" to "p", "role" to "assistant", "content" to "fallback",
         "topic_split" to split(state, "t".takeIf { state == "accepted" }))
 
+    @Test fun tabsOnlySeedOnceAndCloseInVisitOrder() {
+        val recent = (1..5).map { "t$it" }
+        val tabs = TopicTabs().visit(null, recent)
+        assertEquals(recent.take(4), tabs.open)
+        assertEquals(emptyList<String>(), TopicTabs().visit(null, emptyList()).open)
+        assertEquals(listOf("a"), TopicTabs().visit(null, listOf("a")).open)
+        val deep = TopicTabs().visit("t5", null).seed(recent)
+        assertEquals(recent, deep.open)
+        val switched = tabs.visit("t2", recent).visit("t5", recent).visit("t1", recent)
+        val closed = switched.close("t3")
+        assertEquals("t1", closed.history.last())
+        assertEquals("t5", closed.close("t1").history.last())
+        val main = closed.visit(null, recent.reversed())
+        assertEquals(listOf("t1", "t2", "t4", "t5"), main.open)
+        assertEquals(main, main.close("m"))
+        val empty = main.open.fold(main) { state, id -> state.close(id) }
+        assertEquals(empty, empty.visit(null, recent))
+        assertEquals(listOf("t2"), empty.visit("t2", recent).open)
+        assertEquals(listOf("t2"), main.retain(setOf("m", "t2")).open)
+        assertEquals(emptyList<String>(), TopicTabs().visit("t2", null).close("t2").seed(listOf("t2")).open)
+    }
+
     @Test fun stableIdentityAndServerOrder() {
         assertTrue(TopicPage.from(json("main_session" to main.wire(), "items" to null, "has_more" to false),
             "u", "b", "active").items.isEmpty())

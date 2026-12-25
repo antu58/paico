@@ -63,7 +63,7 @@ class TransferSettingsUiTest {
                 model.page = Page.Nodes
                 model.appUpdate = AppUpdate("r12", "1.0.2", 12, true, "Faster startup", false, "https://example.org/app")
             }
-            compose.onNodeWithTag("notification-bell").performClick()
+            compose.notificationEntry().performClick()
             compose.onNodeWithText("1.0.2 (12)", substring = true).assertIsDisplayed()
             captureUxScreenshot("app-update-$lang")
             compose.onNodeWithText(model.t("忽略", "Dismiss")).performClick()
@@ -272,7 +272,7 @@ class TransferSettingsUiTest {
                     "title_en" to "File transfer failed", "message_en" to "Direct connection timed out.", "retry_action" to "")))
         }
         compose.onNodeWithTag("notification-pending-dot", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("notification-bell").performClick()
+        compose.notificationEntry().performClick()
         compose.onNodeWithText("File transfer failed").assertIsDisplayed()
         compose.onNodeWithTag("notification-dismiss-failure").assertIsDisplayed()
         compose.onNodeWithTag("notification-retry-failure").assertDoesNotExist()

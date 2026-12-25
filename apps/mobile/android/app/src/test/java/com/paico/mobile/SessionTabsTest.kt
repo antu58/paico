@@ -98,11 +98,12 @@ class SessionTabsTest {
         assertTrue(typed.edit("").discardOnLeave(false))
     }
 
-    @Test fun closingActiveSelectsAdjacentTabOnlyWithinMember() {
-        val tabs = SessionTabs(listOf(a, c), a)
-        assertEquals(SessionTabs(listOf(c), c), tabs.close(a))
-        assertEquals(SessionTabs(listOf(a), a), tabs.close(c))
-        assertEquals(SessionTabs(), tabs.close(a).close(c))
+    @Test fun returningToMainOnlyChangesTheNextCloseTarget() {
+        val tabs = TopicTabs().visit(null, listOf("1","2","3")).visit("2", null).visit(null, null)
+        val third = tabs.visit("3", null)
+        assertEquals(tabs.open, third.open)
+        assertNull(third.close("3").history.last())
+        assertEquals(listOf("1", "2"), third.close("3").open)
     }
 
     @Test fun closeAndDeleteConfirmationsProtectIndependentStates() {
@@ -149,6 +150,7 @@ class SessionTabsTest {
             assertNotEquals(palette.warning, orange)
             assertTrue(red.red > red.green && red.red > red.blue)
             assertTrue(green.green > green.red && green.green > green.blue)
+            assertEquals(green, palette.unreadDot)
             assertNotEquals(green, gray)
             assertTrue(maxOf(gray.red, gray.green, gray.blue) - minOf(gray.red, gray.green, gray.blue) < 0.04f)
             for (background in listOf(palette.canvas, palette.navigation, palette.panel, palette.selected)) {
@@ -194,7 +196,6 @@ class SessionTabsTest {
         assertEquals(listOf(b), shelf.tabs(sessions, b).withActiveDraft(draft.render(), b).entries)
         assertEquals(setOf(a.conversation, c.conversation), shelf.visible(sessions, a.bot).map { it.id }.toSet())
         assertFalse(SessionBook(sessions).sessions.any { it.id == draft.draftSessionId })
-        assertEquals(c, tabs.close(draft.selection).active)
         assertNull(memory.remove(draft).find(draft.selection))
     }
 

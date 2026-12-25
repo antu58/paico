@@ -31,6 +31,56 @@ internal class TopicDirectory(private val model: AppModel) {
             model.workspaceAccount?.let { it.user_id == owner.user_id && it.subject == owner.subject } == true &&
             model.workspaceBots.any { it.id == bot && it.deletingAt.isBlank() }
 
+    private val tabs = mutableStateMapOf<String, TopicTabs>()
+
+    fun session(id: String) = sessions[id]
+
+    fun visit(target: Selection) {
+        val bot = target.bot
+        if (bot.isBlank()) return
+        val id = target.conversation.takeIf { it.isNotBlank() && sessions[it]?.isMain != true }
+        tabs[bot] = (tabs[bot] ?: TopicTabs()).visit(id, list(bot)?.ids)
+    }
+
+    fun visible(target: Selection): SessionTabs {
+        val bot = target.bot
+        val rows = tabs[bot]?.open.orEmpty().mapNotNull { id ->
+            sessions[id]?.takeIf { it.botId == bot && it.isMain != true && it.deletingAt.isEmpty() &&
+                (it.userId.isEmpty() || it.userId == model.workspaceAccount?.user_id) }
+        }
+        return (listOfNotNull(main(bot)) + rows).asTabs(target)
+    }
+
+    fun close(target: Selection) {
+        val bot = target.bot
+        val state = tabs[bot] ?: return
+        if (target.conversation !in state.open) return
+        val remaining = state.close(target.conversation)
+        tabs[bot] = remaining
+        if (model.selection == target) {
+            val next = remaining.history.lastOrNull()?.takeIf { id -> id in remaining.open && sessions[id]?.botId == bot }
+            model.selectSession(bot, next.orEmpty())
+        }
+    }
+
+    fun reconcile(removedBots: Set<String>) {
+        for (bot in removedBots) {
+            tabs.remove(bot)
+            for (archived in listOf(false, true)) {
+                val key = key(bot, archived)
+                jobs[key]?.cancel()
+                pages.remove(key)
+                failures.remove(key)
+            }
+        }
+        tabs.toMap().forEach { (bot, state) ->
+            val ids = state.open.filterTo(mutableSetOf()) { id ->
+                sessions[id]?.let { it.botId == bot && it.deletingAt.isEmpty() && it.isMain != true } == true
+            }
+            if (ids.size < state.open.size) tabs[bot] = state.retain(ids)
+        }
+    }
+
     fun invalidate(bot: String) { revisions[bot] = (revisions[bot] ?: 0L) + 1 }
     fun revision(bot: String) = connection + (revisions[bot] ?: 0L)
     fun receive(event: WorkspaceEvent?) {
@@ -91,6 +141,7 @@ internal class TopicDirectory(private val model: AppModel) {
                 require(!page.hasMore || ids.size > previous.size)
                 model.mergeTopics(page.items + page.main)
                 pages[key] = TopicList(ids, page.hasMore, stamp)
+                if (!archived) tabs[bot]?.let { tabs[bot] = it.seed(ids) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (current(repo, owner, bot)) failures[key] = true }
             finally {

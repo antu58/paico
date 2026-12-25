@@ -27,9 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
@@ -138,8 +136,10 @@ internal data class NotificationCenterState(
     fun consumeToast(id: String) = copy(toasts = toasts.filterNot { it.id == id })
 }
 
+internal val AppModel.hasPendingNotifications get() = notificationCenter.hasPending || appUpdate != null
+
 @Composable
-internal fun NotificationBell(model: AppModel, compact: Boolean = false) {
+internal fun NotificationBell(model: AppModel) {
     val color = linear.secondary
     IconButton(
         onClick = { model.notificationOpen = true },
@@ -147,22 +147,13 @@ internal fun NotificationBell(model: AppModel, compact: Boolean = false) {
             .semantics { contentDescription = model.t("通知", "Notifications") }
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(if (compact) 18.dp else 19.dp)) {
-                val s = size.width / 24f
-                val path = Path().apply {
-                    moveTo(5 * s, 17 * s); lineTo(7 * s, 14 * s); lineTo(7 * s, 9 * s)
-                    cubicTo(7 * s, 2.5f * s, 17 * s, 2.5f * s, 17 * s, 9 * s)
-                    lineTo(17 * s, 14 * s); lineTo(19 * s, 17 * s); close()
-                }
-                drawPath(path, color, style = Stroke(1.65f * s, join = StrokeJoin.Round, cap = StrokeCap.Round))
-                drawLine(color, Offset(10 * s, 20.2f * s), Offset(14 * s, 20.2f * s), 1.65f * s, StrokeCap.Round)
-            }
-            if (model.notificationCenter.hasPending || model.appUpdate != null) {
+            PageGlyph(Page.Notifications, size = 20.dp, tint = color)
+            if (model.hasPendingNotifications) {
                 Box(
                     Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)
                         .size(7.dp).clip(CircleShape)
                         .background(linear.unreadDot)
-                        .border(1.dp, if (compact) linear.tabletShell else linear.canvas, CircleShape)
+                        .border(1.dp, linear.tabletShell, CircleShape)
                         .testTag("notification-pending-dot")
                 )
             }
@@ -183,46 +174,50 @@ internal fun NotificationSheet(model: AppModel) {
         LinearSheetTopBar(model, model.t("通知", "Notifications"), "notification-top-bar") {
             model.notificationOpen = false
         }
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = 540.dp).padding(horizontal = 16.dp)
-                .testTag("notification-center"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ErrorBanner(model)
+        NotificationList(model, Modifier.fillMaxWidth().heightIn(max = 540.dp))
+    }
+}
+
+@Composable
+internal fun NotificationList(model: AppModel, modifier: Modifier) {
+    Column(
+        modifier.padding(horizontal = 16.dp)
+            .testTag("notification-center"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        val rows = model.notificationCenter.pending
+        val update = model.appUpdate
+        if (rows.isEmpty() && update == null) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
+        else LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 18.dp)
         ) {
-            ErrorBanner(model)
-            val rows = model.notificationCenter.pending
-            val update = model.appUpdate
-            if (rows.isEmpty() && update == null) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
-            else LazyColumn(
-                Modifier.heightIn(max = 430.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 18.dp)
-            ) {
-                if (update != null) item { UpdateCard(model) }
-                items(rows, key = { it.id }) { row ->
-                    Surface(
-                        shape = LinearTokens.md, border = linearBorder, color = linear.panel, tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(row.title(model.display.english()), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
-                            Text(row.message(model.display.english()), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                            val time = runCatching {
-                                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                                    .withZone(ZoneId.systemDefault()).format(Instant.parse(row.updatedAt))
-                            }.getOrDefault(row.updatedAt)
-                            Text(time, style = MaterialTheme.typography.labelSmall, color = linear.weak)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-                                LinearTextButton(
-                                    onClick = { model.dismissNotification(row.id) }, enabled = !model.busy,
-                                    modifier = Modifier.testTag("notification-dismiss-${row.id}")
-                                ) { Text(model.t("忽略", "Dismiss")) }
-                                if (row.canRetry) LinearSecondaryButton(
-                                    onClick = { model.retryNotification(row.id) },
-                                    enabled = !model.busy && row.id !in model.retryingNotifications,
-                                    modifier = Modifier.height(48.dp).testTag("notification-retry-${row.id}"),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                                ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelMedium) }
-                            }
+            if (update != null) item { UpdateCard(model) }
+            items(rows, key = { it.id }) { row ->
+                Surface(
+                    shape = LinearTokens.md, border = linearBorder, color = linear.panel, tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(row.title(model.display.english()), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
+                        Text(row.message(model.display.english()), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                        val time = runCatching {
+                            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                                .withZone(ZoneId.systemDefault()).format(Instant.parse(row.updatedAt))
+                        }.getOrDefault(row.updatedAt)
+                        Text(time, style = MaterialTheme.typography.labelSmall, color = linear.weak)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                            LinearTextButton(
+                                onClick = { model.dismissNotification(row.id) }, enabled = !model.busy,
+                                modifier = Modifier.testTag("notification-dismiss-${row.id}")
+                            ) { Text(model.t("忽略", "Dismiss")) }
+                            if (row.canRetry) LinearSecondaryButton(
+                                onClick = { model.retryNotification(row.id) },
+                                enabled = !model.busy && row.id !in model.retryingNotifications,
+                                modifier = Modifier.height(48.dp).testTag("notification-retry-${row.id}"),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                 }

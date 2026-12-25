@@ -158,7 +158,7 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
   expect(host.textContent).toContain("回看原对话");
   expect(host.textContent).toContain("Done");
   expect(host.textContent).not.toContain("compat");
-  if(phone) expect(host.querySelector(".chat-heading strong")?.textContent).toBe("Updated");
+  if(phone) expect(host.querySelector(".chat-heading strong")?.textContent).toBe(bot.name);
   scroll.scrollTop=40;
   await act(async()=>scroll.dispatchEvent(new Event("scroll")));
   await render(main);

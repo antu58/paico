@@ -43,8 +43,7 @@ internal fun ComposeTestRule.enterPreviewIfSignedOut(model: AppModel) = startPos
 }
 
 internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details") {
-    val details = hasTestTag("tablet-member-details") or hasText(phoneLabel)
-    if (onAllNodes(details).fetchSemanticsNodes().isEmpty()) onNodeWithTag("session-title-menu").performClick()
+    val details = hasTestTag("tablet-member-details") or hasContentDescription(phoneLabel)
     onNode(details).assertIsDisplayed().performClick()
 }
 
@@ -56,3 +55,6 @@ internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
     openChatMemberDetails(phoneLabel)
     onNodeWithText(if (phoneLabel == "详情") "话题" else "Topics").performClick()
 }
+
+internal fun ComposeTestRule.notificationEntry() =
+    onNode(hasTestTag("notification-bell") or hasTestTag("nav-Notifications"))

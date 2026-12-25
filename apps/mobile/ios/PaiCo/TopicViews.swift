@@ -192,6 +192,7 @@ struct TopicList: View {
                 }
                 .foregroundStyle(SkiffTheme.muted)
                 .accessibilityLabel(p.text("更多", "More"))
+                .accessibilityIdentifier("skiff-topic-actions-" + row.id)
                 .disabled(action != nil)
             }
         }

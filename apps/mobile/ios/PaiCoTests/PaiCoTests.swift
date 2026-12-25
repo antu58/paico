@@ -1832,7 +1832,9 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.draftText(for: id), "secret memory only")
         tabs.open(draft, temporary: true)
         app.requestDraftFocus(id)
-        XCTAssertTrue(tabs.close(draft, in: app))
+        tabs.close(draft)
+        XCTAssertEqual(app.draftText(for: id), "secret memory only")
+        app.discardNewChat(id)
         XCTAssertNil(app.draftFocusRequest)
         XCTAssertNil(app.newChatDraft(for: id))
         XCTAssertNil(tabs.active)
@@ -3102,9 +3104,9 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.pendingNotifications, [notice])
         await app.dismissNotification(notice)
         XCTAssertFalse(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.me))
-        XCTAssertFalse(Area.tabletAreas.contains(.search))
+        XCTAssertFalse(Area.tabletAreas.contains(.notifications))
         await app.signOut()
     }
 
@@ -3167,7 +3169,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.workspace.activeScheduleCount, 1)
         XCTAssertNotEqual(active.creator_bot_id, active.executor_bot_id)
         XCTAssertFalse(paused.last_error.isEmpty)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
         XCTAssertFalse(Area.tabletAreas.contains(.schedules))
         let stop = await app.setScheduleEnabled(active.id, enabled: false)
         XCTAssertTrue(stop)
@@ -4179,7 +4181,7 @@ final class PaiCoTests: XCTestCase {
         await app.restore()
         XCTAssertEqual(app.pendingNotifications, [notice])
         XCTAssertTrue(app.hasPendingNotifications)
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
         await app.refreshNotifications()
         await app.retryNotification(notice)
         XCTAssertEqual(app.pendingNotificationActions, [notice.id])
@@ -4225,7 +4227,7 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(requested, ["list", "retry", "dismiss", "delete"])
     }
 
-    func testTabletTabsOnlyCurrentMemberAndAdjacentClose() {
+    func testTabletTabsOnlyCurrentMemberAndRecentClose() {
         let first = SessionTab(botID: "one", sessionID: "a")
         let second = SessionTab(botID: "two", sessionID: "b")
         let third = SessionTab(botID: "one", sessionID: "c")
@@ -4262,13 +4264,13 @@ final class PaiCoTests: XCTestCase {
         var tabs = SessionTabs()
         let tab = SessionTab(botID: bot.id, sessionID: id)
         tabs.open(tab, temporary: true)
-        XCTAssertTrue(tabs.close(tab, in: app))
+        tabs.close(tab)
         XCTAssertNil(tabs.active)
         XCTAssertFalse(BotChat.showsComposer(for: tabs.active.flatMap { active in app.conversations.first { $0.id == active.sessionID } }))
         XCTAssertEqual(tabs.lastBotID, bot.id, "The guide can create another chat for the same member")
     }
 
-    @MainActor func testTabCloseRequiresConfirmationForEachProtectedState() async throws {
+    @MainActor func testClosingTabPreservesProtectedSessionUntilExplicitCollapse() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
         p.language = .zh
@@ -4309,19 +4311,21 @@ final class PaiCoTests: XCTestCase {
             XCTAssertTrue(app.closeConfirmationMessage(session).contains("历史会话"))
             p.language = .en
             XCTAssertTrue(app.closeConfirmationMessage(session).contains(en))
-            XCTAssertFalse(tabs.close(tab, in: app), "A protected tab must wait for explicit confirmation")
-            XCTAssertTrue(tabs.entries.contains(tab))
+            tabs.close(tab)
+            XCTAssertFalse(tabs.entries.contains(tab))
+            XCTAssertEqual(app.chatConversation(id), session)
             XCTAssertTrue(app.sidebarConversations(for: bot.id).contains { $0.id == id })
-            XCTAssertTrue(tabs.close(tab, in: app, confirmed: true))
+            XCTAssertFalse(app.collapseConversation(id))
+            XCTAssertTrue(app.collapseConversation(id, confirmed: true))
             XCTAssertEqual(tabs.active, ordinaryTab)
             XCTAssertFalse(app.sidebarConversations(for: bot.id).contains { $0.id == id })
             XCTAssertTrue(app.conversations(for: bot.id).contains { $0.id == id })
         }
-        XCTAssertTrue(tabs.close(ordinaryTab, in: app))
+        tabs.close(ordinaryTab)
         XCTAssertNil(tabs.active)
     }
 
-    @MainActor func testClosedTabIsMemoryOnlyAndHistoryOrActivityRestoresSidebar() async throws {
+    @MainActor func testCollapsedConversationIsMemoryOnlyAndHistoryOrActivityRestoresSidebar() async throws {
         let storage = SkiffStorage(mode: .isolatedPersistent, testID: "collapsed-" + UUID().uuidString)
         let domain = try XCTUnwrap(storage.namespace)
         defer { storage.defaults.removePersistentDomain(forName: domain) }
@@ -4371,9 +4375,10 @@ final class PaiCoTests: XCTestCase {
         let ordinary = SessionTab(botID: HostExample.bot, sessionID: "ordinary")
         for session in sessions { tabs.open(SessionTab(botID: session.botID, sessionID: session.id)) }
         tabs.open(ordinary)
-        XCTAssertTrue(tabs.close(ordinary, in: app))
-        XCTAssertEqual(tabs.active?.sessionID, "reply")
-        for tab in tabs.entries { XCTAssertTrue(tabs.close(tab, in: app, confirmed: true)) }
+        tabs.close(ordinary)
+        XCTAssertEqual(tabs.active?.sessionID, "flag")
+        XCTAssertEqual(app.sidebarConversations(for: HostExample.bot).count, 4)
+        for session in sessions { XCTAssertTrue(app.collapseConversation(session.id, confirmed: true)) }
         XCTAssertTrue(app.sidebarConversations(for: HostExample.bot).isEmpty)
         XCTAssertEqual(app.conversations(for: HostExample.bot).count, sessions.count)
         await app.refresh()
@@ -4915,7 +4920,7 @@ final class PaiCoTests: XCTestCase {
         var tabs = SessionTabs()
         let tab = SessionTab(botID: bot.id, sessionID: id)
         tabs.open(tab)
-        XCTAssertTrue(tabs.close(tab, in: app))
+        tabs.close(tab)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
@@ -9667,13 +9672,6 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertNil(app.error)
     }
 
-    func testActiveTabOnlyOmitsVisibleRunningRing() {
-        XCTAssertFalse(SessionRingState.running.showsInTab(active: true, sidebarRingVisible: true))
-        XCTAssertTrue(SessionRingState.running.showsInTab(active: true, sidebarRingVisible: false))
-        XCTAssertTrue(SessionRingState.running.showsInTab(active: false, sidebarRingVisible: true))
-        XCTAssertTrue(SessionRingState.needsYou.showsInTab(active: true, sidebarRingVisible: true))
-    }
-
     func testMessageWindowChanges() {
         var old = Conversation(id: "s", botID: "b")
         var message = ChatMessage(id: "sent", user: true, content: "test")
@@ -10275,7 +10273,7 @@ final class NavigationIconTests: XCTestCase {
     @MainActor func testAllNavigationIconsLoadAsVectorTemplatesFromMainBundle() throws {
         let expected: [Area: NavigationIcon] = [
             .bots: .chats, .tasks: .tasks, .skills: .skills, .mcp: .mcp, .nodes: .devices,
-            .search: .search, .schedules: .schedules, .me: .me
+            .notifications: .notifications, .schedules: .schedules, .me: .me
         ]
         XCTAssertEqual(Set(expected.keys), Set(Area.allCases))
         for area in Area.allCases {
@@ -10329,19 +10327,19 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(TaskFilter.open.rows(active: [synced], fetched: fetched, query: "").map(\.id), ["synced"])
     }
 
-    @MainActor func testPhoneTabsPlaceSearchBeforeMeWithConsistentMetadata() {
-        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .search, .me])
-        XCTAssertFalse(Area.tabletAreas.contains(.search))
+    @MainActor func testPhoneTabsPlaceNotificationsBeforeMeWithConsistentMetadata() {
+        XCTAssertEqual(Area.phoneTabs, [.bots, .tasks, .nodes, .notifications, .me])
+        XCTAssertFalse(Area.tabletAreas.contains(.notifications))
         XCTAssertEqual(Area.tabletAreas, [.bots, .tasks, .skills, .mcp, .nodes])
         XCTAssertEqual(TaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
         XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
-        XCTAssertEqual(Area.search.icon, .search)
+        XCTAssertEqual(Area.notifications.icon, .notifications)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
         prefs.language = .zh
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "任务", "设备", "搜索", "我的"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["对话", "任务", "设备", "通知", "我的"])
         prefs.language = .en
-        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Tasks", "Devices", "Search", "Me"])
+        XCTAssertEqual(Area.phoneTabs.map { $0.label(prefs) }, ["Chats", "Tasks", "Devices", "Notifications", "Me"])
     }
 
     func testUnicodeScalarOffsetsAndDefensiveFallback() throws {

@@ -569,7 +569,7 @@ internal fun NodeActionScreen(model: AppModel, ops: NodeOperations, node: Node, 
             NodeAction.Terminal -> model.t("终端", "Terminal")
             NodeAction.Desktop -> model.t("远程桌面", "Remote desktop")
         }
-        PageTopBar(model, title, back = close, bell = wide) {
+        PageTopBar(model, title, back = close) {
             LinearTextButton(onClick = close) { Text(model.t("断开", "Disconnect")) }
         }
         Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
