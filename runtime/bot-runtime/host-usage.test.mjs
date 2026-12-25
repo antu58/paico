@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const adapter=fileURLToPath(new URL('host.mjs',import.meta.url));
+for(const engine of ['pi-agent','codex','claude','gemini']){
+  test('Host usage across tools: '+engine,t=>{
+    const cwd=mkdtempSync(join(tmpdir(),'host-count-'));
+    t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+    const executable=join(cwd,'agent');
+    writeFileSync(executable,`#!${process.execPath}
+const {results}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
+const text=results.length?'ok':JSON.stringify({tool:'list_tasks',args:{}});
+const send=row=>console.log(JSON.stringify(row));
+switch('${engine}'){
+  case 'pi-agent':
+    const message={role:'assistant',stopReason:'stop',content:[{type:'text',text}],usage:{input:5,cacheRead:3,cacheWrite:2,output:4}};
+    for(const type of ['message_update','message_end','turn_end'])send({type,message});
+    break;
+  case 'codex':
+    send({type:'item.completed',item:{type:'agent_message',text}});
+    send({type:'turn.completed',usage:{input_tokens:10,cached_input_tokens:3,output_tokens:4,reasoning_output_tokens:2}});
+    break;
+  case 'claude':
+    send({type:'assistant',message:{usage:{input_tokens:5,output_tokens:4}}});
+    send({type:'result',result:text,usage:{input_tokens:5,cache_read_input_tokens:3,cache_creation_input_tokens:2,output_tokens:4}});
+    break;
+  case 'gemini':
+    send({response:text,stats:{models:{fixture:{tokens:{prompt:10,cached:3,candidates:2,thoughts:2,total:14}}}}});
+}`,{mode:0o700});
+    const turn={engine,model:'fixture',allowed_tools:['list_tasks'],input:{}};
+    const r=spawnSync(process.execPath,[adapter],{cwd,env:{PI_CODING_AGENT_DIR:cwd},encoding:'utf8',timeout:5000,
+      input:JSON.stringify({turn,executable,script:executable,memory:''})+'\n{"ok":true}\n'});
+    assert.equal(r.status,0);
+    const frames=r.stdout.trim().split('\n').map(JSON.parse);
+    assert.equal(frames[0].type,'tool');
+    assert.deepEqual(frames.at(-1),{type:'finish',text:'ok',usage:{input_tokens:20,cached_input_tokens:6,output_tokens:8}});
+  });
+}

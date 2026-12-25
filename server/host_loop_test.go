@@ -137,7 +137,7 @@ func hostLoop(t *testing.T, drop bool) {
 			invalidations.Add(1)
 			invalidatedSession.Store(session)
 		}
-	}, Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	}, Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		starts.Add(1)
 		stream("partial")
 		if strings.Contains(string(d.Input), "hold") {

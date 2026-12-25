@@ -304,7 +304,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	gen, bot, session := nonce(), nonce(), nonce()
 	frames := make(chan protocol.Message, 8)
 	pages := make(chan string, 1)
-	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		if !strings.Contains(d.MemoryRules, "SOUL.md") || d.Soul == "" {
 			t.Error("missing fixed rules")
 		}

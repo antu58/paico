@@ -77,7 +77,7 @@ func TestWorkerIsolationConcurrent(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			const count = 4
 			c, j, _ := localFixture(t, "zcode", `set -eu
-for arg do task=$arg; done
+task=$(cat)
 n=$(printf '%s' "$task" | grep -o 'job[0-9]' | head -1)
 test -f cache/data
 test -f "$n"

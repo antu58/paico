@@ -14,6 +14,8 @@
 
 实体电脑的 `tool_login_start/tool_login_status/tool_login_cancel/tool_logout` 使用连接内 `request_id` 与 `tool_result` 配对。状态查询及取消另带 `session_id`。一次性挑战仅位于 `tool_login`，不属于 `tools`；终态清除挑战，登录或退出后主动更新心跳。
 
+本机 `turn.finish` 可携带 `usage:{input_tokens,cached_input_tokens?,output_tokens}`，按当前轮全部模型调用合计。缓存读取是输入的子集，思考计入输出；无计数时省略，失败诊断仍只允许固定字段。
+
 ## 设备执行消息
 
 节点通过同一条连接报告多个执行实例（Worker）的状态。`node_id` 标识电脑，`worker_id` 标识一次执行。
@@ -21,7 +23,7 @@
 | 类型 | 载荷 |
 | --- | --- |
 | `worker_running` | `worker_id`，已启动；续跑携带 `command_id` 与 `decision_id` |
-| `worker_usage` | 仅在 Core 的 `registered.supports_worker_usage=true` 时发送。开源 Core 不声明此能力，忽略旧节点的用量帧，继续接收同连接的执行结果。携带 `worker_id` 和 `usage:{resume_index,model?,input_tokens,output_tokens,seq,final}`；每次启动以已接收的续跑决策数为段号，`seq` 从 1 递增，发送本段完整累计快照（输入含缓存，输出含思考）。无计数不发送。 |
+| `worker_usage` | 仅在 Core 的 `registered.supports_worker_usage=true` 时发送。开源 Core 不声明此能力，忽略旧节点的用量帧，继续接收同连接的执行结果。携带 `worker_id` 和 `usage:{resume_index,model?,input_tokens,cached_input_tokens?,output_tokens,seq,final}`；每次启动以已接收的续跑决策数为段号，`seq` 从 1 递增，发送本段完整累计快照（输入含缓存，输出含思考）。无计数不发送。 |
 | `heartbeat` | `active_worker_ids?: string[]`；每 15 秒发送当前活跃 ID 集合，`[]` 表示空闲，省略表示未声明活跃集 |
 | `worker_result` | `worker_id`、`status`（`succeeded` / `failed` / `canceled`）、`log`（终态摘要，最多 8 KiB UTF-8）；失败或取消可附 `failure:{code,reason,suggested_action,exit_code?}`。Core 按白名单码和数字退出码重建文案，旧节点只解析 `log` 中已知信号。 |
 

@@ -359,9 +359,13 @@ func (s *workerSummary) captureSession(ref string) {
 func (s *workerSummary) managedEvent(line []byte) {
 	var row struct {
 		Type, ID, SessionID string
-		Part                struct{ Text, Reason string }
-		Message             struct {
+		Part                struct {
+			Text, Reason string
+			Tokens       json.RawMessage
+		}
+		Message struct {
 			Role, StopReason string
+			Model, Usage     json.RawMessage
 			Content          []struct{ Type, Text string }
 		}
 	}
@@ -376,6 +380,8 @@ func (s *workerSummary) managedEvent(line []byte) {
 			if row.Message.Role != "assistant" {
 				return
 			}
+			s.usageModel(row.Message.Model)
+			s.usage.read(s.engine, row.Message.Usage)
 			s.set("")
 			switch row.Message.StopReason {
 			case "error", "aborted":
@@ -404,6 +410,7 @@ func (s *workerSummary) managedEvent(line []byte) {
 	case "text":
 		s.appendCandidate(&s.geminiText, row.Part.Text)
 	case "step_finish":
+		s.usage.read(s.engine, row.Part.Tokens)
 		if row.Part.Reason == "stop" {
 			s.refreshSecrets()
 			s.finishCandidate()
@@ -524,12 +531,12 @@ func (s *workerSummary) event(line []byte) {
 		return
 	}
 	switch {
-	case s.engine == "claude" && event.Type == "assistant":
+	case (s.engine == "claude" || s.engine == "qwen") && event.Type == "assistant":
 		s.usageModel(event.Message.Model)
-	case s.engine == "claude" && event.Type == "system":
+	case (s.engine == "claude" || s.engine == "qwen") && event.Type == "system":
 		s.usageModel(event.Model)
 	case s.engine == "codex" && event.Type == "turn.completed",
-		s.engine == "claude" && event.Type == "result",
+		(s.engine == "claude" || s.engine == "qwen") && event.Type == "result",
 		s.engine == "pi" && event.Type == "worker_usage":
 		s.usage.read(s.engine, event.Usage)
 	}

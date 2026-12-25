@@ -92,7 +92,7 @@ set -e
 test "$CODEX_HOME" = "$HOME/.codex"
 test "$HOME" = "`+private+`"
 test "$PWD" != "`+root+`"
-case "$*" in *"~/Desktop"*) exit 2;; *"write $PWD/Project"*) ;; *) exit 3;; esac
+case "$(cat)" in *"~/Desktop"*) exit 2;; *"write $PWD/Project"*) ;; *) exit 3;; esac
 printf written > Project
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
 echo '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":6}}'

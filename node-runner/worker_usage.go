@@ -6,10 +6,7 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-type usageCounts struct {
-	Input  int64 `json:"input_tokens"`
-	Output int64 `json:"output_tokens"`
-}
+type usageCounts = protocol.TokenUsage
 
 type workerUsage struct {
 	model      string
@@ -35,11 +32,41 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 		InputTokens, OutputTokens, TotalTokens                  *int64
 		PromptTokenCount, CandidatesTokenCount, TotalTokenCount *int64
 		Scope                                                   string `json:"scope"`
+		Cached                                                  int64  `json:"cached_input_tokens"`
+		GeminiCached                                            int64  `json:"cached"`
+		InputOther                                              *int64
+		InputCacheRead, InputCacheCreation                      int64
+		NativeInput                                             *int64 `json:"input"`
+		NativeOutput                                            *int64 `json:"output"`
+		CacheRead, CacheWrite, Reasoning                        int64
+		Cache                                                   struct{ Read, Write int64 }
+		Other                                                   *int64 `json:"input_other"`
+		KimiRead                                                int64  `json:"input_cache_read"`
+		KimiWrite                                               int64  `json:"input_cache_creation"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
 		return
 	}
-	if engine == "agy" && v.Input == nil {
+	switch engine {
+	case "pi-agent":
+		v.Input, v.Output, v.Read, v.Write = v.NativeInput, v.NativeOutput, v.CacheRead, v.CacheWrite
+	case "opencode":
+		v.Input, v.Output, v.Read, v.Write = v.NativeInput, v.NativeOutput, v.Cache.Read, v.Cache.Write
+	case "kimi":
+		if v.InputOther != nil {
+			v.Other, v.KimiRead, v.KimiWrite = v.InputOther, v.InputCacheRead, v.InputCacheCreation
+		}
+		if v.Other != nil {
+			v.Input, v.Output, v.Read, v.Write = v.Other, v.NativeOutput, v.KimiRead, v.KimiWrite
+		}
+	case "qwen":
+		v.Cached = v.Read
+	case "gemini":
+		v.Cached = v.GeminiCached
+	case "agy":
+		if v.Input != nil {
+			break
+		}
 		v.Input, v.Output, v.Total = v.InputTokens, v.OutputTokens, v.TotalTokens
 		if v.Input == nil {
 			v.Input, v.Output, v.Total = v.PromptTokenCount, v.CandidatesTokenCount, v.TotalTokenCount
@@ -49,15 +76,16 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 		return
 	}
 	input := *v.Input
-	if engine == "claude" {
+	if engine == "claude" || engine == "pi-agent" || engine == "opencode" || engine == "kimi" && v.Other != nil {
 		if v.Read < 0 || v.Write < 0 || v.Read >= 1<<53 || v.Write >= 1<<53 {
 			return
 		}
 		input += v.Read + v.Write
+		v.Cached = v.Read
 	}
 	var output int64
 	switch {
-	case (engine == "gemini" || engine == "agy") && v.Total != nil:
+	case (engine == "gemini" || engine == "agy" || engine == "qwen") && v.Total != nil:
 		if *v.Total < input {
 			return
 		}
@@ -67,10 +95,25 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 	default:
 		return
 	}
-	if output < 0 || output >= 1<<53 || input+output == 0 || input+output >= 1<<53 {
+	if engine == "opencode" {
+		if v.Reasoning < 0 || v.Reasoning >= 1<<53 || output < 0 {
+			return
+		}
+		output += v.Reasoning
+	}
+	c := usageCounts{Input: input, Output: output, Cached: v.Cached}
+	if !c.Valid() {
 		return
 	}
-	u.counts = &usageCounts{input, output}
+	if (engine == "pi-agent" || engine == "opencode" || engine == "kimi" && v.InputOther != nil) && u.counts != nil {
+		c.Input += u.counts.Input
+		c.Output += u.counts.Output
+		c.Cached += u.counts.Cached
+		if !c.Valid() {
+			return
+		}
+	}
+	u.counts = &c
 	u.cumulative = engine == "codex" && v.Scope != "turn" || v.Scope == "session"
 }
 
@@ -96,10 +139,11 @@ func (u workerUsage) snapshot(previous workerSession, index int) *protocol.Worke
 		if c.Input >= p.Input && c.Output >= p.Output {
 			c.Input -= p.Input
 			c.Output -= p.Output
+			c.Cached = min(c.Input, max(0, c.Cached-p.Cached))
 		}
 	}
 	if c.Input+c.Output == 0 {
 		return nil
 	}
-	return &protocol.WorkerUsage{Model: u.model, ResumeIndex: index, Input: c.Input, Output: c.Output, Seq: 1, Final: true}
+	return &protocol.WorkerUsage{Model: u.model, ResumeIndex: index, Input: c.Input, Cached: c.Cached, Output: c.Output, Seq: 1, Final: true}
 }

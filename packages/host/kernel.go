@@ -34,7 +34,7 @@ type Runtime struct {
 	Invalidate     func(bot, session string)
 	ContainsSecret func(string) bool
 	Ready          func(protocol.TurnEngine) bool
-	Run            func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
+	Run            func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
 }
 type reservation struct {
 	frame protocol.Message
@@ -537,7 +537,8 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 	}
 	started := time.Now()
-	text, err := k.runtime.Run(ctx, d, page, stream, tool)
+	var usage protocol.TokenUsage
+	text, err := k.runtime.Run(ctx, d, page, &usage, stream, tool)
 	if isolatedQuestion(d.Origin) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
 		text = ""
 	}
@@ -569,6 +570,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 		}
 		end.ElapsedMS = time.Since(started).Milliseconds()
+	}
+	if usage.Valid() {
+		end.Usage = &usage
 	}
 	if k.finish(m, end) != nil {
 		t.cancel()

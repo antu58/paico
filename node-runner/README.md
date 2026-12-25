@@ -89,7 +89,7 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 | [Pi Agent](https://github.com/earendil-works/pi) · `pi-agent` | 输入 `/login deepseek`，选择 API Key，再用 `/model` 选 DeepSeek 模型。其他提供商可用 OAuth；自定义兼容端点见 [models.json](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)，目录 `.pi/agent/`。 | `--mode json --print`，仅启用 read、edit、write、grep、find、ls，禁用扩展、MCP 和项目配置。无原生路径沙箱。与云端 `pi` 不共用凭据或适配器。 |
 | [OpenCode](https://github.com/anomalyco/opencode) · `opencode` | 托管终端打开 `auth login`，选择 DeepSeek 和 API Key，按提示保存；支持 OAuth 的提供商可改选 OAuth。在 `.config/opencode/opencode.json` 将 `model` 设为实际可用的 `deepseek/<模型 ID>`。自建端点按[官方提供商配置](https://opencode.ai/docs/providers/)填写 `providers`，凭据由登录命令保存至 `.local/share/opencode/`，不用系统后台服务。 | `run --standalone --format json`，不传 `--auto`。权限规则不是系统沙箱。 |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) · `qwen` | `/auth` 选择订阅账号或 API Key；体检读取 `.qwen/settings.json` 的认证选择和本地密钥，或相应 OAuth 文件。 | `--safe-mode --approval-mode default`，macOS 显式 `--sandbox sandbox-exec`，其他系统不自动运行容器。 |
-| [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | `-p --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |
+| [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | 2.11.0 起使用 `-p --stdin --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |
 
 Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工作副本和登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
@@ -128,10 +128,12 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 两层设备记忆
 
-- `router-bot/MEMORY.md` 是启动时载入的核心事实索引（上限 64 KiB）；一行一事实，带 `YYYY-MM-DD` 日期，新事实在前，及时清理过时条目。
+- `router-bot/MEMORY.md` 是核心事实索引（本机启动时只带前 8 KiB 和全文位置，云端上限 64 KiB）；一行一事实，带 `YYYY-MM-DD` 日期，新事实在前，及时清理过时条目。
 - `router-bot/memory/<topic>.md` 是按需读写的详细笔记。runner 自动建立权限 0700 的真实目录，现有索引和主题笔记不随规则刷新覆盖。两层均只记录本机项目路径、环境依赖、排障经验，严禁保存密钥、令牌或凭据。
 
 ## 外部 CLI 与 Worker 模型
+
+本机任务通过标准输入提交，Agy 使用 `--input-format=stream-json` 的单行 user 事件。用量只取当前进程实际报告的完成事件；未上报时不估算，也不读取 CLI 私有转录。
 
 **最大工作占用**默认 85%，硬范围 50%–90%（越界钳位，0 不关闭）。桌面与独立 Server 可在本机配置中设置 `max_work_load_percent`，未设时使用部署参数 `PAICO_MAX_WORK_LOAD_PERCENT`。托管宿主或设置 `PAICO_WORK_LOAD_LOCKED=1` 时只用部署值。CPU 或可读取的 GPU 占用达到阈值时，新任务按序排队，约每秒复测；低于阈值不按派派或 Worker 数量限流。Linux 优先按 cgroup v2/v1 CPU 配额计算，无限额时采样系统 CPU；缺少 GPU 指标不阻塞。
 

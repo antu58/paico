@@ -544,6 +544,7 @@ type NodeVersion struct {
 // WorkerUsage is one complete snapshot for a launch, not a delta.
 type WorkerUsage struct {
 	ResumeIndex int    `json:"resume_index"`
+	Cached      int64  `json:"cached_input_tokens,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Input       int64  `json:"input_tokens"`
 	Output      int64  `json:"output_tokens"`

@@ -323,7 +323,7 @@ func TestCloudSkillPromptUsesBindings(t *testing.T) {
 		if strings.Contains(args, mountedSkill) || strings.Contains(args, "/opt/skiff") || !strings.Contains(args, "$SKIFF_TASK_SKILL_1") || strings.Contains(args, "--skill ") {
 			t.Fatalf("unsafe %s prompt: %s", name, args)
 		}
-		if args := strings.Join(executionArguments(j, engine{}, files, nil), " "); !strings.Contains(args, mountedSkill) {
+		if args := workerPrompt(j, files, nil); !strings.Contains(args, mountedSkill) {
 			t.Fatalf("personal skill path missing: %s", args)
 		}
 	}

@@ -141,6 +141,7 @@ func TestPiDualProviderLoopback(t *testing.T) {
 				cmd.Stdin = strings.NewReader(string(frame) + "\n")
 			} else {
 				cmd = exec.CommandContext(ctx, binary, executionArguments(j, e, nil, nil)...)
+				cmd.Stdin = strings.NewReader(workerPrompt(j, nil, nil))
 			}
 			cmd.Dir = t.TempDir()
 			cmd.Env = managedEnv(e)

@@ -546,12 +546,15 @@ func codexArguments(j protocol.Job, prompt string, policy ...string) []string {
 	if effort := codexThinking(j.Thinking); effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
+	if prompt == "" {
+		return append(args, "-")
+	}
 	return append(args, "--", prompt)
 }
 
 var piFlags = []string{"--no-approve", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-themes"}
 
-func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudPathBoundary, discovery ...modelDiscovery) []string {
+func workerPrompt(j protocol.Job, skills []string, paths *cloudPathBoundary) string {
 	preamble := ""
 	for i, f := range skills {
 		s := j.Skills[i]
@@ -563,7 +566,15 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 			preamble += fmt.Sprintf("Skill %s@%d (%s): %s; %s\n", s.ID, s.Version, paths.clean(s.Name), paths.clean(s.Description), reference)
 		}
 	}
-	prompt := preamble + "\nTask:\n" + j.Task
+	return preamble + "\nTask:\n" + j.Task
+}
+
+func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudPathBoundary, discovery ...modelDiscovery) []string {
+	// Shared containers have their own transport (Pi uses stdin for admission).
+	prompt := ""
+	if paths != nil || j.Engine == "pi" {
+		prompt = workerPrompt(j, skills, paths)
+	}
 	var args []string
 	switch j.Engine {
 	case "pi":
@@ -625,6 +636,9 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if j.Model != "" {
 			args = append(args, "--model", j.Model)
 		}
+		if paths == nil {
+			return append(args, "--prompt=Follow the input.")
+		}
 		return append(args, "--prompt="+prompt)
 	case "agy":
 		args = []string{"--output-format", "stream-json"}
@@ -645,8 +659,9 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if effort != "" {
 			args = append(args, "--effort", effort)
 		}
-		// Unlike the other CLIs, --print takes the prompt as its value.
-		// Attach it so a subsequent flag can never be consumed as the prompt.
+		if paths == nil {
+			return append(args, "--input-format=stream-json")
+		}
 		return append(args, "--print="+prompt)
 	case "copilot", "cursor", "kimi":
 		switch j.Engine {
@@ -674,6 +689,17 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if j.Model != "" && !(j.Engine == "kimi" && j.Model == "default") {
 			args = append(args, "--model", j.Model)
 		}
+		if paths == nil {
+			switch j.Engine {
+			case "cursor":
+				return append(args, "-p")
+			case "kimi":
+				if e.managed != "" {
+					return append(args, "-p", "--stdin")
+				}
+			}
+			return args
+		}
 		return append(args, "-p", prompt)
 	case "zcode":
 		args = append([]string{}, e.Args...)
@@ -686,6 +712,9 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		if j.Thinking != "" {
 			args = append(args, "--thinking", j.Thinking)
 		}
+	}
+	if paths == nil {
+		return args
 	}
 	return append(args, "--", prompt)
 }
@@ -1162,8 +1191,8 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 		if e.managed == "agy" {
 			help, err := managedCommand(ctx, e, "--help")
-			if err != nil || !strings.Contains(help, "--sandbox") || !strings.Contains(help, "--new-project") {
-				fail("当前 Agy 不支持工作区沙箱，请更新后重试")
+			if err != nil || !strings.Contains(help, "--sandbox") || !strings.Contains(help, "--new-project") || !strings.Contains(help, "--input-format") {
+				fail("当前 Agy 不支持工作区沙箱或流式输入，请更新后重试")
 				return
 			}
 		}
@@ -1366,6 +1395,13 @@ launchStep:
 			cmd = sharedCommand(stepCtx, c, e.Executable, args, files, approved)
 		} else {
 			cmd = exec.CommandContext(stepCtx, e.Executable, e.commandArgs(args)...)
+			prompt := workerPrompt(promptJob, files, nil)
+			if j.Engine == "agy" {
+				frame, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
+				cmd.Stdin = bytes.NewReader(append(frame, '\n'))
+			} else {
+				cmd.Stdin = strings.NewReader(prompt)
+			}
 			configureProcess(cmd)
 		}
 		cmd.Dir = launchDir
@@ -1488,7 +1524,7 @@ launchStep:
 		// publish, release or reopen the workspace between steps.
 		if sessionEngine && !withSecrets && sessionRef != "" {
 			promptJob.SessionRef = sessionRef
-			saved.Usage = result.usage.baseline()
+			saved.Ref, saved.Usage = sessionRef, result.usage.baseline()
 		} else if !withSecrets {
 			snapshot := conn.liveProgress.snapshot(j.ID)
 			progress = "\nWork in progress in this workspace (reference only): " + snapshot.CurrentActivity + "\n" + snapshot.OutputTail

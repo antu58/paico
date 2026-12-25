@@ -50,6 +50,8 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	p := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
 	a := &app{db: db, root: t.TempDir(), nodes: map[string]*nodeConn{}}
 
+	usage := make(chan deviceUsage, 4)
+	a.deviceUsage = func(_ context.Context, u deviceUsage) { usage <- u }
 	handlerDone := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(handlerDone)
@@ -74,7 +76,9 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 		}
 	}
 	write(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
-	readHostRegistration(t, ws)
+	if !readHostRegistration(t, ws).SupportsWorkerUsage {
+		t.Fatal("missing negotiated usage")
+	}
 	heartbeat := func(active *[]string) {
 		t.Helper()
 		write(protocol.Message{Type: "heartbeat", ActiveWorkerIDs: active})
@@ -137,7 +141,19 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	if get(worker) != before || events(worker) != eventCount {
 		t.Fatal("running Worker log mutated persistence")
 	}
-	write(protocol.Message{Type: "worker_usage", WorkerID: worker, Usage: &protocol.WorkerUsage{Input: 30, Output: 6, Seq: 1, Final: true}})
+	for _, id := range []string{other, worker} {
+		write(protocol.Message{Type: "worker_usage", WorkerID: id, Usage: &protocol.WorkerUsage{Input: 30, Output: 6, Seq: 1, Final: true}})
+	}
+	write(protocol.Message{Type: "worker_usage", WorkerID: worker, Usage: &protocol.WorkerUsage{Input: 30, Output: 6, Seq: 1, Final: true, ResumeIndex: 1}})
+	heartbeat(nil)
+	select {
+	case u := <-usage:
+		if u.Owner != user || u.Operation != "worker:"+worker+":0" || u.Kind != "worker" || u.Input != 30 || u.Output != 6 || len(usage) != 0 {
+			t.Fatal(u)
+		}
+	default:
+		t.Fatal("missing worker usage")
+	}
 	write(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "Final result"})
 	heartbeat(&active)
 	expect(worker, "succeeded", "Final result")

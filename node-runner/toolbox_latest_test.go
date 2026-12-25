@@ -161,7 +161,7 @@ esac
 			writeAgentFixture(t, b.root, "pi-agent/v-2/pi/pi", "#!/bin/sh\necho 2.0.0\n", 0700)
 			writeAgentFixture(t, b.root, "pi-agent/current", "v-2\nv-1", 0600)
 			start := protocol.TurnStartPayload{TurnEngine: protocol.TurnEngine{Engine: "pi-agent"}}
-			if _, err := c.runChat(t.Context(), start, "", nil, nil); err != (host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}) {
+			if _, err := c.runChat(t.Context(), start, "", nil, nil, nil); err != (host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}) {
 				t.Fatal("stale chat eligibility", err)
 			}
 		}
