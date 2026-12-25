@@ -371,9 +371,11 @@ internal fun UserAvatar(
         modifier
             .size(size)
             .clip(CircleShape)
-            .then(if (profileStyle) Modifier.background(LinearTokens.accent) else Modifier
-                .background(if (selected) LinearTokens.accent.copy(alpha = 0.18f) else linear.selected)
-                .border(1.dp, if (selected) LinearTokens.accent else linear.border, CircleShape)),
+            .then(when {
+                profileStyle -> Modifier.background(LinearTokens.accent)
+                selected -> Modifier.background(linear.railSelection)
+                else -> Modifier.background(linear.selected).border(1.dp, linear.border, CircleShape)
+            }),
         contentAlignment = Alignment.Center
     ) {
         Box(

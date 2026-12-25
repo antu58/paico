@@ -5163,11 +5163,17 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(resolved.opacity, 1, accuracy: 0.001, file: file, line: line)
         }
         assertRGB(LinearStyle.canvas, 0x08090A, style: .dark)
+        assertRGB(LinearStyle.tabletShell, 0x15181E, style: .dark)
+        assertRGB(LinearStyle.tabletRailSelection, 0x2A303A, style: .dark)
+        assertRGB(LinearStyle.tabletRailSelectedInk, 0xF0F3F8, style: .dark)
         assertRGB(LinearStyle.sidebar, 0x0F1011, style: .dark)
         assertRGB(LinearStyle.surface, 0x141517, style: .dark)
         assertRGB(LinearStyle.line, 0x23252A, style: .dark)
         assertRGB(LinearStyle.paiAvatar, 0x1E212A, style: .dark)
         assertRGB(LinearStyle.canvas, 0xFFFFFF, style: .light)
+        assertRGB(LinearStyle.tabletShell, 0xEFF1F4, style: .light)
+        assertRGB(LinearStyle.tabletRailSelection, 0xDFE3E9, style: .light)
+        assertRGB(LinearStyle.tabletRailSelectedInk, 0x252C39, style: .light)
         assertRGB(LinearStyle.sidebar, 0xF7F8F9, style: .light)
         assertRGB(LinearStyle.surface, 0xF0F1F4, style: .light)
         assertRGB(LinearStyle.line, 0xE4E6EB, style: .light)
@@ -7039,10 +7045,10 @@ final class PaiCoTests: XCTestCase {
         let id = "history"
         app.conversations.append(Conversation(id: id, botID: bot.id, title: "这次的评审意见"))
         XCTAssertFalse(app.sidebarConversations(for: bot.id).contains { $0.id == id })
-        app.conversations[app.conversations.count - 1].messages = [
-            .init(user: true, content: "整理一下今天的评审意见。"),
-            .init(user: false, content: "大家确认了两项改动。\n\n1. 保留全局搜索。\n2. 分屏时给对话多留一些空间。")
-        ]
+        app.conversations[app.conversations.count - 1].messages = (1...40).map { index in
+            .init(id: "note-\(index)", user: false, content: "第 \(index) 次评审意见\n保留全局搜索，分屏时给对话多留一些空间。")
+        }
+        app.searchMessageJump = .init(sessionID: id, messageID: "note-20")
         var tabs = SessionTabs()
         tabs.open(SessionTab(botID: bot.id, sessionID: id))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -7053,6 +7059,13 @@ final class PaiCoTests: XCTestCase {
             .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active))
         window.rootViewController = host
         window.makeKeyAndVisible()
+        func transcript(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > window.bounds.height * 2 { return scroll }
+            for child in view.subviews {
+                if let scroll = transcript(child) { return scroll }
+            }
+            return nil
+        }
         for width: CGFloat in [1000, 740, 510, 600, 960] {
             window.overrideUserInterfaceStyle = width >= 600 && width < 960 ? .dark : .light
             window.frame = CGRect(x: 0, y: 0, width: width, height: 900)
@@ -7060,6 +7073,9 @@ final class PaiCoTests: XCTestCase {
             window.layoutIfNeeded()
             XCTAssertEqual(host.view.bounds.width, width, accuracy: 1)
             XCTAssertEqual(app.activeConversation, id)
+            let scroll = try XCTUnwrap(transcript(window))
+            XCTAssertEqual(scroll.contentOffset.y / (scroll.contentSize.height - scroll.bounds.height), 0.5,
+                           accuracy: 0.15, "Keep reading near the middle at \(width) pt")
             if width == 1000 { app.setDraftText("保留这条草稿", sessionID: id) }
             XCTAssertEqual(app.draftText(for: id), "保留这条草稿")
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in

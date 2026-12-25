@@ -4,6 +4,7 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
+- [实拍复核] `PaiCoTests/PaiCoTests/testChatWindowContinuity` 与 `PaiCoUITests/PaiCoUITests/testCompactInspectorBack` 逐图核对 iPad 同窗宽窄往返、窄窗独立信息页返回，确认当前会话、在读历史消息和草稿保留，列表、聊天和并排信息栏共用一处左上圆角，收起左轨后不留缺口。
 - [自动] `PaiCoTests/WorkspaceDeltaStreamTests/testBodyOnlyDeltasDoNotPublishWorkspace` 与 `testDeviceWork` 验证连续 100 个流正文增量不触发工作台重刷、设备执行期无空头像与三点占位。
 - [自动] `PaiCoTests/ChatReplyTests/testRetryAndAdmission`、`test710KeyLookupAndLegacyPaging` 与 `testEarlyAdmissionKeepsNewDraft` 验证精确查键对账、401 不重放及迟到回执不清除同文新稿。
 - [自动] `PaiCoTests/ModelSettingsTests/testFastIcon`、`testModelBrand` 与 `HostSetupTests/testConcreteChatModel` 验证八品牌矢量标与快速闪电显示契约。

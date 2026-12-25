@@ -44,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.stateDescription
@@ -91,12 +92,11 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         emptyList<String>()
     }
     LaunchedEffect(restoredRealText) { model.importRealComposerText(restoredRealText) }
-    var phoneChat by rememberSaveable { mutableStateOf(false) }
+    var phoneChat by rememberSaveable { mutableStateOf(wide) }
     var collapsed by rememberSaveable { mutableStateOf(false) }
     var drawer by remember { mutableStateOf(false) }
     val pushNavigation = model.pushNavigationVersion
     var detailsMemberId by rememberSaveable(pushNavigation) { mutableStateOf("") }
-    var wideProfileVisible by remember(pushNavigation) { mutableStateOf(false) }
     var createMember by remember(hosts, pushNavigation) { mutableStateOf(false) }
     fun startCreation() {
         hosts?.waitingFor = null
@@ -148,10 +148,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         phoneChat = true
     }
     LaunchedEffect(wide, bot?.id) {
-        if (wide) {
-            phoneChat = bot != null
-            if (details) detailsMemberId = bot?.id.orEmpty()
-        }
+        if (wide && details) detailsMemberId = bot?.id.orEmpty()
     }
     val chatVisible = (wide || phoneChat) && bot != null
     ReportDetailVisibility(!wide && (phoneChat || waiting != null))
@@ -176,7 +173,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         val chatWidth = dual?.let { maxWidth + RailWidth - it.end } ?: maxWidth
         val detailsWidth = (chatWidth * 0.32f).coerceIn(284.dp, 324.dp)
         val minChatWidth = 400.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.3f)
-        val inlineDetails = chatWidth >= detailsWidth + minChatWidth + 1.dp
+        val inlineDetails = wide && chatWidth >= detailsWidth + minChatWidth + 1.dp
         val roomForList = !details || dual != null || maxWidth >= listWidth + detailsWidth + minChatWidth + 2.dp
         val showMemberList = if (wide) bot == null || (pinned && !collapsed && roomForList) else !phoneChat && waiting == null
         val overlay = wide && !pinned && drawer && !showMemberList
@@ -189,7 +186,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 onRing = { id, visible -> if (visible) visibleRing = id else if (visibleRing == id) visibleRing = null }
             )
         }
-        val conversationVisible = setupId == null && chatVisible && (!details || (wide && inlineDetails))
+        val conversationVisible = setupId == null && chatVisible && (!details || inlineDetails)
         DisposableEffect(conversationVisible, realConversation?.id) {
             model.viewConversation(if (conversationVisible) realConversation?.id.orEmpty() else "")
             onDispose { model.viewConversation("") }
@@ -215,9 +212,11 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     })
                     key(setupId) { PaiSetup(model, hosts, setupId) }
                 }
-            } else if (chatVisible && (wide || !details)) {
+            } else if (chatVisible) {
+                // Keep the same detail route when its sidebar becomes a full page.
+                val chatState = key(conversation?.id) { rememberSaveableStateHolder() }
                 Column(Modifier.weight(1f).fillMaxHeight().background(linear.canvas)) {
-                    if (wide) SessionTabBar(
+                    if (wide && conversationVisible) SessionTabBar(
                         model, details, visibleRing = visibleRing.takeIf { showMemberList },
                         expand = if (showMemberList || overlay) null else ({
                             if (pinned) {
@@ -227,33 +226,26 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                         }),
                         onSelect = { open(it.bot, it.conversation) },
                         onClose = ::requestCloseTab,
-                        onDetails = { detailsMemberId = if (details) "" else bot.id }
+                        onDetails = { phoneChat = true; detailsMemberId = if (details) "" else bot.id }
                     )
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        Box(Modifier.weight(1f).fillMaxHeight().testTag("chat-pane")) {
-                            Chat(
-                                model, bot, conversation, wide,
-                                onBack = if (!wide) ::backToList else null,
-                                onDetails = { detailsMemberId = if (details) "" else bot.id },
-                                details = details,
-                                profileVisible = wide && details && wideProfileVisible
-                            )
+                        if (conversationVisible) Box(Modifier.weight(1f).fillMaxHeight().testTag("chat-pane")) {
+                            chatState.SaveableStateProvider("chat") {
+                                Chat(model, bot, conversation, wide, onBack = if (!wide) ::backToList else null,
+                                    onDetails = { detailsMemberId = bot.id })
+                            }
                         }
-                        if (wide && inlineDetails && detailMember != null) {
-                            VerticalDivider(Modifier.fillMaxHeight().testTag("member-details-divider"), color = linear.border)
-                            Box(
-                                Modifier.width(detailsWidth).fillMaxHeight()
-                                    .background(linear.floating)
-                                    .testTag("member-details-sidebar")
-                            ) {
+                        if (detailMember != null) {
+                            if (inlineDetails) VerticalDivider(Modifier.fillMaxHeight().testTag("member-details-divider"), color = linear.border)
+                            Box(if (inlineDetails) Modifier.width(detailsWidth).testTag("member-details-sidebar") else Modifier.fillMaxWidth()) {
                                 MemberDetails(
                                     model, detailMember, { deleteMember = detailMember },
                                     ::requestDelete, { detailsMemberId = "" },
                                     select = {
+                                        if (!inlineDetails) detailsMemberId = ""
                                         open(detailMember.id, it)
                                     },
-                                    showHeader = false,
-                                    onInfoVisibility = { wideProfileVisible = it }
+                                    showHeader = !inlineDetails
                                 )
                             }
                         }
@@ -268,15 +260,6 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .24f))
                 .clickable(onClickLabel = model.t("收起会话列表", "Hide conversations")) { drawer = false })
             Surface(Modifier.width(listWidth).fillMaxHeight(), color = linear.canvas) { members() }
-        }
-        if (detailMember != null && (!wide || !inlineDetails)) Column(
-            Modifier.align(Alignment.CenterEnd).width(chatWidth).fillMaxHeight().background(linear.canvas)
-        ) {
-            MemberDetails(
-                model, detailMember, { deleteMember = detailMember },
-                ::requestDelete, { detailsMemberId = "" },
-                select = { detailsMemberId = ""; open(detailMember.id, it) }
-            )
         }
     }
     when {
@@ -613,7 +596,7 @@ internal fun sessionTitle(model: AppModel, s: Conversation) =
 @Composable
 private fun Chat(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, onBack: (() -> Unit)?,
-    onDetails: () -> Unit, details: Boolean, profileVisible: Boolean
+    onDetails: () -> Unit
 ) {
     val hasDraft = model.hasDraftContent(model.selection)
     val pending = model.draftRow(model.selection) != null || model.pendingNewChat(member.id) == model.selection
@@ -748,7 +731,7 @@ private fun Chat(
                     onClick = model::addConversation
                 )
                 TextButton(onClick = onDetails) {
-                    Text(if (details) model.t("收起", "Close") else model.t("详情", "Details"), style = MaterialTheme.typography.bodySmall)
+                    Text(model.t("详情", "Details"), style = MaterialTheme.typography.bodySmall)
                 }
                 NotificationBell(model)
             }
@@ -1206,14 +1189,11 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
 private fun MemberDetails(
     model: AppModel, member: Bot, deleteMember: () -> Unit,
     removeSession: (Conversation) -> Unit, close: () -> Unit, select: (String) -> Unit,
-    showHeader: Boolean = true, onInfoVisibility: (Boolean) -> Unit = {}
+    showHeader: Boolean
 ) {
     val phone = !LocalWide.current
     var info by rememberSaveable(member.id) { mutableStateOf(true) }
-    DisposableEffect(info, member.id) {
-        onInfoVisibility(info)
-        onDispose { onInfoVisibility(false) }
-    }
+    val connectors = remember(model) { movableContentOf { pai: Bot -> MemberConnectors(model, pai) } }
     val client = model.hosts
     var addSkill by remember(member.id) { mutableStateOf(false) }
     val (conversationScroll, infoScroll) = key(member.id) { rememberScrollState() to rememberScrollState() }
@@ -1264,7 +1244,7 @@ private fun MemberDetails(
                         }
                         MemberSkillRows(model, member) { addSkill = true }
                         ProfileDivider(icon = true)
-                        MemberConnectors(model, member)
+                        connectors(member)
                     }
                 } else {
                     MemberProfileFields(model, member, deleteMember)
@@ -1273,7 +1253,7 @@ private fun MemberDetails(
                     val compact = member.connectors.isEmpty() && member.skills.isEmpty()
                     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 14.dp)) {
                         if (compact) MemberSkillRows(model, member) { addSkill = true }
-                        MemberConnectors(model, member)
+                        connectors(member)
                         if (!compact) {
                             HorizontalDivider(color = linear.border)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

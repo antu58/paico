@@ -9,3 +9,4 @@
 - [实拍复核] `HostFlowUiTest#deviceSecrets`、`ManageAgentsUiTest#managedCLI`、`DeviceToolsUiTest` 与 `ManagedLoginUiTest` 在手机与平板核对设备密钥空态/删空、智能体启停与工具授权界面。
 - [实拍复核] `FolderGrantUiTest`、`NodeScreenUiTest#agentHelp667`、`NodeScreenUiTest#manualClientUpdate`、`StorageBreakdownUiTest#volumesAndQuota` 与 `CodexResetCardsUiTest` 核对工作文件夹流式授权、问号帮助、手动更新、存储与重置卡。
 - [人工必核] 在真机或隔离模拟器核验两台同号设备同时在线时，仅目标设备离线/撤权清场且不影响另一台设备的模型显示与草稿。
+- [实拍复核] `SessionTabsUiTest#foldDeviceKeepsDetail` 逐图核对同一台设备在平板分栏、外屏单页切换时不重新挂载工具区，返回列表后恢复手机底栏。

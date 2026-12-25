@@ -98,9 +98,36 @@ struct ChatTimelineFollow {
     }
 }
 
+// The narrow iPad uses a separate navigation stack. Pass the current row
+// across that boundary once, scoped to this window and conversation.
+@MainActor
+final class TabletChatWindow {
+    private weak var active: ChatBottomScroll?
+    private var handoff: (session: String, row: String)?
+
+    func resize(_ session: String?) {
+        guard let session, let active, active.readingHistory, let row = active.readingAnchor else { return }
+        handoff = (session, row)
+    }
+
+    fileprivate func attach(_ scroll: ChatBottomScroll, session: String?) {
+        active = scroll
+        defer { handoff = nil }
+        guard let handoff, handoff.session == session else { return }
+        scroll.open(handoff.session, followLatest: false)
+        scroll.restoreRow = handoff.row
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var tabletChatWindow: TabletChatWindow?
+}
+
 @MainActor
 private final class ChatBottomScroll {
     var lastRowID: String?
+    var readingAnchor: String?
+    var restoreRow: String?
     private var sessionID: String?
     private var follow = ChatTimelineFollow()
     private var task: Task<Void, Never>?
@@ -116,6 +143,7 @@ private final class ChatBottomScroll {
         guard id == nil || sessionID == id else { return }
         cancel()
         sessionID = nil
+        readingAnchor = nil
         follow = ChatTimelineFollow()
     }
 
@@ -216,6 +244,7 @@ struct BotChat: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
+    @Environment(\.tabletChatWindow) private var tabletWindow
     var bot: Bot
     var requestedSession: String?
     var startNewSession = false
@@ -480,6 +509,7 @@ struct BotChat: View {
         }
         selected = id
         if let id { state.revealConversation(id) }
+        tabletWindow?.attach(bottomScroll, session: state.searchMessageJump == nil ? id : nil)
         if let id, visible && phase == .active { activateIfVisible(id) }
     }
     private func createConversation() {
@@ -640,6 +670,8 @@ struct BotChat: View {
         let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
+        let trackReading = tabletWindow != nil
+        let spacing: CGFloat = 18
         return ScrollViewReader { proxy in
             let scroll = {
                 guard let target = bottomScroll.lastRowID, selected == session.id, state.searchMessageJump?.sessionID != session.id,
@@ -649,7 +681,7 @@ struct BotChat: View {
                 withTransaction(transaction) { proxy.scrollTo(target, anchor: .bottom) }
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: spacing) {
                     ForEach(messages, id: \.timelineKey) { message in
                         if message.system {
                             HStack(spacing: 10) {
@@ -792,6 +824,13 @@ struct BotChat: View {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("skiff-chat-message-" + message.id)
                             .id(message.timelineKey)
+                            .onGeometryChange(for: Bool.self) { geometry in
+                                guard trackReading, let height = geometry.bounds(of: .scrollView)?.height else { return false }
+                                let frame = geometry.frame(in: .scrollView)
+                                return frame.minY <= height / 2 && frame.maxY + spacing > height / 2
+                            } action: { centered in
+                                if centered { bottomScroll.readingAnchor = message.timelineKey }
+                            }
                         }
                     }
                     ForEach(standalone) { worker in
@@ -842,6 +881,13 @@ struct BotChat: View {
             .accessibilityIdentifier("skiff-chat-message-list")
             .onDisappear { bottomScroll.close(session.id) }
             .task(id: jumpReady ? jump : nil) {
+                if let row = bottomScroll.restoreRow {
+                    bottomScroll.restoreRow = nil
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                    guard selected == session.id else { return }
+                    proxy.scrollTo(row, anchor: .center)
+                    return
+                }
                 guard jumpReady, selected == session.id, let jump else { return }
                 bottomScroll.open(session.id, followLatest: false)
                 bottomScroll.pause(session.id)

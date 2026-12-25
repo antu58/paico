@@ -162,7 +162,7 @@ internal fun NotificationBell(model: AppModel, compact: Boolean = false) {
                     Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)
                         .size(7.dp).clip(CircleShape)
                         .background(linear.unreadDot)
-                        .border(1.dp, if (compact) linear.navigation else linear.canvas, CircleShape)
+                        .border(1.dp, if (compact) linear.tabletShell else linear.canvas, CircleShape)
                         .testTag("notification-pending-dot")
                 )
             }

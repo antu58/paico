@@ -18,10 +18,9 @@ enum LinearStyle {
     // Surfaces (aligned with apps/web/src/styles.css)
     static let canvas = adaptive(dark: 0x08090A, light: 0xFFFFFF)
     static let sidebar = adaptive(dark: 0x0F1011, light: 0xF7F8F9)
-    static let rail = LinearGradient(colors: [
-        adaptive(dark: 0x191C30, light: 0xEEF1FF),
-        adaptive(dark: 0x11131F, light: 0xF4F6FF)
-    ], startPoint: .top, endPoint: .bottom)
+    static let tabletShell = adaptive(dark: 0x15181E, light: 0xEFF1F4)
+    static let tabletRailSelection = adaptive(dark: 0x2A303A, light: 0xDFE3E9)
+    static let tabletRailSelectedInk = adaptive(dark: 0xF0F3F8, light: 0x252C39)
     static let chatSelection = adaptive(dark: 0x282D49, light: 0xECEFFF)
     static let surface = adaptive(dark: 0x141517, light: 0xF0F1F4)
     static let card = adaptive(dark: 0x141517, light: 0xF7F8F9)

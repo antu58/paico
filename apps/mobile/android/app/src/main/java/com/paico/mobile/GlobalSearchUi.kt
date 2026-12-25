@@ -189,6 +189,9 @@ private fun FilterAction(model: AppModel, active: Boolean, enabled: Boolean, ope
 
 // The phone tab and the wide dialog share one cursor, including when a window changes size.
 internal class SearchSession(private val state: MutableState<SearchOptions>, val list: LazyListState) {
+    var returnPage = Page.Bots
+    var result by mutableStateOf<Result<SearchResponse>?>(null)
+    var retry by mutableIntStateOf(0)
     var selected by mutableStateOf<String?>(null)
     var options: SearchOptions
         get() = state.value
@@ -202,13 +205,28 @@ internal class SearchSession(private val state: MutableState<SearchOptions>, val
 }
 
 @Composable
-internal fun rememberSearchSession(): SearchSession {
+internal fun rememberSearchSession(model: AppModel): SearchSession {
     val state = rememberSaveable(stateSaver = listSaver<SearchOptions, Any?>(
         save = { listOf(it.query, it.scope, it.botId, it.connector) },
         restore = { SearchOptions(it[0] as String, it[1] as SearchScope, it[2] as String?, it[3] as String?) }
     )) { mutableStateOf(SearchOptions("")) }
     val list = rememberLazyListState()
-    return remember { SearchSession(state, list) }
+    val session = remember { SearchSession(state, list) }
+    // One request across the phone tab and tablet dialog, including an in-flight resize.
+    val request = if (model.globalSearchOpen || model.page == Page.Search) session.options.copy(scope = SearchScope.All) else null
+    LaunchedEffect(request, session.retry) {
+        session.result = null
+        if (request?.valid != true) return@LaunchedEffect
+        delay(225)
+        session.result = try {
+            Result.success(model.search(request))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    return session
 }
 
 @Composable
@@ -244,19 +262,15 @@ private fun GlobalSearchBody(
     val options = session.options
     val (query, scope, botId, channel) = options
     var showFilters by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
     var opening by remember { mutableStateOf(false) }
     var openError by remember { mutableStateOf<String?>(null) }
     val bot = model.workspace.bots.find { it.id == botId && it.deletingAt.isEmpty() }
     LaunchedEffect(botId, bot) {
         if (botId != null && bot == null) session.options = session.options.copy(botId = null)
     }
-    // The all response carries one page and an authoritative count per group.
-    val search = SearchOptions(query, botId = bot?.id, connector = channel)
     val filtered = scope != SearchScope.All || bot != null || channel != null
     val list = session.list
-    var response by remember(search, retry) { mutableStateOf<SearchResponse?>(null) }
-    var failure by remember(search, retry) { mutableStateOf(false) }
+    val failure = session.result?.isFailure == true
     val actions = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -268,17 +282,6 @@ private fun GlobalSearchBody(
     fun setOptions(next: SearchOptions) {
         session.options = next
         openError = null
-    }
-    LaunchedEffect(search, retry) {
-        if (!search.valid) return@LaunchedEffect
-        try {
-            delay(225)
-            response = model.search(search)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            failure = true
-        }
     }
     fun choose(hit: SearchHit) {
         if (opening) return
@@ -295,7 +298,7 @@ private fun GlobalSearchBody(
             } catch (e: Exception) {
                 if (e is ApiFailure && e.status in setOf(403, 404)) {
                     openError = model.t("该结果已不存在或无法访问，已刷新搜索。", "This result is no longer available. Search refreshed.")
-                    retry++
+                    session.retry++
                 } else openError = model.t("暂时无法打开，请重试。", "Couldn't open the result. Try again.")
             } finally { opening = false }
         }
@@ -337,7 +340,7 @@ private fun GlobalSearchBody(
             keyboardActions = KeyboardActions(onSearch = { dismissKeyboard() })
         )
         if (close != null) LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
-        val result = response
+        val result = session.result?.getOrNull()
         val hasResults = result != null && result.hits(scope).isNotEmpty()
         val tabs = !short && result != null && result.count(SearchScope.All) > 0
         if ((filtered && !tabs) || bot != null || channel != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -358,7 +361,7 @@ private fun GlobalSearchBody(
                 Text(model.t("清除", "Clear all"))
             }
         }
-        if (opening || (search.valid && !failure && result == null)) LinearProgressBar(Modifier.fillMaxWidth().testTag("search-progress"))
+        if (opening || (options.valid && !failure && result == null)) LinearProgressBar(Modifier.fillMaxWidth().testTag("search-progress"))
         openError?.let {
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("search-open-error"),
                 color = linear.danger, style = MaterialTheme.typography.bodySmall)
@@ -373,15 +376,15 @@ private fun GlobalSearchBody(
             }
         }
         when {
-            search.normalized.isEmpty() -> RiverEmpty(model, River.Lookout, model.t("想找什么？", "What are you looking for?"),
+            options.normalized.isEmpty() -> RiverEmpty(model, River.Lookout, model.t("想找什么？", "What are you looking for?"),
                 Modifier.weight(1f).testTag("search-empty"))
-            !search.valid -> EmptyState(model.t("请输入 1–200 个字符", "Enter 1–200 characters"), Modifier.weight(1f).testTag("search-length-error"))
+            !options.valid -> EmptyState(model.t("请输入 1–200 个字符", "Enter 1–200 characters"), Modifier.weight(1f).testTag("search-length-error"))
             failure -> Column(
                 Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(model.t("搜索失败，请重试", "Couldn't search. Try again."), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                LinearTextButton(onClick = { retry++ }, modifier = Modifier.testTag("search-retry")) { Text(model.t("重试", "Retry")) }
+                LinearTextButton(onClick = { session.retry++ }, modifier = Modifier.testTag("search-retry")) { Text(model.t("重试", "Retry")) }
             }
             result == null -> Spacer(Modifier.weight(1f))
             !hasResults -> RiverEmpty(model, River.Drift,

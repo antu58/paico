@@ -406,7 +406,10 @@ extension HostSetupTests {
         let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), store: store, transport: MockProtocol.session(), storage: storage)
         app.loading = false
         app.session = try await app.auth.restore()
-        MockProtocol.respond = { _ in (200, MockProtocol.json([])) }
+        MockProtocol.respond = { request in
+            XCTAssertNotEqual(request.url?.lastPathComponent, "messages", "Resizing must not reload the current page")
+            return (200, MockProtocol.json([]))
+        }
         defer { MockProtocol.respond = nil }
         let hosts = try XCTUnwrap(app.hosts)
         let scene = try await activeScene()
@@ -447,7 +450,7 @@ extension HostSetupTests {
                 window.frame = CGRect(x: 0, y: 0, width: width, height: width == 834 ? 1210 : 834)
                 window.traitOverrides.preferredContentSizeCategory = width == 740 ? .extraExtraExtraLarge : .large
                 // Wait for the system navigation transition across the single-column boundary.
-                if width == 719 || width == 960 { try await Task.sleep(for: .milliseconds(500)) }
+                if width == 719 || width == 960 { try await Task.sleep(for: .seconds(1)) }
                 try await screenshot(window, "Inspector-\(p.language.rawValue)-\(Int(width))")
                 XCTAssertEqual(app.draftText(for: chat.id), draft)
                 XCTAssertEqual(window.bounds.width, width, accuracy: 1)

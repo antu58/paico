@@ -97,6 +97,126 @@ class SessionTabsUiTest {
         row.assert(hasText("你好", substring = true).not())
     }
 
+    @Test fun primaryRailSelection() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val pages = listOf(Page.Tasks, Page.Skills, Page.Mcp, Page.Nodes, Page.Bots)
+        for (page in pages) {
+            val dark = page == Page.Skills || page == Page.Nodes
+            compose.runOnIdle {
+                model.changeLanguage(if (dark) Language.en else Language.zh)
+                model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
+            }
+            compose.onNodeWithTag("rail-$page").assertTouchTarget().performClick()
+            compose.waitUntil(10_000) { model.page == page && !model.busy }
+            for (entry in pages) {
+                val item = compose.onNodeWithTag("rail-$entry").assertTouchTarget()
+                if (entry == page) item.assertIsSelected() else item.assertIsNotSelected()
+            }
+            compose.onNodeWithTag("primary-bottom-nav").assertDoesNotExist()
+            captureUxScreenshot("rail-$page")
+        }
+    }
+
+    @Test fun foldDeviceKeepsDetail() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.enterPreviewIfSignedOut(model)
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val width = mutableStateOf(1200.dp)
+        compose.runOnIdle {
+            model.page = Page.Nodes
+            compose.activity.setContent {
+                LinearTheme(dark = false) {
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model) }
+                }
+            }
+        }
+        compose.onNodeWithTag("node-row-demo-mac").performClick()
+        val tools = compose.runOnIdle { requireNotNull(model.deviceTools.presentation) }
+        for (size in listOf(360, 1200, 360)) {
+            compose.runOnIdle { width.value = size.dp }
+            compose.onNodeWithTag("resource-detail-pane").assertIsDisplayed()
+            val rail = compose.onNodeWithTag("rail-Nodes")
+            if (size == 360) rail.assertDoesNotExist() else rail.assertIsSelected()
+            compose.onNodeWithTag("primary-bottom-nav").assertDoesNotExist()
+            compose.runOnIdle { assertSame(tools, model.deviceTools.presentation) }
+            captureUxScreenshot("device-$size")
+        }
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("nav-Nodes").assertIsSelected()
+    }
+
+    @Test fun foldInspectorRoundTrip() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(english = true)
+        repeat(24) { preview.receivePreviewIM("c-1", "chat-team", "Review note $it") }
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (path.endsWith("/bots/bot-1/connectors")) reads.incrementAndGet()
+                return preview.request(path, method, body)
+            }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.changeLanguage(Language.en); model.enterPreview(fixture) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val width = mutableStateOf(1200.dp)
+        val large = mutableStateOf(true)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                LinearTheme(dark = false) {
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, null, isLargeDisplay = large.value) }
+                }
+            }
+            model.openChat("bot-1", "s-1")
+            model.updateComposerText(model.selection, "Unsaved fold draft")
+        }
+        fun resize(dp: Int, inner: Boolean) = compose.runOnIdle { width.value = dp.dp; large.value = inner }
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        fun back() = compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val anchor = compose.onNodeWithText("Review note 2")
+        tag("chat-history").performScrollToIndex(6)
+        anchor.assertIsDisplayed()
+        tag("tablet-member-details").performClick()
+        compose.waitUntil(10_000) { reads.get() > 0 && !model.busy }
+        resize(360, false)
+        tag("member-details").assertIsDisplayed()
+        tag("primary-bottom-nav").assertDoesNotExist()
+        tag("rail-Bots").assertDoesNotExist()
+        captureUxScreenshot("outer-info")
+        resize(1200, true)
+        tag("member-details-sidebar").assertIsDisplayed()
+        anchor.assertIsDisplayed()
+        compose.onNodeWithText("Chat history").performClick()
+        resize(520, true)
+        compose.onNodeWithText("Chat history").assertIsSelected()
+        resize(1200, true)
+        compose.onNodeWithText("Chat history").assertIsSelected()
+        captureUxScreenshot("inner-history")
+        resize(700, false)
+        tag("rail-Bots").assertDoesNotExist()
+        back()
+        tag("composer-input").assertTextContains("Unsaved fold draft")
+        anchor.assertIsDisplayed()
+        tag("primary-bottom-nav").assertDoesNotExist()
+        back()
+        tag("primary-bottom-nav").assertIsDisplayed()
+        tag("nav-Bots").assertIsSelected()
+        captureUxScreenshot("outer-list")
+        resize(1200, true)
+        tag("rail-Bots").assertIsSelected()
+        resize(360, false)
+        tag("primary-bottom-nav").assertIsDisplayed()
+        tag("member-list").assertIsDisplayed()
+        assertEquals(1, reads.get())
+    }
+
     @Test fun tabletResizeKeepsConversationAndDraft() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }

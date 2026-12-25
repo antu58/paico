@@ -208,7 +208,15 @@ class GlobalSearchUiTest {
     @Test fun foldResizeKeepsSearchAndPosition() {
         val m = model
         compose.waitUntil(10_000) { !m.loading && !m.busy }
-        compose.enterPreviewIfSignedOut(m)
+        val preview = PreviewEndpoint(english = true)
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val fixture = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.startsWith("/api/v1/search?")) reads.incrementAndGet()
+                return preview.request(path, method, body)
+            }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { m.changeLanguage(Language.en); m.enterPreview(fixture) } }
         compose.waitUntil(10_000) { m.preview && !m.busy }
         val available = compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density
         org.junit.Assume.assumeTrue(exists("rail-Bots") && available >= 660)
@@ -247,8 +255,11 @@ class GlobalSearchUiTest {
         }
         awaitTag("search-results")
         tag("global-search-screen").assertWidthIsEqualTo(pane)
+        assertEquals(1, reads.get())
         tag("nav-Bots").performClick()
         awaitTag("rail-Bots")
+        tag("rail-Tasks").performClick()
+        tag("rail-Tasks").assertIsSelected()
         openSearch()
         awaitTag("search-results")
         tag("global-search-dialog").assertWidthIsEqualTo(pane)
@@ -261,6 +272,10 @@ class GlobalSearchUiTest {
         awaitTag("global-search-screen")
         awaitTag("search-results")
         tag("global-search-query").assertTextContains("搜索 Search")
+        compose.runOnIdle { width.value = available.dp }
+        awaitTag("global-search-dialog")
+        compose.onNodeWithContentDescription("Close search").performClick()
+        tag("rail-Tasks").assertIsSelected()
     }
 
     @Test fun emptyWorkspace() {

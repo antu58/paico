@@ -47,35 +47,31 @@ internal fun Split(
     val extension = page !in primaryPages
     ReportDetailVisibility(fullDetail || extension)
     BackHandler(fullDetail, onBack = clear)
-    if (wide) {
-        Row(Modifier.fillMaxSize().background(linear.canvas)) {
-            Column(Modifier.width(listWidth).fillMaxHeight().background(linear.navigation)) {
-                LinearTopBar(
-                    title = { Text(pageTitle(model, page), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    containerColor = linear.navigation,
-                    actions = actions
-                )
-                Box(Modifier.weight(1f).fillMaxWidth()) { list() }
+    val background = if (!wide && !selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
+    Column(Modifier.fillMaxSize().background(background)) {
+        if (!wide) PageTopBar(
+            model, if (fullDetail) detailTitle else pageTitle(model, page),
+            back = when { fullDetail -> clear; extension -> ({ model.page = Page.Me }); else -> null },
+            bell = !fullDetail && !extension, containerColor = background,
+            actions = actions
+        )
+        // Resizing only changes the space assigned to each pane, not its composition identity.
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            if (!fullDetail) {
+                Column(if (wide) Modifier.width(listWidth).fillMaxHeight().background(linear.navigation) else Modifier.fillMaxSize()) {
+                    if (wide) LinearTopBar(
+                        title = { Text(pageTitle(model, page), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        containerColor = linear.navigation,
+                        actions = actions
+                    )
+                    Box(Modifier.weight(1f).fillMaxWidth()) { list() }
+                }
+                if (wide) VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
             }
-            VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
-            Box(Modifier.weight(1f).fillMaxHeight().background(linear.canvas).testTag("resource-detail-pane")) {
+            if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
                 if (selected) detail()
                 else if (emptyDetail != null) emptyDetail()
                 else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
-            }
-        }
-    } else {
-        val background = if (!selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
-        Column(Modifier.fillMaxSize().background(background)) {
-            PageTopBar(
-                model, if (fullDetail) detailTitle else pageTitle(model, page),
-                back = when { fullDetail -> clear; extension -> ({ model.page = Page.Me }); else -> null },
-                bell = !fullDetail && !extension, containerColor = background,
-                actions = actions
-            )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (!selected) list()
-                else Box(Modifier.fillMaxSize().testTag("resource-detail-pane")) { detail() }
             }
         }
     }

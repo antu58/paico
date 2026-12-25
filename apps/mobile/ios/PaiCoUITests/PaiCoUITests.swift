@@ -4952,7 +4952,12 @@ final class NavigationIconUITests: XCTestCase {
                     XCTAssertTrue(app.buttons["skiff-global-search"].isHittable)
                     XCTAssertTrue(app.buttons["skiff-notification-bell"].isHittable)
                     XCTAssertTrue(app.buttons["skiff-tablet-user-menu"].isHittable)
-                    for tab in tabs { XCTAssertEqual(tab.frame.midX, tabs[0].frame.midX, accuracy: 1) }
+                    for tab in tabs {
+                        XCTAssertEqual(tab.frame.midX, tabs[0].frame.midX, accuracy: 1)
+                        XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
+                        XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+                    }
+                    XCTAssertTrue(tabs[0].isSelected)
                 }
                 let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
                 func capture(_ state: String) {
@@ -4962,11 +4967,14 @@ final class NavigationIconUITests: XCTestCase {
                     add(attachment)
                 }
                 capture("chats")
-                tabs[3].tap()
-                XCTAssertTrue(tabs[3].isSelected)
-                // Allow the button's pressed highlight to settle before checking tint.
-                try await Task.sleep(for: .milliseconds(300))
-                capture(ids[3])
+                for index in !phone && zh && theme == "light" ? [1, 2, 4, 3] : [3] {
+                    tabs[index].tap()
+                    XCTAssertTrue(tabs[index].isSelected)
+                    if !phone { XCTAssertEqual(tabs.filter(\.isSelected).count, 1) }
+                    // Allow the button's pressed highlight to settle before checking tint.
+                    try await Task.sleep(for: .milliseconds(300))
+                    capture(ids[index])
+                }
                 if !phone {
                     app.buttons["skiff-tablet-user-menu"].tap()
                     XCTAssertTrue(app.buttons[zh ? "设置" : "Settings"].waitForExistence(timeout: 5))

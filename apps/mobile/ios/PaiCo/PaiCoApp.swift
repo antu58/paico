@@ -772,6 +772,7 @@ struct Workbench: View {
     // without a size-class transition. Reserve room for the composer and drawer.
     @State private var floatingWindow = false
     @State private var windowWidth: CGFloat = 0
+    @State private var tabletChat = TabletChatWindow()
     private var layout: WorkbenchLayout {
         guard windowWidth > 0 else { return size == .regular ? .wide : .phone }
         return WorkbenchLayout(width: windowWidth, shortWindow: verticalSize == .compact)
@@ -817,7 +818,8 @@ struct Workbench: View {
                 FloatingWindowProbe(floating: $floatingWindow)
             }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
+        .background((isTablet && !standaloneDetail ? SkiffTheme.tabletShell : SkiffTheme.canvas).ignoresSafeArea())
+        .environment(\.tabletChatWindow, UIDevice.current.userInterfaceIdiom == .pad && area == .bots ? tabletChat : nil)
         .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
             guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
             state.requestSync(workspace: true, transfers: false, refreshNodes: true)
@@ -863,6 +865,7 @@ struct Workbench: View {
         return shell
         .onChange(of: state.workspace.account?.user_id) { old, _ in
             guard old != nil else { return }
+            tabletChat = TabletChatWindow()
             botPath = []
             tabs = SessionTabs()
             pendingPhoneRoute = nil
@@ -899,7 +902,12 @@ struct Workbench: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            if width > 0 { windowWidth = width }
+            guard width > 0 else { return }
+            let next = WorkbenchLayout(width: width, shortWindow: verticalSize == .compact)
+            if (layout == .phone) != (next == .phone), area == .bots, !memberInspector, UIDevice.current.userInterfaceIdiom == .pad {
+                tabletChat.resize(state.activeConversation)
+            }
+            windowWidth = width
         }
         .onChange(of: layout) { _, _ in sidebarDrawer = false }
         .onChange(of: isTablet) { _, expanded in
@@ -1069,8 +1077,12 @@ struct Workbench: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SkiffTheme.canvas)
+            .mask {
+                UnevenRoundedRectangle(topLeadingRadius: standaloneDetail ? 0 : SkiffTheme.radiusXL)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
         }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
     }
 
     private var tabletBotsArea: some View {
@@ -1436,7 +1448,6 @@ private struct TabletIconRail: View {
             .scrollIndicators(.hidden)
         }
         .frame(width: Self.width)
-        .background(SkiffTheme.rail.ignoresSafeArea(edges: [.top, .bottom, .leading]))
     }
 
     private var column: some View {
@@ -1455,11 +1466,19 @@ private struct TabletIconRail: View {
             ForEach(Area.tabletAreas) { entry in
                 let active = area == entry
                 Button { area = entry } label: {
-                    entry.icon.image()
-                        .foregroundStyle(active ? SkiffTheme.onAccent : SkiffTheme.muted)
-                        .frame(width: 38, height: 38)
-                        .background(active ? SkiffTheme.accent : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    let icon = entry.icon.image(size: 22)
+                    icon
+                        .overlay {
+                            // Thicken the shared SVG template only on the selected rail item.
+                            if active {
+                                icon.offset(x: 0.5)
+                                icon.offset(y: 0.5)
+                            }
+                        }
+                        .foregroundStyle(active ? SkiffTheme.tabletRailSelectedInk : SkiffTheme.muted)
+                        .frame(width: 40, height: 40)
+                        .background(active ? SkiffTheme.tabletRailSelection : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: SkiffTheme.radiusLG, style: .continuous))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }

@@ -34,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -246,10 +245,10 @@ fun pageTitle(model: AppModel, page: Page) = when (page) {
 }
 
 @Composable
-fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.current) {
+fun PageGlyph(page: Page, size: Dp = 19.dp, tint: Color = LocalContentColor.current, bold: Boolean = false) {
     Canvas(Modifier.size(size)) {
         val s = this.size.width / 24f
-        val stroke = (if (page == Page.Tasks || page == Page.Schedules) 1.8f else 1.65f) * s
+        val stroke = (if (bold) 2.35f else if (page == Page.Tasks || page == Page.Schedules) 1.8f else 1.65f) * s
         fun p(x: Float, y: Float) = Offset(x * s, y * s)
         fun line(x: Float, y: Float, x2: Float, y2: Float) = drawLine(tint, p(x, y), p(x2, y2), stroke, StrokeCap.Round)
         fun rect(x: Float, y: Float, w: Float, h: Float, r: Float = 2.4f) = drawRoundRect(
@@ -359,57 +358,44 @@ internal fun PageTopBar(
 }
 
 @Composable
-internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
+internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), isLargeDisplay: Boolean = largeDisplay()) {
     val account = model.workspaceAccount
     val holder = key(account?.subject, account?.user_id) { rememberSaveableStateHolder() }
-    val search = key(account?.subject, account?.user_id) { rememberSearchSession() }
+    val search = key(account?.subject, account?.user_id) { rememberSearchSession(model) }
     val current = model.page
     var detail by remember(current) { mutableStateOf(false) }
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(linear.canvas)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-    ) {
-        val hinge = fold?.takeIf {
-            val extent = if (it.vertical) maxWidth else maxHeight
-            it.start > 0.dp && it.end < extent
-        }
-        val dual = hinge?.takeIf {
-            current == Page.Bots && it.vertical && it.start >= 300.dp && maxWidth - it.end >= 320.dp
-        }
-        // A single pane must stay on one side, including in tabletop posture.
-        val singlePane = when {
-            hinge == null -> PaddingValues()
-            !hinge.vertical -> if (hinge.start >= maxHeight - hinge.end) PaddingValues(bottom = maxHeight - hinge.start)
-                else PaddingValues(top = hinge.end)
-            hinge.start >= maxWidth - hinge.end -> PaddingValues(end = maxWidth - hinge.start)
-            else -> PaddingValues(start = hinge.end)
-        }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val safe = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        val inset = safe.asPaddingValues()
+        val width = maxWidth - inset.calculateLeftPadding(LayoutDirection.Ltr) - inset.calculateRightPadding(LayoutDirection.Ltr)
+        val (rail, wide, dual, singlePane) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
         val safePane = if (dual == null) singlePane else PaddingValues()
-        val windowWidth = maxWidth - safePane.calculateLeftPadding(LayoutDirection.Ltr) - safePane.calculateRightPadding(LayoutDirection.Ltr)
-        val windowHeight = maxHeight - safePane.calculateTopPadding() - safePane.calculateBottomPadding()
-        val wide = dual != null || (windowWidth >= 600.dp && windowHeight >= 480.dp)
-        LaunchedEffect(wide, current) {
-            if (!wide && model.globalSearchOpen) {
+        LaunchedEffect(rail, current) {
+            if (current != Page.Search) search.returnPage = current
+            if (!rail && model.globalSearchOpen) {
                 model.globalSearchOpen = false
                 model.page = Page.Search
-            } else if (wide && current == Page.Search) {
+            } else if (rail && current == Page.Search) {
                 model.globalSearchOpen = true
-                model.page = Page.Bots
+                model.page = search.returnPage
             }
         }
         if (model.globalSearchOpen && current != Page.Search && model.taskDetail == null) {
             GlobalSearchDialog(model, search, singlePane)
         }
         var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
-        BackHandler(current !in (if (wide) railPages else primaryPages)) {
+        BackHandler(current !in (if (rail) railPages else primaryPages)) {
             model.page = if (current == Page.Schedules) Page.Tasks else Page.Me
         }
         // Keep the covered list at the same height so its last hit stays anchored on return.
-        val showBottomNav = showBottomNavigation(wide, current, detail)
+        val showBottomNav = showBottomNavigation(rail, current, detail)
         Scaffold(
-            modifier = Modifier.padding(safePane).then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
-            containerColor = linear.canvas,
-            contentWindowInsets = if (wide || showBottomNav) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
+            modifier = Modifier.background(if (rail) linear.tabletShell else linear.canvas)
+                .windowInsetsPadding(if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe)
+                .padding(safePane)
+                .then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
+            containerColor = Color.Transparent,
+            contentWindowInsets = if (rail || showBottomNav) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
             bottomBar = {
                 if (showBottomNav) {
                     SkiffMobileBottomNav(model, current) { model.page = it }
@@ -418,8 +404,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 Row(Modifier.fillMaxSize()) {
-                    if (wide) {
-                        SkiffWebRail(
+                    if (rail) {
+                        TabletRail(
                             model = model,
                             current = current,
                             onSelect = { model.page = it },
@@ -427,16 +413,18 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                         )
                     }
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().background(linear.canvas)
-                            .then(if (wide) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
+                        Modifier.weight(1f).fillMaxHeight()
+                            .then(if (rail) Modifier.clip(RoundedCornerShape(topStart = 14.dp)) else Modifier)
+                            .background(linear.canvas)
+                            .then(if (rail) Modifier.windowInsetsPadding(safe.union(WindowInsets.navigationBars)) else Modifier)
                     ) {
                         if (model.busy && !model.quietAction) LinearProgressBar()
                         ErrorBanner(model)
                         Box(Modifier.weight(1f)) {
-                            CompositionLocalProvider(LocalWide provides wide, LocalDetailVisibility provides { detail = it }) {
+                            CompositionLocalProvider(LocalWide provides rail, LocalDetailVisibility provides { detail = it }) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
-                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { hinge != null }) {
+                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {
                                             BotScreen(model, wide, dual)
                                         }
                                         Page.Tasks -> AllTasksScreen(model)
@@ -464,7 +452,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                 if (wasLive && live == null || !initial.active && live != null) close()
                 if (live != null) wasLive = true
             }
-            Surface(Modifier.fillMaxSize().padding(singlePane).testTag("task-detail"), color = linear.canvas) {
+            Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane).testTag("task-detail"), color = linear.canvas) {
                 Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                     PageTopBar(model, initial.code, back = close)
                     LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
@@ -501,7 +489,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
 
 internal val RailWidth = 56.dp
 @Composable
-private fun SkiffWebRail(
+private fun TabletRail(
     model: AppModel,
     current: Page,
     onSelect: (Page) -> Unit,
@@ -510,8 +498,7 @@ private fun SkiffWebRail(
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
     Column(
         Modifier.width(RailWidth).fillMaxHeight()
-            .background(Brush.verticalGradient(listOf(linear.railTop, linear.railBottom)))
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -532,7 +519,7 @@ private fun SkiffWebRail(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             railPages.filterNot { it == Page.Me }.forEach { page ->
-                val selected = current == page
+                val selected = current == page || current == Page.Schedules && page == Page.Tasks
                 val title = pageTitle(model, page)
                 Box(
                     Modifier.size(48.dp)
@@ -542,14 +529,14 @@ private fun SkiffWebRail(
                         .semantics { contentDescription = title },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (selected) Box(Modifier.size(40.dp).background(linear.composerSendBg, RoundedCornerShape(10.dp)))
-                    PageGlyph(page, size = 20.dp, tint = if (selected) Color.White else linear.muted)
+                    if (selected) Box(Modifier.size(40.dp).background(linear.railSelection, RoundedCornerShape(12.dp)))
+                    PageGlyph(page, size = 20.dp, tint = if (selected) linear.railSelectionInk else linear.secondary, bold = selected)
                     if (page == Page.Bots && unreadChats > 0) {
                         Box(
                             Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)
                                 .size(7.dp).clip(CircleShape)
                                 .background(linear.unreadDot)
-                                .border(1.dp, linear.navigation, CircleShape)
+                                .border(1.dp, linear.tabletShell, CircleShape)
                         )
                     }
                 }
@@ -1093,7 +1080,7 @@ private fun TabletUserMenu(model: AppModel, page: Page, onAction: (TabletUserAct
     var expanded by remember { mutableStateOf(false) }
     val email = model.workspace.account?.email.orEmpty()
     val initial = email.firstOrNull()?.uppercase() ?: "S"
-    val selected = page == Page.Me || page !in railPages
+    val selected = page == Page.Me || page == Page.Privacy
     Box {
         UserAvatar(
             model = model,
@@ -1102,8 +1089,10 @@ private fun TabletUserMenu(model: AppModel, page: Page, onAction: (TabletUserAct
             fallbackInitial = initial,
             tagPrefix = "tablet-rail-avatar",
             modifier = Modifier
+                .size(48.dp).clip(LinearTokens.md)
                 .testTag("tablet-user-menu-trigger")
-                .clickable(role = Role.Button) { expanded = true }
+                .selectable(selected, role = Role.Button) { expanded = true }
+                .padding(7.dp)
                 .semantics { contentDescription = pageTitle(model, Page.Me) }
         )
         LinearDropdownMenu(
