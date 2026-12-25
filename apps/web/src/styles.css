@@ -135,6 +135,7 @@
 .question-option-detail { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
 .recommended-label { color: var(--accent-text); background: var(--selected); padding: 2px 5px; border-radius: 4px; font-size: 11px; flex-shrink: 0; white-space: nowrap; }
 .question-field textarea { margin-top: 8px; max-width: 100%; width: 100%; }
+.question-card .starting-directory { field-sizing: content; width: 100%; max-height: 6lh; resize: none; }
 .question-card .actions { flex-wrap: wrap; }
 /* Cards follow the message column. Keep narrow labels readable and make
    the hit area independent of the visual weight of the action. */

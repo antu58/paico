@@ -45,8 +45,14 @@ it("names the requested change in the attention list without exposing internal c
   const session = emptySession("review", state.bots[0].bot_id);
   session.messages = (["update_skill", "delete_skill", "disable_device_agent"] as const).map(action => ({
     message_id: action, role: "assistant", created_at: new Date().toISOString(), content: "",
-    question_card: {kind: "workspace-action", workspace_action: {action, proposal_id: action, target_id: "example"}},
+    question_card: {kind: "workspace-action", task_id:"review", activity_id:action, workspace_action: {action, proposal_id: action, target_id: "example"}},
   }));
+  for (const patch of [{action:"grant_working_folders"}, {paths:["/example"]}]) {
+    const card = session.messages[0].question_card!;
+    session.messages.push({...session.messages[0],message_id:"old",question_card:{
+      ...card,activity_id:"old",workspace_action:{...card.workspace_action,...patch}
+    }} as Message);
+  }
   state.sessions = [session];
   state.collaborations = [];
   expect(attentionEntries(state, "zh").map(entry => entry.title)).toEqual(["修改技能", "删除技能", "关停设备智能体"]);

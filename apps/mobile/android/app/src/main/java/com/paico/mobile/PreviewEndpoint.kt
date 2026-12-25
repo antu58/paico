@@ -1579,7 +1579,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             val idx = tasks.indexOfFirst { it.id == id || taskCodePattern.matches(id) && it.code.equals(id, true) }
             if (idx < 0) throw ApiFailure(404, json("error" to "task not found"))
             val current = tasks[idx]
-            if (current.status == "blocked") throw ApiFailure(409)
             if (input.has("expected_version") && input.str("expected_version").toLongOrNull() != (current.version ?: 1L)) throw ApiFailure(409)
             val now = Instant.now().toString()
             if (method == "POST" && sub == "reopen" && current.active && current.status != "doing") throw ApiFailure(409)

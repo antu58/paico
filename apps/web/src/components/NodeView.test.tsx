@@ -526,6 +526,26 @@ it("hides a disabled external agent in details but retains its management switch
  expect(switchForCodex().getAttribute("aria-checked")).toBe("true");
 });
 
+it("wraps an optional starting directory without changing the submitted path",async()=>{
+  const {previewSeed}=await import("../api/seed");
+  const node=previewSeed().nodes.find(n=>n.device_type==="desktop")!;
+  Object.assign(api,{hosts:fixtureHosts({nodes:[{...node,online:true}],bots:[]})});
+  const submit=vi.fn(async()=>true);
+  await act(async()=>root.render(<ExecutionQuestion route={{status:"ready",node_id:node.node_id,message:""}} disabled={false} openNode={()=>{}} submit={submit} cancel={async()=>true}/>));
+  const confirm=host.querySelector<HTMLButtonElement>("button.primary")!;
+  await act(async()=>confirm.click());
+  expect(submit).toHaveBeenCalledWith(node.node_id,undefined);
+  const input=host.querySelector("textarea");
+  expect(input).not.toBeNull();
+  const path="/Demo/项目 A".repeat(16);
+  act(()=>{
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,path+"\n");
+    input!.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await act(async()=>confirm.click());
+  expect(submit).toHaveBeenLastCalledWith(node.node_id,path);
+});
+
 it("offers ready alternative devices directly on an offline card and supports cancellation without an engine override",async()=>{
   const submit=vi.fn(async()=>true),cancel=vi.fn(async()=>true);
   const {previewSeed}=await import("../api/seed");

@@ -207,6 +207,11 @@ data class Task(val id: String,
                        val activities: List<TaskActivity> = emptyList(), val code: String = "", val version: Long? = null,
                        val epoch: Long = 1, val schedule_id: String? = null, val done_means: String = "",
                        val completion_note: String = "", val cancel_reason: String = "", val last_activity_at: String = "") {
+    val terminalNote get() = when (status) {
+        "done" -> completion_note
+        "canceled" -> cancel_reason
+        else -> ""
+    }.trim().takeIf { it.isNotEmpty() && it != summary.trim() }
     val planned get() = status == "planned"
     val inProgress get() = status in setOf("doing", "needs-you", "blocked")
     fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||

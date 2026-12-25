@@ -114,6 +114,7 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
 type TaskViewProps={showDetail?:(id:string)=>void;selected?:string;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
 export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close}:TaskViewProps & {close?:()=>void;task:Task}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
+  const note=(task.status==="done"?task.completion_note:task.status==="canceled"?task.cancel_reason:undefined)?.trim();
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
   const [editStatus,setEditStatus]=useState(task.status);
   const [description,setDescription]=useState(task.description);
@@ -145,6 +146,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       {task.description&&<p>{task.description}</p>}
       {task.done_means?.trim()&&<p><strong>{zh?"完成标准：":"Done when: "}</strong>{task.done_means}</p>}
       {task.summary&&task.summary!==task.description&&<p>{task.summary}</p>}
+      {note&&note!==task.summary?.trim()&&<p><strong>{task.status==="done"?(zh?"完成说明：":"Completion note: "):(zh?"取消原因：":"Cancellation reason: ")}</strong>{note}</p>}
       <Timeline {...{task,state,lang,openTask}}/>
     </article>:<li className="structured-task" data-task-id={task.id} data-task-code={task.code} data-status={task.status} aria-current={selected===task.id}>
       <div className="macro-row">

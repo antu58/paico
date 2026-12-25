@@ -33,3 +33,6 @@
 - [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [人工必核] 在四端确认有值时显示验收标准与真实失败摘要，历史目录申请无操作，正常提问仍可回答。旧 review_only 请求明确拒绝且原件不变。
 - [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/skiff-mcp.test.mjs` 验设备卡参数、概览游标不被派发回执替代。
+- [人工必核] 在 iPhone 和 iPad 打开受阻任务，列表和详情各显示一次受阻，失败动态不显示为待确认或已取消。完成标准为空或只有空白时不显示标签，有值时和长摘要均能换行。
+- [自动] Android `TaskCodesTest#blockedOwnerActions`、`Stage2TasksWorkspaceUiTest#blockedOwnerActions` 从无待决卡的受阻任务修改标题、恢复进行中、完成或取消，按原版本提交，未改状态时保留受阻，过期版本返回冲突，失败摘要仍可回读。
+- [自动] Web/Electron `Tasks.test.tsx`、iOS `PaiCoTests/testTerminalNote`、Android `TaskCodesTest#terminalNote` 只在完成或取消详情显示匹配的说明，去除空白和重复摘要。四端复核中英文长文和浅深主题，取消原因用普通正文。

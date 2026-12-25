@@ -14,6 +14,8 @@
 - [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/skiff-mcp.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 `findActions` 混排分页。
 - [自动] `apps/web/src/components/McpPage.test.tsx` 验证列表加载失败隐藏上游诊断、重试恢复空态且不依赖云节点。
 - [实拍复核] `tests/extensions/ui/mcp-browser.audit.cjs` 覆盖 `retry`、`add`、`refresh`、`toggle`、`delete` 单动作，核对拒绝本机地址、刷新失败保留旧工具与二次确认移除。
+- [自动] `apps/web/src/api/remote.test.ts` 与 `apps/web/src/App.test.tsx` 的 `personal skill scope` 验证 Web 和桌面端普通技能默认同时适用于派派和设备执行，三种范围新建、编辑后回读一致，单改其他字段不提交范围，兼容旧快照和本地预览缓存。
+- [人工必核] Chrome 和 Electron 中新建个人技能，分别选择派派、设备执行、两者，保存后重开详情看范围，切换中英文和深浅主题，确认窄屏表单可滚动、提交按钮可达。
 - [实拍复核] `tests/extensions/ui/skills-browser.audit.cjs`、`tests/extensions/ui/skill-detail-browser.audit.cjs`、`tests/extensions/ui/member-skills-browser.audit.cjs` 与 `tests/extensions/ui/skill-cache-browser.audit.cjs` 核对技能详情、派派绑定页（`info`）与缓存状态视觉。
 - [实拍复核][iOS/Android][local] Apple `PaiCoUITests/MCPServersUITests/testManagement`（含 `testAddFormDarkEnglish`）与 Android `McpUiTest#retryEmptyLightChinese`、`McpUiTest#addFormDarkEnglish` 核对空表单禁提、宽屏分栏与手机返回路径。
 - [人工必核] 变更远程 MCP 发现或调用链时，须在获准公网测试端点核实独立账本唯一调用记录与停用反证，结束后立即通知撤除一次性端点与授权，严禁以模型自述代替账本证据。

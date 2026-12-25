@@ -255,6 +255,39 @@ it("manages member connectors over authenticated member-scoped routes", async ()
   ]);
 });
 
+it("round-trips personal skill scope and leaves it untouched on unrelated edits",async()=>{
+  const session = JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
+  vi.stubGlobal("sessionStorage",{getItem:(key:string)=>key==="skiff.auth.session"?session:null});
+  const row={id:"s",name:"Review",description:"",version:1,content:"Review",scope:undefined as string|undefined};
+  const writes:unknown[]=[];
+  vi.stubGlobal("fetch",async (path:string,init:RequestInit)=>{
+    if(path==="/api/me")return Response.json({user_id:"u",subject:"s"});
+    if(path==="/api/v1/bot-avatars")return Response.json([]);
+    if(path.startsWith("/api/v1/workspace"))return Response.json({skills:[row]});
+    if(path==="/api/v1/skills"||path==="/api/v1/skills/s"){
+      const body=JSON.parse(String(init.body));
+      writes.push([init.method,body.scope]);
+      Object.assign(row,body);
+      return Response.json({skill_id:"s"});
+    }
+    throw Error(path);
+  });
+  const api=(await import("./remote")).createRemoteApi("");
+  const skill=(await api.load()).skills[0];
+  expect(skill.scope).toBe("both");
+  for(const [scope,wire] of [["pai","bot"],["device","worker"],["both","both"]] as const){
+    const saved=await api.mutate({type:"skill.save",skill:{...skill,scope}});
+    expect(writes.pop()).toEqual(["PATCH",wire]);
+    expect(saved.skills[0].scope).toBe(scope);
+    await api.mutate({type:"skill.save",skill:{...saved.skills[0],name:"Renamed"}});
+    expect(writes.pop()).toEqual(["PATCH",undefined]);
+    row.scope=scope;
+    expect((await api.load()).skills[0].scope).toBe(scope);
+    await api.mutate({type:"skill.save",skill:{...skill,skill_id:"new",scope}});
+    expect(writes.pop()).toEqual(["POST",wire]);
+  }
+});
+
 it("normalizes malformed skill metadata and bindings without dropping usable skills", async () => {
   const session = JSON.stringify({token:"fixture",email:"fixture@test",expiresAt:Date.now()+900_000});
   vi.stubGlobal("sessionStorage", {getItem:(key:string) => key === "skiff.auth.session" ? session : null});

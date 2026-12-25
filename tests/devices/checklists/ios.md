@@ -14,3 +14,5 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/test667AgentHelp` 与 `testManualClientUpdate`、`testCodexResetCardsAfterDefaultInBothThemes` 核对起始目录、帮助浮层、手动更新与重置卡。
 - [人工必核] 在 iPhone 与 iPad 分别确认切换账号或节点离线后，设备详情内环境变量、待确认模型草稿与授权操作立即禁写并清场。
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。
+- [自动] `PaiCoTests/PaiCoTests/testExecutionCandidateSelectionAndConflictRefresh` 验证起始目录随原卡提交，冲突后仅新卡可确认，不沿用旧智能体信息。
+- [自动] `PaiCoTests/GlobalSearchTests/testStage2WorkspaceActionRemoteEndpointsAnd409Handling` 在当前会话提交禁用确认，忙碌时保留原卡，配置冲突后显示已失效。

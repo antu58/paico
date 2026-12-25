@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import { matchesSkillQuery } from "../api/skillSearch";
 import { api } from "../api";
-import type { RecommendedSkill, Skill } from "../api/models";
+import type { RecommendedSkill, Skill, SkillScope } from "../api/models";
 import { Field, Markdown, Modal } from "./ui";
-import { SkillMode } from "./DetailViews";
+import { SkillMode, SkillScopeField } from "./DetailViews";
 import { referenceLabel, SkillReferences } from "./SkillReferences";
 
 type Lang = "zh" | "en";
@@ -15,13 +15,14 @@ export function AddSkillDialog({ lang, skills, close, create, install }: {
   lang: Lang;
   skills: Skill[];
   close: () => void;
-  create: (name: string, link: string, body: string) => Promise<boolean>;
+  create: (name: string, link: string, body: string, scope: SkillScope) => Promise<boolean>;
   install: (id: string) => Promise<Skill>;
 }) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [tab, setTab] = useState<"recommended" | "custom">("recommended");
   const [busy,setBusy]=useState<string>();
   const [mode, setMode] = useState<"manual" | "link">("manual");
+  const [scope, setScope] = useState<SkillScope>("both");
   const [name, setName] = useState("");
   const [link, setLink] = useState("");
   const [body, setBody] = useState("");
@@ -38,10 +39,11 @@ export function AddSkillDialog({ lang, skills, close, create, install }: {
       e.preventDefault();
       if (busy) return;
       setBusy("custom");
-      try {await create(name.trim(),mode==="link"?link.trim():"",mode==="manual"?body:"");}
+      try {await create(name.trim(),mode==="link"?link.trim():"",mode==="manual"?body:"",scope);}
       finally {setBusy(undefined);}
     }}>
       <Field label={t("名称","Name")}><input required value={name} onChange={e=>setName(e.target.value)} placeholder={t("输入技能名称","Enter skill name")}/></Field>
+      <SkillScopeField lang={lang} value={scope} onChange={setScope}/>
       <SkillMode lang={lang} value={mode} onChange={setMode}/>
       {mode==="link" ? <Field label={t("来源链接","Source URL")}><input type="url" required pattern="https://.*" placeholder="https://…" value={link} onChange={e=>setLink(e.target.value)}/></Field> : <Field label={t("正文","Content")}><textarea rows={9} value={body} onChange={e=>setBody(e.target.value)} placeholder={t("# 技能","# Skill")} /></Field>}
     </form>}

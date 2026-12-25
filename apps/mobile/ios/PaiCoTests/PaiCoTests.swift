@@ -1559,6 +1559,21 @@ final class MobileExperienceTests: XCTestCase {
 }
 
 final class PaiCoTests: XCTestCase {
+    func testTerminalNote() {
+        var task = WorkspaceTask(id: "t", title: "Review", summary: "Checked", status: "blocked")
+        task.completion_note = " Ready "
+        task.cancel_reason = "Changed"
+        XCTAssertNil(task.terminalNote)
+        task.status = "done"
+        XCTAssertEqual(task.terminalNote, "Ready")
+        task.completion_note = "  "
+        XCTAssertNil(task.terminalNote)
+        task.status = "canceled"
+        XCTAssertEqual(task.terminalNote, "Changed")
+        task.cancel_reason = " Checked "
+        XCTAssertNil(task.terminalNote)
+    }
+
     @MainActor func testRequestUsesCurrentLanguagePreference() async throws {
         let prefs = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         let client = HTTPClient(gateway: try Gateway(), transport: MockProtocol.session(),
@@ -5688,7 +5703,7 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertEqual(fields["node_id"] as? String, "mac")
                 XCTAssertNil(fields["engine"])
                 XCTAssertNil(fields["associate_node"])
-                XCTAssertEqual(fields["local_path"] as? String, "/authorized/project")
+                XCTAssertEqual(fields["local_path"] as? String, "/Demo/项目 A")
                 XCTAssertEqual(fields["task_id"] as? String, "task")
                 XCTAssertEqual(fields["activity_id"] as? String, posts == 1 ? "original" : "changed")
                 XCTAssertNil(fields["model"], "Do not carry the unavailable target's model to its replacement")
@@ -5720,14 +5735,14 @@ final class PaiCoTests: XCTestCase {
         let missing = await app.confirmExecution(sessionID: "session", nodeID: localID)
         XCTAssertFalse(missing)
         XCTAssertEqual(posts, 0)
-        let conflict = await app.confirmExecution(sessionID: "session", nodeID: "mac", authorizedDirectory: "/authorized/project")
+        let conflict = await app.confirmExecution(sessionID: "session", nodeID: "mac", startingDirectory: "/Demo/项目 A")
         XCTAssertFalse(conflict)
         XCTAssertEqual(posts, 1)
         let latest = try XCTUnwrap(app.conversations.first?.messages.last)
         XCTAssertEqual(latest.id, "changed")
         XCTAssertEqual(latest.execution_route, updated)
         XCTAssertTrue(app.conversations.first?.needs_you == true)
-        let confirmed = await app.confirmExecution(sessionID: "session", nodeID: "mac", authorizedDirectory: "/authorized/project")
+        let confirmed = await app.confirmExecution(sessionID: "session", nodeID: "mac", startingDirectory: "/Demo/项目 A")
         XCTAssertTrue(confirmed)
         XCTAssertEqual(posts, 2)
         XCTAssertFalse(app.conversations.first?.needs_you == true)
@@ -10656,6 +10671,7 @@ final class GlobalSearchTests: XCTestCase {
                            notificationTransport: MockProtocol.session(), storage: storage)
         await app.restore()
         await app.setSceneActive(false)
+        app.activeConversation = sessionID
 
         // 1) 409 ACTIVE_WORKERS_EXIST retains pending card and reports clear message
         let busyErr = await app.answerWorkspaceAction(sessionID: sessionID, messageID: msgID, action: action, choice: "confirm")

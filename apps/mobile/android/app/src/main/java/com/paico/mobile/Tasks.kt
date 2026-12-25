@@ -262,7 +262,7 @@ internal fun TaskCard(
             ) {
                 val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
                 if (detail) {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = task.active && task.status != "blocked") {
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = task.active) {
                         editStatus = task.status
                         editTitle = task.title
                         editSummary = task.summary
@@ -271,7 +271,7 @@ internal fun TaskCard(
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TaskStatusGlyph(task.status)
                         Text(taskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium)
-                        if (task.active && task.status != "blocked") Text("⌄", color = linear.secondary)
+                        if (task.active) Text("⌄", color = linear.secondary)
                     }
                     if (task.planned) LinearTextButton(onClick = { run { model.startTask(task) } },
                         modifier = Modifier.testTag("task-start-${task.id}")) { Text(model.t("开始执行", "Start task")) }
@@ -296,7 +296,7 @@ internal fun TaskCard(
                         }
                     }
                 }
-                if (task.status != "blocked" || canOpen) Box {
+                Box {
                     LinearIconAction(
                         glyph = "⋯",
                         description = model.t("任务操作", "Task actions") + " · " + task.title,
@@ -316,7 +316,7 @@ internal fun TaskCard(
                                 run { model.startTask(task) }
                             })
                         }
-                        if (task.active && task.status != "blocked") {
+                        if (task.active) {
                             LinearDropdownItem(
                                 text = model.t("标记完成", "Mark complete"),
                                 modifier = Modifier.testTag("task-action-complete-${task.id}"),
@@ -349,7 +349,7 @@ internal fun TaskCard(
                                     dialog = "cancel"
                                 }
                             )
-                        } else if (!task.active) {
+                        } else {
                             LinearDropdownItem(
                                 text = model.t("重新打开", "Reopen"),
                                 modifier = Modifier.testTag("task-action-reopen-${task.id}"),
@@ -376,6 +376,10 @@ internal fun TaskCard(
                     if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
                     if (task.summary.isNotBlank() && task.summary != task.description)
                         Text(task.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                    task.terminalNote?.let { note ->
+                        val label = if (task.status == "done") model.t("完成说明：", "Completion note: ") else model.t("取消原因：", "Cancellation reason: ")
+                        Text(label + note, style = MaterialTheme.typography.bodyMedium)
+                    }
                     HorizontalDivider(color = linear.border)
                 }
                 TaskTimeline(model, task, member)

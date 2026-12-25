@@ -1,4 +1,5 @@
 import { HostActionRow, HostExtension, type HostExtensions } from "./HostExtensions";
+import { nativeNotice } from "./AgentHelp";
 import { useState, type ReactNode } from "react";
 import { ServiceMark, engineMark } from "./ServiceMark";
 import { ChevronLeft, Bot, Laptop, Server } from "lucide-react";
@@ -60,7 +61,6 @@ export function HostGuide({lang,close,extensions}: Setup & {extensions?: HostExt
 }
 
 const engineName=(kind:AgentKind)=>kind==="custom"?kind:deviceEngineNames[kind] || kind;
-const nativeNotice=(lang:Lang)=>lang==="zh" ? "智能体按当前系统账号权限直接操作文件。停止任务不会撤销修改。" : "Agents edit files with this account’s permissions. Stopping a task won’t undo changes.";
 const desktopTitle=(lang:Lang)=>lang==="zh"?"在这台电脑上运行派派":"Run Pai on this computer";
 
 type Startup = {

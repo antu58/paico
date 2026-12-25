@@ -4,6 +4,7 @@ module.exports = function permissions() {
     {id:"desktop",kind:"desktop",name:"Desktop",status:"granted"},
     {id:"documents",kind:"documents",name:"Documents",status:"denied"},
     {id:"downloads",kind:"downloads",name:"Downloads",status:"unchecked"},
+    {id:"volume:Offline",kind:"volume",name:"Offline SSD",status:"missing"},
     {id:"volume:Archive",kind:"volume",name:"Archive Backup SSD",status:"error"},
   ];
   const calls=[];

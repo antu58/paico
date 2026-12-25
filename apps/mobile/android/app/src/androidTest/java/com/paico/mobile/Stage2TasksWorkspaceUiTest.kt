@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +22,74 @@ import org.junit.runner.RunWith
 class Stage2TasksWorkspaceUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun blockedOwnerActions() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val id = "task-preview-api"
+        fun tag(key: String) = compose.onNodeWithTag(key)
+        fun current() = model.workspace.tasks.firstOrNull { it.id == id }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        for (next in listOf("doing", "done", "canceled")) {
+            compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(PreviewEndpoint(false)) }
+            compose.waitUntil(10_000) { !model.busy && current()?.status == "blocked" }
+            compose.runOnIdle { model.page = Page.Tasks }
+            tag("all-tasks").performScrollToKey(id)
+            tag("task-more-$id").performScrollTo().performClick()
+            val summary = current()!!.summary
+            when (next) {
+                "doing" -> {
+                    tag("task-action-edit-$id").performClick()
+                    tag("task-edit-title").performTextReplacement("复查接口")
+                    tag("task-edit-save").performClick()
+                    compose.waitUntil(10_000) { current()?.title == "复查接口" }
+                    assertEquals("blocked", current()?.status)
+                    tag("task-more-$id").performScrollTo().performClick()
+                    tag("task-action-edit-$id").performClick()
+                    compose.onNode(hasText("受阻") and hasAnyAncestor(hasTestTag("task-edit-dialog")) and hasClickAction()).performClick()
+                    compose.onNode(hasText("进行中") and hasAnyAncestor(isPopup()) and hasClickAction()).performClick()
+                    tag("task-edit-save").performClick()
+                    compose.waitUntil(10_000) { current()?.status == "doing" }
+                    assertEquals(summary, current()?.summary)
+                }
+                "done" -> tag("task-action-complete-$id").performClick()
+                else -> {
+                    tag("task-action-cancel-$id").performClick()
+                    tag("task-cancel-confirm-$id").performClick()
+                }
+            }
+            if (next != "doing") compose.waitUntil(10_000) { current() == null }
+        }
+    }
+
+    @Test fun startingDirectory() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val preview = PreviewEndpoint(false)
+        val session = "session-workspace-stage2"
+        val route = ExecutionRoute("ready", "", "demo-mac", task_id = "task", activity_id = "path")
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?) =
+                preview.request(path, method, body).also { data ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        val rows = data.asJsonObject.getAsJsonArray("sessions")
+                        val messages = rows.single { it.asJsonObject.str("id") == session }.asJsonObject.getAsJsonArray("messages")
+                        messages.set(0, Message("assistant", "", id = "path", execution_route = route).wire())
+                    }
+                }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) }
+        compose.waitUntil(10_000) { model.preview && model.signedIn && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", session) }
+        val field = compose.onNodeWithText("起始目录（选填）")
+        val path = "/Project-Long-Name/Notes".repeat(5)
+        field.performClick()
+        android.os.SystemClock.sleep(600) // Wait for the system keyboard animation.
+        field.performTextReplacement(path)
+        compose.waitForIdle()
+        captureUxScreenshot("starting-directory")
+        field.assertIsDisplayed().assertTextContains(path)
+        compose.onNodeWithText("确认执行").assertIsDisplayed()
+    }
 
     @Test fun verifyStage2LightAndDarkWithScreenshots() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

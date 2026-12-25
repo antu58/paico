@@ -47,6 +47,7 @@ import {
   type LocalFileRef,
   maxLocalFiles,
   type Skill,
+  type SkillScope,
   type Workspace,
   type UserNotification,
   type NotificationToast,
@@ -1604,10 +1605,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return skill;
     } finally {mutationLock.current = false;}
   }
-  async function createSkill(name:string,link:string,body:string) {
+  async function createSkill(name:string,link:string,body:string,scope:SkillScope) {
     const id = uid("skill");
     const skill: Skill = {
       skill_id: id,
+      scope,
       name,
       description: "",
       version: "1.0.0",

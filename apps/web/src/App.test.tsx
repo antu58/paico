@@ -2338,11 +2338,13 @@ describe("personal skill library and recommendations", () => {
       {path:"scripts/test.bin",size:3,content_hash:"binary"},
       {path:"references/unavailable.md",size:1,content_hash:"error"},
     ],reference_count:2};
+    Object.assign(fixture.skills[0],{scope:"worker"});
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     vi.spyOn(api as SkiffApi & Required<Pick<SkiffApi,"skillReferenceContent">>,"skillReferenceContent").mockResolvedValueOnce(null).mockRejectedValueOnce(Error("offline"));
     await render();
     await click(titleButton("技能"));
     await click(skillRow("代码审查"));
+    expect(detail().textContent).toContain("适用范围：设备执行");
     expect(detail().querySelector(".skill-tags,.skill-description")).toBeNull();
     expect(detail().querySelector(".skill-source")?.getAttribute("href")).toBe("https://example.test/SKILL.md");
     const references=detail().querySelectorAll<HTMLButtonElement>(".skill-reference-row");
@@ -2437,6 +2439,26 @@ describe("personal skill library and recommendations", () => {
     expect(row(rec.name).querySelector(".recommended-installed")).not.toBeNull();
     expect(row("Server installed").querySelector(".recommended-installed")).not.toBeNull();
   });
+  it("edits personal skill scope and reads it back after custom creation",async()=>{
+    await render();
+    await click(titleButton("技能"));
+    await click(host.querySelector<HTMLButtonElement>(".sidebar-head button[aria-label='添加技能']")!);
+    await click(dialog().querySelector<HTMLButtonElement>('[role="tab"]:not([aria-selected=true])')!);
+    await typeText(dialog().querySelector<HTMLInputElement>(".custom-skill-form input")!,"校对");
+    const scope=()=>document.querySelector<HTMLSelectElement>("select[name=scope]")!;
+    const choose=(value:string)=>act(async()=>{scope().value=value;scope().dispatchEvent(new Event("change",{bubbles:true}));});
+    expect(scope().value).toBe("both");
+    await choose("device");
+    await click(dialog().querySelector<HTMLButtonElement>(".modal-footer .primary")!);
+    expect(detail().textContent).toContain("适用范围：设备执行");
+    await editSkill();
+    expect(scope().value).toBe("device");
+    await choose("pai");
+    await click(detail().querySelector<HTMLButtonElement>("form .primary")!);
+    expect(detail().textContent).toContain("适用范围：派派");
+    expect((await api.load()).skills.find(s=>s.name==="校对")?.scope).toBe("pai");
+  });
+
   it("keeps Markdown and HTTPS link creation available in the custom tab",async()=>{
     localStorage.setItem("skiff.language","en");
     await render();

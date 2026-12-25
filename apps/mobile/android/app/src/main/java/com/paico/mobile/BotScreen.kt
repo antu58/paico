@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -781,7 +782,7 @@ private fun Chat(
                                         message.question_card?.takeUnless { message.isQuestion }?.let { card ->
                                             when {
                                                 card.kind == "workspace-action" && (!card.validAction || !message.bound || message.execution_route != null) ->
-                                                    Text(model.t("申请无效，请重新发起", "Invalid request. Request again."), color = linear.secondary)
+                                                    Text(model.t("无法处理此申请。", "This request is unavailable."), color = linear.secondary)
                                                 message.isApproval -> ApprovalCard(model, conversation.id, message, card)
                                                 card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
                                                     model = model,
@@ -799,7 +800,7 @@ private fun Chat(
                                             }
                                         }
                                         message.execution_route?.takeUnless { message.question_card?.kind == "workspace-action" }?.let { route ->
-                                            ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status)
+                                            ConversationExecutionCard(model, conversation.id, message, route, active, message.card_status) { followBottom = false }
                                         }
                                     }
                                 }
@@ -1472,7 +1473,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
 }
 
 @Composable
-private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?) {
+private fun ConversationExecutionCard(model: AppModel, sessionId: String, message: Message, route: ExecutionRoute, active: Boolean, status: String?, onEdit: () -> Unit) {
     var nodeId by remember(route) { mutableStateOf(route.node_id.orEmpty()) }
     var path by remember(route) { mutableStateOf("") }
     val snapshot = model.hosts?.sync?.deviceDisplay
@@ -1494,7 +1495,9 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
             val allowPath = if (model.preview) model.workspace.nodes.any { it.node_id == nodeId && it.isPhysical }
                 else snapshot?.nodes?.get(nodeId)?.let { it.canWork && it.deviceType in setOf("desktop", "server") } == true
             if (allowPath) {
-                Field(path, { path = it }, model.t("起始目录（选填）", "Starting directory (optional)"), enabled = !model.busy)
+                LinearInput(path, { value -> path = value.filterNot { it == '\r' || it == '\n' } },
+                    Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onEdit() }, enabled = !model.busy, maxLines = 3,
+                    label = { Text(model.t("起始目录（选填）", "Starting directory (optional)")) })
             }
             if (route.status in setOf("agent_unavailable", "node_offline")) {
                 LinearTextButton(onClick = { model.page = Page.Nodes }) { Text(model.t("检查设备", "Check devices")) }

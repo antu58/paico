@@ -286,8 +286,15 @@ export type RecommendedSkill = {
   content_hash: string; reference_count: number; references?: SkillReference[];
   content?: string; installed: boolean; installed_skill_id?: string;
 };
+export type SkillScope = "pai" | "device" | "both";
+export function skillScope(scope: unknown): SkillScope {
+  if (scope==="bot" || scope==="pai") return "pai";
+  if (scope==="worker" || scope==="device") return "device";
+  return "both";
+}
 export type Skill = {
   skill_id: string;
+  scope?: SkillScope;
   recommended_skill_id?: string | null;
   name: string;
   description: string;

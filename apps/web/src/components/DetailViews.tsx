@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { Trash2, Pencil, MoreHorizontal, Link2 } from "lucide-react";
 import {
   type Skill,
+  type SkillScope,
   type Workspace,
 } from "../api/models";
 import { type Mutate } from "./BotView";
@@ -40,12 +41,26 @@ function skillReadingContent(skill: Skill) {
   return skill.content;
 }
 
+const scopeNames = {
+  both: {zh:"派派和设备执行",en:"Pais and device execution"},
+  pai: {zh:"派派",en:"Pais"},
+  device: {zh:"设备执行",en:"Device execution"},
+};
+export function SkillScopeField({lang,value="both",onChange}:{lang:"zh"|"en";value?:SkillScope;onChange:(scope:SkillScope)=>void}) {
+  return <Field label={lang==="zh"?"适用范围":"Scope"}>
+    <select name="scope" value={value} onChange={e=>onChange(e.target.value as SkillScope)}>
+      {Object.entries(scopeNames).map(([id,label])=><option key={id} value={id}>{label[lang]}</option>)}
+    </select>
+  </Field>;
+}
+
 function SkillDetail({
   skill, state, mutate, openList, mode, notificationEntry, mobile = false, lang = "zh",
 }: SkillViewProps) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(skill);
+  const [scope, setScope] = useState<SkillScope>();
   const [tagDraft, setTagDraft] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuAnchor = useRef<HTMLButtonElement>(null);
@@ -57,6 +72,7 @@ function SkillDetail({
   const readingContent = skillReadingContent(skill);
   const resetDraft = () => {
     setDraft(skill);
+    setScope(undefined);
     setTagDraft((skill.tags || []).join(", "));
   };
   const startEditing = () => {
@@ -91,7 +107,7 @@ function SkillDetail({
               if (saving) return;
               setSaving(true);
               try {
-                if (await mutate({type:"skill.save",skill:{...draft,tags:parseSkillTags(tagDraft),recommended_roles:skill.recommended_roles,source_ref:draft.source_type==="link"?draft.source_ref.trim():""}})) setEditing(false);
+                if (await mutate({type:"skill.save",skill:{...draft,scope:scope??skill.scope,tags:parseSkillTags(tagDraft),recommended_roles:skill.recommended_roles,source_ref:draft.source_type==="link"?draft.source_ref.trim():""}})) setEditing(false);
               } finally {setSaving(false);}
             }}>
               <div className="skill-edit-scroll">
@@ -100,6 +116,7 @@ function SkillDetail({
                     <Field label={t("技能名称","Name")}><input autoFocus required value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
                     {mode!=="remote" && <Field label={t("版本","Version")}><input required value={draft.version} onChange={e=>setDraft({...draft,version:e.target.value})}/></Field>}
                     <Field label={t("简介","Description")}><textarea rows={2} value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></Field>
+                    <SkillScopeField lang={lang} value={scope??skill.scope} onChange={setScope}/>
                     <Field label={t("标签（逗号分隔）","Tags (comma separated)")}><input value={tagDraft} onChange={e=>setTagDraft(e.target.value)}/></Field>
                   </Section>
                   <Section title={t("技能内容","Skill content")}>
@@ -115,6 +132,7 @@ function SkillDetail({
             </form>
           ) : <>
             {!!tags.length && <div className="skill-tags" aria-label={t("标签","Tags")}>{tags.map(tag=><span key={tag} className="skill-tag" data-tone={tagTone(tag)}>{tag}</span>)}</div>}
+            <p className="muted small">{t("适用范围：","Scope: ")}{scopeNames[skill.scope??"both"][lang]}</p>
             {!!skill.description.trim() && <p className="skill-description">{skill.description}</p>}
             {skill.source_type==="link" && /^https:\/\//i.test(skill.source_ref) && <a className="skill-source" href={skill.source_ref} target="_blank" rel="noreferrer"><Link2 size={15}/><span>{skill.source_ref}</span></a>}
             {readingContent && <article className="skill-document"><Markdown content={readingContent} readOnly lang={lang}/></article>}
