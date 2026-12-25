@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SeatLoginView: View {
+    let subscription: SeatSubscription?
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @State private var choosing = false
@@ -88,15 +89,20 @@ struct SeatLoginView: View {
                             Text(p.text("当前套餐支持 \(limit) 台设备同时在线。",
                                         "Your plan supports \(limit) devices at the same time."))
                                 .foregroundStyle(LinearStyle.muted)
+                            if subscription != nil {
+                                Text(limit == 2 ? p.text("升级后可选 4 台或 20 台。", "Upgrade to use 4 or 20 devices.")
+                                                : p.text("升级后可同时在线 20 台。", "Upgrade to use 20 devices."))
+                                    .foregroundStyle(LinearStyle.muted)
+                            }
                         }.padding(.vertical, 20).frame(maxWidth: .infinity)
                     }
                     .defaultScrollAnchor(.center)
                     .scrollBounceBehavior(.basedOnSize)
                     VStack(spacing: 10) {
-                        if let build = state.seatSubscription {
+                        if let build = subscription {
                             action(p.text("升级套餐", "Upgrade plan"), primary: true) { state.openSubscription(build) }
                         }
-                        action(p.text("退出一台设备以继续", "Sign out a device to continue"), primary: state.seatSubscription == nil) {
+                        action(p.text("退出一台设备以继续", "Sign out a device to continue"), primary: subscription == nil) {
                             choosing = true
                         }
                     }.padding(.horizontal, 20)
@@ -204,7 +210,9 @@ struct SeatLoginView: View {
     }
 }
 
-private struct SeatIllustration: View {
+struct SeatIllustration: View {
+    static let mascot = Bundle.main.path(forResource: "first-pai", ofType: "png").flatMap(UIImage.init(contentsOfFile:))
+
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
@@ -214,8 +222,10 @@ private struct SeatIllustration: View {
                     Ellipse().stroke(LinearStyle.accentText.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: angle < 0 ? [] : [3, 5]))
                         .frame(width: w * 0.81, height: w * 0.45).rotationEffect(.degrees(angle))
                 }
-                Image("first-pai").resizable().scaledToFit().frame(width: w * 0.46)
-                    .shadow(color: LinearStyle.accent.opacity(0.25), radius: 12, y: 8)
+                if let mascot = Self.mascot {
+                    Image(uiImage: mascot).resizable().scaledToFit().frame(width: w * 0.46)
+                        .shadow(color: LinearStyle.accent.opacity(0.25), radius: 12, y: 8)
+                }
                 ForEach(Array(["iphone", "desktopcomputer", "laptopcomputer", "ipad"].enumerated()), id: \.offset) { index, name in
                     Image(systemName: name).font(.system(size: w * 0.14, weight: .medium))
                         .foregroundStyle(LinearStyle.accentText.gradient)

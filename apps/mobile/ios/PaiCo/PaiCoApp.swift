@@ -186,7 +186,7 @@ struct PaiCoApp: App {
                         }
                     }.accessibilityIdentifier(AuthScreenState.loading.identifier(isIsolated: state.storage.isIsolated))
                 case .seats:
-                    SeatLoginView()
+                    SeatLoginView(subscription: state.seatSubscription)
                         .id(state.admission.epoch)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier(AuthScreenState.seats.identifier(isIsolated: state.storage.isIsolated))

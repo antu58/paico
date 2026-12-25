@@ -237,6 +237,7 @@ import XCTest
     }
 
     func testScreens() async throws {
+        XCTAssertNotNil(SeatIllustration.mascot)
         let app = try app()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
@@ -249,7 +250,9 @@ import XCTest
                 let seat = try JSONDecoder().decode(Seat.self, from: MockProtocol.json(fixture(limit: limit, waiting: waiting)))
                 app.admission = SeatAdmission()
                 _ = app.admission.apply(seat, epoch: app.admission.epoch)
-                let view = SeatLoginView().environmentObject(app).environmentObject(app.preferences)
+                let slot: SeatSubscription = { close, _ in AnyView(Button("Close", action: close)) }
+                let view = SeatLoginView(subscription: limit == 2 ? nil : slot)
+                    .environmentObject(app).environmentObject(app.preferences)
                 window.rootViewController = UIHostingController(rootView: view)
                 window.makeKeyAndVisible()
                 try await Task.sleep(for: .milliseconds(350))
