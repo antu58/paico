@@ -32,6 +32,7 @@ type hostTurn struct {
 	call           callContext
 	seq            int64
 	busy, gap      bool
+	contextWindow  int
 	prepareContext func()
 }
 
@@ -55,12 +56,22 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	}
 	e := protocol.TurnEngine{Provider: c.Provider, Speed: c.Speed, Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, MessageID: j.messageID}
 	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT engine_generation+CASE WHEN chat_engine IS NOT NULL AND (chat_engine,chat_model,chat_thinking,chat_provider,chat_speed) IS DISTINCT FROM ($4,$5,$6,$7,$8) THEN 1 ELSE 0 END FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3`, p.UserID, j.bot, j.session, c.Engine, c.Model, c.Thinking, c.Provider, c.Speed).Scan(&e.EngineGeneration))
-	return &hostTurn{n: h.conn, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
+	return &hostTurn{n: h.conn, contextWindow: h.modelOption(c.ModelSelection).ContextWindow, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
 }
 func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
 	x, e := a.turnRoute(ctx, a.db, j)
 	if x == nil {
 		return e
+	}
+	// Resolve managed defaults outside the transaction and before starting the offer deadline.
+	if v := x.offer.TurnEngine; v.Engine == protocol.ManagedEngine && mode != "internal" {
+		var override *protocol.ModelSelection
+		if v.Provider != "" {
+			override = &protocol.ModelSelection{Provider: v.Provider, Model: v.Model, Thinking: v.Thinking, Speed: v.Speed}
+		}
+		if m := a.managedResolution(ctx, j.p, e.node, "chat", override); m != nil {
+			x.contextWindow = m.ContextWindow
+		}
 	}
 	x.frame.RequestID = id()
 	x.offer.Deadline = time.Now().Add(protocol.TurnOfferTimeout)
@@ -90,6 +101,8 @@ func (a *app) recheckHost(ctx context.Context, t *sql.Tx, j *foregroundJob) host
 		e.code = "HOST_CHANGED"
 	} else if time.Now().After(old.offer.Deadline) {
 		e.code = "HOST_TIMEOUT"
+	} else if x.offer.Engine != protocol.ManagedEngine {
+		old.contextWindow = x.contextWindow
 	}
 	return e
 }
@@ -242,7 +255,7 @@ func (a *app) startHost(j *foregroundJob) {
 		}
 		data.Input = mustJSON(payload)
 		if pass.direct {
-			data.History = a.ownerContext(ctx, t, x.call, mask, contextBudget(data.Model, len(mustJSON(data))), 95)
+			data.History = a.ownerContext(ctx, t, x.call, mask, contextBudget(x.contextWindow, len(mustJSON(data))), 95)
 		}
 		a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
 		l.mu.Lock()

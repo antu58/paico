@@ -49,7 +49,8 @@ async function publicModels(available){
   for(const m of available){
     if(!validModel(m.id))continue;
     const thinking=await levels(m);
-    models.push({id:m.id,auto_thinking:defaultThinking(thinking),...(thinking.length&&{thinking})});
+    models.push({id:m.id,auto_thinking:defaultThinking(thinking),...(thinking.length&&{thinking}),
+      ...(Number.isSafeInteger(m.contextWindow)&&m.contextWindow>=4096&&m.contextWindow<=(16<<20)&&{context_window:m.contextWindow})});
   }
   ensure(models.length);
   return {models};

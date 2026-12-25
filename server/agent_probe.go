@@ -120,6 +120,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		m := protocol.AgentModelCapability{ID: model.ID, Name: firstConfigured(model.Name, model.ModelLabel)}
 		m.Provider, m.ProviderLabel, m.CustomProvider = model.Provider, model.ProviderLabel, model.CustomProvider
 		m.Thinking, m.Speed = model.Thinking, model.Speed
+		m.ContextWindow = protocol.CleanContextWindow(model.ContextWindow)
 		if len(m.Name) > 128 || m.Name == "" || strings.ContainsAny(m.Name, "/\\\x00\r\n\t") {
 			m.Name = m.ID
 		}

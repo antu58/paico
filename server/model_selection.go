@@ -172,6 +172,20 @@ func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *host
 
 func sameModel(x, y *protocol.ModelSelection) bool { return x == y || x != nil && y != nil && *x == *y }
 
+func (h hostFacts) modelOption(c protocol.ModelSelection) protocol.ModelOption {
+	for _, p := range h.Probes {
+		if p.Engine != c.Engine {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Matches(c.Provider, c.Model, "", "") {
+				return m.ModelOption
+			}
+		}
+	}
+	return protocol.ModelOption{}
+}
+
 // The wire format makes non-configurable dimensions explicit without passing
 // unsupported flags to a native CLI.
 // Only resolved models carry inheritance. Keep these display fields out of saved selections.
@@ -179,19 +193,8 @@ func (h hostFacts) effectiveModel(c *protocol.ModelSelection, source string) any
 	if c == nil {
 		return nil
 	}
-	v := protocol.ModelResolution{ModelSelection: *c, Source: source}
-	for _, p := range h.Probes {
-		if p.Engine != c.Engine {
-			continue
-		}
-		for _, m := range p.Models {
-			if m.Provider == c.Provider && m.Model == c.Model {
-				v.ProviderLabel, v.ModelLabel = m.ProviderLabel, m.ModelLabel
-				break
-			}
-		}
-	}
-	return effectiveModel(v)
+	m := h.modelOption(*c)
+	return effectiveModel(protocol.ModelResolution{ModelSelection: *c, Source: source, ProviderLabel: m.ProviderLabel, ModelLabel: m.ModelLabel})
 }
 func effectiveModel(resolved protocol.ModelResolution) any {
 	v, source := resolved.ModelSelection, resolved.Source

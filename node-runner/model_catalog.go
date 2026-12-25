@@ -51,7 +51,7 @@ func (d *modelDiscovery) codexModels(raw any, only string) {
 }
 
 // Pi resolves both auth.json and models.json inside the managed profile.
-// The table only says yes/no; ask the same CLI for resolved thinking maps
+// The table rounds windows and only flags reasoning; ask for exact capabilities
 // (including built-ins and provider overrides), never assume a common set.
 func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 	list, err := managedCommand(ctx, e, append(piFlags, "--list-models")...)
@@ -70,7 +70,7 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 			reasoning[id] = true
 		}
 	}
-	if len(reasoning) == 0 {
+	if len(d.models) == 0 {
 		return
 	}
 	out, err := managedInput(ctx, e, "{\"type\":\"get_available_models\"}\n", append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "rpc")...)
@@ -82,6 +82,7 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 			Data struct {
 				Models []struct {
 					Provider, ID, Name string
+					ContextWindow      any
 					ThinkingLevelMap   map[string]*string
 				}
 			}
@@ -93,6 +94,7 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 			id := m.Provider + "/" + m.ID
 			if slices.Contains(d.models, id) {
 				d.addNamed(id, m.Name)
+				d.addWindow(id, m.ContextWindow)
 			}
 			if !reasoning[id] {
 				continue

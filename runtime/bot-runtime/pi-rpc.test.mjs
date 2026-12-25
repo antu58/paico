@@ -24,6 +24,7 @@ test("locked model catalogs need no provider or ambient login",async()=>{
     assert.ok(models.length,provider);
     for(const model of models){
       assert.ok(model.id&&(!model.thinking||model.thinking.length));
+      assert.ok(Number.isSafeInteger(model.context_window)&&model.context_window>=4096,model.id);
       assert.equal(model.auto_thinking,model.thinking?.includes("medium")?"medium":model.thinking?.[0]||"off");
     }
   }

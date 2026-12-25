@@ -419,7 +419,7 @@ func managedLoop(t *testing.T, independent bool) {
 					return k.Handle(m)
 				}
 				m.Type = protocol.ModelResolved
-				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "fast"})
+				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "fast", "context_window": 16384})
 				return c.Send(m) == nil
 			}, Dispatch: func(j protocol.Job) {
 				jobs <- j
@@ -480,6 +480,9 @@ func managedLoop(t *testing.T, independent bool) {
 		f.patchSelection("pool", bot, `{"chat_model":{"engine":"codex","model":"same","provider":"pool-a"}}`, 400)
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"warp"}}`, 409)
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
+		for range 8 {
+			exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, strings.Repeat("字", 1000))
+		}
 		row := call("GET", "/nodes/pool", "getNode", "", 200)
 		b := a.hostBot(ctx, a.db, p, bot)
 		if row["managed_models"] != true || b["chat_model"] == nil || b["chat"] != nil || b["effective_chat"] != nil {
@@ -487,6 +490,9 @@ func managedLoop(t *testing.T, independent bool) {
 		}
 	}
 	run(bot, session, "desk", "claude")
+	if independent && !exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction'`, session) {
+		t.Fatal("managed window ignored")
+	}
 	run(desk, call("POST", "/bots/"+desk+"/sessions", "createChatSession", "{}", 201)["id"].(string), "pool", "managed")
 	path := "/bots/" + bot
 	queueEventually(t, func() bool {

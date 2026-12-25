@@ -41,9 +41,9 @@ wire_api = "responses"
 
 func TestModelCatalogArguments(t *testing.T) {
 	home := isolatedAgentHome(t)
-	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"fast"},{"id":"unexpected"}]},{"slug":"ordinary"}]}`, 0600)
+	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","context_window":204800,"supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"fast"},{"id":"unexpected"}]},{"slug":"ordinary","context_window":-1}]}`, 0600)
 	p := probeResolvedAgent(t.Context(), engine{Executable: "codex"}, "codex", false, true, nil)
-	if len(p.Models) != 2 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
+	if len(p.Models) != 2 || p.Models[0].ContextWindow != 204800 || p.Models[1].ContextWindow != 0 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
 		t.Fatal(p)
 	}
 	for _, tc := range []struct {
@@ -68,13 +68,14 @@ func TestModelChannelPi(t *testing.T) {
 	writeAgentFixture(t, home, "pi", `#!/bin/sh
 case "$*" in
  *--list-models) echo 'channel-7 same 8k 2k no no';;
+ *--mode\ rpc) echo '{"data":{"models":[{"id":"same","provider":"channel-7","contextWindow":8192},{"id":"same","provider":"other","contextWindow":16384}]}}';;
  *) exit 1;;
 esac
 `, 0700)
 	writeAgentFixture(t, home, ".pi/agent/models.json", `{"providers":{"channel-7":{"name":"飞天橙子","models":[{"id":"same","name":"Sol"}]}}}`, 0600)
 	e := engine{Executable: filepath.Join(home, "pi"), managed: "pi-agent", home: home}
 	p := probeResolvedAgent(t.Context(), e, e.managed, false, false, nil)
-	if len(p.Models) != 1 || p.Models[0].ProviderLabel != "飞天橙子" || p.Models[0].ModelLabel != "Sol" || !p.Models[0].CustomProvider {
+	if len(p.Models) != 1 || p.Models[0].ContextWindow != 8192 || p.Models[0].ProviderLabel != "飞天橙子" || p.Models[0].ModelLabel != "Sol" || !p.Models[0].CustomProvider {
 		t.Fatal(p.Models)
 	}
 }

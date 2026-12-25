@@ -161,6 +161,7 @@ func hasAuthFields(v map[string]any) bool {
 type modelDiscovery struct {
 	models                        []string
 	names                         map[string]string
+	windows                       map[string]int
 	defaultModel, defaultThinking string
 	limit                         int
 	thinking, speeds              map[string][]string
@@ -189,6 +190,17 @@ func (d *modelDiscovery) addNamed(id, name string) {
 	}
 }
 
+func (d *modelDiscovery) addWindow(id string, value any) {
+	n, _ := value.(float64)
+	if protocol.CleanContextWindow(int(n)) == 0 || n != float64(int(n)) || d.windows[id] != 0 || !slices.Contains(d.models, id) {
+		return
+	}
+	if d.windows == nil {
+		d.windows = map[string]int{}
+	}
+	d.windows[id] = int(n)
+}
+
 func (d *modelDiscovery) addJSONModels(value any) {
 	if rows, ok := value.([]any); ok {
 		for _, row := range rows {
@@ -207,6 +219,7 @@ func (d *modelDiscovery) addJSONModels(value any) {
 					id = field(m, "modelId")
 				}
 				d.addNamed(id, field(m, "name"))
+				d.addWindow(id, m["context_window"])
 				if (m["is_default"] == true || m["default"] == true) && d.defaultModel == "" {
 					d.defaultModel = id
 				}
@@ -703,6 +716,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 					key := id + "/" + field(m, "id")
 					if slices.Contains(d.models, key) {
 						d.addNamed(key, field(m, "name"))
+						d.addWindow(key, m["contextWindow"])
 					}
 				}
 			}
@@ -852,7 +866,7 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		if id == d.defaultModel {
 			p.DefaultThinking = effort
 		}
-		opt := protocol.ModelOption{SpeedLevels: d.speeds[id]}
+		opt := protocol.ModelOption{SpeedLevels: d.speeds[id], ContextWindow: d.windows[id]}
 		if name == "codex" {
 			opt.Provider, opt.ProviderLabel, opt.CustomProvider = channel.ID, channel.Name, channel.ID != "openai"
 		} else if provider, _, ok := strings.Cut(id, "/"); ok {

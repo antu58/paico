@@ -1,6 +1,29 @@
 package protocol
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestModelContextWindow(t *testing.T) {
+	for _, n := range []int{-1, 0, 4095, 4096, 16384, 1000000, 1 << 30} {
+		var opt ModelOption
+		b, _ := json.Marshal(map[string]int{"context_window": n})
+		if err := json.Unmarshal(b, &opt); err != nil {
+			t.Fatal(err)
+		}
+		want := n
+		if n < 4096 || n == 1<<30 {
+			want = 0
+		}
+		opt.ContextWindow = CleanContextWindow(opt.ContextWindow)
+		wire, _ := json.Marshal(opt)
+		if opt.ContextWindow != want || strings.Contains(string(wire), "context_window") != (want > 0) {
+			t.Errorf("window %d: %s", n, wire)
+		}
+	}
+}
 
 func TestModelChannel(t *testing.T) {
 	for _, engine := range []string{"codex", "pi-agent", "opencode"} {

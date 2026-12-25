@@ -15,12 +15,12 @@ import (
 	"github.com/lib/pq"
 )
 
-// Host v1 has no tokenizer or advertised window. Reserve room for local rules,
+// Host v1 has no tokenizer. Reserve room for local rules,
 // the full hot page, tool contracts, results and output. The wire limit applies
 // independently, including the current input, skills, resources and profile.
-func contextBudget(model string, fixed int) int {
-	window := 32 << 10
-	if strings.HasPrefix(model, "gpt-5") || strings.HasPrefix(model, "claude-") || strings.HasPrefix(model, "gemini-") {
+func contextBudget(contextWindow int, fixed int) int {
+	window := protocol.CleanContextWindow(contextWindow)
+	if window == 0 {
 		window = 128 << 10
 	}
 	// Leave space for the summary and envelope. Large fixed payloads must

@@ -31,13 +31,54 @@ func (f topicTest) contextTurn(message string) (protocol.TurnStartPayload, func(
 }
 
 func TestContextBudget(t *testing.T) {
-	small := contextBudget("", 4096)
-	large := contextBudget("gpt-5", 4096)
-	if small <= 0 || small >= large || contextBudget("gpt-5", 24000) >= large || contextBudget("gpt-5", protocol.MaxHostFrameBytes) > 0 {
-		t.Fatalf("window or envelope not accounted: %d %d", small, large)
+	const frame = (protocol.MaxHostFrameBytes - (16 << 10) - 4096) / 3
+	for _, tc := range []struct{ window, fixed, want int }{
+		{16 << 10, 4096, 4096}, {32 << 10, 4096, 10 << 10}, {32 << 10, 8192, 8 << 10},
+		{200 << 10, 4096, frame}, {1 << 20, 4096, frame}, {0, protocol.MaxHostFrameBytes, 0},
+		{0, 4096, frame}, {-1, 4096, frame}, {4095, 4096, frame}, {1 << 30, 4096, frame},
+	} {
+		if got := contextBudget(tc.window, tc.fixed); got != tc.want {
+			t.Errorf("window=%d fixed=%d: got %d, want %d", tc.window, tc.fixed, got, tc.want)
+		}
 	}
 	if contextTokens([]byte("abcdef")) >= contextTokens([]byte("中文🙂")) {
 		t.Fatal("token estimate ignores CJK")
+	}
+}
+
+func (f topicTest) contextModel(model string, window int) {
+	probes := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].Probes
+	for i, p := range probes {
+		if p.Engine == "claude" {
+			p.Models[0].ID, p.DefaultModel = model, model
+			p.Models[0].ContextWindow = window
+			p.PopulateModels()
+			probes[i] = cleanAgentProbe(p)
+		}
+	}
+	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET agent_probes=$1,default_chat_model=$2 WHERE id='fixture-host'", probeJSON(probes), string(mustJSON(protocol.ModelSelection{Engine: "claude", Provider: "anthropic", Model: model})))
+}
+
+func TestContextReportedWindow(t *testing.T) {
+	for _, tc := range []struct {
+		model   string
+		window  int
+		compact bool
+	}{
+		{"gpt-6.3-astra", 0, false}, {"my-next-model", -1, false}, {"tiny", 16 << 10, true}, {"gpt-5", 32 << 10, true}, {"large", 200 << 10, false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			f := topicTest{newCollaborationFixture(t)}
+			f.contextModel(tc.model, tc.window)
+			for range 10 {
+				f.contextMessage(f.origin, strings.Repeat("字", 1600))
+			}
+			d, finish := f.contextTurn("continue")
+			defer finish()
+			if d.Model != tc.model || (len(d.History) < 10) != tc.compact {
+				t.Fatalf("selected %s, history count=%d", d.Model, len(d.History))
+			}
+		})
 	}
 }
 
@@ -149,6 +190,7 @@ func TestContextSearch(t *testing.T) {
 
 func TestContextSoft(t *testing.T) {
 	f := topicTest{newCollaborationFixture(t)}
+	f.contextModel("sonnet", 32<<10)
 	for i := range 20 {
 		f.contextMessage(f.origin, fmt.Sprintf("目标 %d %s", i, strings.Repeat("字", 400)))
 	}
@@ -198,6 +240,7 @@ func TestContextFallback(t *testing.T) {
 
 func TestContextCompaction(t *testing.T) {
 	f := topicTest{newCollaborationFixture(t)}
+	f.contextModel("sonnet", 32<<10)
 	get := hostRead(t, f.a)
 	original := f.contextMessage(f.origin, "需求：重建索引\n已完成：初审\n决策：保留旧索引\n报错：锁冲突，修复：退避\n待办：复验\n禁止发布\n纠偏：仅开发库\n缺口：缺验收记录")
 	fill := func() {
@@ -222,7 +265,7 @@ func TestContextCompaction(t *testing.T) {
 			tx(f.ctx, restart.db, func(q *sql.Tx) {
 				for _, engine := range []string{"pi-agent", "agy", "codex"} {
 					c.ChatEngine = engine
-					restored := restart.ownerContext(f.ctx, q, c, nil, contextBudget("gpt-5", 4096), 95)
+					restored := restart.ownerContext(f.ctx, q, c, nil, contextBudget(0, 4096), 95)
 					if string(restored[0]) != string(d.History[0]) {
 						t.Fatalf("snapshot changed on %s", engine)
 					}

@@ -18,10 +18,12 @@
 
 ## 动态上下文
 
+- [自动] `TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
+
 - [自动] `TestContextSoft`、`TestContextCompaction`：预算 60% 后成功终帧才异步生成无正文候选，下一轮原子换段并且仅一次提示；95% 前不临场硬整理，95% 后直接重建。交接头明确纠偏、约束、待办和缺口。
 - [自动] `TestContextSearch` 和 `TestContextRead`：同一只读入口按关键词翻原话、按返回 ID 与码点位置回读；原话和命中信息不越会话、账号或来源边界。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：同段规则、工具契约、身份、记忆基页及摘要的实际提示前缀逐字节稳定，新增记忆和实时状态在尾部且不重复。
-- [自动] `TestContextBudget`、`TestContextWindow`：预算随模型窗口、当前输入和帧余量变化；预算内超过 12 条、超过 2048 码点的历史完整保留，含空白与尾部结论，不写整理提示。
+- [自动] `TestContextBudget`、`TestContextWindow`、`TestContextReportedWindow`：按生效引擎、渠道、模型匹配真实窗口；16K / 32K 及时整理，200K / 1M 受帧余量约束，未报或越界的新模型按 128K，扣除预留与当前输入后保留 4096 下限（帧优先）；预算内超过 12 条、超过 2048 码点的历史完整保留，含空白与尾部结论，不写整理提示。
 - [自动] `TestContextRead`：超长主人输入和历史只投射头尾、字数、行数和按 ID 分段入口；逐段拼回完整脱敏文本，拒绝跨账号、跨会话、敏感、外部来源和无效偏移，不泄露本机路径。
 - [自动] `TestContextCompaction`、`TestContextFallback`：达到硬阈值后无额外模型也能滚动保留结构化摘要及最近轮次；换引擎和快照损坏可恢复，原文可追溯，不复活敏感数据。每次有效整理只写一条空正文系统消息，历史、增量和 SSE 只公开本次计数，不影响预览、未读、活动轮或推送（`TestMemoryUpdateSSEOnly`）。
 

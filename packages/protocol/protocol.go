@@ -423,6 +423,7 @@ func BoundWorkerSummary(s string) string {
 
 // ModelOption is safe to project to an owner without runtime or credential details.
 type ModelOption struct {
+	ContextWindow  int      `json:"context_window,omitempty"`
 	CustomProvider bool     `json:"custom_provider,omitempty"`
 	Thinking       string   `json:"thinking,omitempty"`
 	Speed          string   `json:"speed,omitempty"`

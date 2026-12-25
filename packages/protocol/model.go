@@ -18,9 +18,18 @@ type ModelQuery struct {
 }
 type ModelResolution struct {
 	ModelSelection
+	ContextWindow int    `json:"context_window,omitempty"`
 	ProviderLabel string `json:"provider_label"`
 	ModelLabel    string `json:"model_label"`
 	Source        string `json:"source"`
+}
+
+// Unknown or implausible token counts are equivalent to an omitted window.
+func CleanContextWindow(n int) int {
+	if n < 4096 || n > 16<<20 {
+		return 0
+	}
+	return n
 }
 
 func CodexSpeed(s string) bool {

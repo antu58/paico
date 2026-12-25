@@ -118,12 +118,13 @@ func TestHostModelSelection(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	a, p, ctx, bot := f.a, f.p, t.Context(), id()
 	var probes []protocol.AgentProbeStatus
+	windows := map[string]int{"pi-agent": 16384, "codex": 204800}
 	for _, engine := range []string{"pi-agent", "codex", "opencode"} {
 		model := "openai/same"
 		if engine == "codex" {
 			model = "same"
 		}
-		m := protocol.AgentModelCapability{ID: model, SupportedThinkingLevels: []string{"high"}, ModelOption: protocol.ModelOption{SpeedLevels: []string{"fast"}}}
+		m := protocol.AgentModelCapability{ID: model, SupportedThinkingLevels: []string{"high"}, ModelOption: protocol.ModelOption{SpeedLevels: []string{"fast"}, ContextWindow: windows[engine]}}
 		probe := protocol.AgentProbeStatus{Engine: engine, Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "1.11.0", Models: []protocol.AgentModelCapability{m}}
 		if engine == "pi-agent" && cleanAgentProbe(probe).Models[0].Provider != "" {
 			t.Fatal("legacy probe would lose its qualified model")
@@ -166,7 +167,7 @@ func TestHostModelSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := x.offer.TurnEngine
-		if v.Engine != engine || v.Provider != "openai" || v.Model != "same" || v.Speed != speed || v.Thinking != thinking {
+		if x.contextWindow != windows[engine] || v.Engine != engine || v.Provider != "openai" || v.Model != "same" || v.Speed != speed || v.Thinking != thinking {
 			t.Fatal(v)
 		}
 		r := a.routeExecution(ctx, a.db, p, bot, "desk")
@@ -197,7 +198,7 @@ func TestHostModelSelection(t *testing.T) {
 		t.Fatal("stale override")
 	}
 	x, _ := a.turnRoute(ctx, a.db, &foregroundJob{p: p, bot: bot, session: id()})
-	if x == nil || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "" {
+	if x == nil || x.contextWindow != windows[x.offer.Engine] || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "" {
 		t.Fatal("invalid fallback wire selection")
 	}
 	if !exists(ctx, a.db, `SELECT FROM agent_nodes WHERE id='desk' AND default_worker_model->>'speed'='standard' AND default_chat_model->>'reasoning'='high'`) {
