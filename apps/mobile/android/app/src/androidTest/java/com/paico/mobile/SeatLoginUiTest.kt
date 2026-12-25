@@ -131,7 +131,10 @@ class SeatLoginUiTest {
                     assertFalse(model.signedIn)
                 }
                 compose.onNodeWithText("退出一台设备以继续").performClick()
-            }
+                compose.onNodeWithContentDescription("返回").performClick()
+                assertFalse(paths.any { it.endsWith("/cancel") || it.endsWith("/swap") })
+                compose.onNodeWithText("退出一台设备以继续").performClick()
+            } else compose.onNodeWithContentDescription("返回").assertDoesNotExist()
             compose.onNodeWithText("选择要退出的设备").assertIsDisplayed()
             shot("choose")
             compose.onNodeWithText("Device $limit").performScrollTo().performClick()
