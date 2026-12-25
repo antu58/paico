@@ -246,6 +246,11 @@ const emit=(text,thinking="fixture reasoning")=>{
   }
   if(prompt.includes("projection fixture")){
     const mode=prompt.includes('"memory_delta":')?"delta":prompt.includes('"memory":')?"full":"none";
+    if(mode==="full"){
+      assert.ok(prompt.includes(read("AGENTS.md")));
+      assert.ok(prompt.includes("fixture memory"));
+    }
+    if(prompt.includes("compact fixture"))console.log(JSON.stringify({type:"context_compacted"}));
     return emit(mode);
   }
   const vault=prompt.match(/vault fixture (pb|binary|large) ([a-f0-9]{47})/);
@@ -656,30 +661,31 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       const session_key=sha(engine+"-projection");
       const file=join(root,user,"bots",bot,"rpc",session_key,"bot-workspace","MEMORY.md");
       let stamp;
-      for(const [i,mode] of ["full","none","delta","none","full"].entries()){
+      for(const [i,mode] of ["full","none","delta","none","full","full"].entries()){
         const memory="fixture memory"+(i>=2?"\nnew line":"");
         const body=payload(engine,"0","projection fixture",{session_key,turn_id:String(i+1).repeat(32),
           memory:mode==="full"?memory:undefined,memory_audience:"owner_workbench",external_session_id:i?ref:"",
           memory_sync:{boot:"core",generation:0,current:i>=2?"1":"0",seen:i>=3?"1":"0"}});
         if(mode==="delta")body.memory_delta=[{at:1,remove:0,lines:["new line"]}];
-        if(i===4){
+        if(i>=4){
+          body.model="model-two";
+          if(i===4)body.message+=" compact fixture";
           const before=usage.length;
-          const ask=await ok("/chat",{...body,memory:undefined,model:"model-two"});
+          const ask=await ok("/chat",{...body,memory:undefined});
           assert.equal(usage.length,before);
           assert.deepEqual(ask,{memory_need_full:true});
-          body.model="model-two";
         }
         if(i===0)body.workspace_write_mode="continuation";
         const result=await ok(i===0?"/collaboration-chat":"/chat",body);
         assert.equal(result.external_session_id,ref);
         assert.equal(result.text,mode);
-        assert.equal(result.memory_ack,body.memory_sync.current);
+        assert.equal(result.memory_ack,i===4?undefined:body.memory_sync.current);
         assert.equal(await readFile(file,"utf8"),memory);
         if(mode==="none")assert.equal((await lstat(file)).ino,stamp);
         stamp=(await lstat(file)).ino;
       }
       const state=join(dirname(dirname(file)),"external-chat.json"),before=await readFile(state);
-      const ask=await ok("/chat",payload(engine,"0","projection fixture",{session_key,turn_id:"6".repeat(32),
+      const ask=await ok("/chat",payload(engine,"0","projection fixture",{session_key,turn_id:"7".repeat(32),
         external_session_id:"wrong",memory_sync:{boot:"core",generation:0,current:"1",seen:"1"}}));
       assert.deepEqual(ask,{history_need_handoff:true});
       assert.deepEqual(await readFile(state),before);
