@@ -13,6 +13,7 @@ class Selection(unittest.TestCase):
     def test_published_paths(self):
         for old, new in {
             'api/chat/verify.py': 'chat/api/verify.py',
+            'e2e/chat/verify.py': 'chat/e2e/verify.py',
             'api/notifications/verify_push.py': 'workspace/api/verify_push.py',
             'api/quota/verify_quota_registration.py': 'operations/api/verify_quota_registration.py',
             'e2e/workspace/verify_all.py': 'workspace/e2e/verify_all.py',
