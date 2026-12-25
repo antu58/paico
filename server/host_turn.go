@@ -224,6 +224,13 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			if tasks := many(ctx, t, `SELECT i.id AS task_id,i.code AS task_code,i.status,i.version
+   FROM items i JOIN task_cards c ON (c.user_id,c.task_id,c.task_epoch)=(i.user_id,i.id,i.epoch)
+   WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND c.target_session_id=$3 AND c.kind='receipt' AND c.from_kind='pai'
+   AND c.origin='owner_workbench' AND c.status='done' AND i.status NOT IN ('done','canceled')
+   GROUP BY i.user_id,i.id ORDER BY max(c.created_seq) DESC LIMIT 8`, p.UserID, j.bot, j.session); len(tasks) > 2 {
+				payload["receipt_tasks"] = tasks
+			}
 			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,w.task_id,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
    FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND w.status IN ('queued','running','waiting_user')
@@ -408,8 +415,18 @@ func (w *toolResponse) WriteHeader(s int)   { w.status = s }
 func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	l := x.n.host
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
+	var explicitDevice bool
 	defer func() {
 		switch e := recover().(type) {
+		case executionRouteError:
+			if e.route.Status == "select_node" {
+				candidates := make([]map[string]string, 0, len(e.route.Options))
+				for _, n := range e.route.Options {
+					candidates = append(candidates, map[string]string{"node_id": n.ID, "name": n.Name})
+				}
+				out.Code = e.route.Status
+				out.Result = mustJSON(map[string]any{"candidates": candidates, "suggested_action": "Use device:<node_id> or ask the owner."})
+			}
 		case apiError:
 			switch {
 			case e.message == executionApprovalRequired || e.message == "approval required" || e.message == "owner approval required to use secrets":
@@ -421,6 +438,9 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			case e.status == 409:
 				out.Code = "conflict"
 			}
+		}
+		if v.Tool == "dispatch_worker" && !out.OK {
+			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s", x.frame.TurnID, explicitDevice, out.Code)
 		}
 		l.mu.Lock()
 		x.busy = false
@@ -442,6 +462,9 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	w := &toolResponse{headers: http.Header{}}
 	token := digest(x.frame.RequestID)
 	tool := v.Tool
+	if tool == "dispatch_worker" {
+		explicitDevice = args.str("node_id") != "" || strings.HasPrefix(args.str("to"), "device:")
+	}
 	if tool == "list_mcp_actions" {
 		op := actionCatalog["remote.find"]
 		validateFields(args, op.Properties, op.Required)

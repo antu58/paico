@@ -60,6 +60,30 @@ const call={tool:tool==='mount_skill'?'skills.mount':'mcp_servers.create',args};
   }
 });
 
+for(const count of [7,8,9])test('host tool limit: '+count+' requested', {skip}, t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'pai-limit-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'managed');
+  writeFileSync(executable,`#!${process.execPath}
+const [rules,raw]=require('fs').readFileSync(0,'utf8').split('\\n');
+const {contracts,results}=JSON.parse(raw);
+const n=results.length;
+if(n===8){
+  if(contracts || !rules.includes('No tools') || rules.includes('Optional tool') || results.some((r,i)=>r.result!==i))process.exit(1);
+}else if(!contracts['tasks.list'])process.exit(1);
+console.log(JSON.stringify({result:n<${count}?'{"tool":"tasks.list","args":{}}':'done'}));
+`,{mode:0o700});
+  const turn={engine:'claude',input:{},allowed_tools:['list_tasks']};
+  const input=[{executable,turn,memory:''},...Array.from({length:8},(_,result)=>({ok:true,result}))].map(x=>JSON.stringify(x)).join('\n')+'\n';
+  const r=spawnSync(process.execPath,[adapter],{cwd,input,encoding:'utf8',env:{},timeout:10000});
+  const frames=r.stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(frames.filter(f=>f.type==='tool').length,Math.min(count,8));
+  if(count===9){
+    assert.equal(frames.at(-1).code,'CLI_INVALID_TOOL');
+    assert.ok(!frames.some(f=>f.type==='stream'||f.type==='finish'));
+  }else assert.deepEqual(frames.at(-1),{type:'finish',text:'done'});
+});
+
 test('compacted prompt prefix is stable across new input, live events and committed memory additions', {skip}, t=>{
   const cwd=mkdtempSync(join(tmpdir(),'pai-prefix-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));

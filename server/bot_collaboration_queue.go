@@ -227,7 +227,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(mask.text(output))}))
 	}
 	if j.Kind == "receipt" || j.From != "pai" {
-		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task,c.attachments, nullif($3,'') AS outcome
+		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task_code,i.status,i.version,c.attachments, nullif($3,'') AS outcome
      FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id) WHERE c.user_id=$1 AND c.id=$2`, j.User, j.ID, j.ResultStatus)
 		header = mask.json(header)
 		if j.Kind == "receipt" && j.From == "owner" {

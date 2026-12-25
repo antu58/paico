@@ -18,8 +18,7 @@ var dispatchCodes = map[string]string{
 	"absolute execution directory required": "invalid_directory", "invalid_directory": "invalid_directory",
 }
 
-// Keep legacy HTTP route codes and choices for clients, but never expose
-// route options, aliases or arbitrary error strings to a model on rejection.
+// Only Host projects a select_node choice. Never return the raw route or diagnostics.
 func modelDispatchError(w http.ResponseWriter) {
 	v := recover()
 	if v == nil {
