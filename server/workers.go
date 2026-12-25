@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -312,7 +313,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, WorkerMilestoneSupported: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -354,6 +355,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			return
 		}
 	}
+	milestoneSeq := map[string]int64{}
 	uploads := make(reportUploads)
 	defer uploads.close()
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
@@ -427,6 +429,18 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if !a.reconcileWorkerCommands(ctx, p.UserID, nid, n, m.Reconcile) {
 				return
 			}
+		case protocol.WorkerMilestone:
+			var v protocol.WorkerMilestonePayload
+			if m.ConnectionID != n.generation || !validID.MatchString(m.WorkerID) || len(m.Payload) > 4096 || (m.NodeID != "" && m.NodeID != nid) || (m.UserID != "" && m.UserID != p.UserID) {
+				continue
+			}
+			d := json.NewDecoder(bytes.NewReader(m.Payload))
+			d.DisallowUnknownFields()
+			if d.Decode(&v) == nil && v.Valid() && v.Seq > milestoneSeq[m.WorkerID] {
+				if a.workerMilestone(ctx, p.UserID, nid, n.generation, m.WorkerID, v) {
+					milestoneSeq[m.WorkerID] = v.Seq
+				}
+			}
 		case protocol.WorkerReportChunk:
 			uploads.accept(ctx, a, p.UserID, nid, n.generation, m)
 		case protocol.WorkerQuestion:
@@ -443,6 +457,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			status, summary := "running", ""
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
+				delete(milestoneSeq, m.WorkerID)
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
 					return
 				}
@@ -861,7 +876,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		callback := len(origins) > 0 && scheduleBool(i, "need_callback", true)
 		attachments := "[]"
 		if len(origins) > 0 {
-			parent = turnCollaboration(ctx, t, p.UserID, sourceSession, origins[0].Turn)
+			if issued {
+				parent = call.delegationParent(ctx, t)
+			} else {
+				parent = turnCollaboration(ctx, t, p.UserID, sourceSession, origins[0].Turn)
+			}
 			if parent != "" {
 				var root string
 				must(t.QueryRowContext(ctx, "SELECT root_id FROM task_cards WHERE user_id=$1 AND id=$2", p.UserID, parent).Scan(&root))

@@ -396,8 +396,15 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		case folderAccessError:
 			out = protocol.ToolResultPayload{Code: e.Code, Result: mustJSON(e)}
 		case apiError:
-			if e.message == "absolute execution directory required" {
-				out = protocol.ToolResultPayload{Code: "invalid_directory", Result: mustJSON(map[string]string{"suggested_action": "Set local_path to the absolute authorized task directory."})}
+			switch {
+			case e.message == executionApprovalRequired || e.message == "approval required" || e.message == "owner approval required to use secrets":
+				out.Code = "approval_required"
+			case e.status == 400:
+				out.Code = "invalid_arguments"
+			case e.status == 401 || e.status == 403 || e.status == 404:
+				out.Code = "permission_denied"
+			case e.status == 409:
+				out.Code = "conflict"
 			}
 		}
 		l.mu.Lock()
@@ -422,6 +429,14 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	if v.Tool == "request_folder_grant" && args["node_id"] == nil {
 		args["node_id"] = jsonString(l.node)
 	}
+	tool := v.Tool
+	if action := bridgeActions[tool]; action != "" && (tool != "dispatch_worker" || args["to"] != nil) {
+		if routes := actionCatalog[action].Targets; routes != nil {
+			kind, _, _ := strings.Cut(args.str("to"), ":")
+			require(routes[kind].Backend == tool, 403, "tool target mismatch")
+		}
+		args, tool = input{"action": jsonString(action), "input": v.Args}, "use_action"
+	}
 	if v.Tool == "create_pai" {
 		if args["host_node_id"] == nil {
 			args["host_node_id"] = jsonString(l.node)
@@ -435,15 +450,24 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		a.approveTool(review, ctx, x.call, token, input{"operation": jsonString("tool"), "target": jsonString("skiff"), "action": envelope["action"], "args_digest": jsonString(hash), "item_digest": jsonString(v.OperationID), "name": args["name"], "summary": args["summary"], "host_node_id": args["host_node_id"]})
 		var answer input
 		if json.Unmarshal(review.Bytes(), &answer) != nil || answer.str("status") != "allowed" {
+			out.Code = "approval_denied"
 			return
 		}
 		r.Header.Set("X-Skiff-Approval", answer.str("approval_id"))
 		r.Header.Set("X-Skiff-Item", v.OperationID)
-		args, v.Tool = envelope, "use_action"
+		args, tool = envelope, "use_action"
 	}
-	a.handleTool(w, r, x.call, token, args, v.Tool)
+	a.handleTool(w, r, x.call, token, args, tool)
 	if w.status >= 200 && w.status < 300 && json.Valid(w.Bytes()) {
 		out = protocol.ToolResultPayload{OK: true, Result: w.Bytes()}
+	} else if v.Tool == "dispatch_worker" {
+		var failure protocol.WorkerFailure
+		if json.Unmarshal(w.Bytes(), &failure) == nil {
+			safe := protocol.ExecutionFailure(failure.Code, 0, false)
+			if safe.Code == failure.Code {
+				out = protocol.ToolResultPayload{Code: safe.Code, Result: mustJSON(safe)}
+			}
+		}
 	}
 }
 func (a *app) loseHost(ctx context.Context, t *sql.Tx, p actor, n *nodeConn) {

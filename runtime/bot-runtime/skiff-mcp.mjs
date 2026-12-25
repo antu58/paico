@@ -13,11 +13,7 @@ const object=(properties,required=[])=>({type:"object",properties,required,addit
 const durableText=["remember_fact","forget_fact","create_pai","create_skill","update_skill"];
 const taskActions=["list","create","update"];
 const cardTask="T-123/32hex;omit new;not title";
-const cardTargets={
-  owner:["task_id","task_code","expected_version","options","need_callback"],
-  pai:["task_id","task_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
-  device:["task_id","task_code","title","local_path","attachments","need_callback","secret_refs"],
-};
+const cardTargets=catalog["cards.send"].targets;
 const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
 
 // Only Core issues grants. Neither user text nor discovery confers authority.
@@ -26,9 +22,8 @@ function grantedNames(grant){
   return new Set(!invalidAudience(grant)&&Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
 }
 function cardBackend(names,to){
-  const target=to==="owner"?"ask_task":
-    to?.startsWith("pai:")?"send_to_bot":/^device(?::.+)?$/.test(to)?"dispatch_worker":"";
-  return names.has(target)?target:null;
+  const target=cardTargets[to?.split(":")[0]];
+  return target&&names.has(target.backend)&&new RegExp("^"+target.pattern+"$").test(to)?target.backend:null;
 }
 function availableAction(grant,names,op){
   if(op===catalog["tasks.read_report"]&&grant.permission!=="plain_chat")return false;
@@ -108,12 +103,12 @@ function schema(grant,op){
   if(op.backend==="send_card"){
     const names=grantedNames(grant);
     const targets=Object.keys(cardTargets).filter(k=>cardBackend(names,k==="pai"?"pai:name":k));
-    const allowed=new Set(["to","description",...targets.flatMap(k=>cardTargets[k])]);
+    const allowed=new Set(["to","description",...targets.flatMap(k=>cardTargets[k].fields)]);
     if(!names.has("list_secrets"))allowed.delete("secret_refs");
     for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
-    properties.to={...properties.to,pattern:"^("+targets.map(k=>({owner:"owner",pai:"pai:.+",device:"device(:.+)?"})[k]).join("|")+")$"};
+    properties.to={...properties.to,pattern:"^("+targets.map(k=>cardTargets[k].pattern).join("|")+")$"};
     description+=" "+
-      targets.map(k=>k+": "+cardTargets[k].filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (free-text answer; no authorization)":"")).join("; ");
+      targets.map(k=>k+": "+cardTargets[k].fields.filter(f=>allowed.has(f)&&!["task_id","task_code"].includes(f)).join(", ")+(k==="owner"?" (free-text answer; no authorization)":"")).join("; ");
   }
   const schema=object(properties,op.required);
   if(description)schema.description=description;
@@ -265,7 +260,7 @@ function resolveCall(grant,name,args){
     if(!cardBackend(names,input.to))return cardBackend(names,"owner")?
       {error:403,message:'HTTP 403: Execution not authorized; cards.send(to="owner") requests owner approval'}:deny;
     for(const k of Object.keys(input)){
-      if(Object.hasOwn(op.properties,k)&&!["to","description",...cardTargets[target]].includes(k))
+      if(Object.hasOwn(op.properties,k)&&!["to","description",...cardTargets[target].fields].includes(k))
         return bad(prefix+k+": unsupported for "+target,k);
     }
     // Core resolves a pair of explicit IDs and rejects a mismatch.

@@ -61,6 +61,41 @@ fi
   }
 });
 
+test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
+  const cwd = mkdtempSync(join(tmpdir(),'paico-bridge-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'managed');
+  writeFileSync(executable,`#!${process.execPath}
+const {tools,contracts,results}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
+const call=JSON.parse(require('fs').readFileSync('call'));
+console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(call):JSON.stringify({tools,contracts})}));
+`,{mode:0o700});
+  function run(allowed_tools,tool,args){
+    writeFileSync(join(cwd,'call'),JSON.stringify({tool,args}));
+    const turn={engine:'claude',input:{},allowed_tools};
+    const result=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',env:{},timeout:5000,
+      input:JSON.stringify({turn,executable,memory:''})+'\n{"ok":true}\n'});
+    return JSON.parse(result.stdout.split('\n')[0]);
+  }
+  for(const [backend,to] of [['ask_task','owner'],['send_to_bot','pai:visual'],['dispatch_worker','device:desk']]){
+    const {tools,contracts}=JSON.parse(run([backend]).text);
+    assert.ok(tools.includes('cards.send'));
+    assert.equal(contracts['cards.send'].additionalProperties,false);
+    const target=new RegExp(contracts['cards.send'].properties.to.pattern);
+    for(const v of ['owner','pai:visual','device:desk']){
+      assert.equal(target.test(v),v===to);
+      const frame=run([backend],'cards.send',{to:v,description:'task'});
+      assert.equal(frame.tool,v===to?backend:undefined);
+      if(v!==to)assert.equal(frame.code,'CLI_INVALID_TOOL');
+    }
+  }
+  for(const grant of [[],['list_tasks'],['ask_task','list_schedules']]){
+    const {tools}=JSON.parse(run(grant).text);
+    for(const name of ['reply_collaboration','cards.finish','tasks.create','tasks.update','schedules.create','cards.milestone','use_action'])
+      assert.ok(!tools.includes(name));
+  }
+});
+
 test('canvas references stay structured, untrusted and outside memory evidence', {skip}, t => {
   const cwd=mkdtempSync(join(tmpdir(),'paico-canvas-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));

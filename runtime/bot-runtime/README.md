@@ -38,6 +38,10 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 ## 任务与动态
 
+Host v1 的 stdio 入口从同一目录按已签发操作裁剪 `tasks.create/update`、`schedules.*`、`cards.send/finish/milestone`。发卡目标分别绑定 `ask_task`、`send_to_bot` 或 `dispatch_worker`，Core 复核原目标和活轮次。原有 `dispatch_worker(node_id,task)` 仍可用。
+
+`cards.milestone` 只发布当前可回调请求的冻结事实（`card_id`、`milestone_key`、正整数 `version`、64 位小写十六进制 `digest`、最多 240 字的 `summary`）。同键同版同摘要幂等，低版或冲突拒收，每项活动最多 16 条。仅主人来源、任务仍在执行且代次匹配时唤醒原请求会话；该轮只能在原任务范围内委派，既不是授权也不是最终结论。上游继续执行，成功或失败时仍单独回执。
+
 用 `tasks` 按永久编号查询、创建和更新任务。`tasks.list` 支持 `planned/todo/doing/needs-you/done/canceled` 及旧 `blocked`，也支持 `active/in_progress/all`。需要会话、派派等组合筛选时用 `find_actions` 获取完整参数。
 
 为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。

@@ -188,6 +188,25 @@ type WorkerOption struct {
 	Description string `json:"description,omitempty"`
 	Recommended bool   `json:"recommended,omitempty"`
 }
+
+// A milestone is reference data. WorkerID and ConnectionID belong to the
+// authenticated envelope, not to the assistant's structured message.
+type WorkerMilestonePayload struct {
+	Seq     int64  `json:"seq,omitempty"`
+	Key     string `json:"milestone_key"`
+	Version int32  `json:"version"`
+	Digest  string `json:"digest"`
+	Summary string `json:"summary"`
+}
+
+var milestoneKey = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+var milestoneDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (p WorkerMilestonePayload) Valid() bool {
+	return p.Version > 0 && milestoneKey.MatchString(p.Key) && milestoneDigest.MatchString(p.Digest) &&
+		strings.TrimSpace(p.Summary) != "" && !strings.ContainsRune(p.Summary, 0) && utf8.RuneCountInString(p.Summary) <= 240
+}
+
 type WorkerQuestionPayload struct {
 	SessionRef       string         `json:"session_ref,omitempty"`
 	QuestionID       string         `json:"question_id,omitempty"`
@@ -236,6 +255,7 @@ type Job struct {
 
 const (
 	WorkerRunning         = "worker_running"
+	WorkerMilestone       = "worker_milestone"
 	WorkerQuestion        = "worker_question"
 	WorkerResume          = "worker_resume"
 	WorkerCancel          = "worker_cancel"
@@ -528,6 +548,7 @@ type Message struct {
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`
 	Usage                       *WorkerUsage        `json:"usage,omitempty"`
+	WorkerMilestoneSupported    bool                `json:"worker_milestone_supported,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`
 	RemoveWorkspace             bool                `json:"remove_workspace,omitempty"`
 	Path                        string              `json:"path,omitempty"`

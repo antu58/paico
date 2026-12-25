@@ -7,7 +7,7 @@ import (
 
 // Snapshot volatile facts at issue time. A callback can lose, not gain, tools.
 type toolFacts struct {
-	connectors, received, save bool
+	connectors, received, milestone, save bool
 }
 
 type toolRule struct {
@@ -18,6 +18,9 @@ type toolRule struct {
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
+	if p.mode == "milestone" {
+		return []toolRule{{true, true, []string{"send_to_bot", "dispatch_worker"}}}
+	}
 	return []toolRule{
 		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
 		{p.upkeep || f.save && p.original, false, []string{"remember_fact", "forget_fact"}},
@@ -30,6 +33,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.workspace, false, []string{"list_tasks"}},
 		{p.internal, false, []string{"list_mcp_actions", "call_mcp_tool", "list_collaborations", "create_task", "list_schedules"}},
 		{p.internal && f.received, false, []string{"reply_collaboration"}},
+		{p.internal && f.milestone, false, []string{"publish_milestone"}},
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
 		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
 			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
@@ -41,7 +45,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 
 func (c *callContext) issueTools(payload map[string]any) {
 	c.Tools = &toolFacts{connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
-		save: payload["owner_memory_write"] == true}
+		milestone: payload["can_publish_milestone"] == true, save: payload["owner_memory_write"] == true}
 	names := []string{}
 	for _, rule := range policyMatrix(*c, *c.Tools) {
 		if rule.allowed {
@@ -71,7 +75,7 @@ func (a *app) authorizeTool(ctx context.Context, c callContext, name string) con
 	if f == nil {
 		p := map[string]any{}
 		runtimeToolHints(ctx, a.db, p, c.Actor.UserID, c.Bot, c.Session, c.Turn)
-		f = &toolFacts{connectors: p["has_connectors"] == true, received: p["has_received_collaborations"] == true, save: true}
+		f = &toolFacts{connectors: p["has_connectors"] == true, received: p["has_received_collaborations"] == true, milestone: p["can_publish_milestone"] == true, save: true}
 	}
 	for _, rule := range policyMatrix(c, *f) {
 		if rule.allowed && slices.Contains(rule.names, name) {

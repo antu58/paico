@@ -240,7 +240,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		}
 		{
 			key = id()
-			root, parent, depth := validateCollaborationParents(ctx, t, user, call.Session, call.Turn, to)
+			root, parent, depth := validateCollaborationParents(ctx, t, user, call.delegationParent(ctx, t), to)
 			origin := call.origin()
 			if root == "" {
 				root = key
@@ -290,9 +290,15 @@ func requireCardBudget(ctx context.Context, t *sql.Tx, user, root string) {
  AND NOT EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND root_id=$2 AND kind='request' OFFSET 15)`, user, root), 409, "card budget exceeded")
 }
 
-func validateCollaborationParents(ctx context.Context, t *sql.Tx, user, session, turn, to string) (root, parent string, depth int) {
+func (c callContext) delegationParent(ctx context.Context, t *sql.Tx) string {
+	if c.WorkspaceWriteMode == "milestone" {
+		return c.host.card.Parent
+	}
+	return turnCollaboration(ctx, t, c.Actor.UserID, c.Session, c.Turn)
+}
+
+func validateCollaborationParents(ctx context.Context, t *sql.Tx, user, owner, to string) (root, parent string, depth int) {
 	var status string
-	owner := turnCollaboration(ctx, t, user, session, turn)
 	err := t.QueryRowContext(ctx, `SELECT root_id,id,depth,status FROM task_cards WHERE user_id=$1 AND id=$2`, user, owner).Scan(&root, &parent, &depth, &status)
 	if err == sql.ErrNoRows {
 		return "", "", 1

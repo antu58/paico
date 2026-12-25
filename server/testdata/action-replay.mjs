@@ -70,6 +70,7 @@ try {
   await invoke("pais.list");
   await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
+  await invoke("cards.milestone",{card_id:missing,milestone_key:"contract.ready",version:1,digest:"a".repeat(64),summary:"ready"},403);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");
   const schedule=await invoke("schedules.create",{schedule_kind:"cron",cron_expr:"0 10 * * *",content:"check",executor_pai_name:"B"},201);

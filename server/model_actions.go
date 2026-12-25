@@ -34,9 +34,14 @@ type actionContract struct {
 	Required     []string
 	AnyOf, OneOf [][]string
 	Timing       bool
-	Host         bool
-	Internal     bool
-	Upkeep       bool
+	Bridge       bool
+	Targets      map[string]struct {
+		Backend string
+		Fields  []string
+	}
+	Host     bool
+	Internal bool
+	Upkeep   bool
 }
 
 var actionCatalog = func() map[string]actionContract {
@@ -51,6 +56,23 @@ var hostActions = func() map[string]string {
 	for name, op := range actionCatalog {
 		if op.Host {
 			m[op.Backend] = name
+		}
+	}
+	return m
+}()
+
+// Host v1 carries a granted operation, never an arbitrary use_action envelope.
+var bridgeActions = func() map[string]string {
+	m := map[string]string{}
+	for name, op := range actionCatalog {
+		if !op.Bridge {
+			continue
+		}
+		if len(op.Targets) == 0 {
+			m[op.Backend] = name
+		}
+		for _, route := range op.Targets {
+			m[route.Backend] = name
 		}
 	}
 	return m
@@ -171,16 +193,17 @@ func (op actionContract) actionInput(i input) (string, input) {
 		require(body != "", 400, "description: expected work or question")
 		delete(data, "description")
 		delete(data, "to")
-		switch {
-		case target == "owner":
+		kind, _, _ := strings.Cut(target, ":")
+		route := op.Targets[kind]
+		scheduleFields(data, route.Fields...)
+		op.Backend = route.Backend
+		switch kind {
+		case "owner":
 			require(utf8.RuneCountInString(body) <= 4000, 400, "description: expected at most 4000 characters")
-			scheduleFields(data, "task_id", "task_code", "expected_version", "options", "need_callback")
 			require(scheduleBool(data, "need_callback", true), 400, "need_callback: owner requires true")
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
-			return "ask_task", data
-		case strings.HasPrefix(target, "pai:"):
-			scheduleFields(data, "task_id", "task_code", "title", "target_task_id", "target_activity", "target_session_id", "depends_on_id", "need_callback", "attachments")
+		case "pai":
 			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
 			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
 			if data["title"] == nil {
@@ -190,15 +213,12 @@ func (op actionContract) actionInput(i input) (string, input) {
 				data["expect_reply"] = v
 				delete(data, "need_callback")
 			}
-			op.Backend = "send_to_bot"
-		case target == "device" || strings.HasPrefix(target, "device:"):
+		case "device":
 			require(len(body) <= 32768, 400, "description: expected at most 32768 UTF-8 bytes")
-			scheduleFields(data, "task_id", "task_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
 			}
 			data["goal"] = mustJSON(body)
-			op.Backend = "dispatch_worker"
 		default:
 			fail(400, "invalid target")
 		}

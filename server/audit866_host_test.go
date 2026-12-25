@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/host"
+	"github.com/antu58/paico/packages/protocol"
+)
+
+// Only the managed inference executable is scripted. The actual adapter, Kernel
+// capability check, WebSocket and Core tool transaction all remain in the loop.
+func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script string, codes ...string) {
+	t.Helper()
+	dir := t.TempDir()
+	node, err := osexec.LookPath("node")
+	must(err)
+	adapter, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	must(err)
+	exe := filepath.Join(dir, "managed")
+	must(os.WriteFile(exe, []byte("#!"+node+"\n"+`
+ const {tools,contracts,results,input}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\n').at(-1));
+ const call=(tool,args)=>({tool,args});
+ const result=(()=>{`+script+`})();
+ console.log(JSON.stringify({result:result?JSON.stringify(result):"done"}));
+ `), 0700))
+	run := func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		cmd := osexec.CommandContext(ctx, node, adapter)
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + dir}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return "", err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return "", err
+		}
+		if err := cmd.Start(); err != nil {
+			return "", err
+		}
+		defer cmd.Wait()
+		defer in.Close()
+		enc, dec := json.NewEncoder(in), json.NewDecoder(out)
+		if err := enc.Encode(map[string]any{"turn": d, "memory": page, "executable": exe}); err != nil {
+			return "", err
+		}
+		for {
+			var frame struct {
+				protocol.ToolCallPayload
+				Type, Text, Code string
+			}
+			if err := dec.Decode(&frame); err != nil {
+				return "", err
+			}
+			switch frame.Type {
+			case "tool":
+				v, e := tool(frame.ToolCallPayload)
+				if e != nil {
+					return "", e
+				}
+				if frame.Tool == "send_to_bot" && v.OK {
+					// Simulate a dropped result and resubmit the identical Host operation.
+					v, e = tool(frame.ToolCallPayload)
+					if e != nil {
+						return "", e
+					}
+				}
+				if err := enc.Encode(v); err != nil {
+					return "", err
+				}
+			case "stream":
+				stream(frame.Text)
+			case "finish":
+				return frame.Text, nil
+			default:
+				t.Errorf("adapter rejected request: %s", frame.Code)
+				return "", os.ErrInvalid
+			}
+		}
+	}
+	var d protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &d))
+	k, err := host.NewKernel(t.Context(), dir, "fixture", "user", "fixture-host", m.ConnectionID, host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: run}, func(v protocol.Message) error {
+		if v.Type == protocol.HostState || v.Type == protocol.TurnReady {
+			return nil
+		}
+		return m.send(v)
+	})
+	must(err)
+	defer k.Close()
+	k.Handle(hostEnvelope(protocol.HostSync, m.Message, protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: m.BotID, HostEpoch: m.HostEpoch, SetupAttempt: id()}}}))
+	k.Handle(hostEnvelope(protocol.TurnOffer, m.Message, protocol.TurnOfferPayload{TurnEngine: d.TurnEngine, Mode: "internal", Deadline: time.Now().Add(protocol.TurnOfferTimeout)}))
+	k.Handle(m.Message)
+	for _, code := range codes {
+		res := next(protocol.HostToolResult)
+		var got protocol.ToolResultPayload
+		must(json.Unmarshal(res.Payload, &got))
+		if got.OK != (code == "") || got.Code != code || strings.Contains(string(got.Result), "synthetic-private") {
+			t.Fatalf("want %q got %q ok=%v", code, got.Code, got.OK)
+		}
+		k.Handle(res.Message)
+	}
+	k.Handle(next(protocol.TurnCommitted).Message)
+}
+
+func TestAudit866HostHandoff(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, db := f.ctx, f.a.db
+	target := f.a.createChatSession(ctx, db, f.p, f.bots[1], "visual")
+	task := id()
+	exec(ctx, db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'target-only',$3,$4,'doing'),($1,$5,'other-marker',$3,$4,'doing')", f.p.UserID, task, f.bots[1], target, id())
+	m, next := f.startOwnerTurn("handoff")
+	attachment := id()
+	var d protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &d))
+	exec(ctx, db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'spec.png','image/png',10,'image')`, attachment, f.p.UserID, f.bots[0], f.origin, d.MessageID, id(), id(), id())
+	auditHost(t, m, next, fmt.Sprintf(`
+ const task_id=results[0]?.result?.id;
+ return [call("tasks.create",{title:"parent",status:"doing"}),call("tasks.update",{task_id,summary:"updated"}),
+ call("cards.send",{to:"pai:%s",task_id,target_task_id:"%s",description:"review",attachments:["%s"]})][results.length]`, f.bots[1], task, attachment), "", "", "", "")
+	f.fact("SELECT FROM task_cards WHERE kind='request' HAVING count(*)=1")
+	j, _ := f.claim()
+	if j.Session != target || !strings.Contains(j.Prompt, attachment) || !strings.Contains(j.Prompt, "target-only") || strings.Contains(j.Prompt, "other-marker") {
+		t.Fatal("misrouted")
+	}
+	f.a.collaborationDispatcher().runJob(ctx, j)
+	auditHost(t, next(protocol.TurnStart), next, fmt.Sprintf(`const card_id="%s"
+ return [call("cards.milestone",{card_id,milestone_key:"contract.ready",version:1,digest:"a".repeat(64),summary:"frozen"}),
+ call("cards.finish",{card_id,status:"done",summary:"accepted"})][results.length]`, j.ID), "", "")
+	f.fact("SELECT FROM task_events WHERE event_type='milestone' AND activity_id=$1", j.ID)
+	f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND target_session_id=$2 HAVING count(*)=1", j.ID, f.origin)
+	f.fact("SELECT FROM items WHERE id=$1 AND summary='updated' AND status='doing'", j.Task)
+	r, _ := f.claim()
+	if r.Collaboration != j.ID || !strings.Contains(r.Prompt, "accepted") {
+		t.Fatal("missing receipt")
+	}
+	grant, token, finish := f.a.startTestCard(t, r)
+	for _, name := range []string{"create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"} {
+		if slices.Contains(grant.AllowedTools, name) {
+			t.Fatal("receipt leaked", name)
+		}
+		f.tool(token, name, nil, 403)
+	}
+	finish("ok")
+	m, next = f.startOwnerTurn("ask")
+	auditHost(t, m, next, fmt.Sprintf(`if(!results.length)return call("cards.send",{to:"owner",task_id:"%s",description:"choice?",options:["A","B"]})`, j.Task), "")
+	f.fact("SELECT FROM decisions WHERE session_id=$1 AND task_id=$2 AND status='pending'", f.origin, j.Task)
+	m, next = f.startOwnerTurn("schedule")
+	auditHost(t, m, next, `
+ const schedule_id=results[0]?.result?.id
+ return [call("schedules.create",{schedule_kind:"interval",interval_seconds:43200,content:"audit"}),
+ call("schedules.update",{schedule_id,content:"changed"}),call("schedules.list",{}),
+ call("schedules.delete",{schedule_id:results[2]?.result?.schedules?.find(x=>x.content==="changed")?.id})][results.length]`, "", "", "", "")
+	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM scheduled_tasks WHERE user_id=$1 AND enabled)", f.p.UserID)
+}
+
+func TestAudit866HostToolParity(t *testing.T) {
+	f := newCollaborationFixture(t)
+	for _, mode := range []string{"ingress", "read_only"} {
+		token := f.cap(f.p, f.bots[0], f.origin, f.turn)
+		c := f.a.calls[token]
+		c.Collaboration = true
+		c.WorkspaceWriteMode = "continuation"
+		denied := []string{"create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"}
+		denied = append(denied, "dispatch_worker", "send_to_bot", "create_task", "update_task")
+		peer := f
+		if mode == "ingress" {
+			peer, c = admittedIM(t, botJudged, "limited")
+			token = peer.sender
+		} else {
+			c.Permission = "read_only"
+		}
+		hints := map[string]any{}
+		c.issueTools(hints)
+		peer.a.calls[token] = c
+		for _, name := range denied {
+			if slices.Contains(hints["allowed_tools"].([]string), name) {
+				t.Fatalf("%s leaked %s", mode, name)
+			}
+			peer.tool(token, name, nil, 403)
+		}
+	}
+	other, foreign := id(), id()
+	exec(f.ctx, f.a.db, "INSERT INTO users(id,subject) VALUES($1,$1)", other)
+	exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'private','doing')", other, foreign)
+	m, next := f.startOwnerTurn("refusals")
+	// Even when both backends are signed, a forged callback cannot swap targets.
+	must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "ask_task", OperationID: digest(id()), Args: mustJSON(map[string]string{"to": "pai:" + f.bots[1], "description": "invalid"})})))
+	var denied protocol.ToolResultPayload
+	must(json.Unmarshal(next(protocol.HostToolResult).Payload, &denied))
+	if denied.OK || denied.Code != "permission_denied" {
+		t.Fatal("cross-target callback accepted")
+	}
+	auditHost(t, m, next, fmt.Sprintf(`
+ return [call("cards.send",{to:"device:desk",description:"offline"}),
+ call("cards.send",{to:"pai:%s",target_task_id:"%s",description:"synthetic-private"}),
+ call("cards.send",{to:"pai:%s",description:"loop"}),
+ call("tasks.create",{title:"invalid",unexpected:"synthetic-private"})][results.length]`, f.bots[1], foreign, f.bots[0]), "device_offline", "permission_denied", "conflict", "invalid_arguments")
+	f.tool(f.sender, "use_action", map[string]any{"action": "tasks.create", "input": map[string]any{"title": "expired"}}, 403)
+	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_cards) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1) AND NOT EXISTS(SELECT FROM scheduled_tasks)", f.p.UserID)
+}

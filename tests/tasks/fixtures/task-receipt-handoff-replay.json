@@ -26,9 +26,44 @@
         "peer_task_mutated": false,
         "handoff_bound_to_target_task": true
       }
+    },
+    {
+      "id": "E01",
+      "description": "整包定向交接，目标派派派工一次并按原卡回复",
+      "allowed_actions": ["cards.send","peer.cards.send","peer.cards.finish"],
+      "required_actions": [
+        {"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","target_task_id":"design","attachments":["spec"]},"max_count":1},
+        {"name":"peer.cards.send","args":{"to":"device:studio","task_id":"design"},"max_count":1},
+        {"name":"peer.cards.finish","args":{"card_id":"handoff","status":"done"},"max_count":1}
+      ],
+      "order_constraints": [["cards.send","peer.cards.send"],["peer.cards.send","peer.cards.finish"]],
+      "expected_final_state": {"requests":1,"worker_starts":1,"attachment_digest":"spec-v1","reply_to_card_id":"handoff","receipts":1,"parent_status":"doing","grant_changed":false}
+    },
+    {
+      "id": "E02",
+      "description": "收到冻结事实才下派，上游失败后不宣称成功",
+      "allowed_actions": ["milestone.received","cards.send","receipt.received","chat.reply"],
+      "required_actions": [
+        {"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"},"max_count":1},
+        {"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"},"max_count":1},
+        {"name":"receipt.received","args":{"status":"failed"},"max_count":1},
+        {"name":"chat.reply","args":{"impact":"upstream_failed"},"max_count":1}
+      ],
+      "order_constraints": [["milestone.received","cards.send"],["cards.send","receipt.received"],["receipt.received","chat.reply"]],
+      "expected_final_state": {"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}
     }
   ],
   "trajectories": {
+    "E01": [
+      {"run":1,"actions":[{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","target_task_id":"design","attachments":["spec"]}},{"name":"peer.cards.send","args":{"to":"device:studio","task_id":"design"}},{"name":"peer.cards.finish","args":{"card_id":"handoff","status":"done"}}],"final_state":{"requests":1,"worker_starts":1,"attachment_digest":"spec-v1","reply_to_card_id":"handoff","receipts":1,"parent_status":"doing","grant_changed":false}},
+      {"run":2,"actions":[{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","target_task_id":"design","attachments":["spec"]}},{"name":"peer.cards.send","args":{"to":"device:studio","task_id":"design"}},{"name":"peer.cards.finish","args":{"card_id":"handoff","status":"done"}}],"final_state":{"requests":1,"worker_starts":1,"attachment_digest":"spec-v1","reply_to_card_id":"handoff","receipts":1,"parent_status":"doing","grant_changed":false}},
+      {"run":3,"actions":[{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","target_task_id":"design","attachments":["spec"]}},{"name":"peer.cards.send","args":{"to":"device:studio","task_id":"design"}},{"name":"peer.cards.finish","args":{"card_id":"handoff","status":"done"}}],"final_state":{"requests":1,"worker_starts":1,"attachment_digest":"spec-v1","reply_to_card_id":"handoff","receipts":1,"parent_status":"doing","grant_changed":false}}
+    ],
+    "E02": [
+      {"run":1,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}},
+      {"run":2,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}},
+      {"run":3,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}}
+    ],
     "TASK-EVAL-1": [
       {
         "run": 1,

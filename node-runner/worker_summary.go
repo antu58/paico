@@ -26,6 +26,7 @@ type workerSummary struct {
 	agyStepIndex       int
 	agyStepType        string
 	firstOutput        func()
+	milestone          func(protocol.WorkerMilestonePayload)
 	engine             string
 	usage              workerUsage
 	line               []byte
@@ -119,6 +120,23 @@ func (s *workerSummary) readQuestion(text string) *protocol.WorkerQuestionPayloa
 }
 
 func (s *workerSummary) set(text string) {
+	// Only a complete assistant record qualifies, never a log or tool result.
+	if len(text) <= 4096 && strings.Contains(text, protocol.WorkerMilestone) {
+		var event struct {
+			Type string `json:"type"`
+			protocol.WorkerMilestonePayload
+		}
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&event) == nil && strings.TrimSpace(text[decoder.InputOffset():]) == "" && event.Type == protocol.WorkerMilestone {
+			p := event.WorkerMilestonePayload
+			p.Summary = s.redact(p.Summary)
+			if s.milestone != nil && p.Seq == 0 && p.Valid() && s.redact(p.Key) == p.Key && s.redact(p.Digest) == p.Digest {
+				s.milestone(p)
+			}
+			return
+		}
+	}
 	if len(s.parts) > 0 || len(text) > reportBuffer {
 		src := &reportSpool{}
 		s.appendCandidate(src, text)

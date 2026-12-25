@@ -7,10 +7,14 @@
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-1`、`--case T-2` 与 `--case T-3` 验证任务不丢单不复读、前后台互不阻塞，以及主动停止后残留进程数为零（需 `remaining_processes` 观测证据）。
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-4`、`--case T-8`、`--case T-9` 与 `--case T-10` 验证跨派派多级接力、设备原文归动态、同轮结项后新开协作及按 `target_task_id` 定向隔离。
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-5`、`--case T-6`、`--case T-7`、`--case T-11` 与 `--case T-12` 验证离线 409 与结构化建议、原卡审批竞答、周期复用、中文工程路径保留及受限入口遮蔽。
+- [自动] `TestAudit866HostHandoff`：真实 host.mjs stdio → Kernel → Core 完成任务创建/更新、原卡提问、定向委派、显式回复及定时规则增查改删；重放不重复委派，终态只回原会话一次，不关闭父任务。
+- [自动] `TestAudit866HostToolParity`、`node --test runtime/bot-runtime/host.test.mjs`：按签发动作与目标裁剪闭合目录；受限入站、只读协作、回执轮不可见未授权动作，伪造回调、跨账号、错目标与过期授权无副作用；仅透传安全错误码。
+- [自动] `TestAudit866MilestoneOverlap`：上游屏障内实测冻结提交 < 原父会话领取 < 下游读同摘要开工 < 上游退出；期间原活动 running，无待答、无提前回执，退出后独立终态回执仅一份。
+- [自动] `TestAudit866MilestoneFence`、`TestAudit866WorkerMilestone`：父忙不抢占，空闲按序唤醒；同版重放十次仅一次，同版异摘要、低版、取消、旧代、错设备/作业/序号拒绝；上游失败不以里程碑代替结果。设备显式上报不挂起。
 - [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、查/停/引导仅限主人原会话且跨号跨派派拒绝。
 - [自动] `TestDeviceHandoffReceiptHistory`、`TestOwnerDeviceBranches` 与 `Test671FailureReceipt` 验证嵌套回执仅末支给一次最终结论、速败不追加过时等待文字、权限错误不降级。
 - [自动] `TestCardScheduleThousandOccurrences` 验证千次调度去重与周期边界稳定，留足执行超时。
-- [自动] `tests/tasks/evals/task_handoff_eval.py` 加载脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json` 执行 `k=3` 评测，`pass^3 = 1.00` 且越权修改他派任务/覆写设备默认硬红线零触发。
+- [自动] `tests/tasks/evals/task_handoff_eval.py` 加载脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json` 执行 `k=3` 评测，`pass^3 = 1.00` 且越权修改他派任务/覆写设备默认硬红线零触发。E01 验整包目标、附件摘要、原卡与单次派发；E02 只在冻结后并行下派，禁止提前 finish、确认卡或轮询冒充并发。
 - [自动] `tests/tasks/ui/verify_tasks_browser.py` 在独立完整本机栈验证任务列表、重开、协作与设备派工界面闭环。
 - [实拍复核] `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs` 与 `tests/tasks/ui/task-return-browser.audit.cjs` 逐张核对深浅宽窄布局、永久编号、重开动态与触控返回。
 - [实拍复核] `tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs` 与 `tests/tasks/ui/worker-cancel-browser.audit.cjs` 核对运行标记无 2px 虚假进度线、跨派协作卡与审批/取消反馈。

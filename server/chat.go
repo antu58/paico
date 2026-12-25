@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -16,6 +17,9 @@ func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, us
 		EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND to_bot_id=$2 AND target_session_id=$3 AND turn_id=$4 AND kind='request' AND from_kind='pai' AND status='running')`,
 		user, bot, session, turn).Scan(&connectors, &received))
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
+	if received {
+		payload["can_publish_milestone"] = exists(ctx, t, "SELECT"+milestoneFrom+milestoneLive+" AND c.user_id=$1 AND c.target_session_id=$2 AND c.turn_id=$3", user, session, turn)
+	}
 }
 
 func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input, tool string) {
@@ -77,7 +81,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			}
 		}
 	}
-	if call.IngressID != "" {
+	if pass.mode == "milestone" {
+		require((i["task_id"] == nil || i.str("task_id") == call.SourceTaskID) && i["task_code"] == nil && i["secret_refs"] == nil, 403, "milestone scope")
+		i["task_id"] = jsonString(call.SourceTaskID)
+	} else if call.IngressID != "" {
 		switch tool {
 		case "ask_task", "update_task", "dispatch_worker", "send_to_bot", "run_on_node":
 			require(i["task_id"] == nil || i.str("task_id") == call.SourceTaskID, 403, "request task mismatch")
@@ -108,7 +115,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	require(!protocol.IsMemoryTool(tool), 403, "local memory only")
 
 	// A lost response must not replay an attempted side effect.
-	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
+	if pass.mode != "milestone" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
 		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
 	}
 
@@ -192,6 +199,14 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4", p.UserID, bot, call.Session, worker), 403, "task access denied")
 		a.inspectWorkerProgress(w, ctx, call, worker)
 		return
+	case "publish_milestone":
+		var v protocol.WorkerMilestonePayload
+		require(modelAction && json.Unmarshal(mustJSON(i), &v) == nil && v.Valid(), 400, "invalid milestone")
+		tx(ctx, a.db, func(t *sql.Tx) {
+			require(a.recordMilestone(ctx, t, p.UserID, i.str("card_id"), v, &call, "", ""), 409, "milestone conflict")
+		})
+		jsonOut(w, 200, map[string]bool{"accepted": true})
+		return
 	case "send_to_bot", "list_collaborations", "reply_collaboration":
 		a.collaborationTool(w, ctx, tool, call, i)
 		return
@@ -240,7 +255,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		scheduleFields(i, "online_only")
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only"), pass.direct))
 	case "dispatch_worker":
-		if modelAction {
+		if modelAction || call.host != nil {
 			defer modelDispatchError(w)
 		}
 		var replayed bool

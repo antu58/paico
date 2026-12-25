@@ -124,7 +124,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
 	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return d.claimMilestone(ctx)
 	}
 	must(err)
 	var job *collaborationJob
@@ -302,6 +302,14 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			if !d.app.hostOwns(ctx, t, h.n, h.frame) || !h.live(ctx, t) {
 				return
 			}
+		}
+		if j.Kind == "milestone" {
+			// Internal wake: release only the parent session, never settle the source.
+			ok, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, chatModelReply{}, true)
+			if ok {
+				streamStatus = "completed"
+			}
+			return
 		}
 		var expired bool
 		var state string

@@ -698,6 +698,8 @@ type connection struct {
 	discovery    *agentDiscovery
 	progress     bool
 	workerUsage  bool
+	milestones   bool
+	milestoneSeq int64
 	*host.Connection
 }
 
@@ -1258,6 +1260,8 @@ launchStep:
 		}
 		defer injection.close()
 		promptJob.Task += injection.prepare()
+	} else if conn.milestones {
+		promptJob.Task += "\nworker_milestone: optional standalone JSON assistant message for a frozen contract, not completion or a question. Fields: type=worker_milestone, milestone_key (e.g. contract.ready), version (positive increasing integer), digest (64 lowercase hex), summary (1–240 characters, no secrets)."
 	}
 	args := executionArguments(promptJob, e, files, paths, d)
 	if c.shared != nil && j.AuthKind == "cli_login" && j.Engine == "zcode" {
@@ -1304,6 +1308,18 @@ launchStep:
 		}
 	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
+	if conn.milestones && !withSecrets {
+		result.milestone = func(p protocol.WorkerMilestonePayload) {
+			if stepCtx.Err() != nil {
+				return
+			}
+			_ = conn.SendLatest(protocol.Message{Type: protocol.WorkerMilestone, WorkerID: j.ID, ConnectionID: conn.generation}, func(m *protocol.Message) {
+				conn.milestoneSeq++
+				p.Seq = conn.milestoneSeq
+				m.Payload, _ = json.Marshal(p)
+			})
+		}
+	}
 	defer result.closeReports()
 	result.paths = paths
 	result.injected = injection.matcher
@@ -1725,7 +1741,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if err != nil {
 		return err
 	}
-	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secrets: store, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
+	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secrets: store, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage, milestones: m.WorkerMilestoneSupported}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	child, cancel := context.WithCancel(ctx)

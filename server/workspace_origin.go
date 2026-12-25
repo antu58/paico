@@ -78,6 +78,8 @@ func (c callContext) pass() turnPass {
 		p.upkeep, p.audience = true, originMemory
 	case c.Permission == "full" && c.origin() == originOwner && !background && (c.WorkspaceWriteMode == "" || c.WorkspaceWriteMode == "none"):
 		p.workspace, p.readOnly, p.audience = true, true, originOwner
+	case p.bound && c.WorkspaceWriteMode == "milestone" && c.Collaboration && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.Kind == "milestone":
+		p.mode, p.internal, p.execute = "milestone", true, true
 	case p.bound:
 		p.direct = !background && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct"
 		if p.direct || c.WorkspaceWriteMode == "continuation" &&
@@ -168,6 +170,9 @@ func (c callContext) workspaceLive(ctx context.Context, q querier) bool {
 	switch c.pass().mode {
 	case "ingress":
 		return ingressLive(ctx, q, c)
+	case "milestone":
+		return exists(ctx, q, "SELECT"+milestoneFrom+milestoneLive+" AND c.user_id=$1 AND c.id=$2 AND s.bot_id=$3 AND s.id=$4 AND s.active_turn_id=$5",
+			c.Actor.UserID, c.host.card.Collaboration, c.Bot, c.Session, c.Turn)
 	case "continuation":
 		origin, kind, _ := continuationSource(ctx, q, c)
 		return origin == c.RootOrigin && (kind == "device_result") == c.AllowOwnerWorkerMemorySave
@@ -188,6 +193,11 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	call.AllowOwnerWorkerMemorySave = false
 	call.RootOrigin, call.WorkspaceWriteMode = call.origin(), "none"
 	if !call.pass().bound || bindIngress(ctx, t, call) {
+		return
+	}
+	if call.host != nil && call.host.card != nil && call.host.card.Kind == "milestone" {
+		call.RootOrigin, call.WorkspaceWriteMode, call.SourceTaskID = originOwner, "milestone", call.host.card.Task
+		requireWorkspaceTurn(ctx, t, *call)
 		return
 	}
 	if call.Collaboration || call.Scheduled {

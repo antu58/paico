@@ -417,7 +417,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,41);
+  assert.equal(Object.keys(catalog).length,42);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -432,6 +432,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const sample=f=>f.enum?.[0]??({string:"value",integer:1,boolean:false,object:{},array:["x"]})[f.type];
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
+    if(action==="cards.milestone")input.digest="a".repeat(64);
     if(input.activity)input.activity="a".repeat(32);
     if(input.paths)input.paths=["/sample.txt"];
     if(action==="secrets.save")Object.assign(input,{name:"BUILD_KEY",value:"fixture"});
