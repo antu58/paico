@@ -41,31 +41,43 @@ data class MemoryUpdate(val added: Int, val edited: Int, val removed: Int) {
     }
 }
 
-// Never retain free text or card fields from a memory event.
+// Validate before Message.from can default a missing status to sent. Keep no body or cards on a pill.
 internal fun JsonObject.sessionMessages(key: String, session: String) = rows(key).mapNotNull { row ->
-    if (row.str("role") != "system" || row["memory_update"]?.isJsonNull != false) return@mapNotNull Message.from(row)
+    if (row.str("role") != "system" || row.obj("engine_switch") != null) return@mapNotNull Message.from(row)
+    val memory = row["memory_update"]?.isJsonNull == false
+    val summarized = row.obj("context_compaction")?.get("summarized_messages")
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()?.takeIf { it > 0 }
+    if (!memory && summarized == null) {
+        // Discard empty malformed rows before deduplication, so a valid replay wins.
+        return@mapNotNull if (row.str("content").isBlank()) null else Message.from(row)
+    }
     val id = row.str("id")
     val time = row.str("created_at")
     if (session.isBlank() || row.str("session_id") != session || id.isBlank() || row.str("status") != "sent" ||
-        row.str("content", "invalid").isNotEmpty() || row["engine_switch"]?.isJsonNull == false ||
+        row["engine_switch"]?.isJsonNull == false ||
         runCatching { Instant.parse(time) }.isFailure) return@mapNotNull null
+    if (!memory) return@mapNotNull Message("system", "", id, createdAt = time, summarizedMessages = summarized)
+    if (row.str("content", "invalid").isNotEmpty()) return@mapNotNull null
     val update = row.obj("memory_update")?.let(MemoryUpdate::from) ?: return@mapNotNull null
     Message("system", "", id, createdAt = time, memoryUpdate = update)
 }
 
-internal fun List<Message>.onlyMemoryInserted(previous: List<Message>, addedRows: Int) =
+internal val Message.hasSystemPill get() = memoryUpdate != null || summarizedMessages != null
+
+internal fun List<Message>.onlyPillsInserted(previous: List<Message>, addedRows: Int) =
     addedRows > 0 && size == previous.size + addedRows &&
-        count { it.memoryUpdate == null } == previous.count { it.memoryUpdate == null }
+        count { !it.hasSystemPill } == previous.count { !it.hasSystemPill }
 
 @Composable
-internal fun MemoryUpdatePill(update: MemoryUpdate, english: Boolean) {
-    val full = update.label(english)
+internal fun SystemMessagePill(message: Message, english: Boolean) {
+    val update = message.memoryUpdate
+    val full = update?.label(english) ?: if (english) "Earlier context summarized" else "已整理较早对话上下文"
     val style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp)
     val measurer = rememberTextMeasurer()
     val inset = with(LocalDensity.current) { 11.dp.roundToPx() }
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val compact = update.allKinds || measurer.measure(full, style).size.width + 2 * inset > constraints.maxWidth
-        Text(if (compact) update.summary(english) else full,
+        val compact = update?.takeIf { it.allKinds || measurer.measure(full, style).size.width + 2 * inset > constraints.maxWidth }
+        Text(compact?.summary(english) ?: full,
             Modifier.background(if (linear.dark) linear.border else linear.surfaceHoverSoft, LinearTokens.pill)
                 .padding(horizontal = 11.dp, vertical = 4.dp)
                 .clearAndSetSemantics { contentDescription = full },

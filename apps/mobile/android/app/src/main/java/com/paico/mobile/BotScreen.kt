@@ -627,7 +627,7 @@ private fun Chat(
                 when {
                     !canScroll -> followBottom = true
                     current == previous -> followBottom = false
-                    followBottom && count > 1 && !latestMessages.onlyMemoryInserted(previousMessages, count - previous.first) ->
+                    followBottom && count > 1 && !latestMessages.onlyPillsInserted(previousMessages, count - previous.first) ->
                         list.requestScrollToItem(count - 1)
                 }
             }
@@ -700,8 +700,8 @@ private fun Chat(
                                 TopicMessageCard(model, conversation, card)
                                 return@Box
                             }
-                            if (message.memoryUpdate != null) {
-                                MemoryUpdatePill(message.memoryUpdate, model.display.english())
+                            if (message.hasSystemPill) {
+                                SystemMessagePill(message, model.display.english())
                                 return@Box
                             }
                             if (message.role == "system") {

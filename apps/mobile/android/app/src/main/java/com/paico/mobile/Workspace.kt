@@ -547,7 +547,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val resource: MessageResource? = null,
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
-                   val topicCard: TopicCard? = null) {
+                   val topicCard: TopicCard? = null, val summarizedMessages: Long? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
@@ -611,6 +611,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
+            summarizedMessages?.let { add("context_compaction", json("summarized_messages" to it)) }
             when (val card = topicCard) {
                 is TopicCard.Context -> add("topic_context", json("source_session_id" to card.source, "proposal_id" to card.proposal, "context_summary" to card.summary))
                 is TopicCard.Split -> add("topic_split", json("proposal_id" to card.proposal, "status" to card.status, "title" to card.title,
@@ -653,11 +654,11 @@ internal val Conversation.waitingQueue: List<Message>
 
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
     val rows = messages.uniqueMessages().filterNot {
-        it.role == "system" && (it.engineSwitch != null || it.memoryUpdate == null && it.text.isBlank())
+        it.role == "system" && (it.engineSwitch != null || !it.hasSystemPill && it.text.isBlank())
     }.groupBy {
         runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH)
     }.toSortedMap().values.flatMapTo(mutableListOf()) { batch ->
-        if (batch.size > 1 && batch.any { it.memoryUpdate != null }) batch.sortedBy { it.id } else batch
+        if (batch.size > 1 && batch.any { it.hasSystemPill }) batch.sortedBy { it.id } else batch
     }
     val users = mutableMapOf<String, Int>()
     val turns = mutableMapOf<String, Int>()
@@ -766,7 +767,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         "user_id" to userId, "is_main" to isMain, "topic_status" to topicStatus,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
-            message.wire().apply { if (message.memoryUpdate != null) addProperty("session_id", id) }
+            message.wire().apply { if (message.hasSystemPill) addProperty("session_id", id) }
         },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,

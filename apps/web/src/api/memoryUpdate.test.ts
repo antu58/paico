@@ -16,7 +16,7 @@ it("memory update uses ordered, bilingual counts and keeps full speech in compac
   expect(memoryLabels({added:0, edited:0, removed:2}, "zh").full).toBe("记忆已更新 · 已移除 2 项");
 });
 
-it("memory update decodes only committed counts, deduplicates pages and deltas, and isolates accounts", async () => {
+it("memory update and context compaction decode only committed counts, deduplicate pages and deltas, and isolate accounts", async () => {
   let user = "owner";
   vi.stubGlobal("sessionStorage", {getItem:(k:string)=>k==="skiff.auth.session"
     ? JSON.stringify({token:user,email:user+"@example.test",expiresAt:Date.now()+900_000}) : null});
@@ -24,22 +24,28 @@ it("memory update decodes only committed counts, deduplicates pages and deltas, 
   const at = "2026-12-01T02:03:04Z";
   const row = {id:"b",session_id:"s",created_at:at,role:"system",status:"sent",content:"",engine_switch:null,
     memory_update:{...counts,body:"PRIVATE"},error:"PRIVATE"};
+  const compact = {...row,id:"c",memory_update:null,context_compaction:{summarized_messages:18,body:"PRIVATE"}};
+  const invalid = [...[undefined,null,false,["sent"],{},"Sent","failed","queued","completed"].map(status=>({status})),
+    {session_id:"other"},{created_at:"bad"},{id:" "},
+    ...[undefined,null,{},[],true,18,"18",{unknown:18},...[null,0,-1,1.5,"18",true,{},[18]]
+      .map(summarized_messages=>({summarized_messages}))].map(context_compaction=>({context_compaction}))];
   const bad = [{status:"failed"},{id:" "},{created_at:"bad"},{session_id:"other"},{content:"PRIVATE"},
     ...[null,{}, {...counts,added:0}, ...[-1,0.5,"2",true,{toString:"3"},Number.MAX_SAFE_INTEGER].map(edited=>({...counts,edited}))]
       .map(memory_update=>({memory_update}))];
-  const session = {id:"s",bot_id:"bot",unread_count:0,last_message_preview:"Normal",next_before_cursor:"older"};
+  const session = {id:"s",bot_id:"bot",unread_count:2,last_message_preview:"Normal",active_turn_id:"turn",next_before_cursor:"older"};
   const normal = {id:"normal",role:"system",created_at:"2026-12-02T00:00:00Z",content:"Normal"};
-  const early = {...row,id:"early",created_at:"2026-11-01T00:00:00Z"};
+  const early = {...compact,id:"early",created_at:"2026-11-01T00:00:00Z"};
   vi.stubGlobal("fetch",async (url:string) => {
     if (url==="/api/me") return Response.json({user_id:user,subject:user});
     if (url==="/api/v1/bot-avatars") return Response.json([]);
     if (url.includes("/sessions/s/messages?")) return Response.json(url.includes("before_cursor=older")
-      ? {items:[row,early,early],next_before_cursor:"next"}
+      ? {items:[compact,row,early,early],next_before_cursor:"next"}
       : {items:[early,{...normal,id:"aa",created_at:at}]});
     if (url.includes("/workspace/delta?")) return Response.json({cursor:"next",session_ids:["s"],
-      sessions:[{...session,changed_message_ids:["a","b"],messages:[row,{...row,id:"a"}]}]});
+      sessions:[{...session,changed_message_ids:["a","b","c"],messages:[compact,row,{...compact,id:"a",content:"PRIVATE"}]}]});
     if (url.includes("/workspace?")) return Response.json({cursor:"first",bots:[{id:"bot",kind:"member"}],
-      sessions:[{...session,messages:user!=="owner"?[normal]:[normal,row,row,
+      sessions:[{...session,messages:user!=="owner"?[normal]:[normal,{...compact,context_compaction:[]},compact,row,row,compact,
+        ...invalid.map((patch,i)=>({...compact,id:"wrong"+i,...patch})),
         {...row,id:"switch",engine_switch:{from_engine:"codex",to_engine:"agy",to_model:"old"},memory_update:null,error:null},
         ...bad.map((patch,i)=>({...row,id:"bad"+i,...patch}))]}]});
     throw Error(url);
@@ -47,27 +53,43 @@ it("memory update decodes only committed counts, deduplicates pages and deltas, 
   const api = (await import("./remote")).createRemoteApi("");
   const first = (await api.load()).sessions[0];
   expect(JSON.stringify(first)).not.toContain("PRIVATE");
-  expect(chatMessages(first.messages).map(m=>m.message_id)).toEqual(["b","normal"]);
+  expect(chatMessages(first.messages).map(m=>m.message_id)).toEqual(["b","c","normal"]);
   expect(chatMessages(first.messages)[0].memory_update).toEqual(counts);
+  expect(chatMessages(first.messages)[1].context_compaction).toEqual({summarized_messages:18});
   const page = (await api.sync!({history:{id:"s",before:"older",through:"aa"}})).sessions[0];
-  expect(chatMessages(page.messages).map(m=>m.message_id)).toEqual(["early","aa","b","normal"]);
+  expect(chatMessages(page.messages).map(m=>m.message_id)).toEqual(["early","aa","b","c","normal"]);
   for(let replay=0;replay<2;replay++) {
     const next = await api.sync!({sessionIds:["s"]});
-    expect(chatMessages(next.sessions[0].messages).map(m=>m.message_id)).toEqual(["early","a","aa","b","normal"]);
-    expect(next.sessions[0]).toMatchObject({unread_count:0,last_message_preview:"Normal"});
+    expect(chatMessages(next.sessions[0].messages).map(m=>m.message_id)).toEqual(["early","a","aa","b","c","normal"]);
+    expect(JSON.stringify(next.sessions[0])).not.toContain("PRIVATE");
+    expect(next.sessions[0]).toMatchObject({unread_count:2,last_message_preview:"Normal",active_turn_id:"turn"});
     expect(collapsedSessionSnapshot(next.sessions[0])).toEqual(collapsedSessionSnapshot(first));
   }
   user = "other";
   expect((await api.load()).sessions[0].messages.map(m=>m.message_id)).toEqual(["normal"]);
 });
 
-it("memory update drops retired status and wrong-owner frames, never pushes a notification", async () => {
+it("context compaction ignores other roles and preserves ordinary system text",async()=>{
+  vi.stubGlobal("sessionStorage",{getItem:()=>JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})});
+  const messages=["user","assistant","system"].map(role=>({id:role,role,session_id:"s",status:"sent",
+    content:"已整理较早对话上下文",created_at:"2026-11-01T00:00:00Z",context_compaction:{summarized_messages:role==="system"?"18":18}}));
+  vi.stubGlobal("fetch",async(url:string)=>Response.json(url==="/api/me"?{user_id:"owner",subject:"owner"}:
+    url.includes("workspace?")?{bots:[{id:"bot",kind:"member"}],sessions:[{id:"s",bot_id:"bot",messages}]}:[]));
+  const api=(await import("./remote")).createRemoteApi("");
+  const session=(await api.load()).sessions[0];
+  expect(chatMessages(session.messages).map(m=>[m.role,m.content,m.context_compaction])).toEqual(
+    messages.map(m=>[m.role,m.content,undefined]));
+});
+
+it("memory update and context compaction drop retired status and wrong-owner frames, never push a notification", async () => {
   const storage = {getItem:()=>JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})};
   vi.stubGlobal("sessionStorage",storage);
   vi.stubGlobal("navigator",{userAgent:"Chrome"});
   const event = {event_id:"cursor",type:"message.created",user_id:"owner",resource_type:"message",resource_id:"row",
     occurred_at:"2026-12-01T00:00:00Z",payload:{session_id:"s",role:"system",memory_update:{added:1,edited:0,removed:0}}};
-  const frames = [{...event,type:"memory.save.status",event_id:"old"},{...event,user_id:"other"},event]
+  const summary = {...event,event_id:"42",resource_id:"m1",payload:{session_id:"s",operation:"insert",role:"system",
+    created_at:event.occurred_at,context_compaction:{summarized_messages:18}}};
+  const frames = [summary,{...summary,event_id:"43"},{...event,type:"memory.save.status",event_id:"old"},{...event,user_id:"other"},event]
     .map(e=>"event: "+e.type+"\ndata: "+JSON.stringify(e)+"\n\n").join("");
   vi.stubGlobal("fetch",async()=>new Response(frames,{headers:{"content-type":"text/event-stream"}}));
   const {subscribeWorkspace,applyNotificationEvent}=await import("./notifications");
@@ -78,7 +100,8 @@ it("memory update drops retired status and wrong-owner frames, never pushes a no
     if(e)received.push([e.resource_id,e.payload]);
     if(e?.event_id==="cursor")stop.abort();
   });
-  expect(received).toEqual([["row",{session_id:"s"}]]);
+  expect(received).toEqual([["m1",{session_id:"s"}],["m1",{session_id:"s"}],["row",{session_id:"s"}]]);
   expect(applyNotificationEvent(workspace,event)).toBe(workspace);
+  expect(eventPush(summary,workspace,false)).toBeUndefined();
   expect(eventPush(event,workspace,false)).toBeUndefined();
 });

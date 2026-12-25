@@ -21,8 +21,10 @@
 - [实拍复核] 用 [隔离包](../../../apps/mobile/android/README.md#定向截图) 分别运行 `SessionTitleUiTest#lightChinese`、`SessionTitleUiTest#darkEnglish`，以可见快捷会话和另一条待处理会话为样本，手机和平板逐张核对列表长按不跳转、原生顶栏、单行输入、计数与键盘无遮挡，生成时橙环和取消清晰，候选可微调，冲突保留输入和最新标题，保存后仍在原会话。
 - [人工必核] 以隔离账号从列表长按、记录菜单、当前会话更多、平板后台标签长按编辑，检查 TalkBack 动作和播报、窄屏大字和中文输入法选词。另端改名后核对同步原位刷新，显式覆盖前不写入；删除、撤权或换账号后旧请求不可写回。比较消息、未读、滚动、草稿、标签及顺序均不变。
 
-## 会话记忆更新
+## 会话整理与记忆更新
 
+- [自动] `MemoryUpdateTest` 回放主会话和话题的工作台、增量和重叠分页。只认显式 system、sent、context_compaction.summarized_messages 为正整数的消息；缺失、空、错型、零、负数、小数、字符串、布尔、未知字段、其他角色或状态、旧正文均不触发。无状态的 message.created 只触发回读，乱序与重连按消息 ID 去重，同数不同 ID 独立，同刻按 ID 排序，先到的空坏行不遮住同 ID 的有效整理消息。旧引擎切换保留原数据，有效记忆提示优先。切号切会话不串数据，不改预览、未读、思考计时、活跃轮和流式回复。
+- [实拍复核] 隔离包 `MemoryUpdateUiTest#conversationPills` 在窄屏与宽屏、深浅色中英文和大字下逐图核对「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、柔灰居中，无数字、头像、时间、操作、动画、进度、Toast 或遮挡。`MemoryUpdateUiTest#contextPosition` 检查长历史在底部与中途插入后阅读位置、焦点和草稿稳定。
 - [自动] `(cd apps/mobile/android && ./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.MemoryUpdateTest)` 验证空正文系统消息按添加、更正、移除顺序显示净数量，省零，三类汇总；拒绝异常、无变化、失败、旧保存事件和串会话数据。重复、乱序、分页、切号和重连回读均不重复、不改变预览或未读，不结束流式回复。同一时刻有记忆消息时整组按消息 ID 排序，其余同刻保持原序。空系统消息不留横线，单独插入记忆消息不触发滚底。
 - [实拍复核] 独立测试包在手机和宽屏分栏运行 `MemoryUpdateUiTest#conversationPills`，逐张核对浅深色、中英和大字下胶囊相对聊天列居中、窄列自动汇总及换行、读屏保留明细，切会话后无残留，流式正文完整，无操作入口、顶部提示或 Toast。
 - [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对 14 种必需事件均存在且允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，授权后的记忆列表及单条回读可用。

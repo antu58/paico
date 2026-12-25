@@ -160,11 +160,15 @@ function messageTime(message: Message) {
   return Number.isFinite(ms) ? ms * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6)) : 0;
 }
 
+export function isSystemNote(m: Message) {
+  return m.role === "system" && !!(m.memory_update || m.context_compaction);
+}
+
 export function chatMessages(messages: readonly Message[], liveReply?: Message): Message[] {
   const rows = messages.filter(m => m.role !== "system" || !m.engine_switch);
   // Replayed updates may share a timestamp with ordinary rows. Break the
   // entire tie by ID, preserving legacy turn order at other timestamps.
-  const updates = new Set(rows.filter(m=>m.memory_update).map(messageTime));
+  const updates = new Set(rows.filter(isSystemNote).map(messageTime));
   rows.sort((a,b) => {
     const time = messageTime(a);
     return time - messageTime(b) || (updates.has(time) ? a.message_id.localeCompare(b.message_id) : 0);

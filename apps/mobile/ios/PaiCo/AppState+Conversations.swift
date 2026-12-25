@@ -179,10 +179,10 @@ extension AppState {
         var cursor = before
         var page = ItemsPage<ChatMessage>(items: [])
         repeat {
-            let part: ItemsPage<ChatMessage> = try await repository.get(path + (cursor.isEmpty ? "" : "&before_cursor=" + HTTPClient.segment(cursor)))
+            let part: ItemsPage<TranscriptRow> = try await repository.get(path + (cursor.isEmpty ? "" : "&before_cursor=" + HTTPClient.segment(cursor)))
             try Task.checkCancellation()
             if cursor == before { page.draft_attachments = part.draft_attachments }
-            page.items.insert(contentsOf: part.items, at: 0)
+            page.items.insert(contentsOf: part.items.compactMap(\.message), at: 0)
             page.next_before_cursor = part.next_before_cursor ?? ""
             guard let target, !page.items.contains(where: { $0.id == target }),
                   let next = page.next_before_cursor, !next.isEmpty, next != cursor else { break }

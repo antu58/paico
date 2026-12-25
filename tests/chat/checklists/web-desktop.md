@@ -24,6 +24,8 @@
 - [自动] `apps/web/src/components/ModelPicker.test.tsx` 与 `apps/web/src/api/chatStreams.test.ts` 验证模型档位双语、未知来源不冒用品牌与连续正文增量隔离。
 - [自动] `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'memory update'` 验证工作台、历史分页与消息增量按消息 ID 去重，空正文保留，乱序按时间展示，同刻含记忆更新时按 ID 排序，跨多页重叠只显示一次。只有成功的系统消息可显示非零数量，负数、缺项、失败、普通系统消息、旧提示及派派详情失效事件均不触发。跨账号、会话隔离，重连和回前台不重复，不打断同一流式气泡、不滚动抢焦点、不改预览或未读、不弹通知。
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐张检查 Chrome 与 Electron 浅深、中英文、分栏与窄列大字。胶囊相对聊天列居中，前后留白，单类、双类按添加、更正、移除排列，三类或宽度不足显示合计，读屏含完整分类。文字自然换行，无裁切、图标、操作栏或重复提示。
+- [自动] `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'context compaction'` 只接受本会话明确 system、sent 且 context_compaction.summarized_messages 为正整数的消息。缺失、null、未知字段、零、负数、小数、字符串、布尔、数组、对象错型和正文相同的普通消息均不误显。SSE 仅触发回读，历史、工作台、增量和重连按消息 ID 去重，同数不同 ID 分开、同刻按 ID 排序。切号切会话不串数据，保留记忆、流式气泡、思考计时、预览、未读、焦点及阅读位置，不弹提示。
+- [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐图检查 Chrome 和 Electron 主会话、话题、中英文深浅色与窄宽大字。「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、同色、相对聊天列居中，不裁切，只有静态文字，无数量、时间、头像、动画、操作或加载态。长历史底部和阅读中插入均不抢焦点或主动滚动。
 - [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆变化仍使旧的详情读取失效。
 
 ## 文件引用卡异地预览与下载

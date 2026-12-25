@@ -11,6 +11,11 @@ class MemoryUpdateTest {
             "created_at" to "2026-12-25T09:00:00Z",
             "memory_update" to json("added" to added, "edited" to edited, "removed" to removed))
 
+    private fun compact(id: String = "m", count: Any? = 18) = update(id).apply {
+        remove("memory_update")
+        add("context_compaction", json("summarized_messages" to count))
+    }
+
     private fun session(vararg rows: JsonObject) = json("id" to "s", "bot_id" to "b", "active_turn_id" to "t",
         "last_message_preview" to "hello", "messages" to rows)
 
@@ -47,6 +52,78 @@ class MemoryUpdateTest {
         assertEquals(chat.messages, Conversation.from(chat.wire()).messages)
     }
 
+    @Test fun contextCompletionRequiresExplicitSuccessAndInteger() {
+        fun visible(row: JsonObject) = chatTimeline(Conversation.from(session(row)).messages, null)
+        val bad = listOf(null, false, true, 0, -2, 1.5, "1", json(), json("unknown" to 18), listOf(1))
+        val invalid = bad.map { compact(count = it) } +
+            bad.map { compact().apply { add("context_compaction", gson.toJsonTree(it)) } } +
+            listOf("status", "context_compaction").map { compact().apply { remove(it) } } +
+            listOf("failed", "queued", "Sent", "unknown", "", null, listOf("sent")).map { compact().apply { add("status", gson.toJsonTree(it)) } } +
+            compact().apply { addProperty("session_id", "other") }
+        invalid.forEach { assertTrue(it.toString(), visible(it).isEmpty()) }
+        for (role in listOf("user", "assistant", "unknown")) {
+            val text = compact().apply { addProperty("role", role); addProperty("content", "hello") }
+            assertEquals(Message.from(text), visible(text).single())
+        }
+        val plain = compact(count = true).apply { addProperty("content", "Earlier context summarized") }
+        assertEquals(Message.from(plain), visible(plain).single())
+        val note = compact().apply { addProperty("content", "private-marker"); addProperty("turn_id", "private-marker") }
+        for (main in listOf(true, false)) {
+            val chat = Conversation.from(session(compact(count = "bad"), note, compact("second"), update("memory"))
+                .apply { addProperty("is_main", main) })
+            assertFalse(chat.wire().toString().contains("private-marker"))
+            val rows = chatTimeline(chat.messages, null)
+            assertEquals(listOf("m", "memory", "second"), rows.map { it.id })
+            assertTrue(rows.all { it.text.isEmpty() })
+            assertEquals(MemoryUpdate(1, 0, 0), rows[1].memoryUpdate)
+            assertEquals(chat.messages, Conversation.from(chat.wire()).messages)
+        }
+    }
+
+    @Test fun engineSwitchAndMemoryTakePriority() {
+        val engine = compact("switch").apply { add("engine_switch", gson.toJsonTree(EngineSwitch("codex", "agy", "legacy"))) }
+        val memory = update().apply { add("context_compaction", compact()["context_compaction"]) }
+        val rows = Conversation.from(session(engine, memory)).messages
+        assertEquals(Message.from(engine), rows.first())
+        assertEquals(Conversation.from(session(update())).messages, chatTimeline(rows, null))
+    }
+
+    @Test fun contextEventsOnlyInvalidateAndReadBack() {
+        val payload = compact().apply {
+            listOf("id", "content", "status").forEach { remove(it) }
+            addProperty("operation", "insert")
+        }
+        val cursor = EventCursor("owner")
+        val initial = session(Message("user", "hello", "u", turnId = "t").wire())
+        var workspace = mergeWorkspace(Workspace(), json("sessions" to listOf(initial)), full = true)
+        val start = LiveChatStreams().accept(WorkspaceEvent("40", "chat.stream.start", "s",
+            json("session_id" to "s", "bot_id" to "b", "turn_id" to "t", "seq" to 0)), now = 1000)
+        val live = start.accept(WorkspaceEvent("41", "chat.stream.delta", "s",
+            json("session_id" to "s", "bot_id" to "b", "turn_id" to "t", "seq" to 1, "delta" to "typing")))
+        for (id in listOf("42", "43")) {
+            val frame = SseFrame("message.created", id, json("event_id" to id, "type" to "message.created",
+                "user_id" to "owner", "resource_type" to "message", "resource_id" to "m", "payload" to payload).toString())
+            assertNull(EventCursor("other").accept(frame))
+            val event = cursor.accept(frame)!!
+            assertTrue(event.invalidatesWorkspace())
+            assertEquals("m", event.resourceId)
+            assertEquals(NotificationCenterState(), NotificationCenterState().event(event))
+            val changed = session(compact(), compact("a"), compact()).apply {
+                add("changed_message_ids", gson.toJsonTree(listOf(event.resourceId, "a")))
+            }
+            workspace = mergeWorkspace(workspace, json("sessions" to listOf(changed), "session_ids" to listOf("s")))
+            val chat = workspace.sessions.single()
+            assertEquals("hello", chat.preview)
+            assertFalse(chat.unread)
+            assertEquals("t", chat.activeTurnId)
+            assertEquals(1000L, start.reconcile(workspace.sessions, emptyMap(), start.activeTurns).entries["s"]?.thinkingSince)
+            val reply = live.reconcile(workspace.sessions, emptyMap(), live.activeTurns).message("s")
+            val rows = chatTimeline(chat.messages, reply)
+            assertEquals(listOf("u", "a", "m", "stream-t"), rows.map { it.id })
+            assertEquals("typing", rows.last().text)
+        }
+    }
+
     @Test fun mixedTiesAndEmptyRows() {
         val date = "2026-12-25T09:00:00Z"
         fun line(id: String) = Message("assistant", "hello", id, createdAt = date).wire()
@@ -63,12 +140,15 @@ class MemoryUpdateTest {
         val live = Message("assistant", "typing", "live")
         val before = listOf(ask, live)
         val after = listOf(ask, note, live)
-        assertTrue(after.onlyMemoryInserted(before, 1))
-        assertTrue(after.reversed().onlyMemoryInserted(before, 1))
-        assertFalse(after.onlyMemoryInserted(before, 2))
-        assertFalse(after.onlyMemoryInserted(listOf(ask), 2))
-        assertFalse(after.onlyMemoryInserted(after, 0))
-        assertFalse((before + live.copy(id = "reply")).onlyMemoryInserted(before, 1))
+        assertTrue(after.onlyPillsInserted(before, 1))
+        val both = after + Conversation.from(session(compact("other"))).messages
+        assertTrue(both.onlyPillsInserted(after, 1))
+        assertTrue(both.onlyPillsInserted(before, 2))
+        assertTrue(after.reversed().onlyPillsInserted(before, 1))
+        assertFalse(after.onlyPillsInserted(before, 2))
+        assertFalse(after.onlyPillsInserted(listOf(ask), 2))
+        assertFalse(after.onlyPillsInserted(after, 0))
+        assertFalse((before + live.copy(id = "reply")).onlyPillsInserted(before, 1))
     }
 
     @Test fun reconnectDeltaAndLiveTextCoexist() {
@@ -114,16 +194,16 @@ class MemoryUpdateTest {
             override suspend fun request(path: String, method: String, body: JsonObject?) = when {
                 path == "/api/me" -> json("user_id" to owner, "subject" to owner)
                 path.startsWith("/api/v1/workspace?") -> json("cursor" to owner, "sessions" to listOf(
-                    if (owner == "first") session(update()) else session()))
-                path.endsWith("&before_cursor=prior") -> json("items" to listOf(update("old"), update()))
-                path.startsWith("/api/v1/sessions/s/messages?") -> json("items" to listOf(update()), "next_before_cursor" to "prior")
+                    if (owner == "first") session(update(), compact("context")) else session()))
+                path.endsWith("&before_cursor=prior") -> json("items" to listOf(update("old").apply { addProperty("created_at", "2026-12-24T09:00:00Z") }, compact("context"), update()))
+                path.startsWith("/api/v1/sessions/s/messages?") -> json("items" to listOf(compact("context"), update()), "next_before_cursor" to "prior")
                 else -> error(path)
             }
         }, "preview")
         val first = repo.load()
         val history = repo.conversationHistory("s", through = "old").messages
-        assertEquals(listOf("old", "m"), history.map { it.id })
-        assertEquals(first.sessions.single().messages.single(), history.last())
+        assertEquals(listOf("old", "context", "m"), chatTimeline(history, null).map { it.id })
+        assertEquals(first.sessions.single().messages.toSet(), history.drop(1).toSet())
         owner = "second"
         assertTrue(repo.load(first).sessions.single().messages.isEmpty())
     }
