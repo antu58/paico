@@ -162,7 +162,6 @@ type progressObserver struct {
 	store           *liveProgressStore
 	id              string
 	redact          func(string) string
-	paths           *cloudPathBoundary
 	inPEM           bool
 	partial         string
 	droppingPartial bool
@@ -181,8 +180,6 @@ func (o *progressObserver) clean(text string) string {
 	if loc := progressPEMStart.FindStringIndex(text); loc != nil && !progressPEMEnd.MatchString(text[loc[1]:]) {
 		o.inPEM = true
 	}
-	// Clean paths before credentials and before the store bounds text.
-	text = o.paths.clean(text)
 	if o.redact != nil {
 		text = o.redact(text)
 	}

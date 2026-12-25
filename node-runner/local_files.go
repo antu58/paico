@@ -42,7 +42,7 @@ func (c config) blockedFolder(path string) bool {
 }
 
 func (c config) projectHome(m *protocol.Message) {
-	if c.shared != nil || c.files == nil || c.DeviceType != "desktop" && c.DeviceType != "server" {
+	if c.files == nil || c.DeviceType != "desktop" && c.DeviceType != "server" {
 		return
 	}
 	var metrics protocol.NodeMetrics

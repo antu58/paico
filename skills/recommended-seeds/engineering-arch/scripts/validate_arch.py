@@ -80,6 +80,7 @@ class Audit:
     def __init__(self):
         self.errors = []
         self.warnings = []
+        self.hints = []
 
     def agents(self):
         if AGENTS.is_symlink() or not AGENTS.is_file():
@@ -117,9 +118,10 @@ class Audit:
         elif not 5 <= len(tenets) <= 7:
             self.warnings.append("ARCHITECTURE.md：建议保留 5–7 条核心信条")
         for num, item in tenets:
-            match = re.fullmatch(r"(.+?)[：:]\s*优先(.+?)[，,；;]\s*(?:明确)?(?:接受|放弃)(.+)", item)
-            if not match or not all(map(meaningful, match.groups())):
-                self.errors.append(f"{CHARTER}:{num}：信条须写明取舍：原则名：优先 A，接受或放弃 B")
+            if not meaningful(item):
+                self.errors.append(f"{CHARTER}:{num}：信条内容为空或仍是占位符")
+            elif not re.search(r"接受|放弃|宁可|宁愿|换取|代价|即使|而非|舍弃|承担", item):
+                self.hints.append(f"{CHARTER}:{num}：请确认信条写清了取舍和代价")
         self.lessons(sections.get("错题本", []))
 
     def lessons(self, lines):
@@ -231,7 +233,7 @@ def main():
         audit.project()
     except (OSError, ValueError, RuntimeError) as exc:
         audit.errors.append(f"无法检查项目：{exc}")
-    for label, messages in (("错误", audit.errors), ("警告", audit.warnings)):
+    for label, messages in (("错误", audit.errors), ("警告", audit.warnings), ("提示", audit.hints)):
         for message in messages:
             print(f"{label}：{message}")
     print(f"汇总：{len(audit.errors)} 个错误，{len(audit.warnings)} 个警告")

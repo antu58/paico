@@ -2,16 +2,12 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
-// Only the supervisor can read the credential volume. Workers receive a
-// per-turn copy, never the source directory, a sibling or a provider API key.
+// Profiles staged for local execution must be scrubbed from reports and removed after use.
 var cliProfiles = map[string][]string{
 	"copilot": {".copilot/config.json", ".copilot/settings.json", ".copilot/hosts.json", ".copilot/apps.json", ".copilot/oauth.json", ".copilot/auth.json", ".copilot/credentials.json", ".copilot/models.json"},
 	"cursor":  {".config/cursor/auth.json", ".config/cursor/cli-config.json", ".config/cursor/credentials.json", ".config/cursor/models.json", ".cursor/auth.json", ".cursor/cli-config.json", ".cursor/credentials.json", ".cursor/models.json"},
@@ -41,97 +37,6 @@ func removeProfile(state, engine string) error {
 		}
 	}
 	return nil
-}
-
-func cliHomesRoot() string {
-	if root := os.Getenv("SKIFF_USER_CLI_HOMES_DIR"); root != "" {
-		return root
-	}
-	return "/data/user-cli-homes"
-}
-
-func prepareUserHome(c config, j protocol.Job) (string, error) {
-	invalid := errors.New("invalid CLI profile")
-	if c.shared == nil || j.AuthKind != "cli_login" || !validID.MatchString(c.UserID) || j.UserID != c.UserID || cliProfiles[j.Engine] == nil {
-		return "", invalid
-	}
-	root := cliHomesRoot()
-	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
-		return "", invalid
-	}
-	owner := c.UserID
-	if j.Engine == "agy" {
-		owner = protocol.ProviderPool
-	}
-	src := filepath.Join(root, owner, j.Engine)
-	if real, err := filepath.EvalSymlinks(src); err != nil || real != src {
-		return "", invalid
-	}
-	for _, dir := range []string{root, filepath.Dir(src), src} {
-		st, err := os.Lstat(dir)
-		if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
-			return "", invalid
-		}
-	}
-	if err := removeProfile(c.StateDir, j.Engine); err != nil {
-		return "", invalid
-	}
-	home := filepath.Join(c.StateDir, "home")
-	if j.Engine == "agy" {
-		if _, err := privateStatePath(c.StateDir, filepath.Join(home, agyUnified), true); err != nil {
-			return "", invalid
-		}
-		if err := stageAgyProfile(src, home, true); err != nil {
-			_ = removeProfile(c.StateDir, j.Engine)
-			return "", invalid
-		}
-		return home, nil
-	}
-	found := false
-	for _, rel := range cliProfiles[j.Engine] {
-		b, err := readPrivateState(src, filepath.Join(src, rel), 2<<20)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return "", invalid
-		}
-		if isolatedCLI(j.Engine) {
-			found = found || len(profileSecrets(rel, b)) > 0 && !strings.HasSuffix(rel, "/device_id")
-		} else if len(b) > 0 && (strings.HasSuffix(rel, "/auth.json") || strings.HasSuffix(rel, "credentials.json") || strings.HasSuffix(rel, "/oauth_creds.json") || strings.HasSuffix(rel, "/antigravity-oauth-token") || rel == ".claude.json" || j.Engine == "zcode" && strings.HasSuffix(rel, "/config.json")) {
-			found = true
-		}
-		if j.Engine == "gemini" && rel == ".gemini/settings.json" {
-			continue
-		}
-		dst, err := privateStatePath(c.StateDir, filepath.Join(home, rel), true)
-		if err != nil {
-			return "", invalid
-		}
-		f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return "", invalid
-		}
-		_, err = f.Write(b)
-		closeErr := f.Close()
-		if err != nil || closeErr != nil {
-			return "", invalid
-		}
-	}
-	if !found {
-		return "", invalid
-	}
-	if j.Engine == "gemini" {
-		settings := map[string]any{"security": map[string]any{"auth": map[string]string{"selectedType": "oauth-personal"}}}
-		if j.Thinking != "" {
-			settings["modelConfigs"] = map[string]any{"overrides": []any{map[string]any{"match": map[string]string{"model": j.Model}, "modelConfig": map[string]any{"generateContentConfig": map[string]any{"thinkingConfig": map[string]string{"thinkingLevel": strings.ToUpper(j.Thinking)}}}}}}
-		}
-		b, _ := json.Marshal(settings)
-		if err := os.WriteFile(filepath.Join(home, ".gemini/settings.json"), b, 0600); err != nil {
-			return "", invalid
-		}
-	}
-	return home, nil
 }
 
 func cliSecrets(home, engine string) []string {

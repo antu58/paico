@@ -109,7 +109,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = socket.SetReadDeadline(time.Now().Add(time.Second))
-		if err := socket.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: "device", Name: "Test desktop", OSVersion: osVersion, AllowedRepos: &[]string{"/fixture/Socket", "/fixture/Socket", "", "bad\npath"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
+		if err := socket.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: "device", Name: "Test desktop", OSVersion: osVersion, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, SupportsFileTransfer: true, MCPCapabilities: json.RawMessage(`[]`)}}); err != nil {
 			t.Fatal(err)
 		}
 		return socket
@@ -162,7 +162,7 @@ func TestCommittedWorkspaceEvents(t *testing.T) {
 	heartbeat := func(repos *[]string, osVersion string) {
 		t.Helper()
 		_ = socket.SetReadDeadline(time.Now().Add(3 * time.Second))
-		if err := socket.WriteJSON(protocol.Message{Type: "heartbeat", AllowedRepos: repos, OSVersion: osVersion}); err != nil {
+		if err := socket.WriteJSON(map[string]any{"type": "heartbeat", "allowed_repos": repos, "os_version": osVersion}); err != nil {
 			t.Fatal(err)
 		}
 		var response protocol.Message

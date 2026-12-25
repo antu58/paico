@@ -212,21 +212,15 @@ func (s *nodeTelemetry) snapshot(ctx context.Context, c config, includeCached, l
 // snapshot. The connection owns the sampling loop; heartbeat writers only
 // read completed snapshots, never the mutable caches.
 func (s *nodeTelemetry) nodeSnapshot(ctx context.Context, c config, localOnly bool) protocol.Message {
-	if c.shared != nil && c.shared.box != nil {
-		// The Docker socket belongs to the orchestrator. Never run an adapter
-		// (including --version and quota probes) in this namespace.
-		detected, probes := reportAgentProbesWithCache(ctx, c, true, &s.agyModels)
-		return protocol.Message{DetectedEngines: detected, AgentProbes: probes}
-	}
 	var m protocol.Message
 	var wg sync.WaitGroup
 	wg.Go(func() { m = s.snapshot(ctx, c, true, localOnly) })
 	var tools []protocol.DeviceTool
-	if c.shared == nil && c.discovery != nil {
+	if c.discovery != nil {
 		wg.Go(func() { tools = c.discovery.scanTools(ctx, localOnly) })
 	}
 	detected, probes := reportAgentProbesWithCache(ctx, c, localOnly, &s.agyModels)
-	if !localOnly && c.shared == nil && (c.DeviceType == "desktop" || c.DeviceType == "server") {
+	if !localOnly && (c.DeviceType == "desktop" || c.DeviceType == "server") {
 		for _, p := range *probes {
 			if p.Engine == "codex" {
 				s.refreshCodex(ctx, c, p.Available)

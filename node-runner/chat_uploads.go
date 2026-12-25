@@ -16,7 +16,7 @@ func (c config) receiveFile(t protocol.Transfer) (*fileReceiver, error) {
 	if t.ChatSessionID == "" {
 		return newFileReceiver(c.ReceivedDir, t)
 	}
-	if c.shared != nil || t.TargetNodeID != c.NodeID || !validTransfer(t) || !validID.MatchString(t.ChatSessionID) || !validID.MatchString(c.UserID) || !filepath.IsAbs(c.ReceivedDir) || unsafeRepo(c, c.ReceivedDir) {
+	if t.TargetNodeID != c.NodeID || !validTransfer(t) || !validID.MatchString(t.ChatSessionID) || !validID.MatchString(c.UserID) || !filepath.IsAbs(c.ReceivedDir) || unsafeRepo(c, c.ReceivedDir) {
 		return nil, os.ErrPermission
 	}
 	if err := os.MkdirAll(c.ReceivedDir, 0700); err != nil {
@@ -77,33 +77,42 @@ func (d *deviceOperations) deleteUpload(m protocol.Message) error {
 	if d.resources.active[t.ID] != nil {
 		return os.ErrExist
 	}
-	s := c.shared
-	if s == nil {
-		return removeUpload(d.ctx, c.ReceivedDir, *t, "PaiCo", c.UserID, m.SessionID, t.ID)
-	}
-	box := s.box
-	if box == nil || box.user != c.UserID || !box.mu.TryLock() {
-		return errCloudBusy
-	}
-	defer box.mu.Unlock()
-	if box.uncertain {
-		return errCloudBusy
-	}
-	release, err := c.storageLease(d.ctx, d.resourceToken)
+	return removeUpload(d.ctx, c.ReceivedDir, *t, "PaiCo", c.UserID, m.SessionID, t.ID)
+}
+
+// Pin each component and reject symlinks, even to sibling sessions.
+func managedDirectory(parent string, create bool, parts ...string) (*os.Root, error) {
+	root, err := os.OpenRoot(parent)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer release()
-	s.reportMu.Lock()
-	defer s.reportMu.Unlock()
-	parts := []string{"workspace", "uploads", m.SessionID, t.ID}
-	if box.id != "" {
-		if err = removeUpload(d.ctx, box.dir, *t, parts...); err != nil {
-			return err
+	base, err := os.Lstat(parent)
+	pinned, statErr := root.Stat(".")
+	if err != nil || statErr != nil || !base.IsDir() || !os.SameFile(base, pinned) {
+		root.Close()
+		return nil, os.ErrPermission
+	}
+	for _, part := range parts {
+		if create {
+			if err = root.Mkdir(part, 0700); err != nil && !os.IsExist(err) {
+				root.Close()
+				return nil, err
+			}
 		}
+		info, e := root.Lstat(part)
+		if e != nil || !info.IsDir() {
+			root.Close()
+			if e != nil {
+				return nil, e
+			}
+			return nil, os.ErrPermission
+		}
+		next, e := root.OpenRoot(part)
+		root.Close()
+		if e != nil {
+			return nil, e
+		}
+		root = next
 	}
-	if err = removeUpload(d.ctx, s.root, *t, parts...); err != nil {
-		return err
-	}
-	return s.reportLocked(d.ctx, c, d.resourceToken)
+	return root, nil
 }

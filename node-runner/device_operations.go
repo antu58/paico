@@ -105,7 +105,6 @@ type deviceOperations struct {
 	kernel          *host.Kernel
 	output          io.Writer
 	resources       resourceReceivers
-	resourceToken   string
 	ctx             context.Context
 	conn            *connection
 	config          config
@@ -121,12 +120,12 @@ type deviceOperations struct {
 	probeReaders    chan struct{}
 }
 
-func newDeviceOperations(ctx context.Context, c config, token string, conn *connection) *deviceOperations {
+func newDeviceOperations(ctx context.Context, c config, conn *connection) *deviceOperations {
 	if c.discovery == nil {
 		c.discovery = &agentDiscovery{box: c.toolbox}
 	}
 	return &deviceOperations{
-		ctx: ctx, conn: conn, resourceToken: token, output: os.Stdout,
+		ctx: ctx, conn: conn, output: os.Stdout,
 		config:          c,
 		progressReaders: make(chan struct{}, 16),
 		probeReaders:    make(chan struct{}, 4),
@@ -177,11 +176,11 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 			d.handleResource(m)
 		}
 	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout, protocol.ToolManage:
-		if validID.MatchString(m.RequestID) && d.config.shared == nil && m.Tool == "github" {
+		if validID.MatchString(m.RequestID) && m.Tool == "github" {
 			d.handleGithub(m)
 		}
 	case protocol.ManageCLI:
-		if validID.MatchString(m.RequestID) && d.config.shared == nil {
+		if validID.MatchString(m.RequestID) {
 			d.manageCLI(m)
 		}
 	case protocol.ProbeAgentsRequest:
@@ -250,11 +249,6 @@ const remoteAgentProbeTimeout = 12 * time.Second
 
 func (d *deviceOperations) handleProbeAgents(request protocol.Message) {
 	response := protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: request.RequestID}
-	if d.config.shared != nil {
-		response.Error = protocol.AgentProbeUnavailable
-		_ = d.conn.Send(response)
-		return
-	}
 	select {
 	case d.probeReaders <- struct{}{}:
 		d.wg.Go(func() {

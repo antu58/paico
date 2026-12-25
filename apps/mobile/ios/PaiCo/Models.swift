@@ -521,7 +521,6 @@ struct NodeAgent: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var engine = "codex"
     var name = ""
-    var command = ""
     var enabled = true
     var auth_status = "not_required"
     var ready = false
@@ -532,7 +531,7 @@ struct NodeAgent: Codable, Identifiable, Equatable {
     var modelFields: [String: Any] { ["model": (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines), "thinking": thinking ?? ""] }
     var fields: [String: Any] {
         var result = modelFields
-        result["engine"] = engine; result["name"] = name; result["command"] = command; result["enabled"] = enabled
+        result["engine"] = engine; result["name"] = name; result["enabled"] = enabled
         return result
     }
     static let thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -557,7 +556,6 @@ extension NodeAgent {
         id = try wire.decodeIfPresent(String.self, forKey: .id) ?? id
         engine = try wire.decodeIfPresent(String.self, forKey: .engine) ?? engine
         name = try wire.decodeIfPresent(String.self, forKey: .name) ?? name
-        command = try wire.decodeIfPresent(String.self, forKey: .command) ?? command
         enabled = try wire.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
         auth_status = try wire.decodeIfPresent(String.self, forKey: .auth_status) ?? auth_status
         ready = try wire.decodeIfPresent(Bool.self, forKey: .ready) ?? ready

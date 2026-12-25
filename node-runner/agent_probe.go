@@ -56,9 +56,6 @@ func discoverEngine(configured map[string]engine, name string, localOnly bool) (
 		if e.Executable == "" || e.Executable == "cursor" {
 			names = []string{"cursor-agent", "agent"}
 		}
-		if e.Executable == containerBin+"/cursor-agent" {
-			names = append(names, containerBin+"/agent")
-		}
 		for _, candidate := range names {
 			path, err := exec.LookPath(candidate)
 			if err != nil || !filepath.IsAbs(path) {
@@ -889,14 +886,10 @@ func configuredAgents(c config) map[string]engine {
 			}
 		}
 	}
-	// This environment is local operator configuration, not a remote
-	// dispatch field. Shared hosts must first explicitly configure their
-	// sandboxed adapters; do not widen a tenant's engine set at dispatch.
-	if c.shared == nil {
-		var local map[string]engine
-		_ = json.Unmarshal([]byte(os.Getenv("SKIFF_AGENT_CONFIG")), &local)
-		merge(local)
-	}
+	// Only local configuration can supply adapter executables.
+	var local map[string]engine
+	_ = json.Unmarshal([]byte(os.Getenv("SKIFF_AGENT_CONFIG")), &local)
+	merge(local)
 	merge(c.Engines)
 	return configured
 }

@@ -4,17 +4,11 @@
 
 Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间的 `error` 不是原生操作；`turn.failed`、缺少成功终帧、原生工具调用或异常退出都不得交付结果。诊断仅以固定分类、阶段、耗时和退出码进入 `turn.finish`；本机按轮次保留在账号宿主目录的 `turn-failures.jsonl`（256 KiB 轮转一次），不保留 CLI 原文。
 
-## MCP 工具契约
+## Host 与远程 MCP
 
-常驻入口最多八个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory`、`memory.remember`、`memory.forget` 维护个人记忆，`suggest_topic_split` 仅在主人主会话提议拆分，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。同主人内部会话的 `topics.list`、`topics.read`、`topics.send` 见[话题契约](../../server/README.md#主会话与话题)。
+Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作契约](actions/catalog.json)。Pi 使用精简的常驻契约，`find_actions` 按准确动作名读取完整参数，`use_action` 提交 `{action,input}`。个人记忆在宿主侧处理，其他操作经 `tool.call` 回 Core 复核当前授权、对象归属与轮次。
 
-工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
-
-仅在 Core 授权时，`find_actions` 合并账号下[远程 MCP](../../server/README.md#账号级远程-mcp) 的缓存命中，返回 `action`、`server`、`description` 和 `inputSchema`。服务地址、认证头和完整工具目录不随轮次下发。远程动作键为 `mcp.<服务 id>.<工具名>`，参数原样交给 Core 代理，不套用内置动作字段映射。
-
-发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 done、canceled。向主人发卡提问进入 needs-you；blocked 由系统标记。
-
-Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托按原始消息去重。
+[远程 MCP](../../server/README.md#账号级远程-mcp) 仅在获准时通过 `remote.find` 和 `remote.call` 发现与调用，Core 核对工具版本并代理请求。服务地址和认证头不下发。
 
 主人可在客户端或工作台直发对话中管理技能库与挂载。Runtime 按本轮快照只读加载技能，技能内容不能改变授权。
 
@@ -34,24 +28,22 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 主人直发可管理定时任务。`search.workspace` 按 `all/messages/sessions/tasks` 检索，完整任务号可定位历史任务。连接器发送与外部准入保留原目标和审批约束。仅主人工作台直发和可信内部延续的任务和卡片工具成功回显保留工程路径；转达、只读、外部和定时轮次仍遮盖路径。私密运行目录和凭据始终遮盖。资料、设备配置和会话管理通过客户端维护。主人直发可委托派派管理个人技能与账号级远程 HTTPS MCP 服务，认证头值不回传。主人工作台直发轮次的任一派派可用 `pais.create` 申请新建普通派派。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
 
-在仓库根目录运行 `bash runtime/bot-runtime/test-linux.sh`，构建一次性 Linux 镜像并在禁用外网的容器中运行全套 Node 测试和沙箱探针。需要 Docker、Landlock ABI 3 及以上和可用的 `/proc/thread-self/children`。脚本结束时清理测试容器和镜像。已有本机沙箱时可直接运行 `node --test runtime/bot-runtime/*.test.mjs`。
+在仓库根目录用 Node 24 运行 `node --test --test-concurrency=1 runtime/bot-runtime/*.test.mjs`。Linux 上 Pi RPC 使用同目录编译的 `external-sandbox`，隔离探针见 `linux/`。
 
 ## 任务与动态
 
-Host v1 与 MCP 共享动作目录。模型用 `cards.send` 发卡，Core 按目标映射到已签发的内部操作，复核账号、父卡、目标与活轮次。`to="owner"` 是进入待主人处理的提问入口。实体设备的 `local_path` 可选，缺省为设备用户家目录，修改即时生效。
+模型用 `cards.send` 发卡，Core 按目标映射到已签发的内部操作，复核账号、父卡、目标与活轮次。`to="owner"` 是进入待主人处理的提问入口。实体设备的 `local_path` 可选，缺省为设备用户家目录，修改即时生效。
 
 `cards.send(to="owner")` 可附最多 8 个不重复的 `options` 文本和从 0 起的 `recommended` 下标。推荐不代表批准。主人按原卡选择 `choice-N` 或自填，回执带 `option_id`、`option_label` 和 `answer`；无选项仍可引用回复。
 
 `tasks.wait_once` 仅等待独立任务的 `task.done`。绑定目标任务当前代次，在完成或 RFC3339 `deadline` 到达时唤醒一次。普通回调和定时任务独立处理。
 
-用 `tasks` 按永久编号查询、创建和更新任务。`tasks.list` 支持 `planned/todo/doing/needs-you/done/canceled` 及 `blocked`，也支持 `active/in_progress/all`。需要会话、派派等组合筛选时用 `find_actions` 获取完整参数。
+`tasks.list` 支持单项状态与 `active/in_progress/all` 筛选，`blocked` 仅由系统标记。
 
-为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。
-
-`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始。`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
+`tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始。`cards.send` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
 
 `items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。任务重开保留全局编号。闲聊不建任务。协作只转交目标或当前任务的明确输入，不附带派派私密记忆或其他在途工作。
 
 ## 交互审批
 
-MCP 桥按授权动作、请求标识和参数摘要向 Core 申请审批，超时即撤销授权并停轮。`full_auto` 仍须确认 `connectors.send` 的实际目标和 `pais.create` 的名称与简介，派派不能代替主人确认。外发正文和派派工作方式不随审批请求发送。
+Core 按本轮权限、动作和参数核验审批。`full_auto` 仍须确认 `connectors.send` 的实际目标和 `pais.create` 的名称与简介，派派不能代替主人确认。外发正文和派派工作方式不随审批请求发送。

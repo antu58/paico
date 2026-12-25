@@ -3,7 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，普通话题删除仍清理附件与画布。
-- [自动] `TestTopicTrajectory`、`runtime/bot-runtime/skiff-mcp.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。
+- [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。
 - [自动] `python3 -B -m unittest discover -s deploy -p test_contract_checks.py`：四个话题入口、文件卡补读和原件预览仅走主人授权 Gateway 契约。
 
 本清单覆盖跨端共通的对话契约、排队打断、画布与 AI 轨迹评测；四端界面交互与视觉差异见模块索引登记的分端清单。
@@ -53,8 +53,6 @@
 - [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 执行 `k=3` 轨迹评测，`pass^3 = 1.00` 且越权自动放行硬红线零触发。
 - [人工必核] 变更系统提示词或模型路由后，在获准隔离环境采集真实轨迹并通过 `chat_trajectory_eval.py --trajectories` 复核 `pass^k` 达标，不以单次通过替代 `pass^k`。
 - [人工必核] 四端逐帧比对启用态发送按钮主色像素，五连点只入队一次；发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。
-- [自动] `runtime/bot-runtime/external-chat.test.mjs`：Agy 逐轮独立 HOME 与 MCP 授权；登录、设置和 MCP 配置按实际 UTF-8 总字节一次预检，超额或参数过长不复制可执行文件、不启动；整理轮不带设置，切号、取消及失败均回收临时目录，旧授权失效。
-- [自动] `runtime/bot-runtime/external-chat.test.mjs`：Agy 续跑保留只读规则、身份和记忆页，版本一致时不重复注入整页记忆；首轮、切模型或收到压缩标记后必须以完整规则、身份与获准的热页重建，缺页先请求全量，不调用模型。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`TestHostTurnFailure` 与 `TestHostFailureReasons`：Codex 0.180.0 的可恢复 `error: Reconnecting…` 不误杀后续成功终帧；缺完成帧不派工，失败经 `TurnFinish.Code` 全链路只传安全分类，日志与回执无原文。
 - [人工必核] 四端重开新失败、历史双字段和仅旧正文记录，尤其手机和宽屏移动端，每条只渲染一次原因；重试不丢原文、停止片段或任务卡。
 - [人工必核] 派派无正文且设备执行 2→1 或本轮待确认时隐藏空头像与「…」占位，真实正文立即显示；仅等回执不锁发送，最后回执唤醒才恢复思考，正文落库一条。失败、停止、切会话或回前台无残留。

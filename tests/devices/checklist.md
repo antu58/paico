@@ -10,7 +10,7 @@
 
 本清单覆盖 Host v1 协议、设备密钥安全、原生执行与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 
-- [自动] `TestCloudWorkspaceErrorFrame` 云电脑准备工作区失败时仅记录 preflight 阶段、invalid_directory 类别、执行 ID 和耗时，不泄露路径与任务正文，不生成授权卡。
+- [自动] `TestWorkerCodexDeliveryEvidence`：同一执行目录的相对路径写失败后，绝对路径重试成功可结清；另一目录的同名文件不能抹掉失败。
 
 - [自动] `npm --prefix apps/web test -- App.test.tsx HostSetup.test.tsx -t 'granted third choice|connection notice|renames personal devices'` 核对有缓存断流时保留入口但不沿用授权、撤权清除、无缓存断网仅提示一次，设备菜单保留操作和改名。
 - [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-1` 与 `--case S-2` 验证 API 建密钥、对话只传代号、直贴保存隐藏来源与长期记忆仅记代号。
@@ -36,3 +36,4 @@
 - [自动] `go test ./packages/host ./server -run 'Native|WorkerDecision|DispatchTask'`：新旧 Core × 实体节点四格，仅双向声明原生能力且作业带标记可在 HOME 首发、恢复。重连丢弃旧恢复，取消、状态与升级仍可用。
 - [自动] `go test -race ./node-runner -run ResourceReveal`：两张独立揭示票并发兑换各一次，过期、重放、换号、文件替换均不得返回路径。
 - [人工必核] 四端选在线实体机，留空起始目录仍可确认，粘贴含空格的长路径时随宽度折行且不插入换行符，切换设备不沿用旧路径。旧目录申请和畸形卡只读，不引导重试、不出现确认入口或待处理提醒，正常技能、更新、禁用与提问卡仍可操作。
+- [自动] `TestNodeAgentWorkerDefaults`、`TestTaskDirectoryBoundariesAndLegacyAllowedRepos`：旧配置可读，设备不上传目录白名单；新增和修改智能体忽略旧空命令，拒绝非空命令，响应不含命令。

@@ -45,6 +45,10 @@ SECTIONS = (
     ("独立回读与漂移复核", r"(?=.*(?:回读|核验|验证))(?=.*漂移)"),
     ("止损与回退", r"回退|回滚"),
 )
+READ_ONLY_SECTIONS = SECTIONS[:2] + (
+    ("只读排查", r"只读(?:排查|排障|诊断)"), ("停止条件", r"停止|中止|终止"),
+)
+READ_ONLY = re.compile(r"^(?:#\s+.*|(?:手册)?类型[：:]\s*纯?)(?<!非)只读(?:排障|诊断|排查)(?:手册)?(?:[：:].+)?$")
 
 
 def lines(text):
@@ -177,8 +181,8 @@ class Audit:
 
     def environment(self, doc, rows):
         boundaries = set()
-        table = None
-        previous = 0
+        items = []
+        tables = []
         drift = False
         for num, line, code in rows:
             if code:
@@ -186,15 +190,18 @@ class Audit:
             boundary = re.match(r"^[#|*\s]*(允许|禁止)(?=.*[^\s|*：:])", line)
             if boundary:
                 boundaries.add(boundary[1])
-            if not line.startswith("|"):
-                table = None
-            elif table is None or num != previous + 1:
-                table = bool(re.search(r"\|\s*(标记|状态|覆盖|类型)\s*\|", line))
-                previous = num
-                continue
-            previous = num
-            if not (ITEM.match(line) or (table and not re.fullmatch(r"[|\s:-]+", line))):
-                continue
+            if ITEM.match(line):
+                items.append((num, line))
+            elif line.startswith("|"):
+                if not tables or tables[-1][-1][0] != num - 1:
+                    tables.append([])
+                tables[-1].append((num, line))
+        # 以数据行中的实际标记识别整张清单，首行漏标也不能跳过。
+        for table in tables:
+            data = table[2:] if len(table) >= 2 and re.fullmatch(r"[|\s:-]+", table[1][1]) else table
+            if any(MARK.search(line) for _, line in data):
+                items.extend(data)
+        for num, line in items:
             marks = MARK.findall(line)
             if len(marks) != 1 or not MARK.sub("", ITEM.sub("", line)).strip(" |"):
                 self.errors.append(f"{doc}:{num}：每项须有判据且恰选一个标记 [只读核验] / [漂移检查] / [受控变更] / [人工必核]")
@@ -208,13 +215,21 @@ class Audit:
 
     def runbook(self, doc, rows):
         headings = []
+        read_only = change = False
         for num, line, code in rows:
+            if not code and not headings and READ_ONLY.fullmatch(line):
+                read_only = True
+            if not code and ("[受控变更]" in line or re.match(
+                    r"^#{1,2}\s+.*(?:受控变更|最小变更|(?:变更|部署|发布|回退|回滚)(?:步骤|操作|执行|$))", line)):
+                change = True
             if not code and re.match(r"^##\s+", line):
                 headings.append((num, line, False))
             elif headings and not headings[-1][2]:
                 headings[-1] = (*headings[-1][:2], True)
         start = 0
-        for label, pattern in SECTIONS:
+        # 只接受显式声明。出现写操作章节或标记时仍须核齐变更六节。
+        sections = READ_ONLY_SECTIONS if read_only and not change else SECTIONS
+        for label, pattern in sections:
             for pos in range(start, len(headings)):
                 num, line, content = headings[pos]
                 if re.search(pattern, line):

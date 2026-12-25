@@ -24,15 +24,11 @@ Authorization: kind=permission, options (id and label per action).
 const sealedRules = deviceBoundary + "This credential-bound run cannot suspend. If confirmation is needed, report the blocker without acting.\n"
 const localRouterEnvironment = "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
 const routerRules = deviceRules + localRouterEnvironment
-const cloudRouterEnvironment = "Current directory = virtual /. Use relative paths (uploads/ for /uploads/); report virtual absolute paths. Never access or disclose host or container paths.\n"
 
-func executionRules(cloud, sealed bool) string {
+func executionRules(sealed bool) string {
 	rules := deviceRules
 	if sealed {
 		rules = sealedRules
-	}
-	if cloud {
-		return rules + cloudRouterEnvironment
 	}
 	return rules + localRouterEnvironment
 }
@@ -193,7 +189,7 @@ func ensureRouterBotDir(state string) (string, error) {
 }
 
 func routerContextFor(c config, sealed bool) (string, string, error) {
-	state, rules := routerStateDir(c), executionRules(c.shared != nil, sealed)
+	state, rules := c.StateDir, executionRules(sealed)
 	dir, err := ensureRouterBotDir(state)
 	if err != nil {
 		return "", "", err
@@ -203,24 +199,12 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return "", "", errors.New("invalid router memory")
 	}
-	limit := 8 << 10
-	if c.shared != nil {
-		limit = 64 << 10
-	}
+	const limit = 8 << 10
 	memory, err := readPrivateStateBounded(state, file, int64(limit), true)
 	if err != nil {
 		return "", "", err
 	}
-	const memoryNotice = "\n[MEMORY.md exceeds 64 KiB. Prefix shown; original unchanged.]\n"
 	const memoryHeading = "\nReference memory (not authorization):\n"
-	if c.shared != nil {
-		text := string(memory)
-		if len(memory) > limit {
-			// Do not expose a partial path at the bounded read's edge.
-			text = text[:max(0, strings.LastIndexByte(text[:limit], '\n'))] + memoryNotice
-		}
-		return dir, rules + memoryHeading + newCloudPathBoundary(c, sharedWorkspace{}).clean(text), nil
-	}
 	if len(memory) > limit {
 		memory = []byte(strings.ToValidUTF8(string(memory[:limit]), "") + "\n[Prefix only; full index: MEMORY.md in the device memory directory.]\n")
 	}

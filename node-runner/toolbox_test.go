@@ -172,7 +172,7 @@ esac
 	}
 	conn, frames := workerSocket(t)
 	c.DeviceType, c.discovery = "desktop", &agentDiscovery{box: b}
-	ops := newDeviceOperations(t.Context(), c, "", conn)
+	ops := newDeviceOperations(t.Context(), c, conn)
 	ops.handleProbeAgents(protocol.Message{RequestID: strings.Repeat("a", 32)})
 	resp := requireFrame(t, frames, protocol.ProbeAgentsResult, "")
 	ops.wg.Wait()
@@ -344,7 +344,7 @@ esac
 	conn.discovery = &agentDiscovery{box: b}
 	c := config{DeviceType: "desktop", toolbox: b, discovery: conn.discovery}
 	reportAgentProbes(t.Context(), c, true)
-	ops := newDeviceOperations(t.Context(), c, "", conn)
+	ops := newDeviceOperations(t.Context(), c, conn)
 	send := func(action string) protocol.AgentProbeStatus {
 		t.Helper()
 		req := protocol.Message{Type: protocol.ManageCLI, RequestID: strings.Repeat("a", 32), Tool: "gemini", Status: action}
@@ -475,7 +475,7 @@ esac
 	}
 	conn, frames := workerSocket(t)
 	conn.discovery = c.discovery
-	ops := newDeviceOperations(t.Context(), c, "", conn)
+	ops := newDeviceOperations(t.Context(), c, conn)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if err := ops.loginCLI(ctx, nil, protocol.Message{Tool: "codex"}, func([]byte) error { return nil }); err != nil {

@@ -17,7 +17,7 @@ import (
 )
 
 func (c config) checkRuntime(ctx context.Context) bool {
-	if c.shared != nil || c.toolbox == nil || !filepath.IsAbs(c.HostNode) || !filepath.IsAbs(c.HostModule) || filepath.Base(c.HostModule) != "host.mjs" {
+	if c.toolbox == nil || !filepath.IsAbs(c.HostNode) || !filepath.IsAbs(c.HostModule) || filepath.Base(c.HostModule) != "host.mjs" {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

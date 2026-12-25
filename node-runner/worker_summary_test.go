@@ -19,7 +19,7 @@ import (
 
 func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 	const failedPatch = `{"type":"item.completed","item":{"type":"file_change","status":"failed","changes":[{"path":"guide.md","kind":"add"}]}}`
-	const repairedPatch = `{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"/workspace/guide.md","kind":"add"}]}}`
+	const repairedPatch = `{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"'"$PWD"'/guide.md","kind":"add"}]}}`
 	const bwrap = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"failed","exit_code":1,"aggregated_output":"bwrap: No permissions to create a new namespace"}}`
 	const retry = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"completed","exit_code":0}}`
 	const denied = `{"type":"item.completed","item":{"type":"command_execution","command":"check","status":"failed","exit_code":1,"aggregated_output":"approval request failed"}}`
@@ -33,6 +33,7 @@ func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 		{"unrelated read", failedPatch + "\n" + retry, "", writeFailure},
 		{"unrelated edit", failedPatch + "\n" + strings.Replace(repairedPatch, "guide.md", "other.md", 1), "", writeFailure},
 		{"patch recovery", failedPatch + "\n" + repairedPatch, "", ""},
+		{"different directory", failedPatch + "\n" + strings.Replace(repairedPatch, `'"$PWD"'`, "/workspace", 1), "", writeFailure},
 		{"later failure", repairedPatch + "\n" + failedPatch, "", writeFailure},
 		{"sandbox", bwrap, "", sandboxFailure},
 		{"repaired command", bwrap + "\n" + retry, "", ""},
@@ -268,7 +269,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 		}
 	}))
 	defer server.Close()
-	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"claude": {Executable: fixture}}}
+	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, Engines: map[string]engine{"claude": {Executable: fixture}}}
 	done := make(chan error, 1)
 	go func() { done <- connectWithTokens(ctx, c, newTokenSource("login-secret"), &nodeTelemetry{}, idleLoad) }()
 	defer func() { cancel(); <-done }()
@@ -293,7 +294,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 			t.Fatal(err)
 		}
 	}
-	if m := read(); m.Type != "register" || !m.NativeExecution || !m.WorkerLiveProgressSupported || m.OSVersion == "" || m.OSVersion != cachedOSVersion() || m.AllowedRepos != nil || m.AgentProbes == nil || !slices.Contains(m.Engines, "agy") {
+	if m := read(); m.Type != "register" || !m.NativeExecution || !m.WorkerLiveProgressSupported || m.OSVersion == "" || m.OSVersion != cachedOSVersion() || m.AgentProbes == nil || !slices.Contains(m.Engines, "agy") {
 		t.Fatalf("registration: %+v", m)
 	}
 	send(protocol.Message{Type: "registered", NativeExecution: true, NodeID: job.NodeID, UserID: user})
@@ -315,7 +316,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 	if m := read(); m.Type != protocol.WorkerRunning || m.WorkerID != worker || m.Log != "" {
 		t.Fatalf("unexpected running frame: %+v", m)
 	}
-	if m := read(); m.Type != "heartbeat" || m.OSVersion != cachedOSVersion() || m.AllowedRepos != nil || m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 1 || (*m.ActiveWorkerIDs)[0] != worker || m.Log != "" {
+	if m := read(); m.Type != "heartbeat" || m.OSVersion != cachedOSVersion() || m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 1 || (*m.ActiveWorkerIDs)[0] != worker || m.Log != "" {
 		t.Fatalf("unexpected active heartbeat: %+v", m)
 	}
 	request := strings.Repeat("f", 32)
@@ -353,7 +354,7 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 	if m := read(); m.Type != protocol.WorkerResult || m.Status != "succeeded" || m.Log != "Agy final fixture" {
 		t.Fatalf("agy result: %+v", m)
 	}
-	if m := read(); m.Type != "heartbeat" || m.OSVersion != cachedOSVersion() || m.AllowedRepos != nil || m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 0 || m.Log != "" {
+	if m := read(); m.Type != "heartbeat" || m.OSVersion != cachedOSVersion() || m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 0 || m.Log != "" {
 		t.Fatalf("unexpected idle heartbeat: %+v", m)
 	}
 	send(protocol.Message{Type: "heartbeat"})

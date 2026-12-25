@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, link, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { argumentsFor } from "./external-cli.mjs";
 import { agyOmittedThinking, agySession, agyUnified, agyAuthWatcher, agentEnv, agentConfiguration, resolveAgent, probe, redactor, agyQuota, parseAgyQuota, agentLocation, cachedAgyFamilies } from "./cloud-agents.mjs";
 
 test("Agy unified credentials require a trusted regular pair and an exactly empty marker",async t=>{

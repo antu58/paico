@@ -76,7 +76,6 @@ CREATE TABLE agent_nodes (
     default_worker_model jsonb,
     managed_models boolean NOT NULL DEFAULT false,
     agent_probes jsonb DEFAULT '[]'::jsonb NOT NULL,
-    allowed_repos text[] DEFAULT '{}'::text[] NOT NULL,
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
@@ -93,7 +92,6 @@ CREATE TABLE node_agents (
     id text NOT NULL,
     engine text NOT NULL,
     name text NOT NULL,
-    command text DEFAULT ''::text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     auth_status text DEFAULT 'not_required'::text NOT NULL,
     ready boolean DEFAULT false NOT NULL,
@@ -287,7 +285,6 @@ CREATE TABLE bot_sessions (
     engine_handoff jsonb,
     active_turn_engine text,
     active_turn_generation integer,
-    profile_seen_seq bigint NOT NULL DEFAULT 0 CHECK (profile_seen_seq>=0),
     close_after_turn_id text,
     title_customized boolean NOT NULL DEFAULT false,
     active_turn_expires_at timestamptz,
@@ -803,13 +800,6 @@ CREATE TABLE worker_skills (
     CONSTRAINT worker_skills_pkey PRIMARY KEY (user_id, worker_id, skill_id)
 );
 
-CREATE TABLE worker_workspace_cleanups (
-    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id text NOT NULL,
-    remove_workspace boolean NOT NULL,
-    PRIMARY KEY(user_id,worker_id)
-);
-
 CREATE TABLE worker_commands (
     id text NOT NULL,
     user_id text NOT NULL,
@@ -1228,7 +1218,7 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF row_data = before_row THEN RETURN NEW; END IF;
         -- Private housekeeping watermarks have no client-visible state.
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' = before_row - 'profile_seen_seq' - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
+        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'im_chat_type' - 'im_last_activity_at' = before_row - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
     END IF;
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
@@ -1505,14 +1495,6 @@ BEGIN
 END $$;
 CREATE TRIGGER advance_bot_profile_seq BEFORE UPDATE OF name,summary ON bots
     FOR EACH ROW EXECUTE FUNCTION advance_bot_profile_seq();
-CREATE FUNCTION initialize_profile_seen_seq() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    SELECT profile_seq INTO NEW.profile_seen_seq
-    FROM bots WHERE user_id=NEW.user_id AND id=NEW.bot_id;
-    RETURN NEW;
-END $$;
-CREATE TRIGGER initialize_profile_seen_seq BEFORE INSERT ON bot_sessions
-    FOR EACH ROW EXECUTE FUNCTION initialize_profile_seen_seq();
 
 -- Durable tasks and their live activities.
 CREATE SEQUENCE task_number AS bigint;

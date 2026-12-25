@@ -50,7 +50,7 @@ esac
 	writeAgentFixture(t, home, ".gitconfig", "[user]\nname = Preserve\n", 0600)
 	ctx, cancel := context.WithCancel(t.Context())
 	conn, frames := workerSocket(t)
-	d := newDeviceOperations(ctx, config{StateDir: home, toolbox: newToolbox(home)}, "", conn)
+	d := newDeviceOperations(ctx, config{StateDir: home, toolbox: newToolbox(home)}, conn)
 	defer func() { cancel(); d.wg.Wait() }()
 	if got := d.config.discovery.scanTools(ctx, false)[0]; got.Status != "logged_out" || !got.SupportsRemoteLogin {
 		t.Fatal("git identity treated as login")

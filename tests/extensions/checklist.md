@@ -7,11 +7,11 @@
 - [自动] `tests/extensions/api/skills_cases.py` 经 `python3 tests/run.py api --case SK-1` 验证原会话技能换版立即命中新码，未挂载派派及卸载后新会话均不泄漏旧码。
 - [自动] `tests/extensions/api/mcp_cases.py` 经 `python3 tests/run.py api --case MCP-1`（需独立账本与观测器）验证发现不调用、单次随机回执与账本逐行匹配、停用与删除后旧动作返回 404 且账本无新增行。
 - [自动] `tests/extensions/api/test_draw.py` 使用 `tests/fixtures/mcp/draw.py` 离线验证 MCP 协议握手、错授权 401、短窗口批次单次限制及未尝试拒绝反例。
-- [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库七项推荐的中英文元数据、标签检索和落盘清单，工程运维与工程测试包含模板、脚本，所有包均无个人路径和凭据。
+- [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库八项推荐的中英文元数据、标签检索和落盘清单，工程架构、工程运维与工程测试包含模板、脚本，所有包均无个人路径和凭据。
 - [自动] `TestPaicoDesignSeedUpgrade`、`TestPaicoDesignRecommendedPackage` 验证旧设计种子原位更新至 2.2.0，保留个人副本、管理员编辑、停用和删除状态。
 - [自动] `TestRetiredRecommendedSkills` 验证重启仅清理两项退场内置推荐和平台文件，同名手工记录、已装个人副本及其引用仍可读。
 - [自动] `TestOwnerSkillActions`、`TestPlatformSkillsIsolationAndCopy` 与 `TestSkillReferenceCache` 验证三层技能隔离、个人副本版本递增及节点只读缓存一致性。
-- [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/skiff-mcp.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 `findActions` 混排分页。
+- [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/host-pi.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 Host 授权范围内的精确动作发现。
 - [自动] `apps/web/src/components/McpPage.test.tsx` 验证列表加载失败隐藏上游诊断、重试恢复空态且不依赖云节点。
 - [实拍复核] `tests/extensions/ui/mcp-browser.audit.cjs` 覆盖 `retry`、`add`、`refresh`、`toggle`、`delete` 单动作，核对拒绝本机地址、刷新失败保留旧工具与二次确认移除。
 - [自动] `apps/web/src/api/remote.test.ts` 与 `apps/web/src/App.test.tsx` 的 `personal skill scope` 验证 Web 和桌面端普通技能默认同时适用于派派和设备执行，三种范围新建、编辑后回读一致，单改其他字段不提交范围，兼容旧快照和本地预览缓存。
@@ -24,5 +24,5 @@
 - [实拍复核][Android][local] `SessionTabsUiTest#primaryRailSelection` 逐图核对技能与 MCP 服务主导航切页沿用统一左轨、分栏与选中项；窄屏从「我的」进入并按原路径返回。
 
 - [自动] `go test ./server -run 'MCPResource|HostMCP'`：Host 仅按授权发现缓存动作，发现不外呼；单次调用一条回执，停用或目标变化后旧调用失效；写删各产生一次不含敏感值的账号目录失效。
-- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构、测试、运维官方包完整可复制，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
+- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构 1.0.1、测试与运维 2.0.2 官方包完整可复制，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
 - [自动] `go test ./server -run '^TestWorkerDecisionConversationLifecycle$'`：bot、worker、both 仅后两者冻结到实体设备；托管执行首发及恢复遇冻结技能均明确拒绝。

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -68,13 +69,14 @@ func (a *app) upgradePackagedSeed(ctx context.Context, t *sql.Tx, slug, descript
 	// Admin edits can retain builtin_seed. Match the complete published package,
 	// including reference-only revisions (v1, then v2.0–2.1 in Git order).
 	fingerprint := digest(hash + string(mustJSON(refs)))
-	if slug == "engineering-test" || slug == "engineering-ops" {
-		// Only the unmodified 2.0.0 package; source_type alone survives admin edits.
-		previous := map[string]string{
-			"engineering-test": "6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645",
-			"engineering-ops":  "8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c",
+	if strings.HasPrefix(slug, "engineering-") {
+		// Only intact releases; source_type alone survives admin edits.
+		previous := map[string][]string{
+			"engineering-arch": {"6c97d416918cdace421d020c76d885034af313f57b4e8ad417f8c9013563296d"},
+			"engineering-test": {"6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645", "0621bbd16a6c582a7cb72f4cb171c05fe17cc1be8077cb59ae6f327beec8c962"},
+			"engineering-ops":  {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240"},
 		}
-		if fingerprint != previous[slug] {
+		if !slices.Contains(previous[slug], fingerprint) {
 			return nil
 		}
 		body, files := loadRecommendedSeed(slug)

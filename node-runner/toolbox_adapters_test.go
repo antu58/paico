@@ -71,7 +71,7 @@ func TestManagedCLIPrivateAdapters(t *testing.T) {
 		if !slices.Contains(env, "HOME="+home) || !slices.Contains(env, tc.variable+"="+filepath.Join(home, tc.subdir)) || strings.Contains(strings.Join(env, "\n"), "_API_KEY=") {
 			t.Fatal(tc.name, "unsafe home or key inheritance")
 		}
-		args := executionArguments(protocol.Job{Engine: tc.name, Task: "--auto"}, e, nil, nil)
+		args := executionArguments(protocol.Job{Engine: tc.name, Task: "--auto"}, e)
 		if !slices.Contains(args, tc.flag) || slices.Contains(args, "--auto") || slices.Contains(args, "--yolo") || tc.name == "kimi" && slices.Contains(args, "--print") {
 			t.Fatal(args)
 		}

@@ -1789,7 +1789,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     val enabled = input.str("enabled", (old?.enabled ?: true).toString()) == "true"
                     NodeAgent(old?.id ?: child.ifBlank { UUID.randomUUID().toString() },
                         engine = engine, name = input.str("name", old?.name ?: externalAgents.firstOrNull { it.first == engine }?.second.orEmpty()),
-                        command = input.str("command", old?.command.orEmpty()), enabled = enabled,
+                        enabled = enabled,
                         ready = enabled && n.online && (n.agentAvailability(engine) == AgentAvailability.Available || engine in n.engines),
                         auth_status = old?.auth_status ?: "not_required",
                         quota = old?.quota?.takeIf { enabled && old.engine == engine },

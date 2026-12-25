@@ -525,8 +525,6 @@ type Message struct {
 	DeviceSecretKey             []byte              `json:"device_secret_key,omitempty"`
 	SecretRequest               *SecretRequest      `json:"secret_request,omitempty"`
 	Secrets                     []SecretMeta        `json:"secrets,omitempty"`
-	PiWorkerSupported           bool                `json:"pi_worker_supported,omitempty"`
-	UserCLISupported            bool                `json:"user_cli_supported,omitempty"`
 	WorkerSteerSupported        bool                `json:"worker_steer_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
@@ -536,7 +534,6 @@ type Message struct {
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`
 	Usage                       *WorkerUsage        `json:"usage,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`
-	RemoveWorkspace             bool                `json:"remove_workspace,omitempty"`
 	Path                        string              `json:"path,omitempty"`
 	CommandID                   string              `json:"command_id,omitempty"`
 	DecisionID                  string              `json:"decision_id,omitempty"`
@@ -548,7 +545,6 @@ type Message struct {
 	Name                        string              `json:"name,omitempty"`
 	OSVersion                   string              `json:"os_version,omitempty"`
 	Engines                     []string            `json:"engines,omitzero"`
-	AllowedRepos                *[]string           `json:"allowed_repos,omitempty"`
 	// Distinct from configured, enabled execution adapters.
 	DetectedEngines *[]string              `json:"detected_engines,omitempty"`
 	Tools           []DeviceTool           `json:"tools,omitempty"`

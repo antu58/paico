@@ -26,9 +26,9 @@ sources:
     resource: "本仓库 server/workspace_origin.go、server/collaboration_ownership.go"
     title: "轮次源头透传与工作台写权限"
   - id: live-progress
-    resource: "本仓库 server/worker_live_progress.go、runtime/bot-runtime/skiff-mcp.mjs、runtime/bot-runtime/bot-context.mjs"
+    resource: "本仓库 server/worker_live_progress.go、runtime/bot-runtime/host.mjs、packages/host/kernel.go"
     title: "设备任务按需只读进展查询"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T11:58:40.268Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T19:25:30Z" }
 ---
 
 派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -77,9 +77,9 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 [^db]: `server/migrations/001_initial.sql` 中的协作表、`task_reports`、`task_report_chunks`、`task_report_releases`、外键与 `skiff_session_pending`。
 [^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
 [^api]: `server/bot_collaborations.go`、`server/bot_collaboration_cancel.go`、`server/sessions.go`、`server/task_reports.go`、`server/workspace_delta.go`。
-[^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
-[^skills]: `node-runner/worker_skills.go`、`node-runner/shared_host.go`。
+[^queue]: `server/bot_collaboration_queue.go`、`server/collaboration_receipts.go`、`server/collaboration_ownership.go` 与 `runtime/bot-runtime/host.mjs`。
+[^skills]: `node-runner/worker_skills.go`、`node-runner/main.go`。
 
-[^origin]: `server/workspace_origin.go`、`server/collaboration_ownership.go`、`server/bot_collaborations.go` 与 `runtime/bot-runtime/skiff-mcp.mjs`。
-[^live-progress]: `server/worker_live_progress.go`、`runtime/bot-runtime/skiff-mcp.mjs` 与 `runtime/bot-runtime/bot-context.mjs`。
+[^origin]: `server/workspace_origin.go`、`server/collaboration_ownership.go`、`server/bot_collaborations.go` 与 `runtime/bot-runtime/host.mjs`。
+[^live-progress]: `server/worker_live_progress.go`、`runtime/bot-runtime/host.mjs` 与 `packages/host/kernel.go`。
 [^foundation]: `server/bot_collaboration_queue.go`，设备回执和委派资料范围。

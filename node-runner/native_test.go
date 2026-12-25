@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,9 +43,6 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"completed"
 	cleanupWorkerSessions(c, j.ID)
 	if b, err := os.ReadFile(filepath.Join(dir, "output")); err != nil || string(b) != "written\n" {
 		t.Fatal(err)
-	}
-	if _, _, err := scanWorkspace(context.Background(), dir, ""); !errors.Is(err, errWorkspaceUnsafe) {
-		t.Fatalf("cloud scan: %v", err)
 	}
 }
 

@@ -32,7 +32,7 @@
 - [自动] [原生目录夹具](fixtures/native-917.md) `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding`、`TestLegacyReviewCannotWrite` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
 - [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [人工必核] 在四端确认有值时显示验收标准与真实失败摘要，历史目录申请无操作，正常提问仍可回答。旧 review_only 请求明确拒绝且原件不变。
-- [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/skiff-mcp.test.mjs` 验设备卡参数、概览游标不被派发回执替代。
+- [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/host-pi.test.mjs` 验按授权发现卡片与任务动作。
 
 - [自动] `go test ./server -run WorkerDecisionConversationLifecycle`：升级前只审预启动问题选重试或改目录，原卡结清、提示重发、只发取消不启动 CLI；新卡仍冻结技能并正常恢复。
 - [自动] `go test ./server -run DeviceAttachments`：同一正文，派派可带附件；设备仅可省略或传空数组，旧非空输入不得建单。
@@ -41,3 +41,4 @@
 - [人工必核] 在 iPhone 和 iPad 打开受阻任务，列表和详情各显示一次受阻，失败动态不显示为待确认或已取消。完成标准为空或只有空白时不显示标签，有值时和长摘要均能换行。
 - [自动] Android `TaskCodesTest#blockedOwnerActions`、`Stage2TasksWorkspaceUiTest#blockedOwnerActions` 从无待决卡的受阻任务修改标题、恢复进行中、完成或取消，按原版本提交，未改状态时保留受阻，过期版本返回冲突，失败摘要仍可回读。
 - [自动] Web/Electron `Tasks.test.tsx`、iOS `PaiCoTests/testTerminalNote`、Android `TaskCodesTest#terminalNote` 只在完成或取消详情显示匹配的说明，去除空白和重复摘要。四端复核中英文长文和浅深主题，取消原因用普通正文。
+- [人工必核] dev 轻载体 11：测试机只读计时 18 秒，首个进度出现后在原话题追问“现在干到哪一步了”。核对 `executions.list` / `executions.inspect` 返回的执行 ID、时间与设备实报阶段，须在终态前据实回报；追问不引导、不暂停、不取消、不重派，原 Worker 连续运行至一次正常回执。

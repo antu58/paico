@@ -65,44 +65,29 @@ func readAgyProfile(home string) (agyProfile, error) {
 	return p, nil
 }
 
-func stageAgyProfile(src, home string, personal bool) error {
+func stageAgyProfile(src, home string) error {
 	p, err := readAgyProfile(src)
-	if err != nil || personal && !p.ready {
+	if err != nil {
 		return errAgyProfile
 	}
-	// Unified credentials belong to a personal profile. Platform mode reads
-	// only its own provisioned legacy files, just like cloud-agents.mjs.
+	// Never copy personal login state into the adapter profile.
 	for rel, data := range p.files {
-		if !personal && (rel == agyUnified || rel == agySession || rel == ".paico-models.json") {
+		if rel == agyUnified || rel == agySession || rel == ".paico-models.json" {
 			continue
 		}
 		if err := writePrivateFile(home, filepath.Join(home, rel), data); err != nil {
 			return errAgyProfile
 		}
 	}
-	if !personal {
-		const settings = ".gemini/settings.json"
-		b, err := readPrivateState(src, filepath.Join(src, settings), 2<<20)
-		if err == nil {
-			err = writePrivateFile(home, filepath.Join(home, settings), b)
-		}
-		if err != nil && !os.IsNotExist(err) {
-			return errAgyProfile
-		}
+	const settings = ".gemini/settings.json"
+	b, err := readPrivateState(src, filepath.Join(src, settings), 2<<20)
+	if err == nil {
+		err = writePrivateFile(home, filepath.Join(home, settings), b)
 	}
-	if personal && !sameAgyProfile(src, home) {
+	if err != nil && !os.IsNotExist(err) {
 		return errAgyProfile
 	}
 	return nil
-}
-
-func sameAgyProfile(src, home string) bool {
-	p, err := readAgyProfile(src)
-	if err != nil || !p.ready {
-		return false
-	}
-	staged, err := readAgyProfile(home)
-	return err == nil && p.digest == staged.digest
 }
 
 var authStart = regexp.MustCompile(`(?i)(?:^|[\r\n])[ \t]*(?:authentication required|waiting for authentication|not (?:logged in|signed in|authenticated)|please (?:log in|sign in|run [a-z-]+ (?:auth )?login)|login required|sign in required)\b`)

@@ -29,11 +29,10 @@ func TestAuditBaselineConstraints(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO skills(user_id,id,name,recommended_skill_id) VALUES($1,$2,'Duplicate',$3)", user, id(), rec); err == nil {
 		t.Fatal("partial unique index did not prevent duplicate active copy")
 	}
-	// Registration clears the obsolete directory metadata rather than exposing it.
-	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,allowed_repos) VALUES($1,'device','platform-owner','Device','desktop',ARRAY['/fixture'])", user)
-	callPlatform(t, a, "POST", "/api/v1/nodes/register-device", "registerDevice", `{"node_id":"device","name":"Device","device_type":"desktop"}`, false, 200)
-	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='device' AND allowed_repos='{}'", user) {
-		t.Fatal("directory metadata not cleared on registration")
+	if exists(ctx, db, `SELECT FROM pg_attribute WHERE NOT attisdropped AND
+		(attrelid,attname) IN (('agent_nodes'::regclass,'allowed_repos'),('bot_sessions'::regclass,'profile_seen_seq'),('node_agents'::regclass,'command'))`) ||
+		exists(ctx, db, "SELECT WHERE to_regclass('worker_workspace_cleanups') IS NOT NULL") {
+		t.Fatal("obsolete schema")
 	}
 	must(migrate(db))
 	exec(ctx, db, "DELETE FROM recommended_skills WHERE id=$1", rec)

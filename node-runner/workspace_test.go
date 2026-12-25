@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -183,30 +182,6 @@ func TestWorkerLaunchCircuit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(j.Path, "relaunched")); !os.IsNotExist(err) {
 		t.Fatal("broken task relaunched")
-	}
-}
-
-func TestWorkspaceClone(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	writeFixture(t, filepath.Join(src, "data"), strings.Repeat("x", 8<<20))
-	start := time.Now()
-	_, mode, err := scanWorkspace(t.Context(), src, dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("8 MiB including SHA-256: %s %v", mode, time.Since(start))
-	if runtime.GOOS == "darwin" && mode != "apfs_cow" {
-		t.Fatal(mode)
-	}
-	writeFixture(t, filepath.Join(dst, "data"), "different")
-	if fi, _ := os.Stat(filepath.Join(src, "data")); fi.Size() != 8<<20 {
-		t.Fatal("shared writes")
-	}
-	if err = os.Symlink("../outside", filepath.Join(src, "link")); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err = scanWorkspace(t.Context(), src, t.TempDir()); err == nil {
-		t.Fatal("escaping link accepted")
 	}
 }
 

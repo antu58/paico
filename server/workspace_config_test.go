@@ -56,9 +56,7 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", `{"name":"新名称","summary":"最新简介","persona":""}`, 200)
 	noFiles()
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND profile_seq=1", bot)
-	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND profile_seen_seq=0", f.origin)
 	fresh := a.createChatSession(f.ctx, a.db, f.p, bot, "new")
-	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND profile_seen_seq=1", fresh)
 	// A no-op PATCH does not create an additional notice or rewrite Markdown.
 	workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", `{"name":"新名称","summary":"最新简介"}`, 200)
 	f.fact("SELECT 1 FROM bots WHERE id=$1 AND profile_seq=1", bot)

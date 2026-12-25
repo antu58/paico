@@ -70,7 +70,7 @@ func TestDesktopDrain(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	conn, frames := workerSocket(t)
-	d := newDeviceOperations(ctx, config{}, "", conn)
+	d := newDeviceOperations(ctx, config{}, conn)
 	ctrl := &desktopControl{cancel: cancel}
 	ctrl.operations.Store(d)
 	id := strings.Repeat("a", 32)
@@ -123,7 +123,7 @@ func TestDesktopDrainCoreFence(t *testing.T) {
 	defer cancel()
 	conn, frames := workerSocket(t)
 	conn.generation = strings.Repeat("d", 32)
-	d := newDeviceOperations(ctx, config{}, "", conn)
+	d := newDeviceOperations(ctx, config{}, conn)
 	d.config.SelfUpdate = true
 	ctrl := &desktopControl{cancel: cancel}
 	ctrl.operations.Store(d)

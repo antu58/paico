@@ -1,7 +1,7 @@
 package main
 
 import (
-	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -40,6 +40,7 @@ func environmentFailure(text string) string {
 // stderr and JSONL arrive on separate pipes. Retain only fixed classifications
 // and a partial *known marker*, never raw stderr, commands or credentials.
 type workerOutcome struct {
+	cwd            string
 	mu             sync.Mutex
 	prefix, stderr string
 	tools          map[string]string
@@ -91,7 +92,10 @@ func (o *workerOutcome) tool(key, diagnostic string, failed bool) {
 func (o *workerOutcome) file(name, diagnostic string, success bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	key := hash([]byte(strings.TrimPrefix(path.Clean(name), containerWork+"/")))
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(o.cwd, name)
+	}
+	key := hash([]byte(filepath.Clean(name)))
 	if success {
 		if reason := o.files[key]; reason != "" && (reason == o.stderr || reason == writeFailure && o.stderr == approvalFailure) {
 			o.stderr = ""

@@ -13,7 +13,7 @@ import { piFrames, piRPC, piHistory } from "./pi-rpc.mjs";
 import { LoginManager } from "./user-cli.mjs";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { startSkiffMCP } from "./skiff-mcp.mjs";
+import { discovery } from "./mcp.fixture.mjs";
 
 const user="e".repeat(32),account="key_"+user;
 test("locked model catalogs need no provider or ambient login",async()=>{
@@ -395,17 +395,15 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   process.env.SKIFF_CALLBACK_URL="http://127.0.0.1:"+server.address().port;
-  const mcp=await startSkiffMCP({callback:process.env.SKIFF_CALLBACK_URL,log(){}});
   const home=await piHome(user,account);
   t.after(async()=>{
     if(previous===undefined)delete process.env.SKIFF_CALLBACK_URL;else process.env.SKIFF_CALLBACK_URL=previous;
-    await mcp.close();server.closeAllConnections();server.close();
+    server.closeAllConnections();server.close();
     await rm(home,{recursive:true,force:true});
   });
   const model="exact-model",key="synthetic-pi-canary";
   async function run(ref){
-    const mcpToken=mcp.issueGrant({engine:"pi",permission:"plain_chat",turn_id:"turn",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:["lookup_nodes","read_memory_index","remember_fact","forget_fact"]});
-    const ctx={...mcp.turnContext(mcpToken),mcpURL:mcp.url,mcpToken,timeout:12000};
+    const ctx=await discovery(t,["devices.list","memory","memory.remember","memory.forget"]);
     const controller=new AbortController();
     try{
       const reply=await piRPC({home,ref,model,prompt:"Reply OK.",images:[],control:controller,ctx,
@@ -417,9 +415,9 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
       for(const tool of ["memory","memory_remember","memory_forget"])assert.ok(request.body.tools.some(t=>t.function.name==="mcp__skiff__"+tool));
       assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n.replaceAll(".","_")),"web_search","fetch_content","get_search_content"].sort());
       const data=await readFile(await piHistory(home,reply.ref),"utf8");
-      assert.ok(!data.includes(mcpToken)&&!data.includes(key));
+      assert.ok(!data.includes(ctx.mcpToken)&&!data.includes(key));
       return reply.ref;
-    }finally{mcp.revokeGrant(mcpToken);await rm(join(home,"agent"),{recursive:true,force:true})}
+    }finally{await rm(join(home,"agent"),{recursive:true,force:true})}
   }
   const ref=await run();
   assert.equal(await run(ref),ref);

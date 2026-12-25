@@ -22,11 +22,9 @@ func TestSealedWorkerRules(t *testing.T) {
 	if workerFailureClass(t.Context(), approvalFailure) != failureApproval {
 		t.Fatal("engine approval classification")
 	}
-	for _, cloud := range []bool{false, true} {
-		rules := executionRules(cloud, true)
-		if !strings.Contains(rules, "cannot suspend") || strings.Contains(rules, "device_question") || !strings.Contains(rules, "Only assigned bindings") || !strings.Contains(rules, "Stop for permission gaps") || strings.Contains(rules, "Never read or expose credentials") {
-			t.Fatal("contradictory rules")
-		}
+	rules := executionRules(true)
+	if !strings.Contains(rules, "cannot suspend") || strings.Contains(rules, "device_question") || !strings.Contains(rules, "Only assigned bindings") || !strings.Contains(rules, "Stop for permission gaps") || strings.Contains(rules, "Never read or expose credentials") {
+		t.Fatal("contradictory rules")
 	}
 }
 

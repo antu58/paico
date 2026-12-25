@@ -22,7 +22,6 @@ type workerSummary struct {
 	injected           *devicesecrets.Matcher
 	outcome            workerOutcome
 	live               *progressObserver
-	paths              *cloudPathBoundary
 	agyStepIndex       int
 	agyStepType        string
 	firstOutput        func()
@@ -76,7 +75,7 @@ func newWorkerSummary(engine string, env []string, loginToken string) *workerSum
 }
 
 func (s *workerSummary) redact(text string) string {
-	return s.redactCredentials(s.paths.clean(s.injected.Redact(text)))
+	return s.redactCredentials(s.injected.Redact(text))
 }
 
 func (s *workerSummary) redactCredentials(text string) string {
@@ -106,10 +105,6 @@ func cleanWorkerQuestionText(q protocol.WorkerQuestionPayload, clean func(string
 }
 
 func (s *workerSummary) readQuestion(text string) *protocol.WorkerQuestionPayload {
-	if s.paths != nil {
-		// Clean decoded fields before protocol limits can cut a host path.
-		return parseWorkerQuestion(text, s.redact)
-	}
 	if q := questionFromText(text); q != nil {
 		if clean, ok := protocol.CleanWorkerQuestion(cleanWorkerQuestionText(*q, s.redact)); ok {
 			return &clean
@@ -137,13 +132,10 @@ func (s *workerSummary) set(text string) {
 		// Never include the raw protocol in a result, even on an error exit.
 	case questionMarker.MatchString(text):
 		s.blockedReason = "执行器需要确认，但未返回有效选项。"
-	case s.paths != nil && (incompleteWork.MatchString(text) || missingReport.MatchString(text)) && protocol.WorkerSummaryFailure(text) == "":
-		s.blockedReason = "执行受阻，未完成交付"
 	default:
-		// Scrub once before splitting: neither credentials nor virtual paths
-		// can straddle a transport boundary and escape redaction.
+		// Redact before splitting across transport boundaries.
 		text = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(text, "�"), "\x00", ""))
-		clean := s.paths.repairSummaryPaths(s.redact(text))
+		clean := s.redact(text)
 		s.summary = protocol.BoundWorkerSummary(clean)
 		if clean != s.summary {
 			s.summary = reportAbstract(clean, clean)
@@ -152,9 +144,6 @@ func (s *workerSummary) set(text string) {
 		}
 	}
 }
-
-var missingReport = regexp.MustCompile(`(?i)(?:报告|report\.txt)\s*(?:尚未|未能|未|没有)生成|(?:尚未|未能|未|没有)生成\s*(?:报告|report\.txt)`)
-var incompleteWork = regexp.MustCompile(`(?:因权限|权限不足|权限受限|被拒绝访问|无法访问).{0,48}(?:未能|无法|失败|受阻)|(?:尚未|未能|无法)(?:实际)?(?:执行脚本|运行脚本|生成报告)|(?:尚未|未能|无法|没有)完成任务`)
 
 func isGuardrailDenial(line string) bool {
 	return strings.Contains(line, "protected node files or credentials") || strings.Contains(line, "file identity changed")
@@ -669,8 +658,6 @@ func (s *workerSummary) event(line []byte) {
 			}
 			if !s.failed || finalText != "" && protocol.WorkerSummaryFailure(finalText) != "" {
 				s.set(finalText)
-			} else if s.paths != nil {
-				s.question = s.readQuestion(finalText)
 			} else {
 				s.question = questionFromText(s.redact(finalText))
 			}

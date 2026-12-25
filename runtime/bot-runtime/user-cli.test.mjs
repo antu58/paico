@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { currentAgyAccount, LoginManager, userLocation, personalAgent, personalEnv } from "./user-cli.mjs";
-import { argumentsFor } from "./external-cli.mjs";
+import { agyModelArguments } from "./cloud-agents.mjs";
 
 const alice="a".repeat(32),bob="b".repeat(32);
 async function setup(t,ttl){
@@ -162,7 +162,7 @@ test("Agy accepts a bare code and personal families survive canceled replacement
  await call("POST","/login/"+fresh.session_id+"/cancel");
  const account=await personalAgent(alice,"agy",env);
  assert.equal(account.agent.logged_in,true);
- assert.ok(argumentsFor({engine:"agy",model:"gemini-4-neon",thinking:"high"},"","fixture","",account.rawAgyFamilies).includes("gemini-4-neon-high"));
+ assert.ok(agyModelArguments("gemini-4-neon","high",account.rawAgyFamilies).includes("gemini-4-neon-high"));
  assert.equal((await personalAgent(bob,"agy",env)).agent.models.length,0);
 });
 test("Agy rechecks status but reuses only the current owner's versioned models",async t=>{

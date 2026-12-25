@@ -173,6 +173,7 @@ class AgentConfigurationTest {
         assertFalse(node.defaultWorkerCandidates.any { it.engine == "agy" })
         assertTrue(runCatching { repo.setDefaultWorker(node, "agy") }.isFailure)
         repo.saveAgent(node.node_id, NodeAgent(engine = "claude", name = "Claude", model = "m", thinking = "low"))
+        assertFalse(requireNotNull(endpoint.lastWrite().body).has("command"))
         assertTrue(current().defaultWorkerCandidates.any { it.engine == "claude" }) // configured but not ready is valid
     }
 

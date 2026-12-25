@@ -84,7 +84,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	}
 	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
-		prompt := workerPrompt(j, nil, nil)
+		prompt := workerPrompt(j, nil)
 		if strings.Contains(prompt, "background task executor") {
 			t.Fatal("duplicate identity")
 		}
@@ -191,7 +191,7 @@ func TestSuspendedGitTargetRetainsChangesOnResume(t *testing.T) {
 	}
 	git("add", "fixture.txt")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture")
-	c := config{StateDir: state, AllowedRepos: []string{repo}}
+	c := config{StateDir: state}
 	j := protocol.Job{ID: strings.Repeat("a", 32), Path: repo}
 	tree, _, err := resolveTaskDir(c, j)
 	if err != nil {
@@ -260,7 +260,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { ws.Close(); <-done }()
-	c := config{UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo}, Engines: map[string]engine{"zcode": {Executable: executable}}}
+	c := config{UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, Engines: map[string]engine{"zcode": {Executable: executable}}}
 	conn := testConnection(ws)
 	j := protocol.Job{ID: strings.Repeat("b", 32), NodeID: c.NodeID, UserID: c.UserID, Engine: "zcode", Task: "fixture", Path: repo}
 	cache := &cache{}
@@ -294,7 +294,6 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	}
 	// A node with no legacy allowed_repos runs in a private empty workspace without prompting
 	// for a directory, and still extracts the blocked path from OS permission errors.
-	c.AllowedRepos = nil
 	j.Path = ""
 	j.ResumeHistory = nil
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'ls: /Users/test/Desktop: Operation not permitted\\n' >&2\nexit 1\n"), 0700); err != nil {

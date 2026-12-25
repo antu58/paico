@@ -150,7 +150,14 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	empty.Close()
 	ws := connect("gemini", "codex")
 	defer ws.Close()
-	row(call("POST", agentsPath, "createNodeAgent", `{"engine":"gemini","model":"fixture/model","thinking":"low"}`, 201))
+	call("POST", agentsPath, "createNodeAgent", `{"engine":"gemini","command":"not-allowed"}`, 400)
+	gemini := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"gemini","command":"","model":"fixture/model","thinking":"low"}`, 201))
+	if _, ok := gemini["command"]; ok {
+		t.Fatal("obsolete command exposed")
+	}
+	geminiPath := agentsPath + "/" + gemini["id"].(string)
+	call("PATCH", geminiPath, "updateNodeAgent", `{"command":"not-allowed"}`, 400)
+	call("PATCH", geminiPath, "updateNodeAgent", `{"command":""}`, 200)
 	cloudExternal := id()
 	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled) VALUES($1,'cloud',$2,'zcode','ZCode',false)", user, cloudExternal)
 	call("PATCH", "/nodes/cloud/agents/"+cloudExternal, "updateNodeAgent", `{"model":"cloud-custom","thinking":"max"}`, 409)

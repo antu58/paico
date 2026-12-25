@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { piHome, writePrivate } from "./pi-models.mjs";
 import { piRPC, piHistory } from "./pi-rpc.mjs";
-import { startSkiffMCP } from "./skiff-mcp.mjs";
+import { discovery } from "./mcp.fixture.mjs";
 import webExtension, { proxyEnv, webConfig } from "./web/extension.mjs";
 import { publicFetch, publicURL } from "./web/network.mjs";
 
@@ -134,29 +134,26 @@ test("sandboxed Pi: proxy pins public IP, redirects cannot reach MCP, cache is t
   });
   server.listen(0,"127.0.0.1");await once(server,"listening");
   set("SKIFF_CALLBACK_URL","http://127.0.0.1:"+server.address().port);
-  const mcp=await startSkiffMCP({callback:process.env.SKIFF_CALLBACK_URL,log(){}});
   t.after(async()=>{
-    await mcp.close();server.closeAllConnections();server.close();proxy.close();
+    server.closeAllConnections();server.close();proxy.close();
     await rm(home,{recursive:true,force:true});
   });
   const spawn=t.mock.method(childProcess,"spawn");
   syncBuiltinESMExports();t.after(()=>{spawn.mock.restore();syncBuiltinESMExports()});
   let ref;
   for(let turn=0;turn<2;turn++){
-    const mcpToken=mcp.issueGrant({engine:"pi",permission:"plain_chat",turn_id:"turn",allowed_tools:["lookup_nodes"]});
-    const ctx={...mcp.turnContext(mcpToken),mcpToken,mcpURL:mcp.url,timeout:10000};
+    const ctx=await discovery(t,["devices.list"]);
     const result=await piRPC({home,ref,model:"test-model",prompt:"Read.",images:[],ctx,control:new AbortController(),
       account:{provider:"paico",apiKey:"fixture-private",protocol:"openai-completions",thinking:"off"}});
-    mcp.revokeGrant(mcpToken);
     const [,args,{env}]=spawn.mock.calls.at(-1).arguments;
     assert.equal(env.PI_OFFLINE,"1");
     assert.equal(env.HTTP_PROXY,process.env.HTTP_PROXY);
     assert.ok(args.includes("builtin:mcp")&&args.some(a=>a.endsWith("/web/extension.mjs")));
-    const expected=[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n),"web_search","fetch_content","get_search_content"];
+    const expected=[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n.replaceAll(".","_")),"web_search","fetch_content","get_search_content"];
     assert.deepEqual(args[args.indexOf("--tools")+1].split(",").sort(),expected.sort());
     assert.equal(result.text,"OK");ref=result.ref;
     const history=await readFile(await piHistory(home,ref),"utf8");
-    assert.ok(!history.includes(mcpToken)&&!history.includes("fixture-private")&&!history.includes("web-search-results"));
+    assert.ok(!history.includes(ctx.mcpToken)&&!history.includes("fixture-private")&&!history.includes("web-search-results"));
     const web=join(home,"agent","web");
     const config=JSON.parse(await readFile(join(web,"web-search.json"),"utf8"));
     for(const key of ["githubClone","githubPrIssue","video","youtube","image"])assert.equal(config[key].enabled,false);

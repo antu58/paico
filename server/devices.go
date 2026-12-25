@@ -66,13 +66,12 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,online,allowed_repos,os_version)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'{}',$12)
+		exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,online,os_version)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		 ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,last_seen=now(),
 		 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,
 		 supports_terminal=excluded.supports_terminal,supports_remote_desktop=excluded.supports_remote_desktop,
 		 mcp_capabilities=excluded.mcp_capabilities,online=excluded.online,
-		 allowed_repos='{}',
 		 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version),
 		 metrics=CASE WHEN excluded.device_type IN ('ios','android') THEN NULL ELSE agent_nodes.metrics END
 		 WHERE agent_nodes.owner_subject=excluded.owner_subject AND (NOT agent_nodes.online OR agent_nodes.device_type IN ('ios','android'))`,
@@ -316,6 +315,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		i := readInput(w, r)
+		if v := i["command"]; v != nil {
+			require(string(v) == `""` || string(v) == "null", 400, "agent command is not supported")
+		}
 		if r.Method == "POST" {
 			engine := i.str("engine")
 			require(validAgentKind(engine), 400, "invalid agent type")
@@ -343,7 +345,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			}
 			model, thinking = a.nodeAgentPreferences(ctx, t, p.UserID, node, engine, model, thinking, i)
 			if created {
-				exec(ctx, t, "INSERT INTO node_agents(user_id,node_id,id,engine,name,command,enabled,ready,model,thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", p.UserID, node, key, engine, name, i.raw("command"), enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
+				exec(ctx, t, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready,model,thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", p.UserID, node, key, engine, name, enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
 			} else {
 				exec(ctx, t, "UPDATE node_agents SET name=$4,enabled=$5,ready=$6,model=$7,thinking=$8,quota=CASE WHEN $5 THEN quota ELSE NULL END WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, name, enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
 			}
@@ -352,7 +354,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			var currentEngine, model, thinking string
 			must(t.QueryRowContext(ctx, "SELECT engine,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&currentEngine, &model, &thinking))
 			a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, currentEngine, model, thinking, i)
-			for _, f := range []string{"name", "engine", "command", "enabled"} {
+			for _, f := range []string{"name", "engine", "enabled"} {
 				if _, ok := i[f]; !ok {
 					continue
 				}

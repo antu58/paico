@@ -623,7 +623,7 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 				}
 			}
 			if skipImport {
-				if seed.slug == "engineering-test" || seed.slug == "engineering-ops" {
+				if strings.HasPrefix(seed.slug, "engineering-") {
 					cleanup = a.upgradePackagedSeed(ctx, t, seed.slug, seed.description)
 				}
 				exec(ctx, t, "UPDATE recommended_skills SET tags=$2,updated_at=now() WHERE source_type='builtin_seed' AND slug=$1 AND COALESCE(array_length(tags,1),0)=0", seed.slug, pq.Array(seed.tags))

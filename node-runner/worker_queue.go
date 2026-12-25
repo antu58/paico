@@ -229,10 +229,6 @@ func (q *workerQueue) cleanup(id string) {
 	// Only runner-owned sessions and skill references are disposable.
 	// Historical user worktrees and explicit task directories are never
 	// touched, even when a cancellation includes their path.
-	if q.config.shared != nil && validID.MatchString(id) {
-		_ = os.RemoveAll(sharedStateDir(q.config, id))
-		_ = q.config.shared.report(context.Background(), q.config, q.cache.bearer())
-	}
 	cleanupWorkerSessions(q.config, id)
 	q.cache.releaseWorkerSkills(id)
 }

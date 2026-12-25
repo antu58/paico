@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -54,20 +52,14 @@ func allowedResourceName(name string) bool {
 // Pin each directory and reject links, including links to sibling scopes.
 func resourceParent(c config, req *protocol.ResourceRPC) (*os.Root, string, error) {
 	base, path := req.Root, req.Path
-	if c.shared != nil {
-		if base != "/" || !strings.HasPrefix(path, "/") || filepath.Clean(path) != path {
-			return nil, "", os.ErrPermission
-		}
-		base = filepath.Join(c.shared.root, "workspace")
-		path = filepath.Join(base, strings.TrimPrefix(path, "/"))
-	} else if !filepath.IsAbs(base) || filepath.Clean(base) != base || unsafeRepo(c, base) || unsafeRepo(c, path) || filepath.Clean(path) != path {
+	if !filepath.IsAbs(base) || filepath.Clean(base) != base || unsafeRepo(c, base) || unsafeRepo(c, path) || filepath.Clean(path) != path {
 		return nil, "", os.ErrPermission
 	}
 	rel, err := filepath.Rel(base, path)
 	if err != nil || !filepath.IsLocal(rel) || protectedTaskPath(rel) {
 		return nil, "", os.ErrPermission
 	}
-	if c.shared == nil && (c.blockedFolder(path) || req.Activity == "" && (filepath.Dir(path) != base || !c.selectedFile(path, nil))) {
+	if c.blockedFolder(path) || req.Activity == "" && (filepath.Dir(path) != base || !c.selectedFile(path, nil)) {
 		return nil, "", os.ErrPermission
 	}
 	actual, err := filepath.EvalSymlinks(base)
@@ -75,7 +67,7 @@ func resourceParent(c config, req *protocol.ResourceRPC) (*os.Root, string, erro
 		return nil, "", err
 	}
 	info, e := os.Lstat(base)
-	if e != nil || !info.IsDir() || c.shared == nil && actual != base {
+	if e != nil || !info.IsDir() || actual != base {
 		return nil, "", os.ErrPermission
 	}
 	root, err := os.OpenRoot(actual)
@@ -138,16 +130,6 @@ func resourceDigest(f *os.File, size int64) (string, []string, error) {
 
 func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Message) string {
 	r, c := m.Resource, d.config
-	if c.shared != nil {
-		box := c.shared.box
-		if box == nil || box.user != c.UserID || !box.mu.TryLock() {
-			return "BUSY"
-		}
-		defer box.mu.Unlock()
-		if box.uncertain {
-			return "BUSY"
-		}
-	}
 	root, name, err := resourceParent(c, r)
 	if os.IsNotExist(err) {
 		return "NOT_FOUND"
@@ -173,7 +155,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		return "FILE_CHANGED"
 	}
 	allowed := func() bool {
-		return c.shared != nil || r.Activity != "" || c.selectedFile(r.Path, opened)
+		return r.Activity != "" || c.selectedFile(r.Path, opened)
 	}
 	if !allowed() {
 		return "ACCESS_REVOKED"
@@ -197,7 +179,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		out.Resource = &protocol.ResourceRPC{Identity: stamp, Chunks: chunks}
 		out.Transfer = &protocol.Transfer{FileName: name, FileSize: size, SHA256: sum}
 	case "reveal":
-		if c.shared != nil || c.files == nil || !validID.MatchString(m.RequestID) {
+		if c.files == nil || !validID.MatchString(m.RequestID) {
 			return "ACCESS_REVOKED"
 		}
 		out.Resource = &protocol.ResourceRPC{Identity: stamp}
@@ -215,9 +197,6 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 			return "SOURCE_RETAINED"
 		}
 		out.Transfer = m.Transfer
-		if c.shared != nil {
-			_ = c.shared.report(d.ctx, c, d.resourceToken)
-		}
 		return ""
 	default:
 		return "ACCESS_REVOKED"
@@ -305,32 +284,20 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 			return "BUSY"
 		}
 		dir := d.config.ReceivedDir
-		if d.config.shared != nil {
-			var err error
-			dir, err = os.MkdirTemp("", "paico-receive-")
-			if err != nil {
-				return "INTERRUPTED"
-			}
-		} else {
-			if !filepath.IsAbs(dir) || unsafeRepo(d.config, dir) || os.MkdirAll(dir, 0700) != nil {
-				return "ACCESS_REVOKED"
-			}
-			var err error
-			dir, err = validateSafePath(d.config.StateDir, dir)
-			if err != nil {
-				return "ACCESS_REVOKED"
-			}
+		if !filepath.IsAbs(dir) || unsafeRepo(d.config, dir) || os.MkdirAll(dir, 0700) != nil {
+			return "ACCESS_REVOKED"
 		}
 		var err error
-		if d.config.shared == nil && t.ChatSessionID != "" {
+		dir, err = validateSafePath(d.config.StateDir, dir)
+		if err != nil {
+			return "ACCESS_REVOKED"
+		}
+		if t.ChatSessionID != "" {
 			r, err = d.config.receiveFile(*t)
 		} else {
 			r, err = newFileReceiver(dir, *t)
 		}
 		if err != nil {
-			if d.config.shared != nil {
-				os.Remove(dir)
-			}
 			return "INTERRUPTED"
 		}
 		if s.active == nil {
@@ -378,37 +345,8 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 	if err != nil {
 		return "INTERRUPTED"
 	}
-	if d.config.shared == nil {
-		if !verifiedResource(r.root, t) {
-			return "DELIVERY_UNKNOWN"
-		}
-	} else {
-		defer r.root.Remove(t.FileName)
-		f, err := r.root.Open(t.FileName)
-		if err != nil {
-			return "INTERRUPTED"
-		}
-		defer f.Close()
-		box := d.config.shared.box
-		if box == nil || box.user != d.config.UserID || !box.mu.TryLock() {
-			return "BUSY"
-		}
-		defer box.mu.Unlock()
-		if box.uncertain {
-			return "BUSY"
-		}
-		req := (&http.Request{Body: io.NopCloser(f), ContentLength: t.FileSize}).WithContext(d.ctx)
-		uploaded, err := (uploadTenant{d.config, d.resourceToken}).store(req, m.SessionID, t.FileName, t)
-		if errors.Is(err, errStorageExceeded) {
-			return "CLOUD_STORAGE_QUOTA_EXCEEDED"
-		}
-		saved = uploaded.VirtualPath
-		if os.IsExist(err) {
-			return "CONFLICT"
-		}
-		if err != nil {
-			return "DELIVERY_UNKNOWN"
-		}
+	if !verifiedResource(r.root, t) {
+		return "DELIVERY_UNKNOWN"
 	}
 	if t.ChatSessionID != "" {
 		t.SavedPath = saved
@@ -442,7 +380,4 @@ func (d *deviceOperations) endReceive(r *fileReceiver) {
 	delete(d.resources.active, r.transfer.ID)
 	close(r.done)
 	r.close()
-	if d.config.shared != nil {
-		_ = os.Remove(r.root.Name())
-	}
 }

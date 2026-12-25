@@ -1,31 +1,36 @@
-// Run by TestActionBridgeReplay against the real Core and isolated PostgreSQL.
+// Replay public action envelopes against a real isolated Core and PostgreSQL.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import catalog from "../../runtime/bot-runtime/actions/catalog.json" with {type:"json"};
-import { startSkiffMCP } from "../../runtime/bot-runtime/skiff-mcp.mjs";
+import { hash } from "node:crypto";
 
 const {callback,token}=JSON.parse(readFileSync(0));
-const bridge=await startSkiffMCP({callback,log(){}});
-const grant=bridge.issueGrant({permission:"plain_chat",workspace_write_mode:"direct",root_origin:"owner_workbench",
-  token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"send_to_bot","ask_task","dispatch_worker"]});
-bridge.turnContext(grant).requireReviews({mode:"full_auto",seconds:3});
-let seq=0;
 const seen=new Set(),failures=[],missing="0".repeat(32);
+let seq=0;
 async function invoke(action,input={},expected=200){
-  const res=await fetch(bridge.url,{method:"POST",headers:{Authorization:"Bearer "+grant},
-    body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:catalog[action]?.direct?{name:action,arguments:input}:{name:"use_action",arguments:{action,input}}})});
-  const {result}=await res.json();
-  const text=result.content[0].text;
   seen.add(action);
-  if(action.startsWith("remote.")){assert.equal(result.isError,true);return;}
-  if(action.startsWith("memory")){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
-  if(!text.startsWith("HTTP "+expected+":"))failures.push(action+" expected "+expected+" got "+text.slice(0,100));
-  try{return JSON.parse(text.slice(10))}catch{return {}}
+  const headers={Authorization:"Bearer "+token,"X-Skiff-Tool-Operation":hash("sha256",String(++seq))};
+  const body=JSON.stringify({action,input});
+  if(action==="pais.create"){
+    const canonical=JSON.stringify({action,input:Object.fromEntries(Object.entries(input).sort())}).replaceAll("&","\\u0026");
+    const {name,summary,host_node_id}=input;
+    const item_digest=hash("sha256",body);
+    const approval=await fetch(callback+"/internal/v1/approvals",{method:"POST",headers,body:JSON.stringify({
+      operation:"tool",target:"skiff",action,name,summary,host_node_id,item_digest,args_digest:hash("sha256",canonical),timeout_seconds:5
+    })});
+    const proof=await approval.json();
+    assert.equal(proof.status,"allowed");
+    headers["X-Skiff-Approval"]=proof.approval_id;
+    headers["X-Skiff-Item"]=item_digest;
+  }
+  const res=await fetch(callback+"/internal/tools/use_action",{method:"POST",headers,body});
+  if(res.status!==expected)failures.push(action+" expected "+expected+" got "+res.status);
+  return res.json().catch(()=>({}));
 }
-try {
-  await invoke("memory",{query:"fixture memory"});
-  await invoke("memory.remember",{fact:"hello"});
-  await invoke("memory.forget",{entry_id:"fixture"});
+{
+  await invoke("memory",{query:"fixture memory"},403);
+  await invoke("memory.remember",{fact:"hello"},403);
+  await invoke("memory.forget",{entry_id:"fixture"},403);
   await invoke("executions.list");
   await invoke("executions.inspect",{activity:missing},403);
   await invoke("executions.cancel",{activity:missing},403);
@@ -59,9 +64,9 @@ try {
   await invoke("skills.update",{skill_id,content:"new version"});
   await invoke("skills.mount",{skill_id});
   await invoke("skills.unmount",{skill_id});
-  // Only Host projects these aliases; this bridge exposes find_actions and version-independent mcp.* instead.
-  await invoke("remote.find",{query:"weather",offset:0});
-  await invoke("remote.call",{action:`mcp.mcp_${missing}.weather`,version:1,input:{}});
+  // Only Host projects these aliases; direct Core calls must fail closed.
+  await invoke("remote.find",{query:"weather",offset:0},403);
+  await invoke("remote.call",{action:`mcp.mcp_${missing}.weather`,version:1,input:{}},403);
   await invoke("mcp_servers.list");
   await invoke("mcp_servers.create",{name:"Invalid",url:"https://127.0.0.1"},400);
   await invoke("mcp_servers.update",{id:"mcp_"+missing,enabled:false},404);
@@ -92,4 +97,4 @@ try {
   await invoke("cards.send",{to:"owner",task_code:task.code,description:"Continue?",options:["Yes","No"],recommended:0});
   assert.deepEqual([...seen].sort(),Object.keys(catalog).sort());
   assert.deepEqual(failures,[]);
-} finally {await bridge.close()}
+}

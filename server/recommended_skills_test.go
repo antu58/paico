@@ -61,9 +61,9 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 					}
 				}
 				if strings.HasPrefix(s.Slug, "engineering-") {
-					version := "2.0.1"
+					version := "2.0.2"
 					if s.Slug == "engineering-arch" {
-						version = "1.0.0"
+						version = "1.0.1"
 					}
 					if !strings.Contains(body, `version: "`+version+`"`) {
 						t.Fatal("wrong package version", s.Slug)
@@ -88,13 +88,35 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 	a.initRecommendedSkills(ctx)
 	a.testOwner(t, "platform-owner")
 	for slug, oldHash := range map[string]string{
-		"engineering-test": "31e72597023375296368c07168c164efffe964a0004d4a512b7e274d2a881436",
-		"engineering-ops":  "8c09c7b20f94491a85f8f0d602176ba5c8e106a39dcc1dfaa27fec83aadf3ad8",
+		"engineering-arch": "1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d",
+		"engineering-test": "1c931decfbaa9a13234e9e6d61c415ff162bf1d35bcaec487d7f8377e5d1c90e",
+		"engineering-ops":  "f5d5290790b4cff3d4eb8de816a4be1f3ebf312519f2665284ac7954c53b789c",
 	} {
 		var key string
 		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", slug).Scan(&key))
 		copyID := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
-		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,name='custom',enabled=false WHERE id=$1`, key, oldHash)
+		// Restore the previous release's manifest, including reference-only edits.
+		_, current := loadRecommendedSeed(slug)
+		refs := skillFileManifest(current)
+		for i, r := range refs {
+			switch r.Path {
+			case "assets/review-1pager.md":
+				refs[i].Size, refs[i].Hash = 1718, "92954834d89257f6ed22ac6c5ec20eaaacf6f42991e2567064c3794850bc2b9d"
+			case "scripts/validate_arch.py":
+				refs[i].Size, refs[i].Hash = 10751, "53e3f4183929a04bc80b07a60677b7fd9968582a10c6f74840ccf28c33b8d0b2"
+			case "assets/OPS.md":
+				refs[i].Size, refs[i].Hash = 5920, "9696f83a853f112a18830c064f235090215003f665f85356f2867b3205e34ca6"
+			case "assets/environment.md":
+				refs[i].Size, refs[i].Hash = 2611, "6c9a742d48fb9f59ce888cec916f4106b0f57370ee3077c352ae162dde8aafd9"
+			case "assets/runbook.md":
+				refs[i].Size, refs[i].Hash = 2306, "16c7b9171592647ad2401b01454097570b3c486f050147b3c729a5b1f57d129f"
+			case "assets/shared-standards.md":
+				refs[i].Size, refs[i].Hash = 3792, "61cc471bdd4719d381c3e7691b9e68b6ce2ac33f704f56fd90287819e7acc982"
+			case "scripts/validate_ops.py":
+				refs[i].Size, refs[i].Hash = 14634, "4e588838924a1183065974bb8b4921e2fb8e35dc0686fdc67a0ecc884cb38fcc"
+			}
+		}
+		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, oldHash, string(mustJSON(refs)))
 		a.initRecommendedSkills(ctx)
 		body, _ := loadRecommendedSeed(slug)
 		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND NOT enabled AND name='custom'`, key, digest(body)) {

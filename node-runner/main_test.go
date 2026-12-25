@@ -334,7 +334,7 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 }
 func TestArgumentBoundaries(t *testing.T) {
 	j := protocol.Job{Engine: "codex", Task: "-untrusted", Skills: []protocol.Skill{{ID: "test", Version: 1}}}
-	args := executionArguments(j, engine{}, []string{"/tmp/SKILL.md"}, nil)
+	args := executionArguments(j, engine{})
 	if strings.Contains(strings.Join(args, " "), "--add-dir") || !strings.Contains(strings.Join(args, " "), "--sandbox danger-full-access") {
 		t.Fatal("unexpected Codex native flags")
 	}
@@ -378,7 +378,7 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 	}
 	file := filepath.Join(root, "config.json")
 	save := func(repos []string) (config, error) {
-		input := config{Server: "http://localhost:1234", UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, AllowedRepos: repos, ReceivedDir: filepath.Join(root, "downloads")}
+		input := map[string]any{"server": "http://localhost:1234", "user_id": strings.Repeat("a", 32), "node_id": "fixture", "state_dir": state, "allowed_repos": repos, "received_dir": filepath.Join(root, "downloads")}
 		b, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)
@@ -389,9 +389,8 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 		return parseConfig(file)
 	}
 	// Legacy allowed_repos entries (even stale/invalid ones) never block startup.
-	c, err = save([]string{disk, desktop, "/", state})
-	if err != nil || len(c.AllowedRepos) != 0 {
-		t.Fatalf("legacy config should parse cleanly and retire allowed_repos: %+v %v", c.AllowedRepos, err)
+	if _, err = save([]string{disk, desktop, "/", state}); err != nil {
+		t.Fatal(err)
 	}
 	if b, _ := json.Marshal(protocol.Message{Type: "register"}); strings.Contains(string(b), "allowed_repos") {
 		t.Fatalf("obsolete field remained: %s", b)
@@ -410,7 +409,7 @@ func TestNonGitWorkDirectory(t *testing.T) {
 	if err = os.Mkdir(state, 0700); err != nil {
 		t.Fatal(err)
 	}
-	c := config{StateDir: state, AllowedRepos: []string{approved}}
+	c := config{StateDir: state}
 	j := protocol.Job{ID: strings.Repeat("b", 32), Path: approved}
 	dir, _, err := resolveTaskDir(c, j)
 	if err != nil || dir != approved {

@@ -260,13 +260,6 @@ func (s *workerSummary) cleanReport(src, dst *reportSpool) error {
 			patterns = append(patterns, regexp.QuoteMeta(secret))
 		}
 	}
-	if s.paths != nil {
-		roots := []string{`/tmp/skiff-`, `/data/cloud-`, `/data/bot-workspaces`}
-		for _, root := range s.paths.roots {
-			roots = append(roots, regexp.QuoteMeta(root.path))
-		}
-		patterns = append(patterns, `(?:file://)?(?:`+strings.Join(roots, "|")+`)[^\s"'<>]*`)
-	}
 	for i, v := range patterns {
 		patterns[i] = "(?:" + v + ")"
 	}
@@ -295,7 +288,7 @@ func (s *workerSummary) cleanReport(src, dst *reportSpool) error {
 			if _, err = io.ReadFull(src.section(end, next), raw); err != nil {
 				return err
 			}
-			if clean := s.paths.repairSummaryPaths(s.redact(string(raw))); clean != string(raw) || secretMask.Match(raw) {
+			if clean := s.redact(string(raw)); clean != string(raw) || secretMask.Match(raw) {
 				replacement = clean
 			}
 		}
@@ -326,10 +319,7 @@ func (s *workerSummary) setSpool(src *reportSpool) {
 		s.blockedReason = "执行器需要确认，但未返回有效选项。"
 		return
 	}
-	if src.err == nil && s.paths != nil && (incompleteWork.MatchReader(bufio.NewReader(src.section(0, src.size))) || missingReport.MatchReader(bufio.NewReader(src.section(0, src.size)))) {
-		s.blockedReason = "执行受阻，未完成交付"
-		return
-	}
+
 	if err := s.cleanReport(src, s.report); err != nil {
 		s.report.err = err
 		s.summary = "…"

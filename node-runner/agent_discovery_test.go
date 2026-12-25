@@ -67,41 +67,6 @@ func TestResolveExecutionEngineDiscovery(t *testing.T) {
 	}
 }
 
-func TestSharedAgentDiscoveryRemainsExplicit(t *testing.T) {
-	home := isolatedAgentHome(t)
-	t.Setenv("PATH", filepath.Join(home, "bin"))
-	for _, name := range externalEngines {
-		writeAgentFixture(t, home, "bin/"+name, "#!/bin/sh\nexit 0\n", 0700)
-	}
-	c := config{Engines: map[string]engine{}, discovery: &agentDiscovery{}}
-	reportAgentProbes(context.Background(), c, true) // even an existing physical-device cache must not widen shared mode.
-	c.shared = &sharedTenant{}
-	t.Setenv("SKIFF_AGENT_CONFIG", `{"codex":{"executable":"codex"}}`)
-	for _, name := range []string{"codex", "claude", "agy", "zcode"} {
-		if _, ok := resolveExecutionEngine(c, name); ok {
-			t.Fatalf("shared tenant accepted undeclared engine %s", name)
-		}
-	}
-	detected, _ := reportAgentProbes(context.Background(), c, true)
-	if len(*detected) != 0 {
-		t.Fatalf("shared probe advertised host CLI: %v", *detected)
-	}
-	c.Engines["codex"] = engine{Executable: "codex"}
-	if e, ok := resolveExecutionEngine(c, "codex"); !ok || e.Executable != filepath.Join(home, "bin", "codex") {
-		t.Fatalf("explicit shared adapter not preserved: %+v, %v", e, ok)
-	}
-	conn, frames := workerSocket(t)
-	operations := newDeviceOperations(context.Background(), c, "", conn)
-	id := strings.Repeat("a", 32)
-	if !operations.handle(protocol.Message{Type: protocol.ProbeAgentsRequest, RequestID: id}) {
-		t.Fatal("probe command should be recognized")
-	}
-	response := requireFrame(t, frames, protocol.ProbeAgentsResult, "")
-	if response.RequestID != id || response.Error != protocol.AgentProbeUnavailable || response.AgentProbes != nil || response.DetectedEngines != nil {
-		t.Fatalf("shared probe response: %+v", response)
-	}
-}
-
 func TestDispatchDiscoveredEngineWithoutConfigChange(t *testing.T) {
 	home := isolatedAgentHome(t)
 	t.Setenv("PATH", filepath.Join(home, "bin"))

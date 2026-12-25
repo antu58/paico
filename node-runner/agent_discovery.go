@@ -66,9 +66,6 @@ func discoverExternalAgents(c config, localOnly bool) map[string]engine {
 		if c.toolbox != nil && protocol.ManagedCLI(name) {
 			continue
 		}
-		if _, explicit := configured[name]; c.shared != nil && !explicit {
-			continue
-		}
 		if e, ok := discoverEngine(configured, name, localOnly); ok {
 			resolved[name] = e
 		}
@@ -124,8 +121,7 @@ func (d *agentDiscovery) resolveExternal(name string) (engine, bool) {
 }
 
 // Dispatch is authorized by the server. Preserve explicit local adapter
-// settings on servers. Desktop uses only managed tools and shared cloud
-// tenants still require explicit configuration.
+// settings on servers. Desktop uses only managed tools.
 func resolveExecutionEngine(c config, name string) (engine, bool) {
 	if !slices.Contains(c.agentCatalog(), name) {
 		return engine{}, false
@@ -136,9 +132,6 @@ func resolveExecutionEngine(c config, name string) (engine, bool) {
 	configured := configuredAgents(c)
 	if _, explicit := configured[name]; explicit {
 		return resolveEngine(configured, name)
-	}
-	if c.shared != nil {
-		return engine{}, false
 	}
 	if c.discovery != nil {
 		return c.discovery.resolveExternal(name)

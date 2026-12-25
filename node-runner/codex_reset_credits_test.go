@@ -164,7 +164,7 @@ func TestCodexResetCreditQuotaOutranksOldSessions(t *testing.T) {
 	defer peer.Close()
 	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
 	conn := testConnection(ws)
-	ops := newDeviceOperations(context.Background(), c, "", conn)
+	ops := newDeviceOperations(context.Background(), c, conn)
 	ops.telemetry = samples
 	requestID := strings.Repeat("a", 32)
 	if !ops.handle(protocol.Message{Type: protocol.CodexResetCreditsConsume, RequestID: requestID, ResetCreditRequest: &protocol.CodexResetCreditRequest{CreditID: &card, IdempotencyKey: "fixture-uuid"}}) {

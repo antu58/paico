@@ -181,7 +181,7 @@ extension HostPage {
             if node.host_attached {
                 nodes[i]["supports_agents"] = node.capabilities?.configure_agents == true
                 nodes[i]["agents"] = node.agents?.map { agent in
-                    ["id":agent.id, "engine":agent.engine, "name":agent.name, "command":"",
+                    ["id":agent.id, "engine":agent.engine, "name":agent.name,
                      "enabled":agent.enabled, "ready":agent.ready, "auth_status":agent.auth_status,
                      "model":agent.model ?? "", "thinking":agent.thinking ?? ""] as [String:Any]
                 }

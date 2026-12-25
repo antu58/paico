@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -31,13 +30,8 @@ func (i *secretInjection) prepare() string {
 	}
 	return instructions.String()
 }
-func (i *secretInjection) run(cmd *exec.Cmd, box *userContainer, started func()) (error, error) {
+func (i *secretInjection) run(cmd *exec.Cmd, started func()) (error, error) {
 	if i.matcher != nil {
-		// For docker exec, --env NAME inherits from this client process. Values
-		// must never be placed on the docker command line or in container config.
-		if box != nil {
-			cmd.Env = os.Environ()
-		}
 		for _, c := range i.items {
 			cmd.Env = append(cmd.Env, c.Name+"="+string(c.Value))
 			clear(c.Value)

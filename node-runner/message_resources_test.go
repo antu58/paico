@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,7 +47,7 @@ func TestSyntheticResourcePeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
-			d := newDeviceOperations(ctx, c, "", conn)
+			d := newDeviceOperations(ctx, c, conn)
 			defer func() { cancel(); d.wg.Wait() }()
 			d.wg.Go(func() {
 				tick := time.NewTicker(10 * time.Second)
@@ -98,57 +96,6 @@ func TestSyntheticResourcePeer(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestResourceCloudPeer(t *testing.T) {
-	user, session := strings.Repeat("a", 32), strings.Repeat("b", 32)
-	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/internal/cloud-node/storage/report" {
-			t.Error("unexpected route")
-		}
-		_, _ = w.Write([]byte("{}"))
-	}))
-	defer core.Close()
-	box := &userContainer{user: user, id: "warm", dir: t.TempDir()}
-	tenant := &sharedTenant{root: t.TempDir(), box: box}
-	d := newDeviceOperations(t.Context(), config{UserID: user, Server: core.URL, shared: tenant}, "synthetic", nil)
-	body := []byte("cloud fixture")
-	m := protocol.Message{SessionID: session, Transfer: &protocol.Transfer{ID: session, FileName: "report.txt", FileSize: int64(len(body)), SHA256: hash(body)}, Resource: &protocol.ResourceRPC{}}
-	var out protocol.Message
-	receive := func(want string) {
-		t.Helper()
-		for _, op := range []string{"begin", "write", "commit"} {
-			m.Resource.Op = op
-			m.Data = body
-			code := d.resourceTarget(m, &out)
-			if op == "commit" && code != want || op != "commit" && code != "" {
-				t.Fatalf("%s: %s", op, code)
-			}
-		}
-	}
-	receive("")
-	receive("CONFLICT")
-	d.wg.Wait()
-	for _, root := range []string{tenant.root, box.dir} {
-		b, err := os.ReadFile(filepath.Join(root, "workspace", "uploads", session, "report.txt"))
-		if err != nil || string(b) != string(body) {
-			t.Fatal("missing verified delivery")
-		}
-	}
-	m.Resource = &protocol.ResourceRPC{Op: "inspect", Root: "/", Path: "/uploads/" + session + "/report.txt"}
-	if got := d.resourceSource(m, &out); got != "" || out.Transfer.SHA256 != hash(body) {
-		t.Fatal("source unavailable", got)
-	}
-	box.mu.Lock()
-	got := d.resourceSource(m, &out)
-	box.mu.Unlock()
-	if got != "BUSY" {
-		t.Fatal("active cloud writer ignored")
-	}
-	m.Resource.Path = "/../report.txt"
-	if d.resourceSource(m, &out) != "ACCESS_REVOKED" {
-		t.Fatal("escaped cloud scope")
 	}
 }
 

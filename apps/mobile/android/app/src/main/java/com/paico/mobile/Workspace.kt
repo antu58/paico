@@ -33,7 +33,7 @@ data class Bot(val id: String, val name: String, val persona: String = "",
             connectors = row.rows("connectors").map(Connector::from), deletingAt = row.str("deleting_at"), host_node_id = row.str("host_node_id"))
     }
 }
-data class NodeAgent(val id: String = "", val engine: String = "", val name: String = "", val command: String = "",
+data class NodeAgent(val id: String = "", val engine: String = "", val name: String = "",
                      val enabled: Boolean = true, val auth_status: String = "not_required",
                      val ready: Boolean = false, val quota: AgentQuota? = null,
                      val model: String? = null, val thinking: String? = null, val reason: String? = null) {
@@ -1070,7 +1070,7 @@ class Repository(
         require(node != "cloud")
         save("nodes/${enc(node)}/agents", agent.id, json("model" to agent.model.orEmpty().trim(),
             "thinking" to agent.thinking.orEmpty(), "name" to agent.name, "engine" to agent.engine,
-            "command" to agent.command, "enabled" to agent.enabled))
+            "enabled" to agent.enabled))
     }
     suspend fun configureAgent(node: Node, agent: NodeAgent, model: String, thinking: String) {
         require(node.isPhysical && agent.id.isNotBlank() && validAgentSelection(agentCatalog(node, agent), model, thinking))

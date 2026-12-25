@@ -33,7 +33,7 @@ wire_api = "responses"
 	if len(p.Models) != 1 || !p.Models[0].Matches("channel-7", "same", "high", "fast") || p.Models[0].ModelLabel != "Sol" || !p.Models[0].CustomProvider || p.Models[0].ProviderLabel != "飞天橙子" || strings.Contains(string(raw), "example.invalid") {
 		t.Fatal("wrong provider or private endpoint in probe")
 	}
-	args := executionArguments(protocol.Job{Engine: "codex", Provider: "channel-7", Model: "same"}, engine{}, nil, nil)
+	args := executionArguments(protocol.Job{Engine: "codex", Provider: "channel-7", Model: "same"}, engine{})
 	if !slices.Contains(args, `model_provider="channel-7"`) {
 		t.Fatal("worker not pinned")
 	}
@@ -54,7 +54,7 @@ func TestModelCatalogArguments(t *testing.T) {
 		{protocol.Job{Engine: "opencode", Provider: "account-b", Model: "vendor/same"}, "--model account-b/vendor/same"},
 		{protocol.Job{Engine: "pi-agent", Provider: "account-a", Model: "same", Thinking: "high"}, "--provider account-a --thinking high --model same"},
 	} {
-		if args := strings.Join(executionArguments(tc.job, engine{}, nil, nil), " "); !strings.Contains(args, tc.want) {
+		if args := strings.Join(executionArguments(tc.job, engine{}), " "); !strings.Contains(args, tc.want) {
 			t.Fatal(args)
 		}
 	}
@@ -124,7 +124,7 @@ esac
 	}
 	c := config{discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}
 	j := protocol.Job{Engine: "opencode", Provider: "two", Model: "same", Thinking: "high"}
-	if !c.workerModelReady(j) || !slices.Contains(executionArguments(j, e, nil, nil), "two/same#high") {
+	if !c.workerModelReady(j) || !slices.Contains(executionArguments(j, e), "two/same#high") {
 		t.Fatal("provider variant lost")
 	}
 	j.Provider = "one"
@@ -206,8 +206,8 @@ func TestPiDualProviderLoopback(t *testing.T) {
 				frame, _ := json.Marshal(map[string]any{"turn": map[string]any{"engine": j.Engine, "provider": provider, "model": j.Model, "thinking": thinking, "input": map[string]string{"message": j.Task}, "allowed_tools": []string{}}, "executable": binary, "memory": ""})
 				cmd.Stdin = strings.NewReader(string(frame) + "\n")
 			} else {
-				cmd = exec.CommandContext(ctx, binary, executionArguments(j, e, nil, nil)...)
-				cmd.Stdin = strings.NewReader(workerPrompt(j, nil, nil))
+				cmd = exec.CommandContext(ctx, binary, executionArguments(j, e)...)
+				cmd.Stdin = strings.NewReader(workerPrompt(j, nil))
 			}
 			cmd.Dir = t.TempDir()
 			cmd.Env = managedEnv(e)

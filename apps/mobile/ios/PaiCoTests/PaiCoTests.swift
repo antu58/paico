@@ -606,7 +606,7 @@ final class DevicePreferencesTests: XCTestCase {
         let node = try JSONDecoder().decode(Node.self, from: data)
         let agent = try XCTUnwrap(node.visibleAgents.first)
         XCTAssertEqual(agent, NodeAgent(id: "0123456789abcdef0123456789abcdef", engine: "codex", name: "Codex",
-                                        command: "", enabled: true, auth_status: "not_required", ready: true,
+                                        enabled: true, auth_status: "not_required", ready: true,
                                         model: "flagship", thinking: "high"))
     }
 
@@ -618,8 +618,9 @@ final class DevicePreferencesTests: XCTestCase {
             XCTAssertNotNil(UUID(uuidString: agent.id))
             XCTAssertEqual(agent, NodeAgent(id: agent.id))
         }
-        let registered = NodeAgent(engine: "claude", name: "Claude Code", command: "claude", enabled: false,
+        let registered = NodeAgent(engine: "claude", name: "Claude Code", enabled: false,
                                    auth_status: "unauthenticated", reason: "offline")
+        XCTAssertNil(registered.fields["command"])
         XCTAssertEqual(try decoder.decode(NodeAgent.self, from: JSONEncoder().encode(registered)), registered)
         XCTAssertThrowsError(try decoder.decode(NodeAgent.self, from: Data(#"{"ready":"true"}"#.utf8)))
     }
