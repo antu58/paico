@@ -90,7 +90,7 @@ extension AppState {
     }
     func collapseConversation(_ id: String, confirmed: Bool = false) -> Bool {
         guard let c = conversations.first(where: { $0.id == id }),
-              confirmed || !c.requiresCloseConfirmation else { return false }
+              c.is_main != true, confirmed || !c.requiresCloseConfirmation else { return false }
         if activeConversation == id { leaveConversation(id, owner: conversationOwner) }
         revealedClosedConversations.remove(id)
         if attachmentShellByBot[c.botID] == id { attachmentShellByBot.removeValue(forKey: c.botID) }
@@ -256,11 +256,12 @@ extension AppState {
         }
     }
     func requestConversationDeletion(_ c: Conversation) async {
-        guard let latest = conversations.first(where: { $0.id == c.id }) else { return }
+        guard let latest = conversations.first(where: { $0.id == c.id }), latest.is_main != true else { return }
         if requiresDeleteConfirmation(latest) { conversationToDelete = latest }
         else { await deleteConversation(latest) }
     }
     func deleteConversation(_ c: Conversation) async {
+        guard c.is_main != true, chatConversation(c.id)?.is_main != true else { return }
         conversationToDelete = nil
         await perform {
             try await endpoint.deleteConversation(self, c: c)

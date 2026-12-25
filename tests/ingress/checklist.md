@@ -12,3 +12,5 @@
 - [实拍复核] `tests/ingress/ui/member-connectors-browser.audit.cjs` 与 `tests/ingress/ui/desktop-member-connectors.audit.cjs` 核对 Chrome 与 Electron 下连接器创建、禁用、信任模式选项与密钥一次性展示。
 - [实拍复核][Android][local] `MemberConnectorsUiTest#repeatWebhookCopy` 核对移动端连续复制 Webhook 信息仅显示一条提示且不泄漏历史凭据。
 - [人工必核] 在隔离环境确认任何受限外部来源（未绑定 IM、变更后凭据或修改后的 Webhook 目标）均默认拒绝，不会沿用旧授权或借子工作提权。
+
+- [人工必核] 分别打开话题时模拟飞书、企微和 Webhook 入站，主会话保留来源与原卡，话题列表无外部独立会话，当前页不跳转，原审批与外发目标不变。Webhook 设置不再提供「每次新建」入口，编辑其他字段不主动改写已有会话模式。

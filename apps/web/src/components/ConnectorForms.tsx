@@ -51,7 +51,6 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
   const [adapter, setAdapter] = useState(original?.adapter || "standard");
   const [trust, setTrust] = useState(base?.trust_mode || "require_approval");
   const [proof,setProof]=useState("");
-  const [sessionMode, setSessionMode] = useState(original?.session_mode || "reuse");
   const [rate, setRate] = useState(String(original?.rate_limit_per_hour ?? 60));
   const [target, setTarget] = useState(original?.target_url || "");
   const [method, setMethod] = useState(original?.http_method || "POST");
@@ -70,7 +69,7 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
     if (kind === "webhook") {
       config.inbound_enabled = inbound;
       config.outbound_enabled = outbound;
-      if (inbound) Object.assign(config, {adapter, session_mode: sessionMode, rate_limit_per_hour: Number(rate)});
+      if (inbound) Object.assign(config, {adapter, rate_limit_per_hour: Number(rate)});
       config.reply_callback = inbound && outbound && callback;
       if (outbound) {
         Object.assign(config, {target_url: target.trim(), http_method: method, signing_header: header.trim(), events: selected});
@@ -126,8 +125,6 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
           {inbound && <div className="connector-field-grid">
             <Field label={t("来源适配器", "Source adapter")}><select aria-label={t("来源适配器", "Source adapter")} value={adapter} onChange={e => setAdapter(e.target.value as WebhookAdapter)}>
               {Object.entries(adapters).map(([id, label]) => <option key={id} value={id}>{id === "standard" ? t("通用", "Generic") : label}</option>)}</select></Field>
-            <Field label={t("会话模式", "Conversation mode")}><select aria-label={t("会话模式", "Conversation mode")} value={sessionMode} onChange={e => setSessionMode(e.target.value as typeof sessionMode)}>
-              <option value="reuse">{t("复用会话", "Reuse chat")}</option><option value="new_each">{t("每次新建", "New each time")}</option></select></Field>
             <Field label={t("每小时调用上限", "Calls per hour")}><input type="number" min={1} max={300} step={1} required value={rate} onChange={e => setRate(e.target.value)}/></Field>
             {row?.config.inbound_url && <div className="connector-wide-field">
               <CopyValue label={t("接收 URL", "Receiving URL")} value={row.config.inbound_url} lang={lang}/>

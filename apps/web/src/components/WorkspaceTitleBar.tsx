@@ -1,7 +1,7 @@
 import { sessionDisplayTitle } from "../api/sessions";
 import { memberDisplayName } from "../api/memberNames";
 import { useEffect, useRef, type CSSProperties } from "react";
-import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, X } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus } from "lucide-react";
 import type { Session, Bot } from "../api/models";
 import { WindowControls } from "./WindowControls";
 import type { DesktopBridge } from "../desktop";
@@ -20,20 +20,17 @@ type Props = {
   tabs: Session[];
   bots: Bot[];
   activeSessionId?: string;
-  temporarySessionIds?: string[];
   bot?: Bot;
   panelOpen: boolean;
   sidebarOpen: boolean;
   sidebarRunningVisible?: boolean;
   toggleSidebar?: () => void;
-  newSession: () => void;
   newMember?:()=>void;
   togglePanel: () => void;
   selectSession: (id: string) => void;
-  closeSession: (id: string) => void;
 };
 
-export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, temporarySessionIds=[], bot, panelOpen, sidebarOpen, sidebarRunningVisible, toggleSidebar, newMember, newSession, togglePanel, selectSession, closeSession }: Props) {
+export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, activeSessionId, bot, panelOpen, sidebarOpen, sidebarRunningVisible, toggleSidebar, newMember, togglePanel, selectSession }: Props) {
   const chrome = bridge?.windowChrome;
   const zh = lang === "zh";
   const controls = chrome?.immersive ? chrome.controlsSide : "none";
@@ -69,22 +66,19 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
               const owner = bots.find(b => b.bot_id === session.bot_id);
               if (!owner) return null;
               const active = session.session_id === activeSessionId;
-              const temporary=temporarySessionIds.includes(session.session_id);
-              const title=sessionDisplayTitle(session,lang);
-              return <div className={`session-tab${active ? " active" : ""}${session.unread_count > 0 ? " unread" : ""}`} key={session.session_id} data-temporary={temporary||undefined} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}
+              const title=session.is_main ? (zh ? "主会话" : "Main") : sessionDisplayTitle(session,lang);
+              return <div className={`session-tab${active ? " active" : ""}${session.unread_count > 0 ? " unread" : ""}`} key={session.session_id} ref={active ? activeTab : undefined} title={`${memberDisplayName(owner,lang)} · ${title}`}
                 onContextMenu={event=>titleMenu(session,event)}>
                 <button type="button" role="tab" aria-selected={active} aria-label={`${memberDisplayName(owner,lang)} · ${title}`} className="session-tab-select" onClick={() => selectSession(session.session_id)}>
-                  {!temporary&&<SessionStatusRing session={session} lang={lang} hideRunning={active && sidebarOpen && sidebarRunningVisible} />}
+                  <SessionStatusRing session={session} lang={lang} hideRunning={active && sidebarOpen && sidebarRunningVisible} />
                   <span className="session-tab-title">{title}</span>
                   <SessionChannel session={session} lang={lang}/>
                 </button>
-                <button type="button" className="session-tab-close" aria-label={`${zh ? "关闭会话" : "Close chat"} ${title}`} title={zh ? "关闭会话" : "Close chat"} onClick={() => closeSession(session.session_id)}><X size={14} strokeWidth={1.6} /></button>
               </div>;
             })}
           </div>
           <div className="workspace-titlebar-actions">
             <SessionMore session={tabs.find(s=>s.session_id===activeSessionId)} lang={lang}/>
-            <IconButton label={zh ? "新建会话" : "New chat"} onClick={newSession}><Plus size={18} strokeWidth={1.6} /></IconButton>
             {panelToggle}<WindowControls bridge={bridge} lang={lang} />
           </div>
         </>}

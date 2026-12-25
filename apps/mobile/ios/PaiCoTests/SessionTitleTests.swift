@@ -23,6 +23,8 @@ final class SessionTitleTests: XCTestCase {
         state.workspace.account = .init(subject: "test", user_id: "test")
         state.workspace.bots = [.init(id: "bot", name: "Pai")]
         var row = Conversation(id: "b", botID: "bot", title: "Original", unread: 4)
+        row.is_main = false
+        row.topic_status = "active"
         row.messages = [.init(user: true, content: "History")]
         state.conversations = [.init(id: "a", botID: "bot", title: "Other"), row]
         state.workspace.sessions = state.conversations

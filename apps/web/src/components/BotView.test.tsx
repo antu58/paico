@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { createRoot } from "react-dom/client";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotView } from "./BotView";
@@ -73,7 +75,7 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   const ok = async () => true;
   const markup = renderToStaticMarkup(<BotView
     state={state} bot={bot} session={session} sessions={[session]}
-    selectSession={noop} newSession={noop} closeSession={noop} mutate={ok}
+    selectSession={noop} mutate={ok}
     cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
     attachmentApi={api} attachmentDrafts={[]} draftSessionIds={[]} uploadFiles={async()=>{}} removeAttachment={noop}
     attachmentError={noop} openList={noop} openNode={noop}
@@ -112,4 +114,56 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   expect(row("legacy").querySelector(".markdown strong")?.textContent).toBe("Historical explanation");
   expect(row("thinking").querySelector(".thinking")).not.toBeNull();
   expect(row("thinking").querySelector(".message-content > .markdown")).toBeNull();
+});
+
+it.each([true,false])("renders topic cards with safe fallback and locks archives (phone %s)",async phone=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("matchMedia", () => ({matches:phone,addEventListener:()=>{},removeEventListener:()=>{}}));
+  HTMLElement.prototype.scrollTo=()=>{};
+  const host=document.createElement("div"), root=createRoot(host);
+  const state=previewSeed(), bot=state.bots[0], noop=()=>{}, ok=async()=>true;
+  const message=(message_id:string,fields:Partial<Message>):Message=>({
+    role:"assistant", message_id, created_at:new Date().toISOString(), content:"compat "+message_id, ...fields,
+  });
+  const proposal={proposal_id:"offer",status:"pending" as const,title:"Overview",context_summary:"Carry this"};
+  const main={...emptySession("main",bot.bot_id),is_main:true,messages:[
+    message("offer",{topic_split:proposal}),
+    message("stale",{topic_split:{...proposal,proposal_id:"stale",status:"declined"}}),
+    message("done",{topic_split:{...proposal,proposal_id:"done",session_id:"archive",status:"accepted"}}),
+    message("broken",{topic_split:{...proposal,proposal_id:"unrelated"}}),
+  ]};
+  const archive={...emptySession("archive",bot.bot_id,"Updated"),is_main:false,topic_status:"archived" as const,messages:[
+    message("context",{topic_context:{source_session_id:"main",proposal_id:"done",context_summary:"Carry this"}}),
+    message("note",{topic_message:{source_session_id:"from",source_bot_id:state.bots[1].bot_id,ask:false,conclusion:"Done"}}),
+  ]};
+  const render=(session:import("../api/models").Session)=>act(async()=>root.render(<BotView
+    state={state} bot={bot} session={session} sessions={[main,archive]} selectSession={noop} mutate={ok}
+    composerDraft={{read:()=>"keep",setText:noop,subscribe:()=>noop}}
+    cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
+    attachmentApi={createPreviewApi({getItem:()=>null,setItem:noop},0)} attachmentDrafts={[]} draftSessionIds={[]}
+    uploadFiles={async()=>{}} removeAttachment={noop} attachmentError={noop} openList={noop} openNode={noop}
+    panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}/>));
+  await render(main);
+  expect(host.querySelector(".session-select, [aria-label=新建会话]")).toBeNull();
+  expect(host.querySelector(".topic-split")?.textContent).toContain("拆为话题");
+  expect(host.querySelector(".topic-kept")?.textContent).toContain("已留在主会话");
+  expect(host.querySelector(".topic-created")?.textContent).toContain("已拆分为话题");
+  expect([...host.querySelectorAll(".markdown")].map(row=>row.textContent)).toEqual(["compat broken"]);
+  const scroll=host.querySelector<HTMLElement>(".chat-scroll")!;
+  Object.defineProperties(scroll,{scrollHeight:{value:2000},clientHeight:{value:500},scrollTop:{value:300,writable:true}});
+  await act(async()=>scroll.dispatchEvent(new Event("scroll")));
+  await render(archive);
+  expect(host.querySelector(".composer")).toBeNull();
+  expect(host.querySelector(".topic-archived")?.textContent).toContain("重新激活");
+  expect(host.textContent).toContain("回看原对话");
+  expect(host.textContent).toContain("Done");
+  expect(host.textContent).not.toContain("compat");
+  if(phone) expect(host.querySelector(".chat-heading strong")?.textContent).toBe("Updated");
+  scroll.scrollTop=40;
+  await act(async()=>scroll.dispatchEvent(new Event("scroll")));
+  await render(main);
+  expect(scroll.scrollTop).toBe(300);
+  await render({...archive,topic_status:undefined});
+  expect(host.querySelector(".composer, .topic-archived")).toBeNull();
+  await act(async()=>root.unmount());
 });

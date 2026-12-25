@@ -41,3 +41,7 @@
 | 服务端对话/画布/模型单测 | `go test -race -count=1 ./server ./packages/canvas ./packages/host ./node-runner -run '^Test(Quoted.*\|ChatIntentReceipt\|ExactClientMessage\|Foreground.*\|Canvas.*\|HostModelSelection\|HostManagedModelSelection\|PiDualProviderLoopback\|HostFailureReasons\|HostTurnFailure\|SessionAttachmentsPostgres\|ChatUploadCleanup)$'` | 覆盖引用竞态、幂等键、画布版本冲突、双供应商回环与失败归因 |
 | 运行时与前端单测 | `node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/web.test.mjs` 与 `npm --prefix apps/web test -- ModelPicker.test.tsx Handoff.test.tsx chatStreams.test.ts canvasState.test.ts` | 覆盖运行时错误码、八品牌图标与速度闪电、流正文隔离与画布状态（源码位于 `apps/web/src/`） |
 | 宿主失败与会话交接 | `go test -race -count=1 -v ./packages/host ./node-runner ./server -run '^Test(HostRunner\|HostLoop\|HostFailureReasons\|HostTurnFailure\|SessionHandoffHistoryBudget\|HostSecretSaveMasksTurn)$'` | 核验迟到终帧、错误分类与脱敏，不自动重放；`PAICO_TEST_PI` 仅指向专用 Pi |
+
+## 主会话与话题
+
+Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 与 `python3 tests/run.py tests/chat/ui/topics.audit.cjs`。使用隔离回环服务、合成账号及真实 Chrome 和 Electron 测试目录，核验分页、状态、原卡和仅发起端跳转。Apple 指定 `-only-testing:PaiCoTests/TopicsTests`，Android 运行 `:app:testDebugUnitTest --tests com.paico.mobile.TopicsTest` 和隔离包 `com.paico.mobile.TopicsUiTest`，设备按公共环境逐台回收。

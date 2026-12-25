@@ -34,3 +34,6 @@
 - [自动] `MessageResourceTests/testCanvasBoundary`、`testCanvasDebounce`、`testCanvasHandoff`：原生受控沙箱渲染，非法作品回退；快拖合并，重试不替换已冻结状态。
 - [实拍复核] `MessageResourceTests/testCanvasHostedCard`、`testCanvasViewer`、`testCanvasCore`：iPhone / iPad 逐张核对作品原卡、全屏预览与返回，深浅色按钮和整数滑杆不遮挡、选择保留。
 - [人工必核] 隔离 Core 点按钮、拖整数滑杆后核 PUT 保存；下条消息自动携带 `canvas_states`，ACK 后不重送。
+
+- [人工必核] iPhone 与 iPad 实拍中英文深浅和大字，手机原生返回及详情无切换器，宽屏保留单圆角与并排详情，主会话与当前话题并列。检查 0/1/4/5+ 话题、原卡确认与背景回看、归档禁发、切号回执和键盘避让，操作热区至少 44 pt。
+- [自动] `PaiCoTests/TopicsTests` 验证主会话归属、归档补位、码点限制和跨窗口回执，`testAppearance` 核对原生列表与三种卡片。

@@ -32,3 +32,7 @@
 - [自动] `CanvasContractTest`、`CanvasStateTest`：原生受控沙箱渲染拒绝越界交互，冻结快照仅匹配回执可确认。
 - [实拍复核] `CanvasWindowUiTest`、`CanvasCoreUiTest`：逐张核对原卡、全屏预览及返回，按钮与整数滑杆不遮挡，旋转或重试不丢选择。
 - [自动] `CanvasCoreUiTest` 的 `save`、`retry`、`deliver`：隔离 Core 核 PUT 保存、随下条消息自动携带 `canvas_states` 与匹配 ACK。
+
+- [人工必核] Android 手机、平板及折叠内外屏实拍中英文深浅和大字，手机原生返回与详情无切换器，宽屏单圆角、并排详情和主会话与当前话题保留。检查 0/1/4/5+ 话题、原卡确认与背景回看、归档禁发、切号回执、变宽保留编辑，操作热区至少 48 dp。
+- [实拍复核] `TopicsUiTest` 核对手机与平板详情列表，结构化背景卡显示摘要，兼容正文不泄露，深浅色系统状态栏图标均清晰可辨。
+- [自动] `TopicsTest` 覆盖话题分页、归档、Unicode 码点、乱序消息和过期回执，`MemberConnectorsUiTest#webhookUsesMainWithoutChangingExistingMode` 验证编辑连接器不重写旧会话模式。

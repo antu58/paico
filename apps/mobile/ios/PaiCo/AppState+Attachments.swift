@@ -17,7 +17,7 @@ extension AppState {
 
     func captureUpload(botID: String, sessionID: String?) -> UploadSelection? {
         guard let sessionID, let account = workspace.account?.user_id,
-              let row = chatConversation(sessionID), row.botID == botID, row.closed_at == nil else { return nil }
+              let row = chatConversation(sessionID), row.botID == botID, !row.archived, row.closed_at == nil else { return nil }
         let scope = uploadScopes[sessionID] ?? UUID()
         uploadScopes[sessionID] = scope
         return .init(account: account, generation: draftGeneration, scope: scope, botID: botID, sessionID: sessionID,
@@ -31,7 +31,7 @@ extension AppState {
     func validUpload(_ picked: UploadSelection) -> Bool {
         picked.generation == draftGeneration && picked.account == workspace.account?.user_id &&
         picked.scope == uploadScopes[picked.sessionID] &&
-        chatConversation(picked.sessionID).map { $0.botID == picked.botID && $0.closed_at == nil } == true
+        chatConversation(picked.sessionID).map { $0.botID == picked.botID && !$0.archived && $0.closed_at == nil } == true
     }
     func showUploadError(_ message: String, picked: UploadSelection) {
         if validUpload(picked) { uploadErrors[picked.sessionID] = message }

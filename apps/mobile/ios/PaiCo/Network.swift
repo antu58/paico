@@ -704,13 +704,17 @@ actor AuthService {
         }
     }
     func sessionTitle(_ path: String, method: String, fields: [String: String], active: @MainActor () -> Bool) async throws -> Data {
+        try await sessionRequest(path, method: method, fields: fields, expected: 200, active: active)
+    }
+
+    func sessionRequest(_ path: String, method: String, fields: [String: String]?, expected: Int, active: @MainActor () -> Bool) async throws -> Data {
         let epoch = generation
-        return try await authorized(replay: false) { token in
+        return try await authorized(replay: method == "GET") { token in
             guard await active(), generation == epoch else { throw CancellationError() }
             try Task.checkCancellation()
-            let (data, response) = try await http.response(path, method: method, body: JSONEncoder().encode(fields),
+            let (data, response) = try await http.response(path, method: method, body: fields.map { try JSONEncoder().encode($0) },
                                                            token: token, titleEdit: true)
-            guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
+            guard response.statusCode == expected else { throw SkiffError.invalidResponse }
             return data
         }
     }

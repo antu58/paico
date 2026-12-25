@@ -54,5 +54,5 @@ internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close"
 
 internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
     openChatMemberDetails(phoneLabel)
-    onNodeWithText(if (phoneLabel == "详情") "会话记录" else "Chat history").performClick()
+    onNodeWithText(if (phoneLabel == "详情") "话题" else "Topics").performClick()
 }

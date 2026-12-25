@@ -25,6 +25,7 @@ import {canonicalAvatarId, jellyImage, ellaAvatarId, mascotAvatars, unusedAvatar
 import {previewAgentProbes, supportedAgents} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { validWorkspaceAction } from "./workspaceAction";
+import { validTopicTitle } from "./topics";
 import { canHideEmptyChat, decisionRef, emptySession, isActiveWorker, matchesDecision, matchesWorkspaceAction, sessionWorkers } from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
 import { executionIntent, previewRoute, memberSummary } from "./bootstrap";
@@ -504,7 +505,11 @@ export function createPreviewApi(
   function conflict() {return new RemoteRequestError("SESSION_ID_CONFLICT: session ID is already in use",409,undefined,"SESSION_ID_CONFLICT");}
 
   function withDrafts(state:PreviewWorkspace):PreviewWorkspace {
-    return publicWorkspace({...state,sessions:state.sessions.map(s=>{
+    // The offline provider has its own stable Main IDs, independent of sort order.
+    const sessions=[...state.sessions];
+    for(const {bot_id} of state.bots)if(!sessions.some(s=>s.bot_id===bot_id && s.is_main))
+      sessions.push({...emptySession("main-"+bot_id,bot_id,"Main"),is_main:true});
+    return publicWorkspace({...state,sessions:sessions.map(s=>{
       const messages=s.messages.map(m=>{
         const card = m.question_card ?? m.execution_route;
         if (!card || card.task_id || card.activity_id || !hasPendingCard(m)) return m;
@@ -512,7 +517,8 @@ export function createPreviewApi(
         return m.question_card ? {...m,question_card:{...m.question_card,...binding}}
           : {...m,execution_route:{...m.execution_route!,...binding}};
       });
-      return {...s,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment)};
+      const topic_status=s.is_main || s.connector_kind || s.connector_id ? null : s.topic_status??(s.closed_at?"archived":"active");
+      return {...s,is_main:!!s.is_main,topic_status,messages,draft_attachments:(state.attachment_drafts||[]).filter(d=>d.session_id===s.session_id).map(d=>d.attachment)};
     })});
   }
   function load(): PreviewWorkspace {
@@ -821,6 +827,51 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
+    topics:{
+      async list(id,status,limit,offset){
+        const rows=load().sessions.filter(s=>s.bot_id===id && !s.deleting_at);
+        const main_session=rows.find(s=>s.is_main);
+        if(!main_session)throw Error("Missing Main");
+        const items=rows.filter(s=>s.topic_status===status).sort((a,b)=>Date.parse(b.last_message_at)-Date.parse(a.last_message_at));
+        return {main_session,items:items.slice(offset,offset+limit),has_more:items.length>offset+limit};
+      },
+      async create(id,title){
+        const state=load();
+        if(!validTopicTitle(title)||!state.bots.some(b=>b.bot_id===id))throw Error("Invalid topic");
+        const row:Session={...emptySession(uid("session"),id,title.trim()),is_main:false,topic_status:"active"};
+        publishSession(state,row);
+        return row;
+      },
+      async change(s,status){
+        const state=load(),row=state.sessions.find(item=>item.bot_id===s.bot_id && item.session_id===s.session_id);
+        if(!row?.topic_status)throw Error("Invalid topic");
+        const next={...row,topic_status:status,closed_at:null,updated_at:now()};
+        publishSession(state,next);
+        return next;
+      },
+      async proposal(s,id){
+        const split=load().sessions.find(row=>row.session_id===s.session_id && row.is_main)?.messages.find(m=>m.message_id===id)?.topic_split;
+        if(!split)throw Error("Missing proposal");
+        return split;
+      },
+      async decide(s,id,decision,title){
+        const state=load(),main=state.sessions.find(row=>row.session_id===s.session_id && row.is_main);
+        const message=main?.messages.find(m=>m.message_id===id);
+        const split=message?.topic_split;
+        if(!main || !message || !split || split.status!=="pending")throw Error("Missing proposal");
+        if(decision==="decline"){
+          split.status="declined";publishSession(state,main);
+          return {topic_split:split};
+        }
+        if(!validTopicTitle(title??split.title))throw Error("Invalid title");
+        const session:Session={...emptySession(uid("session"),s.bot_id,title?.trim()??split.title),is_main:false,topic_status:"active",
+          messages:[{message_id:uid("msg"),role:"assistant",created_at:now(),content:split.context_summary,
+            topic_context:{source_session_id:s.session_id,proposal_id:id,context_summary:split.context_summary}}]};
+        Object.assign(split,{status:"accepted",session_id:session.session_id,title:session.title});
+        publishSession(state,session);
+        return {topic_split:split,session};
+      },
+    },
     mcp: previewMcp(),
     async search(options, signal) {
       signal?.throwIfAborted();
@@ -835,16 +886,12 @@ export function createPreviewApi(
       const allowed = channel.config.allowed_senders ?? [];
       if (allowed.length && !allowed.includes(senderId)) throw Error("Sender not allowed");
       const stamp = now();
-      const previous = state.sessions.find(s => s.bot_id === botId && s.connector_id === connectorId && s.external_chat_id === externalChatId && !s.closed_at);
-      const expired = previous && Date.parse(stamp) - Date.parse(previous.last_message_at) >= 12*60*60*1000;
-      const session = previous && !expired ? previous : {...emptySession(uid("session"),botId,text.slice(0,48)),chat_engine:"codex",chat_model:"",chat_thinking:""};
-      const updated: Session = {...session, connector_id:connectorId, connector_kind:channel.kind, external_chat_id:externalChatId,
-        updated_at:stamp, last_message_at:stamp, last_message_preview:text, unread_count:session.unread_count+1,
-        messages:[...session.messages,{message_id:uid("msg"),role:"user",content:text,created_at:stamp}]};
-      const sessions = expired ? state.sessions.map(s => s === previous ? {...s,closed_at:stamp} : s) : state.sessions;
-      save({...state,sessions:upsert(sessions,updated,"session_id")});
-      for (const listener of listeners) listener({event_id:uid("event"),type:"session.updated",resource_type:"session",
-        resource_id:updated.session_id,user_id:state.account.user_id,occurred_at:stamp,payload:{session_id:updated.session_id}});
+      const session=state.sessions.find(s=>s.bot_id===botId && s.is_main);
+      if(!session)throw Error("Missing Main");
+      const updated:Session={...session,updated_at:stamp,last_message_at:stamp,last_message_preview:text,
+        unread_count:session.unread_count+1,messages:[...session.messages,{message_id:uid("msg"),role:"user",
+          content:text,created_at:stamp,source:{kind:"forward",channel:channel.kind}}]};
+      publishSession(state,updated);
       return updated;
     },
     ...previewConnectors(load, (state, botId, id, rows) => {
@@ -976,6 +1023,8 @@ export function createPreviewApi(
       }
       if(action.type==="session.stop"||action.type==="session.queue.cancel"||action.type==="session.queue.interrupt")return mutateQueue(action);
       const previous={...load(),created_id:undefined};
+      if((action.type==="session.close" || action.type==="session.delete") &&
+        previous.sessions.some(s=>s.session_id===action.session_id && s.is_main))throw Error("MAIN_SESSION_FIXED");
       if(action.type==="task.create" && action.client_request_id) {
         const key=JSON.stringify([previous.account?.user_id,action.client_request_id]);
         const body=JSON.stringify([action.title,action.description,action.status??"planned"]);
@@ -1087,7 +1136,7 @@ export function createPreviewApi(
     async updateChatSession(session,title,signal) {
       signal.throwIfAborted();
       const state=load(), current=state.sessions.find(s=>s.session_id===session.session_id && s.bot_id===session.bot_id);
-      if(!current || current.title!==session.title || current.deleting_at)throw Error("Chat changed");
+      if(!current || current.is_main || current.topic_status==="archived" || current.title!==session.title || current.deleting_at)throw Error("Chat changed");
       const updated={...current,title,updated_at:now()};
       publishSession(state,updated);
       return updated;

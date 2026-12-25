@@ -26,7 +26,6 @@ import {
   ArrowUp, ChevronLeft, Sparkles,
   MoreHorizontal,
   Square,
-  PanelLeftOpen,
   Copy,
   Reply,
   ChevronsUpDown,
@@ -74,8 +73,11 @@ import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { MemoryUpdate } from "./MemoryUpdate";
 import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
-import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
-import { AllSessions } from "./SessionList";
+import { SessionChannel } from "./SessionChannel";
+import { TopicPanel } from "./SessionList";
+import { topicCard, topicReadOnly } from "../api/topics";
+import { TopicCard } from "./TopicCard";
+import { TopicStatusAction } from "./TopicStatusAction";
 import { SessionMore } from "./SessionTitle";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
@@ -226,8 +228,8 @@ function watchNetwork(change: () => void) {
   };
 }
 
-export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,selectSession,requestDeleteMember,draftSessionIds=[],draftPreviews,localRows,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
-  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;selectSession:(id:string)=>void;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;localRows?:Session[];
+export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,requestDeleteMember,draftSessionIds=[],draftPreviews,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
+  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
@@ -291,10 +293,10 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     </header>}
     <div className="tabs">
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
-      <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"会话记录":"Chat history"}</button>
+      <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"话题":"Topics"}</button>
       {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
-    <div className="panel-scroll">{tab==="sessions"?<AllSessions phone={phone} draftPreviews={draftPreviews} localRows={localRows} bots={state.bots} sessions={sessions} selected={selectedSession} select={selectSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
+    <div className="panel-scroll">{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
         <div className="member-avatar-field">
           <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={phone?62:54}/></button>
@@ -379,14 +381,12 @@ export function BotView({
   session,
   composerDraft,
   localFileDraft,
-  newDrafts=[],
   draftPreviews,
   composerFocus,
   finishComposerFocus,
   sessions,
   selectSession,
-  newSession,
-  closeSession,
+  retryMain,
   mutate,
   cancelWorker,
   cancelCollaboration,
@@ -428,15 +428,13 @@ export function BotView({
   session?: Session;
   composerFocus?: {targetSessionID: string; requestSeq: number};
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
-  newDrafts?: Session[];
   draftPreviews?: DraftPreviews;
   composerDraft?: DraftText & {setText:(text:string)=>void;temporary?:boolean;submitting?:boolean;
     reply?:ReplyTarget;setReply?:(target?:ReplyTarget)=>void};
   localFileDraft?: LocalFileDraft;
   sessions: Session[];
   selectSession: (id: string) => void;
-  newSession: () => void;
-  closeSession: (id: string) => void;
+  retryMain?: () => void;
   mutate: Mutate;
   cancelWorker: (workerId: string) => Promise<boolean>;
   cancelCollaboration: (id: string) => Promise<boolean>;
@@ -566,10 +564,21 @@ export function BotView({
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
+  const positions=useMemo(()=>new Map<string,{top:number;row?:string;offset?:number}>(),[state.account?.user_id]);
   useLayoutEffect(() => {
-    const switched=lastScrollSession.current!==session?.session_id;
-    lastScrollSession.current=session?.session_id;
-    if(switched){pinned.current=true;prepend.current=null;}
+    const id=session?.session_id;
+    if(lastScrollSession.current!==id){
+      lastScrollSession.current=id;
+      prepend.current=null;
+      const position=id ? positions.get(id) : undefined;
+      pinned.current=!position;
+      if(position && scroll.current){
+        const view=scroll.current;
+        const row=position.row && document.getElementById(position.row);
+        view.scrollTop=row && view.contains(row) ? view.scrollTop + row.getBoundingClientRect().top
+          - view.getBoundingClientRect().top - (position.offset ?? 0) : position.top;
+      }
+    }
     const anchor=prepend.current, view=scroll.current;
     if(view && anchor && anchor.id===session?.session_id && anchor.before!==session.next_before_cursor){
       if(!pinned.current)view.scrollTop=anchor.top + view.scrollHeight-anchor.height;
@@ -597,7 +606,9 @@ export function BotView({
       // A queued scroll event can arrive after layout but before the observer.
       if (resize && (!width || !height || height !== view.clientHeight || width !== view.clientWidth)) return;
       pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 96;
-      if (!resize || pinned.current) return;
+      const id=lastScrollSession.current;
+      if(!id)return;
+      if(pinned.current){positions.delete(id);return;}
       // Find the first visible turn without walking the entire transcript.
       const rows = view.firstElementChild!.children, top = view.getBoundingClientRect().top;
       let lo = 0, hi = rows.length;
@@ -606,7 +617,9 @@ export function BotView({
         if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
         else hi = mid;
       }
-      if (rows[lo]) reading = {row:rows[lo], offset:rows[lo].getBoundingClientRect().top - top};
+      const row = rows[lo];
+      reading = row ? {row, offset:row.getBoundingClientRect().top - top} : undefined;
+      positions.set(id,{top:view.scrollTop,row:row?.id,offset:reading?.offset});
     };
     resize?.observe(view);
     view.addEventListener("scroll", onScroll);
@@ -614,7 +627,7 @@ export function BotView({
       resize?.disconnect();
       view.removeEventListener("scroll", onScroll);
     };
-  }, []);
+  }, [positions]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const shell = scroll.current?.closest<HTMLElement>(".browser-shell");
@@ -643,7 +656,7 @@ export function BotView({
       viewport.removeEventListener("resize", fit);
       viewport.removeEventListener("scroll", fit);
     };
-  }, [Boolean(session)]);
+  }, [Boolean(session),session?.topic_status]);
   const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
     (session.messages.some(m => m.message_id === messageJump.messageId)||unlistedWorkers.some(w=>w.id===messageJump.messageId)));
   useEffect(() => {
@@ -661,8 +674,10 @@ export function BotView({
     return () => {clearTimeout(timer);target.classList.remove("search-message-highlight");};
   }, [messageJump, jumpMessagePresent]);
   const generating=Boolean(session?.active_turn_id);
-  const disabled=Boolean(sending || generating);
-  const composerDisabled=Boolean(state.offline||composerDraft?.submitting);
+  const archived=session?.topic_status==="archived";
+  const readOnly=topicReadOnly(session);
+  const disabled=Boolean(sending || generating || readOnly);
+  const composerDisabled=Boolean(readOnly||state.offline||composerDraft?.submitting);
   const [chatPending,setChatPending]=useState<ReadonlySet<string>>(new Set());
   const chatPendingRef=useRef(new Set<string>());
   async function runChatAction(key:string,action:Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) {
@@ -826,11 +841,9 @@ export function BotView({
       showClose={panelLayout !== "inline"}
       sessions={sessions}
       selectedSession={session?.session_id}
-      selectSession={selectSession}
       requestDeleteMember={requestDeleteMember}
       draftSessionIds={draftSessionIds}
       draftPreviews={draftPreviews}
-      localRows={newDrafts.filter(s => draftPreviews?.has(s.session_id))}
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
       openConnectorSession={openConnectorSession}
@@ -839,41 +852,19 @@ export function BotView({
   return (
     <div className="bot-workspace" aria-label={memberDisplayName(bot,lang)} data-session-id={session?.session_id || ""}>
       <div className="chat-area" hidden={singleDetail}>
-        {mobile && <header className={"topbar compact-chat-heading" + (session?.connector_kind ? " connector-chat-heading" : composerDraft?.temporary ? " temporary-chat-heading" : "")}>
+        {mobile && <header className="topbar compact-chat-heading">
           <div className="topbar-actions chat-navigation">
-            <button
-              className="mobile-list-button"
-              aria-label={lang==="zh"?"打开 对话列表":"Open chat list"}
-              onClick={openList}
-            >
-              <PanelLeftOpen size={19} />
+            <button className="mobile-list-button" aria-label={zh?"打开 对话列表":"Open chat list"} onClick={openList}>
+              <ChevronLeft size={21}/>
             </button>
-            <IconButton label={lang==="zh"?"新建会话":"New chat"} onClick={newSession}>
-              <Plus size={19} />
-            </IconButton>
           </div>
           <div className="chat-heading">
-            <strong>{memberDisplayName(bot,lang)}</strong>
+            <strong>{session?.topic_status ? sessionDisplayTitle(session,lang) : memberDisplayName(bot,lang)}</strong>
+            {session?.topic_status && <small>{memberDisplayName(bot,lang)} · {archived ? (zh?"已归档":"Archived") : (zh?"话题":"Topic")}</small>}
             <PaiStatus bot={bot} lang={lang}/>
             {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
-          <select
-            className="session-select"
-            aria-label={lang === "zh" ? "切换会话" : "Switch chat"}
-            value={session?.session_id || ""}
-            onChange={(e) => selectSession(e.target.value)}
-          >
-            {!session && <option value="">{lang==="zh"?"空白新会话":"New chat"}</option>}
-            {newDrafts.map(d=><option key={d.session_id} value={d.session_id}>{sessionDisplayTitle(d,lang)}</option>)}
-            {sessions.filter(s=>!newDrafts.some(d=>d.session_id===s.session_id)).map((s) => (
-              <option value={s.session_id} key={s.session_id}>
-                {[sessionDisplayTitle(s,lang), sessionChannelLabel(s,lang)].filter(Boolean).join(" · ")}
-              </option>
-            ))}
-          </select>
           <div className="topbar-actions">
-            {session&&(composerDraft?.temporary||session.connector_kind&&!session.closed_at) &&
-              <IconButton label={lang==="zh"?"关闭会话":"Close chat"} onClick={() => closeSession(session.session_id)}><X size={17}/></IconButton>}
             {notificationEntry}
             <SessionMore session={session} lang={lang}/>
             <IconButton
@@ -913,21 +904,19 @@ export function BotView({
               </div>
             ) : (
               !running && (
-                <Empty title={lang==="zh"?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
+                session ? <Empty title={zh?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
                   <Avatar bot={bot} variant="circle" size={62} />
-                  <p>{(zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish.")}</p>
-                  {!session && (
-                    <button className="primary" onClick={newSession}>
-                      {lang==="zh"?"新建会话":"New chat"}
-                    </button>
-                  )}
-                </Empty>
+                  <p>{zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish."}</p>
+                </Empty> : retryMain ? <Empty title={zh?"主会话加载失败":"Couldn’t load Main"}>
+                  <button type="button" className="secondary" onClick={retryMain}>{zh?"重试":"Retry"}</button>
+                </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (m.role === "system" && m.memory_update)
                 return <MemoryUpdate key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
+              const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
               const approval = !workspace && m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
@@ -937,14 +926,14 @@ export function BotView({
               const reason = failed && (m.error?.trim() || m.content.trim());
               const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
-              const cardOnly = m.role === "assistant" && (workspace || m.task_card || approval || collaboration ||
+              const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
               const markdown = text && <Markdown lang={lang} content={text} cache={markdownCache} />;
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
-              const target = settled ? replyTarget(m) : undefined;
+              const target = settled && !topic && !readOnly ? replyTarget(m) : undefined;
               const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
@@ -958,7 +947,7 @@ export function BotView({
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {markdown}
-                      {local?.failed && <SendFailure authorized={available} reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
+                      {local?.failed && <SendFailure authorized={!readOnly && available} reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
                     </div>
                     {timestamp}
                   </div>
@@ -981,9 +970,10 @@ export function BotView({
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
-                    {m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
+                    {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
+                      message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
-                      stop={id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
+                      stop={readOnly ? undefined : id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
                       : failed ? <div className="failed-turn">
                       <small role="status">{reason ? cleanClientError(reason, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
                       {m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
@@ -991,7 +981,7 @@ export function BotView({
                         try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
                         finally { setSending(false); }
                       }}>{zh ? "重试" : "Retry"}</button>}
-                    </div> : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
+                    </div> : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
@@ -1001,12 +991,12 @@ export function BotView({
                     {m.resource_card && resources && updateResource && <CanvasResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
                       message={m} owner={state.account?.user_id ?? ""} session={session.session_id} zh={zh}
-                      client={!state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
+                      client={!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
                       <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>
                     </CanvasResource>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
-                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={!ref || !session.needs_you || state.offline ||
+                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
                         (m.question_card.workspace_action?.action!=="grant_working_folders" && (disabled || Boolean(running)))}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,
                         expected_version:m.question_card!.workspace_action!.action==="grant_working_folders"?m.question_card!.revision:undefined,choice},onError)}/>}
@@ -1015,7 +1005,7 @@ export function BotView({
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}
                         lang={lang} disabled={!ref || disabled || Boolean(running)}
                         submit={(option_id,custom_input)=>mutate({...ref!,type:"worker.decision",session_id:session.session_id,worker_id:m.question_card!.worker_decision!.worker_id,question_id:m.question_card!.worker_decision!.question_id,option_id,custom_input},()=>{})}/>}
-                    {!workspace && !question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion lang={lang} card={m.question_card}
+                    {!workspace && !question && m.question_card?.kind==="item-decision" && ref && <TaskQuestion disabled={readOnly} lang={lang} card={m.question_card}
                       source={memberDisplayName(bot,lang)} status={m.card_status}
                       submit={(decision,cancel,expected_version)=>mutate({...ref,type:"task.answer",expected_version,decision,cancel})}/>}
                     {!workspace && m.execution_route && !m.card_status && (
@@ -1057,7 +1047,10 @@ export function BotView({
             })}
           </div>
         </div>
-        {session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
+        {archived && session ? <div className="topic-archived" key={session.session_id}>
+          <span>{zh?"已归档 · 仅供查阅":"Archived · Read only"}</span>
+          <TopicStatusAction session={session} lang={lang}/>
+        </div> : !readOnly && session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
           {(input, mentions) => <>
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id} phone={mobile && !desktop}

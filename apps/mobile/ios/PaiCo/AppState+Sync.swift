@@ -158,6 +158,8 @@ extension AppState {
         }
         switch signal {
         case .ready:
+            topics.recheck = activeConversation
+            for bot in topics.loaded.keys { topics.invalidate(bot) }
             notificationReady = true
             (canvasHost as? CoreCanvasHost)?.refresh()
             requestSync(workspace: true, transfers: true, refreshNodes: true, refreshTasks: true, refreshProfile: true, recoverStreams: true, refreshIdentity: true,
@@ -257,6 +259,11 @@ extension AppState {
             let tasks = event.refreshesTasks
             let profile = event.refreshesProfile
             let changedSession = event.resource_type == "session" ? event.resource_id : event.payload.session_id
+            if event.user_id == workspace.account?.user_id, ["session.updated", "message.created"].contains(event.type),
+               let bot = event.payload.bot_id ?? chatConversation(changedSession)?.botID {
+                if event.type == "session.updated", changedSession == activeConversation { topics.recheck = changedSession }
+                topics.invalidate(bot)
+            }
             requestSync(workspace: event.type != "transfer.updated", transfers: event.type == "transfer.updated", refreshNodes: nodes,
                         refreshTasks: tasks, refreshProfile: profile,
                         refreshIdentity: event.type == "attachment.updated",
@@ -514,7 +521,7 @@ extension AppState {
         }
         next.removeAll { newChatDraft(for: $0.id) != nil }
         for old in conversations where !next.contains(where: { $0.id == old.id }) &&
-                !old.hasHistory && !old.foregroundBusy && (fresh.sessionChanges?.contains(old.id) ?? true) {
+                old.is_main == nil && !old.hasHistory && !old.foregroundBusy && (fresh.sessionChanges?.contains(old.id) ?? true) {
             // Removing the final unsent attachment makes an unused shell
             // disappear from history; keep its composer local if still open.
             if activeConversation == old.id || !(old.draft_attachments ?? []).isEmpty { demoteEmptyChat(old) }
@@ -524,12 +531,21 @@ extension AppState {
             next.contains { $0.botID == bot && $0.id == id && !$0.hasHistory && $0.closed_at == nil }
         }
         reconcileDrafts(next)
-        let previous = Dictionary(conversations.map { ($0.id, $0.history) }, uniquingKeysWith: { first, _ in first })
+        let previous = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for i in next.indices {
             let id = next[i].id
             if fresh.sessionChanges?.contains(id) != false {
-                let history = previous[id]
+                let history = previous[id]?.history
+                if next[i].is_main == false, next[i].topic_status == nil {
+                    next[i].topic_status = previous[id]?.topic_status
+                }
                 var messages = next[i].messages.mergingResources(from: history?.messages ?? [])
+                // A delayed snapshot cannot reopen a settled split.
+                for j in messages.indices where messages[j].topic_split?.status == "pending" {
+                    if let old = history?.byID[messages[j].id]?.topic_split, old.status != "pending" {
+                        messages[j].topic_split = old
+                    }
+                }
                 // A snapshot started before question.updated cannot reopen a settled grant.
                 for index in messages.indices where messages[index].question_card?.workspace_action?.folderGrant == true {
                     let incoming = messages[index]

@@ -16,6 +16,7 @@
 
 - 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
+- 点派派进入主会话，点下方标题进入最近的话题。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
 - 新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
@@ -67,7 +68,8 @@
 
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 
-- `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、会话记录和生效模型，按像素检查两页卡片左右各 16 pt，包括 iPad 分栏。截图随测试结果保存。
+- `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、话题和生效模型，按像素检查两页卡片左右各 16 pt，包括 iPad 分栏。截图随测试结果保存。
+- `-only-testing:PaiCoTests/TopicsTests` 使用隔离服务响应验证主会话、话题分页、归档、拆分回执、跨端更新及换号。单跑 `testAppearance` 收集主会话、话题和卡片的中英深浅色截图。
 - `-only-testing:PaiCoTests/MemoryUpdateTests` 验证工作台、派派资料与通知不保留记忆正文和摘要，技能、会话与草稿不受影响。选测 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.memory857` 下检查会话内更新提示。
 - `-only-testing:PaiCoTests/ModelSettingsTests` 验证按来源和用途筛选目录、两项默认值互不覆盖、可选档位校验、恢复继承与派派请求版本。
 - `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、新建、配置重试、删除最后一位和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
@@ -81,7 +83,7 @@
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
 
-- `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和本人头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进首条，会话状态和行尾新建独立。
+- `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和本人头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进入主会话，话题状态和未读标记各自独立。
 - `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查新建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。

@@ -18,7 +18,8 @@ export function QuestionOptions({field,selected,setSelected,custom,setCustom,lan
     {field.custom_input&&<textarea aria-label={field.label+(lang==="zh"?" 补充说明":" Additional notes")} rows={2} value={custom} onChange={e=>setCustom(e.target.value)} placeholder={lang==="zh"?"补充说明（选填）":"Additional notes (optional)"}/>}
   </fieldset>;
 }
-export function TaskQuestion({card, status, source, lang, submit}: {
+export function TaskQuestion({card, status, source, lang, submit, disabled=false}: {
+  disabled?:boolean;
   card:Card; status:Message["card_status"]; source:string; lang:"zh"|"en";
   submit:(decision:string, cancel:boolean, version:number)=>Promise<boolean>;
 }) {
@@ -27,7 +28,8 @@ export function TaskQuestion({card, status, source, lang, submit}: {
   const [answers,setAnswers] = useState<Record<string,string[]>>(
     () => Object.fromEntries(fields.map(f=>[f.id,f.default ?? []])));
   const [note,setNote] = useState("");
-  const [busy,setBusy] = useState(false);
+  const [submitting,setBusy] = useState(false);
+  const busy=disabled || submitting;
   const text = fields.flatMap(f=>{
     const labels = answers[f.id]?.map(id=>f.options?.find(o=>o.id===id)?.label).filter(Boolean);
     return labels?.length ? [(f.label ? f.label+(zh?"：":": ") : "")+labels.join(zh?"、":", ")] : [];

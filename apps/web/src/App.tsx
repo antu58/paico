@@ -61,14 +61,12 @@ import { cleanClientError } from "./api/clientErrors";
 import { quotaErrorMessage } from "./api/storage";
 import { attachmentErrorMessage } from "./api/attachments";
 import {
-  defaultSession,
   recentSessions,
   sessionWorkers, isActiveWorker,
-  sessionAttentionLabels,
-  sidebarSessions,
   matchesWorkspaceAction,
 } from "./api/sessions";
-import { collapsedSessionSnapshot, reconcileCollapsedSessions, type CollapsedSession } from "./api/collapsedSessions";
+import { TopicsContext, topicReadOnly } from "./api/topics";
+import { mainSession, useTopicDirectory } from "./api/topicDirectory";
 import { BotView, type Mutate } from "./components/BotView";
 import { grantBlock, grantBlockLabel } from "./api/workspaceAction";
 import { RemoteRequestError, staleHost } from "./api/remote";
@@ -89,7 +87,7 @@ import {
   NodeView,
   SkillView,
 } from "./components/DetailViews";
-import { Empty, IconButton, Modal } from "./components/ui";
+import { Empty, IconButton } from "./components/ui";
 import { Drawer, Popover, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
@@ -179,7 +177,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [botId, setBotId] = useState("");
   // null means no default selection has been made; empty string is the session guide.
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const composerFocusSeq = useRef(0);
   const [composerFocus, setComposerFocus] = useState<{targetSessionID: string; requestSeq: number}>();
   const drafts=useChatDrafts(state?.account?.user_id);
   function clearDrafts() {setComposerFocus(undefined);drafts.clear();}
@@ -191,7 +188,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   useEffect(()=>{
     if(!state?.account)return;
-    drafts.reconcile(state.sessions);
+    drafts.reconcile(topics.sessions);
     for(const draft of drafts.values()){
       const owner=state.bots.find(b=>b.bot_id===draft.botId&&!b.deleting_at);
       if(!owner){drafts.remove(draft);continue;}
@@ -201,7 +198,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     }
   },[state]);
-  const [openedTabs, setOpenedTabs] = useState<string[]>([]);
   const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Set<string>; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
   const schedulePush = useRef<(() => void) | undefined>(undefined);
   const openPush = useRef<(target:PushTarget|null)=>void>(()=>{});
@@ -257,17 +253,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   },[state?.account?.user_id,desktopAuthState.status]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
+  const [chatTask,setChatTask]=useState<string>();
   const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setDrawer(false);setSearchOpen(true);};
   useEffect(() => {
     setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
   }, [state?.account?.user_id]);
-  const [pendingCloseId, setPendingCloseId] = useState<string>();
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
   const [failedSetup,setFailedSetup]=useState<string>();
   useEffect(()=>{
     if(pendingDeleteMember?.setup && pendingDeleteMember.id!==failedSetup)setPendingDeleteMember(undefined);
   },[pendingDeleteMember,failedSetup]);
-  const [collapsedState, setCollapsedState] = useState<CollapsedSession[]>([]);
   const [sidebarPinned,setSidebarPinned]=useState(true);
   const [accountCenterOpen,setAccountCenterOpen]=useState(false);
   useEffect(() => {
@@ -336,8 +331,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const mobile = useMediaQuery("(max-width: 767px)");
   // Rail + list + details leave 400px for chat at 960px.
   const compactChat = useMediaQuery("(max-width: 959px)");
-  const narrowPanel = useMediaQuery("(max-width: 1199px)");
-  const closePanelOnSelection = !desktop || narrowPanel;
+  const closePanelOnSelection = mobile;
   useEffect(() => {
     if (!mobile) setDrawer(false);
     else setAccountPinned(false);
@@ -412,7 +406,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -604,6 +598,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       });
     };
     const resync = () => {
+      topics.recover();
       domains.add("nodes");
       domains.add("profile");
       domains.add("tasks");
@@ -703,6 +698,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           if (event.type === "toast") {
             enqueueToast({...payload, resource_id: payload.resource_id || event.resource_id});
           }
+        }
+        if(event.type==="message.created" || event.type==="session.updated"){
+          const id=event.type==="session.updated"?event.resource_id:event.payload.session_id;
+          const owner=typeof event.payload.bot_id==="string"?event.payload.bot_id:
+            typeof id==="string"?workspaceRef.current?.sessions.find(s=>s.session_id===id)?.bot_id??topics.rows.get(id)?.bot_id:undefined;
+          if(event.type==="session.updated" && event.payload.operation==="delete")topics.rows.delete(event.resource_id);
+          if(owner)topics.invalidate(owner,event.type==="session.updated"?event.resource_id:undefined);
+          if(event.type==="message.created" && event.payload.operation==="update" && typeof id==="string")
+            topics.refreshProposal(id,event.resource_id);
         }
         // Durable events invalidate projections; the cursor identifies exactly
         // which domains and sessions to reload, including missed events.
@@ -814,6 +818,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const next = await api.mutate(action);
       if(epoch!==authEpoch.current)return false;
       if (action.type === "session.delete") {
+        const deleted=topics.rows.get(action.session_id);
+        if(deleted){topics.rows.delete(action.session_id);topics.invalidate(deleted.bot_id);}
         localTurns.abort(action.session_id);
         const draft=drafts.byId(action.session_id);
         if(draft)drafts.remove(draft);
@@ -828,12 +834,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         nodeApi.clear();updateLiveChats(new Map());
         setBotId("");
         setSessionId(null);
-        setOpenedTabs([]);
-        setPendingCloseId(undefined);
         setPendingDeleteMember(undefined);
         setCreation(null);
         if (!desktop) setPanel(false);
-        setCollapsedState([]);
         clearToasts();
         transferToasts.current.clear();
         setAccountProfile(undefined);setAccountCenterOpen(false);setSettingsTab(undefined);
@@ -1005,7 +1008,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       latestReceipts.set(order.origin_session_id, Math.max(last, Date.parse(order.completed_at)));
     }
   }
-  const allSessions=(state?.sessions||[]).map(s=>{
+  const topics=useTopicDirectory(api.topics,state,authEpoch,
+    JSON.stringify([page,bot?.bot_id,sessionId,drawer,mobile&&panel,searchOpen,chatTask,settingsTab,accountCenterOpen]),
+    page==="bots" && !bot?.deleting_at && (!bot?.setup_status || bot.setup_status==="ready")?bot?.bot_id:undefined,
+    sessionId,(id,owner,proposal)=>{
+      selectSession(id,owner);
+      if(proposal)setMessageJump({sessionId:id,messageId:proposal});
+    });
+  const allSessions=topics.sessions.map(s=>{
     const active = visibleChat(liveChats, s) ?? localTurns.pending(s.session_id);
     const waiting = waitingCollaborations.has(s.session_id);
     const background = backgroundSessions.has(s.session_id) || sessionWorkers(s, state?.workers || []).some(w => isActiveWorker(w.status));
@@ -1015,56 +1025,34 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       ...(active ? {replying: true, status: "running" as const, last_message_at: Date.parse(active.startedAt)>Date.parse(s.last_message_at)?active.startedAt:s.last_message_at} : {})};
   });
   const sessions = recentSessions(allSessions.filter(s => s.bot_id === bot?.bot_id));
-  // A closed connector conversation remains accessible through member history.
-  const collapsed = reconcileCollapsedSessions(collapsedState, allSessions);
-  function updateCollapsed(records: CollapsedSession[]) { setCollapsedState(records); }
-  useEffect(() => {
-    if (collapsed !== collapsedState) setCollapsedState(collapsed);
-  }, [collapsed, collapsedState]);
-  const collapsedIds = new Set(collapsed.map(s => s.session_id));
-  // An empty compose slot belongs only to the current view. An upload reservation
-  // may already exist in the workspace; it must not take a second sidebar slot.
-  const temporaryChats = drafts.values();
-  const validDrafts = new Set<ChatDraft>();
-  const draftByBot = new Map<string, ChatDraft>();
-  for (const draft of temporaryChats) {
-    const attachments = attachmentDrafts.forScope({
-      user_id: draft.accountScope, bot_id: draft.botId, session_id: draft.draftSessionId,
-    });
-    if (!drafts.hasContent(draft, attachments) && !localTurns.has(draft.draftSessionId)) continue;
-    validDrafts.add(draft);
-    // A separate delegated chat must not replace an earlier unsent draft.
-    if (!draftByBot.has(draft.botId)) draftByBot.set(draft.botId, draft);
+  const draftPreviews=drafts.previews();
+  const byId=new Map(allSessions.map(s=>[s.session_id,s]));
+  const mains=new Map<string,Session[]>();
+  for(const row of allSessions)if(row.is_main){
+    const entries=mains.get(row.bot_id)??[];
+    entries.push(row);
+    mains.set(row.bot_id,entries);
   }
-  useEffect(() => {
-    for (const draft of temporaryChats) {
-      if (page === "bots" && draft.draftSessionId === sessionId) continue;
-      if (!draft.submitting && !validDrafts.has(draft)) drafts.remove(draft);
-    }
+  const mainFor=(id:string)=>{
+    const key=topics.mains.get(id);
+    const rows=mains.get(id)??[];
+    return mainSession(key?rows.filter(row=>row.session_id===key):rows,id);
+  };
+  const sidebarRows=(state?.bots??[]).flatMap(({bot_id})=>{
+    const main=mainFor(bot_id);
+    const active=(topics.recent.get(bot_id)??[]).map(id=>byId.get(id)).filter((s):s is Session=>
+      !!s && s.bot_id===bot_id && s.topic_status==="active" && s.is_main===false && !s.deleting_at);
+    return main?[main,...active]:[];
   });
-
-  const visibleSessions = allSessions.filter(s => !drafts.byId(s.session_id) && !collapsedIds.has(s.session_id) &&
-    (!s.connector_kind || !s.closed_at || openedTabs.includes(s.session_id)));
-  const pendingClose = allSessions.find(s => s.session_id === pendingCloseId);
-  const sessionsByBot = new Map<string, Session[]>();
-  for (const s of visibleSessions) {
-    const group = sessionsByBot.get(s.bot_id) ?? [];
-    group.push(s);
-    sessionsByBot.set(s.bot_id, group);
-  }
-  const draftPreviews = drafts.previews();
-  const localRows = temporaryChats.filter(d => draftPreviews.has(d.draftSessionId)).map(d => d.session);
-  const sidebar = [...sessionsByBot].flatMap(([id, rows]) => sidebarSessions(rows, draftByBot.has(id), draftPreviews));
-  const sidebarRows = [...localRows, ...sidebar];
   const selectedSession = sessions.find((s) => s.session_id === sessionId);
   const activeDraft=bot&&sessionId?drafts.byId(sessionId):undefined;
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
-  const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
+  const main=bot && mainFor(bot.bot_id);
   const settingUp=!!bot?.setup_status && bot.setup_status!=="ready";
-  const yieldSidebar = !desktop && compactChat && panel && !!bot && !settingUp;
+  const yieldSidebar = !mobile && compactChat && panel && !!bot && !settingUp;
   const sidebarOpen = sidebarPinned && !yieldSidebar;
   const sidebarRing = useVisibleIndicator(sidebarOpen ? sessionId ?? undefined : undefined);
-  const session = settingUp ? undefined : sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
+  const session = settingUp ? undefined : sessionId === null ? main : selectedSession??draftSession;
   const loadHistory = async (id:string, before?:string, through?:string) => {
     if(!api.sync)return;
     const epoch=authEpoch.current;
@@ -1074,8 +1062,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch(error) { if(epoch===authEpoch.current)noticeError(cleanClientError(error,lang)); }
   };
   useEffect(()=>{
-    if(page==="bots" && session?.history_pending)void loadHistory(session.session_id);
-  },[page,session?.session_id,session?.history_pending]);
+    if(page!=="bots" || !session)return;
+    if(session.history_pending)void loadHistory(session.session_id);
+    else if(messageJump?.sessionId===session.session_id && session.next_before_cursor &&
+      !session.messages.some(m=>m.message_id===messageJump.messageId))
+      void loadHistory(session.session_id,session.next_before_cursor,messageJump.messageId);
+  },[page,session?.session_id,session?.history_pending,messageJump]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))
       setComposerFocus(undefined);
@@ -1085,44 +1077,22 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
   const outbox = session ? localTurns.visible(session) : [];
   const visibleStream = conversationReply(liveChats, session);
-  // Keep explicitly opened history in the tab strip without expanding the sidebar budget.
-  const openTabs = sidebar.filter(s => s.bot_id === bot?.bot_id);
-  const shortcutIds = new Set(openTabs.map(s => s.session_id));
-  openTabs.push(...recentSessions(visibleMemberSessions.filter(s => openedTabs.includes(s.session_id) && !shortcutIds.has(s.session_id))));
-  const memberDrafts = temporaryChats
-    .filter(d => d.botId === bot?.bot_id && (d === activeDraft || validDrafts.has(d)))
-    .map(d => d.session);
-  const draftIds = memberDrafts.map(s => s.session_id);
-  const titleTabs = [...openTabs, ...memberDrafts];
-  const previousTabs = useRef<{bot?: string; ids: string[]}>({ids: []});
+  const titleTabs = main?[main]:[];
+  if(session && session.session_id!==main?.session_id)titleTabs.push(session);
   useEffect(() => {
     if (!state?.account) return;
-    const valid = openedTabs.filter(id => allSessions.some(s => s.session_id === id));
     if(botId && !state.bots.some(b=>b.bot_id===botId)) {
       setBotId("");
       setSessionId(null);
       setPanel(false);
       setChatTask(undefined);
       setMessageJump(undefined);
-    } else if (sessionId === null && bot && !settingUp && creation !== "bot") {
-      if (page === "bots" && botId && bot.setup_status === "ready" && !bot.deleting_at && !sessions.length) {
-        activateDraft(botId);
-      } else if (botId || session) {
-        // An unselected first Pai may arrive before its creation receipt.
-        // Keep null until the explicit selection can open its first draft.
-        setSessionId(session?.session_id || "");
-      }
-    } else if (sessionId && !selectedSession && !draftSession) {
-      const available = new Set(openTabs.map(s => s.session_id));
-      const adjacent = previousTabs.current.bot === bot?.bot_id
-        ? adjacentTab(previousTabs.current.ids, sessionId, available)
-        : undefined;
-      setSessionId(adjacent || openTabs[0]?.session_id || "");
+    } else if (sessionId===null && session && creation!=="bot") {
+      setSessionId(session.session_id);
+    } else if(sessionId && !selectedSession && !draftSession) {
+      setSessionId(null);
     }
-    if (session && !draftSession && !collapsedIds.has(session.session_id) && !valid.includes(session.session_id)) valid.push(session.session_id);
-    if (valid.length !== openedTabs.length || valid.some((id, i) => id !== openedTabs[i])) setOpenedTabs(valid);
-    previousTabs.current = {bot: bot?.bot_id, ids: openTabs.map(s => s.session_id)};
-  }, [state, botId, bot?.bot_id, sessionId, selectedSession, session?.session_id, openedTabs, creation, page]);
+  },[state,botId,sessionId,selectedSession,session?.session_id,creation,draftSession]);
   useEffect(() => {
     const listener = () => setDocumentVisible(!document.hidden);
     document.addEventListener("visibilitychange", listener);
@@ -1195,10 +1165,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   const selectSession = (id: string, owner = allSessions.find(s => s.session_id === id)?.bot_id) => {
     setMessageJump(undefined);
-    const draft=drafts.byId(id);
-    if(draft){showDraft(draft);return;}
-    if (collapsedIds.has(id)) updateCollapsed(collapsed.filter(s => s.session_id !== id));
-    setOpenedTabs(tabs => tabs.includes(id) ? tabs : [...tabs, id]);
     if (owner) setBotId(owner);
     setSessionId(id);
     setPage("bots");
@@ -1248,7 +1214,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     selectSession(item.session_id, item.bot_id);
     if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
   }
-  const [chatTask,setChatTask]=useState<string>();
   const viewedSession = page === "bots" && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
@@ -1320,49 +1285,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     selectSession(id);
     return true;
   }
-  const closeSessionTab = async (id: string, confirmed = false) => {
-    const draft=drafts.byId(id);
-    if(draft&&!allSessions.some(s=>s.session_id===id)){
-      localTurns.abort(id);
-      drafts.remove(draft);
-      setSessionId(current=>current===id?openTabs.at(-1)?.session_id||"":current);
-      return;
+  function openMain(forBot=bot) {
+    if(!forBot || forBot.deleting_at)return;
+    const id=forBot.bot_id;
+    const target=mainFor(id);
+    if(target)selectSession(target.session_id,id);
+    else {
+      setBotId(id);setSessionId(null);switchPage("bots");
+      if(topics.failures.has(id))topics.invalidate(id);
     }
-    const closing = allSessions.find(s => s.session_id === id);
-    if (!closing) return;
-    if (!confirmed && sessionAttentionLabels(closing, lang).length) {
-      setPendingCloseId(id);
-      return;
-    }
-    if (!closing.closed_at && !await mutate({type:"session.close", session_id:id}, () => noticeError(lang==="zh"?"无法关闭会话，请重试。":"Could not close the chat. Try again."))) return;
-    setCollapsedState(records => [...records.filter(s => s.session_id !== id), collapsedSessionSnapshot(closing)]);
-    setPendingCloseId(pending => pending === id ? undefined : pending);
-    setOpenedTabs(tabs => tabs.filter(tab => tab !== id));
-    if(draft)drafts.remove(draft);
-    const ownIds = openTabs.map(tab => tab.session_id);
-    const adjacent = adjacentTab(ownIds, id, new Set(ownIds.filter(tab => tab !== id)));
-    setSessionId(current => current === id ? adjacent || "" : current);
-  };
-  function activateDraft(ownerId:string, fresh=false) {
-    const draft=drafts.open(ownerId,fresh);
-    if(draft)showDraft(draft);
-    return draft;
-  }
-  function showDraft(draft:ChatDraft) {
-    setMessageJump(undefined);
-    setBotId(draft.botId);
-    setSessionId(draft.draftSessionId);
-    setComposerFocus({targetSessionID:draft.draftSessionId, requestSeq:++composerFocusSeq.current});
-    setPage("bots");
-    setDrawer(false);
-    if(closePanelOnSelection)setPanel(false);
-  }
-  async function newSession(forBot = bot) {
-    if(!forBot||forBot.deleting_at)return;
-    if(forBot.setup_status && forBot.setup_status!=="ready"){
-      setBotId(forBot.bot_id);setSessionId(null);switchPage("bots");return;
-    }
-    activateDraft(forBot.bot_id);
   }
   async function prepareAttachmentSession(draft:ChatDraft) {
     if(draft.prepared)return draft.prepared;
@@ -1378,7 +1309,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     return promise;
   }
   async function uploadFiles(files: File[]) {
-    if(!bot||!state?.account||!session||!files.length||activeDraft?.submitting)return;
+    if(!bot||!state?.account||!session||topicReadOnly(session)||!files.length||activeDraft?.submitting)return;
     const epoch=authEpoch.current;
     const id=session.session_id,scope={user_id:state.account.user_id,bot_id:bot.bot_id,session_id:id};
     const draft=draftSession?activeDraft:undefined;
@@ -1455,7 +1386,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   ) {
     const id = session.session_id;
     if(!canSubmitChat(api.hosts?.confirmed,bot.bot_id))return false;
-    if(session.closed_at||session.deleting_at||bot.deleting_at||draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
+    if(topicReadOnly(session)||session.closed_at||session.deleting_at||bot.deleting_at||draft?.submitting||draft?.preparing||draft&&!retry&&localTurns.has(id))return false;
     const composer=drafts.composer(id);
     const reply=retry ? retry.reply : draft ? undefined : composer.reply;
     if(reply && !replySource(session,reply)){
@@ -1608,7 +1539,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       noticeError(lang==="zh"?"网络未连接，请联网后重发。":"You’re offline. Reconnect before resending.");
       return;
     }
-    if(session.closed_at||session.deleting_at||bot.deleting_at){
+    if(topicReadOnly(session)||session.closed_at||session.deleting_at||bot.deleting_at){
       noticeError(lang==="zh"?"当前会话无法发送消息。":"You can’t send messages in this conversation.");
       return;
     }
@@ -1839,12 +1770,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           finishComposerFocus={request => setComposerFocus(current => current === request ? undefined : current)}
           composerDraft={draftSession&&activeDraft?drafts.temporary(activeDraft):session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
-          newDrafts={memberDrafts}
+          retryMain={topics.failures.has(bot.bot_id)?()=>topics.invalidate(bot.bot_id):undefined}
           draftPreviews={draftPreviews}
           sessions={sessions}
           selectSession={selectSession}
-          newSession={() => void newSession()}
-          closeSession={closeSessionTab}
           mutate={mutate}
           cancelWorker={id => cancelTask(id, "worker")}
           cancelCollaboration={id => cancelTask(id, "collaboration")}
@@ -1885,7 +1814,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
           panel={panel}
-          panelLayout={desktop && narrowPanel ? "drawer" : "inline"}
+          panelLayout={desktop && mobile ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
           setPanel={setPanel}
@@ -2003,7 +1932,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       nodes={nodesByName}
       select={select}
       selectSession={selectSession}
-      newSession={newSession}
+      openMain={openMain}
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
       mergedHeader={compactDevices || (!desktop&&!mobile&&page==="bots")}
@@ -2016,8 +1945,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
-    <SessionTitles state={state} temporary={id=>!!drafts.byId(id)} lang={lang} api={api} saved={(original,updated)=>{
+    <TopicsContext.Provider value={topics.actions}>
+    <SessionTitles state={{...state,sessions:allSessions}} temporary={id=>!!drafts.byId(id)} lang={lang} api={api} saved={(original,updated)=>{
       if(currentEpoch!==authEpoch.current)return;
+      topics.rows.set(updated.session_id,{...original,title:updated.title,updated_at:updated.updated_at});
+      topics.invalidate(original.bot_id);
       setState(prev=>prev?.account?.user_id===owner ? {...prev,sessions:prev.sessions.map(s=>
         s.session_id===original.session_id && s.bot_id===original.bot_id && s.title===original.title &&
         !s.deleting_at && Date.parse(s.updated_at)<=Date.parse(updated.updated_at)
@@ -2043,11 +1975,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             if(yieldSidebar)setPanel(false);
             setSidebarPinned(!sidebarOpen);
           } : undefined}
-          openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
+          openChats={() => switchPage("bots")} tabs={titleTabs}
           bots={state.bots} activeSessionId={session?.session_id}
           bot={!mobile && !settingUp && page === "bots" ? bot : undefined} panelOpen={panel}
-          newSession={() => void newSession()} togglePanel={() => setPanel(v => !v)}
-          selectSession={selectSession} closeSession={closeSessionTab} />}
+          togglePanel={() => setPanel(v => !v)}
+          selectSession={selectSession} />}
       <nav className="rail" aria-label="主导航">
         {!desktop && !mobile && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
         <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
@@ -2117,12 +2049,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if (ok) setPanel(false);
         return ok;
       }} />}
-      {pendingClose && <Modal title={lang === "zh" ? "确认关闭会话" : "Close chat?"} close={() => setPendingCloseId(undefined)} footer={<>
-        <button className="secondary ghost" onClick={() => setPendingCloseId(undefined)}>{lang === "zh" ? "取消" : "Cancel"}</button>
-        <button className="primary" onClick={() => closeSessionTab(pendingClose.session_id, true)}>{lang === "zh" ? "确认关闭" : "Close chat"}</button>
-      </>}>
-        <p>{lang === "zh" ? `「${pendingClose.title}」${sessionAttentionLabels(pendingClose, lang).join("、")}。关闭后将从左侧列表收起，仍可在右侧会话历史中找回。` : `“${pendingClose.title}” ${sessionAttentionLabels(pendingClose, lang).join(", ")}. Closing hides this chat from the sidebar. You can reopen it from Pai history.`}</p>
-      </Modal>}
       <nav className="mobile-nav" aria-label={lang==="zh"?"手机导航":"Mobile navigation"}>
         {[
           nav[0],
@@ -2182,6 +2108,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
     </SessionTitles>
+    </TopicsContext.Provider>
   );
   return <RefreshHostContext.Provider value={refreshHosts}>
     <ModelWriters.Provider value={writers}>
@@ -2191,10 +2118,5 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       canPresent={page==="bots" && !creation && !pendingDeleteMember && !drawer && !searchOpen && !settingsTab && !accountCenterOpen}>{shell}</HostRoute>
     </ModelWriters.Provider>
   </RefreshHostContext.Provider>;
-}
-function adjacentTab(tabs: string[], closing: string, valid: ReadonlySet<string>) {
-  const index = tabs.indexOf(closing);
-  if (index < 0) return undefined;
-  return tabs.slice(index + 1).find(id => valid.has(id)) || tabs.slice(0, index).reverse().find(id => valid.has(id));
 }
 export default App;

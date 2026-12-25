@@ -1,0 +1,343 @@
+import SwiftUI
+import XCTest
+@testable import PaiCo
+
+@MainActor final class TopicsTests: XCTestCase {
+    private let bot = HostExample.bot
+    private func row(_ id: String, archived: Bool = false) -> [String: Any] {
+        var result: [String: Any] = ["id": id, "bot_id": bot, "user_id": "owner", "title": "整理手记",
+                                     "status": id == "2" ? "running" : "idle", "is_main": id == "main",
+                                     "unread_count": id == "3" ? 1 : 0]
+        if id != "main" { result["topic_status"] = archived ? "archived" : "active" }
+        return result
+    }
+
+    private func proposal(_ status: String) -> [String: String] {
+        var fields = ["proposal_id": "p", "status": status, "title": "整理手记", "context_summary": "梳理访谈记录，整理待核实的问题。"]
+        if status == "accepted" { fields["session_id"] = "5" }
+        return fields
+    }
+
+    private func message(_ status: String) -> [String: Any] {
+        ["id": "p", "role": "assistant", "session_id": "main", "content": "fallback", "topic_split": proposal(status)]
+    }
+
+    private func fixture() async throws -> AppState {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        let gateway = try Gateway(Gateway.local)
+        try store.write(.init(token: "synthetic", email: "", expiresAt: .distantFuture, origin: gateway.origin))
+        let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                             transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        await state.setSceneActive(false)
+        state.session = try await state.auth.restore()
+        let hosts = try XCTUnwrap(state.hosts)
+        hosts.reset(HostExample.account)
+        _ = hosts.receive(.ready, from: HostExample.account)
+        state.workspace = try await HostExample.install(HostExample.page(), on: hosts)
+        state.loading = false
+        var main = row("main")
+        main["messages"] = [message("pending")]
+        main["next_before_cursor"] = ""
+        state.conversations = try JSONDecoder().decode([Conversation].self, from: MockProtocol.json([row("old"), main]))
+        state.workspace.sessions = state.conversations
+        state.activeConversation = "main"
+        state.restoreDraftsIfNeeded()
+        state.setDraftText("Unsent", sessionID: "main")
+        return state
+    }
+
+    override func tearDown() {
+        MockProtocol.respond = nil
+        MockProtocol.hold = nil
+        super.tearDown()
+    }
+
+    func testMainAndTopics() async throws {
+        let state = try await fixture()
+        XCTAssertEqual(state.initialChat(for: bot), "main")
+        XCTAssertNil(state.editableSession("main"))
+        XCTAssertFalse(state.collapseConversation("main", confirmed: true))
+        state.conversations[1].is_main = nil
+        XCTAssertNil(state.initialChat(for: bot))
+        XCTAssertTrue(state.newChatDrafts.isEmpty)
+        for count in [0, 1, 4, 5] {
+            let data = MockProtocol.json(["main_session": row("main"), "items": (0..<min(count, 4)).map { row(String($0)) }, "has_more": count > 4])
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.url?.path, "/api/v1/bots/" + self.bot + "/topics")
+                XCTAssertEqual(req.url?.query, "status=active&limit=4&offset=0")
+                return (200, data)
+            }
+            let page = try await state.fetchTopics(bot)
+            XCTAssertEqual(page.has_more, count > 4)
+            XCTAssertEqual(state.recentTopics(bot).map(\.id), (0..<min(count, 4)).map(String.init))
+            XCTAssertEqual(state.initialChat(for: bot), "main")
+        }
+        XCTAssertTrue(state.chatConversation("3")?.unread == true)
+        XCTAssertEqual(state.chatConversation("2")?.status, "running")
+        let fifth = MockProtocol.json(["main_session": row("main"), "items": [row("4")], "has_more": false])
+        MockProtocol.respond = { req in
+            XCTAssertTrue(req.url?.query?.hasSuffix("offset=4") == true)
+            return (200, fifth)
+        }
+        let tail = try await state.fetchTopics(bot, offset: 4)
+        XCTAssertEqual(tail.items.map(\.id), ["4"])
+        XCTAssertEqual(state.recentTopics(bot).map(\.id), ["0", "1", "2", "3"])
+        XCTAssertEqual(state.draftText(for: "main"), "Unsent")
+    }
+
+    func testCreateAndArchive() async throws {
+        let state = try await fixture()
+        let max = String(repeating: "👩🏽‍💻", count: 15)
+        for title in [" \n", max + "1"] {
+            do { _ = try await state.createTopic(bot, title: title); XCTFail() } catch {}
+        }
+        var topic = row("new")
+        topic["title"] = max
+        MockProtocol.respond = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body(req)), ["title": max])
+            return (201, MockProtocol.json(topic))
+        }
+        let id = try await state.createTopic(bot, title: " " + max + " ")
+        XCTAssertEqual(id, "new")
+        state.setDraftText("Keep me", sessionID: id)
+        for archived in [true, false] {
+            topic["topic_status"] = archived ? "archived" : "active"
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.httpMethod, "PATCH")
+                XCTAssertEqual(req.url?.path, "/api/v1/sessions/new/topic")
+                XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body(req)), ["status": archived ? "archived" : "active"])
+                return (200, MockProtocol.json(topic))
+            }
+            try await state.setArchived(try XCTUnwrap(state.chatConversation(id)), archived)
+            XCTAssertEqual(BotChat.showsComposer(for: state.chatConversation(id)), !archived)
+            XCTAssertEqual(state.draftText(for: id), "Keep me")
+        }
+    }
+
+    func testAcceptAfterUpdateAndStaleReceipt() async throws {
+        for path in ["updated", "account", "left", "window", "archived"] {
+            let state = try await fixture()
+            let started = expectation(description: "single request")
+            var resume: (() -> Void)?
+            let accepted = proposal("accepted")
+            let receipt = MockProtocol.json(["topic_split": accepted, "session_id": "5", "session": row("5")])
+            MockProtocol.hold = { _, deliver in resume = deliver; started.fulfill(); return true }
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/topic-split")
+                XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body(req)),
+                               ["proposal_id": "p", "decision": "accept", "title": "整理手记"])
+                return (200, receipt)
+            }
+            let submit = Task { try await state.resolveSplit("p", sessionID: "main", title: " 整理手记 ") }
+            await fulfillment(of: [started], timeout: 2)
+            let duplicate = try? await state.resolveSplit("p", sessionID: "main", title: nil)
+            XCTAssertNil(duplicate)
+            switch path {
+            case "account": state.clearNewChats()
+            case "left": state.activeConversation = "old"; state.activeConversation = "main"
+            case "window": state.conversationOwner = UUID()
+            case "archived":
+                state.conversations.append(try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(row("5", archived: true))))
+            default:
+                let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                    "event_id": "1", "type": "message.created", "user_id": "owner", "resource_type": "message",
+                    "resource_id": "p", "occurred_at": Conversation.now(), "payload": ["operation": "update", "session_id": "main"]
+                ]))
+                await state.receiveWorkspaceEvent(event)
+                XCTAssertTrue(state.pendingSessions.contains("main"))
+                var snapshot = state.workspace
+                snapshot.sessions[1].messages = [try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(message("accepted")))]
+                snapshot.sessionChanges = ["main"]
+                try await state.applySnapshot(snapshot)
+                await state.handleNotificationSignal(.ready, session: try XCTUnwrap(state.session))
+                snapshot.sessions[1].messages = [try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(message("pending")))]
+                try await state.applySnapshot(snapshot)
+                XCTAssertEqual(state.chatConversation("main")?.messages.first?.topic_split?.status, "accepted")
+                XCTAssertEqual(state.activeConversation, "main")
+                XCTAssertNil(state.navigationRequest)
+            }
+            resume?()
+            let target = try? await submit.value
+            XCTAssertEqual(target, path == "updated" ? "5" : nil)
+            if path == "archived" { XCTAssertEqual(state.chatConversation("5")?.archived, true) }
+            if path == "updated" {
+                XCTAssertEqual(state.chatConversation("main")?.messages.count, 1)
+                XCTAssertEqual(state.draftText(for: "main"), "Unsent")
+                XCTAssertEqual(state.chatConversation("5")?.botID, bot)
+            }
+            MockProtocol.hold = nil
+        }
+    }
+
+    func testDeclineConflictAndMalformedReceipts() async throws {
+        for scenario in ["decline", "conflict", "wrong-bot", "wrong-id", "201", "timeout"] {
+            let state = try await fixture()
+            let decline = scenario == "decline"
+            var target = row("5")
+            if scenario == "wrong-bot" { target["bot_id"] = "foreign" }
+            if scenario == "wrong-id" { target["id"] = "other" }
+            let ack = MockProtocol.json(["topic_split": proposal("accepted"), "session_id": "5", "session": target])
+            let read = MockProtocol.json(["items": [message("accepted")]])
+            let declined = MockProtocol.json(["topic_split": proposal("declined")])
+            var posts = 0
+            MockProtocol.respond = { req in
+                if req.httpMethod == "GET" {
+                    XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/messages")
+                    return (200, read)
+                }
+                posts += 1
+                if decline {
+                    XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: body(req)), ["decision": "decline", "proposal_id": "p"])
+                    return (200, declined)
+                }
+                if scenario == "conflict" { return (409, MockProtocol.json(["code": "TOPIC_SPLIT_RESOLVED"])) }
+                if scenario == "timeout" { throw URLError(.timedOut) }
+                return (scenario == "201" ? 201 : 200, ack)
+            }
+            let result = try? await state.resolveSplit("p", sessionID: "main", title: decline ? nil : "整理手记")
+            XCTAssertEqual(posts, 1)
+            XCTAssertNil(result)
+            XCTAssertNil(state.chatConversation("5"))
+            XCTAssertEqual(state.activeConversation, "main")
+            if decline || scenario == "conflict" || scenario == "timeout" {
+                XCTAssertEqual(state.chatConversation("main")?.messages.first?.topic_split?.status, decline ? "declined" : "accepted")
+            }
+        }
+    }
+
+    func testArchiveFromAnotherDeviceAndReadOnlyStatus() async throws {
+        let state = try await fixture()
+        let main = row("main")
+        let first = row("1")
+        let archived = row("1", archived: true)
+        MockProtocol.respond = { _ in (200, MockProtocol.json(["main_session": main, "items": [first], "has_more": false])) }
+        _ = try await state.fetchTopics(bot)
+        state.activeConversation = "1"
+        state.setDraftText("Unsent topic", sessionID: "1")
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "s", "type": "session.updated", "user_id": "owner", "resource_type": "session",
+            "resource_id": "1", "occurred_at": Conversation.now(), "payload": ["operation": "update", "bot_id": bot]
+        ]))
+        await state.receiveWorkspaceEvent(event)
+        MockProtocol.respond = { req in
+            let list: Any = req.url?.query?.contains("status=archived") == true ? [archived] : NSNull()
+            return (200, MockProtocol.json(["main_session": main, "items": list, "has_more": false]))
+        }
+        await state.refreshOpenTopic(bot, id: "1")
+        XCTAssertTrue(state.recentTopics(bot).isEmpty)
+        XCTAssertEqual(state.activeConversation, "1")
+        XCTAssertFalse(BotChat.showsComposer(for: state.chatConversation("1")))
+        XCTAssertNil(state.editableSession("1"))
+        XCTAssertEqual(state.draftText(for: "1"), "Unsent topic")
+    }
+
+    func testMalformedCards() throws {
+        for key in ["topic_split", "topic_context", "topic_message"] {
+            let item = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+                "id": "bad", "role": "assistant", "content": "fallback", key: ["title": 42]
+            ]))
+            XCTAssertNil(item.topicCard(in: Conversation(id: "main", botID: bot)))
+            XCTAssertEqual(item.transcriptText, "fallback")
+        }
+    }
+}
+
+extension TopicsTests {
+    func testAppearance() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let state = try await fixture()
+        let p = state.preferences
+        let member = try XCTUnwrap(state.workspace.bots.first)
+        if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
+            let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
+            await fulfillment(of: [active], timeout: 15)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        func capture<V: View>(_ view: V, name: String, large: Bool = false) async throws {
+            window.overrideUserInterfaceStyle = p.chinese ? .light : .dark
+            window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(state)
+                .environment(\.locale, p.locale).environment(\.scenePhase, .active)
+                .environment(\.dynamicTypeSize, large ? .accessibility1 : .large))
+            window.makeKeyAndVisible()
+            if pad { window.frame = CGRect(x: 0, y: 0, width: large ? 840 : 1210, height: 834) }
+            try await Task.sleep(for: .milliseconds(650))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = "topics-\(pad ? "pad" : "phone")-\(p.language.rawValue)-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        for language in [Language.zh, .en] {
+            p.language = language
+            let names = p.chinese ? ["整理手记", "展厅走访", "整理手记", "下次访谈提纲", "采访提纲"] :
+                ["Interview notes", "Field visits", "Interview notes", "Follow-up questions", "Outline"]
+            let rows = names.enumerated().map { i, title in
+                row(String(i)).merging(["title": title, "last_message_preview": "fallback"]) { _, value in value }
+            }
+            let main = row("main")
+            MockProtocol.respond = { req in
+                guard req.url?.path.hasSuffix("/topics") == true else { return (200, MockProtocol.json(["items": []])) }
+                let limit = req.url?.query?.contains("limit=4&") == true ? 4 : 5
+                return (200, MockProtocol.json(["main_session": main, "items": Array(rows.prefix(limit)), "has_more": limit == 4]))
+            }
+            _ = try await state.fetchTopics(bot)
+            var original = ChatMessage(user: true, content: p.text("手记怎么整理？", "How should I organize the notes?"))
+            original.source = .init(kind: "forward", channel: "feishu")
+            let reply = ChatMessage(user: false, content: p.text("可以先按受访人分类。", "Group them by interviewee first."))
+            var pending = message("pending")
+            if !p.chinese {
+                var split = proposal("pending")
+                split["title"] = "Interview notes"
+                split["context_summary"] = "Organize the interviews and list questions to verify."
+                pending["topic_split"] = split
+            }
+            state.conversations[1].messages = [original, reply, try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(pending))]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot, sessionID: "main"))
+            if pad {
+                try await capture(Workbench(initialTabs: tabs, initialMemberInspector: true), name: "main")
+            } else {
+                try await capture(Workbench(), name: "list")
+                try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "main")
+            }
+            try await capture(NavigationStack { BotPanel(bot: member, selectedSession: "main", choose: { _ in }, initialInformation: false) }, name: "topics")
+            if !p.chinese {
+                try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "large", large: true)
+            }
+            if p.chinese {
+                for status in ["accepted", "declined"] {
+                    state.conversations[1].messages = [original, reply, try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(message(status)))]
+                    try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: status)
+                }
+            }
+            let context = ["source_session_id": "main", "proposal_id": "p", "context_summary": p.text("整理访谈记录。", "Organize the interviews.")]
+            let first = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+                "id": "first", "role": "assistant", "content": "fallback", "topic_context": context
+            ]))
+            let index = try XCTUnwrap(state.conversations.firstIndex { $0.id == "0" })
+            var directed = ChatMessage(user: false, content: "fallback")
+            directed.topic_message = TopicMessage(source_session_id: "main", source_bot_id: bot, ask: false,
+                                                  conclusion: p.text("已核对三份记录。", "Three records verified."))
+            state.conversations[index].messages = [first, directed]
+            state.conversations[index].topic_status = p.chinese ? "active" : "archived"
+            if !p.chinese {
+                let afterArchive = MockProtocol.json(["main_session": main, "items": Array(rows.dropFirst()), "has_more": false])
+                MockProtocol.respond = { _ in (200, afterArchive) }
+                _ = try await state.fetchTopics(bot)
+                XCTAssertEqual(state.recentTopics(bot).map(\.id), ["1", "2", "3", "4"])
+            }
+            state.conversations[index].next_before_cursor = ""
+            tabs.open(SessionTab(botID: bot, sessionID: "0"))
+            if pad { try await capture(Workbench(initialTabs: tabs), name: "context") }
+            else { try await capture(NavigationStack { BotChat(bot: member, requestedSession: "0") }, name: "context") }
+        }
+    }
+}

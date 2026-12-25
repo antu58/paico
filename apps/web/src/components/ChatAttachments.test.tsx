@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {fixtureHosts} from "../hostFixture";
 import {api as workspaceApi} from "../api";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
+import { TopicsContext, useTopics } from "../api/topics";
 import { BotView } from "./BotView";
 import { useChatDrafts } from "../api/chatDrafts";
 import { useAttachmentDrafts } from "../api/attachmentDrafts";
@@ -47,6 +48,7 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
   const sendSpy=vi.fn(),notify=vi.fn(),seed=previewSeed();
   Object.assign(workspaceApi,{hosts:fixtureHosts(seed)});
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
   function Harness() {
     const [state,setState]=useState<Workspace>(seed);
     const session=state.sessions.find(s=>s.session_id===scope.session_id);
@@ -54,7 +56,8 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
     async function send(content:string,_agent:string,_dispatch?:boolean,attachments:Attachment[]=[]){
       sendSpy(content,attachments,_dispatch);setState(await api.send({session_id:scope.session_id,content,agent_id:"",attachment_ids:attachments.map(a=>a.id)},()=>{}));drafts.consume(attachments);return true;
     }
-    return <BotView state={state} bot={seed.bots[0]} session={session} composerDraft={useChatDrafts(scope.user_id).composer(scope.session_id)} sessions={state.sessions.filter(s=>s.bot_id===scope.bot_id)} selectSession={()=>{}} newSession={()=>{}} closeSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async action=>{setState(await api.mutate(action));return true;}} send={send} outbox={[]} retryLocal={()=>{}} chatOperation={async action=>{setState(await api.mutate(action));return true;}} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={notify} openList={()=>{}} openNode={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/>;
+    const topics={...useTopics(),page:async()=>({items:session?[{...session,is_main:false,topic_status:"active" as const}]:[],has_more:false})};
+    return <TopicsContext.Provider value={topics}><BotView state={state} bot={seed.bots[0]} session={session} composerDraft={useChatDrafts(scope.user_id).composer(scope.session_id)} sessions={state.sessions.filter(s=>s.bot_id===scope.bot_id)} selectSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async action=>{setState(await api.mutate(action));return true;}} send={send} outbox={[]} retryLocal={()=>{}} chatOperation={async action=>{setState(await api.mutate(action));return true;}} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={notify} openList={()=>{}} openNode={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/></TopicsContext.Provider>;
   }
   await act(async()=>root.render(<Harness/>));
   const fileInput=host.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -87,8 +90,9 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   expect(dialog.querySelector("[style]")).toBeNull();
   act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
   expect(document.querySelector("dialog")).toBeNull();
-  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b=>b.textContent==="会话记录")!.click());
-  await act(async()=>button("删除会话 架构与技术选型").click());
+  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b=>b.textContent==="话题")!.click());
+  await act(async()=>button("话题操作 架构与技术选型").click());
+  await act(async()=>document.querySelector<HTMLButtonElement>(".agent-menu .danger")!.click());
   const confirm=document.querySelector("dialog")!;
   expect(confirm.textContent).toContain("会话附件也将一并删除");
   await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
@@ -154,7 +158,7 @@ it("restores server drafts in a fresh composer without a manual execution mode",
  const attachment=await api.uploadAttachment(doc,scope);expect((await api.load()).sessions.find(s=>s.session_id===scope.session_id)?.draft_attachments).toEqual([attachment]);
  const seed=await api.load();
  function Harness(){const [state,setState]=useState<Workspace>(seed);const drafts=useAttachmentDrafts(api,state,()=>{void api.load().then(setState);},()=>{}),session=state.sessions.find(s=>s.session_id===scope.session_id);
- return <BotView state={state} bot={seed.bots[0]} session={session} composerDraft={useChatDrafts(scope.user_id).composer(scope.session_id)} sessions={state.sessions} selectSession={()=>{}} newSession={()=>{}} closeSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async()=>true} send={async()=>true} outbox={[]} retryLocal={()=>{}} chatOperation={async()=>true} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={()=>{}} openList={()=>{}} openNode={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/>;}
+ return <BotView state={state} bot={seed.bots[0]} session={session} composerDraft={useChatDrafts(scope.user_id).composer(scope.session_id)} sessions={state.sessions} selectSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async()=>true} send={async()=>true} outbox={[]} retryLocal={()=>{}} chatOperation={async()=>true} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={()=>{}} openList={()=>{}} openNode={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/>;}
  await act(async()=>root.render(<Harness/>));expect(host.querySelector('.draft-attachments')?.textContent).toContain(doc.name);expect(host.querySelector('.composer button[aria-pressed]')).toBeNull();
  await act(async()=>button("移除附件 notes.txt").click());expect(host.querySelector('.draft-attachments')).toBeNull();expect(host.querySelector('.composer button[aria-pressed]')).toBeNull();
 });

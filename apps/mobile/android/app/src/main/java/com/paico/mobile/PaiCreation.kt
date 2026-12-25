@@ -176,9 +176,7 @@ private fun ObservePaiSetup(model: AppModel, client: HostClient, id: String) {
         observed = true
         if (live.bots[id]?.setupStatus == "ready" && model.workspace.bots.any { it.id == id && it.deletingAt.isEmpty() }) {
             dismiss()
-            model.openChat(id, live.onboarding.firstSessionId?.takeIf { session ->
-                model.book.sessions.any { it.id == session && it.botId == id }
-            }.orEmpty())
+            model.openChat(id)
         }
     }
     LaunchedEffect(id, pai?.setupStatus) {

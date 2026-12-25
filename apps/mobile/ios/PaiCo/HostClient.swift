@@ -85,6 +85,7 @@ extension AppState {
         if preview {
             let bot = Bot(name: draft.trimmed, persona: draft.task, avatar: draft.avatar, summary: draft.task, host_node_id: target)
             workspace.bots.append(bot)
+            conversations.append(previewMain(bot.id))
             navigationRequest = Destination(id: bot.id)
             return
         }
@@ -154,7 +155,7 @@ extension AppState {
         }
         guard pai.setup_status == "ready" else { return }
         hosts.pendingPai = nil
-        let session = conversations.first { $0.botID == id && $0.deleting_at == nil }
+        let session = mainSession(id)
         navigationRequest = Destination(id: id, conversation: session?.id, setupCompleted: true)
     }
 }

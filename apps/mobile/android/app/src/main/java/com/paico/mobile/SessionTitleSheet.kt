@@ -17,7 +17,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-internal fun AppModel.titleLabel() = t("编辑会话标题", "Edit chat title")
+internal fun AppModel.titleLabel() = t("编辑话题标题", "Edit topic title")
 
 @Composable
 internal fun EditTitleItem(model: AppModel, row: Conversation, dismiss: () -> Unit) {
@@ -78,7 +78,7 @@ internal fun SessionTitleSheet(model: AppModel, editor: SessionTitleEditor) {
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("session-title-input")
                         .semantics { contentDescription = model.titleLabel() },
                     readOnly = editor.saving, singleLine = true, shape = LinearTokens.md,
-                    placeholder = { Text(t("输入会话标题", "Enter a chat title")) },
+                    placeholder = { Text(t("输入话题标题", "Enter a topic title")) },
                     trailingIcon = {
                         Text("${editor.count}/60", Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.labelSmall,
                             color = if (editor.count > 60) linear.danger else linear.muted)

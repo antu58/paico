@@ -25,15 +25,6 @@ private extension ConnectorTrust {
     }
 }
 
-private extension WebhookSessionMode {
-    @MainActor func title(_ p: Preferences) -> String {
-        switch self {
-        case .reuse: p.text("复用会话", "Reuse conversation")
-        case .newEach: p.text("每次新建会话", "New conversation each time")
-        }
-    }
-}
-
 @MainActor private func webhookStatus(_ value: String, _ p: Preferences) -> String {
     switch value {
     case "accepted": p.text("已接收", "Accepted")
@@ -513,12 +504,6 @@ struct MemberConnectorEditor: View {
                 menuRow(title: p.text("来源适配器", "Source adapter"), value: draft.adapter.title(p)) {
                     Picker(p.text("来源适配器", "Source adapter"), selection: $draft.adapter) {
                         ForEach(WebhookAdapter.allCases) { Text($0.title(p)).tag($0) }
-                    }
-                }
-                SkiffHairlineDivider()
-                menuRow(title: p.text("会话模式", "Conversation mode"), value: draft.mode.title(p)) {
-                    Picker(p.text("会话模式", "Conversation mode"), selection: $draft.mode) {
-                        ForEach(WebhookSessionMode.allCases) { Text($0.title(p)).tag($0) }
                     }
                 }
                 SkiffHairlineDivider()

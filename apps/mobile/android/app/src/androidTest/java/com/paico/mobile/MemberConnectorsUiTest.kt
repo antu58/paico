@@ -59,6 +59,24 @@ class MemberConnectorsUiTest {
         tag(option).performClick()
     }
 
+    @Test fun webhookUsesMainWithoutChangingExistingMode() {
+        begin()
+        val previous = rows().single { it.id == "c-2" }.config.str("session_mode")
+        assertEquals("reuse", previous)
+        menu("c-2", "edit-connector")
+        show("inbound").assertIsOn()
+        compose.onNodeWithText(t("会话模式", "Conversation:"), substring = true).assertDoesNotExist()
+        tag("connector-name").performTextReplacement("Release hook")
+        keyboard()
+        compose.onNodeWithText(t("保存", "Save")).performClick()
+        ready { rows().any { it.id == "c-2" && it.name == "Release hook" } }
+        assertEquals(previous, rows().single { it.id == "c-2" }.config.str("session_mode"))
+        add("webhook")
+        show("inbound").assertIsOn()
+        compose.onNodeWithText(t("会话模式", "Conversation:"), substring = true).assertDoesNotExist()
+        shot("main-inbound")
+    }
+
     @Test fun repeatWebhookCopy() {
         val clip = TestClipboard()
         compose.runOnIdle { model.clipboard = clip }

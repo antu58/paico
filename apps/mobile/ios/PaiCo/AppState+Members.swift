@@ -107,6 +107,7 @@ extension AppState {
         }
     }
     func closeConnectorConversation(_ conversation: Conversation) async -> Bool {
+        guard conversation.is_main != true else { return false }
         guard conversation.connector_kind != nil, conversation.closed_at == nil else { return true }
         return await perform {
             let stamp = try await endpoint.closeConversation(self, conversation: conversation)

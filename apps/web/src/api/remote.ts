@@ -62,6 +62,7 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
+import {validSplit,validTopicTitle,type TopicClient,type TopicStatus} from "./topics";
 import { matchesWorkspaceAction, recentSessions } from "./sessions";
 import { shareRows, sameSnapshot, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
@@ -88,6 +89,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
+  topic_split:m.topic_split,topic_context:m.topic_context,topic_message:m.topic_message,
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
@@ -97,7 +99,15 @@ function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Me
   const messages: Message[] = [];
   for (const row of rows) {
     if (row.role !== "system" || row.engine_switch || (row.memory_update == null && row.content)) {
-      messages.push(mapMessage(row));
+      const message=mapMessage(row);
+      if(message.topic_split){
+        if(row.session_id && row.session_id!==session)delete message.topic_split;
+        else if(validSplit(message.topic_split,message.message_id,session)){
+          if(seen.has(message.message_id))continue;
+          seen.add(message.message_id);
+        }
+      }
+      messages.push(message);
       continue;
     }
     const {id, created_at, memory_update} = row;
@@ -113,7 +123,7 @@ function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Me
   }
   return messages;
 }
-const mapSession = (row: Row): Session => ({session_id:row.id,user_id:row.user_id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:mapMessages(row.messages||[],row.id)});
+const mapSession = (row: Row): Session => ({session_id:row.id,user_id:row.user_id,is_main:row.is_main,topic_status:row.topic_status,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:mapMessages(row.messages||[],row.id)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -207,6 +217,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     method = "GET",
     body?: unknown,
     signal?: AbortSignal,
+    expectedStatus?: number,
   ): Promise<T> {
     const nodeAction = /^\/api\/v1\/nodes\/[^/]+\/(?:update|agents\/[^/]+\/reset-credits(?:\/consume)?)$/.test(path);
     const grant = path.endsWith("/workspace-action") && (body as Row)?.expected_version !== undefined;
@@ -217,7 +228,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const r = await authorizedFetch(base.replace(/\/$/, "") + path, {
       method,
       signal,
-      ...(nodeAction || grant || titleRequest || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
+      ...(expectedStatus || nodeAction || grant || titleRequest || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(sensitive ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
       ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
@@ -225,7 +236,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }, method==="GET" || (!titleRequest && !grant && !nodeAction && !protectedRequest && !path.endsWith("/chat")));
+    }, method==="GET" || (!expectedStatus && !titleRequest && !grant && !nodeAction && !protectedRequest && !path.endsWith("/chat")));
     if (r.status === 401) {
       throw new RemoteRequestError(copy("登录已过期，请重新登录", "Your session expired. Sign in again."),401);
     }
@@ -258,6 +269,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         throw new RemoteRequestError(copy("审批已超时，请重新发起。", "Approval timed out. Please request again."),r.status,response.message_id,response.code);
       throw new RemoteRequestError(quotaErrorMessage(response.code) || attachmentErrorMessage(response.code) || response.message || response.error || copy("服务请求失败 (", "Request failed (") + r.status + ")",r.status,response.message_id,response.code,response.status);
     }
+    if(expectedStatus && r.status!==expectedStatus)throw Error("Unconfirmed topic response");
     if(titleRequest && r.status!==200)throw Error("Unconfirmed title");
     if(path.endsWith("/chat") && (body as Row)?.canvas_states && r.status!==202)throw Error("Unconfirmed canvas admission");
     if(nodeAction&&path.endsWith("/update")&&r.status!==202)throw new RemoteRequestError("Invalid update response",r.status);
@@ -270,13 +282,98 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     return () => {
       signal.throwIfAborted();
       const current=cache.sessions.find(s=>s.session_id===session.session_id && s.bot_id===session.bot_id);
-      if(!current || current.deleting_at || (current.user_id && current.user_id!==userId) ||
+      if(!current || current.is_main || current.topic_status==="archived" || current.deleting_at || (current.user_id && current.user_id!==userId) ||
         generation!==authGeneration() || identity!==authIdentity() ||
         !cache.bots.some(b=>b.bot_id===session.bot_id && !b.deleting_at))
         throw new RemoteRequestError("Chat unavailable",403,undefined,"SESSION_ACCESS_DENIED");
       return current;
     };
   }
+  async function topicRequest(bot:string,part:string,method="GET",body?:unknown,expected=200) {
+    const identity=cacheIdentity,generation=accountGeneration;
+    const check=()=>{
+      if(!identity || identity!==authIdentity() || generation!==authGeneration() || cache.account?.user_id!==userId ||
+        !cache.bots.some(b=>b.bot_id===bot && !b.deleting_at))throw Error("Topic unavailable");
+    };
+    check();
+    const result=await request(path(part),method,body,AbortSignal.timeout(20000),expected);
+    check();
+    return result;
+  }
+
+  function topicRow(row:Row,bot:string,status:TopicStatus|null) {
+    if(!row || typeof row.id!=="string" || !row.id.trim() || row.user_id!==userId || row.bot_id!==bot ||
+      row.is_main!==(status===null) || row.topic_status!==status || row.deleting_at ||
+      row.connector_kind || row.connector_id || row.external_chat_id || typeof row.title!=="string" ||
+      (status!=="archived" && row.closed_at))throw Error("Invalid topic");
+    return mapSession({...row,history_pending:row.history_pending??!Array.isArray(row.messages)});
+  }
+
+  // A newly created or paged topic can precede its workspace delta. Register
+  // missing IDs for /messages and title operations without replacing live rows.
+  function register(rows:Session[]) {
+    const ids=new Set(unfilteredCache.sessions.map(s=>s.session_id));
+    const extra=rows.filter(row=>!ids.has(row.session_id));
+    if(!extra.length)return;
+    unfilteredCache={...unfilteredCache,sessions:[...unfilteredCache.sessions,...extra]};
+    cache=publicWorkspace(unfilteredCache);
+  }
+  const topics:TopicClient={
+    async list(bot,status,limit,offset) {
+      const page=await topicRequest(bot,"/bots/"+encodeURIComponent(bot)+"/topics?"+new URLSearchParams({
+        status,limit:String(limit),offset:String(offset),
+      }));
+      const main_session=topicRow(page.main_session,bot,null);
+      if(page.items===null)page.items=[];
+      if(!Array.isArray(page.items) || typeof page.has_more!=="boolean" || page.items.length>limit ||
+        (!page.items.length && page.has_more))throw Error("Invalid page");
+      const items:Session[]=page.items.map((row:Row)=>topicRow(row,bot,status));
+      const rows=[main_session,...items];
+      if(new Set(rows.map(row=>row.session_id)).size!==rows.length)throw Error("Duplicate topic");
+      register(rows);
+      return {main_session,items,has_more:page.has_more};
+    },
+    async create(bot,title) {
+      if(!validTopicTitle(title))throw Error("Invalid title");
+      const row=await topicRequest(bot,"/bots/"+encodeURIComponent(bot)+"/topics","POST",{title:title.trim()},201);
+      const topic=topicRow(row,bot,"active");
+      register([topic]);
+      return topic;
+    },
+    async change(session,status) {
+      if(session.is_main!==false || !session.topic_status)throw Error("Invalid target");
+      const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/topic","PATCH",{status});
+      if(row.id!==session.session_id)throw Error("Invalid target");
+      return topicRow(row,session.bot_id,status);
+    },
+    async decide(session,proposal_id,decision,title) {
+      if(session.is_main!==true || !session.messages.some(m=>m.message_id===proposal_id && m.role==="assistant" &&
+        m.topic_split?.status==="pending" && validSplit(m.topic_split,proposal_id,session.session_id)) ||
+        decision==="accept" && title!==undefined && !validTopicTitle(title))throw Error("Invalid proposal");
+      const result=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/topic-split",
+        "POST",{proposal_id,decision,...(decision==="accept" && title!==undefined?{title:title.trim()}:{})});
+      const {topic_split}=result;
+      if(!validSplit(topic_split,proposal_id,session.session_id) ||
+        topic_split.status!==(decision==="accept"?"accepted":"declined"))throw Error("Invalid decision");
+      if(decision==="decline")return {topic_split};
+      const target=topicRow(result.session,session.bot_id,"active");
+      if(target.session_id!==result.session_id || result.session_id!==topic_split.session_id)throw Error("Invalid target");
+      register([target]);
+      return {topic_split,session:target};
+    },
+    async proposal(session,id) {
+      const params=new URLSearchParams({message_limit:"48"});
+      const seen=new Set<string>();
+      for(;;){
+        const page=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/messages?"+params);
+        const item=page.items.find((m:Row)=>m.id===id && m.role==="assistant" && (!m.session_id || m.session_id===session.session_id));
+        if(item && validSplit(item.topic_split,id,session.session_id))return item.topic_split;
+        if(!page.next_before_cursor || seen.has(page.next_before_cursor))throw Error("Missing proposal");
+        seen.add(page.next_before_cursor);
+        params.set("before_cursor",page.next_before_cursor);
+      }
+    },
+  };
   const connectorPath = (botId: string, id?: string) =>
     path("/bots/" + encodeURIComponent(botId) + "/connectors" + (id === undefined ? "" : "/" + encodeURIComponent(id)));
   const get = (part: string) => request<Row[]>(path(part));
@@ -1016,7 +1113,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   }
   const currentHosts = ()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity() ? hosts.confirmed : undefined;
   return {
-    mode: "remote", canvas,
+    mode: "remote", canvas, topics,
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,currentHosts),
     readHostMemory(lease, signal, entry) {
