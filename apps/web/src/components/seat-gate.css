@@ -53,7 +53,7 @@
 .seat-choose .seat-actions { width: min(var(--action-width), 100% - 2 * var(--gutter)); margin-top: 12px; }
 .seat-list, .seat-wait > div { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .seat-list { padding: 4px var(--gutter) 12px; scroll-padding-block: 8px; }
-.seat-list h2 { color: var(--muted); margin-bottom: 7px; font-weight: 550; }
+.seat-list h2 { font-size: 14px; color: var(--muted); margin-bottom: 7px; font-weight: 550; }
 .seat-list section + section { margin-top: 22px; }
 .seat-list section > div { padding-inline: 16px; border-radius: 16px; background: var(--surface); }
 .seat-row { width: 100%; display: flex; gap: 13px; align-items: center; text-align: left; min-height: 82px; padding-block: 12px; color: var(--muted); }

@@ -40,3 +40,9 @@
 | Web / 桌面原生单测 | `npm --prefix apps/web test -- AccountCenter.test.tsx LoginScreen.test.tsx SettingsDialog.test.tsx systemZone.test.ts browserUpdates.test.ts` | 覆盖账号联系方式、退出清场、时区同步与客户端更新（源码位于 `apps/web/src/`） |
 | 桌面更新器单测 | `npm --prefix apps/desktop run build && node --test apps/desktop/test/app-updater.test.cjs apps/desktop/test/native-updates.test.cjs` | 校验手动更新确认、签名检查与回滚 |
 | 工具箱授权 | `apps/web/src/components/HostWorkspace.audit.cjs --agent-login`、`DeviceToolsUITests/testManagedLogin`、`DeviceToolsUiTest#managedLogin` | GitHub、智能体取消与成功回执隔离，返回前台不误关 |
+
+## 满额登录
+
+Web 与 Electron 共用界面。运行 `npm --prefix apps/web test -- seats.test.ts SeatGate.test.tsx`。本地构建 `npm --prefix apps/web run build` 后，安装 apps/desktop 锁定依赖后在独立 Chrome 与 Electron 渲染进程上执行 `python3 tests/run.py tests/auth/ui/seat-login.audit.cjs`，由脚本隔离合成登录与席位事件。原生及候选包另按分端清单和共通清单验证。
+
+Apple 端选择 `PaiCoTests/SeatAdmissionTests`、`PaiCoTests/SeatLoginTests`（含 `testScreens`）。Android 选择 `com.paico.mobile.SeatLoginTest`、`com.paico.mobile.SeatLoginUiTest`，设备测试仅使用隔离安装与独立数据。
