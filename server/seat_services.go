@@ -198,13 +198,35 @@ func (a *app) seatSignal(t *sql.Tx, user string, d seatDevice, kind string) {
 			return
 		}
 		if kind == "seat_resume" || kind == "seat_drain" {
-			_ = n.send(protocol.Message{Type: kind, RequestID: d.reservation, ConnectionID: n.generation})
+			if d.Kind != "desktop" {
+				return
+			}
+			a.signalFence(n, kind, d.reservation)
 		} else {
 			_ = n.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, kind), time.Now().Add(time.Second))
 			n.ws.Close()
 		}
 	})
 }
+
+// A late post-commit hook or registration must not replace a newer fence.
+func (a *app) signalFence(n *nodeConn, kind, reservation string) {
+	n.commandMu.Lock()
+	defer n.commandMu.Unlock()
+	var current string
+	if !n.registered || a.db.QueryRow("SELECT reservation_id FROM device_seats WHERE id=$1 AND seat_state<>'released'", n.seatID).Scan(&current) != nil {
+		return
+	}
+	if kind == "seat_drain" {
+		reservation = current
+	} else if current != "" {
+		return
+	}
+	if reservation != "" {
+		_ = n.send(protocol.Message{Type: kind, RequestID: reservation, ConnectionID: n.generation})
+	}
+}
+
 func seatDraining(ctx context.Context, q querier, user, source, target string) bool {
 	return exists(ctx, q, "SELECT FROM device_seats WHERE user_id=$1 AND node_id IN ($2,$3) AND seat_state='draining'", user, source, target)
 }

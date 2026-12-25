@@ -208,7 +208,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	ctx := context.Background()
 	// Register under the user lock, and fence the previous connection.
 	var old *nodeConn
-	var drain string
 	blocked, revoked := false, false
 	func() {
 		a.registerMu.Lock()
@@ -230,12 +229,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 			if v := currentSeat(r.Context()); v != nil {
 				n.seatID = v.AttemptID
-				err := t.QueryRowContext(ctx, `UPDATE device_seats SET node_id=$2,name=$3,kind='desktop',runner_idle=false WHERE id=$1 AND seat_state<>'released' AND node_id IN ('',$2) RETURNING reservation_id`, n.seatID, nid, m.Name).Scan(&drain)
-				if err == sql.ErrNoRows {
+				if !bindSeat(ctx, t, n.seatID, nid, m.Name, caps.DeviceType == "ios" || caps.DeviceType == "android") {
 					blocked, revoked = true, true
 					return
 				}
-				must(err)
 			}
 			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 			wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
@@ -348,8 +345,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n.registered = true
 	n.commandMu.Unlock()
 	close(n.registrationDone)
-	if drain != "" {
-		_ = n.send(protocol.Message{Type: "seat_drain", RequestID: drain, ConnectionID: n.generation})
+	if n.seatID != "" && caps.DeviceType != "ios" && caps.DeviceType != "android" {
+		a.signalFence(n, "seat_drain", "")
 	}
 	if n.host != nil {
 		a.syncHost(ctx, n)

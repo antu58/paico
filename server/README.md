@@ -6,6 +6,12 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 除 `/api/me`与 WebSocket 外，以下 REST 路径统一前缀 **`/api/v1`**。资源 ID 为服务端生成 32 位十六进制，设备 ID 为设备声明的 1–64 位字母数字、下划线或横线。列表默认 JSON 数组，明确标明 `{items:[…]}` 的例外。PATCH 只更新提供字段；可空关联用 JSON null。完整操作列表可执行 `go run ./server contract` 获取 Gateway 合同。
 
+### 在线设备席位（可选）
+
+未配置席位服务时准入不变。启用时同时配置私网 `SEAT_LIMIT_URL`、`SEAT_REVOKE_URL` 和两个独立随机值 `SEAT_LIMIT_SECRET`、`SEAT_REVOKE_SECRET`（各至少 32 字节），令牌端点沿用 `FILE_IDENTITY_URL`。网关将通知与设备推送操作保留原路径交给 Core，通知服务只信任 Core 的来源地址。席位按网关认证的交互会话族合并；显式 PAT、签名托管宿主不占位。
+
+`GET /api/me` 可返回 `seat`。满额登录为 `pending`，业务请求返回 423 `seat_pending`。通过 `GET /api/v1/seats` 回读，或订阅 `GET /api/v1/seats/stream` 的 `seat` 事件。向同一前缀下的 `POST /swap` 提交 `attempt_id` 与 `seat_id`；忙机以 `waiting.reservation_id` 绑定排空。新端按 `activation_id` 仅激活一次，旧端收到 `evicted_by_swap` 或 `evicted_after_drain` 后退出。`POST /cancel` 携带 `attempt_id` 撤销未完成登录，`POST /logout` 释放当前登录。
+
 ## 宿主协议 v1
 
 开源 Core 只使用 Host v1。电脑以节点（Node）身份接入，可作为派派的宿主（Host）。`workers` 的每条记录对应一次异步派工的执行实例，不代表设备。隔离新库以唯一 `migrations/001_initial.sql` 初始化；`bots.host_node_id` 必填，必须引用同账号设备。新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。

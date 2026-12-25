@@ -244,6 +244,38 @@ func TestSeatWorkload(t *testing.T) {
 	}
 }
 
+func TestSeatTransfer(t *testing.T) {
+	a := platformTestApp(t)
+	a.seats = &seatPolicy{limit: func(context.Context, actor) (int, error) { return 2, nil }, revoke: func(context.Context, seatSession) error { return nil }}
+	_, web := seatCall(a, "web", "/api/me", "")
+	if c, _ := seatCall(a, "phone", "/api/v1/nodes/register-device", `{"name":"Phone","node_id":"phone","device_type":"ios","supports_file_transfer":true}`); c != 200 {
+		t.Fatal(c)
+	}
+	user, _ := a.account(t.Context(), "subject")
+	a.nodes[nodeKey(user, "phone")] = &nodeConn{}
+	body := fmt.Sprintf(`{"target_node_id":"phone","file_name":"file.txt","file_size":0,"sha256":%q}`, digest(""))
+	if c, _ := seatCall(a, "web", "/api/v1/transfers", body); c != 201 {
+		t.Fatal(c)
+	}
+	_, v := seatCall(a, "new", "/api/me", "")
+	if len(v.Devices) != 2 || !v.Devices[0].Busy || !v.Devices[1].Busy || v.Devices[0].Recommended || v.Devices[1].Recommended {
+		t.Fatal(v)
+	}
+	_, v = seatCall(a, "new", "/api/v1/seats/swap", fmt.Sprintf(`{"attempt_id":%q,"seat_id":%q}`, v.AttemptID, web.AttemptID))
+	if v.Waiting == nil {
+		t.Fatal(v)
+	}
+	if c, _ := seatCall(a, "web", "/api/v1/transfers", body); c != 409 {
+		t.Fatal(c)
+	}
+	a.transferMu.Lock()
+	clear(a.transferEntries)
+	a.transferMu.Unlock()
+	if _, v = seatCall(a, "new", "/api/v1/seats", ""); v.Status != "active" {
+		t.Fatal(v)
+	}
+}
+
 func TestSeatLeaseAndStream(t *testing.T) {
 	a := platformTestApp(t)
 	a.gatewayIP = "127.0.0.1"

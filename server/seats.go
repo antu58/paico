@@ -162,6 +162,16 @@ func (a *app) admitSeat(w http.ResponseWriter, r *http.Request, op string) (*htt
 	return r.WithContext(context.WithValue(r.Context(), seatKey{}, &v)), true
 }
 
+func bindSeat(ctx context.Context, t *sql.Tx, seat, node, name string, mobile bool) bool {
+	result, err := t.ExecContext(ctx, `UPDATE device_seats SET node_id=$2,name=$3,
+ kind=CASE WHEN NOT $4 THEN 'desktop' WHEN kind='tablet' THEN kind ELSE 'phone' END,
+ runner_idle=false WHERE id=$1 AND seat_state<>'released' AND node_id IN ('',$2)`, seat, node, name, mobile)
+	must(err)
+	n, err := result.RowsAffected()
+	must(err)
+	return n == 1
+}
+
 func (a *app) resumeSeat(ctx context.Context, t *sql.Tx, user string, d seatDevice) {
 	exec(ctx, t, `UPDATE device_seats SET seat_state='active',waiting_for=NULL,reservation_id='',runner_idle=false WHERE id=$1`, d.ID)
 	a.seatSignal(t, user, d, "seat_resume")
@@ -178,8 +188,21 @@ func (a *app) occupied(ctx context.Context, t *sql.Tx, user string) []seatDevice
 		list = append(list, d)
 	}
 	must(rows.Err())
+	sending := map[string]bool{}
+	a.transferMu.Lock()
+	for _, entry := range a.transferEntries {
+		if entry.UserID == user && entry.seatID != "" && entry.active() {
+			sending[entry.seatID] = true
+		}
+	}
+	a.transferMu.Unlock()
 	live := list[:0]
 	for _, d := range list {
+		d.Busy = d.Busy || sending[d.ID]
+		// Mobile and Web transfers have no desktop runner to acknowledge a fence.
+		if d.Kind != "desktop" {
+			d.idle = true
+		}
 		if d.waitingFor != "" && !exists(ctx, t, `SELECT FROM device_seats WHERE id=$1 AND user_id=$2 AND seat_state='released' AND reason='' AND last_used_at>now()-interval '5 minutes'`, d.waitingFor, user) {
 			a.resumeSeat(ctx, t, user, d)
 			d.waitingFor, d.reservation, d.State = "", "", "active"

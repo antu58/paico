@@ -5,6 +5,7 @@ description: "Host v1 接入、受信托管宿主、账号隔离工具箱、工�
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - { id: seats, resource: "本仓库 server/seats.go、server/seat_services.go、server/seats_test.go、node-runner/seat.go", title: "席位准入与排空交接" }
   - id: model-selection
     resource: "本仓库 packages/protocol/model.go、node-runner/model_catalog.go、node-runner/model_catalog_test.go、server/model_selection.go、server/model_selection_test.go、server/host_projection.go、server/routing.go"
     title: "模型目录、宿主双默认、派派继承与来源隔离"
@@ -71,6 +72,10 @@ Pi 按可执行文件身份缓存版本和能力，不缓存授权。首次聊�
 - **设备节点（`desktop` / `server` / `ios` / `android`）**：桌面端与独立服务器通过出站 WebSocket（`node-runner`）维持在线态；iOS / Android 登录或回前台自动注册为移动设备节点；原生客户端通过同一节点 WS 信令契约实现 P2P 收发。桌面/服务器与移动设备断线保留登记。
 - **在线浏览器（`device_type=browser, ephemeral=true`）**：纯 Web 的 SSE 会话附浏览器 ID 与展示名，由通知服务与内存 presence 维护；15 秒服务端保活，断连 3 秒宽限，45 秒超时自动删除。远程能力均为 false，不能删除或作为传输目标，PostgreSQL 不保存记录，也不支持修改设备名称。
 - **移除设备**：个人设备若未承载派派，且无活动 Worker 或未完成传输，均可随时硬删除（同步清理节点 Agent）；若该设备后续重新登录，则按全新节点记录重新注册并生成新的 `created_at`，其他在线端实时可见。
+
+## 在线设备席位
+
+可选[席位服务](../../../server/README.md#在线设备席位可选)按交互会话族计数，同族多标签和桌面执行器共用席位。签名托管宿主和显式 PAT 不计数。满额时只接受用户选择，不静默踢出设备。忙机保留原工作并阻断新派工；账号锁内复核预约、实时权益和忙闲后再交接。取消或升级释放预约，旧回执不能激活已取消的登录。[^seats]
 
 ## 受信托管宿主
 
