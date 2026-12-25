@@ -136,6 +136,7 @@ type TurnStartPayload struct {
 	Input            json.RawMessage   `json:"input"`
 	Resources        []json.RawMessage `json:"resources"`
 	AllowedTools     []string          `json:"allowed_tools"`
+	MemoryDeltaBytes int               `json:"memory_delta_bytes,omitempty"` // Local only: prepended facts in the complete page.
 	MemoryRules      string            `json:"memory_rules,omitempty"`
 	Soul             string            `json:"soul,omitempty"`
 	MemoryMode       string            `json:"memory_mode"`

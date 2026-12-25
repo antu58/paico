@@ -44,6 +44,7 @@ type app struct {
 	preferences                 preferenceQueue
 	nodes                       map[string]*nodeConn
 	calls                       map[string]callContext
+	contextPlans                sync.Map // session ID -> prepared context checkpoint (references only)
 	approvals                   sync.Map // activity ID -> approvalWaiter
 	imOnce                      sync.Once
 	imQueue                     *imDispatcher

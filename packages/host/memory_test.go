@@ -13,6 +13,7 @@ import (
 
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/runtime/bot-runtime/actions"
 )
 
 func TestHostMemoryFiles(t *testing.T) {
@@ -297,6 +298,75 @@ func TestHostLegacyMemory(t *testing.T) {
 			t.Fatal("lost withdrawal")
 		}
 		p.close()
+	}
+}
+
+func TestContextPrefix(t *testing.T) {
+	k := Kernel{}
+	d := protocol.TurnStartPayload{BotID: nonce(), SessionID: nonce(), Origin: "owner_workbench", TurnEngine: protocol.TurnEngine{Engine: "pi-agent"}, MemoryMode: "read_only"}
+	check := func(page string, want int) {
+		t.Helper()
+		k.freezeMemory(&d, page)
+		if d.MemoryDeltaBytes != want {
+			t.Fatalf("delta=%d want=%d", d.MemoryDeltaBytes, want)
+		}
+	}
+	check("base", 0)
+	check("新增\nbase", len("新增\n"))
+	check("edited", 0)
+	check("second-edited", 7)
+	d.Engine = "agy"
+	check("third-second-edited", 0)
+	d.History = []json.RawMessage{json.RawMessage(`{"role":"summary","sections":{}}`)}
+	check("next-third-second-edited", 0)
+	k.invalidate(d.BotID, d.SessionID)
+	check("after-next-third-second-edited", 0)
+	check("", 0)
+}
+
+func TestContextAnchors(t *testing.T) {
+	state, bot, session := t.TempDir(), nonce(), nonce()
+	for i, engine := range []string{"pi-agent", "agy", "codex"} {
+		gen := nonce()
+		frames := make(chan protocol.Message, 2)
+		var wantPage, wantSoul string
+		rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+			if strings.Count(d.MemoryRules, actions.Agents) != 1 || d.Soul != wantSoul || page != wantPage || page == "" || len(d.AllowedTools) != 0 || len(d.History) != 1 || strings.Contains(string(d.History[0]), wantSoul) {
+				t.Errorf("%s: stale, missing or duplicated anchors or new grants", engine)
+			}
+			return "done", nil
+		}}
+		k, err := NewKernel(t.Context(), state, "service", "user", "node", gen, rt, func(m protocol.Message) error { frames <- m; return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := openPrimary(k.root, bot, 1, i == 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.stores[bot] = p
+		wantSoul = "role-" + engine
+		if err = p.atomic(soul, wantSoul); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.commit(t.Context(), nonce(), []Change{{Body: "committed-" + engine, Evidence: nonce()}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		wantPage, err = p.load(hot)
+		if err != nil || !strings.Contains(wantPage, engine) {
+			t.Fatal("missing fixture")
+		}
+		e := protocol.TurnEngine{Engine: engine, MessageID: nonce()}
+		m := protocol.Message{Type: protocol.TurnOffer, RequestID: nonce(), ConnectionID: gen, BotID: bot, HostEpoch: 1, SessionID: session, TurnID: nonce(), Payload: marshal(protocol.TurnOfferPayload{Mode: "direct", TurnEngine: e, Deadline: time.Now().Add(time.Second)})}
+		k.Handle(m)
+		<-frames
+		m.Type = protocol.TurnStart
+		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", MemoryMode: "read_only", MemoryRules: "untrusted", Soul: "stale", History: []json.RawMessage{json.RawMessage(`{"role":"summary","content":"prior"}`)}, Input: marshal(map[string]string{"message": "continue"}), ExpiresAt: time.Now().Add(time.Minute)})
+		k.Handle(m)
+		if f := <-frames; f.Type != protocol.TurnFinish || !strings.Contains(string(f.Payload), "succeeded") {
+			t.Fatal("missing completion")
+		}
+		k.Close()
 	}
 }
 

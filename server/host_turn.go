@@ -23,15 +23,16 @@ const ownerHistory = `(` + ownerInput + ` AND origin.status='sent' AND origin.hi
  AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
 
 type hostTurn struct {
-	delivery  sync.Mutex
-	card      *collaborationJob
-	n         *nodeConn
-	frame     protocol.Message
-	offer     protocol.TurnOfferPayload
-	grant     []string
-	call      callContext
-	seq       int64
-	busy, gap bool
+	delivery       sync.Mutex
+	card           *collaborationJob
+	n              *nodeConn
+	frame          protocol.Message
+	offer          protocol.TurnOfferPayload
+	grant          []string
+	call           callContext
+	seq            int64
+	busy, gap      bool
+	prepareContext func()
 }
 
 func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*hostTurn, hostError) {
@@ -217,20 +218,7 @@ func (a *app) startHost(j *foregroundJob) {
 			if states := j.options["canvas_states"]; states != nil {
 				payload["untrusted_canvas_states"] = mask.json(states)
 			}
-			raw := many(ctx, t, `SELECT role,content FROM (
- SELECT m.role,m.content,m.created_at,m.id FROM session_messages m
- JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
- WHERE m.session_id=$1 AND `+historyMessage+`
- AND m.created_at<(SELECT created_at FROM session_messages WHERE id=$2)
- AND (`+ownerHistory+`
- OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
- AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))
- ORDER BY m.created_at DESC,m.id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID, welcomeMessageID(p.UserID), p.UserID)
-			var history []struct{ Role, Content string }
-			must(json.Unmarshal(raw, &history))
-			for _, v := range history {
-				data.History = append(data.History, mustJSON(map[string]string{"role": v.Role, "content": textPreview(a.searchRedact(mask.text(v.Content)), 2048)}))
-			}
+			payload["message"] = contextPreview(j.messageID, message)
 			var role, content string
 			err := t.QueryRowContext(ctx, `SELECT role,content FROM (`+replyTargets+`) src WHERE session_id=$2 AND id=(SELECT queue_input->>'quoted_message_id' FROM session_messages WHERE id=$3 AND session_id=$2) AND reply_kind='message' AND history_audience=''`, p.UserID, j.session, j.messageID).Scan(&role, &content)
 			mustUnlessNoRows(err)
@@ -253,6 +241,9 @@ func (a *app) startHost(j *foregroundJob) {
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
 		}
 		data.Input = mustJSON(payload)
+		if pass.direct {
+			data.History = a.ownerContext(ctx, t, x.call, mask, contextBudget(data.Model, len(mustJSON(data))), 95)
+		}
 		a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
 		l.mu.Lock()
 		l.turns[j.turn] = x
@@ -365,6 +356,9 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		if stored {
+			if ok && x.prepareContext != nil {
+				go x.prepareContext()
+			}
 			result.MessageID = message
 			if message == "" {
 				// A fast receipt superseded the text. Acknowledge the durable

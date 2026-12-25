@@ -27,7 +27,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	return []toolRule{
 		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
 		{p.upkeep || f.save && p.original, false, []string{"remember_fact", "forget_fact"}},
-		{p.direct, false, []string{"save_secret"}},
+		{p.direct, false, []string{"save_secret", "read_context"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic"}},
 		{p.direct && f.main, false, []string{"suggest_topic_split"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},

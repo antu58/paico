@@ -334,6 +334,13 @@ func TestMemoryUpdateSSEOnly(t *testing.T) {
 		}
 		next(legacy, e)
 		next(optIn, e)
+		e.ID, e.ResourceID = "2", "compacted"
+		e.Payload = json.RawMessage(`{"session_id":"session","role":"system","operation":"insert","context_compaction":{"summarized_messages":18}}`)
+		if err := bus.Publish(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		next(legacy, e)
+		next(optIn, e)
 		// A subsequent event to b acts as an ordering barrier. Its first
 		// business frame must be its own event, never account a's save state.
 		barrier := eventbus.Event{ID: "4", UserID: "b", Type: "message.created", ResourceType: "message", ResourceID: "message", Payload: json.RawMessage(`{"operation":"insert","role":"assistant"}`)}

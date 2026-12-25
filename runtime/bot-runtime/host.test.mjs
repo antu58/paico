@@ -61,6 +61,27 @@ fi
   }
 });
 
+test('compacted prompt prefix is stable across new input, live events and committed memory additions', {skip}, t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'pai-prefix-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'managed');
+  writeFileSync(executable,`#!${process.execPath}
+console.log(JSON.stringify({result:require('fs').readFileSync(0,'utf8')}));`,{mode:0o700});
+  const run=i=>{
+    const delta=i?'新增记忆\n':'';
+    const turn={engine:'claude',allowed_tools:['read_context'],memory_rules:'fixed-rules',soul:'fixed-soul',memory_delta_bytes:Buffer.byteLength(delta),
+      history:[{role:'summary',sections:{goals:['frozen-goal']}},{role:'user',content:'recent-'+i}],input:{message:'input-'+i,events:[i]}};
+    const r=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',env:{},timeout:5000,input:JSON.stringify({executable,turn,memory:delta+'base-page'})+'\n'});
+    const prompt=JSON.parse(r.stdout.split('\n')[0]).text;
+    const prefix=prompt.slice(0,prompt.indexOf('recent-'));
+    for(const key of ['fixed-rules','fixed-soul','context.read','base-page','frozen-goal'])assert.ok(prefix.includes(key),key);
+    assert.equal(prompt.split('base-page').length,2);
+    if(i)assert.ok(prompt.indexOf('新增记忆')>prompt.indexOf('input-1'));
+    return prefix;
+  };
+  assert.equal(run(0),run(1));
+});
+
 test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
   const cwd = mkdtempSync(join(tmpdir(),'paico-bridge-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
@@ -77,7 +98,7 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
       input:JSON.stringify({turn,executable,memory:''})+'\n{"ok":true}\n'});
     return JSON.parse(result.stdout.split('\n')[0]);
   }
-  for(const [name,backend] of [['resources.lease','resource_lease'],['tasks.wait_once','wait_once']]){
+  for(const [name,backend] of [['resources.lease','resource_lease'],['tasks.wait_once','wait_once'],['context.read','read_context']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
     assert.ok(tools.includes(name));
     assert.equal(contracts[name].additionalProperties,false);

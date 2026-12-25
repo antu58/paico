@@ -63,6 +63,7 @@ type Kernel struct {
 	offers           map[string]reservation
 	turns            map[string]*localTurn
 	nightly          map[string]*upkeep
+	prefixes         map[string]memoryPrefix
 }
 
 func nonce() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -93,9 +94,9 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 func (k *Kernel) Close() {
 	k.stop()
 	k.wg.Wait()
-	k.invalidate("", "")
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.invalidate("", "")
 	for _, p := range k.stores {
 		p.close()
 	}
@@ -196,7 +197,44 @@ func (k *Kernel) sync(m protocol.Message) {
 	k.reply(m, protocol.HostState, state)
 	k.nightLocked(time.Now())
 }
+
+type memoryPrefix struct {
+	bot, scope, digest string
+	size               int
+}
+
+// MEMORY.md prepends new facts. Only keep a digest of the segment's base;
+// edits, withdrawals, changed authority and new handoffs re-anchor immediately.
+func (k *Kernel) freezeMemory(d *protocol.TurnStartPayload, page string) {
+	d.MemoryDeltaBytes = 0
+	if d.Origin != "owner_workbench" || d.MemoryMode == "" || d.MemoryMode == "none" {
+		return
+	}
+	var head struct{ Role string }
+	var summary json.RawMessage
+	if len(d.History) > 0 && json.Unmarshal(d.History[0], &head) == nil && head.Role == "summary" {
+		summary = d.History[0]
+	}
+	engine := d.TurnEngine
+	engine.MessageID = ""
+	scope := checksum(string(marshal([]any{engine, d.Soul, d.MemoryRules, d.AllowedTools, summary})))
+	p := k.prefixes[d.SessionID]
+	if n := len(page) - p.size; p.bot == d.BotID && p.scope == scope && n >= 0 && checksum(page[n:]) == p.digest {
+		d.MemoryDeltaBytes = n
+		return
+	}
+	if k.prefixes == nil || len(k.prefixes) >= 256 {
+		k.prefixes = map[string]memoryPrefix{}
+	}
+	k.prefixes[d.SessionID] = memoryPrefix{d.BotID, scope, checksum(page), len(page)}
+}
+
 func (k *Kernel) invalidate(bot, session string) {
+	for id, p := range k.prefixes {
+		if (bot == "" || bot == p.bot) && (session == "" || session == id) {
+			delete(k.prefixes, id)
+		}
+	}
 	if k.runtime.Invalidate != nil {
 		k.runtime.Invalidate(bot, session)
 	}
@@ -340,6 +378,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 		}
 		memoryTools(&data)
+		k.freezeMemory(&data, content)
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()

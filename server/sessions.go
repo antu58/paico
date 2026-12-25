@@ -38,7 +38,8 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
     m.queue_input->'canvas_ack' AS canvas_ack,
-    m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,CASE WHEN m.role='system' THEN m.queue_input->'memory_update' END AS memory_update,m.queue_input->'source' AS source,
+    m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,CASE WHEN m.role='system' THEN m.queue_input->'memory_update' END AS memory_update,
+    CASE WHEN m.role='system' THEN m.queue_input->'context_compaction' END AS context_compaction,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 
 func localizedSessionTitle(ctx context.Context, q querier, user, s string) string {

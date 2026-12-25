@@ -146,6 +146,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination))
 		return
+	case "read_context":
+		require(modelAction, 403, "use_action required")
+		jsonOut(w, 200, a.readContext(ctx, call, i))
+		return
 	case "suggest_topic_split", "list_topics", "read_topic", "send_topic":
 		require(modelAction, 403, topicDenied)
 		taskResult(200, a.topicTool(ctx, call, tool, i))

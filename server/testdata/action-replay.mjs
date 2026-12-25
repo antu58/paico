@@ -88,6 +88,7 @@ try {
   await invoke("search.workspace",{query:"Bridge"});
   await invoke("suggest_topic_split",{title:"Roadmap",context_summary:"Outline next quarter"});
   await invoke("topics.list");
+  await invoke("context.read",{message_id:missing},403);
   await invoke("topics.read",{session_id:missing},403);
   await invoke("topics.send",{session_id:missing,message:"hello"},403);
   await invoke("cards.send",{to:"owner",task_code:task.code,description:"Continue?",options:["Yes","No"],recommended:0});

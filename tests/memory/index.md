@@ -17,6 +17,7 @@
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
 | 记忆编号套件 `M-1`–`M-10` | `python3 tests/run.py api --suite memory --dry-run`（定义见 `tests/memory/api/cases.py`，单条如 `--case M-3`） | 核对跨会话遵守、按 ID 读全文与撤回、续聊记忆投射、整理召回与协作记忆 |
+| 压缩后固定锚点 | `go test -race -count=1 ./packages/host -run '^TestContext(Anchors\|Prefix)$'` | 独立宿主目录重建和已提交热页 |
 | 更正与撤回防复活 | `go test -race ./packages/host -run 'TestP1Memory\|TestHostMemoryNet'` | 合成会话快照与整理在隔离目录回放 |
 | 记忆边界 AI 轨迹评测 | `python3 tests/memory/evals/memory_boundary_eval.py --replay`（脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json`） | 验证主动记住、按 ID 更正、撤回与 `bot_judged` 写入硬红线零触发、撤回条目不可复活及 `pass^3` |
 | 工作区与三工具 | `node --test runtime/bot-runtime/{host,skiff-mcp,external-chat,pi-rpc}.test.mjs` | 模板重建、顶层工具、只读与整理 |

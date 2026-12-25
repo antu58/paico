@@ -299,6 +299,10 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 错误：400 INVALID_SESSION_TITLE / INVALID_TOPIC_STATUS / INVALID_TOPIC_PAGE / INVALID_TOPIC_DECISION，403 TOPIC_ACCESS_DENIED，404 TOPIC_SPLIT_NOT_FOUND，409 MAIN_SESSION_FIXED / TOPIC_BUSY / TOPIC_SPLIT_RESOLVED。失败不跳转，重复裁决重读原卡。
 
+主人直发由 Core 依模型窗口、已装配输入与 Host 帧余量分配历史预算。近期消息保留原文，超过 10 KiB 或序列化后超过 12 KiB 改为头尾预览；`context.read` 以 `query` 检索同会话原话（最多 8 个脱敏命中），或按本轮同会话 `message_id` 与零基码点 `offset` 只读脱敏正文，每段最多 4096 码点，可用 `next_offset` 续读、`previous_message_id` 回溯。每次回读都复核当前主人和来源，不读 CLI 文件。
+
+历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。身份规则、SOUL.md 与已提交 MEMORY.md 在宿主独立重注，不参与整理。段内固定契约、身份、热页基线和摘要排在动态状态前，新增记忆追加到尾部；换段、授权变化、改口撤回、引擎变更或宿主重建时重新锚定。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
+
 仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点，ask 可选）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id,ask,conclusion?}`；提问使用无工具、无记忆的单跳宿主轮次，仅回传最多 240 码点结论。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
 
 ## 对话、提问卡片与执行路由
@@ -328,7 +332,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?,context_compaction?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
@@ -555,7 +559,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | profile.updated | profile | 本人资料、头像更新/清空；operation；补同步 profile |
 | session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、unread_count、needs_you |
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |
-| message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role。记忆系统消息另含 created_at、[memory_update 净计数](../docs/okf/services/工作台事件广播与通知服务.md#派派记忆保存轻提示)（不广播正文） |
+| message.created | message | 消息新增、状态/卡片修改或删除；operation、session_id、role。记忆系统消息另含 created_at、[memory_update 净计数](../docs/okf/services/工作台事件广播与通知服务.md#派派记忆保存轻提示)；整理系统消息另含 created_at、context_compaction 本次计数（均不广播正文） |
 | attachment.updated | attachment | 上传、绑定、草稿/排队消息删除或级联清理；operation、session_id；补同步受影响会话 |
 | question.updated | session | 决策消息事件携带 `task_id,activity_id,status`，按原卡刷新 |
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |

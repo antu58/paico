@@ -19,8 +19,11 @@ func memoryTools(d *protocol.TurnStartPayload) {
 	d.AllowedTools = slices.DeleteFunc(d.AllowedTools, func(name string) bool {
 		return protocol.IsMemoryTool(name) && d.MemoryMode != "read_write" && (name != "read_memory_index" || d.MemoryMode != "read_only")
 	})
+	if d.MemoryMode == "read_only" || d.MemoryMode == "read_write" {
+		d.MemoryRules = actions.Agents
+	}
 	if slices.Contains(d.AllowedTools, "read_memory_index") {
-		d.MemoryRules = actions.Agents + "Private data stays local. read_memory_index {query?,entry_id?,path?}. "
+		d.MemoryRules += "Private data stays local. read_memory_index {query?,entry_id?,path?}. "
 		if d.MemoryMode == "read_write" {
 			d.MemoryRules += "Stage remember_fact {fact,owner_locked?} or forget_fact {entry_id,replacement?}; omit replacement only for explicit withdrawal. "
 		}

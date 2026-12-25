@@ -171,7 +171,7 @@ func TestAudit866HostToolParity(t *testing.T) {
 		c := f.a.calls[token]
 		c.Collaboration = true
 		c.WorkspaceWriteMode = "continuation"
-		denied := []string{"resource_lease", "wait_once", "create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"}
+		denied := []string{"read_context", "resource_lease", "wait_once", "create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"}
 		denied = append(denied, "dispatch_worker", "send_to_bot", "create_task", "update_task")
 		peer := f
 		if mode == "ingress" {
