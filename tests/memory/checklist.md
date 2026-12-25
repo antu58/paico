@@ -5,7 +5,7 @@
 本模块以服务端与宿主契约为核心。会话内记忆更新提示见[各端会话清单](../chat/index.md#各端清单)。
 
 - [自动] `TestContextPrefix`：同段仅新增的已提交记忆移至差量，热页仍完整；改口、撤回、换段、换引擎和失效立即重建，绝不复活旧内容；结束宿主和轮次超时并发清场无数据竞争。
-- [自动] `TestContextAnchors`：压缩后续聊、跨引擎和宿主重建均只投射一份最新固定规则、身份与完整已提交热页，摘要不能覆盖锚点或授予记忆工具。
+- [自动] `TestContextAnchors`：压缩后续聊、跨引擎和宿主重建均只投射一份最新固定规则、身份与完整已提交热页，摘要不能覆盖锚点或授予记忆工具，`TurnFinish` 仍准确回传本轮输入、缓存读取和输出用量。
 - [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活。
 - [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/external-chat.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，7 行同源职责含主动维护、只读目录、禁止明文密钥及仅主会话长线议题或明确要求才提议拆分；拒绝不重复，外部来信不提议。
 - [自动] `TestActionBridgeReplay` 实收目录与跨运行时调用键一致，三记忆动作仅由宿主执行，Core 直接调用拒绝。Pi 供应商工具名中的点映射为下划线，授权列表不漏两项写入。
