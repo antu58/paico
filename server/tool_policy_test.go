@@ -41,7 +41,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		{"webhook", callContext{Permission: "plain_chat", External: true, RootOrigin: originWebhook},
 			nil, []string{"dispatch_worker", "send_to_bot", "read_memory_index", "update_task", "trigger_update"}},
 		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id()},
-			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "create_skill"}},
+			[]string{"remember_fact", "forget_fact"}, []string{"save_memory", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := map[string]any{"has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
@@ -64,6 +64,9 @@ func TestToolGrantCeiling(t *testing.T) {
 				}
 			}
 			slices.Sort(names)
+			if tc.name == "upkeep" && !slices.Equal(names, []string{"forget_fact", "read_memory_index", "remember_fact"}) {
+				t.Fatal("unexpected upkeep grant", names)
+			}
 			if len(slices.Compact(names)) != len(names) {
 				t.Fatal("duplicate operation")
 			}

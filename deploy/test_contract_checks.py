@@ -44,6 +44,12 @@ class GatewayContractTest(unittest.TestCase):
 
 
 class HostContractTest(unittest.TestCase):
+    def test_title_generation_requires_owner_scope(self):
+        with patch("contract_checks._verify_skiff_operations") as check:
+            verify_host_contract({"business_routes": []})
+        self.assertIn(("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle"),
+                      check.call_args.args[1])
+
     def test_no_legacy_routes_or_memory_writer(self):
         for method, path in (
             ("POST", "/internal/tools/dispatch_worker"),

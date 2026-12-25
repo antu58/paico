@@ -659,6 +659,7 @@ test("decision metadata and business codes are projected without editing documen
 });
 
 test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
+  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].upkeep).sort(),["memory.forget","memory.index","memory.remember"]);
   for(const [action,op] of Object.entries(catalog))if(!op.direct)
     for(const q of [action,op.label,op.label_en])assert.ok(findActions(op.upkeep?{...complete,permission:"memory_upkeep"}:complete,q).actions.some(x=>x.action===action),q);
   assert.deepEqual(findActions(complete,"update".repeat(512)),{error:"shorter_query_required"});

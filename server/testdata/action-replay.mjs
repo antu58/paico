@@ -29,6 +29,10 @@ try {
   await invoke("executions.cancel",{activity:missing},403);
   await invoke("executions.steer",{activity:missing,guidance:"fixture"},403);
   await invoke("devices.list");
+  await invoke("executions.list");
+  await invoke("executions.inspect",{activity:missing},403);
+  await invoke("executions.cancel",{activity:missing},403);
+  await invoke("executions.steer",{activity:missing,guidance:"stop"},403);
   const folders=await invoke("working_folders.request_grant",{paths:["/src/a","/src/b"],reason:"Build"},202);
   assert.equal(folders.status,"needs-you");
   await invoke("devices.trigger_update",{node_id:"missing"},409);
@@ -71,7 +75,6 @@ try {
   const schedule=await invoke("schedules.create",{schedule_kind:"cron",cron_expr:"0 10 * * *",content:"check",executor_pai_name:"B"},201);
   await invoke("schedules.update",{schedule_id:schedule.id,content:"changed"});
   await invoke("schedules.delete",{schedule_id:schedule.id});
-  await invoke("sessions.retitle",{session_id:missing,title:"update"},403);
   await invoke("connectors.list",{},403);
   await invoke("connectors.send",{connector_id:missing,text:"no"},403);
   await invoke("search.workspace",{query:"Bridge"});

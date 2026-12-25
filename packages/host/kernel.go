@@ -301,17 +301,23 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostTimeout, Stage: "setup"})
 			return true
 		}
-		page, err := p.read("")
-		if err != nil {
-			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
-			return true
-		}
 		content := ""
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
 		data.MemoryRules, data.Soul = "", ""
-		if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
-			if !p.safe(*page.Content) {
+		if data.Origin == protocol.SessionTitleOrigin {
+			data.MemoryMode, data.AllowedTools = "", []string{}
+			for _, raw := range data.History {
+				var msg struct{ Content string }
+				if json.Unmarshal(raw, &msg) != nil || !p.safe(msg.Content) {
+					cancel()
+					k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "RUNTIME_FAILED", Stage: "setup"})
+					return true
+				}
+			}
+		} else if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
+			page, err := p.read("")
+			if err != nil || !p.safe(*page.Content) {
 				cancel()
 				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
 				return true
@@ -455,7 +461,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}()
 	stream := func(s string) {
 		// Partial output can split a pasted value. Only publish the filtered final answer.
-		if len(saved) == 0 && ctx.Err() == nil {
+		if d.Origin != protocol.SessionTitleOrigin && len(saved) == 0 && ctx.Err() == nil {
 			seq++
 			k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, Text: &s})
 		}
@@ -525,6 +531,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	started := time.Now()
 	text, err := k.runtime.Run(ctx, d, page, stream, tool)
+	if d.Origin == protocol.SessionTitleOrigin && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
+		text = ""
+	}
 	if filter != nil {
 		t.memory = nil
 		text = filter.Redact(text)

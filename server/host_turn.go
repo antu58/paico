@@ -16,6 +16,12 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+const historyMessage = `m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
+ AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
+ AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)`
+const ownerHistory = `(` + ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted
+ AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
+
 type hostTurn struct {
 	delivery  sync.Mutex
 	card      *collaborationJob
@@ -211,12 +217,9 @@ func (a *app) startHost(j *foregroundJob) {
 			raw := many(ctx, t, `SELECT role,content FROM (
  SELECT m.role,m.content,m.created_at,m.id FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
- WHERE m.session_id=$1 AND m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
- AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
+ WHERE m.session_id=$1 AND `+historyMessage+`
  AND m.created_at<(SELECT created_at FROM session_messages WHERE id=$2)
- AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)
- AND ((`+ownerInput+` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted
- AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND `+ownerExchangeComplete+`))
+ AND (`+ownerHistory+`
  OR m.role='assistant' AND (m.id=$3 OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))
  ORDER BY m.created_at DESC,m.id DESC LIMIT 12) h ORDER BY created_at,id`, j.session, j.messageID, welcomeMessageID(p.UserID), p.UserID)

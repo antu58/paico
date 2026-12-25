@@ -239,6 +239,7 @@ func TestHostSecretSourceCommitAndNightCursor(t *testing.T) {
 		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at,turn_id) VALUES($1,$2,'user',$3,'{"owner_workbench":true}',$4,$5)`, mid, f.origin, v.text, stamp, turn)
 		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,reply_to_message_id,turn_id,interrupted) VALUES($1,$2,'assistant','answer',$3,$4,$5)`, id(), f.origin, mid, turn, v.interrupted)
 	}
+	api.call(a.updateChatSession, "PATCH", f.origin, `{"title":"我的周报"}`, "", 200)
 	cursor := protocol.UpkeepContextPayload{Limit: 1}
 	read := func() protocol.UpkeepResultPayload {
 		frame := m.Message
@@ -266,6 +267,7 @@ func TestHostSecretSourceCommitAndNightCursor(t *testing.T) {
 	if strings.Count(seen, "周报使用中文") != 1 || strings.Count(seen, "另一个约定") != 1 || strings.Contains(seen, secret) || strings.Contains(seen, "中断") || strings.Contains(seen, "周周") {
 		t.Fatal("unsafe night evidence or cursor gap")
 	}
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND title='我的周报'`, f.origin)
 	exec(ctx, a.db, "UPDATE users SET memory_upkeep_enabled=false WHERE id=$1", f.p.UserID)
 	cursor.AfterMessage = ""
 	if page := read(); page.Enabled || len(page.Messages) > 0 {

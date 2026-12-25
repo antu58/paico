@@ -28,13 +28,14 @@ func TestNoRuntimeCallbackRoute(t *testing.T) {
 func TestSessionContract(t *testing.T) {
 	a := &app{}
 	want := map[string]bool{
-		"GET /api/v1/bots/{id}/sessions":     false,
-		"POST /api/v1/bots/{id}/sessions":    false,
-		"GET /api/v1/sessions/{id}/messages": false,
-		"POST /api/v1/sessions/{id}/read":    false,
-		"PATCH /api/v1/sessions/{id}/state":  false,
-		"DELETE /api/v1/sessions/{id}":       false,
-		"POST /api/v1/bots/{id}/chat":        false,
+		"GET /api/v1/bots/{id}/sessions":            false,
+		"POST /api/v1/bots/{id}/sessions":           false,
+		"GET /api/v1/sessions/{id}/messages":        false,
+		"POST /api/v1/sessions/{id}/read":           false,
+		"PATCH /api/v1/sessions/{id}/state":         false,
+		"POST /api/v1/sessions/{id}/title/generate": false,
+		"DELETE /api/v1/sessions/{id}":              false,
+		"POST /api/v1/bots/{id}/chat":               false,
 	}
 	for _, r := range a.routes() {
 		k := r.Method + " " + r.Path

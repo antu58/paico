@@ -144,6 +144,7 @@ def verify_host_contract(contract):
         ("GET", "/api/v1/bots/{id}/memory", "getMemory"),
         ("PATCH", "/api/v1/bots/{id}", "update_bots"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
+        ("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle"),
         ("GET", "/api/v1/mcp-servers", "listMCPServers"),
         ("POST", "/api/v1/mcp-servers", "createMCPServer"),
         ("PATCH", "/api/v1/mcp-servers/{id}", "updateMCPServer"),

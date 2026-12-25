@@ -57,6 +57,11 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 	go func() {
 		if !n.sendHost(m) {
 			close(failed)
+		} else if m.Type == protocol.TurnStart {
+			// A one-shot turn never commits. Order cancellation after the start
+			// even when the client disconnects during the socket write.
+			<-ctx.Done()
+			n.sendHost(hostEnvelope(protocol.TurnCancel, m, protocol.TurnCancelPayload{Reason: "request ended"}))
 		}
 	}()
 	select {
@@ -168,11 +173,13 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			a.markHostReady(ctx, t, p, l.node)
 			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`, p.UserID, l.node)
 		})
-	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult:
+	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.TurnFinish:
 		l.mu.Lock()
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()
-		if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
+		if w == nil && m.Type == protocol.TurnFinish {
+			a.hostTurnFrame(ctx, n, m)
+		} else if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
 			select {
 			case w.ch <- m:
 			default:

@@ -96,7 +96,6 @@ type callContext struct {
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
 	AllowOwnerWorkerMemorySave     bool
-	MemoryTitleSessions            map[string]bool
 	sourceGuard                    *sourceGuard
 }
 type input map[string]json.RawMessage
@@ -492,6 +491,7 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/sessions/{id}/read", "readChatSession", a.readChatSession)
 	add("DELETE", "/api/v1/sessions/{id}", "deleteChatSession", a.deleteChatSession)
 	add("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession", a.updateChatSession)
+	add("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle", a.generateChatSessionTitle)
 	add("POST", "/api/v1/bots/{id}/chat", "plainChat", a.plainChat)
 	add("GET", "/api/me", "me", a.me)
 	base := "/api/v1"

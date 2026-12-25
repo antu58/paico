@@ -100,7 +100,7 @@ const aliases={
   trigger_update:"更新 升级 重启 update upgrade restart",
   list:"列表 查找 查看 查询 find",update:"更新 修改 笔记 编辑 edit",create:"创建 新建 add",delete:"删除 移除 remove",
   use:"使用 执行 run execute",send:"发送 委托 通知 delegate notify",reply:"答复 回复 respond",
-  forget:"遗忘 更正 remove",remember:"记住 记录 save",retitle:"标题 改名 rename title",cancel:"取消 终止 打断 停掉 停止 中断 stop interrupt",
+  forget:"遗忘 更正 remove",remember:"记住 记录 save",cancel:"取消 终止 打断 停掉 停止 中断 stop interrupt",
 };
 function schema(grant,op){
   const properties={...op.properties};

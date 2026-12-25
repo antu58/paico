@@ -57,9 +57,10 @@ func TestHostRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"server", "desktop", "desktop-cancel"} {
+	for _, kind := range []string{"server", "desktop", "desktop-cancel", "desktop-title-cancel"} {
 		t.Run(kind, func(t *testing.T) {
-			interrupt := kind == "desktop-cancel"
+			title := kind == "desktop-title-cancel"
+			interrupt := title || kind == "desktop-cancel"
 			if interrupt {
 				kind = "desktop"
 			}
@@ -201,7 +202,11 @@ esac
 			e := protocol.TurnEngine{MessageID: strings.Repeat("1", 32), Engine: "claude"}
 			send(protocol.TurnOffer, protocol.TurnOfferPayload{TurnEngine: e, Mode: "direct", Deadline: time.Now().Add(3 * time.Second)})
 			read(protocol.TurnReady)
-			send(protocol.TurnStart, protocol.TurnStartPayload{TurnEngine: e, AllowedTools: []string{}, Input: json.RawMessage(`{"message":"hello"}`), MemoryMode: "read_only", ExpiresAt: time.Now().Add(6 * time.Second)})
+			start := protocol.TurnStartPayload{TurnEngine: e, AllowedTools: []string{}, Input: json.RawMessage(`{"message":"hello"}`), MemoryMode: "read_only", ExpiresAt: time.Now().Add(6 * time.Second)}
+			if title {
+				start.Origin = protocol.SessionTitleOrigin
+			}
+			send(protocol.TurnStart, start)
 			if interrupt {
 				var pid string
 				for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
@@ -213,6 +218,16 @@ esac
 				}
 				if pid == "" {
 					t.Fatal("no running inference")
+				}
+				if title {
+					send(protocol.TurnCancel, protocol.TurnCancelPayload{Reason: "request ended"})
+					for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
+						if exec.Command("/bin/kill", "-0", pid).Run() != nil {
+							return
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					t.Fatal("title process survived request cancellation")
 				}
 				cancel()
 				select {

@@ -27,6 +27,7 @@
 | --- | --- | --- |
 | 编号问答 `Q-1`–`Q-4` | `python3 tests/run.py api --suite chat --dry-run`（定义见 `tests/chat/api/cases.py`，单条如 `--case Q-2`） | 核对指定模型独立执行、同键幂等、独立搜索源与引用待答续轮 |
 | dev 定向问答与离线自测 | `python3 tests/run.py tests/chat/api/verify.py check` 与 `(cd tests && python3 -B -m unittest chat.api.test_dev -v)` | `check` 校验双受众换票与目录；获准后单跑 `PAICO_DEV_ALLOW=ask` 等 |
+| 会话标题保存与 AI 候选 | `go test -race -count=1 -v ./server -run '^Test(SessionTitle\|ActionBridgeReplay)$'`、`python3 -B -m unittest discover -s deploy -p test_contract_checks.py` | 隔离 PostgreSQL、宿主回环，核对权限、字符边界、SSE、取消和无写入；四端只在保存时改名 |
 | 会话与附件本机接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/api/verify_sessions.py` 与 `tests/chat/api/verify_attachments.py` | 校验会话隔离、附件托管副本与清理 |
 | 前台排队与打断 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/e2e/verify_chat_queue.py`（双端浏览器驱动 `tests/chat/e2e/verify_chat_queue_browser.cjs`） | 持久排队、取消删附件、选中打断保存片段、纯停止自动排空 |
 | AI 行为轨迹评测（`pass^k`） | `python3 tests/chat/evals/chat_trajectory_eval.py --replay`（脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json`） | 验证普通引用不越权审批、显式回答仅续原任务一次与硬红线零触发 |

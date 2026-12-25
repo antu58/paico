@@ -154,35 +154,32 @@ type plainSessionPatch struct {
 	Status    *string `json:"status"`
 	NeedsYou  *bool   `json:"needs_you"`
 	HasUnread *bool   `json:"has_unread"`
-	Title     *string `json:"title"`
+	Title     *string `json:"-"`
 }
 
 func parsePlainSessionPatch(i input) plainSessionPatch {
 	var patch plainSessionPatch
 	encoded, err := json.Marshal(i)
 	must(err)
+	if _, ok := i["title"]; ok {
+		title := i.str("title")
+		require(title != "" && len([]rune(title)) <= sessionTitleLimit && !strings.ContainsRune(title, 0), 400, "INVALID_SESSION_TITLE: expected 1–60 characters")
+		patch.Title = &title
+	}
 	require(json.Unmarshal(encoded, &patch) == nil, 400, "invalid session state")
 	require(patch.Status != nil || patch.NeedsYou != nil || patch.HasUnread != nil || patch.Title != nil, 400, "session state required")
 	if patch.Status != nil {
 		require(*patch.Status == "idle" || *patch.Status == "running", 400, "invalid session status")
-	}
-	if patch.Title != nil {
-		if strings.TrimSpace(*patch.Title) != "" {
-			*patch.Title = sessionTitle(*patch.Title)
-		}
 	}
 	return patch
 }
 
 func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
-	a.chatSessionBot(ctx, a.db, p, key)
+	a.editableSessionBot(ctx, p, key)
 	i := readInput(w, r)
 	require(i["chat"] == nil, 400, "set the chat model on the Pai")
 	patch := parsePlainSessionPatch(i)
-	if patch.Title != nil {
-		*patch.Title = localizedSessionTitle(ctx, a.db, p.UserID, *patch.Title)
-	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		// State patches can repair stale display flags, never terminate or
@@ -193,7 +190,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		last_read_at=CASE WHEN $5::boolean=false THEN now() ELSE last_read_at END,
 		title=COALESCE($6::text,title),
 		title_customized=title_customized OR $6::text IS NOT NULL,
-		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key, patch.Status, patch.HasUnread, patch.Title)
+		updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND deleting_at IS NULL`, p.UserID, p.Subject, key, patch.Status, patch.HasUnread, patch.Title)
 		if patch.NeedsYou != nil || patch.Status != nil {
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
 		}
