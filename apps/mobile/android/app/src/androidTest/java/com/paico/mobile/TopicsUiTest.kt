@@ -32,7 +32,7 @@ class TopicsUiTest {
             Conversation("t$it", "bot-1", if (it <= 2) "日程" else "跨团队沟通与项目进度汇报及后续安排 $it",
                 userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "",
                 unreadCount = if (it == 1) 0 else 1, needsYou = it == 4, status = if (it >= 3) "running" else "idle",
-                messages = if (it != 1) emptyList() else (1..40).map { n -> Message("assistant", "项目进展 $n", "msg-$n") })
+                messages = if (it != 1) emptyList() else (1..40).map { n -> Message("assistant", "- 项目进展 $n\n- 评审记录 $n", "msg-$n") })
         } + Conversation("single", "bot-2", "行程", userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "")
         val writes = mutableListOf<String>()
         val endpoint = object : Endpoint by fixture {
@@ -110,6 +110,18 @@ class TopicsUiTest {
         if (wide) tag("member-row-bot-1").assert(hasText("草稿").not())
         tag("chat-history").performScrollToIndex(8)
         tag("message-msg-9").assertIsDisplayed()
+        if (!wide) {
+            assertTrue(bounds("chat-history").top - bounds("session-tab-m1").bottom >= 4 * compose.density.density)
+            shot("list-scroll")
+            tag("phone-member-details").assertContentDescriptionEquals("详情").assertTouchTarget().performClick()
+            await("member-details")
+            shot("details")
+            compose.closeChatMemberDetails("收起")
+            await("session-tab-t1")
+            tag("session-tab-t1").assertIsSelected()
+            tag("message-msg-9").assertIsDisplayed()
+            shot("returned")
+        }
         compose.runOnIdle { model.updateComposerText(model.selection, "草稿内容") }
         tag("session-tab-m1").performClick()
         tag("composer-input").assertTextContains("主行草稿")

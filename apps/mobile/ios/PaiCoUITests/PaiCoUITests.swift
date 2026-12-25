@@ -131,12 +131,39 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(main.waitForExistence(timeout: 4))
             XCTAssertFalse(first.exists || last.exists)
             XCTAssertEqual(composer.value as? String, "Draft")
+            let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            let top = main.frame.minY
+            list.swipeDown(velocity: .slow)
+            XCTAssertEqual(main.frame.minY, top, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(list.frame.minY - main.frame.maxY, 4)
+            screenshot("Topic-list-scroll")
+            let details = app.buttons["skiff-chat-member-details"]
+            XCTAssertEqual(details.label, "派派详情")
+            details.tap()
+            XCTAssertTrue(app.buttons["话题"].firstMatch.waitForExistence(timeout: 5))
+            screenshot("Topic-details")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(main.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["skiff-tablet-tab-pattern-unread"].isSelected)
+            XCTAssertEqual(composer.value as? String, "Draft")
+            screenshot("Topic-returned")
             main.tap()
             XCTAssertEqual(composer.value as? String, "Keep")
             composer.tap()
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 2)
             screenshot("Topic-drafts")
+            app.terminate()
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-pattern-b", "--preview-topic-navigation", "--preview-en", "--preview-dark"]
+            app.launch()
+            let unread = app.buttons["skiff-sidebar-session-pattern-unread"]
+            XCTAssertTrue(unread.waitForExistence(timeout: 15))
+            unread.tap()
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            XCTAssertEqual(details.label, "Pai Details")
+            list.swipeDown(velocity: .slow)
+            screenshot("Topic-list-dark")
         }
     }
 

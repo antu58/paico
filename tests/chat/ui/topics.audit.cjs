@@ -10,6 +10,7 @@ const {createPageServer} = require(join(desktop, "dist/page-server"));
 const {resolveDesktopTestUserData, assertDesktopUserData} = require(join(desktop, "test/auth-session-harness.cjs"));
 const workspace = require("../../../packages/protocol/testdata/host-v1/http.json").complete.body;
 const out = realpathSync(process.env.SKIFF_QA_DIR);
+const phoneOnly = process.env.PAICO_PHONE_ONLY === "1";
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
@@ -29,6 +30,8 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     message("proposal",{topic_split:split})];
   const long=t("跨设备协作中的设计评审、历史记录整理和会前资料准备清单","Design review and meeting notes across devices");
   const topics=Array.from({length:count},(_,i)=>row("row"+i,i<2?long:i<5?i+" "+long:t("备忘 ","Notes ")+i));
+  if(mobile && count)topics[0].messages=[message("list",{session_id:"row0",
+    content:Array.from({length:60},(_,i)=>"- "+t("评审记录 ","Review notes ")+(i+1)).join("\n")})];
   const review=t("选择评审日期","Select a review date");
   if(count>=4){
     topics[0].status="running";
@@ -209,6 +212,28 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     assert.equal(await closes.count(),visible);
     assert.equal(await tabs.count(),mobile&&!count?0:visible+1);
     if(!count && mobile)assert.equal(await loc(".session-tabs").count(),0);
+    if(mobile && count){
+      await tap(tab(1));await selected("row0");
+      const list=loc(".chat-scroll"), more=button(loc(".compact-chat-heading"),t("展开 派派详情","Expand Pai Details"));
+      await list.locator("li").last().waitFor();
+      await list.evaluate(el=>el.scrollTop=Math.round((el.scrollHeight-el.clientHeight)/2));
+      assert(await list.evaluate(el=>el.scrollTop>0));
+      await shot("list-scroll");
+      await more.tap();
+      const details=loc(".phone-pai");
+      await button(details,t("信息","Info")).waitFor();
+      await details.locator(".member-avatar-button img").evaluate(img=>img.decode());
+      await shot("details");
+      await button(details,t("返回","Back")).tap();
+      await selected("row0");
+      await loc(".topic-tabs .active:not([data-clipped]) .session-tab-close").waitFor();
+      assert(await list.evaluate(el=>el.scrollTop>0));
+      await shot("returned");
+      assert.equal(await more.locator(".lucide-ellipsis").count(),1);
+      const strip=await loc(".session-tabs").boundingBox();
+      assert((await list.boundingBox()).y>=strip.y+strip.height+4);
+      await tap(tab(0));await selected(main.id);
+    }
     if(count===4){
       const point=await track.evaluate(el=>{
         const first=el.querySelector(".session-tab");
@@ -304,6 +329,10 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     assert.equal(await composer.inputValue(),"Topic only");
     await tap(tab(0));await selected(main.id);
     assert.equal(await closes.count(),1);
+    if(phoneOnly){
+      assert.deepEqual(unexpected,[]);
+      return console.log("PASS",name,count);
+    }
     const nav=loc(".mobile-nav button");
     const notifications=nav.filter({hasText:t("通知","Notifications")});
     const bell=loc(".rail-bottom .notification-trigger");
@@ -487,6 +516,11 @@ async function check(platform, width, theme, lang, chrome, count=31) {
   try {
     await check("chrome",320,"dark","en",chrome,0);
     await check("chrome",390,"light","zh",chrome,1);
+    if(phoneOnly){
+      await check("chrome",360,"light","zh",chrome);
+      await check("chrome",360,"dark","en",chrome);
+      return;
+    }
     await check("chrome",960,"dark","en",chrome,4);
     for (const width of [1360,360]) {
       await check("chrome",width,"light","zh",chrome);

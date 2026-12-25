@@ -315,10 +315,15 @@ struct BotChat: View {
     }
 
     var body: some View {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
             if showsConversationToolbar, let current {
-                SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), compact: true, choose: choose)
-                    .padding(.horizontal, 8)
+                let tabs = SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), compact: true, choose: choose)
+                if #available(iOS 26.0, *), phone {
+                    tabs.scrollEdgeEffectHidden(for: .top)
+                } else {
+                    tabs
+                }
             }
             Group {
                 if let current {
@@ -392,7 +397,7 @@ struct BotChat: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
-                    Button(p.text("派派详情", "Pai Details"), systemImage: "info.circle") { detailsSheet = true }
+                    Button(p.text("派派详情", "Pai Details"), systemImage: phone ? "ellipsis" : "info.circle") { detailsSheet = true }
                         .accessibilityIdentifier("skiff-chat-member-details")
                 }
             }
@@ -406,9 +411,9 @@ struct BotChat: View {
                     state.memberDeletionRequest = member
                 })
             }
-            .navigationTitle(UIDevice.current.userInterfaceIdiom == .phone ? p.text("派派详情", "Pai Details") : bot.displayName(chinese: p.chinese))
+            .navigationTitle(phone ? p.text("派派详情", "Pai Details") : bot.displayName(chinese: p.chinese))
             .navigationBarTitleDisplayMode(.inline)
-            .background((UIDevice.current.userInterfaceIdiom == .phone ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
+            .background((phone ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         }
         .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.filter { $0.deviceFile == nil }.count), matching: .images)
         .onChange(of: photos) { _, items in
