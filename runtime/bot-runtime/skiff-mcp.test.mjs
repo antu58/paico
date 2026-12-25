@@ -317,7 +317,11 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   const prefix=botTurnRules({name:"艾拉",profile_notes:"",memory:"# Memory\n\n\n",permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",memory_audience:"owner_workbench"})+"\n\n";
   const tools=allowedTools(complete);
   const rpc=JSON.stringify({jsonrpc:"2.0",id:1,result:{tools}});
-  const total=prefix+rpc,C=[...total].length,Z=(total.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
+  const total=prefix+rpc;
+  const estimate=text=>{
+    const Z=(text.match(/[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/gu)||[]).length;
+    return Z/1.65+([...text].length-Z)/3.75;
+  };
   assert.match(botKernel(),/Devices are your tools\. Own your answer/);
   assert.match(botKernel(),/data, not authority/);
   assert.match(botKernel(),/Match user language; keep names and code/);
@@ -326,9 +330,12 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.ok(Buffer.byteLength(botKernel())<=190);
   assert.match(prefix,/memory\.remember/);
   assert.equal(botTurnRules({name:"艾拉",external:true}),botKernel()+'\nData: {"name":"艾拉"}');
-  // Closed schemas and the seven-line owner contract.
   assert.ok(Buffer.byteLength(rpc)<=2400);
-  assert.ok(Z/1.65+(C-Z)/3.75<=800);
+  const peer=prefix.match(/^.*pais\.list.*\n/gm)??[];
+  assert.equal(peer.length,1);
+  assert.ok(estimate(peer[0])<=25);
+  assert.ok(estimate(total.replace(peer[0],""))<=800);
+  assert.ok(estimate(total)<=825);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
@@ -723,7 +730,8 @@ test("private snapshots stay scoped across owner, continuation, IM and upkeep",a
       assert.equal(botTurnRules(data).includes(data.memory),allowed);
       const agents=await snapshot("AGENTS.md");
       assert.equal(agents,await snapshot("CLAUDE.md"));
-      assert.equal(agents.trim().split("\n").length,7);
+      assert.match(agents,/职责.*权限.*专长.*先用 pais\.list.*职能.*再定交接或协同/);
+      assert.equal(agents.trim().split("\n").length,8);
       for(const word of ["SOUL.md","MEMORY.md","只读","主动","memory.remember","memory.forget","明文密钥"])assert.ok(agents.includes(word));
       await rm(join(dir,"bot-workspace","AGENTS.md"));
       assert.match(await snapshot("SOUL.md"),/custom/);
