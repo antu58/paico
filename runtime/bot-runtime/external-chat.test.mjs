@@ -1,5 +1,5 @@
 import test from "node:test";
-import {cliDiagnostics,cliFailureCode,externalPrompt} from "./external-chat.mjs";
+import {cliDiagnostics,cliFailureCode,externalChat,externalPrompt} from "./external-chat.mjs";
 import {stageExecutable} from "./external-cli.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -443,6 +443,41 @@ if(process.argv.at(-1).includes("wait fixture")){
   assert.deepEqual(await readdir(join(workspace,".scheduled-turns")),[]);
   assert.doesNotMatch(log,/https?:|fixture-(?:current|rotated|old|operator|switched)|Bearer|private|access_token|refresh_token/);
   assert.match(log,/"class":"cli_auth_required".*"signal":"SIGTERM"/);
+});
+
+test("Agy rejects oversized input and checks the whole configuration before staging the executable",async t=>{
+  const dir=await realpath(await mkdtemp(join(tmpdir(),"paico-agy-config-")));
+  const previous=process.env.CLOUD_AGENTS_DIR;
+  t.after(async()=>{
+    if(previous===undefined)delete process.env.CLOUD_AGENTS_DIR;else process.env.CLOUD_AGENTS_DIR=previous;
+    await rm(dir,{recursive:true,force:true});
+  });
+  const agents=process.env.CLOUD_AGENTS_DIR=join(dir,"agents");
+  const login="fixture-login",settings='{"name":"派派"}',program="#!/bin/sh\nexit 1\n";
+  await put(join(agents,"home",config.agy),login);
+  await put(join(agents,"home/.gemini/settings.json"),settings);
+  await put(join(dir,"agy"),program,0o700);
+  await mkdir(join(agents,"bin"));await symlink(join(dir,"agy"),join(agents,"bin/agy"));
+  const mcpURL="http://127.0.0.1:1/mcp",mcpToken="fixture";
+  const mcp=JSON.stringify({mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}});
+  const checks=[],quota=Object.assign(new Error("quota"),{quota:true});
+  const chat=(message,permission)=>externalChat({engine:"agy",message,permission,skills:[]},{},{
+    dir,root:dir,images:[],timeout:1000,mcpURL,mcpToken,mcpToolNames:[],setMCPRedactor(){},
+    skillFiles:()=>[],checkedWrite:writeFile,checkAbort(){},
+    ensureDescendant:async(base,name)=>{const path=join(base,name);await mkdir(path,{recursive:true});return path},
+    checkQuota(bytes){
+      if(!bytes)return;
+      checks.push(bytes);
+      throw quota;
+    }
+  });
+  await assert.rejects(chat("x".repeat(128<<10),"plain_chat"),{publicCode:"cli_input_too_large"});
+  assert.deepEqual(checks,[]);
+  for(const permission of ["plain_chat","memory_upkeep"]){
+    await assert.rejects(chat("test",permission),quota);
+    assert.deepEqual(checks.splice(0),[Buffer.byteLength(login+mcp+(permission==="plain_chat"?settings:""))]);
+    assert.equal(await exists(join(dir,"ext-home")),false);
+  }
 });
 
 test("only managed bin installations bypass copying and user quota",async t=>{
