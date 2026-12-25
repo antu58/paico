@@ -175,14 +175,14 @@ func TestAgyAdapterArgumentsAndExecution(t *testing.T) {
 	} {
 		args := executionArguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking, Task: "fixture", SessionRef: tc.session}, engine{}, nil, nil)
 		want := append([]string{"--output-format", "stream-json", "--sandbox"}, tc.flags...)
-		if !slices.Equal(args[:len(args)-1], want) || !strings.HasPrefix(args[len(args)-1], "--print=") || !strings.HasSuffix(args[len(args)-1], "fixture") {
+		if !slices.Equal(args[:len(args)-1], want) || args[len(args)-1] != "--input-format=stream-json" {
 			t.Fatalf("agy args: %q", args)
 		}
 		cmd := exec.Command(filepath.Join(home, "agy"), args...)
 		cmd.Dir = home
 		cmd.Env = []string{"HOME=" + home}
 		output, err := cmd.Output()
-		if err != nil || !strings.HasPrefix(string(output), strings.Join(want, "\n")+"\n--print=") {
+		if err != nil || !strings.HasPrefix(string(output), strings.Join(want, "\n")+"\n--input-format=stream-json") {
 			t.Fatalf("agy command: %s %v", output, err)
 		}
 	}

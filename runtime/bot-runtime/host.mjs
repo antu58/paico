@@ -105,6 +105,18 @@ function classify(value) {
   if(/econn(?:reset|refused)|enotfound|connection (?:refused|reset)|dns error|network error|error sending request|fetch failed|stream disconnected/i.test(s))return 'MODEL_NETWORK';
 }
 
+// Per host turn, not per subprocess or pooled Pi session. Cache writes
+// are input; cached reads are reported separately as a subset of input.
+let usage;
+function count(input,output,cached=0,extra=0){
+  if(![input,output,cached,extra].every(n=>Number.isSafeInteger(n)&&n>=0))return;
+  input+=extra;
+  if(cached>input||!(input+output))return;
+  input+=usage?.input_tokens??0;
+  output+=usage?.output_tokens??0;
+  if(Number.isSafeInteger(input+output))usage={input_tokens:input,cached_input_tokens:cached+(usage?.cached_input_tokens??0),output_tokens:output};
+}
+
 // Never publish partial or wrapped tool requests as answers.
 function piText(row){
   const m=row.message;
@@ -113,6 +125,10 @@ function piText(row){
   if(row.type==='error'||row.error||row.is_error||row.assistantMessageEvent?.type==='error'||row.type==='auto_retry_start')
     throw new Failure(classify(row.error??row.message)??'CLI_INCOMPLETE');
   if(row.type!=='message_end'||m?.role!=='assistant')return;
+  if(m.usage){
+    const {input,output,cacheRead=0,cacheWrite=0}=m.usage;
+    if(Number.isSafeInteger(cacheWrite)&&cacheWrite>=0)count(input,output,cacheRead,cacheRead+cacheWrite);
+  }
   if(m.stopReason!=='stop'||m.errorMessage||m.error)throw new Failure(classify(m.errorMessage)??'CLI_INCOMPLETE');
   const text=m.content.filter(b=>b.type==='text'&&!b.hidden&&!b.redacted&&typeof b.text==='string').map(b=>b.text).join('');
   if(!text.trim())throw new Failure('EMPTY_REPLY');
@@ -215,6 +231,8 @@ async function infer(executable,{args,...options},engine,prompt) {
           failure=classify(row.error)??diagnostic??'RUNTIME_FAILED';
         } else if(row.type==='turn.completed') {
           completed=true;
+          const u=row.usage;
+          if(u)count(u.input_tokens,u.output_tokens,u.cached_input_tokens);
         } else if(item?.type==='error') {
           if(item.severity!=='warning')failure=classify(item)??'RUNTIME_FAILED';
         } else if(item) {
@@ -238,9 +256,18 @@ async function infer(executable,{args,...options},engine,prompt) {
   if(engine==='gemini'&&json.trim()){
     let row;
     try{row=JSON.parse(json)}catch{throw new Failure(classify(stderr)??'CLI_INCOMPLETE')}
+    for(const model of Object.values(row.stats?.models??{})){
+      const t=model?.tokens;
+      if(t)count(t.prompt,t.total==null?t.candidates+(t.thoughts??0):t.total-t.prompt,t.cached);
+    }
     if(row.stats?.tools?.totalCalls||Object.keys(row.stats?.tools?.byName??{}).length)throw new Failure('CLI_ACTION_DENIED');
     if(row.error)failure=classify(row.error)??'RUNTIME_FAILED';
     result={result:row.response};
+  }
+  if(engine==='claude'&&result?.usage){
+    const u=result.usage,read=u.cache_read_input_tokens??0;
+    const write=u.cache_creation_input_tokens??0;
+    if(Number.isSafeInteger(write)&&write>=0)count(u.input_tokens,u.output_tokens,read,read+write);
   }
   if(engine==='codex'&&!completed)failure??=diagnostic;
   if(failure||exitCode!==0) {
@@ -255,7 +282,7 @@ async function infer(executable,{args,...options},engine,prompt) {
 let stage='setup',exitCode,session,published;
 function publish(text){
   write({type:'stream',text});
-  write({type:'finish',text});
+  write({type:'finish',text,usage});
   published=true;
 }
 async function main() {
@@ -265,6 +292,7 @@ async function main() {
     const frame=await receive(pooled);
     if(!frame)return;
     published=false;
+    usage=undefined;
     stage='setup';
     await run(frame);
   }while(pooled);
@@ -360,6 +388,6 @@ async function run({executable,script,turn,memory}){
   throw new Failure('CLI_INCOMPLETE');
 }
 try { await main() } catch(err) {
-  if(!published)write({type:'failure',code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,exit_code:exitCode,elapsed_ms:Math.round(performance.now())});
+  if(!published)write({type:'failure',usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,exit_code:exitCode,elapsed_ms:Math.round(performance.now())});
   process.exitCode=1;
 } finally {session?.close();process.stdin.destroy()}

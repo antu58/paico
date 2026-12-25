@@ -58,7 +58,7 @@ func main() {
 	}})
 }
 
-func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	var in struct{ Message string }
 	if err := json.Unmarshal(d.Input, &in); err != nil {
 		return "", err

@@ -29,7 +29,7 @@ func reviewJob(t *testing.T, j protocol.Job) protocol.Job {
 
 func TestAudit866ReviewOnly(t *testing.T) {
 	c, j, _ := localFixture(t, "zcode", `set -eu
-for arg do task=$arg; done
+task=$(cat)
 n=$(printf '%s' "$task" | grep -o 'job[0-9]' | head -1)
 printf "changed\\npassword=fixture-hidden\\n" > "$n"
 printf private-body > "$n.new"

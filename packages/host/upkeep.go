@@ -119,7 +119,7 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 	memoryTools(&d)
 	d.MemoryRules += nightRules
 	k.wg.Go(func() {
-		text, err := k.runtime.Run(ctx, d, *page.Content, func(string) {}, func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
+		text, err := k.runtime.Run(ctx, d, *page.Content, nil, func(string) {}, func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
 			if ctx.Err() != nil || !protocol.IsMemoryTool(v.Tool) {
 				return protocol.ToolResultPayload{}, os.ErrPermission
 			}

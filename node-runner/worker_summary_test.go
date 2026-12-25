@@ -193,7 +193,7 @@ func TestWorkerSocketLifecycleOnly(t *testing.T) {
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"git", "sleep"} {
+	for _, name := range []string{"git", "sleep", "cat"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -228,7 +228,7 @@ func TestWorkerSocketLifecycleOnly(t *testing.T) {
 		"printf '%s\\n' 'ordinary progress stdout' '{\"type\":\"tool_execution_start\",\"args\":{\"path\":\"private tool path\"}}'\n" +
 		"printf '%s\\n' '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"stop\",\"content\":[{\"type\":\"text\",\"text\":\"stderr impostor\"}]}}' >&2\n" +
 		"while [ ! -f " + "'" + release + "'" + " ]; do sleep 0.1; done\n" +
-		"case \"$*\" in *fixture-failure*) printf 'private failure details\\n' >&2; exit 7;; esac\n" +
+		"case \"$(cat)\" in *fixture-failure*) printf 'private failure details\\n' >&2; exit 7;; esac\n" +
 		"printf '%s\\n' '{\"type\":\"result\",\"result\":\"fixture final answer login-secret\"}'\n"
 	if err := os.WriteFile(fixture, []byte(body), 0700); err != nil {
 		t.Fatal(err)
@@ -242,7 +242,8 @@ case "$1" in
 models) printf '%s\n' '{"models":["gemini-fixture"],"default_model":"gemini-fixture"}'; exit 0;;
 esac
 [ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --sandbox ] && [ "$4" = --model ] && [ "$5" = gemini-fixture ] && [ "$6" = --effort ] && [ "$7" = max ] && [ "$8" = --new-project ] || exit 9
-case "$9" in --print=*skill-cache*SKILL.md*) ;; *) exit 9;; esac
+[ "$9" = --input-format=stream-json ] || exit 9
+case "$(cat)" in *skill-cache*SKILL.md*) ;; *) exit 9;; esac
 [ ! -e .gemini ] && [ ! -e .agents ] || exit 9
 printf 'fixture' > non-git-result
 printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixture-conversation"}' '{"event":"result","result":{"conversation_id":"fixture-conversation","status":"SUCCESS","response":"Agy final fixture"}}'

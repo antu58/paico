@@ -29,7 +29,7 @@ func TestUserContainerCommandProxyEnv(t *testing.T) {
 		t.Fatal("local CLI proxy allowlist mismatch")
 	}
 	j := protocol.Job{Engine: "agy", ID: c.workerID, UserID: c.UserID, NodeID: c.NodeID}
-	args := executionArguments(j, engine{}, nil, nil)
+	args := executionArguments(j, engine{}, nil, newCloudPathBoundary(c, sharedWorkspace{}))
 	cmd, err := f.command(t, j, "/usr/bin/agy", args, append(env, "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE=/host/selection.json")...)
 	if err != nil {
 		t.Fatal(err)

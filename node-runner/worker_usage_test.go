@@ -13,6 +13,9 @@ func TestWorkerUsage(t *testing.T) {
 		engine, event string
 		input, output int64
 	}{
+		{"qwen", `{"type":"result","usage":{"input_tokens":13,"cache_read_input_tokens":6,"output_tokens":2,"total_tokens":17}}`, 13, 4},
+		{"kimi", `{"role":"meta","type":"usage","usage":{"input_other":3,"input_cache_read":5,"input_cache_creation":2,"output":4}}`, 10, 4},
+		{"kimi", `{"role":"tool","usage":{"input_tokens":30,"output_tokens":7}}`, 0, 0},
 		{"pi", `{"type":"worker_usage","usage":{"input_tokens":14,"output_tokens":1,"seq":2,"final":true}}`, 14, 1},
 		{"codex", `{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":11,"output_tokens":6,"reasoning_output_tokens":4}}`, 30, 6},
 		{"claude", `{"type":"result","usage":{"input_tokens":3,"cache_read_input_tokens":10,"cache_creation_input_tokens":5,"output_tokens":4},"modelUsage":{"other":{"inputTokens":50}}}`, 18, 4},
@@ -32,6 +35,31 @@ func TestWorkerUsage(t *testing.T) {
 		}
 		if got == nil || got.Input != tc.input || got.Output != tc.output {
 			t.Errorf("%s: %+v", tc.event, got)
+		}
+	}
+}
+
+func TestWorkerUsageSteps(t *testing.T) {
+	for name, rows := range map[string][]string{
+		"pi-agent": {
+			`{"type":"message_update","message":{"role":"assistant","usage":{"input":200,"output":10}}}`,
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","usage":{"input":3,"cacheRead":5,"cacheWrite":2,"output":4}}}`,
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","usage":{"input":10,"output":3}}}`,
+			`{"type":"turn_end","message":{"role":"assistant","usage":{"input":10,"output":3}}}`},
+		"kimi": {
+			`{"type":"usage.record","model":"kimi-test","usage":{"inputOther":3,"inputCacheRead":5,"inputCacheCreation":2,"output":4}}`,
+			`{"type":"usage.record","model":"kimi-test","usage":{"inputOther":10,"output":3}}`},
+		"opencode": {
+			`{"type":"step_finish","part":{"reason":"tool-calls","tokens":{"input":3,"cache":{"read":5,"write":2},"output":3,"reasoning":1}}}`,
+			`{"type":"step_finish","part":{"reason":"stop","tokens":{"input":10,"output":3}}}`},
+	} {
+		s := newWorkerSummary(name, nil, "")
+		for _, row := range rows {
+			s.event([]byte(row))
+		}
+		got := s.usage.snapshot(workerSession{}, 0)
+		if got == nil || got.Input != 20 || got.Output != 7 || got.Cached != 5 {
+			t.Errorf("%s: %+v", name, got)
 		}
 	}
 }

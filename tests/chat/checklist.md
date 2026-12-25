@@ -27,6 +27,8 @@
 
 ## 对话与画布
 
+- [自动] `node --test runtime/bot-runtime/host*.test.mjs`、`TestTurnFinishUsage`、`TestHostUsage`、`TestPiHostUsage`：本机 Pi（含池化）、Codex、Claude、Gemini 逐调用合计实际输入、缓存与含思考输出；同一轮工具调用不漏不重，未知省略，失败不泄漏内容，过期和重放终帧不记账。
+
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs`：Pi 完整成功正文在退出前只发布一次；截断或包裹的 JSON 工具请求、推理块、异常、空回复、原生工具均不可见。首轮仅授权索引与核心契约；三次独立回放直调与查后调用，拒绝未授权发现、越权目标和记忆写入。
 - [自动] `TestPiHostPool`、`TestHostLoop` 与 `TestHostInvalidate`：同用户、派派、会话、权限、模型档位和工作区才复用 Pi，重置上下文；取消、超时、异常、撤权、删除与切换立即失效，空闲超期和容量淘汰必须清理进程与目录。
 

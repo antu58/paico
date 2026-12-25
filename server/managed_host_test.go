@@ -384,7 +384,7 @@ func managedLoop(t *testing.T, independent bool) {
 		must(c.Send(m))
 		r := readAgentProbeFrame(t, ws)
 		child, cancel := context.WithCancel(ctx)
-		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 			if d.Origin == "pai_setup" {
 				if strings.Contains(string(d.Input), recommended) || len(d.AllowedTools) != 0 {
 					t.Error("setup exposed recommendations or tools")

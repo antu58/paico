@@ -33,7 +33,7 @@ var managedTools = map[string]struct {
 	"pi-agent": {minimum: "1.11.0", repo: "earendil-works/pi", privateHome: true, authFiles: []string{".pi/agent/auth.json", ".pi/agent/models.json"}},
 	"opencode": {minimum: "2.6.7", repo: "anomalyco/opencode", login: []string{"auth", "login", "--standalone"}, privateHome: true, authFiles: []string{".config/opencode/opencode.json"}},
 	"qwen":     {minimum: "0.31.0", pkg: "@qwen-code/qwen-code", script: "cli-entry.js", privateHome: true, authFiles: []string{".qwen/settings.json", ".qwen/oauth_creds.json", ".qwen/subscription_credentials.json"}},
-	"kimi":     {minimum: "2.10.2", pkg: "@moonshot-ai/kimi-code", script: "dist/main.mjs", privateHome: true},
+	"kimi":     {minimum: "2.11.0", pkg: "@moonshot-ai/kimi-code", script: "dist/main.mjs", privateHome: true},
 }
 
 var versionDirectory = regexp.MustCompile(`^v-[0-9]+$`)

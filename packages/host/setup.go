@@ -27,7 +27,7 @@ func (k *Kernel) startSetup(m protocol.Message, p *primary) {
 	d.MemoryMode = "none"
 	k.wg.Go(func() {
 		defer cancel()
-		text, err := k.runtime.Run(ctx, d, "", func(string) {}, func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
+		text, err := k.runtime.Run(ctx, d, "", nil, func(string) {}, func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
 			return protocol.ToolResultPayload{}, os.ErrPermission
 		})
 		k.mu.Lock()

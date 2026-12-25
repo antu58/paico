@@ -30,7 +30,7 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	late, workerOnly := id(), id()
 	exec(ctx, a.db, "INSERT INTO skills(user_id,id,name,scope) VALUES($1,$2,'Worker only','worker')", p.UserID, workerOnly)
 	var calls atomic.Int32
-	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		if d.Origin != "pai_setup" || d.Engine != "claude" || d.Model != "sonnet" || d.Thinking != "medium" || page != "" || len(d.AllowedTools) != 0 || !strings.Contains(string(d.Input), "Translate") || !strings.Contains(string(d.Input), mcp) || strings.Contains(string(d.Input), recommended) || strings.Contains(string(d.Profile), "recommended_ids") || strings.Contains(string(d.Input), "example.invalid") {
 			t.Error("wrong setup scope")
 		}

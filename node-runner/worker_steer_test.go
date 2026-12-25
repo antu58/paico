@@ -35,9 +35,10 @@ func TestWorkerSteer(t *testing.T) {
 	for _, mode := range []string{"queued", "reconnect", "running", "early", "handover"} {
 		t.Run(mode, func(t *testing.T) {
 			c, j, _ := localFixture(t, "codex", `set -eu
-case "$*" in
+prompt=$(cat)
+case "$prompt" in
  *second*)
-   case "$*" in *first*) ;; *) exit 5;; esac
+   case "$prompt" in *first*) ;; *) exit 5;; esac
    if [ -e partial ]; then
      test "$PWD" = "$(head -1 partial)"
      if kill -0 "$(tail -1 partial)" 2>/dev/null; then exit 7; fi

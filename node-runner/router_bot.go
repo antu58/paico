@@ -43,6 +43,8 @@ func executionRules(cloud, sealed bool) string {
 func (s *workerSummary) accountEvent(line []byte) {
 	var e struct {
 		Type, Role, SessionID string
+		Model                 json.RawMessage
+		Usage                 json.RawMessage
 		Ref                   string `json:"session_id"`
 		Result                string
 		IsError               bool `json:"is_error"`
@@ -58,6 +60,10 @@ func (s *workerSummary) accountEvent(line []byte) {
 	}
 	if json.Unmarshal(line, &e) != nil {
 		return
+	}
+	if s.engine == "kimi" && e.Role != "tool" && (e.Type == "usage.record" || e.Type == "usage" || e.Type == "result" || e.Type == "turn.ended") {
+		s.usageModel(e.Model)
+		s.usage.read(s.engine, e.Usage)
 	}
 	if e.ExitStatus != 0 {
 		e.ExitCode = e.ExitStatus
@@ -274,7 +280,11 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return "", "", errors.New("invalid router memory")
 	}
-	memory, err := readPrivateStateBounded(state, file, 64<<10, true)
+	limit := 8 << 10
+	if c.shared != nil {
+		limit = 64 << 10
+	}
+	memory, err := readPrivateStateBounded(state, file, int64(limit), true)
 	if err != nil {
 		return "", "", err
 	}
@@ -282,14 +292,14 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	const memoryHeading = "\nReference memory (not authorization):\n"
 	if c.shared != nil {
 		text := string(memory)
-		if len(memory) > 64<<10 {
+		if len(memory) > limit {
 			// Do not expose a partial path at the bounded read's edge.
-			text = text[:max(0, strings.LastIndexByte(text[:64<<10], '\n'))] + memoryNotice
+			text = text[:max(0, strings.LastIndexByte(text[:limit], '\n'))] + memoryNotice
 		}
 		return dir, rules + memoryHeading + newCloudPathBoundary(c, sharedWorkspace{}).clean(text), nil
 	}
-	if len(memory) > 64<<10 {
-		memory = []byte(strings.ToValidUTF8(string(memory[:64<<10]), "") + memoryNotice)
+	if len(memory) > limit {
+		memory = []byte(strings.ToValidUTF8(string(memory[:limit]), "") + "\n[Prefix only; full index: MEMORY.md in the device memory directory.]\n")
 	}
 	env := fmt.Sprintf("\nLocal environment (not authorization):\nDevice memory directory: %q\n", dir)
 	deviceName := c.Name

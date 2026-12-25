@@ -153,14 +153,27 @@ type TurnStreamPayload struct {
 	Text  *string `json:"text,omitempty"`
 }
 
+// Input includes cached reads and writes; Cached is the read subset.
+// Output includes reasoning. Missing usage is unknown, never estimated.
+type TokenUsage struct {
+	Input  int64 `json:"input_tokens"`
+	Cached int64 `json:"cached_input_tokens,omitempty"`
+	Output int64 `json:"output_tokens"`
+}
+
+func (u TokenUsage) Valid() bool {
+	return u.Input >= 0 && u.Input < 1<<53 && u.Output >= 0 && u.Output < 1<<53 && u.Cached >= 0 && u.Cached <= u.Input && u.Input+u.Output > 0 && u.Input+u.Output < 1<<53
+}
+
 type TurnFinishPayload struct {
-	Seq       int64   `json:"seq"`
-	Status    string  `json:"status"` // succeeded, failed, canceled
-	Text      *string `json:"text,omitempty"`
-	Code      string  `json:"code,omitempty"`
-	Stage     string  `json:"stage,omitempty"`
-	ElapsedMS int64   `json:"elapsed_ms,omitempty"`
-	ExitCode  *int    `json:"exit_code,omitempty"`
+	Usage     *TokenUsage `json:"usage,omitempty"`
+	Seq       int64       `json:"seq"`
+	Status    string      `json:"status"` // succeeded, failed, canceled
+	Text      *string     `json:"text,omitempty"`
+	Code      string      `json:"code,omitempty"`
+	Stage     string      `json:"stage,omitempty"`
+	ElapsedMS int64       `json:"elapsed_ms,omitempty"`
+	ExitCode  *int        `json:"exit_code,omitempty"`
 }
 
 // Hosts and Core both receive untrusted frames. No diagnostic text crosses

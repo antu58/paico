@@ -320,6 +320,13 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		if busy {
 			return
 		}
+		if !n.TrustedCloud && a.deviceUsage != nil && v.Usage != nil && v.Usage.Valid() {
+			model := x.offer.Model
+			if model == "" {
+				model = x.offer.Engine
+			}
+			a.deviceUsage(ctx, deviceUsage{p.UserID, "chat", "chat:" + m.TurnID, model, *v.Usage})
+		}
 		reply := chatModelReply{}
 		if ok {
 			reply.Text = *v.Text

@@ -32,11 +32,28 @@ func TestCanvasInput(t *testing.T) {
 	check(row, false)
 }
 
+func TestHostUsage(t *testing.T) {
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, u *protocol.TokenUsage, _ func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		*u = protocol.TokenUsage{Input: 10, Output: 4, Cached: 3}
+		return "ok", nil
+	}
+	k.send = func(m protocol.Message) error {
+		var f protocol.TurnFinishPayload
+		if json.Unmarshal(m.Payload, &f) != nil || f.Usage == nil || f.Usage.Input != 10 || f.Usage.Output != 4 || f.Usage.Cached != 3 {
+			t.Fatal(string(m.Payload))
+		}
+		return nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{}, "")
+}
+
 func TestHostSecretSaveMasksTurn(t *testing.T) {
 	value := nonce()
 	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1)}
 	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
-	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		_, err := tool(protocol.ToolCallPayload{Tool: "save_secret", Args: marshal(map[string]string{"name": "BUILD_KEY", "value": value})})
 		if _, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: marshal(map[string]string{"task": value})}); e != os.ErrPermission {
 			t.Fatal("pasted credential forwarded")
@@ -175,7 +192,7 @@ func TestHostPrimary(t *testing.T) {
 func TestHostNight(t *testing.T) {
 	gen, bot := nonce(), nonce()
 	frames := make(chan protocol.Message, 16)
-	runtime := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	runtime := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		if d.Engine != "claude" || d.Model != "default" || !strings.Contains(string(d.Input), "周五") || !strings.Contains(string(d.Input), "T-123") {
 			t.Error("night evidence or model")
 		}
@@ -327,7 +344,7 @@ func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
 func TestHostMemoryCommitFence(t *testing.T) {
 	gen, bot := nonce(), nonce()
 	frames := make(chan protocol.Message, 12)
-	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		if d.MemoryMode == "none" && page != "" {
 			t.Error("external actor obtained memory")
 		}

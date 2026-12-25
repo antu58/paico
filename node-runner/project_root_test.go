@@ -211,7 +211,7 @@ func TestAgyNativeProjectSingleMultiAndDecodedFolders(t *testing.T) {
 		job := protocol.Job{Engine: "agy", Task: "fixture"}
 		args := got.agyArguments(executionArguments(job, engine{}, nil, nil), "")
 		if !slices.Equal(args[:len(args)-1], []string{"--output-format", "stream-json", "--sandbox", "--project", tc.id}) ||
-			!strings.HasPrefix(args[len(args)-1], "--print=") {
+			args[len(args)-1] != "--input-format=stream-json" {
 			t.Fatalf("wrong Agy project flags: %q", args)
 		}
 	}
@@ -279,6 +279,7 @@ func TestAgyNativeProjectLaunchAndResume(t *testing.T) {
 				`{"event":"result","result":{"conversation_id":"` + ref + `","status":"SUCCESS","response":"resumed"}}`
 			script := fmt.Sprintf(`pwd -P > cwd.txt
 printf '%%s\0' "$@" > args.bin
+cat > input.txt
 case "$*" in
 *'--resume '*) printf '%%s\n' '%s';;
 *) printf '%%s\n' '%s';;
@@ -317,8 +318,9 @@ esac`, next, first)
 				} else {
 					want = append(want, "--new-project")
 				}
-				if !slices.Equal(args[:len(args)-1], want) ||
-					!strings.Contains(args[len(args)-1], "Authorized task directory: "+merged) {
+				input, err := os.ReadFile(filepath.Join(dir, "input.txt"))
+				if err != nil || !slices.Equal(args, append(want, "--input-format=stream-json")) ||
+					!strings.Contains(string(input), "Authorized task directory: "+merged) {
 					t.Fatalf("wrong Agy launch args: %q", args)
 				}
 			}
@@ -344,7 +346,7 @@ esac`, next, first)
 
 func TestCodexNativeProjectLaunchFocus(t *testing.T) {
 	c, j, _ := localFixture(t, "codex", `pwd -P > cwd.txt
-printf '%s\0' "$@" > args.bin
+cat > input.txt
 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'`)
 	root := j.Path
 	j.Path = testDir(t, filepath.Join(root, "apps", "mobile"))
@@ -365,7 +367,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"c
 	if err != nil || strings.TrimSpace(string(cwd)) != merged {
 		t.Fatalf("wrong launch directory: %q %v", cwd, err)
 	}
-	body, err := os.ReadFile(filepath.Join(j.Path, "args.bin"))
+	body, err := os.ReadFile(filepath.Join(j.Path, "input.txt"))
 	if err != nil || !strings.Contains(string(body), "Authorized task directory: "+merged) {
 		t.Fatalf("Codex lost approved focus: %q %v", body, err)
 	}

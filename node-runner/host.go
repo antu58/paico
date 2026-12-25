@@ -163,7 +163,7 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 	return false
 }
 
-func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, usage *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
@@ -201,10 +201,14 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		var v struct {
 			protocol.ToolCallPayload
 			host.RuntimeFailure
+			Usage      protocol.TokenUsage
 			Type, Text string
 		}
 		if json.Unmarshal(frame, &v) != nil {
 			break
+		}
+		if usage != nil && v.Usage.Valid() {
+			*usage = v.Usage
 		}
 		switch v.Type {
 		case "stream":

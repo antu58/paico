@@ -24,6 +24,14 @@ import (
 
 const nodeHeartbeatTimeout = 45 * time.Second
 
+type deviceUsage struct {
+	Owner     string `json:"owner"`
+	Kind      string `json:"kind"`
+	Operation string `json:"operation"`
+	Model     string `json:"model"`
+	protocol.TokenUsage
+}
+
 type nodeConn struct {
 	resolveModels         bool
 	TrustedCloud          bool
@@ -315,7 +323,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, WorkerMilestoneSupported: true, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, WorkerMilestoneSupported: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -408,7 +416,29 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if summary != "" && validID.MatchString(m.WorkerID) {
 				exec(ctx, a.db, "UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running') AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND w.log_summary IS DISTINCT FROM $4", p.UserID, nid, m.WorkerID, summary, n.generation)
 			}
-		case "log", "worker_log", "worker_usage":
+		case "worker_usage":
+			u := m.Usage
+			if trusted || a.deviceUsage == nil || u == nil || !u.Final || u.Seq < 1 || u.ResumeIndex < 0 || !validID.MatchString(m.WorkerID) {
+				continue
+			}
+			counts := protocol.TokenUsage{Input: u.Input, Output: u.Output, Cached: u.Cached}
+			if !counts.Valid() {
+				continue
+			}
+			var model, engine string
+			// A steer can already be durable while the previous process is finishing.
+			if a.db.QueryRowContext(ctx, `SELECT w.model,w.engine FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+ WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='running' AND n.connection_id=$4 AND jsonb_array_length(w.resume_history)>=$5`, p.UserID, nid, m.WorkerID, n.generation, u.ResumeIndex).Scan(&model, &engine) != nil {
+				continue
+			}
+			if model == "" && protocol.ValidAgentModelID(u.Model) {
+				model = u.Model
+			}
+			if model == "" {
+				model = engine
+			}
+			a.deviceUsage(ctx, deviceUsage{p.UserID, "worker", fmt.Sprintf("worker:%s:%d", m.WorkerID, u.ResumeIndex), model, counts})
+		case "log", "worker_log":
 			// Older runners may send telemetry before the terminal result.
 			continue
 		case "heartbeat":

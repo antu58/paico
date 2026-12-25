@@ -85,14 +85,14 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	}
 	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
-		args := executionArguments(j, engine{}, nil, nil)
-		if strings.Contains(args[len(args)-1], "background task executor") {
+		prompt := workerPrompt(j, nil, nil)
+		if strings.Contains(prompt, "background task executor") {
 			t.Fatal("duplicate identity")
 		}
-		if !strings.Contains(args[len(args)-1], saved) {
+		if !strings.Contains(prompt, saved) {
 			t.Fatalf("%s lost shared memory", kind)
 		}
-		if strings.Count(args[len(args)-1], routerRules) != 1 || strings.Contains(args[len(args)-1], "You execute background tasks on this device") {
+		if strings.Count(prompt, routerRules) != 1 || strings.Contains(prompt, "You execute background tasks on this device") {
 			t.Fatalf("%s duplicated rules", kind)
 		}
 	}
@@ -444,7 +444,7 @@ func TestOversizedRouterMemoryDoesNotBlockTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rules, err := routerContextFor(config{StateDir: state, Name: "fixture"}, false)
-	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "exceeds 64 KiB") {
+	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "MEMORY.md") || len(rules) > 10<<10 || strings.Contains(rules, "�") {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(file)

@@ -21,6 +21,15 @@ ${body}`,{mode:0o700});
   return {cwd,env:{PI_CODING_AGENT_DIR:cwd},timeout:4000,encoding:'utf8',input:JSON.stringify({executable,turn,memory:''})+'\n'};
 }
 
+test('Pi keeps measured usage on failure, skips invalid counters',t=>{
+  for(const [usage,want] of [[{input:4,output:3,cacheRead:2},{input_tokens:6,output_tokens:3,cached_input_tokens:2}],[{input:-2,output:1,cacheRead:3},undefined],[{input:0,output:0},undefined]]){
+    const r=spawnSync(process.execPath,[adapter],fixture(t,`end('private',{stopReason:'aborted',usage:${JSON.stringify(usage)}})`));
+    assert.equal(r.status,1);
+    assert.deepEqual(JSON.parse(r.stdout).usage,want);
+    assert.doesNotMatch(r.stdout,/private/);
+  }
+});
+
 test('Pi publishes stop before exit, not reasoning or text deltas',async t=>{
   const opts=fixture(t,`emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'private'}});
 end('OK');setTimeout(()=>fs.writeFileSync('tail',''),500);`);

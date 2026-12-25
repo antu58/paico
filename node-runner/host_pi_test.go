@@ -37,7 +37,7 @@ if(['--version','--help'].includes(arg)) {
  fs.appendFileSync(%q,arg+'\n'); console.log(arg==='--version'?'1.11.0':%q);
 } else {
  const send=x=>console.log(JSON.stringify(x));
- const end=()=>send({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:String(process.pid)}]}});
+ const end=()=>send({type:'message_end',message:{role:'assistant',stopReason:'stop',usage:{input:5,cacheRead:3,cacheWrite:2,output:4},content:[{type:'text',text:String(process.pid)}]}});
  if(process.argv[3]!=='rpc')end();else {
  let dirty=false;
  require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
@@ -60,7 +60,7 @@ func piRun(t *testing.T, c config, d protocol.TurnStartPayload) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	result, err := c.runChat(ctx, d, "committed-page", func(string) {}, nil)
+	result, err := c.runChat(ctx, d, "committed-page", nil, func(string) {}, nil)
 	if err != nil || result == "" {
 		t.Fatalf("run: %v %q", err, result)
 	}
@@ -80,10 +80,20 @@ func TestPiChatProbeCache(t *testing.T) {
 		t.Errorf("probe calls: %s", calls)
 	}
 	writeManagedFixture(t, c.toolbox, "pi-agent", "#!/bin/sh\necho 1.10.0\n")
-	if _, err := c.runChat(t.Context(), d, "", nil, nil); err == nil {
+	if _, err := c.runChat(t.Context(), d, "", nil, nil, nil); err == nil {
 		t.Fatal("old version reused")
 	}
 }
+func TestPiHostUsage(t *testing.T) {
+	c, d := piFixture(t)
+	for range 2 {
+		var u protocol.TokenUsage
+		if _, err := c.runChat(t.Context(), d, "committed-page", &u, func(string) {}, nil); err != nil || u.Input != 10 || u.Cached != 3 || u.Output != 4 {
+			t.Fatal(u, err)
+		}
+	}
+}
+
 func TestPiHostPool(t *testing.T) {
 	c, d := piFixture(t)
 	(*c.discovery.probes)[0].Models = []protocol.AgentModelCapability{{ID: "model", SupportedThinkingLevels: []string{"high"}}}
@@ -148,7 +158,7 @@ func TestPiHostPool(t *testing.T) {
 				}
 			}()
 		}
-		_, err := c.runChat(ctx, bad, "committed-page", func(string) { t.Error("streamed failure") }, nil)
+		_, err := c.runChat(ctx, bad, "committed-page", nil, func(string) { t.Error("streamed failure") }, nil)
 		if msg == "cancel-stall-fixture" && ctx.Err() != context.Canceled {
 			t.Error("missed explicit interruption")
 		}

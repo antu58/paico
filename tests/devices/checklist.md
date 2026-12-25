@@ -2,6 +2,10 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到含引号、换行、前导短横线和记忆的超 40 KiB 输入；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
+- [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
+- [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：本机长记忆保留索引线索与全文位置，默认最多注入 8 KiB 正文，不改原件。
+
 本清单覆盖 Host v1 协议、设备密钥安全、工作文件夹授权与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 
 - [自动] `TestCloudWorkspaceErrorFrame` 云电脑准备工作区失败时仅记录 preflight 阶段、invalid_directory 类别、执行 ID 和耗时，不泄露路径与任务正文，不生成授权卡。

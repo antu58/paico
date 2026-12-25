@@ -32,7 +32,7 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
  const result=(()=>{`+script+`})();
  console.log(JSON.stringify({result:result?JSON.stringify(result):"done"}));
  `), 0700))
-	run := func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	run := func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		cmd := osexec.CommandContext(ctx, node, adapter)
 		cmd.Dir = dir
 		cmd.Env = []string{"HOME=" + dir}

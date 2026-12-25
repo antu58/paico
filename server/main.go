@@ -34,6 +34,7 @@ import (
 var migrations embed.FS
 
 type app struct {
+	deviceUsage                 func(context.Context, deviceUsage)
 	extensions                  map[string]hostExtensions
 	sourceSecret                string
 	db                          *sql.DB
