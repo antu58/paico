@@ -77,7 +77,7 @@ export function DeviceModels({onSave,default_worker_model,capabilities,...props}
     {(["chat","worker"] as const).map(target=><ModelRow key={target} {...props} target={target}
       effective={target==="chat" ? props.effective_chat_model : props.effective_worker_model}
       value={target==="chat" ? props.default_chat_model : default_worker_model}
-      onSave={capabilities && !(target==="chat" ? capabilities.configure_chat : capabilities.configure_agents) ? undefined :
+      onSave={capabilities && !(target==="chat" || props.device_type==="cloud" ? capabilities.configure_chat : capabilities.configure_agents) ? undefined :
         onSave && ((value,signal)=>onSave(target,value,signal))}/>)}
   </div>;
 }

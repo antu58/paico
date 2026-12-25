@@ -1057,6 +1057,7 @@ async function audit(origin,electron) {
         Object.assign(pai,{chat_model:null,effective_chat_model:effective});
         await go(en);
         await paiStatus.waitFor();
+        if(width===390)await page.locator(".sidebar-pai-main").first().click();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
         const fields=[...(managed?[]:["Codex"]),"OpenAI",option.model_label,en?"Medium":"中",en?"Standard":"标准"];

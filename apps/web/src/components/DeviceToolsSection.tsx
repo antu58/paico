@@ -217,7 +217,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume,paus
       aria-label={addLabel} onClick={()=>setPicker(true)} disabled={pending||busy||!available}><Plus size={15}/></button>}
   </>}>
     {!added.length && <p className="section-empty">{candidates.length?t("暂无第三方工具，点击右上角 + 添加","No third-party tools. Select + at the top right to add one."):t("暂无第三方工具","No third-party tools")}</p>}
-    {added.map(tool=><div className="device-tool" key={tool.id}>
+    {added.map(tool=><div className="device-tool" key={tool.id} aria-busy={paused || busy}>
       {tool.id==="github" ? <ServiceMark provider={tool.id}/> : <Plug size={17} aria-hidden/>}
       <div className="device-tool-name"><strong>{tool.name}</strong>
         {tool.logged_in ? <span className="device-tool-account" title={`@${tool.account_label}`}><i aria-hidden/>@{tool.account_label}</span> :

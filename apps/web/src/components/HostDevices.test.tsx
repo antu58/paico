@@ -262,11 +262,13 @@ it("updates ten download frames in place, even when every host revision changes"
     act(()=>sync.event({type:"node.updated",resource_id:desk.node_id}));
     expect(sync.deviceDisplay).toBe(before);
     expect(sync.confirmed?.nodes).toEqual([]);
+    expect(document.querySelector(".node-detail-main[aria-busy=true]")).not.toBeNull();
     expect(button("Cancel")!.disabled).toBe(false);
     expect(byLabel("Add environment variable")!.disabled).toBe(false);
     expect(deviceAvailability(sync.deviceDisplay?.nodes[0],"zh")).not.toContain("确认中");
     expect(nodes.every(n=>n.isConnected)).toBe(true);
     await step(i);
+    expect(document.querySelector(".node-detail-main[aria-busy=true]")).toBeNull();
     expect(nodes.every(n=>n.isConnected)).toBe(true);
     expect(dialog.open).toBe(true);
     expect(nodes[1].textContent).toContain(i*5+"%");
@@ -403,6 +405,11 @@ it("keeps the same computer readable through a stream interruption and drops sta
   expect(document.querySelector(".device-notice")).toBeNull();
   expect(document.querySelector(".storage-meter")).toBe(meter);
   expect(button("Update")?.disabled).toBe(false);
+  const online=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
+  act(()=>{window.dispatchEvent(new Event("offline"));});
+  expect(document.querySelector(".device-notice")?.textContent).toContain("Network offline");
+  expect(document.querySelector("button,.device-secrets")).toBeNull();
+  online.mockRestore();
   await renderDevice(computer,undefined,true);
   expect(document.body.textContent).toContain("Media");
   expect(document.body.textContent).not.toMatch(/Checking|Device online|MY_API_KEY/);

@@ -60,7 +60,7 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
       {/* A targeted SSE refresh suspends commands (including portalled menus), not the controls' appearance. */}
-      <div className="node-detail-main" onSubmitCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}
+      <div className="node-detail-main" aria-busy={pending} onSubmitCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}
         onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
           {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :

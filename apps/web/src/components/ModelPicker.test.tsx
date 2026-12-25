@@ -321,6 +321,7 @@ it("removes Agent completely on host change and preserves the managed choice on 
     const value={provider:"channel-7",model:"same",thinking:"high",speed:"standard",...(!cloud && {engine:"codex"})};
     const catalog=[{...value,provider_label:"橙子",model_label:"Same",thinking_levels:["high"],speed_levels:["standard","fast"],supports_chat:true,supports_worker:true}];
     act(()=>root.render(<DeviceModels {...props} scope="same-route" device_type={cloud?"cloud":"desktop"} managed_models={cloud}
+      capabilities={{...decodeHosts(http.complete.body).nodes[0].capabilities,configure_chat:true,configure_agents:!cloud}}
       default_chat_model={value} default_worker_model={value} model_catalog={catalog} onSave={write}/>));
   };
   draw(false);
