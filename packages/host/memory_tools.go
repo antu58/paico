@@ -20,7 +20,7 @@ func memoryTools(d *protocol.TurnStartPayload) {
 		return protocol.IsMemoryTool(name) && d.MemoryMode != "read_write" && (name != "read_memory_index" || d.MemoryMode != "read_only")
 	})
 	if slices.Contains(d.AllowedTools, "read_memory_index") {
-		d.MemoryRules = actions.Agents + "Private data stays local. read_memory_index {query?,entry_id?,path?}; empty delta means unchanged. "
+		d.MemoryRules = actions.Agents + "Private data stays local. read_memory_index {query?,entry_id?,path?}. "
 		if d.MemoryMode == "read_write" {
 			d.MemoryRules += "Stage remember_fact {fact,owner_locked?} or forget_fact {entry_id,replacement?}; omit replacement only for explicit withdrawal. "
 		}
@@ -216,37 +216,4 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 		return nil
 	})
 	return hits, err
-}
-
-// Keep only IDs and fingerprints, never stale plaintext from a withdrawn entry.
-// A turn's version is acknowledged only after Core commits the reply.
-func projectMemory(engine protocol.TurnEngine, old projection, page protocol.MemoryResultPayload) (projection, string) {
-	engine.MessageID = ""
-	if engine != old.engine {
-		old = projection{}
-	}
-	if old.version == page.ContentHash {
-		return old, ""
-	}
-	next := projection{engine: engine, version: page.ContentHash, lines: map[string]string{}}
-	facts, _ := parseFacts(*page.Content)
-	var delta strings.Builder
-	for _, f := range facts {
-		h := checksum(f.line())
-		next.lines[f.id] = h
-		if old.lines[f.id] != h {
-			delta.WriteString(f.line())
-		}
-	}
-	var removed []string
-	for id := range old.lines {
-		if next.lines[id] == "" {
-			removed = append(removed, id)
-		}
-	}
-	slices.Sort(removed)
-	for _, id := range removed {
-		delta.WriteString("removed [" + id + "]\n")
-	}
-	return next, delta.String()
 }

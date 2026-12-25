@@ -127,11 +127,17 @@ func hostLoop(t *testing.T, drop bool) {
 	root := t.TempDir()
 	jobs := make(chan protocol.Job, 2)
 	started := make(chan protocol.Message, 12)
-	var starts atomic.Int32
+	var starts, invalidations atomic.Int32
+	var invalidatedSession atomic.Value
 	var timeout, noRead atomic.Bool
 	var h1 *host.Connection
 	canceled := make(chan string, 4)
-	rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+	rt := host.Runtime{Invalidate: func(bot, session string) {
+		if bot != "" {
+			invalidations.Add(1)
+			invalidatedSession.Store(session)
+		}
+	}, Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		starts.Add(1)
 		stream("partial")
 		if strings.Contains(string(d.Input), "hold") {
@@ -324,6 +330,10 @@ func hostLoop(t *testing.T, drop bool) {
 	patch(`{"chat":{"engine":"claude","model":"gone"}}`, "1", revision, 409, "HOST_MODEL_UNAVAILABLE")
 	patch(`{"chat":{"engine":"claude"}}`, "1", revision, 200, "")
 	patch(`{"chat":null}`, "1", revision, 200, "")
+	queueEventually(t, func() bool { return invalidations.Load() == 2 })
+	idle := a.createChatSession(ctx, a.db, p, bot, "idle")
+	api.call(a.deleteChatSession, "DELETE", idle, "", "", 204)
+	queueEventually(t, func() bool { return invalidatedSession.Load() == idle })
 	assertProbeHTTP(t, f.call(p.Subject, "DELETE", "/nodes/H1", "deleteNode", ""), 409, "HOST_IN_USE")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, a.liveBus)

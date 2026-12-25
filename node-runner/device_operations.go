@@ -440,6 +440,9 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 		return errors.New("agent unavailable")
 	}
 	defer release()
+	if m.Tool == "pi-agent" {
+		d.config.toolbox.pi.invalidate("", "")
+	}
 	args := managedTools[m.Tool].login
 	env := append(managedEnv(e), "NO_BROWSER=true", "TERM=xterm-256color")
 	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, progressFirst(e.home, managedHome()), e.commandArgs(args), env)

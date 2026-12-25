@@ -11,7 +11,7 @@
 | `auth/` | 统一登录与 SSO、令牌刷新、账号退出与注销安全、联系方式、macOS 钥匙串、系统时区与基础设置；身份与会话中间件变更须复测全部受保护入口 | [清单](auth/checklist.md) | [索引](auth/index.md) |
 | `workspace/` | 个人工作台快照与增量同步、首派创建与引导、派派详情/头像、全局搜索、独立 SSE 通知与推送、品牌图标、业务事实事件总线；同步或事件模型变更须联动 `chat/`、`tasks/`、`devices/` | [清单](workspace/checklist.md) | [索引](workspace/index.md) |
 | `chat/` | 前台对话发送与幂等重放、排队/停止/打断、失败气泡对账、引用与待答原卡、会话附件、画布 v1、模型与思考档位选择、dev 定向问答及对话轨迹评测 | [清单](chat/checklist.md) | [索引](chat/index.md) |
-| `memory/` | 派派个人长期记忆写入、改口与撤回、长条目按 ID 读全文、0 字节续聊、冷热分层与整理（upkeep）、协作/入站只读边界及记忆轨迹评测 | [清单](memory/checklist.md) | [索引](memory/index.md) |
+| `memory/` | 派派个人长期记忆写入、改口与撤回、长条目按 ID 读全文、续聊热页投射、冷热分层与整理（upkeep）、协作/入站只读边界及记忆轨迹评测 | [清单](memory/checklist.md) | [索引](memory/index.md) |
 | `tasks/` | 任务永久编号（`T-001`）与重开、并行推进、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接轨迹评测 | [清单](tasks/checklist.md) | [索引](tasks/index.md) |
 | `devices/` | Host v1 接入与重注册、托管 CLI 工具箱（安装/登录/启停/升级）、工作文件夹本机授权与撤销、macOS 系统权限、设备环境变量密钥（`secret_refs`）、存储遥测与手动更新 | [清单](devices/checklist.md) | [索引](devices/index.md) |
 | `ingress/` | 飞书/企业微信/双向 Webhook 外部连接器、入站策略（`require_approval` / `bot_judged` / `full_trust`）、签名校验、防重放与密钥/提权隔离 | [清单](ingress/checklist.md) | [索引](ingress/index.md) |

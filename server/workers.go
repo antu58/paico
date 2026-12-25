@@ -360,6 +360,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	milestoneSeq := map[string]int64{}
 	uploads := make(reportUploads)
 	defer uploads.close()
+	var folders []string
+	if m.Metrics != nil {
+		folders = m.Metrics.WorkingFolders
+	}
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
 	for {
 		deadline := heartbeatDeadline
@@ -410,6 +414,13 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		case "heartbeat":
 			if !a.nodeHeartbeat(ctx, p.UserID, nid, n, caps, m) {
 				return
+			}
+			if personal && m.Metrics != nil {
+				next := m.Metrics.WorkingFolders
+				if slices.ContainsFunc(folders, func(path string) bool { return !slices.Contains(next, path) }) {
+					a.invalidateHost(p, "", "", "")
+				}
+				folders = next
 			}
 			heartbeatDeadline = time.Now().Add(nodeHeartbeatTimeout)
 			if n.send(protocol.Message{Type: "heartbeat"}) != nil {

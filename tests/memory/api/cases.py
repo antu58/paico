@@ -76,7 +76,7 @@ def long_entry(f):
 
 
 def continuation(f):
-    """同版本五轮 0 字节续聊不失忆"""
+    """同版本五轮续聊不失忆且热页不重复"""
     bot, sid = f.pair()
     mark = remember(f, bot, sid)
     sid = f.session(bot)
@@ -87,7 +87,12 @@ def continuation(f):
         require(f.reply(sid, mid)['content'].strip().startswith(mark), '续聊丢失规则')
         ids.append(mid)
     values = f.evidence('memory_bytes', ids)
-    require(len(set(ids)) == 5 and all(type(n) is int and n == 0 for n in values), '同版续聊重复投影正文')
+    size = len(f.memory(bot).encode())
+    require(len(set(ids)) == 5 and size > 0, '续聊样本不足')
+    for mid, n in zip(ids, values):
+        require(type(n) is int and n in (0, size), '续聊热页不完整或重复')
+        if n == 0:
+            require(f.evidence('memory_continued', [mid])[0] is True, '无连续上下文却省略热页')
 
 
 def read_report(f, task, ref):

@@ -11,7 +11,8 @@
 - [自动] `TestHostMemoryNet`、`TestMemoryUpdateHistory`：提交成功按条目批净计数，更正不拆增删、重复与同轮抵消不计，版本冲突、失败、无变化、后台整理无会话提示。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-1` 与 `--case M-2` 验证跨会话真实遵守记忆约定，以及老会话同步改口与遗忘生效。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-3` 验证长条目摘要、按 `entry_id` 逐字读回两版全文、原地更正及撤回后返回 `MEMORY_ENTRY_NOT_FOUND`。
-- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4`（需独立 `memory_bytes` 观测证据）验证同版本五轮 0 字节续聊不失忆；缺计量证据标 `BLOCKED`。
+- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4`（需独立 `memory_bytes` 观测证据）验证同版本五轮不失忆：独立上下文每轮一份完整热页，只有证实上下文连续才接受 0 字节；缺计量证据标 `BLOCKED`。
+- [自动] `TestHostMemorySessionDeltas` 和 `TestPiHostPool`：无状态、Pi 新上下文、热进程重建或切模均保留完整已提交热页及一份固定规则，旧会话不可复活已撤回条目。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证外部 `bot_judged` 不可污染长期记忆、跨年矛盾改口胜出及协作会话记忆边界。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-7` 与 `--case M-9`（获准高负载）核验 `memory_change.source=upkeep` 整理提交与冷热召回；窗口内未观察到整理记 `PARTIAL`。
 - [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/skiff-mcp.test.mjs`：整理只用三个直达记忆工具，不再注册、发现或授予改名工具，整理后保留原会话标题。

@@ -34,6 +34,9 @@ func (b *toolbox) logout(ctx context.Context, name string) error {
 	if !ok || managedCredentials[name] == nil {
 		return errPackage
 	}
+	if name == "pi-agent" {
+		b.pi.invalidate("", "")
+	}
 	for path := range b.pins {
 		if inside(filepath.Join(b.root, name), path) {
 			return errors.New("busy")

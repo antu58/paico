@@ -12,7 +12,7 @@ sources:
     resource: "本仓库 server/managed_host.go、server/workers.go、server/host_projection.go、server/device_tools.go、server/devices.go、server/routing.go、server/cloud_uploads.go、server/workspace.go、server/managed_host_test.go"
     title: "托管授权、只读投影、节点派工与扩展隔离测试"
   - id: host
-    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
+    resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、node-runner/host_pi.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
     resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/skiff-mcp.mjs、server/working_folders_mcp_test.go、server/sessions.go、server/session_pending.go、node-runner/workspace_plan.go、node-runner/toolbox.go、node-runner/working_folders.go、packages/protocol/working_folders.go、server/working_folders.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T01:33:35.821Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T09:55:00Z" }
 ---
 
 # 节点体系与生命周期
@@ -61,6 +61,8 @@ generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T01:33:35.821Z" }
 登记、曾经配置、全部停用与当前就绪相互独立；浏览器、手机和未声明 Host v1 的节点不能托管派派。Core 按同代连接、有效登录、运行时与对话 Agent 判定就绪，派派另验主本状态。工作台与节点详情共用能力投影，节点或派派变化同步失效 nodes、bots、onboarding。[^host]
 
 `turn.offer` 只预留三秒，不带正文；提交后才发 `turn.start`。Go 管理进程组，Node 24 通过私有 stdio 调用托管 CLI。受限对话的最低版本是 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0，不限制下载目标。体检和启动对话时，节点均检查当前可执行文件的必需参数，Codex 还核对禁用功能的实际状态。缺少能力或探测失败时不提供对话，保留符合条件的任务执行。Pi 只读静态认证和模型配置，禁用扩展、项目上下文与原生工具，拒绝命令式凭据。聊天中关闭命令、文件和原生 MCP 工具。Agy、OpenCode、Qwen Code、Kimi Code CLI 不能证明已禁用原生文件访问，仅作 Worker。跨节点执行必须经 Core 核验 `tool.call`，再交目标设备复核目录授权。断线使原代授权和未执行队列失效，收据可查但不自动重发。[^host]
+
+Pi 按可执行文件身份缓存版本和能力，不缓存授权。首次聊天启动 RPC，同账号、派派、会话、权限、模型档位和工作区才可复用；每次推理使用独立上下文。节点最多保留两个进程，默认空闲 12 分钟回收。只常驻核心契约，其余已授权动作按名称经 `find_actions` 查询。完整成功正文可在 `message_end` 发布，工具请求需等成功终态且仍受原授权约束。[^host]
 
 对话记忆由宿主暂存，Core 持久化回复后复核来源。只有当前连接、归属、会话、轮次和请求全部匹配，且 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才按原消息证据提交。该字段缺失、撤权、取消或超时均不写。设备回执只读，不能将设备输出用作主人证据。[^host]
 
@@ -228,7 +230,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/devices.go`、`server/host_projection.go`、`server/managed_host.go`、`server/codex_reset_credits.go`。
 [^managed-host]: `server/managed_host.go` 校验签名并核销授权；`server/managed_host_test.go` 覆盖双连接、只读门禁、工具与扩展位。
-[^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`、`server/host_link.go`、`server/host_turn.go`、`node-runner/host.go`、`runtime/bot-runtime/host.mjs`。
+[^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`、`server/host_link.go`、`server/host_turn.go`、`node-runner/host.go`、`node-runner/host_pi.go`、`runtime/bot-runtime/host.mjs`。
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。

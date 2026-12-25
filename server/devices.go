@@ -188,6 +188,9 @@ func (a *app) updateNode(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		a.updateNodeTx(ctx, t, p, node, i)
 	})
+	if i["default_chat_model"] != nil {
+		a.invalidateHost(p, node, "", "")
+	}
 	if exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1", p.UserID, node) {
 		a.agents(w, r)
 		return
@@ -378,6 +381,9 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, `UPDATE agent_nodes n SET default_worker_model=NULL FROM node_agents a WHERE n.user_id=$1 AND n.id=$2 AND a.user_id=n.user_id AND a.node_id=n.id AND a.id=$3 AND a.engine=n.default_worker_engine AND n.default_worker_model IS NOT NULL`, p.UserID, node, key)
 		}
 	})
+	if exists(ctx, a.db, "SELECT FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND engine='pi-agent'", p.UserID, node, key) {
+		a.invalidateHost(p, node, "", "")
+	}
 	if r.Method == "DELETE" {
 		w.WriteHeader(204)
 		return

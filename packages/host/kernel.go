@@ -31,6 +31,7 @@ func (f RuntimeFailure) Error() string { return f.Code }
 
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
+	Invalidate     func(bot, session string)
 	ContainsSecret func(string) bool
 	Ready          func(protocol.TurnEngine) bool
 	Run            func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
@@ -39,19 +40,13 @@ type reservation struct {
 	frame protocol.Message
 	offer protocol.TurnOfferPayload
 }
-type projection struct {
-	engine  protocol.TurnEngine
-	version string
-	lines   map[string]string
-}
 type localTurn struct {
-	memory     *memoryTurn
-	projection *projection
-	ctx        context.Context
-	frame      protocol.Message
-	cancel     context.CancelFunc
-	tool       chan protocol.ToolResultPayload
-	finished   bool
+	memory   *memoryTurn
+	ctx      context.Context
+	frame    protocol.Message
+	cancel   context.CancelFunc
+	tool     chan protocol.ToolResultPayload
+	finished bool
 }
 type Kernel struct {
 	ctx              context.Context
@@ -68,7 +63,6 @@ type Kernel struct {
 	offers           map[string]reservation
 	turns            map[string]*localTurn
 	nightly          map[string]*upkeep
-	sessions         map[string]projection
 }
 
 func nonce() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -81,7 +75,7 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, setups: map[string]context.CancelFunc{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]*upkeep{}, sessions: map[string]projection{}}
+	k := &Kernel{ctx: ctx, stop: cancel, root: root, generation: generation, runtime: rt, send: send, stores: map[string]*primary{}, prepared: map[string]*primary{}, setups: map[string]context.CancelFunc{}, offers: map[string]reservation{}, turns: map[string]*localTurn{}, nightly: map[string]*upkeep{}}
 	k.wg.Go(func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
@@ -99,6 +93,7 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 func (k *Kernel) Close() {
 	k.stop()
 	k.wg.Wait()
+	k.invalidate("", "")
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for _, p := range k.stores {
@@ -173,11 +168,7 @@ func (k *Kernel) sync(m protocol.Message) {
 	}
 	for id, p := range k.stores {
 		if next[id] == nil {
-			for session := range k.sessions {
-				if strings.HasPrefix(session, id) {
-					delete(k.sessions, session)
-				}
-			}
+			k.invalidate(id, "")
 			p.close()
 		}
 	}
@@ -205,9 +196,14 @@ func (k *Kernel) sync(m protocol.Message) {
 	k.reply(m, protocol.HostState, state)
 	k.nightLocked(time.Now())
 }
+func (k *Kernel) invalidate(bot, session string) {
+	if k.runtime.Invalidate != nil {
+		k.runtime.Invalidate(bot, session)
+	}
+}
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
+	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
 	default:
 		return false
 	}
@@ -217,6 +213,10 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.ctx.Err() != nil {
+		return true
+	}
+	if m.Type == protocol.HostInvalidate {
+		k.invalidate(m.BotID, m.SessionID)
 		return true
 	}
 	if m.Type == protocol.HostSync {
@@ -304,6 +304,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		content := ""
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
+		data.BotID, data.SessionID = m.BotID, m.SessionID
 		data.MemoryRules, data.Soul = "", ""
 		if isolatedQuestion(data.Origin) {
 			data.MemoryMode, data.AllowedTools = "", []string{}
@@ -322,10 +323,10 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
 				return true
 			}
-			next, delta := projectMemory(data.TurnEngine, k.sessions[m.BotID+m.SessionID], page)
-			t.projection = &next
-			content = delta
-			t.memory = newMemoryTurn(p, m.TurnID, data.MessageID, *page.Content, nil)
+			// A committed turn is not proof of model context continuity. Even
+			// a warm Pi process starts a fresh in-memory session per prompt.
+			content = *page.Content
+			t.memory = newMemoryTurn(p, m.TurnID, data.MessageID, content, nil)
 			if role, e := p.load(soul); e == nil && p.safe(role) {
 				data.Soul = role
 				t.memory.observe(role)
@@ -344,6 +345,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			k.mu.Lock()
 			defer k.mu.Unlock()
 			if k.turns[m.TurnID] == t {
+				k.invalidate(m.BotID, m.SessionID)
 				delete(k.turns, m.TurnID)
 			}
 		})
@@ -367,8 +369,8 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if !t.finished || json.Unmarshal(m.Payload, &v) != nil {
 				return true
 			}
-			if v.Status == "succeeded" && t.projection != nil {
-				k.sessions[m.BotID+m.SessionID] = *t.projection
+			if v.Status != "succeeded" {
+				k.invalidate(m.BotID, m.SessionID)
 			}
 			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && t.memory != nil && len(t.memory.changes) > 0 {
 				if net, _ := p.commit(t.ctx, m.TurnID, t.memory.changes, nil); net != nil && *net != (protocol.MemoryChangedPayload{}) {
@@ -379,6 +381,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			t.cancel()
 			delete(k.turns, m.TurnID)
 		case protocol.TurnCancel:
+			k.invalidate(m.BotID, m.SessionID)
 			t.cancel()
 			delete(k.turns, m.TurnID)
 		}

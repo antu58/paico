@@ -201,6 +201,9 @@ func (c config) applyFolders(add []string, remove string, remote *protocol.Folde
 		return errors.New("persist")
 	}
 	f.entries = entries
+	if c.toolbox != nil {
+		c.toolbox.pi.invalidate("", "")
+	}
 	if remote == nil {
 		select {
 		case f.changed <- nil:

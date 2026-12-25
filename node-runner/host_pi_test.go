@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func piFixture(t *testing.T) (config, protocol.TurnStartPayload) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if runtime.GOOS == "windows" || err != nil {
+		t.Skip("POSIX Node 24 fixture")
+	}
+	if v, _ := exec.Command(node, "--version").Output(); !strings.HasPrefix(string(v), "v24.") {
+		t.Skip("Node 24")
+	}
+	home := isolatedAgentHome(t)
+	b := newToolbox(home)
+	if err := os.Mkdir(b.engine("pi-agent", b.root).home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	module, _ := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	c := config{StateDir: home, UserID: "owner", HostNode: node, HostModule: module, toolbox: b, discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{{Engine: "pi-agent", Version: "1.11.0", Runnable: true, Available: true, Found: true, Managed: true, SupportsChat: true}}}}
+	writeManagedFixture(t, b, "pi-agent", fmt.Sprintf(`#!%s
+const fs=require('node:fs'), arg=process.argv[2];
+if(['--version','--help'].includes(arg)) {
+ fs.appendFileSync(%q,arg+'\n'); console.log(arg==='--version'?'1.11.0':%q);
+} else {
+ const send=x=>console.log(JSON.stringify(x));
+ const end=()=>send({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:String(process.pid)}]}});
+ if(process.argv[3]!=='rpc')end();else {
+ let dirty=false;
+ require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const {id,type,message}=JSON.parse(line);
+ send({id,type:'response',command:type,success:true,data:type==='new_session'?{cancelled:false}:{disposition:'started'}});
+ if(type==='new_session'){dirty=false;return}
+ if(type!=='prompt'||dirty||!process.argv.includes('--no-tools')||!process.argv.includes('--no-session'))process.exit(2);
+ if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.split("committed-page").length!==2)process.exit(3);
+ dirty=true;
+ if(message.includes('stall-fixture')){fs.writeFileSync(process.env.HOME+'/waiting','');return}
+ if(message.includes('die-fixture'))process.exit(1);
+ end();send({type:'agent_end'});send({type:'agent_settled',aborted:false});
+ });
+ }
+}`, node, filepath.Join(home, "calls"), strings.Join(chatRequirements["pi-agent"].options, "\n")))
+	t.Cleanup(func() { b.pi.invalidate("", "") })
+	return c, protocol.TurnStartPayload{BotID: "pai", SessionID: "main", TurnEngine: protocol.TurnEngine{Engine: "pi-agent"}, Origin: "owner_workbench", MemoryRules: "fixed-agent", Soul: "fixed-soul", MemoryMode: "read_write", Input: []byte(`{"message":"ok"}`), AllowedTools: []string{}}
+}
+func piRun(t *testing.T, c config, d protocol.TurnStartPayload) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result, err := c.runChat(ctx, d, "committed-page", func(string) {}, nil)
+	if err != nil || result == "" {
+		t.Fatalf("run: %v %q", err, result)
+	}
+	return result
+}
+func TestPiChatProbeCache(t *testing.T) {
+	c, d := piFixture(t)
+	var wg sync.WaitGroup
+	for i := range 4 {
+		turn := d
+		turn.SessionID = fmt.Sprint(i)
+		wg.Go(func() { piRun(t, c, turn) })
+	}
+	wg.Wait()
+	calls, _ := os.ReadFile(filepath.Join(c.StateDir, "calls"))
+	if string(calls) != "--version\n--help\n" {
+		t.Errorf("probe calls: %s", calls)
+	}
+	writeManagedFixture(t, c.toolbox, "pi-agent", "#!/bin/sh\necho 1.10.0\n")
+	if _, err := c.runChat(t.Context(), d, "", nil, nil); err == nil {
+		t.Fatal("old version reused")
+	}
+}
+func TestPiHostPool(t *testing.T) {
+	c, d := piFixture(t)
+	(*c.discovery.probes)[0].Models = []protocol.AgentModelCapability{{ID: "model", SupportedThinkingLevels: []string{"high"}}}
+	if err := c.loadFolders(); err != nil {
+		t.Fatal(err)
+	}
+	folder := canonicalProjectPath(t.TempDir())
+	if err := c.changeFolders([]string{folder}, ""); err != nil {
+		t.Fatal(err)
+	}
+	a := piRun(t, c, d)
+	d.MessageID = "next"
+	if a != piRun(t, c, d) {
+		t.Fatal("cold second turn")
+	}
+	other := d
+	other.SessionID = "topic"
+	b := piRun(t, c, other)
+	if b == a || piRun(t, c, d) != a {
+		t.Fatal("session isolation")
+	}
+	third := d
+	third.BotID = "another"
+	if piRun(t, c, third) == a || piRun(t, c, other) == b {
+		t.Fatal("LRU")
+	}
+	for _, change := range []func(){
+		func() { d.MemoryMode = "read_only" }, func() { d.AllowedTools = []string{"read_memory_index"} },
+		func() { d.Input = []byte(`{"device_workspaces":[{"working_folders":["/a"]}]}`) },
+		func() { d.Model = "model" }, func() { d.Thinking = "high" },
+		func() {
+			if err := c.changeFolders(nil, folder); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func() { d.EngineGeneration++ }, func() { c.UserID = "other" },
+		func() { c.toolbox.pi.invalidate(d.BotID, d.SessionID) },
+	} {
+		before := piRun(t, c, d)
+		change()
+		if before == piRun(t, c, d) {
+			t.Fatal("reused across changed boundary")
+		}
+	}
+	for _, msg := range []string{"die-fixture", "stall-fixture", "cancel-stall-fixture"} {
+		before := piRun(t, c, d)
+		bad := d
+		bad.Input = []byte(fmt.Sprintf(`{"message":%q,"device_workspaces":[{"working_folders":["/a"]}]}`, msg))
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		if msg == "cancel-stall-fixture" {
+			waiting := filepath.Join(c.StateDir, "cli-home", "waiting")
+			if err := os.Remove(waiting); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				for ctx.Err() == nil {
+					if _, err := os.Stat(waiting); err == nil {
+						cancel()
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}()
+		}
+		_, err := c.runChat(ctx, bad, "committed-page", func(string) { t.Error("streamed failure") }, nil)
+		if msg == "cancel-stall-fixture" && ctx.Err() != context.Canceled {
+			t.Error("missed explicit interruption")
+		}
+		cancel()
+		if err == nil || piRun(t, c, d) == before {
+			t.Fatal("failed process reused")
+		}
+	}
+	c.toolbox.pi.invalidate("", "")
+	t.Setenv("PAICO_PI_IDLE_TTL", "100ms")
+	before := piRun(t, c, d)
+	until := time.Now().Add(3 * time.Second)
+	for {
+		dirs, _ := filepath.Glob(filepath.Join(c.StateDir, ".pai-*"))
+		if len(dirs) == 0 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("idle process not reaped")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if before == piRun(t, c, d) {
+		t.Fatal("expired process reused")
+	}
+}

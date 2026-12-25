@@ -44,7 +44,9 @@ type cliOperation struct {
 }
 
 type toolbox struct {
-	root string
+	pi      piPool
+	piProbe piProbe
+	root    string
 	publisher
 	mu         sync.Mutex
 	pins       map[string]int
@@ -328,6 +330,9 @@ func (b *toolbox) uninstall(name string) error {
 	if !b.safePath(name) {
 		return errPackage
 	}
+	if name == "pi-agent" {
+		b.pi.invalidate("", "")
+	}
 	dir := filepath.Join(b.root, name)
 	for path := range b.pins {
 		if inside(dir, path) {
@@ -484,6 +489,9 @@ func (b *toolbox) install(ctx context.Context, name, action string, progress dow
 	if err = os.Rename(tmp, filepath.Join(dir, "current")); err != nil {
 		return err
 	}
+	if name == "pi-agent" {
+		b.pi.invalidate("", "")
+	}
 	b.latest[name], b.checked[name] = d.version, time.Now()
 	return nil
 }
@@ -613,7 +621,12 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	latest := make(chan string, 1)
 	go func() { latest <- b.checkLatest(ctx, name) }()
 	var err error
-	p.Version, err = checkManagedVersion(ctx, e)
+	var piChat bool
+	if name == "pi-agent" {
+		p.Version, piChat, err = b.probePi(ctx, e)
+	} else {
+		p.Version, err = checkManagedVersion(ctx, e)
+	}
 	if err != nil {
 		p.Reason = err.Error()
 		return p
@@ -688,7 +701,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	p.Status = "needs_login"
 	if ready {
 		p.Status, p.Available, p.Runnable = "ready", true, true
-		p.SupportsChat = e.supportsChat(ctx, p.Version)
+		p.SupportsChat = piChat || name != "pi-agent" && e.supportsChat(ctx, p.Version)
 		if older(p.Version, p.LatestVersion) {
 			p.Status = "update_available"
 		}

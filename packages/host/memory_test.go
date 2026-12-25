@@ -305,6 +305,9 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	frames := make(chan protocol.Message, 8)
 	pages := make(chan string, 1)
 	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		if !strings.Contains(d.MemoryRules, "SOUL.md") || d.Soul == "" {
+			t.Error("missing fixed rules")
+		}
 		pages <- page
 		var input map[string]string
 		json.Unmarshal(d.Input, &input)
@@ -370,20 +373,28 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		}
 		return <-pages
 	}
-	if first := run("one", nil); !strings.Contains(first, "existing") || run("one", nil) != "" {
-		t.Fatal("full then zero")
+	first := run("one", nil)
+	if !strings.Contains(first, "existing") || run("one", nil) != first {
+		t.Fatal("stateless second turn lost the committed hot page")
 	}
-	if run("one", map[string]string{"op": "remember_fact", "fact": "每周中文周报"}) != "" {
-		t.Fatal("duplicate page")
+	if run("one", map[string]string{"op": "remember_fact", "fact": "每周中文周报"}) != first {
+		t.Fatal("uncommitted changes visible")
 	}
-	diff := run("one", nil)
-	rows, e := parseFacts(diff)
-	if e != nil || len(rows) != 1 || rows[0].body != "每周中文周报" {
-		t.Fatal("not incremental")
+	rows, e := parseFacts(run("one", nil))
+	if e != nil || len(rows) != 2 {
+		t.Fatal("missing unchanged facts")
 	}
-	id := rows[0].id
+	var id string
+	for _, f := range rows {
+		if f.body == "每周中文周报" {
+			id = f.id
+		}
+	}
+	if id == "" {
+		t.Fatal("new fact missing")
+	}
 	run("one", map[string]string{"op": "forget_fact", "entry_id": id, "replacement": "双周中文周报"})
-	if d := run("one", nil); !strings.Contains(d, "双周") || strings.Contains(d, "existing") {
+	if d := run("one", nil); !strings.Contains(d, "双周") || !strings.Contains(d, "existing") || strings.Contains(d, "每周中文周报") {
 		t.Fatal("update delta")
 	}
 	if d := run("two", nil); !strings.Contains(d, "双周") || !strings.Contains(d, "existing") {
@@ -395,7 +406,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		t.Fatal("new session")
 	}
 	session = old
-	if d := run("two", nil); d != "removed ["+id+"]\n" || run("two", nil) != "" {
+	if d := run("two", nil); d != first || run("two", nil) != first {
 		t.Fatal("old session not invalidated")
 	}
 }

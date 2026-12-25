@@ -52,6 +52,8 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 受限聊天仅使用已就绪且通过能力探测的托管 CLI。对话最低版本为 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。体检与启动对话时都核对实际可执行文件的版本和必需参数。探测失败或缺少参数时不声明 `supports_chat`，不影响已就绪的任务执行，也不改用 PATH 或别的引擎。
 
+Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重验。受限对话按需启动 RPC，单个节点进程最多保留两个热进程，优先回收最久未用的空闲进程。默认空闲 12 分钟，可用 `PAICO_PI_IDLE_TTL` 设置正时长（如 `10m`）。按账号、派派、会话、权限、模型档位与工作区隔离；取消、失败或撤权即销毁。复用进程不复用对话记录，每个独立上下文只注入一份获准的当前记忆热页和固定规则。
+
 [设备双默认与派派选模](../server/README.md#设备与派派选模)固定引擎、供应商和模型。Pi 用隔离的 `PI_CODING_AGENT_DIR` 读取已登录模型，`--list-models` 与只读 RPC 的 `thinkingLevelMap` 共同决定思考档位；对话和任务均传 `--provider`、`--model` 及可选 `--thinking`。OpenCode 只列本机已连接供应商的 `provider/model`，有明确变体才传 `#variant`。Codex 只按模型目录中声明的档位传 `model_reasoning_effort` 和 `service_tier`，不把“标准”拼成未经支持的 CLI 参数。
 
 Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 禁用工具与扩展。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。

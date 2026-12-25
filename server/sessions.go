@@ -245,6 +245,7 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 			}
 		})
 	})
+	a.invalidateHost(p, "", bot, key)
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
 		a.cancelHost(p, endedTurn.String)

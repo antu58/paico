@@ -76,7 +76,7 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 	}
 	return "PAI_HOST_OFFLINE"
 }
-func (a *app) syncHosts(p actor) {
+func (a *app) userHosts(p actor) []*nodeConn {
 	a.nodesMu.Lock()
 	var list []*nodeConn
 	for _, n := range a.nodes {
@@ -85,7 +85,30 @@ func (a *app) syncHosts(p actor) {
 		}
 	}
 	a.nodesMu.Unlock()
-	for _, n := range list {
+	return list
+}
+
+// Revoke local process reuse even when there is no active turn to cancel.
+func (a *app) invalidateHost(p actor, node, bot, session string) {
+	for _, n := range a.userHosts(p) {
+		if node != "" && n.host.node != node {
+			continue
+		}
+		if bot != "" {
+			n.host.mu.Lock()
+			_, assigned := n.host.assigned[bot]
+			n.host.mu.Unlock()
+			if !assigned {
+				continue
+			}
+		}
+		if !n.sendHost(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) {
+			n.ws.Close()
+		}
+	}
+}
+func (a *app) syncHosts(p actor) {
+	for _, n := range a.userHosts(p) {
 		a.syncHost(context.Background(), n)
 	}
 }

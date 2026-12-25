@@ -370,6 +370,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 		}
 		b = a.hostBot(ctx, t, p, bot)
 	})
+	a.invalidateHost(p, "", bot, "")
 	a.syncHosts(p)
 	jsonOut(w, 200, b)
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -174,51 +173,44 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
-	if !e.supportsChat(ctx, managedVersion(ctx, e)) {
+	if e.managed == "pi-agent" {
+		_, ok, _ = c.toolbox.probePi(ctx, e)
+	} else {
+		ok = e.supportsChat(ctx, managedVersion(ctx, e))
+	}
+	if !ok || ctx.Err() != nil {
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
-	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
+	pool := &c.toolbox.pi
+	proc, err := pool.take(c, e, d)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, c.HostNode, c.HostModule)
-	cmd.Env = managedEnv(e)
-	cmd.Dir = dir
-	configureProcess(cmd)
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return "", err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err = cmd.Start(); err != nil {
-		return "", err
-	}
-	defer func() { in.Close(); cancel(); cmd.Wait() }()
-	enc := json.NewEncoder(in)
+	stop := context.AfterFunc(ctx, proc.cancel)
+	success := false
+	private := false
+	defer func() { pool.put(proc, stop() && ctx.Err() == nil && success) }()
+	enc := json.NewEncoder(proc.in)
 	if err = enc.Encode(map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}); err != nil {
 		return "", err
 	}
-	scan := bufio.NewScanner(out)
-	scan.Buffer(nil, protocol.MaxHostFrameBytes)
-	for scan.Scan() {
+	for frame := range proc.frames {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		var v struct {
 			protocol.ToolCallPayload
 			host.RuntimeFailure
 			Type, Text string
 		}
-		if json.Unmarshal(scan.Bytes(), &v) != nil {
+		if json.Unmarshal(frame, &v) != nil {
 			break
 		}
 		switch v.Type {
 		case "stream":
 			stream(v.Text)
 		case "tool":
+			private = private || v.Tool == "save_secret"
 			r, err := tool(v.ToolCallPayload)
 			if err != nil {
 				return "", err
@@ -229,6 +221,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		case "failure":
 			return "", v.RuntimeFailure
 		case "finish":
+			success = !private && strings.TrimSpace(v.Text) != "" && len(v.Text) < 128<<10
 			return v.Text, nil
 		default:
 			return "", os.ErrInvalid

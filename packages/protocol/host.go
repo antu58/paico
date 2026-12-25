@@ -16,6 +16,7 @@ const (
 	TurnOfferTimeout    = 3 * time.Second
 	MemoryReadTimeout   = 5 * time.Second
 
+	HostInvalidate = "host.invalidate"
 	HostSync       = "host.sync"
 	HostState      = "host.state"
 	PaiSetup       = "pai.setup"
@@ -128,16 +129,17 @@ type TurnReadyPayload = PaiPreparedPayload
 // no authority, credentials or memory are inferred from model input.
 type TurnStartPayload struct {
 	TurnEngine
-	Origin       string            `json:"origin"`
-	Profile      json.RawMessage   `json:"profile"`
-	History      []json.RawMessage `json:"history"`
-	Input        json.RawMessage   `json:"input"`
-	Resources    []json.RawMessage `json:"resources"`
-	AllowedTools []string          `json:"allowed_tools"`
-	MemoryRules  string            `json:"memory_rules,omitempty"`
-	Soul         string            `json:"soul,omitempty"`
-	MemoryMode   string            `json:"memory_mode"`
-	ExpiresAt    time.Time         `json:"expires_at"`
+	BotID, SessionID string            `json:"-"` // Local scope from the verified frame, never the prompt.
+	Origin           string            `json:"origin"`
+	Profile          json.RawMessage   `json:"profile"`
+	History          []json.RawMessage `json:"history"`
+	Input            json.RawMessage   `json:"input"`
+	Resources        []json.RawMessage `json:"resources"`
+	AllowedTools     []string          `json:"allowed_tools"`
+	MemoryRules      string            `json:"memory_rules,omitempty"`
+	Soul             string            `json:"soul,omitempty"`
+	MemoryMode       string            `json:"memory_mode"`
+	ExpiresAt        time.Time         `json:"expires_at"`
 }
 
 type TurnCancelPayload struct {

@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn, spawnSync} from 'node:child_process';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+
+const adapter=fileURLToPath(new URL('host.mjs',import.meta.url));
+function fixture(t,body,allowed_tools=[]){
+  const cwd=mkdtempSync(join(tmpdir(),'pai-pi-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'pi');
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('node:fs');
+const prompt=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').at(-1));
+const emit=row=>console.log(JSON.stringify(row));
+const end=(text,extra={})=>emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'thinking',thinking:'private'},{type:'text',text}],...extra}});
+${body}`,{mode:0o700});
+  const turn={engine:'pi-agent',input:{message:'hello'},memory_mode:'read_only',allowed_tools};
+  return {cwd,env:{PI_CODING_AGENT_DIR:cwd},timeout:4000,encoding:'utf8',input:JSON.stringify({executable,turn,memory:''})+'\n'};
+}
+
+test('Pi publishes stop before exit, not reasoning or text deltas',async t=>{
+  const opts=fixture(t,`emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'private'}});
+end('OK');setTimeout(()=>fs.writeFileSync('tail',''),500);`);
+  const p=spawn(process.execPath,[adapter],opts);
+  p.stdin.end(opts.input);
+  let output='',early;
+  for await(const data of p.stdout){
+    output+=data;
+    if(output.includes('finish'))early=!existsSync(join(opts.cwd,'tail'));
+  }
+  assert.deepEqual(output.trim().split('\n').map(JSON.parse),[{type:'stream',text:'OK'},{type:'finish',text:'OK'}]);
+  assert.equal(early,true);
+});
+
+test('Pi fails closed on partial calls, native tools, diagnostics and non-stop',t=>{
+  for(const body of [
+    `end('{"tool":"private",')`, `end('before {"tool":"private","args":{}}')`,
+    `end('private',{stopReason:'aborted'})`, `end('private',{stopReason:'length'})`,
+    `end('private',{errorMessage:'401 Unauthorized'})`, `end(' ')`,
+    `emit({type:'error',message:'private'});end('private')`,
+    `end('private',{content:[{type:'text',text:'private'},{type:'toolCall'}]})`,
+    `end('private',{content:[{type:'text',text:'private',hidden:true}]})`,
+    `emit({type:'message_update',assistantMessageEvent:{type:'error'}});end('private')`,
+    `end('private',{content:[{type:'tool_use'},{type:'text',text:'private'}]})`,
+    `end('private',{content:[{type:'thinking',thinking:'private'}]})`,
+  ]){
+    const r=spawnSync(process.execPath,[adapter],fixture(t,body));
+    assert.equal(r.status,1,body);
+    assert.doesNotMatch(r.stdout,/private|Unauthorized|stream|finish/);
+    assert.equal(JSON.parse(r.stdout).type,'failure');
+  }
+});
+
+test('Pi RPC waits for settlement on tools and rejects failed resets',t=>{
+  for(const mode of ['aborted','reset','native','pending','delayed']){
+    const opts=fixture(t,'',['list_tasks']);
+    const {executable}=JSON.parse(opts.input);
+    writeFileSync(executable,`#!${process.execPath}
+const emit=row=>console.log(JSON.stringify(row));
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,type}=JSON.parse(line);
+  if(type==='new_session')return emit({type:'response',id,command:type,success:true,data:{cancelled:true}});
+  emit({type:'response',id,command:type,success:true,data:{disposition:'started'}});
+  const mode='${mode}';
+  const text=mode==='delayed'?'OK':mode==='pending'?'{"tool":"private"':JSON.stringify({tool:'list_tasks',args:{}});
+  emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}});
+  if(mode==='native')emit({type:'tool_execution_start'});
+  emit({type:'agent_settled',aborted:mode==='aborted'});
+});`);
+    const r=spawnSync(process.execPath,[adapter,'--pi-rpc'],{...opts,input:opts.input+(mode==='delayed'?opts.input:'{"ok":true}\n')});
+    assert.equal(r.status,1,mode);
+    assert.doesNotMatch(r.stdout,/private/);
+    assert.deepEqual(r.stdout.trim().split('\n').map(s=>JSON.parse(s).type),mode==='delayed'?['stream','finish','failure']:mode==='reset'?['tool','failure']:['failure']);
+  }
+});
+
+test('Pi scoped core and exact discovery → use_action pass^3',t=>{
+  const allowed=['ask_task','list_tasks','read_memory_index','read_topic','resource_lease','publish_artifact','suggest_topic_split'];
+  for(let k=0;k<3;k++)for(const direct of [true,false]){
+    const opts=fixture(t,`const {contracts,tools,results}=prompt;
+if(!contracts['cards.send']||!contracts.read_memory_index||!contracts.suggest_topic_split||!contracts.list_tasks||!tools.includes('list_tasks')||
+   !tools.includes('topics.read')||!tools.includes('find_actions')||!tools.includes('use_action')||tools.includes('topics.send')||
+   contracts['topics.read']||contracts.publish_artifact||JSON.stringify(contracts).length>1750)process.exit(2);
+if(results.at(-1)?.ok)end('OK');
+else if(${direct})end(JSON.stringify({tool:'read_memory_index',args:{}}));
+else if(!results.length)end(JSON.stringify({tool:'find_actions',args:{query:'topics.read'}}));
+else if(results[0]['topics.read']?.properties&&!results[0]['resources.lease'])end(JSON.stringify({tool:'use_action',args:{action:'topics.read',input:{topic:'a'}}}));`,allowed);
+    const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n'});
+    assert.equal(r.status,0,r.stdout);
+    const [tool,stream,finish]=r.stdout.trim().split('\n').map(JSON.parse);
+    assert.equal(tool.tool,direct?'read_memory_index':'read_topic');
+    assert.deepEqual(tool.args,direct?{}:{topic:'a'});
+    assert.equal(stream.text,'OK');assert.equal(finish.type,'finish');
+  }
+  for(const [tool,args] of [['find_actions',{query:'topics.send'}],['use_action',{action:'topics.send',input:{}}],['use_action',{action:'cards.send',input:{to:'device:desk'}}],['use_action',{action:'remember_fact',input:{fact:'private'}}]]){
+    const opts=fixture(t,`end(${JSON.stringify(JSON.stringify({tool,args}))})`,[...allowed,'remember_fact']);
+    const r=spawnSync(process.execPath,[adapter],opts);
+    assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');
+  }
+});

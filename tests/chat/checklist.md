@@ -18,6 +18,9 @@
 
 ## 对话与画布
 
+- [自动] `node --test runtime/bot-runtime/host-pi.test.mjs`：Pi 完整成功正文在退出前只发布一次；截断或包裹的 JSON 工具请求、推理块、异常、空回复、原生工具均不可见。首轮仅授权索引与核心契约；三次独立回放直调与查后调用，拒绝未授权发现、越权目标和记忆写入。
+- [自动] `TestPiHostPool`、`TestHostLoop` 与 `TestHostInvalidate`：同用户、派派、会话、权限、模型档位和工作区才复用 Pi，重置上下文；取消、超时、异常、撤权、删除与切换立即失效，空闲超期和容量淘汰必须清理进程与目录。
+
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-1`（需独立观测器）核验指定宿主引擎与模型的短问答结果与独立 `executions` 记录一致。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-2` 验证同投递键重放只回复一次、同键异体 409 冲突拒绝且另一会话不可见。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-3` 验证联网检索同时命中独立 `search_sources` URL 与独占合成页正文隐藏码。
