@@ -87,6 +87,19 @@ class SeatLoginTest {
         assertEquals(2, paths.count { it == "/api/v1/test" })
     }
 
+    @Test fun seatPostIsNeverReplayed() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setResponseCode(204))
+            val http = HttpTransport(Gateway(server.url("/").toString()))
+            val failure = runCatching {
+                http.send("$SEAT_PATH/cancel", "POST", "{}", mapOf("Cache-Control" to "no-store"))
+            }.exceptionOrNull()
+            assertEquals(503, (failure as ApiFailure).status)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun subscriptionUsesOnlyExactStaticMethodAndPath() = runBlocking {
         val route = "/api/example"
         val allowed = setOf("GET $route", "POST $route/check")

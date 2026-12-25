@@ -234,10 +234,12 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                path.startsWith(SEAT_PATH) || nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
+                nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
                     method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
+                path == SEAT_PATH || path.startsWith("$SEAT_PATH/") ||
+                    seatSubscriptionRequests.permitsSubscription(path, method) -> noReplayHttp
                 toolRequest -> toolsHttp
                 path.endsWith("/chat") -> chatHttp
                 else -> http
@@ -781,7 +783,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         val subscription = seatSubscriptionRequests.permitsSubscription(path, method)
         val sensitive = subscription || owner != null || path == "/api/me" || path.endsWith("/chat") ||
             (method == "PATCH" && body?.has("chat") == true)
-        val login = if (subscription) pendingSeat ?: throw CancellationException() else null
+        val login = if (subscription && restricted) pendingSeat ?: throw CancellationException() else null
         return authorized(!sensitive || method == "GET" && !path.nodeMaintenance(), if (subscription) ownerGeneration else owner, path, method) { token ->
             if (login != null && !login.pending) throw CancellationException()
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
