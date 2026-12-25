@@ -1,11 +1,11 @@
-import { PaiStatus } from "./PaiPresence";
+import { PaiStatus, usePaiPresence } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {api} from "../api";
 import {canSubmitChat} from "../api/hostMode";
 import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostValue} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
-import type { LiveChatStore } from "../api/chatStreams";
+import { waitingForDecision, type LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
 import { composerKey, composerPlatform } from "./composerKeys";
@@ -84,7 +84,7 @@ import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
-import { attachmentErrorMessage, imageMimeTypes, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
+import { attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { CanvasResource } from "./CanvasResource";
 import { MessageResource } from "./MessageResource";
@@ -101,6 +101,31 @@ const messageClocks = {
   zh: new Intl.DateTimeFormat("zh-CN", {hour: "2-digit", minute: "2-digit"}),
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
+
+function ThinkingTime({since,zh}:{since:number;zh:boolean}) {
+  const [seconds,setSeconds]=useState(0);
+  const label=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    let timer:number;
+    const tick=()=>{
+      const elapsed=performance.now()-since;
+      const whole=Math.floor(elapsed/1000);
+      setSeconds(whole);
+      timer=window.setTimeout(tick,Math.ceil(Math.max(3,whole+1)*1000-elapsed));
+    };
+    const observer=typeof IntersectionObserver!=="undefined" && new IntersectionObserver(entries=>{
+      clearTimeout(timer);
+      if(label.current && entries.at(-1)?.isIntersecting)tick();
+    });
+    if(observer)observer.observe(label.current!.parentElement!);
+    else tick();
+    return ()=>{clearTimeout(timer);if(observer)observer.disconnect();};
+  },[since]);
+  const units=zh?[" 小时"," 分"," 秒"]:["h","m","s"];
+  const duration=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+    .map((n,i)=>n?n+units[i]:"").filter(Boolean).join(" ");
+  return <small ref={label} className="thinking-time" aria-hidden="true">{seconds>=3 && (zh?"已思考 ":"Thinking · ")+duration}</small>;
+}
 
 function SendFailure({reason,offline,zh,retry,authorized}:{authorized:boolean;reason:LocalTurn["failed"];offline?:boolean;zh:boolean;retry:()=>void}) {
   const [confirming,setConfirming]=useState(false);
@@ -473,7 +498,7 @@ export function BotView({
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
-  stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; reply: string };
+  stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; thinkingSince?: number; reply: string };
   userAvatarUrl?: string | null;
   userName?: string;
 }) {
@@ -525,9 +550,8 @@ export function BotView({
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
-  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && !session?.messages.some(m =>
-    (m.turn_id === turn || m.activity_turn_id === turn) && !m.card_status &&
-    (m.execution_route || (m.question_card && m.question_card.kind !== "bot-collaboration")));
+  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && session && !waitingForDecision(session,turn);
+  const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
     if (!activeTurn) return;
@@ -790,7 +814,7 @@ export function BotView({
     if(!sameHost){fileInput.current?.click();return;}
     if(bridge?.pickChatFiles)void addNativeFiles(bridge.pickChatFiles);
   }
-  function dropFiles(files:File[]) {
+  function attachFiles(files:File[]) {
     if(!sameHost){void addFiles(files);return;}
     if(bridge?.inspectLocalPaths)void addNativeFiles(()=>bridge.inspectLocalPaths!(files));
   }
@@ -821,7 +845,11 @@ export function BotView({
       <div className="assistant-message" data-live-stream="true">
         <Avatar bot={bot} variant="circle" size={36} />
         <div className="message-content">
-          <div className="message-author">{memberDisplayName(bot,lang)}</div>
+          <div className="message-author">{waiting ? <>
+            <span>{memberDisplayName(bot,lang)}</span>
+            {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
+              <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
+          </> : memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
           </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
@@ -1071,7 +1099,7 @@ export function BotView({
             className={"composer"+(dragging?" composer-dragging":"")}
             onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect=composerDisabled?"none":"copy";if(!composerDisabled)setDragging(true);}}}
             onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false);}}
-            onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();setDragging(false);dropFiles(Array.from(e.dataTransfer.files));}}}
+            onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();setDragging(false);attachFiles(Array.from(e.dataTransfer.files));}}}
             onSubmit={(e) => {
               e.preventDefault();
               void submit();
@@ -1099,9 +1127,15 @@ export function BotView({
               }}
               rows={2}
               onPaste={e=>{
-                const files=Array.from(e.clipboardData.items||[]).filter(item=>item.kind==="file"&&imageMimeTypes.has(item.type)).flatMap(item=>{const file=item.getAsFile();return file?[file]:[]});
-                if(!files.length)files.push(...Array.from(e.clipboardData.files||[]).filter(isChatImage));
-                if(files.length){e.preventDefault();dropFiles(files);}
+                // A file selection can also advertise text and a preview image.
+                const files=Array.from(e.clipboardData.files??[]);
+                if(!files.length){
+                  for(const item of e.clipboardData.items??[]){
+                    const file=item.kind==="file" && item.getAsFile();
+                    if(file)files.push(file);
+                  }
+                }
+                if(files.length){e.preventDefault();attachFiles(files);}
               }}
               onKeyDown={(e) => {
                 if (mentions.handleKey(e)) return;

@@ -54,8 +54,10 @@ if (action==="boundary") messages.push(
 const fixtures = require("../../../../packages/protocol/testdata/host-v1/http.json");
 const workspace = fixtures.complete.body;
 const workers = [];
+let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="device") {
+if (action==="thinking") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
+if (action==="device" || action==="thinking") {
   mine.content=t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
@@ -100,6 +102,7 @@ const server = createServer(async (req,res)=>{
     messages[1].card_status=action==="grant"?"confirmed":"denied";
     return json({session_id:"chat",proposal_id:"proposal",status:messages[1].card_status});
   }
+  if (action==="thinking" && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
     if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
@@ -111,7 +114,7 @@ const server = createServer(async (req,res)=>{
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
     const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
-    return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:"Mia",avatar:"mascot:A1",skill_ids:[]}],
+    return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
       tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
   if(action==="receipt" && path==="/api/v1/sessions/chat/messages"){
@@ -238,6 +241,26 @@ async function verify(page,shot) {
     const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+  }
+  if (action==="thinking") {
+    const dots=loc(".stream-thinking"),timer=loc(".message-author .thinking-time");
+    await dots.waitFor();
+    await page.waitForFunction(()=>document.fonts.status==="loaded");
+    const before=await dots.boundingBox();
+    emit("chat.stream.start",{seq:0});
+    await shot("before");
+    assert.equal(await timer.isVisible(),false);
+    await timer.filter({hasText:t("已思考 3 秒","Thinking · 3s")}).waitFor();
+    assert.deepEqual(await dots.boundingBox(),before);
+    const name=await loc("[data-live-stream] .message-author > span").boundingBox(),time=await timer.boundingBox();
+    assert.ok(Math.abs(time.y+time.height/2-name.y-name.height/2)<1 && Math.abs(time.x-name.x-name.width-9)<1);
+    assert.equal(await timer.getAttribute("aria-hidden"),"true");
+    await shot("thinking");
+    const delta=t("我查到了项目目录。","I found the project folder.");
+    emit("chat.stream.delta",{seq:1,delta});
+    await loc("[data-live-stream] .markdown").filter({hasText:delta}).waitFor();
+    assert.equal(await dots.count()+await timer.count(),0);
+    return shot("first");
   }
   if (action==="device") {
     const dots=loc(".stream-thinking"),bubble=loc("[data-live-stream=true]"),stop=loc(".stop-response");
@@ -571,7 +594,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["device","failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["thinking","device","failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -619,6 +642,18 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
       localStorage.setItem("skiff.theme",theme);
       localStorage.setItem("skiff.language",lang);
     },{theme,lang});
+    if(action==="thinking") {
+      const png=require("node:fs").readFileSync(resolve(__dirname,"../../../../packages/jelly-avatar/first-pai.png"),"base64");
+      avatar=await page.evaluate(async png=>{
+        const image=new Image();
+        image.src="data:image/png;base64,"+png;
+        await image.decode();
+        const canvas=document.createElement("canvas");
+        canvas.width=canvas.height=128;
+        canvas.getContext("2d").drawImage(image,0,0,128,128);
+        return "jelly:1:6068DE:0:3300:1600:"+canvas.toDataURL().split(",")[1];
+      },png);
+    }
     await signIn(page,"one");
     await page.reload();
     await page.locator('[data-auth-state="signed-in"]').waitFor();

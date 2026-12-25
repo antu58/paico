@@ -10,6 +10,22 @@ const session={...emptySession("s","b"),status:"running" as const,active_turn_id
 const workspace={...previewSeed(),sessions:[session]};
 
 describe("cross-device streamed replies",()=>{
+  it("never invents thinking time from a summary, snapshot, gap or late replay",()=>{
+    const row={session_id:"s",bot_id:"b",turn_id:"turn",seq:0,text:""};
+    const empty:LiveChats=new Map();
+    const clock=(chats:LiveChats)=>conversationReply(chats,session)?.thinkingSince;
+    expect(clock(empty)).toBeUndefined();
+    const cold=applyActiveStreams(empty,empty,[row],startedAt);
+    expect(clock(applyStreamEvent(cold,piece("start",0)))).toBeUndefined();
+    const live=applyStreamEvent(empty,piece("start",0));
+    expect(clock(live)).toEqual(expect.any(Number));
+    expect(clock(applyStreamEvent(live,piece("start",0)))).toBe(clock(live));
+    const gap=applyStreamEvent(live,piece("delta",3,{delta:"late"}));
+    expect(clock(gap)).toBeUndefined();
+    expect(clock(applyActiveStreams(gap,gap,[{...row,seq:3}],startedAt))).toBeUndefined();
+    for(const status of ["failed","completed","canceled"])
+      expect(clock(applyStreamEvent(live,piece("end",1,{status})))).toBeUndefined();
+  });
   it("routes 100 deltas only to the same session and turn",()=>{
     const store=new LiveChatStore();
     store.update(applyStreamEvent(store.current,piece("delta",1,{delta:"first"})));

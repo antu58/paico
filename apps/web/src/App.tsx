@@ -33,7 +33,7 @@ import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
 import {applyResourceCard} from "./api/messageResources";
 import {replySource} from "./api/chatReply";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
-import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
+import {applyActiveStreams,applyStreamEvent,pauseThinking,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
 import {
   type Action,
   type Bot,
@@ -580,6 +580,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     };
     let restoring:AbortController|undefined, restoreAgain=false;
+    let connected=false;
+    const tracking=()=>(api.mode==="preview" || connected) && !document.hidden && navigator.onLine!==false;
+    const pause=()=>updateLiveChats(pauseThinking(liveChatsRef.current));
     const restoreStreams=()=>{
       if(!api.activeStreams||!isCurrent())return;
       if(restoring){restoreAgain=true;return;}
@@ -587,7 +590,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const before=liveChatsRef.current,at=new Date().toISOString();
       void api.activeStreams(attempt.signal).then(rows=>{
         if(!isCurrent()||attempt.signal.aborted)return;
-        const next=applyActiveStreams(liveChatsRef.current,before,rows,at);
+        const next=applyActiveStreams(liveChatsRef.current,before,rows,at,tracking() && !restoreAgain);
         updateLiveChats(next);
         for(const [id,chat] of next)if(!chat.closed&&chat!==before.get(id))sessionIds.add(id);
         if(sessionIds.size)schedule();
@@ -608,12 +611,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     let streamController:AbortController|undefined;
     let lastForeground=-Infinity, immediatePending=false;
-    const offline=()=>{
-      lastForeground=-Infinity;
+    const lost=()=>{
+      connected=false;
+      pause();
       setReadyAccount(undefined);
     };
+    const offline=()=>{lastForeground=-Infinity;lost();};
     const disconnectStream=()=>{
-      setReadyAccount(undefined);
+      lost();
       streamController?.abort();
     };
     const restartStream=()=>{
@@ -624,13 +629,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         onChange(event);
       },()=>{
         if(attempt.signal.aborted||!isCurrent())return;
-        setReadyAccount(undefined);
+        lost();
       },()=>{
-        if(!attempt.signal.aborted&&isCurrent()&&navigator.onLine!==false)setReadyAccount(state.account!.user_id);
+        if(!attempt.signal.aborted&&isCurrent()&&navigator.onLine!==false){
+          connected=true;
+          setReadyAccount(state.account!.user_id);
+        }
       });
     };
     const foreground=()=>{
-      if(document.hidden){lastForeground=-Infinity;return;}
+      if(document.hidden){lastForeground=-Infinity;pause();return;}
       if(!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
       retryDelay=100;
@@ -656,7 +664,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       else if(event.type.startsWith("chat.stream.")){
         const parsed=streamEvent(event);
         if(!parsed)return;
-        const previous=liveChatsRef.current,next=applyStreamEvent(previous,event);
+        const previous=liveChatsRef.current,next=applyStreamEvent(previous,event,tracking());
         updateLiveChats(next);
         const current=next.get(parsed.session_id);
         if(current?.gap||(current&&current.turn_id!==parsed.turn_id&&!current.retired?.includes(parsed.turn_id)&&!parsed.ended))restoreStreams();

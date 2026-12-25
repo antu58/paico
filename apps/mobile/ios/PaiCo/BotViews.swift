@@ -731,6 +731,13 @@ struct BotChat: View {
                                                 Text(bot.displayName(chinese: p.chinese))
                                                     .font(.caption.weight(.medium))
                                                     .foregroundStyle(SkiffTheme.muted)
+                                                    .lineLimit(message.id == waiting?.id || message.id == live?.id ? 1 : nil)
+                                                if message.id == waiting?.id, phase == .active, let entry,
+                                                   entry.stream.turn_id == session.active_turn_id, entry.stream.bot_id == bot.id,
+                                                   !state.stoppingTurns.contains(entry.stream.turn_id), !state.stoppingSessions.contains(session.id),
+                                                   state.paiPresence(bot)?.offline != true, case .running(let start) = entry.thinking {
+                                                    ThinkingTime(start: start, chinese: p.chinese)
+                                                }
                                             }
                                             questionBadge(message, in: session)
                                             if message.interrupted == true {
@@ -1318,7 +1325,37 @@ private struct ChatThinkingLabel: View {
     }
 }
 
+private struct ThinkingTime: View {
+    let start: ContinuousClock.Instant
+    let chinese: Bool
+    @State private var now = ContinuousClock.now
+
+    var body: some View {
+        Text(ChatThinking.elapsed(now - start, chinese: chinese) ?? "")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(SkiffTheme.weak)
+            .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+            .accessibilityHidden(true)
+            .task(id: start) {
+                while !Task.isCancelled {
+                    now = .now
+                    let next = max(3, (now - start).components.seconds + 1)
+                    do { try await Task.sleep(until: start + .seconds(next), clock: .continuous) } catch { return }
+                }
+            }
+    }
+}
+
 enum ChatThinking {
+    static func elapsed(_ duration: Duration, chinese: Bool) -> String? {
+        let seconds = duration.components.seconds
+        guard seconds >= 3 else { return nil }
+        let units = chinese ? [" 小时", " 分", " 秒"] : ["h", "m", "s"]
+        let values = [seconds / 3600, seconds / 60 % 60, seconds % 60]
+        return (chinese ? "已思考 " : "Thinking · ") + zip(values, units)
+            .compactMap { $0 > 0 ? "\($0)\($1)" : nil }.joined(separator: " ")
+    }
+
     static func dots(elapsed: TimeInterval) -> Int { Int(max(0, elapsed) / 0.45) % 3 + 1 }
 }
 

@@ -10,6 +10,8 @@
 - [实拍复核] `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在 iPhone、iPad 分栏逐图核对中英深浅色和大字，胶囊相对聊天列居中、三类或宽度不足时汇总并可换行，无截断、操作、顶部提示或遮挡输入框。
 - [人工必核] 开启旁白读出窄屏汇总胶囊，确认依次报出完整的添加、更正和移除数量且没有按钮动作。上翻历史时收到更新，阅读位置不跳底，草稿与输入焦点不变。
 - [自动] `PaiCoTests/WorkspaceDeltaStreamTests/testBodyOnlyDeltasDoNotPublishWorkspace` 与 `testDeviceWork` 验证连续 100 个流正文增量不触发工作台重刷、设备执行期无空头像与三点占位。
+- [自动] `PaiCoTests/WorkspaceDeltaStreamTests/testThinkingTime` 和 `testThinkingScope` 用可控单调时钟回放排队、空快照、有效开始、重复帧、2.999 / 3 秒、整分与小时、断流和后台恢复、切话题与账号、首字后清空、失败、取消、完成、待确认和设备运行。仅有效开始至首字显示用时，缺开始信号或恢复时序号跳变不补算，卡片结束不恢复旧计时。
+- [实拍复核] `PaiCoTests/HostSetupTests/testThinkingAppearance` 使用独立包 `SKIFF_BUNDLE_ID=com.paico.app.uitest.thinking886` 与合成消息，在 iPhone 和 iPad 逐图核对中英文深浅、窄窗大字和长名称。3 秒前仅有头像、名称和三点，计时在名称右侧单行弱灰显示，换秒不改变高度，首字原位替换三点并撤掉用时，普通时间留在消息下方。
 - [自动] `PaiCoTests/ChatReplyTests/testRetryAndAdmission`、`test710KeyLookupAndLegacyPaging` 与 `testEarlyAdmissionKeepsNewDraft` 验证精确查键对账、401 不重放及迟到回执不清除同文新稿。
 - [自动] `PaiCoTests/ModelSettingsTests/testFastIcon`、`testModelBrand` 与 `HostSetupTests/testConcreteChatModel` 验证八品牌矢量标与快速闪电显示契约。
 - [自动] `PaiCoTests/PaiCoTests/testSendKeepsRichHistoryVisibleUntilFirstToken` 与 `testLocalMessageDates` 验证 48 条混排长历史发送零白屏及本地跨日时间规则。

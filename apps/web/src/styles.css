@@ -1284,6 +1284,15 @@ code {
   color: var(--muted);
   margin: 4px 0 8px;
 }
+[data-live-stream] .message-author { flex-wrap: nowrap; }
+[data-live-stream] .message-author > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-author .thinking-time {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text-3) 90%, var(--bg));
+}
+.message-author .thinking-time:empty { display: none; }
 .message-author small {
   font-size: 11px;
   color: var(--muted);

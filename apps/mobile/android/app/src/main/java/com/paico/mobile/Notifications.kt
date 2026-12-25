@@ -87,17 +87,28 @@ internal data class LiveChatStream(val sessionId: String, val botId: String, val
 }
 internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap(), private val retired: List<String> = emptyList()) {
     data class Entry(val stream: LiveChatStream, val ended: Boolean = false, val pending: Map<Int, String> = emptyMap(),
-                     val messageId: String? = null, val showedBody: Boolean = false) {
+                     val messageId: String? = null, val showedBody: Boolean = false,
+                     val thinkingSince: Long? = null, val pausedMillis: Long? = null) {
         val needsRecovery get() = pending.isNotEmpty()
         fun drain(): Entry {
             var sequence = if (stream.seq < 0 && 1 in pending) 0 else stream.seq
             val text = StringBuilder(stream.text)
             val remaining = pending.filterKeys { it > sequence }.toMutableMap()
             while (remaining.containsKey(sequence + 1)) text.append(remaining.remove(++sequence))
-            return copy(stream = stream.copy(seq = sequence, text = text.toString()), pending = remaining, showedBody = showedBody || text.isNotBlank())
+            val body = showedBody || text.isNotBlank()
+            val waiting = !body && !ended && remaining.isEmpty()
+            return copy(stream = stream.copy(seq = sequence, text = text.toString()), pending = remaining, showedBody = body,
+                thinkingSince = thinkingSince.takeIf { waiting }, pausedMillis = pausedMillis.takeIf { waiting })
         }
     }
-    fun accept(event: WorkspaceEvent): LiveChatStreams {
+    fun pauseThinking(now: Long) = copy(entries = entries.mapValues { (_, entry) ->
+        // A second disconnect also invalidates an in-flight recovery read.
+        if (entry.thinkingSince == null && entry.pausedMillis == null) entry
+        else entry.copy(thinkingSince = null, pausedMillis = entry.pausedMillis ?: entry.thinkingSince?.let { now - it })
+    })
+
+    // Only a live, authenticated start can supply an origin. A snapshot has no start time.
+    fun accept(event: WorkspaceEvent, now: Long? = null): LiveChatStreams {
         val p = event.payload
         val session = p.str("session_id").takeIf { it == event.resourceId && it.isNotBlank() } ?: return this
         val bot = p.str("bot_id").takeIf { it.isNotBlank() } ?: return this
@@ -114,11 +125,14 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
         var next = state.entries[session] ?: Entry(LiveChatStream(session, bot, turn, -1, ""))
         if (next.ended || next.stream.botId != bot) return this
         next = when (event.type) {
-            "chat.stream.start" -> if (seq == 0 && next.stream.seq < 0) next.copy(stream = next.stream.copy(seq = seq)) else return this
+            "chat.stream.start" -> if (seq == 0 && next.stream.seq < 0) next.copy(
+                stream = next.stream.copy(seq = seq), thinkingSince = now) else return this
             "chat.stream.delta" -> if (seq > next.stream.seq && seq !in next.pending && next.pending.size < 256 && p.has("delta"))
-                next.copy(pending = next.pending + (seq to p.str("delta"))) else return this
+                next.copy(pending = next.pending + (seq to p.str("delta")), pausedMillis = null) else return this
             "chat.stream.snapshot" -> if (seq >= next.stream.seq && p.has("text"))
-                next.copy(stream = next.stream.copy(seq = seq, text = p.str("text"))) else return this
+                next.copy(stream = next.stream.copy(seq = seq, text = p.str("text")),
+                    thinkingSince = next.thinkingSince.takeIf { seq <= next.stream.seq + 1 },
+                    pausedMillis = next.pausedMillis.takeIf { seq == next.stream.seq }) else return this
             "chat.stream.end" -> {
                 if (seq < next.stream.seq) return this
                 val messageId = p.str("message_id").ifBlank { null }
@@ -138,21 +152,26 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
                 if (current != previous[id]) return@forEach
                 state = state.retire(id)
             }
+            // A changed prefix may have already shown text and then replaced it.
+            if (current?.stream == stream) return@forEach
             val next = state.entries[id] ?: Entry(stream)
             if (!next.ended && stream.seq >= next.stream.seq)
-                state = state.copy(entries = state.entries + (id to next.copy(stream = stream).drain()))
+                state = state.copy(entries = state.entries + (id to next.copy(
+                    stream = stream, thinkingSince = null, pausedMillis = null).drain()))
         }
         val active = streams.map { it.sessionId }.toSet()
         previous.forEach { (id, before) ->
             if (id !in active && state.entries[id] == before)
-                state = state.copy(entries = state.entries + (id to before.copy(ended = true)))
+                state = state.copy(entries = state.entries + (id to before.copy(ended = true, thinkingSince = null, pausedMillis = null)))
         }
         return state
     }
     val activeTurns get() = entries.mapValues { it.value.stream.turnId }
     val terminalTurns get() = entries.filterValues { it.ended }.mapValues { it.value.stream.turnId }
     fun reconcile(sessions: List<Conversation>, endedBeforeRequest: Map<String, String>,
-                  checkedTurns: Map<String, String> = emptyMap(), changedSessions: Set<String>? = null): LiveChatStreams {
+                  checkedTurns: Map<String, String> = emptyMap(), changedSessions: Set<String>? = null,
+                  recovered: Map<String, Entry> = emptyMap(), now: Long? = null,
+                  blocked: (Conversation) -> Boolean = { false }): LiveChatStreams {
         var state = this
         entries.forEach { (id, entry) ->
             val turn = entry.stream.turnId
@@ -162,6 +181,17 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
             // frame was lost (failure, cancellation or deletion).
             val closed = checkedTurns[id] == turn && (changedSessions == null || id in changedSessions) && session?.activeTurnId != turn
             if (persisted || closed || (entry.ended && endedBeforeRequest[id] == turn)) state = state.retire(id)
+            else if (session != null && (entry.thinkingSince != null || entry.pausedMillis != null)) {
+                val next = when {
+                    session.botId != entry.stream.botId || waitingRow(session, blocked(session)) == null ->
+                        entry.copy(thinkingSince = null, pausedMillis = null)
+                    // Both the stream and the workspace (including decisions) must still match.
+                    entry.pausedMillis != null && recovered[id] === entry && now != null && session.activeTurnId == turn ->
+                        entry.copy(thinkingSince = now - entry.pausedMillis, pausedMillis = null)
+                    else -> return@forEach
+                }
+                state = state.copy(entries = state.entries + (id to next))
+            }
         }
         return state
     }

@@ -9358,9 +9358,9 @@ final class LiveGatewayTests: XCTestCase {
     }
 }
 
-private extension XCTestCase {
-    func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil) throws -> WorkspaceEvent {
-        var payload: [String: Any] = ["session_id": "s", "bot_id": "b", "turn_id": turn, "seq": seq]
+extension XCTestCase {
+    func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil, bot: String = "b") throws -> WorkspaceEvent {
+        var payload: [String: Any] = ["session_id": "s", "bot_id": bot, "turn_id": turn, "seq": seq]
         if let delta { payload["delta"] = delta }
         if let text { payload["text"] = text }
         if let status { payload["status"] = status }
@@ -9372,6 +9372,93 @@ private extension XCTestCase {
 }
 
 final class WorkspaceDeltaStreamTests: XCTestCase {
+    func testThinkingTime() throws {
+        let start = ContinuousClock.now
+        var streams = LiveChatStreams()
+        var empty = LiveChatStream(session_id: "s", bot_id: "b", turn_id: "turn", seq: 0, text: "")
+        streams.restore([empty], previous: [:])
+        XCTAssertNil(streams.entries["s"]?.thinking)
+        streams = LiveChatStreams()
+        let first = try streamEvent("start", 0)
+        XCTAssertTrue(streams.event(first, start: start))
+        XCTAssertFalse(streams.event(first, start: start + .seconds(2)))
+        XCTAssertEqual(streams.entries["s"]?.thinking, .running(start))
+        XCTAssertNil(ChatThinking.elapsed(.milliseconds(2999), chinese: true))
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(3), chinese: true), "已思考 3 秒")
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(12), chinese: false), "Thinking · 12s")
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(60), chinese: true), "已思考 1 分")
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(83), chinese: true), "已思考 1 分 23 秒")
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(3600), chinese: true), "已思考 1 小时")
+        XCTAssertEqual(ChatThinking.elapsed(.seconds(3683), chinese: false), "Thinking · 1h 1m 23s")
+        streams.pauseThinking(at: start + .seconds(2))
+        streams.pauseThinking(at: start + .seconds(7))
+        XCTAssertEqual(streams.entries["s"]?.thinking, .paused(.seconds(2)))
+        let paused = streams.entries
+        streams.restore([empty], previous: paused)
+        XCTAssertEqual(streams.entries["s"]?.thinking, .paused(.seconds(2)))
+        streams.resumeThinking(previous: paused, at: start + .seconds(12))
+        XCTAssertEqual(streams.entries["s"]?.thinking, .running(start + .seconds(10)))
+        streams.pauseThinking(at: start + .seconds(13))
+        empty.seq = 2
+        let secondPause = streams.entries
+        streams.restore([empty], previous: secondPause)
+        streams.resumeThinking(previous: secondPause, at: start + .seconds(18))
+        XCTAssertNil(streams.entries["s"]?.thinking)
+        for status in ["failed", "canceled", "completed"] {
+            streams = LiveChatStreams()
+            XCTAssertTrue(streams.event(first, start: start))
+            XCTAssertTrue(streams.event(try streamEvent("end", 1, status: status)))
+            XCTAssertNil(streams.entries["s"]?.thinking)
+            XCTAssertFalse(streams.event(first, start: start))
+        }
+    }
+
+    @MainActor func testThinkingScope() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        app.workspace.account = Account(subject: "test", user_id: "account")
+        app.notificationReady = true
+        var chat = Conversation(id: "s", botID: "b")
+        chat.active_turn_id = "turn"
+        chat.messages = [.init(user: true, content: "Queued")]
+        chat.messages[0].status = "queued"
+        app.conversations = [chat, Conversation(id: "topic", botID: "b")]
+        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0))
+        let first = try XCTUnwrap(app.liveChatStreams.entries["s"]?.thinking)
+        app.activeConversation = "topic"
+        XCTAssertNil(app.liveChatStreams.entries["topic"]?.thinking)
+        app.activeConversation = "s"
+        XCTAssertEqual(app.liveChatStreams.entries["s"]?.thinking, first)
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: " "))
+        XCTAssertEqual(app.liveChatStreams.entries["s"]?.thinking, first)
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "首"))
+        await app.receiveWorkspaceEvent(try streamEvent("snapshot", 3, text: ""))
+        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0, turn: "card"))
+        XCTAssertNotNil(app.liveChatStreams.entries["s"]?.thinking)
+        app.notificationReady = false
+        let paused = app.liveChatStreams.entries
+        app.notificationReady = true
+        app.liveChatStreams.restore(paused.values.map(\.stream), previous: paused)
+        var card = ChatMessage(id: "pending", user: false, content: "")
+        card.question_card = .init(kind: "item-decision", title: "", name: "", description: "", fields: [])
+        card.activity_turn_id = "card"
+        app.conversations[0].messages.append(card)
+        app.liveChatStreams.resumeThinking(previous: paused)
+        app.conversations[0].messages.removeLast()
+        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0, turn: "device"))
+        app.workspace.workers = [Worker(id: "w", bot_id: "b", task: "", status: "running", node_id: "n", engine: "", log_summary: "", session_id: "s")]
+        app.workspace.workers = []
+        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0, turn: "last"))
+        await app.setSceneActive(false)
+        guard case .paused = app.liveChatStreams.entries["s"]?.thinking else { return XCTFail("Background must pause") }
+        app.workspace.account = Account(subject: "other", user_id: "other")
+        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+    }
+
     @MainActor func testPreviewChatQueueStopAndInterruptPreserveBackgroundTasks() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)

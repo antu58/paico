@@ -4,6 +4,8 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/web test -- App.test.tsx chatStreams.test.ts -t 'thinking time|waiting dots|thinking after device'` 用单调假钟验证仅收到本轮开始后满 3 秒在名称右侧显示，整分、跨分、跨小时、重放、切会话、断线续计、排队、缺起点、首字、待确认、停止与失败；每秒不重刷消息、不滚动、不发请求。
+- [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、名右约 9 px，长名称让位，首字后无计时，头像、气泡、底部时间与操作不移位。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对固定主会话与当前话题、建派、详情、通知的顺序及图标尺寸，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
@@ -37,6 +39,13 @@
 
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 核对真实 Chrome、Electron 宽窄中英深浅图。侧栏选中和红点各归一行，宽屏主会话与当前话题并列，信息与话题侧栏不盖聊天，窄屏无切换器。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
 - [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，话题行展示草稿且不重复排序，验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
+
+## 聊天输入框粘贴文件
+
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'desktop local file references|keeps archive read-only'` 核对多格式粘贴优先取文件列表一次，列表为空时可从文件项取回单个文件或截图。沿用拖入的同机引用、目录、去重、移除、跨机传输、数量限制和失败提示，迟到结果不进入新会话，归档不显示输入框。
+- [自动] `npm --prefix apps/web test -- ChatAttachments.test.tsx` 核对切换账号后旧附件回执失效、图片预览与发送、空文件与超大附件拒绝。
+- [实拍复核] `tests/chat/ui/paste-files.audit.cjs` 在隔离 Chrome 和 Electron 回放合成粘贴，逐张检查宽窄、深浅、中英文的粘贴前后、移除和失败提示，引用、正文、选区和原附件保留，卡片不遮挡发送钮，确认发送前没有新消息。
+- [人工必核] 在独占测试桌面使用自造文件，从 macOS Finder 按 ⌘V、Windows 资源管理器和支持文件复制的 Linux 文件管理器按 Ctrl+V，另试系统粘贴菜单。单选和多选（含空格、中英文、图片）均只加入一次，其他编辑器保持原行为。纯文本、路径、file:// 和网址只粘贴文字，不读取文件。浏览器仅处理实际提供的文件对象。
 
 ## 文件引用与全屏阅读
 

@@ -235,9 +235,13 @@ final class StreamSignal: ObservableObject, Equatable {
 }
 
 struct LiveChatStreams: Equatable {
+    enum Thinking: Equatable {
+        case running(ContinuousClock.Instant), paused(Duration)
+    }
     struct Entry: Equatable {
         let signal = StreamSignal()
         var stream: LiveChatStream
+        var thinking: Thinking?
         var visible: Bool { stream.text.contains { !$0.isWhitespace } }
         var ended = false
         var messageID: String?
@@ -248,7 +252,7 @@ struct LiveChatStreams: Equatable {
     private(set) var entries: [String: Entry] = [:]
     private var retired: [String] = []
 
-    mutating func event(_ event: WorkspaceEvent) -> Bool {
+    mutating func event(_ event: WorkspaceEvent, start: ContinuousClock.Instant? = nil) -> Bool {
         let p = event.payload
         guard event.type.hasPrefix("chat.stream."), let session = p.session_id, session == event.resource_id,
               let bot = p.bot_id, let turn = p.turn_id, let seq = p.seq, seq >= 0,
@@ -268,12 +272,14 @@ struct LiveChatStreams: Equatable {
         case "chat.stream.start":
             guard seq == 0, next.stream.seq < 0 else { return false }
             next.stream.seq = seq
+            next.thinking = start.map(Thinking.running)
         case "chat.stream.delta":
             guard let delta = p.delta, seq > next.stream.seq else { return false }
             if seq == 1 && next.stream.seq < 0 { next.stream.seq = 0 }
             if next.pending[seq] == nil, next.pending.count < 256 { next.pending[seq] = delta }
         case "chat.stream.snapshot":
             guard let text = p.text, seq >= next.stream.seq else { return false }
+            if seq - 1 > next.stream.seq { next.thinking = nil }
             next.stream.seq = seq; next.stream.text = text
         case "chat.stream.end":
             guard seq >= next.stream.seq else { return false }
@@ -298,6 +304,22 @@ struct LiveChatStreams: Equatable {
             entry.stream.seq += 1
         }
         entry.showedBody = entry.showedBody || entry.visible
+        if entry.showedBody || entry.ended || entry.needsRecovery { entry.thinking = nil }
+    }
+
+    mutating func pauseThinking(at now: ContinuousClock.Instant = .now) {
+        for (id, entry) in entries {
+            if case .running(let start) = entry.thinking { entries[id]?.thinking = .paused(now - start) }
+        }
+    }
+
+    mutating func stopThinking(_ id: String) { entries[id]?.thinking = nil }
+
+    // Wait for both the live prefix and the durable session (including cards).
+    mutating func resumeThinking(previous: [String: Entry], at now: ContinuousClock.Instant = .now) {
+        for (id, entry) in previous {
+            if case .paused(let elapsed) = entry.thinking, entries[id] == entry { entries[id]?.thinking = .running(now - elapsed) }
+        }
     }
 
     mutating func restore(_ streams: [LiveChatStream], previous: [String: Entry]) {
@@ -311,12 +333,15 @@ struct LiveChatStreams: Equatable {
             }
             var next = entry ?? Entry(stream: stream)
             guard !next.ended else { continue }
+            // A gap can conceal a first reply followed by an empty replacement.
+            if stream != next.stream { next.thinking = nil }
             if stream.seq >= next.stream.seq { next.stream = stream; drain(&next) }
             entries[id] = next
         }
         // Do not clear visible text until its durable session has been fetched.
         for (id, before) in previous where !active.contains(id) && entries[id] == before {
             entries[id]?.ended = true
+            entries[id]?.thinking = nil
         }
     }
 

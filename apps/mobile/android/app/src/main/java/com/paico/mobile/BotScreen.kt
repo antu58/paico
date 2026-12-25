@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.SystemClock
+import androidx.compose.ui.layout.layout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.rotate
@@ -743,6 +745,11 @@ private fun Chat(
                                             Text(model.memberName(member), Modifier.weight(1f, fill = false),
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                                            if (message.id == waiting?.id && slot != null && slot.turn == conversation.activeTurnId &&
+                                                model.liveChatStreams.entries[conversation.id]?.stream?.botId == member.id &&
+                                                "stop:${slot.turn}" !in model.chatControlsInFlight && "all:${conversation.id}" !in model.chatControlsInFlight &&
+                                                model.hosts?.sync?.isOffline(member) != true)
+                                                slot.thinkingSince?.let { ChatThinkingTime(it, model.display.english()) }
                                             if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
                                         }
                                         message.task_card?.let { card ->
@@ -1831,6 +1838,37 @@ private fun WorkStatusLabel(status: String, label: String) {
         append("$symbol $label")
         if (status == "running") addStyle(SpanStyle(color = linear.running), 0, symbol.length)
     }, color = color, style = MaterialTheme.typography.labelSmall)
+}
+
+internal fun thinkingLabel(elapsed: Long, english: Boolean): String? {
+    val seconds = elapsed / 1000
+    if (seconds < 3) return null
+    val time = buildList {
+        if (seconds >= 3600) add("${seconds / 3600}" + if (english) "h" else " 小时")
+        if (seconds / 60 % 60 != 0L) add("${seconds / 60 % 60}" + if (english) "m" else " 分")
+        if (seconds % 60 != 0L) add("${seconds % 60}" + if (english) "s" else " 秒")
+    }.joinToString(" ")
+    return if (english) "Thinking · $time" else "已思考 $time"
+}
+
+@Composable
+private fun ChatThinkingTime(since: Long, english: Boolean) {
+    var elapsed by remember(since) { mutableLongStateOf(SystemClock.elapsedRealtime() - since) }
+    LaunchedEffect(since) {
+        while (true) {
+            delay(maxOf(3000 - elapsed, 1000 - elapsed % 1000))
+            elapsed = SystemClock.elapsedRealtime() - since
+        }
+    }
+    val label = thinkingLabel(elapsed, english) ?: return
+    Text(label, Modifier.testTag("chat-thinking-time").clearAndSetSemantics {}.padding(start = 1.dp)
+        .layout { measurable, constraints ->
+            // Keep room for the name; omit the caption rather than wrapping or clipping it.
+            val text = measurable.measure(constraints.copy(maxWidth = Int.MAX_VALUE))
+            if (text.width + 36.sp.roundToPx() > constraints.maxWidth) layout(0, 0) {}
+            else layout(text.width, text.height) { text.placeRelative(0, 0) }
+        }, color = linear.weak, maxLines = 1,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = "tnum"))
 }
 
 @Composable

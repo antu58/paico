@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 
 import android.app.Application
 import android.os.Build
+import android.os.SystemClock
 import android.net.Uri
 import java.io.File
 import java.io.IOException
@@ -301,8 +302,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
 
     internal fun setToolNetworkAvailable(available: Boolean) {
-        if (!available) hosts?.sync?.connectionReady(false)
-        else if (!toolNetworkAvailable && hosts != null) reconnectRealtime()
+        if (!available) {
+            hosts?.sync?.connectionReady(false)
+            liveChatStreams = liveChatStreams.pauseThinking(SystemClock.elapsedRealtime())
+        } else if (!toolNetworkAvailable && hosts != null) reconnectRealtime()
         toolNetworkAvailable = available
         deviceTools.reconcile()
     }
@@ -1006,6 +1009,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val ended = entry.ended
         val visible = entry.stream.text.isNotBlank()
         val showedBody = entry.showedBody
+        val thinkingSince = entry.thinkingSince
         var text by mutableStateOf(entry.stream.text)
     }
     private val streamRows = mutableStateMapOf<String, StreamRow>()
@@ -1017,7 +1021,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (entry === field.entries[id]) continue
                 val row = streamRows[id]
                 if (row == null || row.turn != entry.stream.turnId || row.ended != entry.ended ||
-                    row.visible != entry.stream.text.isNotBlank() || row.showedBody != entry.showedBody)
+                    row.visible != entry.stream.text.isNotBlank() || row.showedBody != entry.showedBody ||
+                    row.thinkingSince != entry.thinkingSince)
                     streamRows[id] = StreamRow(entry)
                 else row.text = entry.stream.text
             }
@@ -1386,7 +1391,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         invalidations = SnapshotInvalidations()
         startRealtime()
     }
+    private fun thinkingNow() = if (foreground && toolNetworkAvailable && (preview || notificationConnected)) SystemClock.elapsedRealtime() else null
+
     private fun stopRealtime() {
+        liveChatStreams = liveChatStreams.pauseThinking(SystemClock.elapsedRealtime())
         hosts?.sync?.connectionReady(false)
         realtimeGeneration++
         viewJob?.cancel(); viewJob = null
@@ -1440,6 +1448,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             canvasFor(viewedConversation)?.invalidate()
                             hosts?.let(::saveDismissal)
                         }
+                        if (!connected) liveChatStreams = liveChatStreams.pauseThinking(SystemClock.elapsedRealtime())
                         notificationConnected = connected
                         renewView()
                     }
@@ -1509,7 +1518,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val previous = liveChatStreams.entries[id]
         if (previous?.stream?.turnId != turn && book.sessions.find { it.id == id }?.messages?.persistedTurn(turn, messageId) == true) return
         val hadStream = previous != null
-        val updated = liveChatStreams.accept(event)
+        val updated = liveChatStreams.accept(event, thinkingNow())
         if (updated == liveChatStreams) return
         liveChatStreams = updated
         if (event.type == "chat.stream.end") {
@@ -1541,11 +1550,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         var sessionIds = pendingSessionIds + requestedSessions
         pendingNodes = false; pendingDomains = emptySet(); pendingProfile = false; pendingStreams = false; pendingIdentity = false; pendingSessionIds = emptySet()
         try {
+            var recovered = emptyMap<String, LiveChatStreams.Entry>()
             if (recoverStreams && workspace.cursor != null) {
                 val before = liveChatStreams.entries
                 val activeStreams = repo.activeChatStreams()
                 if (repository !== repo) return@withLock
                 liveChatStreams = liveChatStreams.restore(activeStreams, before)
+                recovered = before.filterValues { it.pausedMillis != null && it.stream in activeStreams }
                 sessionIds = sessionIds + before.keys + activeStreams.map { it.sessionId }
             }
             val ended = liveChatStreams.terminalTurns
@@ -1571,7 +1582,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 notificationCenter = notificationCenter.snapshot(next.notifications)
             }
             liveChatStreams = liveChatStreams.reconcile(next.sessions, ended,
-                if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges)
+                if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges, recovered, thinkingNow()) { chat ->
+                next.bots.find { it.id == chat.botId }?.let { hosts?.sync?.isOffline(it) } == true ||
+                    chat.workerRows(next.workers.associateBy { it.id }).values.any { it.active }
+            }
             applyWorkspace(next, repo, baseTools)
             val client = hosts
             if (client != null && client.sync.awaitingAcquisition && repository === repo) {
@@ -1625,6 +1639,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
         if (previousUserId != null && !sameAccount) {
+            liveChatStreams = LiveChatStreams()
             topics = TopicDirectory(this)
             cancelResourceJobs()
             attachmentDrafts = emptyMap()

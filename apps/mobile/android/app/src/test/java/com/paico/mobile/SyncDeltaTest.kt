@@ -112,6 +112,53 @@ class SyncDeltaTest {
         assertEquals(1, parser.blocks("```\ncode\n\ncode\n```").size)
     }
 
+    @Test fun thinkingTime() {
+        val chat = Conversation("s", "b", status = "running", activeTurnId = "t")
+        val start = event("start", 0)
+        val empty = LiveChatStreams()
+        val snapshot = LiveChatStream("s", "b", "t", 0, "")
+        fun LiveChatStreams.label(now: Long, english: Boolean = false, session: String = "s") =
+            entries[session]?.thinkingSince?.let { thinkingLabel(now - it, english) }
+        assertNull(empty.label(9_000)) // A queued message or active_turn_id alone supplies no origin.
+        assertNull(empty.accept(start, null).label(9_000))
+        assertNull(empty.restore(listOf(snapshot), emptyMap()).accept(start, 20).label(9_000))
+        val running = empty.accept(start, 1_000)
+        assertNull(running.label(3_999))
+        assertEquals("已思考 3 秒", running.accept(start, 3_000).label(4_000))
+        assertEquals("Thinking · 4s", running.label(5_000, true))
+        assertEquals("已思考 1 分", running.label(61_000))
+        assertEquals("已思考 1 分 23 秒", running.label(84_000))
+        assertEquals("Thinking · 1h 2m 3s", running.label(3_724_000, true))
+        assertNull(running.label(5_000, session = "topic"))
+        val paused = running.pauseThinking(3_500).pauseThinking(60_000)
+        assertNull(paused.label(99_000))
+        val recovered = paused.restore(listOf(snapshot), paused.entries)
+        assertNull(recovered.label(100_000)) // Stream read succeeded but cards have not refreshed yet.
+        fun LiveChatStreams.confirm(session: Conversation = chat) =
+            reconcile(listOf(session), emptyMap(), recovered = paused.entries, now = 100_000)
+        val resumed = recovered.confirm()
+        assertNull(recovered.pauseThinking(99_000).confirm().label(100_500))
+        assertNull(recovered.confirm(chat.copy(activeTurnId = "other")).label(100_500))
+        assertNull(resumed.label(100_499))
+        assertEquals("已思考 3 秒", resumed.label(100_500))
+        assertNull(paused.restore(listOf(snapshot.copy(seq = 2)), paused.entries).confirm().label(109_000))
+        assertNull(paused.restore(emptyList(), paused.entries).confirm().label(109_000))
+        assertNull(running.accept(event("delta", 1, "好")).accept(event("snapshot", 2, text = "")).label(9_000))
+        for (status in listOf("failed", "completed", "canceled")) {
+            assertNull(running.accept(event("end", 1).apply { payload.addProperty("status", status) }).label(9_000))
+        }
+        val turn = running.accept(event("start", 0, turn = "next"), 6_500).accept(start, 6_999)
+        assertNull(turn.label(9_000))
+        for (kind in listOf("item-decision", "agent-approval", "worker-decision")) {
+            val card = Message("assistant", "", "card", QuestionCard(kind, "", "", "", emptyList()), activityTurnId = "t")
+            val waiting = chat.copy(messages = listOf(card))
+            assertNull(recovered.confirm(waiting).label(100_500))
+            val blocked = running.reconcile(listOf(waiting), emptyMap())
+            assertNull(blocked.reconcile(listOf(chat), emptyMap()).label(9_000))
+        }
+        assertNull(running.reconcile(listOf(chat), emptyMap()) { true }.label(9_000))
+    }
+
     @Test fun deviceWork() {
         val chat = Conversation("s", "b", status = "running", activeTurnId = "t")
         val card = Message("assistant", "", "confirm", QuestionCard("item-decision", "", "", "", emptyList()), activityTurnId = "t")

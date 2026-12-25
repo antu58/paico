@@ -3611,14 +3611,70 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   function fixture() {
     let state:Workspace=JSON.parse(localStorage.getItem("skiff.preview.v2")!),emit!:(event?:WorkspaceEvent)=>void;
     const load=vi.fn(async()=>state),sync=vi.fn(async()=>state),activeStreams=vi.fn(async()=>[] as NonNullable<Awaited<ReturnType<NonNullable<SkiffApi["activeStreams"]>>>>);
-    bridge.apiOverride={...api,load,sync,activeStreams,subscribe:async (_uid,_signal,listener)=>{emit=listener;}};
+    let disconnect:(()=>void)|undefined;
+    bridge.apiOverride={...api,load,sync,activeStreams,subscribe:async (_uid,_signal,listener,lost)=>{emit=listener;disconnect=lost;}};
     const revise=(patch:Partial<Session>,id=streamID)=>{state={...state,sessions:state.sessions.map(s=>s.session_id===id?{...s,...patch}:s)};return state;};
     const sendEvent=async (change?:WorkspaceEvent,advance=0)=>act(async()=>{emit(change);if(advance)await vi.advanceTimersByTimeAsync(advance);});
-    return {load,sync,activeStreams,revise,sendEvent,state:()=>state};
+    return {load,sync,activeStreams,revise,sendEvent,disconnect:()=>act(()=>disconnect?.()),state:()=>state};
   }
   const userMessage=()=>({message_id:"live-user",role:"user" as const,turn_id:turn,content:"从另一个端发来的问题",created_at:at()});
   const finalMessage=()=>({message_id:"live-assistant",role:"assistant" as const,turn_id:turn,content:"第一段第二段",created_at:at()});
   const bubbles=()=>host.querySelectorAll(".assistant-message[data-live-stream=true]");
+  const elapsed=()=>host.querySelector(".message-author .thinking-time")?.textContent || "";
+  const tick=(ms:number)=>act(async()=>vi.advanceTimersByTimeAsync(ms));
+  it("shows thinking time only after three active seconds and keeps it across sessions and reconnect",async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    const user=userMessage();
+    f.revise({status:"running",messages:[{...user,status:"queued"}]});
+    await f.sendEvent(undefined,5000);
+    expect(elapsed()).toBe("");
+    f.revise({active_turn_id:turn,messages:[user]});
+    await f.sendEvent(event("start",0),150);
+    await tick(2849);
+    expect(elapsed()).toBe("");
+    const dots=host.querySelector(".stream-thinking");
+    vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
+    f.sync.mockClear();
+    await tick(1);
+    expect(elapsed()).toBe("已思考 3 秒");
+    await f.sendEvent(event("start",0));
+    await tick(1000);
+    expect(elapsed()).toBe("已思考 4 秒");
+    expect(host.querySelector(".stream-thinking")).toBe(dots);
+    expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
+    expect(f.sync).not.toHaveBeenCalled();
+    await f.disconnect();
+    await tick(65000);
+    expect(elapsed()).toBe("");
+    f.activeStreams.mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:0,text:""}]);
+    await f.sendEvent(undefined);
+    expect(elapsed()).toBe("");
+    await tick(150);
+    expect(elapsed()).toBe("已思考 4 秒");
+    await click(member("开发派派"));
+    expect(elapsed()).toBe("");
+    await tick(56000);
+    await click(findSession("开发派派",streamID));
+    expect(elapsed()).toBe("已思考 1 分");
+    await tick(23000);
+    expect(elapsed()).toBe("已思考 1 分 23 秒");
+    await tick(3600000);
+    expect(elapsed()).toBe("已思考 1 小时 1 分 23 秒");
+    const hidden=vi.spyOn(document,"hidden","get").mockReturnValue(true);
+    await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+    await tick(9000);
+    expect(elapsed()).toBe("");
+    hidden.mockReturnValue(false);
+    await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+    await f.sendEvent(undefined,150);
+    expect(elapsed()).toBe("已思考 1 小时 1 分 23 秒");
+    f.revise({needs_you:true,messages:[user,{...finalMessage(),content:"",question_card:{kind:"agent-approval",approval_id:"approval"}}]});
+    await f.sendEvent(undefined,150);
+    expect(elapsed()).toBe("");
+    f.revise({needs_you:false,messages:[user]});
+    await f.sendEvent(undefined,4000);
+    expect(elapsed()).toBe("");
+  });
   it("memory update refreshes only the original session and preserves live text, focus and reading position",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();
@@ -3747,7 +3803,10 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(waiting.querySelector(".avatar")).toBeTruthy();
     expect(host.querySelector(".session-runtime")).toBeNull();
     expect(host.querySelector(".stop-response")?.getAttribute("aria-label")).toBe(lang==="zh"?"停止回复":"Stop response");
+    await tick(3000);
+    expect(elapsed()).toBe(lang==="zh"?"已思考 3 秒":"Thinking · 3s");
     await f.sendEvent(event("delta",1,{delta:"First token"}));
+    expect(elapsed()).toBe("");
     const bubble=bubbles()[0];
     expect(bubble).toBe(waiting);
     const author=bubble.querySelector(".message-author")!;
@@ -5441,6 +5500,54 @@ describe("desktop local file references", () => {
     Object.defineProperty(e,event==="drop"?"dataTransfer":"clipboardData",{value:{files,items:[],types:["Files"]}});
     return act(async()=>{form.dispatchEvent(e);});
   }
+  it("pastes the file list once instead of its image and text alternatives", async () => {
+    markLocalNode();
+    const inspectLocalPaths=vi.fn(async()=>({local_files:[archive,folder],skipped:false}));
+    vi.stubGlobal("skiffDesktop",{isDesktop:true,inspectLocalPaths});
+    const send=vi.spyOn(api,"send");
+    await render();
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await typeText(input,"draft");
+    input.setSelectionRange(1,3);
+    const files=[new File(["data"],archive.name),new File([],folder.name)];
+    const thumbnail=vi.fn(()=>new File([png],"image.png",{type:"image/png"}));
+    const event=new Event("paste",{bubbles:true,cancelable:true});
+    Object.assign(event,{clipboardData:{files,items:[{kind:"string",type:"text/plain"},{kind:"file",type:"image/png",getAsFile:thumbnail}]}});
+    await act(async()=>{input.dispatchEvent(event);});
+    expect(event.defaultPrevented).toBe(true);
+    expect(inspectLocalPaths).toHaveBeenCalledExactlyOnceWith(files);
+    expect(thumbnail).not.toHaveBeenCalled();
+    await transfer(input,"paste",files);
+    expect(host.querySelectorAll(".draft-local-file")).toHaveLength(2);
+    expect([input.value,input.selectionStart,input.selectionEnd]).toEqual(["draft",1,3]);
+    expect(send).not.toHaveBeenCalled();
+    expect(nodeApi.send).not.toHaveBeenCalled();
+  });
+  it("pastes item-only documents to the original Main draft while switching to a topic",async()=>{
+    markLocalNode();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const inspectLocalPaths=vi.fn(async()=>{await gate;return {local_files:[archive],skipped:false};});
+    vi.stubGlobal("skiffDesktop",{isDesktop:true,inspectLocalPaths});
+    await render();
+    await click(member("开发派派"));
+    const file=new File(["data"],archive.name);
+    const event=new Event("paste",{bubbles:true,cancelable:true});
+    Object.assign(event,{clipboardData:{items:[{kind:"file",getAsFile:()=>null},{kind:"file",getAsFile:()=>file}]}});
+    await act(async()=>{host.querySelector(".composer textarea")!.dispatchEvent(event);});
+    expect(inspectLocalPaths).toHaveBeenCalledExactlyOnceWith([file]);
+    await click(findSession("开发派派","Dev recent"));
+    await act(async()=>{release();});
+    expect(host.querySelector(".draft-local-file")).toBeNull();
+    await click(member("开发派派"));
+    expect(host.querySelector(".draft-local-file")?.textContent).toContain(archive.name);
+  });
+  it("rejects too many pasted documents without starting a transfer",async()=>{
+    await render();
+    await transfer(host.querySelector(".composer textarea")!,"paste",Array.from({length:11},(_,i)=>new File(["data"],i+".txt")));
+    expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("最多添加 10");
+    expect(nodeApi.send).not.toHaveBeenCalled();
+  });
   it("keeps a local reference in Main and removes just the attachment", async () => {
     markLocalNode();
     vi.stubGlobal("skiffDesktop", {isDesktop:true, pickChatFiles:async () => ({

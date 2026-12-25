@@ -211,7 +211,8 @@ extension AppState {
             let previousStream = liveChatStreams.entries[id]
             let hadStream = previousStream != nil
             var streams = liveChatStreams
-            let accepted = streams.event(event)
+            let started = event.type == "chat.stream.start" && event.user_id == transportAccount?.user_id && notificationReady && networkAvailable != false
+            let accepted = streams.event(event, start: started ? .now : nil)
             if accepted {
                 liveChatStreams = streams
                 if let turn = event.payload.turn_id {
@@ -319,6 +320,7 @@ extension AppState {
         syncTask = Task { [weak self] in
             var delay = 100
             var urgent = immediate
+            var paused: [String: LiveChatStreams.Entry] = [:]
             while !Task.isCancelled {
                 if !urgent {
                     do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
@@ -344,6 +346,7 @@ extension AppState {
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         var streams = self.liveChatStreams
                         streams.restore(active, previous: before)
+                        paused = before.filter { $0.value.thinking != nil }
                         self.liveChatStreams = streams
                         sessionIDs.formUnion(before.keys)
                         sessionIDs.formUnion(active.map(\.session_id))
@@ -366,6 +369,10 @@ extension AppState {
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         if revision == self.revision && !self.busy {
                             try await self.applySnapshot(fresh, endedBeforeRequest: ended, checkedTurns: checkedTurns, refreshedTasks: refreshTasks, baseTools: baseTools)
+                            if !paused.isEmpty, !Task.isCancelled, !self.pendingStreams, self.notificationReady, self.networkAvailable != false {
+                                self.liveChatStreams.resumeThinking(previous: paused)
+                            }
+                            paused.removeAll()
                         } else {
                             self.pendingWorkspace = true
                             self.pendingNodes = self.pendingNodes || refreshNodes
@@ -574,7 +581,7 @@ extension AppState {
             localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
             conversations = next
         }
-        else { reconcileCollapsedConversations() }
+        else { reconcileCollapsedConversations(); stopBlockedThinking() }
         if !localNodeID.isEmpty, !fresh.nodes.contains(where: { $0.id == localNodeID }) { deviceRemoved = true; transfers.stopConnection() }
         if let id = activeConversation, chatConversation(id) == nil { activeConversation = nil; conversationOwner = nil }
         if let id = activeConversation, chatConversation(id)?.history_pending == true { try await loadHistory(id) }

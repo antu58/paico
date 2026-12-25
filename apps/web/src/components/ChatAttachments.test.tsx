@@ -8,7 +8,7 @@ import {api as workspaceApi} from "../api";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { TopicsContext, useTopics } from "../api/topics";
 import { BotView } from "./BotView";
-import { useChatDrafts } from "../api/chatDrafts";
+import { useChatDrafts, type LocalFileDraft } from "../api/chatDrafts";
 import { useAttachmentDrafts } from "../api/attachmentDrafts";
 import { createPreviewApi } from "../api/preview";
 import { quotaErrorMessage, quotaExceededCode } from "../api/storage";
@@ -100,6 +100,19 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   expect(host.querySelector(".user-message img")).toBeNull();
   expect(revokeUrl).toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
+});
+
+it("discards a late local file selection after switching accounts with the same session ID",()=>{
+  let slot!:LocalFileDraft;
+  function Harness({account}:{account:string}) {
+    slot=useChatDrafts(account).localFiles(scope.session_id);
+    return <span>{slot.files.length}</span>;
+  }
+  act(()=>root.render(<Harness account="first"/>));
+  const add=slot.add;
+  act(()=>root.render(<Harness account="second"/>));
+  expect(add([{device_name:"Desktop",path:"/notes.txt",name:"notes.txt",size_bytes:5,is_directory:false}])).toBeUndefined();
+  expect(host.textContent).toBe("0");
 });
 
 it("marks and reveals only files on this computer and keeps historical references read-only",()=>{

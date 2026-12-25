@@ -51,6 +51,9 @@ final class AppState: ObservableObject {
                 objectWillChange.send()
             }
             feed.value = newValue
+            if let owner = old.account, owner.user_id != newValue.account?.user_id || owner.subject != newValue.account?.subject {
+                liveChatStreams = LiveChatStreams()
+            } else if old.workers != newValue.workers { stopBlockedThinking() }
             if old.canvasAvailable != newValue.canvasAvailable || old.account?.user_id != newValue.account?.user_id { reconcileCanvas() }
             if old.nodes != newValue.nodes { feed.deviceRevision += 1 }
         }
@@ -76,6 +79,7 @@ final class AppState: ObservableObject {
             (canvasHost as? CoreCanvasHost)?.prune()
             reconcileCollapsedConversations()
             reconcileAvatarTurnPulses(previous: oldValue)
+            stopBlockedThinking()
         }
     }
     @Published var error: Error?
@@ -95,7 +99,9 @@ final class AppState: ObservableObject {
     var sceneGeneration = 0
     var pendingReadIDs = Set<String>()
     let networkMonitor = NWPathMonitor()
-    @Published var networkAvailable: Bool?
+    @Published var networkAvailable: Bool? {
+        didSet { if networkAvailable == false { liveChatStreams.pauseThinking() } }
+    }
     let deviceTools = DeviceToolsController()
 
     var notificationTask: Task<Void, Never>?
@@ -106,7 +112,9 @@ final class AppState: ObservableObject {
     var syncTask: Task<Void, Never>?
     var streamGeneration = 0
     var lastNotificationEventID: String?
-    @Published var notificationReady = false
+    @Published var notificationReady = false {
+        didSet { if !notificationReady { liveChatStreams.pauseThinking() } }
+    }
     @Published var approvalRequests: Set<String> = []
     var approvalsOnline: Bool { preview || (notificationReady && networkAvailable != false) }
     var pendingWorkspace = false
@@ -130,13 +138,22 @@ final class AppState: ObservableObject {
                     structureChanged = true
                     continue
                 }
-                if old.ended != next.ended || old.visible != next.visible || old.showedBody != next.showedBody {
+                if old.ended != next.ended || old.visible != next.visible || old.showedBody != next.showedBody || old.thinking != next.thinking {
                     structureChanged = true
                 } else if old.stream.text != next.stream.text {
                     next.signal.objectWillChange.send()
                 }
             }
             if structureChanged { objectWillChange.send() }
+        }
+    }
+    func stopBlockedThinking() {
+        for (id, entry) in liveChatStreams.entries where entry.thinking != nil {
+            guard let chat = chatConversation(id) else { continue }
+            if hosts?.paiPresence[entry.stream.bot_id]?.offline == true || chat.history.blocking.contains(entry.stream.turn_id) || chat.executingWorkers ||
+                (!workspace.workers.isEmpty && !chat.backgroundWork(workspaceWorkers: workspace.workers, collaborations: []).workers.isEmpty) {
+                liveChatStreams.stopThinking(id)
+            }
         }
     }
     @Published var avatarPulses: [String: SoftAvatarPulse] = [:]

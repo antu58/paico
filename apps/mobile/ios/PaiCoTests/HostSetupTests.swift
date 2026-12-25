@@ -473,6 +473,71 @@ extension HostSetupTests {
         }
     }
 
+    @MainActor func testThinkingAppearance() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        app.loading = false
+        app.notificationReady = true
+        let hosts = try XCTUnwrap(app.hosts)
+        hosts.reset(HostExample.account)
+        _ = hosts.receive(.ready, from: HostExample.account)
+        app.workspace = try await HostExample.install(HostExample.page(), on: hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let photo = try XCTUnwrap(UIImage(named: "first-pai"))
+        let bounds = CGRect(x: 0, y: 0, width: 128, height: 128)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { _ in photo.draw(in: bounds) }
+        for (language, dark, seconds) in [(Language.zh, false, 0), (.en, true, 12), (.zh, true, 83), (.en, false, 83)] {
+            let large = language == .en && !dark
+            p.language = language
+            var bot = try XCTUnwrap(app.workspace.bots.first)
+            bot.name = large ? "Ella · Museum exhibition and public education project coordinator" : p.text("艾拉", "Ella")
+            bot.kind = .secretary
+            bot.avatar = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
+            app.workspace.bots = [bot]
+            var chat = Conversation(id: "s", botID: bot.id, title: p.text("周末计划", "Weekend plans"))
+            chat.next_before_cursor = ""
+            chat.active_turn_id = "turn"
+            chat.messages = [.init(user: true, content: p.text("周末去哪儿看展？", "Which exhibitions could we see this weekend?"))]
+            chat.messages[0].turn_id = "turn"
+            chat.messages[0].created_at = "2026-12-25T03:00:00Z"
+            app.liveChatStreams = LiveChatStreams()
+            app.conversations = [chat]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+            let root = Group {
+                if pad { Workbench(initialTabs: tabs) }
+                else { NavigationStack { BotChat(bot: bot, requestedSession: chat.id) } }
+            }
+            .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+            .environment(\.scenePhase, .active).environment(\.dynamicTypeSize, large ? .accessibility2 : .large)
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+            if pad { window.frame = CGRect(x: 0, y: 0, width: large ? 840 : 1210, height: 834) }
+            let name = "thinking-\(pad ? "pad" : "phone")-\(language.rawValue)-\(dark ? "dark" : "light")"
+            let now = ContinuousClock.now
+            XCTAssertTrue(app.liveChatStreams.event(try streamEvent("start", 0, bot: bot.id), start: now - .seconds(seconds)))
+            if seconds == 0 {
+                try await screenshot(window, name + "-before")
+                try await Task.sleep(until: now + .seconds(3), clock: .continuous)
+            }
+            try await screenshot(window, name + "-during")
+            XCTAssertEqual(app.activeConversation, chat.id)
+            if seconds == 0 {
+                XCTAssertTrue(app.liveChatStreams.event(try streamEvent("delta", 1, delta: "可以去市美术馆。", bot: bot.id)))
+                try await screenshot(window, name + "-first")
+            }
+        }
+    }
+
     @MainActor func testMemoryUpdateAppearance() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
