@@ -11,7 +11,8 @@ data class ResourceItem(
     val name: String, val size_bytes: Long, val mime_type: String,
     val id: String = "", val node_id: String = "", val device_name: String = "",
     val status: String = "", val bytes_done: Long = 0, val error_code: String = "",
-    val retryable: Boolean = false, val version: Long = 0, val canvas: JsonObject? = null
+    val retryable: Boolean = false, val version: Long = 0, val canvas: JsonObject? = null,
+    val preview_kind: String? = null
 ) {
     val mayRetry get() = retryable && status in setOf("failed", "canceled") &&
         error_code !in setOf("SOURCE_RETAINED", "DELIVERY_UNKNOWN")
@@ -54,6 +55,7 @@ data class MessageResource(
         rows("items").forEach {
             it.remove(if (kind == "artifact") "id" else "version")
             if (it.get("canvas")?.isJsonNull == true) it.remove("canvas")
+            if (it.get("preview_kind")?.isJsonNull == true) it.remove("preview_kind")
         }
         if (kind == "artifact") add("versions", remove("items"))
     }
@@ -104,7 +106,8 @@ data class MessageResource(
                     val bytes = if (transfer && it.has("bytes_done")) it.number("bytes_done") else 0L
                     require(bytes <= size)
                     ResourceItem(name, size, mime, itemId, node, source, it.string("status"), bytes,
-                        it.string("error_code"), transfer && it.get("retryable")?.asBoolean == true)
+                        it.string("error_code"), transfer && it.get("retryable")?.asBoolean == true,
+                        preview_kind = if (transfer || it.get("preview_kind")?.isJsonNull != false) null else it.string("preview_kind"))
                 }
             }
             require(entries.isNotEmpty())
@@ -133,6 +136,8 @@ internal fun Conversation.mergeResources(previous: Conversation?): Conversation 
 
 internal interface ResourceClient {
     suspend fun update(card: MessageResource, action: String?): MessageResource
+    suspend fun readPreview(card: MessageResource, item: ResourceItem, range: LongRange?,
+                            receive: (InputStream, Boolean) -> Unit): Unit = error("Preview unavailable")
     suspend fun read(card: MessageResource, item: ResourceItem, receive: (InputStream) -> Unit)
 }
 

@@ -9,6 +9,9 @@ import java.net.Proxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.*
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.TimeUnit
 import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -42,7 +45,10 @@ import org.junit.Test
  * retryMove (phone) — retry excludes success, new rev needs confirmation, partial.png, confirm.png, running.png.
  * switchVersion (phone) — v2 then v1, fullscreen plain text and return in version-full.png, version.png.
  * CanvasCoreUiTest — use the isolated live Core to exercise native surface and Back.
- * fullscreenRoundTrip (wide) — double tap, Back, retained zoom and no second read, zoom.png, zoom-closed.png.
+ * fullscreenRoundTrip (wide) — double tap, Back, new authorization, zoom.png, zoom-closed.png.
+ * fileReaders, fileFailures, videoRanges — pass -e dark true for English dark. For videoRanges first run:
+ *   ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -t 20 -an -c:v libx264 -g 24 -movflags +faststart "$RUN_DIR/clip.mp4"
+ *   adb shell -T 'run-as com.paico.resource.case1.uitest sh -c "mkdir -p files && cat > files/clip.mp4"' < "$RUN_DIR/clip.mp4"
  * For the two actions below, use a fresh TestMessageResourcePreview and its RESOURCE_SNAPSHOT.
  * Set PORT to that local fixture port. No user tokens or cookies are forwarded.
  *   adb reverse tcp:$PORT tcp:$PORT
@@ -73,12 +79,34 @@ class MessageResourceUiTest {
         bitmap.recycle()
     }
 
+    private val dark get() = InstrumentationRegistry.getArguments().getString("dark") == "true"
+    private fun waitFor(id: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(id, true).fetchSemanticsNodes().isNotEmpty() }
+        tag(id).assertIsDisplayed()
+    }
+
     private fun open(kind: String, items: List<ResourceItem>, dark: Boolean = false, status: String = "",
-                     binary: Map<String, ByteArray> = emptyMap()) {
+                     binary: Map<String, ByteArray> = emptyMap(), server: MockWebServer? = null) {
         val fixture = PreviewEndpoint(dark)
         val card = MessageResource("res", 1, kind, if (dark) "Design" else "设计稿", items, "move", "cloud", "Cloud", status)
         val row = Message("assistant", if (dark) "Review" else "请查看", "res", resource = card).wire()
+        val client = server?.let {
+            val gateway = Gateway("http://127.0.0.1:${it.port}")
+            val auth = AuthClient(gateway, object : SessionStore {
+                override fun read() = TokenSession("fixture", "", System.currentTimeMillis() + 600_000, gateway.transport, gateway.clientId)
+                override fun write(session: TokenSession) = error("Unexpected write")
+                override fun clear() = Unit
+            })
+            runBlocking { auth.restore() }
+            auth.resourceClient()
+        }
         val endpoint = object : Endpoint by fixture, ResourceClient {
+            override suspend fun readPreview(card: MessageResource, item: ResourceItem, range: LongRange?, receive: (InputStream, Boolean) -> Unit) {
+                if (client != null) return client.readPreview(card, item, range, receive)
+                reads.add(card.path(item) + "?preview=1")
+                receive(binary[item.id]?.inputStream() ?: source.byteInputStream(), false)
+            }
+
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 val result = fixture.request(path, method, body)
                 if (path.substringBefore('?') == "/api/v1/workspace") result.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
@@ -94,6 +122,7 @@ class MessageResourceUiTest {
             }
 
             override suspend fun update(card: MessageResource, action: String?): MessageResource {
+                if (client != null) return client.update(card, action)
                 actions.add(action to card.rev)
                 val state = if (action == "retry") "pending" else "running"
                 return card.copy(rev = card.rev + 1, status = state, items = card.items.map {
@@ -120,21 +149,21 @@ class MessageResourceUiTest {
 
     @Test fun offlineCollapsed() {
         open("files", listOf(item.copy(node_id = "demo-linux", device_name = "Linux", name = "项目报告".repeat(150) + ".pdf")))
-        compose.onNodeWithText("离线 · Linux", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("离线 · ", substring = true).assertIsDisplayed()
         tag("preview-a").assertDoesNotExist()
         assertTrue(reads.isEmpty())
         shot("offline")
     }
 
     @Test fun previewFile() {
-        open("files", listOf(item))
+        open("files", listOf(item.copy(preview_kind = "text")))
         tag("preview-a").assertDoesNotExist()
         shot("collapsed")
         tag("resource-files-res").performClick()
         tag("preview-a").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(source).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(source).assertIsDisplayed()
-        assertEquals(listOf("/api/v1/message-resources/res/files/a"), reads)
+        assertEquals(listOf("/api/v1/message-resources/res/files/a?preview=1"), reads)
         shot("preview")
     }
 
@@ -147,14 +176,14 @@ class MessageResourceUiTest {
             name to java.io.ByteArrayOutputStream().also { check(bitmap.compress(format, 80, it)) }.toByteArray()
         }
         bitmap.recycle()
-        open("files", bytes.map { (name, data) -> item.copy(name = "Sample.$name", id = name, size_bytes = data.size.toLong()) },
+        open("files", bytes.map { (name, data) -> item.copy(name = "Sample.$name", mime_type = "image/$name", preview_kind = "image", id = name, size_bytes = data.size.toLong()) },
             binary = bytes)
         tag("resource-files-res").performClick()
         bytes.keys.forEach { name ->
             tag("preview-$name").performClick()
-            compose.waitUntil(5000) { model.resourceJobs.isEmpty() }
-            tag("resource-bitmap").assertIsDisplayed()
+            waitFor("resource-zoom")
             shot(name)
+            androidx.test.espresso.Espresso.pressBack()
         }
     }
 
@@ -166,23 +195,157 @@ class MessageResourceUiTest {
         })
         val bytes = java.io.ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
         bitmap.recycle()
-        open("files", listOf(item.copy(name = "Study.png", size_bytes = bytes.size.toLong())),
+        open("files", listOf(item.copy(name = "Study.png", mime_type = "image/png", preview_kind = "image", size_bytes = bytes.size.toLong())),
             dark = true, binary = mapOf("a" to bytes))
         tag("resource-files-res").performClick()
         tag("preview-a").performClick()
-        compose.waitUntil(5000) { model.resourceJobs.isEmpty() }
-        tag("resource-expand").performClick()
+        waitFor("resource-zoom")
         tag("resource-zoom").performTouchInput { doubleClick() }
         tag("resource-zoom").assert(hasStateDescription("200%"))
         shot("zoom")
         androidx.test.espresso.Espresso.pressBack()
         tag("resource-fullscreen").assertDoesNotExist()
-        tag("resource-bitmap").performClick()
-        tag("resource-zoom").assert(hasStateDescription("200%"))
+        tag("preview-a").performClick()
+        waitFor("resource-zoom")
         compose.onNodeWithContentDescription("Exit full screen").performClick()
-        tag("resource-bitmap").assertIsDisplayed()
-        assertEquals(1, reads.size)
+        tag("resource-zoom").assertDoesNotExist()
+        assertEquals(2, reads.size)
         shot("zoom-closed")
+    }
+
+    @Test fun fileReaders() {
+        val doc = android.graphics.pdf.PdfDocument()
+        val pdf = try {
+            (1..2).forEach { n ->
+                val page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(600, 800, n).create())
+                page.canvas.drawText("Review $n", 300f, 400f, android.graphics.Paint().apply {
+                    textSize = 40f
+                    textAlign = android.graphics.Paint.Align.CENTER
+                })
+                doc.finishPage(page)
+            }
+            java.io.ByteArrayOutputStream().also(doc::writeTo).toByteArray()
+        } finally { doc.close() }
+        val md = "# Report\n\n- **Updated**\n- [Site](https://example.invalid) ![Local](file:///x)\n\n```\nprintln(42)\n```"
+        val rows = listOf(
+            item.copy(id = "md", name = "Review and approval ".repeat(12) + ".md", preview_kind = "markdown", mime_type = "text/markdown"),
+            item.copy(id = "src", preview_kind = "text", size_bytes = 1048577),
+            item.copy(id = "pdf", name = "Review.pdf", preview_kind = "pdf", mime_type = "application/pdf", size_bytes = pdf.size.toLong()),
+            item.copy(id = "zip", name = "Review.zip", preview_kind = "none"),
+            item.copy(id = "bin", name = "notes.txt", preview_kind = "other")
+        )
+        open("files", rows, dark, binary = mapOf("md" to md.toByteArray(), "pdf" to pdf))
+        tag("resource-files-res").performClick()
+        tag("preview-zip").assertDoesNotExist()
+        tag("preview-bin").assertDoesNotExist()
+        tag("resource-files-res").performScrollTo()
+        shot("files")
+        tag("composer-input").performTextReplacement("Draft")
+        tag("preview-md").performScrollTo().performClick()
+        waitFor("file-markdown")
+        compose.onNodeWithText("Report").assertIsDisplayed()
+        shot("markdown")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("preview-src").performScrollTo().performClick()
+        waitFor("file-truncated")
+        compose.onNodeWithText(source).assertIsDisplayed()
+        shot("source")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("preview-pdf").performScrollTo().performClick()
+        waitFor("resource-zoom")
+        shot("pdf-first")
+        tag("pdf-next").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("2 / 2").fetchSemanticsNodes().isNotEmpty() }
+        waitFor("resource-zoom")
+        tag("resource-zoom").performTouchInput { doubleClick() }
+        tag("resource-zoom").assert(hasStateDescription("200%"))
+        shot("pdf")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("composer-input").assertTextContains("Draft").assertIsFocused()
+        tag("preview-src").performScrollTo().performClick()
+        waitFor("file-truncated")
+        compose.runOnIdle { model.setActive(false); model.setActive(true) }
+        tag("resource-fullscreen").assertDoesNotExist()
+        compose.onNodeWithText(source).assertDoesNotExist()
+        tag("resource-files-res").performClick()
+        tag("preview-src").performScrollTo().performClick()
+        waitFor("file-truncated")
+        compose.runOnIdle { model.enterPreview(PreviewEndpoint(!dark)) }
+        compose.waitUntil(10_000) { model.signedIn && !model.busy && model.fileClient == null }
+        tag("resource-fullscreen").assertDoesNotExist()
+        compose.onNodeWithText(source).assertDoesNotExist()
+    }
+
+    @Test fun fileFailures() {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val fresh = MessageResource("res", 1, "files", "", listOf(item.copy(preview_kind = "text")), "", "", "", "")
+            server.enqueue(MockResponse().setBody(fresh.wire().toString()))
+            server.enqueue(MockResponse().setResponseCode(403).setBody("""{"code":"ACCESS_REVOKED"}"""))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/plain").setBody(source).setBodyDelay(2, TimeUnit.SECONDS))
+            open("files", listOf(item), dark, server = server)
+            tag("resource-files-res").performClick()
+            waitFor("preview-a")
+            assertEquals(fresh.path, server.takeRequest().path)
+            tag("preview-a").performClick()
+            waitFor("file-error")
+            compose.onNodeWithText(if (dark) "Access revoked" else "访问权限已撤销").assertIsDisplayed()
+            shot("denied")
+            androidx.test.espresso.Espresso.pressBack()
+            tag("preview-a").performClick()
+            waitFor("file-loading")
+            compose.waitUntil(5000) { server.requestCount == 3 }
+            shot("loading")
+            compose.runOnIdle { model.setToolNetworkAvailable(false) }
+            waitFor("file-error")
+            shot("offline")
+            compose.runOnIdle { model.openChat("bot-1", "s-2") }
+            compose.waitUntil(5000) { model.viewedConversation == "s-2" }
+            tag("resource-fullscreen").assertDoesNotExist()
+            compose.onNodeWithText(source).assertDoesNotExist()
+        }
+    }
+
+    @Test fun videoRanges() {
+        val clip = compose.activity.openFileInput("clip.mp4").use { it.readBytes() }
+        check(clip.size > 1 shl 20)
+        val file = item.copy(name = "clip.mp4", mime_type = "video/mp4", preview_kind = "video", size_bytes = clip.size.toLong())
+        val offsets = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        MockWebServer().use { server ->
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    check(request.path == "/api/v1/message-resources/res/files/a?preview=1" && request.getHeader("Authorization") == "Bearer fixture")
+                    val (start, end) = requireNotNull(request.getHeader("Range")).removePrefix("bytes=").split('-').map(String::toInt)
+                    offsets.add(start)
+                    return MockResponse().setResponseCode(206).setHeader("Content-Type", "video/mp4").setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Range", "bytes $start-$end/${clip.size}")
+                        .setBody(okio.Buffer().write(clip, start, end - start + 1)).setBodyDelay(100, TimeUnit.MILLISECONDS)
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            open("files", listOf(file), dark, server = server)
+            tag("resource-files-res").performClick()
+            tag("preview-a").performClick()
+            waitFor("video-play")
+            tag("video-play").performClick()
+            waitFor("video-pause")
+            tag("video-pause").performClick()
+            tag("video-seek").performTouchInput { swipe(center, centerRight * .85f) }
+            compose.waitUntil(10_000) { offsets.any { it > clip.size / 2 } }
+            check(offsets.zipWithNext().any { (a, b) -> b - a > 262144 })
+            tag("video-play").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("0:17 / 0:20").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.activity.openFileOutput("ranges.txt", 0).bufferedWriter().use {
+                it.write("206 bytes, total ${clip.size}, starts $offsets")
+            }
+            shot("video")
+            compose.runOnIdle { model.setToolNetworkAvailable(false) }
+            waitFor("file-error")
+            tag("video-play").assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
+        }
     }
 
     @Test fun downloadBatch() {

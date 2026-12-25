@@ -31,6 +31,7 @@ struct ResourceViewer: UIViewRepresentable {
     let preview: ResourcePreview?
     var hosted: MessageResourceControls? = nil
     @Binding var zoom: PreviewZoom
+    var file: FilePreview? = nil
     let close: () -> Void
     @EnvironmentObject private var p: Preferences
     @Environment(\.colorScheme) private var scheme
@@ -77,7 +78,11 @@ struct ResourceViewer: UIViewRepresentable {
     }
 
     private var content: AnyView {
-        AnyView(NavigationStack {
+        if let file {
+            return AnyView(FilePreviewScreen(preview: file, close: close)
+                .id(ObjectIdentifier(file)).environmentObject(p).environment(\.locale, p.locale).preferredColorScheme(scheme))
+        }
+        return AnyView(NavigationStack {
             Group {
                 switch preview {
                 case nil:
@@ -108,7 +113,7 @@ struct ResourceViewer: UIViewRepresentable {
     }
 }
 
-private struct ZoomedRaster: View {
+struct ZoomedRaster: View {
     let image: CGImage
     @Binding var zoom: PreviewZoom
     @GestureState private var pinch: CGFloat = 1

@@ -3956,7 +3956,7 @@ it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation
       }
     };
   });
-  const client={state,authorize}, resources={current:()=>true,bytes:vi.fn(),transfer:vi.fn()};
+  const client={state,authorize}, resources={current:()=>true,bytes:vi.fn(),transfer:vi.fn(),files:vi.fn(),preview:vi.fn(),range:vi.fn()};
   const delivered=vi.fn();
   const send=vi.fn<SkiffApi["send"]>(async req=>{
     const edits=req.canvas?.payload(owner,id,req.client_message_id!);

@@ -49,3 +49,9 @@
 ## 主会话与话题
 
 Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 与 `python3 tests/run.py tests/chat/ui/topics.audit.cjs`。使用隔离回环服务、合成账号及真实 Chrome 和 Electron 测试目录，核验分页、状态、原卡和仅发起端跳转。Apple 指定 `-only-testing:PaiCoTests/TopicsTests`，Android 运行 `:app:testDebugUnitTest --tests com.paico.mobile.TopicsTest` 和隔离包 `com.paico.mobile.TopicsUiTest`，设备按公共环境逐台回收。
+
+## 文件引用阅读
+
+Web 与桌面沿用消息资源入口，先构建两端，安装本机 ffmpeg 并通过 NODE_PATH 提供 Playwright。执行 `python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light files/gallery`，将平台换为 electron、主题换为 dark 或动作换为 files/movie，按需设置 RESOURCE_LANG 和 RESOURCE_WIDTH。仅使用回环合成内容和隔离身份。
+
+Apple 平台定向执行 `PaiCoTests/MessageResourceTests` 的 `testFilePreviewScreens`、`testFilePreviewVideo`、`testFilePreviewPolicy`、`testFilePreviewScope`、`testFilesPreview`、`testFilesBatchDownload` 和 `testFilesCancellationAndLogout`。视频回环服务见 [iOS 清单](checklists/ios.md)。Android 执行 [Android 清单](checklists/android.md) 中的 FilePreviewTest、MessageResourcesTest 与 MessageResourceUiTest。

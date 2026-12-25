@@ -610,10 +610,32 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
 
         override suspend fun read(card: MessageResource, item: ResourceItem, receive: (InputStream) -> Unit) {
-            val path = card.path(item)
+            load(card.path(item), null) { response ->
+                if (response.code != 200) throw ApiFailure(response.code, json("code" to "INTERRUPTED"))
+                val body = requireNotNull(response.body)
+                if (body.contentLength() >= 0 && body.contentLength() != item.size_bytes)
+                    throw ApiFailure(400, json("code" to "INTERRUPTED"))
+                receive(body.byteStream())
+            }
+        }
+
+        override suspend fun readPreview(card: MessageResource, item: ResourceItem, range: LongRange?,
+                                         receive: (InputStream, Boolean) -> Unit) {
+            val kind = requireNotNull(item.previewKind)
+            require(card.kind == "files" && (range != null) == (kind == "video" || kind == "pdf"))
+            if (range != null) require(range.first >= 0 && range.last in range.first until item.size_bytes)
+            load(card.path(item) + "?preview=1", range) { response ->
+                response.checkPreview(kind, item.size_bytes, range)
+                receive(requireNotNull(response.body).byteStream(), response.header("X-Preview-Truncated").equals("true", true))
+            }
+        }
+
+        private suspend fun load(path: String, range: LongRange?, receive: (Response) -> Unit) {
             authorized<Unit>(owner = owner) { token ->
                 suspendCancellableCoroutine { continuation ->
-                    val request = attachmentRequest(path, token).header("Cache-Control", "no-store").build()
+                    val request = attachmentRequest(path, token).header("Cache-Control", "no-store").apply {
+                        if (range != null) header("Range", "bytes=${range.first}-${range.last}")
+                    }.build()
                     val call = resourceReadHttp.newCall(request)
                     continuation.invokeOnCancellation { call.cancel() }
                     call.enqueue(object : Callback {
@@ -622,12 +644,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
                             continuation.resumeWith(runCatching {
                                 response.use {
                                     if (!it.isSuccessful) throw attachmentFailure(it)
-                                    if (it.code != 200) throw ApiFailure(it.code, json("code" to "INTERRUPTED"))
-                                    if (owner != ownerGeneration) throw SessionExpired()
-                                    val body = requireNotNull(it.body)
-                                    if (body.contentLength() >= 0 && body.contentLength() != item.size_bytes)
-                                        throw ApiFailure(400, json("code" to "INTERRUPTED"))
-                                    receive(body.byteStream())
+                                    if (owner != ownerGeneration || !continuation.isActive) throw SessionExpired()
+                                    receive(it)
                                     if (owner != ownerGeneration) throw SessionExpired()
                                 }
                             })

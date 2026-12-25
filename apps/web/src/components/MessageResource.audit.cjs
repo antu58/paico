@@ -43,7 +43,7 @@ const root = realpathSync(process.env.SKIFF_QA_DIR || execFileSync("python3",[jo
 assert.ok(root.startsWith(join(tests,".runs")+sep));
 const base = resolve(__dirname,"../../../desktop");
 const {resolveDesktopTestUserData,assertDesktopUserData} = require(join(base,"test/auth-session-harness.cjs"));
-const file = {id:"f",name:"report.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"};
+const file = {id:"f",preview_kind:"text",name:"report.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"};
 const hostile = '<svg onload="window.escaped=true"><script>fetch(\'/leak\')</script><image href="/leak"/></svg>';
 const payload = [null,"old",hostile];
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAIAAAARP+ljAAAA3UlEQVR4nO3YQQnAQBAEwVUaAZEbF5dfHJyKcNAUlICB/s2s9yNsji/gVwLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRwncJzAcQLHCRw31/0QJnCcwHECxwkcJ3CcwHECxwkc58mKEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4DiB4wSOEzhO4LgNmdLDbqCqimsAAAAASUVORK5CYII=","base64");
@@ -75,7 +75,7 @@ async function liveFixture(kind, partial) {
   }
   return {message,card,path,get,forward};
 }
-function fixture(card, lang, live, scenario) {
+function fixture(card, lang, live, scenario, gallery) {
   const calls = [], clients = new Set();
   let sequence = 0, release;
   function publish(next, type) {
@@ -113,6 +113,9 @@ function fixture(card, lang, live, scenario) {
     for await (const chunk of req) body+=chunk;
     calls.push([req.method,suffix,body]);
     if (req.headers.cookie) return json({},403);
+    if(live && card.kind==="files" && req.method==="GET" && req.url===live.path) return json(card);
+    if(scenario==="files/legacy" && req.method==="GET" && req.url==="/api/v1/message-resources/"+card.id)
+      return json({...card,items:[file,card.items[1]]});
     if (scenario==="transfer/conflict" && req.method==="GET" && path==="/api/v1/message-resources/"+card.id)
       return json({...card,rev:card.rev+1,status:"completed",items:card.items.map(i=>({...i,status:"completed",retryable:false}))});
     if (!path.startsWith("/api/v1/message-resources/"+card.id+"/")) return json({},403);
@@ -124,6 +127,10 @@ function fixture(card, lang, live, scenario) {
         return res.end(bytes);
       } catch { return json({},502); }
     }
+    if(gallery)return gallery.send(req,res,suffix,json);
+    if(scenario.startsWith("files/") && !gallery &&
+        new URL(req.url,"http://localhost").search !== (["files/preview","files/legacy","files/switch","files/image","files/offline"].includes(scenario)?"?preview=1":""))
+      return json({},400);
     if (suffix === "files/off") return json({code:"NODE_OFFLINE"},503);
     if (scenario==="files/switch") await new Promise(resolve=>{release=resolve;});
     if (suffix === "retry" || suffix === "confirm") {
@@ -132,7 +139,7 @@ function fixture(card, lang, live, scenario) {
       card = {...card,rev:card.rev+1,status,items:card.items.map(i=>i.status==="completed"?i:{...i,status,retryable:false,error_code:undefined})};
       return json(card);
     }
-    res.writeHead(200,{"Cache-Control":"no-store","Content-Disposition":"attachment"});
+    res.writeHead(200,{"Cache-Control":"no-store","Content-Type":suffix==="files/png"?"image/png":"text/plain","Content-Disposition":"attachment"});
     if (scenario==="files/boundary") return res.end(Buffer.alloc(20*1024**2,65));
     if (scenario==="artifact/boundary") return res.end("a".repeat(65536));
     res.end(suffix.startsWith("versions/") ? payload[Number(suffix.split("/")[1])] : suffix==="files/png" ? pixel : "hello");
@@ -149,7 +156,9 @@ function audit(name, spec, action) {
     const lang = process.env.RESOURCE_LANG || (desktop ? "en" : "zh");
     const width = Number(process.env.RESOURCE_WIDTH || (desktop ? 1050 : 390));
     const live = name.startsWith("live/") && await liveFixture(spec.kind,name==="live/partial");
-    const {server,calls,clients,publish,release} = fixture(live ? live.card : {schema:1,id:"m",rev:1,title:lang==="zh"?"设计稿":"Design",...spec},lang,live,name);
+    const gallery = ["files/gallery","files/movie"].includes(name) && require("./ResourceFile.fixture.cjs")(name==="files/movie",dir,pixel);
+    if (gallery) spec={kind:"files",items:gallery.items};
+    const {server,calls,clients,publish,release} = fixture(live ? live.card : {schema:1,id:"m",rev:1,title:lang==="zh"?"设计稿":"Design",...spec},lang,live,name,gallery);
     server.listen(0,"127.0.0.1"); await once(server,"listening");
     const url = "http://127.0.0.1:"+server.address().port;
     let app,context,page,vite,profile;
@@ -173,7 +182,7 @@ function audit(name, spec, action) {
         assert(outDir==="dist" || outDir.startsWith(root+sep));
         vite = await (await import("vite")).preview({build:{outDir},preview:{port:0,host:"127.0.0.1"}});
         context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",args:offlineArgs,headless:true,viewport:{width,height:820},
-          serviceWorkers:"block",acceptDownloads:true,downloadsPath:dir});
+          serviceWorkers:gallery?"allow":"block",acceptDownloads:true,downloadsPath:dir});
         page = context.pages()[0];
       }
       page.setDefaultTimeout(6500);
@@ -188,30 +197,60 @@ function audit(name, spec, action) {
         localStorage.setItem("skiff.theme",theme);
         localStorage.setItem("skiff.language",lang);
       },{theme,lang});
-      await page.evaluate(async desktop=>{
-        const session = {token:"synthetic",loginId:"synthetic",email:"fixture@example.test",expiresAt:Date.now()+900000};
-        if (desktop) {
-          const {baseUrl,clientId} = await window.skiffDesktop.serverSettings();
-          await window.skiffDesktop.storeAuthSession({...session,gateway:baseUrl,clientId});
-        } else localStorage.setItem("skiff.auth.session",JSON.stringify(session));
-      },desktop);
-      await page.reload();
+      if(name==="files/reveal") {
+        assert.ok(desktop);
+        const origin=new URL(page.url()).origin;
+        const next=app.waitForEvent("window");
+        await app.evaluate(({BrowserWindow},width)=>{
+          globalThis.fixture=new BrowserWindow({width,height:820,frame:false,webPreferences:{partition:"file-reveal"}});
+          globalThis.fixture.loadURL("about:blank");
+        },width);
+        page=await next;
+        page.setDefaultTimeout(8000);
+        await page.addInitScript(({lang,theme})=>{
+          localStorage.setItem("skiff.theme",theme);
+          localStorage.setItem("skiff.language",lang);
+          window.reveals=[];
+          window.skiffDesktop={
+            isDesktop:true,hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
+            authSession:async()=>({token:"synthetic",loginId:"synthetic",email:"fixture@example.test",expiresAt:Date.now()+900000}),
+            runnerStatus:async()=>({running:true,configured:true,node_id:"desk-1"}),
+            configureRunner:async()=>({configured:true}),startRunner:async()=>({running:true}),
+            readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>[],
+            revealResourceFile:async(...args)=>{window.reveals.push(args);if(window.reveals.length>1)throw Error("NOT_FOUND");}
+          };
+        },{lang,theme});
+        await page.goto(origin);
+      } else {
+        await page.evaluate(async desktop=>{
+          const session = {token:"synthetic",loginId:"synthetic",email:"fixture@example.test",expiresAt:Date.now()+900000};
+          if (desktop) {
+            const {baseUrl,clientId} = await window.skiffDesktop.serverSettings();
+            await window.skiffDesktop.storeAuthSession({...session,gateway:baseUrl,clientId});
+          } else localStorage.setItem("skiff.auth.session",JSON.stringify(session));
+        },desktop);
+        await page.reload();
+      }
       await page.locator("[data-auth-state=signed-in]").waitFor();
       const card = page.locator(".message-resource");
-      if (width < 768 && !await card.count()) await page.getByText(lang==="zh"?"交付检查":"Review",{exact:true}).first().click();
+      if (width < 768) {
+        const conversation=page.getByText(lang==="zh"?"交付检查":"Review",{exact:true}).filter({visible:true});
+        await card.or(conversation).first().waitFor();
+        if(!await card.count())await conversation.first().click();
+      }
       await card.waitFor();
       await page.locator(':is(.chat-heading,.sidebar-pai-main) .sr-only').filter({hasText:/在线|Online/}).first().waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
       assert.equal(await page.evaluate(()=>localStorage.getItem("skiff.language")),lang);
       if (desktop) await page.locator(".toast-close").first().click({timeout:1000}).catch(()=>{});
       assert.equal(await card.count(),1);
-      assert.deepEqual(calls,[]);
+      if(name!=="live/download")assert.deepEqual(calls,[]);
       if (!live) assert.ok((await page.locator(".assistant-message").innerText()).includes(lang==="zh"?"报告":"report"));
       const shot = async id => {
         assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
         await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:"css"});
       };
-      await action({page,card,calls,shot,lang,app,dir,live,publish,release});
+      await action({page,card,calls,shot,lang,app,dir,live,publish,release,gallery});
       assert.deepEqual(unexpected,[]);
     } catch(error) {
       await page?.screenshot({path:join(dir,"failed.png"),timeout:2000}).catch(()=>{});
@@ -228,15 +267,12 @@ function audit(name, spec, action) {
 }
 
 audit("files/preview",files,async ({page,card,calls,shot})=>{
-  const summary=card.locator(".resource-summary");
-  assert.equal(await summary.getAttribute("aria-expanded"),"false");
-  await summary.press("Enter");
   await card.locator("button:has(.lucide-eye)").press("Enter");
   await card.locator("pre").waitFor();
   assert.equal(await card.locator("pre").innerText(),"hello");
   assert.deepEqual(calls,[["GET","files/f",""]]);
   await shot("preview");
-  await summary.press("Enter");
+  await card.locator("button:has(.lucide-x)").press("Enter");
   assert.equal(await page.locator(".resource-preview").count(),0);
 });
 
@@ -281,7 +317,7 @@ audit("transfer/outcomes",{kind:"transfer",operation:"move",target_node_id:"clou
 
 async function downloadTo(page, app, path, button) {
     if (app) await app.evaluate(({BrowserWindow},path)=>{
-      globalThis.downloaded = new Promise(resolve=>BrowserWindow.getAllWindows()[0].webContents.session.once("will-download",(_,item)=>{
+      globalThis.downloaded = new Promise(resolve=>(globalThis.fixture ?? BrowserWindow.getAllWindows()[0]).webContents.session.once("will-download",(_,item)=>{
         item.setSavePath(path);
         item.once("done",(_,state)=>resolve(state));
       }));
@@ -383,14 +419,13 @@ audit("artifact/download",artifact,async ({page,card,app,calls,dir,shot})=>{
   await shot("download");
 });
 
-audit("files/image",{kind:"files",items:[{...file,id:"png",name:"pixel.png",size_bytes:pixel.length}]},
+audit("files/image",{kind:"files",items:[{...file,id:"png",preview_kind:"image",name:"pixel.png",size_bytes:pixel.length}]},
   async ({page,card,shot,calls})=>{
-    await card.locator(".resource-summary").click();
     await card.locator("button:has(.lucide-eye)").click();
     const image = card.locator(".resource-preview img");
     await image.waitFor();
     assert.equal(await image.evaluate(img=>img.naturalWidth),160);
-    assert.match(await image.getAttribute("src"),/^data:image\/png;base64,/);
+    assert.match(await image.getAttribute("src"),/^blob:/);
     const draft = page.locator(".composer textarea");
     await draft.fill("A draft");
     await card.locator("button:has(.lucide-plus)").click();
@@ -425,7 +460,7 @@ audit("live/partial",{kind:"transfer"},async ({card,live,shot,lang})=>{
 });
 
 audit("live/download",{kind:"files"},async ({page,card,calls,shot,app,dir,live})=>{
-  await card.locator(".resource-summary").click();
+  if(live.card.items.length>1)await card.locator(".resource-summary").click();
   const item = live.card.items[0];
   const suffix = "files/"+encodeURIComponent(item.id);
   const response = await live.get(live.path+"/"+suffix);
@@ -435,7 +470,8 @@ audit("live/download",{kind:"files"},async ({page,card,calls,shot,app,dir,live})
   const path = join(dir,"saved.bin");
   await downloadTo(page,app,path,card.locator("button:has(.lucide-download)").first());
   assert.deepEqual(readFileSync(path),bytes);
-  assert.deepEqual(calls,[["GET",suffix,""]]);
+  const refresh=live.card.items.some(f=>f.preview_kind==null) ? [["GET","",""]] : [];
+  assert.deepEqual(calls,[...refresh,["GET",suffix,""]]);
   await shot("saved");
 });
 audit("live/version",{kind:"artifact"},async ({card,calls,shot,live})=>{
@@ -493,9 +529,9 @@ audit("artifact/reconnect",{kind:"artifact",versions:[{version:1,name:"design.ht
   });
 
 audit("files/switch",files,async ({page,card,calls,shot,release})=>{
-  await card.locator(".resource-summary").click();
   await card.locator("button:has(.lucide-eye)").click();
   await card.locator('[role="status"]').waitFor();
+  await shot("loading");
   await page.evaluate(async desktop=>{
     const next = {token:"synthetic-two",loginId:"second",email:"second@example.test",expiresAt:Date.now()+900000};
     if (desktop) {
@@ -511,6 +547,149 @@ audit("files/switch",files,async ({page,card,calls,shot,release})=>{
   release();
   await shot("switched");
   assert.equal(await card.locator("pre").count(),0);
-  assert.equal(await card.locator(".resource-summary").getAttribute("aria-expanded"),"false");
+  assert.equal(await card.locator(".resource-preview").count(),0);
   assert.equal(calls.length,1);
+});
+
+audit("files/gallery",files,async({page,card,shot,gallery})=>{
+  await card.locator(".resource-summary").click();
+  const previews=card.locator("button:has(.lucide-eye)");
+  assert.equal(await previews.count(),5);
+  await shot("files");
+  for(const button of await card.locator("button").all()){
+    const box=await button.boundingBox();
+    assert.ok(box.width>=44 && box.height>=44);
+  }
+  const draft=page.locator(".composer textarea");
+  await draft.fill("A draft");
+  for(const [i,selector] of [".markdown h1","img","canvas","pre"].entries()){
+    await previews.nth(i).click();
+    const panel=card.locator(".resource-preview");
+    await panel.locator(selector).waitFor();
+    assert.equal(await panel.locator("a,script,iframe,object,svg[onload]").count(),0);
+    if(i===0)assert.equal(await panel.locator("img").count(),0);
+    if(i===3)assert.match(await panel.innerText(),/1 MiB/);
+    const expand=panel.getByRole("button",{name:/^(全屏|Full screen)$/});
+    await expand.click();
+    await panel.locator("dialog:modal").waitFor();
+    assert.ok(await panel.locator(".preview-toolbar .resource-name").evaluate(name=>
+      name.lastChild.textContent.startsWith(".") && name.scrollWidth<=name.clientWidth+1));
+    if(i===2){
+      await panel.locator(".lucide-chevron-right").click();
+      await panel.getByText("2 / 2",{exact:true}).waitFor();
+      await panel.locator("canvas").waitFor();
+      assert.ok(gallery.ranges.some(r=>r.status===206));
+    }
+    if(i===1||i===2){
+      await panel.locator(".lucide-plus").click();
+      await panel.locator(selector).waitFor();
+      if(i===1)assert.ok(await panel.locator("img").evaluate(img=>{
+        const box=img.getBoundingClientRect(), parent=img.parentElement;
+        const origin=parent.getBoundingClientRect();
+        return Math.abs(box.x+box.width/2-origin.x-parent.clientWidth/2)<2 &&
+          Math.abs(box.y+box.height/2-origin.y-parent.clientHeight/2)<2;
+      }));
+      if(i===2)await panel.locator(".lucide-minus").click();
+      await panel.locator(selector).waitFor();
+    }
+    await shot("full-"+i);
+    await page.keyboard.press("Escape");
+    await expand.waitFor();
+    await panel.locator(".lucide-x").click();
+    assert.ok(await previews.nth(i).evaluate(e=>e===document.activeElement));
+    assert.equal(await draft.inputValue(),"A draft");
+  }
+  await previews.last().click();
+  await card.getByText(/访问权限已撤销|Access revoked/).waitFor();
+  await shot("revoked");
+});
+
+audit("files/movie",files,async({page,card,shot,gallery})=>{
+  await card.locator("button:has(.lucide-eye)").click();
+  let cancelled=0;
+  page.on("requestfailed",req=>{
+    if(new URL(req.url()).pathname.endsWith("/files/clip"))cancelled++;
+  });
+  const video=card.locator("video");
+  await video.evaluate(v=>v.play());
+  await page.waitForFunction(()=>document.querySelector("video")?.currentTime>0.1);
+  await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
+  await video.evaluate(v=>v.pause());
+  const box=await video.boundingBox();
+  const timeline=box.y+box.height-22;
+  await page.mouse.move(box.x+24,timeline);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width*0.84,timeline,{steps:4});
+  await page.mouse.up();
+  await page.waitForFunction(()=>{const v=document.querySelector("video");return v.paused&&!v.seeking&&v.currentTime>30;});
+  console.log("Dragged to",await video.evaluate(v=>v.currentTime));
+  await shot("seek");
+  assert.ok(gallery.ranges.some(r=>r.start>gallery.items[0].size_bytes/2));
+  await page.keyboard.press("Escape");
+  await card.locator(".resource-preview .lucide-x").click();
+  assert.equal(await card.locator("video").count(),0);
+  const status=await page.evaluate(async()=>{
+    return (await fetch("/api/v1/message-resources/m/files/clip?preview=1",{headers:{Authorization:"Bearer synthetic",Range:"bytes=999999999-999999999"}})).status;
+  });
+  assert.equal(status,416);
+  assert.ok(gallery.ranges.filter(r=>r.status===206).every(r=>r.end-r.start<524288));
+  console.log("Video ranges",gallery.ranges,"Aborted browser reads",cancelled);
+});
+
+audit("files/reveal",{kind:"files",items:[
+  {...file,name:longName,node_id:"desk-1",device_name:"Mac Studio"},
+  {...file,id:"remote",device_name:"Work laptop"}
+]},async({page,card,shot,calls,app,dir})=>{
+  await card.locator(".resource-summary").click();
+  const reveal=card.getByRole("button",{name:/^(Show in folder|在文件夹中打开)/});
+  await reveal.waitFor();
+  assert.equal(await card.locator(".lucide-download").count(),1);
+  assert.equal(await card.locator(".lucide-eye").count(),2);
+  await reveal.click();
+  assert.deepEqual(await page.evaluate(()=>window.reveals),[["m","f","desk-1"]]);
+  await shot("local");
+  await reveal.click();
+  await page.getByText(/moved or deleted|移动或删除/).waitFor();
+  assert.deepEqual(calls,[]);
+  await shot("missing");
+  const path=join(dir,"remote.txt");
+  await downloadTo(page,app,path,card.locator("button:has(.lucide-download)"));
+  assert.equal(readFileSync(path,"utf8"),"hello");
+  assert.deepEqual(calls,[["GET","files/remote",""]]);
+});
+
+audit("files/legacy",{kind:"files",items:[{...file,preview_kind:undefined},{...file,id:"other",preview_kind:"future"}]},
+  async({card,calls,shot})=>{
+    const toggle=card.locator(".resource-summary");
+    await toggle.click();
+    const preview=card.locator("button:has(.lucide-eye)");
+    await preview.waitFor();
+    await toggle.click();
+    await toggle.click();
+    await preview.click();
+    assert.equal(await card.locator("pre").textContent(),"hello");
+    assert.deepEqual(calls,[["GET","",""],["GET","files/f",""]]);
+    await shot("legacy");
+  });
+
+audit("files/offline",files,async({page,card,calls,shot})=>{
+  const button=card.locator("button:has(.lucide-eye)");
+  await button.click();
+  await card.locator("pre").waitFor();
+  await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,"onLine",{value:false,configurable:true});
+    window.dispatchEvent(new Event("offline"));
+  });
+  await card.locator("pre").waitFor({state:"detached"});
+  assert.equal(await page.locator("dialog:modal").count(),0);
+  assert.ok(await button.isDisabled());
+  await shot("offline");
+  await page.evaluate(()=>{
+    delete navigator.onLine;
+    window.dispatchEvent(new Event("online"));
+  });
+  await button.click();
+  await card.locator("pre").waitFor();
+  assert.equal(calls.length,2);
 });

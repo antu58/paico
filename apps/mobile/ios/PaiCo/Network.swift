@@ -261,6 +261,7 @@ enum MobileConnectionFailure {
 }
 
 struct HTTPClient {
+    enum ResourceRead { case complete, mapped, prefix }
     let upgrade = UpgradeGate()
     let gateway: Gateway
     let transport: URLSession
@@ -292,7 +293,8 @@ struct HTTPClient {
     }
     func response(_ path: String, method: String = "GET", body: Data? = nil,
                   contentType: String = "application/json", token: String? = nil,
-                  headers: [String: String] = [:], resourceLimit: Int64? = nil, canvasChat: Bool = false, titleEdit: Bool = false,
+                  headers: [String: String] = [:], resourceLimit: Int64? = nil, read: ResourceRead = .complete,
+                  canvasChat: Bool = false, titleEdit: Bool = false,
                   secretAccess: (@MainActor () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/"), !path.hasPrefix("//"),
               let url = URL(string: gateway.origin + path) else { throw SkiffError.invalidResponse }
@@ -332,17 +334,34 @@ struct HTTPClient {
         if path == "/api/logout" { req.timeoutInterval = 5 }
         let (data, response): (Data, URLResponse)
         do {
-            if let resourceLimit {
+            if let resourceLimit, read == .mapped {
+                // URLSession stages in this app’s private sandbox. Unlink immediately,
+                // retaining only a read-only mapping for the lifetime of the viewer.
+                let (location, reply) = try await transport.download(for: req, delegate: NoRedirect())
+                defer { try? FileManager.default.removeItem(at: location) }
+                try Task.checkCancellation()
+                let limit = (reply as? HTTPURLResponse)?.statusCode == 200 ? resourceLimit : 16_384
+                guard try location.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= limit else {
+                    throw SkiffError.http(413, "TOO_LARGE")
+                }
+                data = try Data(contentsOf: location, options: .alwaysMapped)
+                response = reply
+            } else if let resourceLimit {
                 let (bytes, reply) = try await transport.bytes(for: req, delegate: NoRedirect())
                 defer { bytes.task.cancel() }
-                let limit = (reply as? HTTPURLResponse)?.statusCode == 200 ? resourceLimit : 16_384
-                guard reply.expectedContentLength <= limit else { throw SkiffError.http(413, "TOO_LARGE") }
-                var content = Data()
-                for try await byte in bytes {
-                    guard content.count < limit else { throw SkiffError.http(413, "TOO_LARGE") }
-                    content.append(byte)
-                }
-                data = content
+                let status = (reply as? HTTPURLResponse)?.statusCode
+                let limit = [200, 206].contains(status) ? resourceLimit : 16_384
+                let prefix = read == .prefix && status == 200
+                guard prefix || reply.expectedContentLength <= limit else { throw SkiffError.http(413, "TOO_LARGE") }
+                data = try await withTaskCancellationHandler {
+                    var content = Data()
+                    for try await byte in bytes {
+                        guard content.count < limit else { throw SkiffError.http(413, "TOO_LARGE") }
+                        content.append(byte)
+                        if prefix && content.count == limit { break }
+                    }
+                    return content
+                } onCancel: { bytes.task.cancel() }
                 response = reply
             } else {
                 if let secretAccess {
@@ -745,6 +764,40 @@ actor AuthService {
                 body: body, token: token, headers: ["Accept": "*/*"], resourceLimit: limit)
             guard response.statusCode == 200, item == nil || data.count == limit else { throw SkiffError.http(0, "INTERRUPTED") }
             return data
+        }
+    }
+
+    func filePreview(_ card: MessageResource, item: MessageResource.Item, kind: FilePreview.Kind,
+                     range: Range<Int64>? = nil, active: @MainActor () -> Bool) async throws -> (Data, HTTPURLResponse) {
+        guard card.kind == .files, card.valid(for: card.id), card.items?.contains(item) == true,
+              (kind == .video) == (range != nil) else { throw SkiffError.invalidInput }
+        guard item.size_bytes <= 512 * 1_048_576 else { throw SkiffError.http(413, "TOO_LARGE") }
+        var headers = ["Accept": "*/*", "Accept-Encoding": "identity"]
+        let text = kind == .text || kind == .markdown
+        // One lookahead byte detects an unmarked, chunked overflow. It never reaches a renderer.
+        var limit = text ? FilePreview.textLimit + 1 : item.size_bytes
+        if let range {
+            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= item.size_bytes,
+                  range.count <= 524_288 else { throw SkiffError.invalidInput }
+            headers["Range"] = "bytes=\(range.lowerBound)-\(range.upperBound - 1)"
+            limit = Int64(range.count)
+        }
+        let epoch = generation
+        return try await authorized { token in
+            guard await active(), epoch == generation else { throw CancellationError() }
+            try Task.checkCancellation()
+            let (data, response) = try await http.response(card.path + item.suffix + "?preview=1",
+                token: token, headers: headers, resourceLimit: limit,
+                read: text ? .prefix : kind == .video ? .complete : .mapped)
+            if let range {
+                let expected = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(item.size_bytes)"
+                guard response.statusCode == 206, response.value(forHTTPHeaderField: "Content-Range") == expected,
+                      response.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes",
+                      response.value(forHTTPHeaderField: "Content-Length") == String(limit) else { throw SkiffError.http(0, "INTERRUPTED") }
+            } else if response.statusCode != 200 { throw SkiffError.invalidResponse }
+            guard text || data.count == limit else { throw SkiffError.http(0, "INTERRUPTED") }
+            guard kind.accepts(response.mimeType) else { throw SkiffError.http(415, "UNSUPPORTED") }
+            return (data, response)
         }
     }
 

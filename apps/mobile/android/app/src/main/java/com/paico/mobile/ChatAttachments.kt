@@ -115,7 +115,7 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
 }
 
 @Composable
-private fun FileGlyph(download: Boolean = false) {
+internal fun FileGlyph(download: Boolean = false) {
     val tint = linear.secondary
     Canvas(Modifier.size(if (download) 17.dp else 20.dp)) {
         val unit = size.width / 20f

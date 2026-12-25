@@ -1369,7 +1369,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
     fun setActive(value: Boolean) {
-        if (foreground != value) sceneGeneration++
+        if (foreground != value) {
+            sceneGeneration++
+            if (!value) filePreviewEpoch++
+        }
         active = value; foreground = value
         hosts?.sync?.foreground(value)
         deviceTools.setForeground(value)
@@ -1929,6 +1932,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun viewConversation(id: String) {
         if (id != viewedConversation && viewedConversation.isNotEmpty()) {
             topics.navigation++
+            filePreviewEpoch++
             invalidateChatUpload()
         }
         if (foreground && id.isEmpty()) canvasWindow = null
@@ -2072,7 +2076,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     internal val resourceJobs = mutableStateMapOf<Pair<String, String>, Job>()
+    internal val fileClient get() = repository?.resources
+    internal var filePreviewEpoch by mutableLongStateOf(0L)
+        private set
     private fun cancelResourceJobs() {
+        filePreviewEpoch++
         resourceJobs.values.toList().forEach { it.cancel() }
         resourceJobs.clear()
     }

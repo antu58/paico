@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, FileText, Files } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, File, FileImage, FileText, FileVideo, Files, FolderOpen } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import type { Node } from "../api/models";
-import type { ResourceCard, ResourceFile, TransferStatus } from "../api/messageResources";
+import { previewKind, type ResourceCard, type ResourceFile, type TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";
 import { Modal } from "./overlays";
-import { ImagePreview, PreviewSurface } from "./PreviewSurface";
+import { Filename, ImagePreview, PreviewSurface } from "./PreviewSurface";
 import { useToast } from "./Toast";
+import { FilePreview } from "./FilePreview";
 import "./MessageResource.css";
 
 const errors = new Map([
@@ -40,12 +41,6 @@ function save(name: string, data: BlobPart[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function Filename({name}: {name: string}) {
-  const dot = name.lastIndexOf(".");
-  const split = dot > 0 && name.length - dot <= 12 ? dot : name.length;
-  return <bdi className="resource-name" title={name}><span>{name.slice(0, split)}</span>{name.slice(split)}</bdi>;
-}
-
 type Preview = {file: ResourceEntry; text?: string; image?: string};
 
 // Only decode raster signatures. Markup, including disguised HTML/SVG,
@@ -77,11 +72,11 @@ async function preview(file: ResourceEntry, bytes: Uint8Array): Promise<Preview>
   throw Error("UNSUPPORTED");
 }
 
-export function MessageResource({card, body, client, update, zh, nodes}: {
+export function MessageResource({card, body, client, update, zh, nodes, localNodeId, offline}: {
+  localNodeId?:string; offline?:boolean;
   card: ResourceCard; body: string; client: ResourceClient; update: (next: ResourceCard) => void; zh: boolean; nodes: Node[];
 }) {
   const {show} = useToast();
-  const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState<number>();
   const [view, setView] = useState<Preview>();
@@ -93,7 +88,7 @@ export function MessageResource({card, body, client, update, zh, nodes}: {
 
   const t = (cn: string, en: string) => zh ? cn : en;
   const reason = (code: string) => errors.get(code)?.[zh ? 0 : 1] ?? t("操作失败，请重试", "Failed. Try again.");
-  const offline = (file: ResourceFile) => nodes.some(n => n.node_id === file.node_id && !n.online);
+
   const closeView = () => { setView(undefined); setExpanded(false); };
   async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
     if (active.current || !client.current()) return;
@@ -151,10 +146,6 @@ export function MessageResource({card, body, client, update, zh, nodes}: {
     </section>;
   }
 
-  const files = card.kind === "files" ? card.items : [];
-  const current = card.kind === "artifact" ? card.versions.find(v => v.version === version) ?? card.versions.at(-1)! : undefined;
-  const single = files.length === 1;
-  const devices = [...new Set(files.map(f => f.device_name))];
   const failure = (file: ResourceEntry, code?: string) => setIssues(before => {
     const next = new Map(before);
     if (code) next.set(file, reason(code)); else next.delete(file);
@@ -208,40 +199,38 @@ export function MessageResource({card, body, client, update, zh, nodes}: {
       t(`已读取 ${count} 项，${entries.length-count} 项失败`,`${count} ready, ${entries.length-count} failed`),
       {tone: count === entries.length ? "success" : "error"});
   });
-  const entry = (file: ResourceEntry) => <div className="resource-row" key={"id" in file ? file.id : file.version}>
-    <div className="resource-meta">{!single && <Filename name={safeFilename(file.name)}/>}
-      <small>{"id" in file && !single && <>{file.device_name} · {offline(file) && reason("NODE_OFFLINE") + " · "}</>}{formatStorage(file.size_bytes)}</small>
+  const progress = busy && <div className="resource-row"><small role="status">{busy}</small>
+    <button onClick={() => active.current?.abort()}>{t("取消","Cancel")}</button></div>;
+  if (card.kind === "files") {
+    const access = card.items.map(item=>{
+      const node = nodes.find(n=>n.node_id===item.node_id);
+      return [item.id,item.preview_kind,node?.online,node?.owned,node?.working_folders];
+    });
+    return <section className="message-resource file-resource" aria-busy={!!busy}>
+      <FileList key={JSON.stringify([offline,access])} card={card} client={client} zh={zh} localNodeId={localNodeId}
+        nodes={nodes} offline={offline} busy={!!busy} issues={issues} download={download} reason={reason}
+        cancel={()=>active.current?.abort()}/>
+      {progress}
+    </section>;
+  }
+  const current = card.versions.find(v => v.version === version) ?? card.versions.at(-1)!;
+  const entry = (file: ResourceEntry) => <div className="resource-row" key={current.version}>
+    <div className="resource-meta"><Filename name={safeFilename(file.name)}/>
+      <small>{formatStorage(file.size_bytes)}</small>
       {issues.has(file) && <small className="resource-error">{issues.get(file)}</small>}
     </div>
     <button disabled={!!busy} aria-label={t("预览 ","Preview ") + file.name} title={t("预览","Preview")} onClick={() => inspect(file)}><Eye size={17}/></button>
     <button disabled={!!busy} aria-label={t("下载 ","Download ") + file.name} title={t("下载","Download")} onClick={() => download([file])}><Download size={17}/></button>
   </div>;
-  const Icon = single ? FileText : Files;
   return <section className="message-resource" aria-busy={!!busy}>
-    {card.kind === "files" ? <>
-      <button className="resource-summary" aria-expanded={open} onClick={() => {
-        if (open) { active.current?.abort(); closeView(); }
-        setOpen(!open);
-      }}>
-        <Icon size={17}/><span className="resource-meta">
-          {single ? <Filename name={safeFilename(files[0].name)}/> : t(`${files.length} 个文件`,`${files.length} files`)}
-          <small>{devices.length > 2 ? t(devices.length + " 台设备", devices.length + " devices") : devices.join(" · ")}
-            {files.some(offline) && " · " + reason("NODE_OFFLINE")}</small>
-        </span><ChevronDown size={16}/>
-      </button>
-      {open && files.map(entry)}
-      {open && !single && <button className="secondary" disabled={!!busy} onClick={() => download(files)}>{t("全部下载","Download all")}</button>}
-    </> : <>
       <div className="resource-row"><CodeXml size={17}/><strong>{card.title && card.title !== body ? card.title : t("作品","Artifact")}</strong>
-        <select value={current!.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
+        <select value={current.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
           const chosen = card.versions[event.target.selectedIndex];
           setVersion(chosen.version);
           void inspect(chosen);
         }}>{card.versions.map(v => <option key={v.version} value={v.version}>v{v.version}</option>)}</select>
-      </div>{entry(current!)}
-    </>}
-    {busy && <div className="resource-row"><small role="status">{busy}</small>
-      <button onClick={() => active.current?.abort()}>{t("取消","Cancel")}</button></div>}
+      </div>{entry(current)}
+    {progress}
     {view && <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
       {view.image
         ? <ImagePreview src={view.image} title={safeFilename(view.file.name)} zh={zh} close={closeView}/>
@@ -251,4 +240,117 @@ export function MessageResource({card, body, client, update, zh, nodes}: {
           </PreviewSurface>}
     </div>}
   </section>;
+}
+
+type FilesCard = Extract<ResourceCard,{kind:"files"}>;
+type RevealBridge = {revealResourceFile:(card:string,item:string,node:string)=>Promise<void>};
+function localBridge(file:ResourceFile, localNodeId?:string) {
+  const bridge = window.skiffDesktop as (typeof window.skiffDesktop & Partial<RevealBridge>);
+  if (bridge?.isDesktop && localNodeId?.trim() && file.node_id === localNodeId &&
+      typeof bridge.revealResourceFile === "function") return bridge as RevealBridge;
+}
+
+function FileList({card,client,zh,localNodeId,nodes,offline,busy,issues,download,reason,cancel}:{
+  card:FilesCard;client:ResourceClient;zh:boolean;localNodeId?:string;nodes:Node[];offline?:boolean;
+  busy:boolean;issues:Map<ResourceEntry,string>;download:(entries:ResourceFile[])=>void;
+  reason:(code:string)=>string;cancel:()=>void;
+}) {
+  const t = (cn:string,en:string)=>zh ? cn : en;
+  const {show}=useToast();
+  const [open,setOpen]=useState(card.items.length===1);
+  const [fresh,setFresh]=useState<ResourceFile[]>();
+  const [error,setError]=useState("");
+  const [selected,select]=useState("");
+  const [revealing,setRevealing]=useState(false);
+  const trigger=useRef<HTMLButtonElement | null>(null);
+  const mounted=useRef(false);
+  const unavailable=offline || !client.current();
+  const legacy=card.items.some(file=>file.preview_kind==null);
+  const items=fresh ?? card.items;
+  const devices=[...new Set(items.map(f=>f.device_name))];
+  const down=(file:ResourceFile)=>unavailable || nodes.some(n=>n.node_id===file.node_id && !n.online);
+  useLayoutEffect(()=>{
+    mounted.current=true;
+    return ()=>{mounted.current=false;cancel();};
+  },[]);
+  useLayoutEffect(()=>{
+    if(!selected)return;
+    const dismiss=()=>select("");
+    window.dispatchEvent(new Event("skiff:file-preview"));
+    window.addEventListener("skiff:file-preview",dismiss);
+    return ()=>window.removeEventListener("skiff:file-preview",dismiss);
+  },[selected]);
+  useLayoutEffect(()=>{
+    if (!open || !legacy || fresh || unavailable) return;
+    const controller=new AbortController();
+    const valid=()=>!controller.signal.aborted && client.current();
+    setError("");
+    void client.files(card.id,card.rev,controller.signal).then(next=>{
+      if(!valid())return;
+      // A refresh may authorize a legacy entry, never substitute another file or a new source.
+      setFresh(card.items.map(file=>{
+        if(file.preview_kind!=null)return file;
+        const updated=next.items.find(row=>row.id===file.id && row.node_id===file.node_id &&
+          row.name===file.name && row.size_bytes===file.size_bytes);
+        return updated ? {...file,preview_kind:updated.preview_kind} : file;
+      }));
+    }).catch(e=>{if(valid())setError(e.message || "INTERRUPTED");});
+    return ()=>controller.abort();
+  },[open,legacy,unavailable,card.id,card.rev]);
+  async function reveal(bridge:RevealBridge,file:ResourceFile) {
+    if (!client.current() || revealing) return;
+    setRevealing(true);
+    try { await bridge.revealResourceFile(card.id,file.id,file.node_id); }
+    catch (e) {
+      if (!mounted.current || !client.current()) return;
+      const code=(e as Error).message;
+      if (["ACCESS_REVOKED","NODE_OFFLINE","FILE_CHANGED","NOT_FOUND"].includes(code)) select("");
+      show(code==="NOT_LOCAL" ? t("文件不在本机","File is not on this device") :
+        code==="NOT_FOUND" ? t("文件已移动或删除","File moved or deleted") :
+        code==="INTERRUPTED" ? t("打开文件夹时中断","Opening the folder was interrupted") : reason(code),{tone:"error"});
+    } finally { if(mounted.current) setRevealing(false); }
+  }
+  const preview=t("预览","Preview");
+  return <>
+    {card.items.length>1 && <button className="resource-summary" aria-expanded={open} onClick={()=>{
+      if(open){cancel();select("");}
+      setOpen(!open);
+    }}>
+      <Files size={19}/><span className="resource-meta">{t(items.length+" 个文件",items.length+" files")}
+        <small>{devices.length>2 ? t(devices.length+" 台设备",devices.length+" devices") : devices.join(" · ")}
+          {items.some(down) && " · "+reason("NODE_OFFLINE")}</small>
+      </span><ChevronDown size={16}/>
+    </button>}
+    {open && items.map(file=>{
+      const bridge=localBridge(file,localNodeId);
+      const label=bridge ? t("在文件夹中打开","Show in folder") : t("下载","Download");
+      const kind=previewKind(file);
+      const name=safeFilename(file.name);
+      const Icon=kind==="image" ? FileImage : kind==="video" ? FileVideo : kind ? FileText : File;
+      const disabled=busy || revealing || down(file);
+      return <div className="file-entry" key={file.id}>
+        <div className="file-line">
+          <Icon size={21}/>
+          <div className="resource-meta"><Filename name={name}/>
+            <small>{formatStorage(file.size_bytes)} · {file.device_name}{down(file) && " · "+reason("NODE_OFFLINE")}</small>
+            {issues.has(file) && <small className="resource-error">{issues.get(file)}</small>}
+          </div>
+          <div className="file-actions">
+            {kind && <button disabled={disabled} aria-label={preview+" "+name} title={preview} aria-expanded={selected===file.id}
+              onClick={event=>{trigger.current=event.currentTarget;select(selected===file.id?"":file.id);}}><Eye size={17}/></button>}
+            <button disabled={disabled} aria-label={label+" "+name} title={label}
+              onClick={()=>{if(bridge)void reveal(bridge,file);else {select("");download([file]);}}}>
+              {bridge ? <><FolderOpen size={16}/>{label}</> : <Download size={17}/>}
+            </button>
+          </div>
+        </div>
+        {selected===file.id && !down(file) && kind && <FilePreview id={card.id} file={file} title={name} client={client}
+          local={!!bridge} zh={zh} reason={reason} close={()=>{select("");trigger.current?.focus({preventScroll:true});}}/>}
+      </div>;
+    })}
+    {open && !unavailable && legacy && !fresh && !error && <small role="status">{t("读取中…","Loading…")}</small>}
+    {open && error && <small role="alert" className="resource-error">{reason(error)}</small>}
+    {open && items.length>1 && !items.some(f=>localBridge(f,localNodeId)) &&
+      <button className="secondary" disabled={busy || unavailable} onClick={()=>{select("");download(items);}}>{t("全部下载","Download all")}</button>}
+  </>;
 }

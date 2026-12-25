@@ -41,3 +41,13 @@
 
 - [人工必核] iPhone 与 iPad 实拍中英文深浅和大字，手机原生返回及详情无切换器，宽屏保留单圆角与并排详情，主会话与当前话题并列。检查 0/1/4/5+ 话题、原卡确认与背景回看、归档禁发、切号回执和键盘避让，操作热区至少 44 pt。
 - [自动] `PaiCoTests/TopicsTests` 验证主会话归属、归档补位、码点限制和跨窗口回执，`testAppearance` 核对原生列表与三种卡片。
+
+## 文件引用预览（#881）
+
+从 [Apple 端命令](../../../apps/mobile/ios/README.md#签名与测试) 选 `PaiCoTests/MessageResourceTests` 下对应方法，独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.file881`，仅在获准后串行使用已有设备。
+
+- [自动] `testFilesPreview` 和 `testFilePreviewPolicy` 核对旧文件卡经鉴权补读一次，未知类型、none 和未授权旧卡无预览，下载不加预览参数。HTML、SVG、XML 即使错误声明图片或 Markdown 也只显示源码，正文与 Markdown 不加载图片、链接或本地资源，UTF-8 尾端安全截断，大小、响应头或实际响应体超限任一命中均显示 1 MiB 提示。服务端误传全量文本时也只取首段，旧卡补读的设备不匹配或迟到结果不得开启预览。
+- [自动] `testFilePreviewScope`、`testFilesCancellationAndLogout` 验证换文件、切号、离线、切会话、撤权和迟到回复清空内容、停止读取，重新打开须重新授权，响应类型不符或图片解码失败明确报错。视频仅接受带有正确 Content-Range、Content-Length 和 Accept-Ranges: bytes 的 206 分段。
+- [实拍复核] `testFilePreviewScreens`、`testFilesBatchDownload` 逐图检查 iPhone、iPad 中英深浅色、分栏、大字下文件名保留扩展名、来源和大小清楚、触区至少 44 pt，无定位入口。iPad 用真实宿主窗口分别按 1210 × 834、834 × 1210 pt 渲染工作台分栏，断言窗口、预览宽高和草稿，不能只发起转屏请求。核对图像缩放、PDF 翻页和缩放（小尺寸 PDF 内容应按原比例铺满页面，避免居中缩成小块）、Markdown 标题列表代码、只读等宽文本、长文截断、离线与撤权状态，关闭后回到原窗口。
+- [实拍复核] 启动 `python3 tests/chat/ui/ios-file-preview.py "$RUN_DIR"` 的本地静音视频服务，按输出设置测试变量，运行 `testFilePreviewVideo`。逐图复核全屏原生播放和关闭，核对播放、暂停、尚未完整缓冲时拖动到远处并跳段读取、离线清场，206 分片及 416 响应均可追溯，鉴权只在请求头中。
+- [人工必核] iPad 横竖屏和窄分栏、iPhone 小屏大字下依次点击五类文件预览，双指缩放图片及 PDF，拖动视频后返回并核对会话、草稿、焦点和消息位置。切号或撤销授权后不保留正文和缩略图。

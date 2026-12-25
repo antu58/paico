@@ -678,6 +678,7 @@ export function BotView({
   const readOnly=topicReadOnly(session);
   const disabled=Boolean(sending || generating || readOnly);
   const composerDisabled=Boolean(readOnly||state.offline||composerDraft?.submitting);
+  const disconnected=useSyncExternalStore(watchNetwork,()=>navigator.onLine===false,()=>false);
   const [chatPending,setChatPending]=useState<ReadonlySet<string>>(new Set());
   const chatPendingRef=useRef(new Set<string>());
   async function runChatAction(key:string,action:Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) {
@@ -992,7 +993,8 @@ export function BotView({
                       key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
                       message={m} owner={state.account?.user_id ?? ""} session={session.session_id} zh={zh}
                       client={!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
-                      <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh} nodes={state.nodes}/>
+                      <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh}
+                        nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}/>
                     </CanvasResource>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
