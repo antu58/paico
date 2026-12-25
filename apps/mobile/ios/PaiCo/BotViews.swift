@@ -767,7 +767,7 @@ struct BotChat: View {
                                         MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
                                             bottomScroll.pause(session.id)
                                         }
-                                        .id([state.draftGeneration.uuidString, session.id, card.id])
+                                        .id([state.draftGeneration.uuidString, session.id, card.id, session.topic_status ?? ""])
                                     }
                                     if let card = message.task_card {
                                         HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in

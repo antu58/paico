@@ -94,12 +94,13 @@ function fixture(card, lang, live, scenario, gallery) {
     const switched = req.headers.authorization === "Bearer synthetic-two";
     if (!switched && req.headers.authorization !== "Bearer synthetic") return json({},401);
     const name = lang === "en" ? "Review" : "交付检查";
-    const session = {id:workspace.onboarding.first_session_id,title:name,status:"idle",bot_id:workspace.onboarding.first_bot_id,updated_at:now,last_message_at:now,
+    const session = {id:workspace.onboarding.first_session_id,is_main:true,title:name,status:"idle",bot_id:workspace.onboarding.first_bot_id,updated_at:now,last_message_at:now,
       messages:[{id:card.id,role:"assistant",created_at:now,content:lang==="zh"?"请查看这份报告。":"Here is the report.",resource_card:card}]};
     if (live) session.messages = [live.message];
     if (switched) session.messages[0].resource_card = {...card,items:[{...file,name:"second.txt"}]};
     if (path === "/api/me") return json({subject:"fixture",user_id:switched?"second":"fixture"});
     if (path === "/api/v1/workspace" || path === "/api/v1/workspace/delta") return json({...workspace,cursor:"1",tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
+    if (path === `/api/v1/bots/${session.bot_id}/topics`) return json({main_session:session,items:[],has_more:false});
     if (path === "/api/v1/workspace/streams") return json({streams:[]});
     if (path === "/notifications/stream") {
       clients.add(res);
@@ -234,7 +235,7 @@ function audit(name, spec, action) {
       await page.locator("[data-auth-state=signed-in]").waitFor();
       const card = page.locator(".message-resource");
       if (width < 768) {
-        const conversation=page.getByText(lang==="zh"?"交付检查":"Review",{exact:true}).filter({visible:true});
+        const conversation=page.locator(".sidebar-pai-main:visible").first();
         await card.or(conversation).first().waitFor();
         if(!await card.count())await conversation.first().click();
       }

@@ -44,7 +44,7 @@ class GatewayContractTest(unittest.TestCase):
 
 
 class HostContractTest(unittest.TestCase):
-    def test_topics_require_owner_scope(self):
+    def test_topics_and_file_previews_require_owner_scope(self):
         with patch("contract_checks._verify_skiff_operations") as check:
             verify_host_contract({"business_routes": []})
         self.assertTrue({
@@ -52,6 +52,8 @@ class HostContractTest(unittest.TestCase):
             ("POST", "/api/v1/bots/{id}/topics", "createTopic"),
             ("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic"),
             ("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit"),
+            ("GET", "/api/v1/message-resources/{id}", "getMessageResource"),
+            ("GET", "/api/v1/message-resources/{id}/files/{file}", "readMessageFile"),
         } <= check.call_args.args[1])
 
     def test_title_generation_requires_owner_scope(self):

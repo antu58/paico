@@ -1904,6 +1904,7 @@ describe("session close and history", () => {
 describe("composer toolbar", () => {
   it("updates the editor and preview without sorting sessions again during typing", async () => {
     await render();
+    await click(host.querySelector<HTMLButtonElement>('.sidebar-session-row[title="Dev recent"]')!);
     const field = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
     const preview = () => host.querySelector(".sidebar-session-row.selected .draft-preview")?.textContent;
     await typeText(field, "你");

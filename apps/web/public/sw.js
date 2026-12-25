@@ -66,6 +66,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const scope = new URL(self.registration.scope).pathname;
   const path = url.pathname.slice(scope.length);
+  if (request.headers.has("Authorization")) return;
   if (request.method === "GET" && request.destination === "video" &&
       url.origin === self.location.origin && url.pathname.startsWith(scope) &&
       /^__file_video__\/[a-f0-9-]{36}$/.test(path)) {
@@ -77,7 +78,7 @@ self.addEventListener("fetch", (event) => {
   // Cache only the public shell and known static assets; never SPA-fallback
   // another navigation (including a future API route) to the workspace.
   if (
-    request.method !== "GET" ||
+    request.method !== "GET" || request.headers.has("Range") ||
     url.origin !== self.location.origin ||
     !url.pathname.startsWith(scope) ||
     (path && !jelly && !/^(?:assets\/|flat-avatars\/|soft-avatars\/|(?:theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$)/.test(path)) ||

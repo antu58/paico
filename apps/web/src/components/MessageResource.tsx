@@ -243,9 +243,9 @@ export function MessageResource({card, body, client, update, zh, nodes, localNod
 }
 
 type FilesCard = Extract<ResourceCard,{kind:"files"}>;
-type RevealBridge = {revealResourceFile:(card:string,item:string,node:string)=>Promise<void>};
+type RevealBridge = Required<Pick<NonNullable<typeof window.skiffDesktop>,"revealResourceFile">>;
 function localBridge(file:ResourceFile, localNodeId?:string) {
-  const bridge = window.skiffDesktop as (typeof window.skiffDesktop & Partial<RevealBridge>);
+  const bridge = window.skiffDesktop;
   if (bridge?.isDesktop && localNodeId?.trim() && file.node_id === localNodeId &&
       typeof bridge.revealResourceFile === "function") return bridge as RevealBridge;
 }

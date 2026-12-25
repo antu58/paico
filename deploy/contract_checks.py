@@ -148,6 +148,8 @@ def verify_host_contract(contract):
         ("POST", "/api/v1/bots/{id}/topics", "createTopic"),
         ("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic"),
         ("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit"),
+        ("GET", "/api/v1/message-resources/{id}", "getMessageResource"),
+        ("GET", "/api/v1/message-resources/{id}/files/{file}", "readMessageFile"),
         ("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle"),
         ("GET", "/api/v1/mcp-servers", "listMCPServers"),
         ("POST", "/api/v1/mcp-servers", "createMCPServer"),

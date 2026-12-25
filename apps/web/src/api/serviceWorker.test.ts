@@ -66,10 +66,10 @@ describe("PWA scope and public pages", () => {
         addEventListener: (name: string, handler: (event: unknown) => void) => { handlers[name] = handler; },
       },
     });
-    const request = (path: string, destination = "document", referrer = "") => {
+    const request = (path: string, destination = "document", headers = new Headers()) => {
       const respondWith = vi.fn();
       handlers.fetch({
-        request: {method:"GET", url:origin + path, destination, mode: "navigate", referrer},
+        request: {method:"GET", url:origin + path, destination, mode: "navigate", headers},
         respondWith,
       });
       return respondWith;
@@ -82,6 +82,10 @@ describe("PWA scope and public pages", () => {
     expect(request("/skiff/operations/favicon.svg", "image")).not.toHaveBeenCalled();
     expect(request("/skiff/operations/favicon.ico", "image")).not.toHaveBeenCalled();
     expect(request(base+"jelly-avatar/other.png", "image")).not.toHaveBeenCalled();
+    for (const headers of [new Headers({Authorization:"Bearer fixture"}), new Headers({Range:"bytes=0-3"})]) {
+      expect(request(base+"jelly-avatar/first-pai.png", "image", headers)).not.toHaveBeenCalled();
+      expect(request(base+"api/v1/message-resources/c/files/f?preview=1", "", headers)).not.toHaveBeenCalled();
+    }
     const preview = request(base+"jelly-avatar/first-pai.png", "image");
     expect(await (await preview.mock.calls[0][0]).text()).toBe("preview");
     expect(fetch).not.toHaveBeenCalled();

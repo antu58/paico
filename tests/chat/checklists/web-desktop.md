@@ -36,9 +36,11 @@
 - [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。
 
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 核对真实 Chrome、Electron 宽窄中英深浅图。侧栏选中和红点各归一行，宽屏主会话与当前话题并列，信息与话题侧栏不盖聊天，窄屏无切换器。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
-- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
+- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，话题行展示草稿且不重复排序，验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
 
 ## 文件引用与全屏阅读
+
+- [自动] `platform/gateway/internal/gateway/web_access_test.go`、`serviceWorker.test.ts` 和 `ResourceVideo.test.ts`：已登记来源可预检 Range 并读取分片、截断和文件名响应头，未登记来源无授权；带 Authorization 或 Range 的真实请求不进入壳缓存，仅同源临时视频通道转发至发起页。
 
 - [自动] `ResourceVideo.test.ts` 验证 Service Worker 仅向发起页转交同源视频读取，并保留 nosniff、sandbox 和 private, no-store 保护。
 - [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 隐藏预览。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，HTML/SVG/XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
@@ -46,4 +48,6 @@
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏的文件行和全屏标题保留长名扩展名、来源大小、所有操作（含全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs electron dark files/reveal` 以隔离桥接替身逐图检查同机和异地行、长名、主操作、无路径定位参数与失败提示，同卡异地项走普通下载并核对原字节。
 - [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 文件卡单项直接展示文件名，未授权预览时只显示下载，卡片无消息回复入口。
+- [自动] `tests/chat/ui/topics.audit.cjs` 在读取中切换主会话、话题或归档当前话题，已打开预览立即清空，返回时不复用正文。
+- [自动] `apps/desktop/test/runner-config-ipc.test.cjs` 通过真实预加载和主进程验证三项 ID 及 NOT_LOCAL、NOT_FOUND、FILE_CHANGED、ACCESS_REVOKED、NODE_OFFLINE、INTERRUPTED 六种失败，失败不定位、不下载。
 - [人工必核] 接入桌面定位桥接后，用隔离工作目录的原件点击「在文件夹中打开」，确认只定位该原件，移动或撤权后给出准确提示且不产生副本。

@@ -5,7 +5,7 @@ import {expect,it,vi} from "vitest";
 import {HostExtension, type HostExtensions} from "./HostExtensions";
 import {HostSync} from "../api/hostSync";
 
-it("renders only statically registered, authorized slots and withdraws them before refresh",()=>{
+it("keeps registered device slots visible during refresh without retaining command grants",()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const sync=new HostSync(), target=document.createElement("div"), root=createRoot(target);
   const Slot = () => <button/>;
@@ -57,6 +57,9 @@ it("renders only statically registered, authorized slots and withdraws them befo
     draw({sync,registered});
     expect(target.childElementCount).toBe(1);
     act(()=>sync.event({type:"profile.updated",resource_id:"test"}));
+    expect(sync.confirmed).toBeUndefined();
+    expect(target.childElementCount).toBe(1);
+    refresh({});
     expect(target.innerHTML).toBe("");
   } finally {
     act(()=>root.unmount());

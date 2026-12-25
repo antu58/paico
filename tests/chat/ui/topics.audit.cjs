@@ -32,6 +32,7 @@ async function check(platform, width, theme, lang, chrome) {
   topics[1].messages=[message("same",{session_id:topics[1].id,content:"Second ID"})];
   const external={...row("inbound","Not a topic"),connector_kind:"feishu"};
   const clients=new Set(),unexpected=[],writes=[];
+  let reads=0;
   let sequence=0, mode="accept", release;
   function emit(type,id,payload) {
     const event={type,user_id:user,event_id:"e"+(++sequence),occurred_at:now,resource_type:type.split(".")[0],resource_id:id,payload};
@@ -63,6 +64,11 @@ async function check(platform, width, theme, lang, chrome) {
       const list=topics.filter(s=>s.topic_status===searchParams.get("status"));
       return send({main_session:main,items:list.slice(offset,offset+limit),has_more:offset+limit<list.length});
     }
+    if(path==="/api/v1/message-resources/files/files/f" && searchParams.get("preview")==="1"){
+      res.writeHead(200,{"Content-Type":"text/plain","Cache-Control":"private, no-store"});
+      if(++reads===1)return res.end("topic-only");
+      return res.write("pending");
+    }
     if(req.method==="GET")return send([]);
     let raw="";for await(const chunk of req)raw+=chunk;
     const data=JSON.parse(raw||"{}");
@@ -73,6 +79,9 @@ async function check(platform, width, theme, lang, chrome) {
       const target=row("new-"+sequence,data.title||split.title);
       Object.assign(split,{status:"accepted",session_id:target.id,title:target.title});
       target.messages=[message("summary",{session_id:target.id,topic_context:{source_session_id:main.id,proposal_id:"proposal",context_summary:split.context_summary}})];
+      target.messages.push(message("files",{session_id:target.id,content:"",resource_card:{
+        schema:1,id:"files",kind:"files",rev:1,title:"Review",items:[{id:"f",name:"plan.txt",size_bytes:10,
+          node_id:"mac",device_name:"Mac",mime_type:"text/plain",preview_kind:"text"}]}}));
       topics.unshift(target); update();
       if(mode==="conflict")return send({code:"TOPIC_SPLIT_RESOLVED"},409);
       const body={session:target,session_id:target.id,topic_split:{...split}};
@@ -166,10 +175,14 @@ async function check(platform, width, theme, lang, chrome) {
     assert.equal(writes.length,2);assert.equal(writes[1].title,title);
     assert.equal(await composer.inputValue(),"");
     assert.equal(await page.getByText("compatibility text",{exact:true}).count(),0);
+    const preview=button(page,t("预览","Preview")+" plan.txt");
+    await preview.click();
+    await loc(".resource-preview pre").filter({hasText:"topic-only"}).waitFor();
     await shot("context");
     await loc(".topic-context button").click();
     await loc(".topic-created").waitFor();
     assert.equal(await composer.inputValue(),"Main only");
+    assert.equal(await loc(".resource-preview").count(),0);
     await shot("accepted");
     await loc(".topic-created").click();
     await loc(".topic-context button").waitFor();
@@ -190,9 +203,17 @@ async function check(platform, width, theme, lang, chrome) {
       await save.click();
       await first.filter({hasText:"Team review"}).waitFor();
       await loc(".session-tab.active").filter({hasText:"Team review"}).waitFor();
+      assert.equal(await loc(".resource-preview").count(),0);
+      const reading=page.waitForResponse(r=>r.url().endsWith("/files/f?preview=1"));
+      await preview.click();
+      const response=await reading;
+      const aborted=page.waitForEvent("requestfailed",request=>request===response.request());
+      assert.equal(reads,2);
       await first.locator(".topic-more").click();
       await button(page,t("归档话题","Archive topic")).click();
       await loc(".topic-archived").waitFor();
+      assert.equal(await loc(".resource-preview").count(),0);
+      await aborted;
       assert.equal(await loc(".composer textarea:enabled").count(),0);
       await button(details,t("已归档","Archived")).click();
       await first.filter({hasText:"Team review"}).waitFor();

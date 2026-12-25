@@ -11,7 +11,9 @@ test("runner isolates A → B → A, rejects stale configuration and shares auth
     if(req.url.startsWith("/api/v1/message-resources/")) {
       res.setHeader("Content-Type","application/json");
       if(req.headers.authorization!=="Bearer fixture" || !req.url.endsWith("?reveal=fixture-node")){res.statusCode=403;return res.end('{"code":"ACCESS_REVOKED"}');}
-      if(req.url.includes("/files/"+"c".repeat(32))){res.statusCode=404;return res.end('{"code":"NOT_FOUND"}');}
+      for(const [id,code] of [["c","NOT_FOUND"],["d","FILE_CHANGED"],["e","NODE_OFFLINE"],["f","UNKNOWN"]]){
+        if(req.url.includes("/files/"+id.repeat(32))){res.statusCode=code==="NOT_FOUND"?404:409;return res.end(JSON.stringify({code}));}
+      }
       return res.end(JSON.stringify({ticket:"d".repeat(32)}));
     }
     if(req.url==="/api/me")return res.end(JSON.stringify({user_id:(req.headers.authorization==="Bearer another-account"?"b":"a").repeat(32)}));

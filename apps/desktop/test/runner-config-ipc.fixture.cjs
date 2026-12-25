@@ -137,6 +137,9 @@ async function check(window){
     await assert.rejects(reveal(undefined,"other"),/NOT_LOCAL/);
     await assert.rejects(reveal("../notes.txt"),/ACCESS_REVOKED/);
     await assert.rejects(reveal("c".repeat(32)),/NOT_FOUND/);
+    await assert.rejects(reveal("d".repeat(32)),/FILE_CHANGED/);
+    await assert.rejects(reveal("e".repeat(32)),/NODE_OFFLINE/);
+    await assert.rejects(reveal("f".repeat(32)),/INTERRUPTED/);
     selected.clear();
     await assert.rejects(reveal(),/ACCESS_REVOKED/);
     assert.equal(revealed,undefined);

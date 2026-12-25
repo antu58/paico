@@ -21,7 +21,8 @@ it("rebuilds mixed Bot details before restore, optimistic reconciliation and pre
   const preview = createPreviewApi({getItem:key=>data.get(key)??null,setItem:(k,v)=>data.set(k,v)},0);
   for (const state of [await preview.load(),await preview.load()]) {
     expect(JSON.stringify(state)).not.toContain(marker);
-    expect(state.sessions.map(s=>s.session_id)).toEqual(seed.sessions.map(s=>s.session_id));
+    expect(state.sessions.filter(s=>!s.is_main).map(s=>s.session_id)).toEqual(seed.sessions.map(s=>s.session_id));
+    expect(state.sessions.filter(s=>s.is_main).map(s=>s.bot_id)).toEqual(seed.bots.map(b=>b.bot_id));
     expect(data.get("skiff.preview.v2")).not.toContain(marker);
     expect(data.get("draft")).toBe("keep");
   }

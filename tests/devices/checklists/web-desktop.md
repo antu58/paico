@@ -4,6 +4,8 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/web test -- HostExtensions.test.tsx NodeActions.test.tsx`：资料变化后设备入口可保留展示、操作授权立即失效，回读撤权移除入口；菜单按设备能力显示，发送进度、完成和取消均回到原设备。
+
 - [实拍复核] `tests/devices/ui/device-secrets.audit.cjs` 覆盖 `phone-dark`、`electron-light` 等矩阵，核对未确认首载无添加、已确认空列表单行入口、掩码与撤权清场。
 - [实拍复核] `tests/devices/ui/desktop-installs.audit.cjs`（含 `--agent-menu`）与 `tests/devices/ui/agent-more-browser.audit.cjs` 核对智能体「… → 禁用」后从「＋ → … → 启用」恢复且不重装、不退登。
 - [实拍复核] `tests/devices/ui/local-setup.audit.cjs`（含 `tests/devices/ui/local-setup-electron.cjs`）、`tests/devices/ui/runner-reopen.audit.cjs` 与 `tests/devices/ui/section-help.audit.cjs` 核对本机首屏、零智能体真实 Electron 重开及三分区单问号浮层边界。

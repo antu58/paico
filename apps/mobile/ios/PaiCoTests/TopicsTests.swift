@@ -289,6 +289,7 @@ extension TopicsTests {
                 return (200, MockProtocol.json(["main_session": main, "items": Array(rows.prefix(limit)), "has_more": limit == 4]))
             }
             _ = try await state.fetchTopics(bot)
+            try await capture(NavigationStack { MemberConnectorEditor(botID: bot, kind: .webhook, source: nil) }, name: "webhook")
             var original = ChatMessage(user: true, content: p.text("手记怎么整理？", "How should I organize the notes?"))
             original.source = .init(kind: "forward", channel: "feishu")
             let reply = ChatMessage(user: false, content: p.text("可以先按受访人分类。", "Group them by interviewee first."))
@@ -333,6 +334,10 @@ extension TopicsTests {
                 MockProtocol.respond = { _ in (200, afterArchive) }
                 _ = try await state.fetchTopics(bot)
                 XCTAssertEqual(state.recentTopics(bot).map(\.id), ["1", "2", "3", "4"])
+            }
+            if !p.chinese {
+                state.conversations[index].messages.append(reply)
+                XCTAssertFalse(BotChat.showsComposer(for: state.conversations[index]))
             }
             state.conversations[index].next_before_cursor = ""
             tabs.open(SessionTab(botID: bot, sessionID: "0"))

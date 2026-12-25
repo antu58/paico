@@ -772,7 +772,7 @@ private fun Chat(
                                         }
                                         else if (text != null) SharedMarkdown(text)
                                         message.resource?.let { card ->
-                                            key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, card.id) {
+                                            key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
                                             }
                                         }

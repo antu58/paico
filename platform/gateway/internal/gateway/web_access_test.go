@@ -62,13 +62,26 @@ func TestWebAccessTransactionsSessionsAndAPIAuthorization(t *testing.T) {
 	defer identity.Close()
 	var calls atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-CSRF-Token") != "" {
 			t.Error("browser session or tokens leaked to backend")
 		}
 		if r.Header.Get("X-Gateway-Context-Version") != "1" || r.Header.Get("X-Gateway-Issuer") != "http://identity.test" {
 			t.Error("trusted context missing")
 		}
+		if r.URL.Query().Get("preview") == "1" {
+			w.Header().Set("Content-Disposition", "inline")
+			switch r.Header.Get("Range") {
+			case "":
+				w.Header().Set("Content-Type", "text/plain")
+				w.Header().Set("X-Preview-Truncated", "true")
+				fmt.Fprint(w, "text")
+			default:
+				w.Header().Set("Content-Type", "video/mp4")
+				http.ServeContent(w, r, "test.mp4", time.Time{}, strings.NewReader("abcd"))
+			}
+			return
+		}
+		calls.Add(1)
 		w.WriteHeader(http.StatusUnauthorized) // A broken business service must not destroy the Web session.
 	}))
 	defer backend.Close()
@@ -116,11 +129,39 @@ func TestWebAccessTransactionsSessionsAndAPIAuthorization(t *testing.T) {
 	preflight := httptest.NewRequest("OPTIONS", "http://orders.api.test/api/demo/items", nil)
 	preflight.Header.Set("Origin", "https://oss.example")
 	preflight.Header.Set("Access-Control-Request-Method", "GET")
-	preflight.Header.Set("Access-Control-Request-Headers", "authorization")
+	preflight.Header.Set("Access-Control-Request-Headers", "authorization, Range")
 	cors := httptest.NewRecorder()
 	gateway.ServeHTTP(cors, preflight)
 	if cors.Code != 204 || cors.Header().Get("Access-Control-Allow-Origin") != "https://oss.example" || cors.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Fatalf("public static origin preflight: %d %v", cors.Code, cors.Header())
+	}
+	if !strings.Contains(cors.Header().Get("Access-Control-Allow-Headers"), "Range") {
+		t.Fatal("Range preflight rejected")
+	}
+	for _, tc := range []struct {
+		requestRange string
+		status       int
+		contentRange string
+	}{{"", 200, ""}, {"bytes=1-2", 206, "bytes 1-2/4"}, {"bytes=4-", 416, "bytes */4"}} {
+		req := httptest.NewRequest("GET", "http://orders.api.test/api/demo/items?preview=1", nil)
+		req.Header.Set("Origin", "https://oss.example")
+		req.Header.Set("Authorization", "Bearer access-server-only")
+		if tc.requestRange != "" {
+			req.Header.Set("Range", tc.requestRange)
+		}
+		out := httptest.NewRecorder()
+		gateway.ServeHTTP(out, req)
+		h := out.Header()
+		if out.Code != tc.status || h.Get("Content-Range") != tc.contentRange ||
+			(tc.status == 200 && (h.Get("X-Preview-Truncated") != "true" || out.Body.String() != "text")) ||
+			(tc.status == 206 && (h.Get("Accept-Ranges") != "bytes" || h.Get("Content-Type") != "video/mp4" || out.Body.String() != "bc")) {
+			t.Fatalf("preview %s: %d %s", tc.requestRange, out.Code, out.Body.String())
+		}
+		for _, name := range []string{"Accept-Ranges", "Content-Range", "X-Preview-Truncated", "Content-Disposition"} {
+			if !strings.Contains(h.Get("Access-Control-Expose-Headers"), name) {
+				t.Errorf("browser cannot read %s", name)
+			}
+		}
 	}
 	preflight.Header.Set("Origin", "https://unregistered.example")
 	cors = httptest.NewRecorder()

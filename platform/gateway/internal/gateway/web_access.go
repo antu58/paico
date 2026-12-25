@@ -761,6 +761,7 @@ func (wa *webAccess) publicBrowser(w http.ResponseWriter, r *http.Request) bool 
 		}
 		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, X-Preview-Truncated, Content-Disposition")
 		if r.Method != "OPTIONS" || r.Header.Get("Access-Control-Request-Method") == "" {
 			return false
 		}
@@ -777,14 +778,14 @@ func (wa *webAccess) publicBrowser(w http.ResponseWriter, r *http.Request) bool 
 		}
 		for _, name := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
 			switch strings.TrimSpace(strings.ToLower(name)) {
-			case "", "authorization", "content-type", "accept":
+			case "", "authorization", "content-type", "accept", "range":
 			default:
 				http.Error(w, "header not allowed", 403)
 				return true
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Methods", method)
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Range")
 		w.Header().Set("Access-Control-Max-Age", "300")
 		w.WriteHeader(http.StatusNoContent)
 		return true

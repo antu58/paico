@@ -990,7 +990,7 @@ export function BotView({
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : markdown}
                     {m.resource_card && resources && updateResource && <CanvasResource
-                      key={JSON.stringify([state.account?.user_id, session.session_id, m.message_id, m.resource_card.rev])}
+                      key={JSON.stringify([state.account?.user_id, session.session_id, archived, m.message_id, m.resource_card.rev])}
                       message={m} owner={state.account?.user_id ?? ""} session={session.session_id} zh={zh}
                       client={!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}>
                       <MessageResource card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh}
