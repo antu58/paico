@@ -825,25 +825,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val activity = conversations.sessions.firstOrNull { it.id == id }?.projectRuntime()?.runtimeActivity
         chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "session.updated", id, json("runtime_activity" to activity), "session"))
     }
-    /** Lightweight fixture hook for verifying transient memory save hints without affecting normal preview sessions. */
-    internal fun emitMemorySaveStatus(
-        sessionId: String,
-        status: String,
-        changed: Boolean = status == "saved",
-        count: Int = 0
-    ) {
-        val botId = conversations.sessions.firstOrNull { it.id == sessionId }?.botId.orEmpty()
-        chatEvent?.invoke(
-            memorySaveStatusEvent(
-                sessionId = sessionId,
-                status = status,
-                changed = changed,
-                botId = botId,
-                count = count,
-                id = (++eventSeq).toString()
-            )
-        )
-    }
     private fun streamEvent(id: String, type: String, turn: String, seq: Int, vararg payload: Pair<String, Any?>) {
         chatEvent?.invoke(WorkspaceEvent((++eventSeq).toString(), "chat.stream.$type", id,
             json("session_id" to id, "bot_id" to previewSession(id).botId, "turn_id" to turn, "seq" to seq, *payload), "session"))

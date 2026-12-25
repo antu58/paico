@@ -213,7 +213,6 @@ extension AppState {
         for task in avatarPulseTasks.values { task.cancel() }
         avatarPulseTasks.removeAll()
         avatarPulses.removeAll()
-        clearMemorySaveHints()
 
         stoppingTurns.removeAll(); stoppingSessions.removeAll(); queueActions.removeAll(); sendingConversationCounts.removeAll()
         recommendedSkills = []

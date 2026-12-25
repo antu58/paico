@@ -20,4 +20,4 @@
 | 记忆边界 AI 轨迹评测 | `python3 tests/memory/evals/memory_boundary_eval.py --replay`（脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json`） | 验证主动记住、按 ID 更正、撤回与 `bot_judged` 写入硬红线零触发、撤回条目不可复活及 `pass^3` |
 | 工作区与三工具 | `node --test runtime/bot-runtime/{host,skiff-mcp,external-chat,pi-rpc}.test.mjs` | 模板重建、顶层工具、只读与整理 |
 | 服务端记忆并发与边界单测 | `go test -race -count=1 ./packages/host ./server/... -run '^Test(HostSecretSourceCommitAndNightCursor\|ToolGrantCeiling\|HostConcurrentMemoryAndWithdrawal\|HostMemory.*\|HostNight\|HostLegacyMemory\|WorkspaceMemoryBoundary\|MemoryUpdateHistory\|MemoryUpdateSSEOnly\|MemoryReadOnlyIngressBoundToActiveTurn\|SecretSourceCrossTurnProtection)$'` | 核对并发版本冲突、撤回不复活、工作台零正文、只读入站与跨轮密钥保护 |
-| 移动端记忆保存提示实拍 | Android `MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark`、Apple `HostWorkspaceTests/testMemoryAccessAndRevocation` | 核对保存提示浅深视觉及离线/撤权后记忆零正文 |
+| 记忆详情与会话内提示 | [各端会话清单](../chat/index.md#各端清单)、Apple `HostWorkspaceTests/testMemoryAccessAndRevocation` | 核对会话内提示浅深视觉及离线/撤权后记忆零正文 |

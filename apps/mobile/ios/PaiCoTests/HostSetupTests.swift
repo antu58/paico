@@ -458,6 +458,54 @@ extension HostSetupTests {
         }
     }
 
+    @MainActor func testMemoryUpdateAppearance() async throws {
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        app.loading = false
+        let hosts = try XCTUnwrap(app.hosts)
+        hosts.reset(HostExample.account)
+        _ = hosts.receive(.ready, from: HostExample.account)
+        app.workspace = try await HostExample.install(HostExample.page(), on: hosts)
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        for (language, dark, large) in [(Language.zh, false, false), (.en, true, false), (.zh, true, true), (.en, false, true)] {
+            p.language = language
+            var chat = Conversation(id: "s", botID: bot.id, title: p.text("本周安排", "Weekly plan"))
+            chat.next_before_cursor = ""
+            let once = language == .zh && !large
+            let counts = ["added": 1, "edited": language == .zh && large ? 1 : 0, "removed": once ? 0 : 2]
+            let notice = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+                "id": "m", "session_id": "s", "role": "system", "status": "sent", "content": "",
+                "created_at": "2026-12-25T03:00:00Z", "memory_update": counts
+            ]))
+            var reply = ChatMessage(user: false, content: p.text("安排好了。", "All set."))
+            reply.created_at = "2026-12-25T03:00:01Z"
+            chat.messages = [.init(user: true, content: p.text("请更新本周安排。", "Update this week’s plan.")), notice, reply]
+            app.conversations = [chat]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+            let root = Group {
+                if pad { Workbench(initialTabs: tabs) }
+                else { NavigationStack { BotChat(bot: bot, requestedSession: chat.id) } }
+            }
+            .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+            .environment(\.scenePhase, .active)
+            .environment(\.dynamicTypeSize, large ? .accessibility2 : .large)
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+            if pad { window.frame = CGRect(x: 0, y: 0, width: large ? 840 : 1210, height: 834) }
+            try await screenshot(window, "memory-\(pad ? "pad" : "phone")-\(language.rawValue)-\(dark ? "dark" : "light")")
+            XCTAssertEqual(app.activeConversation, "s")
+        }
+    }
+
     @MainActor func testChatIdentity() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)

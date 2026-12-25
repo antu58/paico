@@ -237,33 +237,23 @@ extension AppState {
             chatConversation(send.sessionID)?.botID == send.bot.id && localSends.contains { $0.id == send.id }
     }
 
-    private struct RecoveryMessage: Decodable {
-        let sessionID: String?
-        let message: ChatMessage
-        enum CodingKeys: String, CodingKey { case session_id }
-        init(from decoder: Decoder) throws {
-            sessionID = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .session_id)
-            message = try ChatMessage(from: decoder)
-        }
-    }
-
     private func lookup(_ send: LocalSend) async throws -> ChatMessage? {
         let path = sessionPath(send.sessionID, suffix: "/messages?")
         var query = "client_message_id=" + HTTPClient.segment(send.id)
         var seen = Set<String>()
         // Older servers may ignore the key and return a history page.
         for _ in 0..<3 {
-            let page: ItemsPage<RecoveryMessage> = try await ChatRecovery.$canvasLookup.withValue(send.canvas != nil) {
+            let page: ItemsPage<ChatMessage> = try await ChatRecovery.$canvasLookup.withValue(send.canvas != nil) {
                 try await repository.get(path + query)
             }
             guard current(send) else { return nil }
             let matches = page.items.filter {
-                ($0.sessionID ?? send.sessionID) == send.sessionID && !$0.message.id.isEmpty && send.matches($0.message)
+                ($0.session_id ?? send.sessionID) == send.sessionID && !$0.id.isEmpty && send.matches($0)
             }
             if send.canvas != nil {
-                return page.items.count == 1 && matches.count == 1 ? matches[0].message : nil
+                return page.items.count == 1 && matches.count == 1 ? matches[0] : nil
             }
-            if !matches.isEmpty { return matches.count == 1 ? matches[0].message : nil }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0] : nil }
             guard let cursor = page.next_before_cursor, !cursor.isEmpty, seen.insert(cursor).inserted else { break }
             query = "message_limit=30&before_cursor=" + HTTPClient.segment(cursor)
         }
@@ -345,7 +335,7 @@ extension AppState {
                 }
                 // Older synchronous servers can return a reply without a receipt.
                 if let index = conversations.firstIndex(where: { $0.id == id }), let messages = result.messages {
-                    let reply = messages.last(where: { !$0.user })?.id
+                    let reply = messages.last(where: { $0.role == "assistant" })?.id
                     for var item in messages.mergingResources(from: conversations[index].messages) {
                         if let turn = item.turn_id, item.completes(turn) { liveChatStreams.retire(id, turn: turn) }
                         if item.id == reply {

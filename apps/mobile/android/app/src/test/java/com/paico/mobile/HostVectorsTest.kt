@@ -96,10 +96,19 @@ class HostVectorsTest {
         val cursor = EventCursor(sync.account.userId)
         sync.foreground(true)
         val events = vector("sse").asJsonObject.rows("events")
-        assertEquals(15, events.size)
+        val required = setOf("ready", "node.updated", "node.registered", "node.deleted", "node.agent.updated",
+            "bot.created", "bot.updated", "bot.deleted", "bot.memory.changed", "profile.updated",
+            "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end")
+        assertTrue(events.map { it.str("event") }.containsAll(required))
         sync.connectionReady(events.first().obj("data")!!.hostStreamReady())
         for (row in events.drop(1)) {
             val frame = SseFrame(row.str("event"), row.str("id"), row.obj("data").toString())
+            if (frame.event == "memory.save.status") {
+                val previous = cursor.lastEventId
+                assertNull(cursor.accept(frame))
+                assertEquals(previous, cursor.lastEventId)
+                continue
+            }
             val event = requireNotNull(cursor.accept(frame))
             assertNull(cursor.accept(frame))
             sync.event(event)

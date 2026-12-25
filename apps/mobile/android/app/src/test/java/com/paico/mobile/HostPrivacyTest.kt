@@ -32,7 +32,7 @@ class HostPrivacyTest {
 
     @Test fun legacySummaryNeverReachesStateLogsOrTalkBack() {
         val cursor = EventCursor("owner")
-        for ((index, type) in listOf(MEMORY_SAVE_EVENT_TYPE, "bot.memory.changed", "bot.updated").withIndex()) {
+        for ((index, type) in listOf("bot.memory.changed", "bot.updated").withIndex()) {
             val payload = legacy.deepCopy().apply {
                 addProperty("status", "saved")
                 addProperty("count", 2)
@@ -45,10 +45,6 @@ class HostPrivacyTest {
             val event = cursor.accept(frame)!!
             assertFalse(frame.toString().contains(marker))
             assertFalse(event.toString().contains(marker))
-            if (type == MEMORY_SAVE_EVENT_TYPE) {
-                val hint = (parseMemorySaveEvent(event) as MemorySaveUpdate.Show).hint
-                assertEquals("2 long-term memories saved", hint.accessibilityLabel(true))
-            }
             if (type != "bot.updated") assertNull(cursor.lastEventId)
         }
     }

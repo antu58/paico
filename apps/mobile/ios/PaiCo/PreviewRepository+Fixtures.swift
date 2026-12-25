@@ -31,14 +31,14 @@ extension AppState {
         return false
     }
 
-    func startPreview(includeWorkerDecisions: Bool = false, includeActiveWorkers: Bool = false, includeCollaborations: Bool = false, emptyPanels: Bool = false, includeChatQueue: Bool = false, includeFeedback: Bool = false, includeGlobalSearch: Bool = false, includeStage2: Bool = false, includeMemoryHint: Bool = false) async {
+    func startPreview(includeWorkerDecisions: Bool = false, includeActiveWorkers: Bool = false, includeCollaborations: Bool = false, emptyPanels: Bool = false, includeChatQueue: Bool = false, includeFeedback: Bool = false, includeGlobalSearch: Bool = false, includeStage2: Bool = false) async {
         guard storage.isIsolated else { return }
         await perform {
             try await auth.clear()
             resetWorkspace()
             let source = PreviewRepository()
             endpoint = source
-            source.seed(self, includeWorkerDecisions: includeWorkerDecisions, includeActiveWorkers: includeActiveWorkers, includeCollaborations: includeCollaborations, emptyPanels: emptyPanels, includeChatQueue: includeChatQueue, includeFeedback: includeFeedback, includeGlobalSearch: includeGlobalSearch, includeStage2: includeStage2, includeMemoryHint: includeMemoryHint)
+            source.seed(self, includeWorkerDecisions: includeWorkerDecisions, includeActiveWorkers: includeActiveWorkers, includeCollaborations: includeCollaborations, emptyPanels: emptyPanels, includeChatQueue: includeChatQueue, includeFeedback: includeFeedback, includeGlobalSearch: includeGlobalSearch, includeStage2: includeStage2)
         }
     }
 
@@ -66,7 +66,7 @@ extension AppState {
 }
 
 extension PreviewRepository {
-    fileprivate func seed(_ state: AppState, includeWorkerDecisions: Bool, includeActiveWorkers: Bool, includeCollaborations: Bool, emptyPanels: Bool, includeChatQueue: Bool, includeFeedback: Bool, includeGlobalSearch: Bool, includeStage2: Bool, includeMemoryHint: Bool) {
+    fileprivate func seed(_ state: AppState, includeWorkerDecisions: Bool, includeActiveWorkers: Bool, includeCollaborations: Bool, emptyPanels: Bool, includeChatQueue: Bool, includeFeedback: Bool, includeGlobalSearch: Bool, includeStage2: Bool) {
         state.avatarPool = SoftAvatarCatalog.shared.assets
         previewIdentity = PreviewAccountAPI()
         #if DEBUG
@@ -239,7 +239,6 @@ extension PreviewRepository {
         if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-timeline") {
             seedTimeline(state)
         }
-        if includeMemoryHint || ProcessInfo.processInfo.arguments.contains("--preview-memory-hint") { seedPreviewMemoryHints(state) }
         if includeGlobalSearch || ProcessInfo.processInfo.arguments.contains("--preview-global-search") { seedPreviewGlobalSearch(state) }
         if includeCollaborations || ProcessInfo.processInfo.arguments.contains("--preview-collaborations") { seedPreviewCollaborations(state) }
         if includeWorkerDecisions || ProcessInfo.processInfo.arguments.contains("--preview-worker-decisions") {
@@ -710,49 +709,6 @@ extension PreviewRepository {
         chat.runtime_activity = RuntimeActivity(running: true, active_turn: true, running_workers: 1,
                                                 active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
         state.conversations.upsert(chat)
-    }
-
-    private func seedPreviewMemoryHints(_ state: AppState) {
-        let p = state.preferences
-        guard let bot = state.workspace.bots.first else { return }
-        let at = Conversation.now()
-        var savingChat = Conversation(id: "preview-memory-saving", botID: bot.id,
-                                      title: p.text("记忆保存中", "Memory saving"), lastMessageAt: at)
-        savingChat.messages = [
-            ChatMessage(id: "preview-memory-saving-user", user: true,
-                        content: p.text("记住以后周报统一用简洁要点，每周五下午四点发给我。",
-                                        "Remember to keep weekly reports in concise bullets and send them every Friday at 4 PM.")),
-            ChatMessage(id: "preview-memory-saving-reply", user: false,
-                        content: p.text("好的，我会按简洁要点整理周报，并在每周五下午四点发给你。",
-                                        "Got it. I will format weekly reports as concise bullets and send them every Friday at 4 PM."))
-        ]
-
-        var savedChat = Conversation(id: "preview-memory-saved", botID: bot.id,
-                                     title: p.text("记忆已保存", "Memory saved"), lastMessageAt: at)
-        savedChat.messages = [
-            ChatMessage(id: "preview-memory-saved-user", user: true,
-                        content: p.text("另外把我的默认汇报风格改成先给结论再列要点。",
-                                        "Also update my default summary style to lead with the conclusion followed by key bullets.")),
-            ChatMessage(id: "preview-memory-saved-reply", user: false,
-                        content: p.text("已了解，之后的汇报都会先给结论再列要点。",
-                                        "Understood. Future summaries will start with the takeaway followed by concise bullets."))
-        ]
-
-        var idleChat = Conversation(id: "preview-memory-idle", botID: bot.id,
-                                    title: p.text("常规对话", "General chat"), lastMessageAt: at)
-        idleChat.messages = [
-            ChatMessage(id: "preview-memory-idle-user", user: true,
-                        content: p.text("帮我看下今天的日程安排。", "Check my schedule for today.")),
-            ChatMessage(id: "preview-memory-idle-reply", user: false,
-                        content: p.text("下午两点有产品评审，四点有发布同步。", "Product review at 2 PM and release sync at 4 PM."))
-        ]
-
-        state.conversations.upsert(savingChat)
-        state.conversations.upsert(savedChat)
-        state.conversations.upsert(idleChat)
-        state.setMemorySaveHint(.saving, for: savingChat.id, autoClearAfter: nil)
-        state.setMemorySaveHint(.saved(count: 1),
-                          for: savedChat.id, autoClearAfter: nil)
     }
 
     private func seedPreviewCollaborations(_ state: AppState) {

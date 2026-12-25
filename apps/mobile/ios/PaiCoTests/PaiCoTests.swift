@@ -9349,7 +9349,7 @@ final class LiveGatewayTests: XCTestCase {
     }
 }
 
-final class WorkspaceDeltaStreamTests: XCTestCase {
+private extension XCTestCase {
     func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil) throws -> WorkspaceEvent {
         var payload: [String: Any] = ["session_id": "s", "bot_id": "b", "turn_id": turn, "seq": seq]
         if let delta { payload["delta"] = delta }
@@ -9360,7 +9360,9 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             "resource_id": "s", "occurred_at": Conversation.now(), "payload": payload
         ]))
     }
+}
 
+final class WorkspaceDeltaStreamTests: XCTestCase {
     @MainActor func testPreviewChatQueueStopAndInterruptPreserveBackgroundTasks() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -11570,53 +11572,110 @@ final class PushIntegrationTests: XCTestCase {
     }
 }
 
-final class MemorySaveHintTests: XCTestCase {
-    private func makeEvent(id: String = "101", resourceID: String = "session-a", payload: [String: Any]) throws -> WorkspaceEvent {
-        try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-            "event_id": id,
-            "type": "memory.save.status",
-            "user_id": "account",
-            "resource_type": "session",
-            "resource_id": resourceID,
-            "occurred_at": "2026-12-10T02:00:00Z",
-            "payload": payload
-        ]))
+final class MemoryUpdateTests: XCTestCase {
+    private func row(_ id: String, _ counts: Any, session: String = "s", status: String = "sent") -> [String: Any] {
+        ["id": id, "session_id": session, "role": "system", "status": status, "content": "",
+         "created_at": "2026-12-25T03:00:00Z", "engine_switch": NSNull(), "memory_update": counts]
     }
 
-    @MainActor func testMemoryBurstReasonsAndSessionSwitch() async throws {
+    func testSummariesAndMalformedRows() throws {
+        let counts = ["added": 1, "edited": 0, "removed": 2]
+        let invalid: [Any] = [NSNull(), "bad", [:], ["added": 1], ["added": 0, "edited": 0, "removed": 0],
+                              ["added": 1, "edited": -1, "removed": 0], ["added": 0, "edited": 0.5, "removed": 0],
+                              ["added": 1, "edited": "1", "removed": 2] as [String: Any]]
+        var rows = invalid.enumerated().map { row("invalid-\($0.offset)", $0.element) }
+        var extra = row("d", counts)
+        extra["turn_id"] = "private"
+        extra["error"] = "private"
+        extra["question_card"] = ["kind": "item-decision", "title": "private"]
+        var unexpected = row("unexpected", counts)
+        unexpected["content"] = "private"
+        rows += [unexpected, row(" ", counts), row("failed", counts, status: "failed"), row("other", counts, session: "other"),
+                 row("a", ["added": 1, "edited": 0, "removed": 0]), row("b", ["added": 0, "edited": 1, "removed": 0]),
+                 row("c", ["added": 0, "edited": 0, "removed": 2]), extra,
+                 row("e", ["added": 1, "edited": 1, "removed": 2, "summary": "private"] as [String: Any])]
+        let chat = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(["id": "s", "bot_id": "b", "messages": rows]))
+        let messages = chat.messagesWithLiveReply(nil)
+        XCTAssertEqual(messages.map(\.id), ["a", "b", "c", "d", "e"])
+        XCTAssertTrue(messages.allSatisfy { $0.timestamp == nil && $0.replyTarget == nil })
+        XCTAssertNil(chat.pendingCard)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(chat), as: UTF8.self).contains("private"))
+        let updates = messages.compactMap(\.memory_update)
+        XCTAssertEqual(updates.map { $0.label(chinese: true) }, ["记忆已更新 · 已添加 1 项", "记忆已更新 · 已更正 1 项", "记忆已更新 · 已移除 2 项",
+            "记忆已更新 · 已添加 1 项、已移除 2 项", "记忆已更新 · 已添加 1 项、已更正 1 项、已移除 2 项"])
+        XCTAssertEqual(updates.map { $0.label(chinese: false) }, ["Memory updated · 1 added", "Memory updated · 1 edited", "Memory updated · 2 removed",
+            "Memory updated · 1 added, 2 removed", "Memory updated · 1 added, 1 edited, 2 removed"])
+        XCTAssertEqual(updates.first?.summary(chinese: false), "Memory updated · 1 change")
+        XCTAssertEqual(updates.last?.summary(chinese: true), "记忆已更新 · 共变更 4 项")
+        XCTAssertEqual(updates.last?.summary(chinese: false), "Memory updated · 4 changes")
+    }
+
+    func testMemoryInsertionDoesNotScrollOrDisableStreamFollow() {
+        var follow = ChatTimelineFollow()
+        XCTAssertFalse(follow.update(.init(viewportHeight: 600, contentHeight: 900, bottomY: 600, rows: 8)))
+        XCTAssertFalse(follow.update(.init(viewportHeight: 600, contentHeight: 940, bottomY: 640, rows: 8, updates: 1)))
+        XCTAssertTrue(follow.update(.init(viewportHeight: 600, contentHeight: 980, bottomY: 680, rows: 8, updates: 1)))
+        XCTAssertTrue(follow.update(.init(viewportHeight: 600, contentHeight: 1100, bottomY: 800, rows: 9, updates: 2)))
+    }
+
+    @MainActor func testStreamPagingAndReconnect() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults),
-                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
-        app.activeConversation = "session-a"
-        for n in 1...14 {
-            await app.receiveWorkspaceEvent(try makeEvent(id: String(n), payload: [
-                "session_id": "session-a", "status": "saved", "changed": true, "count": 1, "summary": "已保存长期记忆"
-            ]))
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "", expiresAt: .distantFuture, origin: Gateway.local)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: try Gateway(Gateway.local),
+                           store: store, transport: MockProtocol.session(), storage: storage)
+        await app.setSceneActive(false)
+        app.session = try await app.auth.restore()
+        let session = try XCTUnwrap(app.session)
+        app.workspace.account = .init(subject: "fixture", user_id: "account")
+        app.workspace.bots = [.init(id: "b", name: "Pai")]
+        var chat = Conversation(id: "s", botID: "b")
+        chat.next_before_cursor = "older"
+        chat.messages = [.init(id: "user", user: true, content: "Hello")]
+        app.conversations = [chat, Conversation(id: "other", botID: "b")]
+        app.activeConversation = "other"
+        let counts = ["added": 1, "edited": 0, "removed": 2]
+        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "217", "type": "message.created", "user_id": "account", "resource_type": "message",
+            "resource_id": "m", "occurred_at": Conversation.now(),
+            "payload": ["operation": "insert", "session_id": "s", "role": "system", "created_at": "2026-12-25T03:00:00Z", "memory_update": counts] as [String: Any]
+        ]))
+        await app.receiveWorkspaceEvent(event)
+        XCTAssertEqual(app.pendingSessions, ["s"])
+        XCTAssertEqual(app.lastNotificationEventID, "217")
+        XCTAssertEqual(app.chatConversation("s")?.messages, chat.messages)
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "Hel"))
+        let signal = try XCTUnwrap(app.liveChatStreams.entries["s"]?.signal)
+        let update: [String: Any] = ["id": "s", "bot_id": "b", "active_turn_id": "turn", "last_message_preview": "Hello",
+                                    "changed_message_ids": ["m"], "messages": [row("m", counts)]]
+        let delta = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "c", "sessions": [update], "session_ids": ["s"]]))
+        try await app.applySnapshot(delta.applying(to: app.syncBase), checkedTurns: ["s": "turn"])
+        XCTAssertEqual(app.activeConversation, "other")
+        XCTAssertTrue(app.chatConversation("other")?.messages.isEmpty == true)
+        await app.activateConversation("s")
+        let page = MockProtocol.json(["items": [row("m", counts), row("a", counts), row("a", counts)]])
+        MockProtocol.respond = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/sessions/s/messages")
+            XCTAssertTrue(request.url?.query?.contains("before_cursor=older") == true)
+            return (200, page)
         }
-        XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), "已保存 14 条长期记忆")
-        XCTAssertNil(app.lastNotificationEventID)
-        await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
-                                                               "changed": true, "count": 1, "operation": "update", "summary": "已更新长期记忆"]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(count: 1, operation: "update"))
-        for (op, zh, en) in [("add", "已保存 1 条长期记忆", "1 long-term memory saved"),
-                             ("update", "已更新长期记忆", "Memory updated"), ("forget", "已移除长期记忆", "Memory removed")] {
-            await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
-                "changed": true, "count": 1, "operation": op, "summary": "Memory saved."]))
-            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), zh)
-            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false), en)
-        }
-        await app.receiveWorkspaceEvent(try makeEvent(payload: ["session_id": "session-a", "status": "saved",
-            "changed": true, "count": 1, "operation": "forget", "summary": "Long-term memory removed."]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: false), "2 memories removed")
-        for (status, label) in [("noop", "长期记忆未变化"), ("rejected", "长期记忆未写入")] {
-            await app.receiveWorkspaceEvent(try makeEvent(payload: [
-                "session_id": "session-a", "status": status, "changed": false, "summary": "内容相同"
-            ]))
-            XCTAssertEqual(app.memorySaveHint(for: "session-a")?.label(chinese: true), label)
-        }
-        app.activeConversation = "session-b"
-        XCTAssertTrue(app.memorySaveHints.isEmpty)
+        defer { MockProtocol.respond = nil }
+        try await app.loadHistory("s", before: "older")
+        await app.handleNotificationSignal(.disconnected, session: session)
+        await app.handleNotificationSignal(.ready, session: session)
+        await app.receiveWorkspaceEvent(event)
+        try await app.applySnapshot(delta.applying(to: app.syncBase), checkedTurns: ["s": "turn"])
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "lo"))
+        let current = try XCTUnwrap(app.chatConversation("s"))
+        let messages = current.messagesWithLiveReply(app.liveChatStreams.message(for: "s"))
+        XCTAssertEqual(messages.map(\.id), ["user", "a", "m", "stream-turn"])
+        XCTAssertEqual(messages.last?.content, "Hello")
+        XCTAssertTrue(app.liveChatStreams.entries["s"]?.signal === signal)
+        XCTAssertFalse(current.unread || current.needs_you)
+        XCTAssertEqual(current.last_message_preview, "Hello")
+        XCTAssertTrue(app.pendingNotifications.isEmpty)
+        await app.resetWorkspace().value
+        XCTAssertNil(app.chatConversation("s"))
     }
 
     @MainActor func testMixedWorkspaceDropsLegacyMemory() throws {
@@ -11639,281 +11698,13 @@ final class MemorySaveHintTests: XCTestCase {
             XCTAssertEqual(app.workspace.botDetails["b"]?.skills, ["skill"])
             XCTAssertFalse(String(reflecting: app.syncBase).contains(marker))
         }
-        let event = try makeEvent(payload: ["session_id": "session-a", "status": "saved", "changed": true,
-                                            "summary": marker, "text": marker, "delta": marker, "operation": marker])
-        XCTAssertFalse(String(reflecting: event).contains(marker))
-        app.applyMemorySaveStatusEvent(event)
-        XCTAssertFalse(String(reflecting: app.memorySaveHints).contains(marker))
+        XCTAssertThrowsError(try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": "101", "type": "memory.save.status", "user_id": "account", "resource_type": "session",
+            "resource_id": "s", "occurred_at": Conversation.now(), "payload": ["summary": marker, "text": marker, "delta": marker]
+        ])))
         XCTAssertFalse(storage.defaults.dictionaryRepresentation().description.contains(marker))
         XCTAssertEqual(app.draftText(for: "s"), "draft")
         XCTAssertEqual(app.conversations.first?.title, "History")
-        app.clearMemorySaveHints()
-    }
-
-    func testMemorySaveStatusPayloadDecoding() throws {
-        let saved = try makeEvent(payload: [
-            "bot_id": "bot-1",
-            "session_id": "session-a",
-            "status": "saved",
-            "changed": true,
-            "count": 2,
-            "summary": "新增：长期规则；更正：旧偏好"
-        ])
-        XCTAssertEqual(saved.type, "memory.save.status")
-        XCTAssertEqual(saved.payload.bot_id, "bot-1")
-        XCTAssertEqual(saved.payload.session_id, "session-a")
-        XCTAssertEqual(saved.payload.status, "saved")
-        XCTAssertEqual(saved.payload.changed, true)
-        XCTAssertEqual(saved.payload.count, 2)
-        XCTAssertFalse(String(reflecting: saved).contains("新增：长期规则"))
-        XCTAssertNil(saved.payload.notification)
-        XCTAssertNil(saved.payload.toast)
-
-        let saving = try makeEvent(id: "102", resourceID: "session-fallback", payload: [
-            "bot_id": "bot-1",
-            "status": "saving",
-            "changed": false
-        ])
-        XCTAssertEqual(saving.payload.status, "saving")
-        XCTAssertEqual(saving.payload.changed, false)
-        XCTAssertNil(saving.payload.session_id)
-        XCTAssertNil(saving.payload.count)
-    }
-
-    @MainActor func testMemorySaveSavingToSavedAutoClearsAndRemainsTransient() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let prefs = Preferences(defaults: storage.defaults)
-        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
-        var restCalls = 0
-        MockProtocol.respond = { _ in restCalls += 1; return (500, Data()) }
-        defer { MockProtocol.respond = nil }
-
-        let app = AppState(preferences: prefs, gateway: gateway, store: MemoryStore(),
-                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
-        XCTAssertEqual(app.memorySaveSavingTimeout, .seconds(90))
-        XCTAssertEqual(app.memorySaveSavedDuration, .seconds(3))
-        app.memorySaveSavedDuration = .milliseconds(120)
-
-        let defaultsBefore = storage.defaults.dictionaryRepresentation().keys.sorted()
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "1", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
-        XCTAssertTrue(app.pendingNotifications.isEmpty)
-        XCTAssertTrue(app.operationToasts.isEmpty)
-        XCTAssertFalse(app.hasPendingNotifications)
-        XCTAssertEqual(restCalls, 0)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "2", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "saved",
-            "changed": true, "count": 2, "summary": "新增：长期规则；更正：旧偏好"
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saved(count: 2))
-        XCTAssertTrue(app.pendingNotifications.isEmpty)
-        XCTAssertTrue(app.operationToasts.isEmpty)
-
-        for _ in 0..<40 where app.memorySaveHint(for: "session-a") != nil {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertNil(app.memorySaveHint(for: "session-a"))
-
-        // saved with changed == false clears immediately like idle
-        await app.receiveWorkspaceEvent(try makeEvent(id: "3", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
-        await app.receiveWorkspaceEvent(try makeEvent(id: "4", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "saved", "changed": false
-        ]))
-        XCTAssertNil(app.memorySaveHint(for: "session-a"))
-        XCTAssertEqual(storage.defaults.dictionaryRepresentation().keys.sorted(), defaultsBefore)
-        XCTAssertEqual(restCalls, 0)
-    }
-
-    @MainActor func testMemorySaveSavingToIdleClearsImmediately() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults),
-                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "10", resourceID: "session-idle", payload: [
-            "bot_id": "bot-1", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-idle"), .saving)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "11", resourceID: "session-idle", payload: [
-            "bot_id": "bot-1", "session_id": "session-idle", "status": "idle", "changed": false
-        ]))
-        XCTAssertNil(app.memorySaveHint(for: "session-idle"))
-    }
-
-    @MainActor func testMemorySaveFallbackTimeoutExpiresAndSupersedingEventCancelsOldTimer() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults),
-                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
-        app.memorySaveSavingTimeout = .milliseconds(120)
-        app.memorySaveSavedDuration = .seconds(5)
-
-        // 1. Stuck saving auto-clears after fallback timeout (90s default)
-        await app.receiveWorkspaceEvent(try makeEvent(id: "20", resourceID: "session-timeout", payload: [
-            "bot_id": "bot-1", "session_id": "session-timeout", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-timeout"), .saving)
-        for _ in 0..<40 where app.memorySaveHint(for: "session-timeout") != nil {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertNil(app.memorySaveHint(for: "session-timeout"))
-
-        // 2. Superseding saved event cancels the older saving fallback timer
-        app.memorySaveSavingTimeout = .milliseconds(140)
-        await app.receiveWorkspaceEvent(try makeEvent(id: "21", resourceID: "session-replace", payload: [
-            "bot_id": "bot-1", "session_id": "session-replace", "status": "saving", "changed": false
-        ]))
-        try await Task.sleep(for: .milliseconds(60))
-        await app.receiveWorkspaceEvent(try makeEvent(id: "22", resourceID: "session-replace", payload: [
-            "bot_id": "bot-1", "session_id": "session-replace", "status": "saved", "changed": true, "count": 1, "summary": "保留新状态"
-        ]))
-        try await Task.sleep(for: .milliseconds(140))
-        XCTAssertEqual(app.memorySaveHint(for: "session-replace"), .saved(count: 1))
-        app.clearMemorySaveHints()
-    }
-
-    @MainActor func testMemorySaveCrossSessionIsolation() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults),
-                           gateway: try Gateway(Gateway.local, clientID: Gateway.localClientID),
-                           store: MemoryStore(), transport: MockProtocol.session(), storage: storage)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "30", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "saving", "changed": false
-        ]))
-        await app.receiveWorkspaceEvent(try makeEvent(id: "31", resourceID: "session-b", payload: [
-            "bot_id": "bot-2", "session_id": "session-b", "status": "saved", "changed": true, "count": 1, "summary": "仅会话 B"
-        ]))
-
-        XCTAssertEqual(app.memorySaveHint(for: "session-a"), .saving)
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(count: 1))
-        XCTAssertNil(app.memorySaveHint(for: "session-c"))
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "32", resourceID: "session-a", payload: [
-            "bot_id": "bot-1", "session_id": "session-a", "status": "idle", "changed": false
-        ]))
-        XCTAssertNil(app.memorySaveHint(for: "session-a"))
-        XCTAssertEqual(app.memorySaveHint(for: "session-b"), .saved(count: 1))
-        app.clearMemorySaveHints()
-    }
-
-    @MainActor func testMemorySaveSurvivesSSEReconnectUntilExpireOrSignOut() async throws {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let prefs = Preferences(defaults: storage.defaults)
-        let store = MemoryStore()
-        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
-        let session = AuthSession(token: "fixture", email: "fixture@example.test", expiresAt: .distantFuture, origin: gateway.origin)
-        store.session = session
-        let localID = DeviceIdentity.id(installation: prefs.installationID, origin: gateway.origin, subject: "fixture")
-
-        let ready = "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n"
-        let saveData = String(decoding: MockProtocol.json([
-            "event_id": "5001", "type": "memory.save.status", "user_id": "account",
-            "resource_type": "session", "resource_id": "session-sse",
-            "occurred_at": "2026-12-10T02:00:00Z",
-            "payload": ["bot_id": "bot-1", "session_id": "session-sse", "status": "saving", "changed": false]
-        ]), as: UTF8.self)
-        let saveFrame = "event: memory.save.status\nid: 5001\ndata: \(saveData)\n\n"
-
-        let lock = NSLock()
-        var streamCalls = 0
-        MockProtocol.respond = { request in
-            let path = request.url?.path ?? ""
-            switch path {
-            case "/api/me": return (200, MockProtocol.json(["subject": "fixture", "user_id": "account"]))
-            case "/api/logout": return (200, Data())
-            case "/api/v1/nodes/register-device": return (201, Data())
-            case "/api/v1/transfers": return (200, MockProtocol.json([]))
-            case "/api/v1/workspace":
-                return (200, HostExample.workspace([
-                    "cursor": "1",
-                    "bots": [], "sessions": [], "tasks": [], "skills": [], "workers": [],
-                    "nodes": [["node_id": localID, "name": "Phone", "online": true, "engines": []]]
-                ]))
-            case "/api/v1/workspace/delta":
-                return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "1"]))
-            case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams": []]))
-            case "/notifications/stream":
-                let n = lock.withLock { streamCalls += 1; return streamCalls }
-                // Exercise a warm reconnect, not the initial account cache replacement.
-                if n == 1 { return (200, Data(ready.utf8)) }
-                if n == 2 { return (200, Data((ready + saveFrame).utf8)) }
-                return (503, Data())
-            default:
-                XCTFail("Unexpected path: " + path); return (500, Data())
-            }
-        }
-        defer { MockProtocol.respond = nil }
-
-        let app = AppState(preferences: prefs, gateway: gateway, store: store, transport: MockProtocol.session(),
-                           notificationTransport: MockProtocol.session(), storage: storage)
-        var observedSaving = false
-        var observedClearedAfterSaving = false
-        let sub = app.$memorySaveHints.sink { hints in
-            if hints["session-sse"] == .saving { observedSaving = true }
-            else if observedSaving && hints.isEmpty { observedClearedAfterSaving = true }
-        }
-        defer { sub.cancel() }
-
-        await app.restore()
-        for _ in 0..<80 where !observedSaving || app.notificationReady {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertTrue(observedSaving, "SSE stream should populate transient saving hint")
-        XCTAssertFalse(observedClearedAfterSaving)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "5002", resourceID: "session-ready", payload: [
-            "bot_id": "bot-1", "session_id": "session-ready", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-ready"), .saving)
-        await app.handleNotificationSignal(.ready, session: session)
-        XCTAssertEqual(app.memorySaveHint(for: "session-ready"), .saving)
-
-        await app.receiveWorkspaceEvent(try makeEvent(id: "5003", resourceID: "session-disc", payload: [
-            "bot_id": "bot-1", "session_id": "session-disc", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-disc"), .saving)
-        await app.handleNotificationSignal(.disconnected, session: session)
-        XCTAssertEqual(app.memorySaveHint(for: "session-disc"), .saving)
-
-        // Explicit .expired signal clears hints and signs out
-        await app.receiveWorkspaceEvent(try makeEvent(id: "5004", resourceID: "session-exp", payload: [
-            "bot_id": "bot-1", "session_id": "session-exp", "status": "saving", "changed": false
-        ]))
-        XCTAssertEqual(app.memorySaveHint(for: "session-exp"), .saving)
-        await app.handleNotificationSignal(.expired, session: session)
-        XCTAssertNil(app.memorySaveHint(for: "session-exp"))
-        XCTAssertFalse(app.signedIn)
-
-        // Sign out clears preview/active hints cleanly too
-        await app.startPreview(includeMemoryHint: true)
-        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
-        await app.signOut()
-        XCTAssertTrue(app.memorySaveHints.isEmpty)
-    }
-
-    @MainActor func testPreviewMemoryHintFixtureLeavesDefaultPreviewClean() async {
-        let storage = SkiffStorage(mode: .isolatedFresh)
-        let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
-
-        await app.startPreview()
-        XCTAssertTrue(app.memorySaveHints.isEmpty)
-        XCTAssertFalse(app.conversations.contains { $0.id == "preview-memory-saving" })
-
-        await app.startPreview(includeMemoryHint: true)
-        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saving"), .saving)
-        XCTAssertEqual(app.memorySaveHint(for: "preview-memory-saved"), .saved(count: 1))
-        XCTAssertNil(app.memorySaveHint(for: "preview-memory-idle"))
-        XCTAssertTrue(app.pendingNotifications.isEmpty)
-        await app.signOut()
     }
 }
 

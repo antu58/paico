@@ -172,68 +172,11 @@ extension AppState {
             viewLeaseTask?.cancel()
             notificationReady = false
         case .expired:
-            clearMemorySaveHints()
             await expireSession(session)
         case .changed(let event):
             await receiveWorkspaceEvent(event)
         }
     }
-    func memorySaveHint(for sessionID: String?) -> MemorySaveHint? {
-        guard let sessionID, !sessionID.isEmpty else { return nil }
-        return memorySaveHints[sessionID]
-    }
-    func clearMemorySaveHints() {
-        for task in memorySaveHintTasks.values { task.cancel() }
-        memorySaveHintTasks.removeAll()
-        memorySaveHintTokens.removeAll()
-        if !memorySaveHints.isEmpty { memorySaveHints.removeAll() }
-    }
-    func clearMemorySaveHint(for sessionID: String) {
-        memorySaveHintTasks.removeValue(forKey: sessionID)?.cancel()
-        memorySaveHintTokens.removeValue(forKey: sessionID)
-        memorySaveHints.removeValue(forKey: sessionID)
-    }
-    func setMemorySaveHint(_ hint: MemorySaveHint, for sessionID: String, autoClearAfter duration: Duration?) {
-        memorySaveHintTasks.removeValue(forKey: sessionID)?.cancel()
-        let token = UUID()
-        memorySaveHintTokens[sessionID] = token
-        memorySaveHints[sessionID] = hint
-        guard let duration else { return }
-        memorySaveHintTasks[sessionID] = Task { [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            guard !Task.isCancelled, let self, self.memorySaveHintTokens[sessionID] == token else { return }
-            self.memorySaveHintTasks.removeValue(forKey: sessionID)
-            self.memorySaveHintTokens.removeValue(forKey: sessionID)
-            self.memorySaveHints.removeValue(forKey: sessionID)
-        }
-    }
-    func applyMemorySaveStatusEvent(_ event: WorkspaceEvent) {
-        let payload = event.payload
-        let resource = event.resource_id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sessionID = payload.session_id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? resource
-        guard event.resource_type == "session", !sessionID.isEmpty, resource.isEmpty || resource == sessionID,
-              transportAccount == nil || transportAccount?.user_id == event.user_id else { return }
-        if let bot = payload.bot_id, !bot.isEmpty, let row = chatConversation(sessionID), row.botID != bot { return }
-        switch payload.status {
-        case "saving":
-            setMemorySaveHint(.saving, for: sessionID, autoClearAfter: memorySaveSavingTimeout)
-        case "saved" where payload.changed == true:
-            var count = payload.count.flatMap { $0 > 0 ? $0 : nil }
-            let operation = payload.operation
-            if case .saved(let previous?, operation) = memorySaveHints[sessionID],
-               let added = count, previous <= Int.max - added {
-                count = previous + added
-            }
-            setMemorySaveHint(.saved(count: count, operation: operation), for: sessionID, autoClearAfter: memorySaveSavedDuration)
-        case "noop", "rejected":
-            let hint: MemorySaveHint = payload.status == "noop" ? .noop : .rejected
-            setMemorySaveHint(hint, for: sessionID, autoClearAfter: memorySaveSavedDuration)
-        case "idle", "saved":
-            clearMemorySaveHint(for: sessionID)
-        default: break
-        }
-    }
-
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
         if event.type == "token_usage.updated" || event.type == "cloud_storage.updated" { return }
         if event.type == "canvas.updated" {
@@ -251,10 +194,6 @@ extension AppState {
             }
         }
         if event.type == "bot.memory.changed" { return }
-        if event.type == "memory.save.status" {
-            applyMemorySaveStatusEvent(event)
-            return
-        }
         lastNotificationEventID = event.event_id
         if event.type == "session.updated", let activity = event.payload.runtime_activity,
            let index = conversations.firstIndex(where: { $0.id == event.resource_id }) {
@@ -500,7 +439,6 @@ extension AppState {
         let profileChanged = workspace.profile != fresh.profile
         if previousAccountID != nextAccountID || workspace.account?.subject != fresh.account?.subject {
             deviceTools.detach()
-            clearMemorySaveHints()
             if previousAccountID != nil { clearAttachmentReferences() }
         } else {
             let lastTools = AppState.deviceToolSnapshots(workspace.nodes)
@@ -618,7 +556,6 @@ extension AppState {
             let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
             if let id = canvasHost?.state.scope.session, removed.contains(id) || deletingSessionIDs.contains(id) { canvasHost = nil }
             localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
-            for id in removed.union(deletingSessionIDs) { clearMemorySaveHint(for: id) }
             conversations = next
         }
         else { reconcileCollapsedConversations() }

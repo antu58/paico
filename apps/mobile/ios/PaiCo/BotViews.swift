@@ -43,10 +43,37 @@ struct ChatEmptyGuide: View {
     }
 }
 
+private struct MemoryUpdatePill: View {
+    let update: MemoryUpdate
+    let chinese: Bool
+
+    var body: some View {
+        let detail = update.label(chinese: chinese)
+        let summary = update.summary(chinese: chinese)
+        ViewThatFits(in: .horizontal) {
+            Text(update.allKinds ? summary : detail).fixedSize()
+            Text(summary).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.caption.monospacedDigit())
+        .multilineTextAlignment(.center)
+        .foregroundStyle(LinearStyle.adaptive(dark: 0xB4BAC4, light: 0x5E6470))
+        .frame(minHeight: 18)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .background(LinearStyle.adaptive(dark: 0x23252A, light: 0xEEF0F3), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(detail)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, -3)
+    }
+}
+
 struct ChatTimelineLayout: Equatable, Sendable {
     let viewportHeight: CGFloat
     let contentHeight: CGFloat
     let bottomY: CGFloat
+    var rows = 0
+    var updates = 0
 
     var distanceToBottom: CGFloat { max(0, bottomY - viewportHeight) }
     var isNearBottom: Bool { distanceToBottom <= 64 }
@@ -72,11 +99,14 @@ struct ChatTimelineFollow {
         guard newLayout.viewportHeight > 0 else { return false }
         let sizeChanged = layout.map { !newLayout.sameSize(as: $0) } ?? true
         let moved = layout.map { abs(newLayout.bottomY - $0.bottomY) >= 0.5 } ?? false
+        let memoryOnly = layout.map {
+            $0.updates != newLayout.updates && $0.rows == newLayout.rows && $0.viewportHeight == newLayout.viewportHeight
+        } ?? false
         layout = newLayout
         if interaction == .dragging || (interaction == .legacyMomentum && !sizeChanged && moved) {
             follows = newLayout.isNearBottom
         }
-        return sizeChanged && shouldScroll
+        return !memoryOnly && sizeChanged && shouldScroll
     }
 
     mutating func beginUserScroll() { interaction = .dragging }
@@ -301,7 +331,7 @@ struct BotChat: View {
         VStack(spacing: 0) {
             Group {
                 if let current {
-                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isMemoryUpdate }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
                         CenteredPanel {
@@ -668,6 +698,8 @@ struct BotChat: View {
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { !handedOff.contains($0.id) }
+        let updates = messages.reduce(0) { $0 + ($1.isMemoryUpdate ? 1 : 0) }
+        let rows = messages.count - updates + standalone.count
         let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
@@ -684,7 +716,10 @@ struct BotChat: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: spacing) {
                     ForEach(messages, id: \.timelineKey) { message in
-                        if message.system {
+                        if message.system, let update = message.memory_update {
+                            MemoryUpdatePill(update: update, chinese: p.chinese)
+                                .id(message.id)
+                        } else if message.system {
                             HStack(spacing: 10) {
                                 Rectangle().fill(SkiffTheme.line).frame(height: 1)
                                 Text(message.content)
@@ -855,7 +890,7 @@ struct BotChat: View {
                 .onGeometryChange(for: ChatTimelineLayout.self) { geometry in
                     ChatTimelineLayout(viewportHeight: geometry.bounds(of: .scrollView)?.height ?? 0,
                                        contentHeight: geometry.size.height,
-                                       bottomY: geometry.frame(in: .scrollView).maxY)
+                                       bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
                 } action: { layout in
                     guard selected == session.id else { return }
                     bottomScroll.open(session.id, followLatest: state.searchMessageJump?.sessionID != session.id)
@@ -973,10 +1008,6 @@ struct BotChat: View {
         .accessibilityIdentifier("skiff-chat-attachment-drafts")
     }
 
-    private var currentMemorySaveHint: MemorySaveHint? {
-        state.memorySaveHint(for: current?.id)
-    }
-
     private var runningWork: ConversationBackgroundWork {
         current?.backgroundWork(workspaceWorkers: state.workspace.workers, collaborations: state.workspace.collaborations)
             ?? ConversationBackgroundWork()
@@ -1070,18 +1101,12 @@ struct BotChat: View {
 
     private var activityOverlay: some View {
         VStack(spacing: 0) {
-            if let hint = currentMemorySaveHint {
-                memorySaveHintPill(hint)
-                    .padding(.bottom, 8)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-            }
             if let current {
                 ChatActivityBar(session: current, work: runningWork, composer: composerRef, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
                     .id(current.id)
             }
             mentionPanel
         }
-        .animation(.easeInOut(duration: 0.18), value: currentMemorySaveHint)
         .padding(.horizontal, 14)
     }
 
@@ -1243,39 +1268,6 @@ struct BotChat: View {
         // history needs a fresh bottom anchor, not a jump through estimated rows.
         if bottomScroll.readingHistory { timelineOrigin += 1 }
         scrollRequest += 1
-    }
-
-    private func memorySaveHintPill(_ hint: MemorySaveHint) -> some View {
-        let shape = Capsule()
-        let saving = hint.isSaving
-        let saved = hint.isSaved
-        let visibleText = hint.label(chinese: p.chinese)
-        return HStack(spacing: 6) {
-            if saving {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(SkiffTheme.muted)
-                    .frame(width: 12, height: 12)
-                    .accessibilityHidden(true)
-            } else {
-                Image(systemName: saved ? "checkmark.circle.fill" : "info.circle")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(saved ? SkiffTheme.success : SkiffTheme.muted)
-                    .frame(width: 12, height: 12)
-                    .accessibilityHidden(true)
-            }
-            Text(visibleText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(saved ? SkiffTheme.success : SkiffTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 5)
-        .background(saved ? SkiffTheme.successBg : SkiffTheme.card, in: shape)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(visibleText)
-        .accessibilityIdentifier(saving ? "skiff-memory-save-hint-saving" : saved ? "skiff-memory-save-hint-saved" : "skiff-memory-save-hint-info")
     }
 
     private func openActivity(_ id: String, _ taskID: String?) {

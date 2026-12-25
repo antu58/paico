@@ -1,5 +1,4 @@
 import { cleanWorkspace } from "./workspaceSync";
-import { memoryStatusPayload } from "./memorySaveStatus";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
 import { nodeDisplayName, aliasValidationError } from "./nodeNames";
@@ -948,32 +947,16 @@ export function createPreviewApi(
       listeners.forEach(listener=>listener());
       return result;
     },
-    subscribe(userId,signal,onChange) {
+    subscribe(_userId,signal,onChange) {
       // Browser tabs share the preview workspace through storage events, not polling.
       return new Promise<void>(resolve=>{
         if (signal.aborted || typeof window==="undefined") {resolve();return;}
         const changed=(event:StorageEvent)=>{if(event.key===key)onChange();};
-        const memorySave=(event:Event)=>{
-          const detail=(event as CustomEvent<Record<string,unknown>>).detail;
-          if(!detail||typeof detail!=="object")return;
-          const sessionId=typeof detail.session_id==="string"?detail.session_id:"";
-          onChange({
-            event_id:uid("evt"),
-            type:"memory.save.status",
-            user_id:load().account?.user_id||userId,
-            resource_type:"session",
-            resource_id:sessionId,
-            occurred_at:now(),
-            payload:memoryStatusPayload(detail),
-          });
-        };
         listeners.add(onChange);
         window.addEventListener("storage",changed);
-        window.addEventListener("skiff:preview-memory-save",memorySave);
         signal.addEventListener("abort",()=>{
           listeners.delete(onChange);
           window.removeEventListener("storage",changed);
-          window.removeEventListener("skiff:preview-memory-save",memorySave);
           resolve();
         },{once:true});
       });

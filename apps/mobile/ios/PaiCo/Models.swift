@@ -1609,6 +1609,39 @@ struct ReplyTarget: Codable, Equatable {
     }
 }
 
+struct MemoryUpdate: Codable, Equatable {
+    private let added, edited, removed: Int
+
+    // Discard a malformed update without losing the rest of a history page.
+    init(from decoder: Decoder) {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        added = (try? c?.decode(Int.self, forKey: .added)) ?? -1
+        edited = (try? c?.decode(Int.self, forKey: .edited)) ?? -1
+        removed = (try? c?.decode(Int.self, forKey: .removed)) ?? -1
+    }
+
+    var valid: Bool {
+        // Use the same exact integer range as the web client.
+        let maxCount = 9_007_199_254_740_991
+        return added >= 0 && edited >= 0 && removed >= 0 && added <= maxCount - edited &&
+            added + edited <= maxCount - removed && added + edited + removed > 0
+    }
+    var allKinds: Bool { added > 0 && edited > 0 && removed > 0 }
+
+    func label(chinese: Bool) -> String {
+        var parts: [String] = []
+        if added > 0 { parts.append(chinese ? "已添加 \(added) 项" : "\(added) added") }
+        if edited > 0 { parts.append(chinese ? "已更正 \(edited) 项" : "\(edited) edited") }
+        if removed > 0 { parts.append(chinese ? "已移除 \(removed) 项" : "\(removed) removed") }
+        return (chinese ? "记忆已更新 · " : "Memory updated · ") + parts.joined(separator: chinese ? "、" : ", ")
+    }
+
+    func summary(chinese: Bool) -> String {
+        let total = added + edited + removed
+        return chinese ? "记忆已更新 · 共变更 \(total) 项" : "Memory updated · \(total) \(total == 1 ? "change" : "changes")"
+    }
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable {
     var reply_kind: String?
     var quote: MessageQuote?
@@ -1629,6 +1662,9 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var awaiting_claim: Bool? = nil
     var role: String
     var engine_switch: EngineSwitch? = nil
+    var session_id: String?
+    var memory_update: MemoryUpdate?
+    var isMemoryUpdate: Bool { system && engine_switch == nil && memory_update != nil }
     var content: String
     var created_at: String? = nil
     var turn_id: String? = nil
@@ -1723,6 +1759,26 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
 }
 extension Array where Element == ChatMessage {
+    fileprivate func validatingMemory(in sessionID: String) -> [ChatMessage] {
+        guard contains(where: { $0.system && ($0.memory_update != nil || $0.content.isEmpty) }) else { return self }
+        var seen = Set<String>()
+        return compactMap { row in
+            guard row.system, row.engine_switch == nil else { return row }
+            guard let update = row.memory_update else { return row.content.isEmpty ? nil : row }
+            guard update.valid, row.session_id == sessionID, row.status == "sent", row.content.isEmpty,
+                  !row.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, row.timelineMicros != 0,
+                  seen.insert(row.id).inserted else { return nil }
+            // A memory update cannot contribute content, cards or turn metadata.
+            var notice = ChatMessage(id: row.id, user: false, content: "")
+            notice.role = "system"
+            notice.session_id = sessionID
+            notice.status = "sent"
+            notice.created_at = row.created_at
+            notice.memory_update = update
+            return notice
+        }
+    }
+
     func persistedTurn(_ turn: String, messageID: String? = nil) -> Bool {
         let owner = first { $0.user && $0.turn_id == turn }
         return owner?.status == "failed" || contains { $0.completes(turn, owner: owner?.id, messageID: messageID) }
@@ -1799,13 +1855,20 @@ final class ChatHistory: Equatable {
         // Sort once per row, not once per comparison. Swift's sort is stable.
         var seen = Set<String>()
         var keys = Set<String>()
+        var updateTimes = Set<Int64>()
         let rows = messages.filter {
             guard seen.insert($0.id).inserted, !$0.system || $0.engine_switch == nil else { return false }
             if $0.user, let key = $0.client_message_id, !key.isEmpty { return keys.insert(key).inserted }
             return true
+        }.map { row in
+            let micros = row.timelineMicros
+            if row.isMemoryUpdate { updateTimes.insert(micros) }
+            return (row, micros)
         }
-            .map { ($0, $0.timelineMicros) }.sorted { $0.1 < $1.1 }.map(\.0)
-        return rows
+        return rows.sorted {
+            if $0.1 == $1.1, updateTimes.contains($0.1) { return $0.0.id < $1.0.id }
+            return $0.1 < $1.1
+        }.map(\.0)
     }()
 
     private var last: (live: ChatMessage?, rows: [ChatMessage])?
@@ -1886,7 +1949,12 @@ struct Conversation: Codable, Identifiable, Equatable {
     var updated_at: String?
     private(set) var history = ChatHistory([])
     var messages: [ChatMessage] = [] {
-        didSet { if messages != oldValue { history = ChatHistory(messages) } }
+        didSet {
+            if messages != oldValue {
+                messages = messages.validatingMemory(in: id)
+                history = ChatHistory(messages)
+            }
+        }
     }
     var next_before_cursor: String?
     var changed_message_ids: [String]?
@@ -1995,7 +2063,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
-        messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages)?.validatingMemory(in: id) ?? []
         history = ChatHistory(messages)
         next_before_cursor = try c.decodeIfPresent(String.self, forKey: .next_before_cursor)
         changed_message_ids = try c.decodeIfPresent([String].self, forKey: .changed_message_ids)

@@ -156,6 +156,7 @@ export type Message = {
   client_message_id?: string;
   awaiting_claim?: boolean;
   role: "user" | "assistant" | "system";
+  memory_update?: {added:number; edited:number; removed:number};
   engine_switch?: {from_engine:string;to_engine:string;to_model:string} | null;
   source?: {
     kind: "collaboration" | "forward";

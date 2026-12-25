@@ -6,6 +6,8 @@
 
 ## 各端清单
 
+会话内记忆更新的接收、去重与显示分别见下表各端清单。
+
 | 适用端 | 清单入口 | 差异范围 |
 | --- | --- | --- |
 | 全端共通 | [共通契约](checklist.md) | 编号问答 `Q-1`–`Q-4`、dev 定向问答、排队/打断后端契约、附件、画布 v1、对话 AI 行为评测 |
@@ -33,6 +35,7 @@
 | 会话与附件本机接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/api/verify_sessions.py` 与 `tests/chat/api/verify_attachments.py` | 校验会话隔离、附件托管副本与清理 |
 | 前台排队与打断 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/e2e/verify_chat_queue.py`（双端浏览器驱动 `tests/chat/e2e/verify_chat_queue_browser.cjs`） | 持久排队、取消删附件、选中打断保存片段、纯停止自动排空 |
 | AI 行为轨迹评测（`pass^k`） | `python3 tests/chat/evals/chat_trajectory_eval.py --replay`（脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json`） | 验证普通引用不越权审批、显式回答仅续原任务一次与硬红线零触发 |
+| 会话内记忆更新 | `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'memory update'` 与 `python3 tests/run.py tests/chat/ui/memory-update.audit.cjs`（本机 Vite preview 模式和已构建桌面端），Apple `PaiCoTests/MemoryUpdateTests`、`PaiCoTests/HostSetupTests/testMemoryUpdateAppearance`，Android `MemoryUpdateTest`、`MemoryUpdateUiTest#conversationPills` | 仅保留系统消息中的变化数量，核对流式共存、分页去重、无打扰和分栏居中 |
 | 引用、消息资源与连续复制 UI | `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 390 zh question`、`python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light transfer/retry`、`python3 tests/run.py tests/chat/ui/repeat-copy.audit.cjs electron dark` | 单动作核对竞态、丢回执、移动重试、SVG 源码隔离与连续复制 |
 | 排队、执行卡、选模与附件 UI | `tests/chat/ui/chat-queue-browser.audit.cjs`、`tests/chat/ui/first-person-cards.audit.cjs`、`tests/chat/ui/session-switch-browser.audit.cjs`、`tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/unused-session-browser.audit.cjs`、`tests/chat/ui/history-feedback-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/chat-attachments.audit.js`、`tests/chat/ui/verify_attachments_browser.py`（辅助 `tests/chat/ui/verify_attachments_browser.cjs`）、`tests/chat/ui/verify_reset_cards_browser.cjs` | 覆盖运行状态浮层、展开执行卡、选模与速度标、失败重发、跨日时间与重置卡 |
 | 服务端对话/画布/模型单测 | `go test -race -count=1 ./server ./packages/canvas ./packages/host ./node-runner -run '^Test(Quoted.*\|ChatIntentReceipt\|ExactClientMessage\|Foreground.*\|Canvas.*\|HostModelSelection\|HostManagedModelSelection\|PiDualProviderLoopback\|HostFailureReasons\|HostTurnFailure\|SessionAttachmentsPostgres\|ChatUploadCleanup)$'` | 覆盖引用竞态、幂等键、画布版本冲突、双供应商回环与失败归因 |

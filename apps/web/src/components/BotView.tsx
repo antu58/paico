@@ -71,8 +71,7 @@ import { DialogSurface, Popover } from "./overlays";
 import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
 import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
-import type { MemorySaveStatus } from "../api/memorySaveStatus";
-import { MemorySaveHint } from "./MemorySaveHint";
+import { MemoryUpdate } from "./MemoryUpdate";
 import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
@@ -419,7 +418,6 @@ export function BotView({
   notificationEntry,
   setPanel,
   stream,
-  memorySave,
   userAvatarUrl,
   userName,
 }: {
@@ -478,7 +476,6 @@ export function BotView({
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
   stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; reply: string };
-  memorySave?: MemorySaveStatus;
   userAvatarUrl?: string | null;
   userName?: string;
 }) {
@@ -528,7 +525,6 @@ export function BotView({
       !session?.messages.some(m => m.card_status === "canceled" && m.question_card?.worker_decision?.worker_id === w.id))));
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
-  const hasTranscript = Boolean(session && (outbox.length || session.messages.some(m=>m.role!=="system" || !m.engine_switch) || running));
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
   const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && !session?.messages.some(m =>
@@ -540,7 +536,7 @@ export function BotView({
     const parent = session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
     return {message_id:"live:"+activeTurn,role:"assistant",turn_id:activeTurn,reply_to_message_id:parent?.message_id,content:"",created_at:""};
   }, [session?.messages, activeTurn]);
-  const {rows,queued,pending,answers} = useMemo(() => {
+  const {rows,queued,pending,answers,memoryCount} = useMemo(() => {
     const history = chatMessages(session?.messages ?? [],liveRow);
     const queued = history.filter(m => m.role === "user" && m.status === "queued" && !m.awaiting_claim);
     // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
@@ -550,7 +546,7 @@ export function BotView({
     const pending = history.filter(m=>isQuestion(m) && !m.card_status);
     const answers = new Map(rows.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
       ? [[m.quote.message_id,m.message_id] as const] : []));
-    return {rows,queued,pending,answers};
+    return {rows,queued,pending,answers,memoryCount:rows.filter(m=>m.memory_update).length};
   },[session?.messages,liveRow]);
   const timeline = outbox.length ? [...rows] : rows;
   const localRows = new Map<string,LocalTurn>();
@@ -565,6 +561,7 @@ export function BotView({
       quote:turn.reply && {message_id:turn.reply.id,role:source && (source.role==="user"?"user":"assistant"),content:source && replyText(source)},
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
+  const hasTranscript = Boolean(outbox.length || rows.length || queued.length || running);
   const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
@@ -579,7 +576,7 @@ export function BotView({
       prepend.current=null;
     }
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,session?.next_before_cursor,timeline.length,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
+  }, [session?.session_id,session?.next_before_cursor,timeline.length-memoryCount,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -929,6 +926,8 @@ export function BotView({
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
+              if (m.role === "system" && m.memory_update)
+                return <MemoryUpdate key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
               const workspace = isWorkspaceCard(m.question_card);
               const approval = !workspace && m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
@@ -1060,8 +1059,7 @@ export function BotView({
         </div>
         {session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
           {(input, mentions) => <>
-          {(hasActivity || memorySave || mentions.panel) && <ComposerOverlay scroll={scroll}>
-            {memorySave && <div className="activity-bookmarks"><MemorySaveHint status={memorySave} lang={lang} /></div>}
+          {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id} phone={mobile && !desktop}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),

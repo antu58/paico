@@ -2,7 +2,7 @@
 
 [模块索引与前置](index.md) · [测试总索引](../index.md)
 
-本模块以服务端与宿主契约为核心，采用单清单管理；涉及端侧提示时以适用端标记区分。
+本模块以服务端与宿主契约为核心。会话内记忆更新提示见[各端会话清单](../chat/index.md#各端清单)。
 
 - [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/external-chat.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，5–6 行同源职责含主动维护、只读目录与禁止明文密钥。
 - [自动] `TestActionBridgeReplay` 实收目录与跨运行时调用键一致，三记忆动作仅由宿主执行，Core 直接调用拒绝。Pi 供应商工具名中的点映射为下划线，授权列表不漏两项写入。
@@ -17,7 +17,6 @@
 - [自动] `TestHostConcurrentMemoryAndWithdrawal` 与 `TestMemoryReadOnlyIngressBoundToActiveTurn` 验证已撤回条目在未轮换旧会话立即不可见、并发版本冲突不复活，只读入站严禁写入长期记忆。
 - [自动] `TestWorkspaceMemoryBoundary` 与 `TestSecretSourceCrossTurnProtection` 验证工作台快照零记忆正文、同轮直贴密钥遮蔽后才允许授权落盘。
 - [自动] `tests/memory/evals/memory_boundary_eval.py` 加载脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json` 验证主动记住偏好、按 ID 更正与撤回、旧会话不复活，执行 `k=3` 评测，`pass^3 = 1.00` 且 越权写入 / 私有转录探测硬红线零触发。
-- [实拍复核][Android][local] `MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark` 核对记忆保存提示在浅深主题下的排版、文案与可读性。
 - [人工必核] 变更记忆提示词或整理策略后，在获准隔离或留置环境跨正常整理窗口核实 `upkeep` 新版本提交、旧会话不复活已撤回事实，且不探测任何外部 CLI 私有目录。
 - [自动] `TestHostMemoryFiles`、`TestHostLegacyMemory`、`TestHostMemoryCommitFence`：新建与重开均为纯明文目录体系（`SOUL.md`、`MEMORY.md`、`memory/`、`.tombstones`），不新建或依赖 `memory.sqlite`，无 `topic` 子系统；撤回只按已提交版本生效。
 - [自动] `python3 tests/run.py api --case M-5` 用能返回长报告的隔离设备核实执行回执与记忆边界；高负载 M-9 须另获费用授权并设 `PAICO_E2E_MEMORY_LOAD=175`，不在共享环境施压。

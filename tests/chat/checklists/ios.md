@@ -5,6 +5,10 @@
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
 - [实拍复核] `PaiCoTests/PaiCoTests/testChatWindowContinuity` 与 `PaiCoUITests/PaiCoUITests/testCompactInspectorBack` 逐图核对 iPad 同窗宽窄往返、窄窗独立信息页返回，确认当前会话、在读历史消息和草稿保留，列表、聊天和并排信息栏共用一处左上圆角，收起左轨后不留缺口。
+- [自动] `PaiCoTests/MemoryUpdateTests` 在隔离存储回放空正文记忆更新、乱序重复、翻页、重连与切号，核对中英单类、双类、三类文案、流式回复连续、未读与预览不变。失败、零计数、畸形数据、其他会话和旧事件不得生成提示，普通系统消息和历史引擎切换保持原行为。
+- [自动] `PaiCoTests/HostWorkspaceTests/testFrozenHostVectors` 回放共享通知样例，若存在旧的 `memory.save.status` 帧，必须在解码时丢弃。核对派派详情刷新、流式回复及其余有效事件仍能正常识别。
+- [实拍复核] `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在 iPhone、iPad 分栏逐图核对中英深浅色和大字，胶囊相对聊天列居中、三类或宽度不足时汇总并可换行，无截断、操作、顶部提示或遮挡输入框。
+- [人工必核] 开启旁白读出窄屏汇总胶囊，确认依次报出完整的添加、更正和移除数量且没有按钮动作。上翻历史时收到更新，阅读位置不跳底，草稿与输入焦点不变。
 - [自动] `PaiCoTests/WorkspaceDeltaStreamTests/testBodyOnlyDeltasDoNotPublishWorkspace` 与 `testDeviceWork` 验证连续 100 个流正文增量不触发工作台重刷、设备执行期无空头像与三点占位。
 - [自动] `PaiCoTests/ChatReplyTests/testRetryAndAdmission`、`test710KeyLookupAndLegacyPaging` 与 `testEarlyAdmissionKeepsNewDraft` 验证精确查键对账、401 不重放及迟到回执不清除同文新稿。
 - [自动] `PaiCoTests/ModelSettingsTests/testFastIcon`、`testModelBrand` 与 `HostSetupTests/testConcreteChatModel` 验证八品牌矢量标与快速闪电显示契约。

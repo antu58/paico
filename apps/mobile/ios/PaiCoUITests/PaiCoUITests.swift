@@ -653,7 +653,7 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testTimelineRuntimeAndMemory() {
+    @MainActor func testTimelineRuntime() {
         continueAfterFailure = false
         let app = XCUIApplication()
         defer { app.terminate() }
@@ -666,13 +666,9 @@ final class PaiCoUITests: XCTestCase {
             let row = app.buttons["skiff-sidebar-session-preview-timeline"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 12))
             row.tap()
-            let hint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
-            XCTAssertTrue(hint.waitForExistence(timeout: 4))
-            XCTAssertTrue(hint.label.contains("14"))
             let stop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
             XCTAssertTrue(stop.isHittable)
             screenshot("timeline-active-" + theme)
-            XCTAssertTrue(hint.waitForNonExistence(timeout: 5))
             XCTAssertFalse(app.buttons["skiff-send-message"].exists)
             stop.tap()
             XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
@@ -5971,90 +5967,6 @@ final class TaskReopenUITests: XCTestCase {
             XCTAssertTrue(app.buttons[zh ? "标记完成" : "Mark complete"].firstMatch.waitForExistence(timeout: 5))
             XCTAssertFalse(reopen.exists)
             snap("05_reopened_active_menu_" + suffix)
-            app.terminate()
-        }
-    }
-}
-
-final class MemorySaveHintUITests: XCTestCase {
-    @MainActor func testMemorySaveHintBilingualAndDualTheme() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
-        let original = XCUIDevice.shared.orientation
-        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
-        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
-
-        let devicePrefix = phone ? "iphone" : "ipad"
-
-        func snap(_ name: String) {
-            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            attachment.name = "memory_hint_" + devicePrefix + "_" + name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-
-        for (language, theme) in [("zh", "light"), ("zh", "dark"), ("en", "light"), ("en", "dark")] {
-            let zh = language == "zh"
-            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-memory-hint",
-                                   "--preview-" + language, "--preview-" + theme,
-                                   "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
-            app.launch()
-            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-
-            // Notification bell must NOT gain any badge from transient memory hints.
-            let bell = app.buttons["skiff-notification-bell"].firstMatch
-            XCTAssertTrue(bell.waitForExistence(timeout: 6))
-            XCTAssertEqual((bell.value as? String) ?? "", "")
-
-            // 1. Saving state session
-            let savingRow = app.buttons["skiff-sidebar-session-preview-memory-saving"].firstMatch
-            XCTAssertTrue(savingRow.waitForExistence(timeout: 8))
-            savingRow.tap()
-
-            let savingHint = app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch
-            XCTAssertTrue(savingHint.waitForExistence(timeout: 8))
-            XCTAssertEqual(savingHint.label, zh ? "正在保存记忆…" : "Saving memory…")
-            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch.exists)
-
-            let composer = app.textViews["skiff-chat-composer"].firstMatch
-            let composerField = app.textFields["skiff-chat-composer"].firstMatch
-            let composerElement = composer.exists ? composer : composerField
-            XCTAssertTrue(composerElement.waitForExistence(timeout: 6))
-            XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive while memory saves")
-            snap("saving_\(language)_\(theme)")
-
-            // 2. Saved state session
-            if phone {
-                let back = app.navigationBars.buttons.firstMatch
-                XCTAssertTrue(back.waitForExistence(timeout: 6))
-                back.tap()
-            }
-            let savedRow = app.buttons["skiff-sidebar-session-preview-memory-saved"].firstMatch
-            XCTAssertTrue(savedRow.waitForExistence(timeout: 8))
-            savedRow.tap()
-
-            let savedHint = app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch
-            XCTAssertTrue(savedHint.waitForExistence(timeout: 8))
-            XCTAssertTrue(savedHint.label.contains(zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"))
-            XCTAssertFalse(savedHint.label.contains(zh ? "新增：周报偏好" : "Added: weekly report preference"))
-            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
-            XCTAssertTrue(composerElement.isEnabled, "Composer must stay interactive when memory saved hint shows")
-            snap("saved_\(language)_\(theme)")
-
-            // 3. Unaffected session (cross-session isolation)
-            if phone {
-                let back = app.navigationBars.buttons.firstMatch
-                XCTAssertTrue(back.waitForExistence(timeout: 6))
-                back.tap()
-            }
-            let idleRow = app.buttons["skiff-sidebar-session-preview-memory-idle"].firstMatch
-            XCTAssertTrue(idleRow.waitForExistence(timeout: 8))
-            idleRow.tap()
-            XCTAssertTrue(composerElement.waitForExistence(timeout: 8))
-            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saving"].firstMatch.exists)
-            XCTAssertFalse(app.descendants(matching: .any)["skiff-memory-save-hint-saved"].firstMatch.exists)
-
             app.terminate()
         }
     }

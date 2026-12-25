@@ -3655,6 +3655,43 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   const userMessage=()=>({message_id:"live-user",role:"user" as const,turn_id:turn,content:"从另一个端发来的问题",created_at:at()});
   const finalMessage=()=>({message_id:"live-assistant",role:"assistant" as const,turn_id:turn,content:"第一段第二段",created_at:at()});
   const bubbles=()=>host.querySelectorAll(".assistant-message[data-live-stream=true]");
+  it("memory update refreshes only the original session and preserves live text, focus and reading position",async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    const user=userMessage();
+    f.revise({status:"running",active_turn_id:turn,messages:[user]});
+    await f.sendEvent(event("start",0),150);
+    await f.sendEvent(event("delta",1,{delta:"第一段"}));
+    const bubble=bubbles()[0], input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    input.focus();
+    vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
+    const memory={message_id:"memory",role:"system",status:"sent",content:"",created_at:at(),
+      memory_update:{added:1,edited:1,removed:2}} as const;
+    const change={...event("start",0),type:"message.created",resource_type:"message",resource_id:"memory",
+      payload:{session_id:streamID,operation:"insert",role:"system",created_at:memory.created_at,memory_update:memory.memory_update}};
+    const pills=()=>host.querySelectorAll(".memory-update");
+    await f.sendEvent({...change,type:"bot.memory.changed",resource_type:"bot",resource_id:"bot-orange"},150);
+    expect(pills()).toHaveLength(0);
+    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:["bots"],sessionIds:[]}));
+    f.revise({messages:[user,memory]});
+    await f.sendEvent(change,150);
+    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({sessionIds:[streamID]}));
+    expect(pills()).toHaveLength(1);
+    expect(pills()[0].textContent).toBe("记忆已更新 · 共变更 4 项");
+    expect(pills()[0].getAttribute("aria-label")).toBe("记忆已更新 · 已添加 1 项、已更正 1 项、已移除 2 项");
+    expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
+    await f.sendEvent({...change,event_id:"another-cursor"},150);
+    await f.sendEvent(event("delta",2,{delta:"第二段"}));
+    expect(bubbles()[0]).toBe(bubble);
+    expect(bubble.textContent).toContain("第一段第二段");
+    expect(host.querySelector(".toast,.memory-save-hint,.memory-update button")).toBeNull();
+    await click(findSession("艾拉","Secretary chat"));
+    expect(pills()).toHaveLength(0);
+    await f.sendEvent(undefined,150);
+    await act(async()=>{window.dispatchEvent(new Event("focus"));await vi.advanceTimersByTimeAsync(150);});
+    await click(findSession("开发派派",streamID));
+    expect(pills()).toHaveLength(1);
+  });
   it("syncs node and session events without a full load, keeps the selected draft, and renders a remote prefix on opening its session",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派","Dev recent"));
     await openHistory();
@@ -4899,229 +4936,6 @@ it("enables remote approvals only after SSE ready and invalidates a stale stream
   await blocked();
   await act(async()=>streams.at(-1)!.ready());
   expect(disabled()).toBe(false);
-});
-
-describe("memory save status hint", () => {
-  const hint = () => host.querySelector<HTMLElement>(".memory-save-hint");
-  const memoryEvent = (
-    userId: string,
-    sessionId: string,
-    payload: Record<string, unknown>,
-  ): WorkspaceEvent => ({
-    event_id: `mem-${Math.random().toString(36).slice(2)}`,
-    type: "memory.save.status",
-    user_id: userId,
-    resource_type: "session",
-    resource_id: sessionId,
-    occurred_at: new Date().toISOString(),
-    payload: { bot_id: "bot-secretary", session_id: sessionId, ...payload },
-  });
-
-  function setupWorkspace() {
-    const state = previewSeed();
-    state.notifications = [];
-    state.sessions = [
-      { ...emptySession("session-alpha", "bot-secretary", "Alpha"), last_message_at: new Date(Date.now() - 1_000).toISOString() },
-      { ...emptySession("session-beta", "bot-secretary", "Beta"), last_message_at: new Date(Date.now() - 2_000).toISOString() },
-      { ...emptySession("session-other", "bot-orange", "Other"), last_message_at: new Date(Date.now() - 3_000).toISOString() },
-    ];
-    return state;
-  }
-
-  it.each(["zh", "en"] as const)("localizes operations and ignores legacy memory summaries in %s", async lang => {
-    localStorage.setItem("skiff.language", lang);
-    const state = setupWorkspace();
-    const zh = lang === "zh";
-    Object.assign(state.bots[0], {memory_change: {at: new Date().toISOString(), source:"chat"}});
-    let emit!: (event?: WorkspaceEvent) => void;
-    bridge.apiOverride = {...api, load: async () => state, sync: async () => state,
-      subscribe: async (_uid, _signal, onChange) => { emit = onChange; }};
-    await render();
-    for (const [operation, summary, expected] of [
-      ["add", "Long-term memory removed.", zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"],
-      ["update", "Memory saved.", zh ? "已更新长期记忆" : "Memory updated"],
-      ["forget", "Memory saved.", zh ? "已移除长期记忆" : "Memory removed"],
-      [undefined, "Long-term memory removed.", zh ? "已保存 1 条长期记忆" : "1 long-term memory saved"],
-      [undefined, "Long-term memory updated.", zh ? "已保存 2 条长期记忆" : "2 long-term memories saved"],
-    ]) {
-      await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation, summary})));
-      expect(hint()?.textContent).toBe(expected);
-      expect(hint()?.getAttribute("aria-label")).toBe(expected);
-    }
-    const panel = await openDetails(lang);
-    expect(panel.querySelector(".memory-change")).toBeNull();
-  });
-
-  it("shows saving -> saved with 3s auto-fade, isolates per session, and never triggers notifications, sync, or persistence", async () => {
-    vi.useFakeTimers();
-    const state = setupWorkspace();
-    let emit!: (event?: WorkspaceEvent) => void;
-    let disconnect!: () => void;
-    const sync = vi.fn(async () => state);
-    const load = vi.fn(async () => state);
-    bridge.apiOverride = {
-      ...api,
-      load,
-      sync,
-      subscribe: async (_uid, _signal, onChange, onDisconnect) => {
-        emit = onChange;
-        disconnect = onDisconnect!;
-      },
-    };
-    const setItemSpy = vi.spyOn(localStorage, "setItem");
-
-    await render();
-    expect(selected()).toBe("session-alpha");
-    expect(hint()).toBeNull();
-    setItemSpy.mockClear();
-
-    // Emit saving for current session
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
-    expect(hint()?.textContent).toBe("正在保存记忆…");
-    expect(host.querySelector(".notification-badge")).toBeNull();
-    expect(document.querySelector(".toast")).toBeNull();
-    expect(setItemSpy).not.toHaveBeenCalled();
-
-    // Switch to another session -> hidden; switch back -> still visible
-    await click([...document.querySelectorAll<HTMLButtonElement>(".session-row")].find(el => el.textContent?.includes("Beta"))!);
-    expect(selected()).toBe("session-beta");
-    expect(hint()).toBeNull();
-    await click([...document.querySelectorAll<HTMLButtonElement>(".session-row")].find(el => el.textContent?.includes("Alpha"))!);
-    expect(selected()).toBe("session-alpha");
-    expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
-
-    // Transition to saved with summary -> 3s fade-out to idle
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", {
-        status: "saved",
-        changed: true,
-        count: 2,
-        summary: "新增：长期规则；更正：旧偏好",
-      }));
-    });
-    expect(hint()?.getAttribute("data-memory-save-status")).toBe("saved");
-    expect(hint()?.textContent).toBe("已保存 2 条长期记忆");
-    expect(hint()?.getAttribute("title")).toBeNull();
-    expect(hint()?.getAttribute("aria-label")).toBe("已保存 2 条长期记忆");
-    expect(host.querySelector(".notification-badge")).toBeNull();
-    expect(setItemSpy).not.toHaveBeenCalled();
-
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_760); });
-    expect(hint()?.classList.contains("is-exiting")).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(240); });
-    expect(hint()).toBeNull();
-
-    // Confirm memory.save.status never triggered REST sync or extra load
-    expect(sync).not.toHaveBeenCalled();
-    expect(load).toHaveBeenCalledTimes(1);
-
-    // 90s fallback expiry
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
-    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
-    expect(hint()).toBeNull();
-
-    // saving -> idle clears silently
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    expect(hint()).not.toBeNull();
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "idle", changed: false }));
-    });
-    expect(hint()).toBeNull();
-
-    // A lease change is not a terminal memory event.
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    const saving=hint();
-    expect(saving).not.toBeNull();
-    await act(async () => { disconnect(); });
-    expect(hint()).toBe(saving);
-    await act(async () => { emit(undefined); });
-    expect(hint()).toBe(saving);
-
-    vi.useRealTimers();
-  });
-
-  it("shares the exact path on Electron desktop, renders English copy, never notifies OS push, and clears on sign-out", async () => {
-    vi.useFakeTimers();
-    localStorage.setItem("skiff.language", "en");
-    const state = setupWorkspace();
-    let emit!: (event?: WorkspaceEvent) => void;
-    const notifyPush = vi.fn(async () => {});
-    bridge.desktop = {
-      platform: "darwin",
-      appVersion: "0.1.0",
-      hostname: "Dev Mac",
-      runnerStatus: async () => ({ running: true, node_id: "node-local" }),
-      setTitleBarTheme: async () => {},
-      notifyPush,
-    } as unknown as DesktopBridge;
-    bridge.apiOverride = {
-      ...api,
-      load: async () => state,
-      sync: async () => state,
-      mutate: async (action) => action.type === "account.logout" ? { ...state, account: null } : state,
-      subscribe: async (_uid, _signal, onChange) => { emit = onChange; },
-    };
-
-    await render();
-    expect(selected()).toBe("session-alpha");
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", { status: "saving", changed: false }));
-    });
-    expect(hint()?.textContent).toBe("Saving memory…");
-    expect(notifyPush).not.toHaveBeenCalled();
-
-    await act(async () => {
-      emit(memoryEvent(state.account!.user_id, "session-alpha", {
-        status: "saved",
-        changed: true,
-        count: 1,
-        summary: "Added: preferred style",
-      }));
-    });
-    expect(hint()?.textContent).toBe("1 long-term memory saved");
-    expect(hint()?.getAttribute("aria-label")).toBe("1 long-term memory saved");
-    for (const [operation, label] of [["update", "Memory updated"], ["forget", "Memory removed"]]) {
-      await act(async () => emit(memoryEvent(state.account!.user_id, "session-alpha", {status:"saved", changed:true, count:1, operation})));
-      expect(hint()?.textContent).toBe(label);
-    }
-    expect(notifyPush).not.toHaveBeenCalled();
-
-    // Sign out clears transient memory hint immediately
-    await click(host.querySelector<HTMLButtonElement>(".account-button")!);
-    await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b => b.textContent?.includes("Sign out"))!);
-    expect(hint()).toBeNull();
-    vi.useRealTimers();
-  });
-
-  it("supports preview_memory_save query sample only in preview mode without polluting default view", async () => {
-    seed();
-    history.replaceState(null, "", "/?preview_memory_save=saving");
-    try {
-      await render();
-      expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
-      expect(hint()?.textContent).toBe("正在保存记忆…");
-      // Switching to another session hides the preview sample; switching back restores it
-      await click(member("开发派派"));
-      await click([...document.querySelectorAll<HTMLButtonElement>(".session-row")].find(el => el.textContent?.includes("Dev recent"))!);
-      expect(selected()).toBe("Dev recent");
-      expect(hint()).toBeNull();
-      await click([...document.querySelectorAll<HTMLButtonElement>(".session-row")].find(el => el.textContent?.includes("Secretary chat"))!);
-      expect(selected()).toBe("Secretary chat");
-      expect(hint()?.getAttribute("data-memory-save-status")).toBe("saving");
-    } finally {
-      history.replaceState(null, "", "/");
-    }
-  });
 });
 
 describe("unused chat drafts",()=>{

@@ -3,7 +3,6 @@ import { createPreviewApi } from "./preview";
 import { createRemoteApi } from "./remote";
 import { previewSeed } from "./seed";
 import { cleanBot, reconcileWorkspace } from "./workspaceSync";
-import { memoryStatusPayload } from "./memorySaveStatus";
 
 afterEach(() => vi.unstubAllGlobals());
 const marker = "W1-private-713";
@@ -26,7 +25,6 @@ it("rebuilds mixed Bot details before restore, optimistic reconciliation and pre
     expect(data.get("skiff.preview.v2")).not.toContain(marker);
     expect(data.get("draft")).toBe("keep");
   }
-  expect(JSON.stringify(memoryStatusPayload({...injected,summary:marker,status:"saved",count:1}))).not.toContain(marker);
 });
 
 it("keeps resolved prompts separate from pending task decisions",async()=>{

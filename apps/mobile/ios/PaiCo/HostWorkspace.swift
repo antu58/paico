@@ -571,7 +571,7 @@ struct HostPage: Decodable {
             case "transfer.updated", "transfer.failed", "transfer.completed", "transfer.signal", "schedule.updated", "attachment.updated",
                  "canvas.updated", "session.updated", "message.created", "task.updated", "worker.updated", "question.updated",
                  "notice.ready", "notice.closed", "notification.created", "notification.updated", "toast",
-                 "memory.save.status", "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot",
+                 "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot",
                  "chat.stream.end", "connector.updated", "skill.updated", "item.updated", "collaboration.updated", "token_usage.updated", "cloud_storage.updated":
                 return false
             default:

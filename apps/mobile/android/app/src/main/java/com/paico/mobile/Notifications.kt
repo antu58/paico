@@ -57,10 +57,10 @@ internal data class WorkspaceEvent(val id: String, val type: String, val resourc
 internal val WorkspaceEvent.runtimeActivity: RuntimeActivity?
     get() = if (type == "session.updated") runCatching { payload.obj("runtime_activity")?.decode<RuntimeActivity>() }.getOrNull() else null
 
-/** Live text and memory save hints have their own ephemeral reducers; only durable events require REST sync. */
+/** Durable messages, including system rows, are read back through workspace sync. */
 internal fun WorkspaceEvent?.invalidatesWorkspace() =
     this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") &&
-        type != MEMORY_SAVE_EVENT_TYPE && type != "bot.memory.changed" && type != "token_usage.updated")
+        type != "bot.memory.changed" && type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.")
 internal fun WorkspaceEvent?.workspaceDomains(): Set<String> = when {
@@ -194,17 +194,15 @@ internal class EventCursor(private val userId: String) {
         private set
 
     fun accept(frame: SseFrame): WorkspaceEvent? {
+        if (frame.event == "memory.save.status") return null
         val body = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull() ?: return null
         val id = body.str("event_id")
         if (id.isEmpty() || id.any { it !in '0'..'9' } || frame.id != id ||
             body.str("type") != frame.event || body.str("user_id") != userId || !seen.add(id)) return null
         if (seen.size > 2048) seen.remove(seen.first())
-        if (frame.event != MEMORY_SAVE_EVENT_TYPE && frame.event != "bot.memory.changed") lastEventId = id
+        if (frame.event != "bot.memory.changed") lastEventId = id
         val payload = body.obj("payload") ?: JsonObject()
         when {
-            frame.event == MEMORY_SAVE_EVENT_TYPE -> payload.entrySet().removeAll { (key, value) ->
-                !value.isJsonPrimitive || key !in setOf("session_id", "bot_id", "operation", "count", "status", "changed")
-            }
             frame.event.startsWith("bot.") -> payload.entrySet().clear()
             else -> payload.keySet().removeAll {
                 it == "memory" || it == "last_memory_upkeep_at" ||

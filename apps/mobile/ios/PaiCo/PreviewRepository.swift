@@ -152,9 +152,6 @@ final class PreviewRepository: WorkspaceRepository {
 
     func loadMessages(_ state: AppState, id: String) async throws {
         state.markReadLocally(id)
-        if id == "preview-timeline", state.chatConversation(id)?.runtime_activity?.running == true {
-            state.setMemorySaveHint(.saved(count: 14), for: id, autoClearAfter: state.memorySaveSavedDuration)
-        }
     }
 
     func recordRead(_ state: AppState, id: String) async throws {}

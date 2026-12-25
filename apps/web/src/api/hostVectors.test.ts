@@ -28,9 +28,14 @@ it("accepts the shared HTTP projections without granting implicit capabilities",
 });
 
 it("keeps the transport layers separate and retires the affected lease on shared SSE",()=>{
-  expect([frames.length,Object.keys(http).length,errors.length,sse.events.length]).toEqual([27,50,24,15]);
+  expect([frames.length,Object.keys(http).length,errors.length]).toEqual([27,50,24]);
+  const events=sse.events.filter(e=>e.event!=="memory.save.status");
+  expect(events.map(e=>e.event)).toEqual(expect.arrayContaining([
+    "ready","node.updated","node.registered","node.deleted","node.agent.updated","bot.created","bot.updated",
+    "bot.deleted","bot.memory.changed","profile.updated","chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
+  ]));
   const sync=new HostSync();
-  for (const event of sse.events) {
+  for (const event of events) {
     if(!event.data || !event.data.type || !event.data.resource_id)continue;
     sync.connection(true);
     sync.begin().publish(decodeHosts(http.complete.body));

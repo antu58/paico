@@ -5,7 +5,7 @@ import { decodeHosts, hostDomains, type HostSnapshot } from "./hostSnapshot";
 import type { WorkspaceEvent } from "./notifications";
 
 const ordinary = new Set(["session.updated","message.created","task.updated","worker.updated","question.updated",
-  "notice.ready","notice.closed","notification.created","notification.updated","toast","memory.save.status",
+  "notice.ready","notice.closed","notification.created","notification.updated","toast",
   "chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
   "transfer.signal","transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
   "connector.updated","skill.updated","item.updated","collaboration.updated","token_usage.updated","cloud_storage.updated"]);

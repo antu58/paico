@@ -686,6 +686,7 @@ private fun Chat(
         }
     }
     val latestContent by rememberUpdatedState(local)
+    val latestMessages by rememberUpdatedState(messages)
     LaunchedEffect(list, conversation?.id) {
         fun layout() = with(list.layoutInfo) {
             // Track a growing row pushing chat-bottom out of view, not an arbitrary row reached by scrolling.
@@ -693,6 +694,7 @@ private fun Chat(
             Triple(totalItemsCount, latestContent, viewportSize to tail?.size)
         }
         var previous = layout()
+        var previousMessages = latestMessages
         // A scroll away from the bottom without a layout change also covers wheel and accessibility scrolling.
         snapshotFlow { layout() to list.canScrollForward }.conflate().collect { (current, canScroll) ->
             val count = current.first
@@ -700,9 +702,11 @@ private fun Chat(
                 when {
                     !canScroll -> followBottom = true
                     current == previous -> followBottom = false
-                    followBottom && count > 1 -> list.requestScrollToItem(count - 1)
+                    followBottom && count > 1 && !latestMessages.onlyMemoryInserted(previousMessages, count - previous.first) ->
+                        list.requestScrollToItem(count - 1)
                 }
             }
+            previousMessages = latestMessages
             previous = current
         }
     }
@@ -786,6 +790,10 @@ private fun Chat(
                             ?: message.id.ifBlank { "local-$index" }
                     }) { _, message ->
                         Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
+                            if (message.memoryUpdate != null) {
+                                MemoryUpdatePill(message.memoryUpdate, model.display.english())
+                                return@Box
+                            }
                             if (message.role == "system") {
                                 Row(
                                     Modifier.fillMaxWidth().testTag("system-message"),

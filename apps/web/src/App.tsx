@@ -34,7 +34,6 @@ import {applyResourceCard} from "./api/messageResources";
 import {replySource} from "./api/chatReply";
 import {useChatDrafts,type ChatDraft} from "./api/chatDrafts";
 import {applyActiveStreams,applyStreamEvent,settleLiveChats,streamEvent,visibleChat,conversationReply,LiveChatStore,type LiveChats} from "./api/chatStreams";
-import {createMemorySaveStatusStore,previewMemorySaveMode,previewMemorySaveSample,type MemorySaveStatusStore,type MemorySaveStatuses} from "./api/memorySaveStatus";
 import {
   type Action,
   type Bot,
@@ -350,12 +349,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   function updateLiveChats(next:LiveChats) {
     if(liveChatsRef.update(next))bumpStreams(v=>v+1);
   }
-  const [memorySaveStatuses,setMemorySaveStatuses]=useState<MemorySaveStatuses>(()=>new Map());
-  const memorySaveStoreRef=useRef<MemorySaveStatusStore|undefined>(undefined);
-  if(!memorySaveStoreRef.current)memorySaveStoreRef.current=createMemorySaveStatusStore(setMemorySaveStatuses);
-  const memorySaveStore=memorySaveStoreRef.current;
-  useEffect(()=>()=>memorySaveStore.clear(),[memorySaveStore]);
-  useEffect(()=>{memorySaveStore.clear();},[state?.account?.user_id,state?.offline,memorySaveStore]);
   const mutationLock = useRef(false);
   const lastCreatedId = useRef<string | undefined>(undefined);
   const revision = useRef(0);
@@ -419,7 +412,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setOpenedTabs([]);setPendingCloseId(undefined);setPendingDeleteMember(undefined);setCollapsedState([]);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -439,7 +432,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     authChanged();
     const cleared=()=>{
       if(desktop&&isDesktopAuthRestoring()&&sameAccount){
-        authEpoch.current++;revision.current++;localTurns.abort();nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();
+        authEpoch.current++;revision.current++;localTurns.abort();nodeApi.clear();updateLiveChats(new Map());
         setState(previous=>previous?.account?{...previous,offline:true}:previous);
         void load();
       }else clear();
@@ -675,8 +668,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(event.type==="chat.stream.end"||(next!==previous&&(event.type==="chat.stream.start"||previous.get(parsed.session_id)?.turn_id!==parsed.turn_id))){
           sessionIds.add(parsed.session_id);schedule();
         }
-      } else if(event.type==="memory.save.status"){
-        memorySaveStore.applyEvent(event);
+      } else if(event.type==="bot.memory.changed"){
+        domains.add("bots");
+        schedule();
       } else {
         if(event.type==="notice.ready"){void deliverReminder(event).catch(()=>{});return;}
         if(event.type==="notice.closed"){
@@ -821,18 +815,17 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(epoch!==authEpoch.current)return false;
       if (action.type === "session.delete") {
         localTurns.abort(action.session_id);
-        memorySaveStore.clearSession(action.session_id);
         const draft=drafts.byId(action.session_id);
         if(draft)drafts.remove(draft);
       } else if (action.type === "bot.delete") {
         for(const draft of drafts.values())if(draft.botId===action.bot_id)localTurns.abort(draft.draftSessionId);
         drafts.clearBot(action.bot_id);
-        state?.sessions.filter(s => s.bot_id === action.bot_id).forEach(s => {localTurns.abort(s.session_id);memorySaveStore.clearSession(s.session_id);});
-      } else if (action.type === "account.logout") {clearDrafts();localTurns.abort();memorySaveStore.clear();void clearUserAvatarCache();}
+        state?.sessions.filter(s => s.bot_id === action.bot_id).forEach(s => localTurns.abort(s.session_id));
+      } else if (action.type === "account.logout") {clearDrafts();localTurns.abort();void clearUserAvatarCache();}
       lastCreatedId.current = next.created_id;
       if (action.type === "account.logout") {
         setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
-        nodeApi.clear();updateLiveChats(new Map());memorySaveStore.clear();
+        nodeApi.clear();updateLiveChats(new Map());
         setBotId("");
         setSessionId(null);
         setOpenedTabs([]);
@@ -1092,19 +1085,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
   const outbox = session ? localTurns.visible(session) : [];
   const visibleStream = conversationReply(liveChats, session);
-  const previewMemoryMode = api.mode === "preview" && typeof window !== "undefined"
-    ? previewMemorySaveMode(window.location.search)
-    : undefined;
-  const previewMemoryTarget = useRef<string | undefined>(undefined);
-  if (previewMemoryMode && !previewMemoryTarget.current && session?.session_id) {
-    previewMemoryTarget.current = session.session_id;
-  }
-  const visibleMemorySave = session
-    ? memorySaveStatuses.get(session.session_id) ??
-      (previewMemoryMode && previewMemoryTarget.current === session.session_id
-        ? previewMemorySaveSample(previewMemoryMode, session.session_id, lang)
-        : undefined)
-    : undefined;
   // Keep explicitly opened history in the tab strip without expanding the sidebar budget.
   const openTabs = sidebar.filter(s => s.bot_id === bot?.bot_id);
   const shortcutIds = new Set(openTabs.map(s => s.session_id));
@@ -1125,10 +1105,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setChatTask(undefined);
       setMessageJump(undefined);
     } else if (sessionId === null && bot && !settingUp && creation !== "bot") {
-      if (previewMemoryMode && !session && sidebar[0]) {
-        setBotId(sidebar[0].bot_id);
-        setSessionId(sidebar[0].session_id);
-      } else if (page === "bots" && botId && bot.setup_status === "ready" && !bot.deleting_at && !sessions.length) {
+      if (page === "bots" && botId && bot.setup_status === "ready" && !bot.deleting_at && !sessions.length) {
         activateDraft(botId);
       } else if (botId || session) {
         // An unselected first Pai may arrive before its creation receipt.
@@ -1914,7 +1891,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           setPanel={setPanel}
           stream={visibleStream}
           streamStore={liveChatsRef}
-          memorySave={visibleMemorySave}
           userAvatarUrl={userAvatarUrl}
           userName={accountProfile?.name}
         />

@@ -91,7 +91,29 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
-const mapSession = (row: Row): Session => ({session_id:row.id,user_id:row.user_id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:(row.messages||[]).map(mapMessage)});
+// Memory events have no message body, cards or invocation metadata. Retain
+// only the committed counts, even if a peer sends additional fields.
+function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Message[] {
+  const messages: Message[] = [];
+  for (const row of rows) {
+    if (row.role !== "system" || row.engine_switch || (row.memory_update == null && row.content)) {
+      messages.push(mapMessage(row));
+      continue;
+    }
+    const {id, created_at, memory_update} = row;
+    if (!memory_update || !session || row.session_id !== session || row.status !== "sent" || row.content !== "" ||
+        typeof id !== "string" || !id.trim() || seen.has(id) ||
+        typeof created_at !== "string" || !Number.isFinite(Date.parse(created_at))) continue;
+    const {added,edited,removed} = memory_update;
+    if (![added,edited,removed].every(n=>Number.isSafeInteger(n) && n>=0)) continue;
+    const total = added + edited + removed;
+    if (!total || !Number.isSafeInteger(total)) continue;
+    seen.add(id);
+    messages.push({message_id:id,created_at,role:"system",status:"sent",content:"",memory_update:{added,edited,removed}});
+  }
+  return messages;
+}
+const mapSession = (row: Row): Session => ({session_id:row.id,user_id:row.user_id,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:mapMessages(row.messages||[],row.id)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -370,13 +392,13 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const original=unfilteredCache.sessions.find(s=>s.session_id===id);
     if(!original || identity!==cacheIdentity || (before ? original.next_before_cursor!==before : !original.history_pending)) return cache;
     let cursor=before;
-    const older:Message[]=[];
+    const older:Message[]=[], seen=new Set<string>();
     do {
       const params=new URLSearchParams({message_limit:"48"});
       if(cursor)params.set("before_cursor",cursor);
       const page=await request<Row>(path("/sessions/"+encodeURIComponent(id)+"/messages?"+params),"GET",undefined,signal);
       if(authIdentity()!==identity || cacheIdentity!==identity)throw new DOMException("Account changed","AbortError");
-      older.unshift(...page.items.map(mapMessage));
+      older.unshift(...mapMessages(page.items,id,seen));
       if(page.next_before_cursor===cursor)break;
       cursor=page.next_before_cursor;
     } while(cursor && through && !older.some(m=>m.message_id===through));

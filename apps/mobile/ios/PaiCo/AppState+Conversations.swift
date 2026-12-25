@@ -265,7 +265,6 @@ extension AppState {
         await perform {
             try await endpoint.deleteConversation(self, c: c)
             clearDrafts(sessionID: c.id)
-            clearMemorySaveHint(for: c.id)
             conversations.removeAll { $0.id == c.id }
 
             if activeConversation == c.id { activeConversation = nil }

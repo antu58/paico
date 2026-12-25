@@ -995,20 +995,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             field = value
         }
-    internal var memorySaveHints by mutableStateOf<Map<String, MemorySaveHint>>(emptyMap())
-        private set
-    private val memorySaveTracker = MemorySaveStatusTracker(viewModelScope) { memorySaveHints = it }
-    internal fun memorySaveHintFor(sessionId: String): MemorySaveHint? = memorySaveHints[sessionId]
-    internal fun receiveMemorySaveStatus(event: WorkspaceEvent) {
-        val id = event.payload.str("session_id").trim().ifBlank { event.resourceId }
-        val bot = event.payload.str("bot_id").trim()
-        val row = book.sessions.firstOrNull { it.id == id }
-        if (row != null && bot.isNotEmpty() && row.botId != bot) return
-        memorySaveTracker.accept(event)
-    }
-    internal fun clearMemorySaveHints() {
-        memorySaveTracker.clearAll()
-    }
     private val snapshotLock = Mutex()
     private var actionJob: Job? = null
     private var actionRevision = 0L
@@ -1232,7 +1218,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         open(endpoint, "preview@skiff.test", true)
     }
     private suspend fun open(endpoint: Endpoint, email: String, demo: Boolean) {
-        clearMemorySaveHints()
         val device = device(demo)
         val repo = Repository(endpoint, email, device, isForeground = { foreground })
         zoneJob?.cancel()
@@ -1246,7 +1231,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     receiveRuntimeActivity(event)
                     when {
                         event.type.startsWith("chat.stream.") -> receiveLiveStream(event)
-                        event.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
                         else -> requestWorkspaceSync(
                             refreshNodes = event.refreshesNodes(),
                             forcedDomains = event.workspaceDomains(),
@@ -1329,7 +1313,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         previewChatEndpoint?.disableLiveChat()
         previewChatEndpoint = null
         liveChatStreams = LiveChatStreams()
-        clearMemorySaveHints()
         deferredInvalidation = false
         nodeOperations?.close(); nodeOperations = null
         workspace.account?.let { account -> if (!preview) draftStore.clear(gateway.canonical, account.subject) }
@@ -1440,11 +1423,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             return@subscribe
                         }
                         if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
-                        if (event?.type != MEMORY_SAVE_EVENT_TYPE) event?.let(::receiveNotification)
+                        event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)
                         when {
                             event?.type?.startsWith("chat.stream.") == true -> receiveLiveStream(event)
-                            event?.type == MEMORY_SAVE_EVENT_TYPE -> receiveMemorySaveStatus(event)
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
                                 refreshNodes = event.refreshesNodes(), forcedDomains = event.workspaceDomains(), refreshProfile = event.refreshesProfile(), recoverStreams = event == null,
                                 refreshIdentity = event == null || event.type == "attachment.updated",
@@ -1605,9 +1587,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
         newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
         removedSessions.forEach(::clearSessionAttachments)
-        removedSessions.forEach(memorySaveTracker::clearSession)
-        projectedSessions.filter { it.deletingAt.isNotBlank() }.forEach { memorySaveTracker.clearSession(it.id) }
-        if (!sameAccount) clearMemorySaveHints()
         val previousUserId = workspace.account?.user_id
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
@@ -1855,7 +1834,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (next != selection) {
             closeTitleEditor()
             searchConversation = null
-            memorySaveTracker.clearSession(selection.conversation)
             leaveComposer()
             invalidateChatUpload()
         }
@@ -1914,7 +1892,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun viewConversation(id: String) {
         if (id != viewedConversation && viewedConversation.isNotEmpty()) {
-            memorySaveTracker.clearSession(viewedConversation)
             invalidateChatUpload()
         }
         if (foreground && id.isEmpty()) canvasWindow = null
@@ -1997,7 +1974,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             catch (e: Exception) { runCatching { syncWorkspace(repo) }; throw e }
             forgetSends(id)
             clearSessionAttachments(id)
-            memorySaveTracker.clearSession(id)
             book = book.remove(id)
             realTextDrafts = realTextDrafts - id
             textRevisions.remove(id)

@@ -142,11 +142,6 @@ final class AppState: ObservableObject {
     @Published var avatarPulses: [String: SoftAvatarPulse] = [:]
     var avatarPulseTasks: [String: Task<Void, Never>] = [:]
 
-    @Published var memorySaveHints: [String: MemorySaveHint] = [:]
-    var memorySaveHintTasks: [String: Task<Void, Never>] = [:]
-    var memorySaveHintTokens: [String: UUID] = [:]
-    var memorySaveSavingTimeout: Duration = .seconds(90)
-    var memorySaveSavedDuration: Duration = .seconds(3)
     @Published var sendingConversationIDs = Set<String>()
     var sendingConversationCounts: [String: Int] = [:]
     @Published var queueActions = Set<String>()
@@ -207,7 +202,7 @@ final class AppState: ObservableObject {
     @Published var attachmentBatch: UUID?
     @Published var activeConversation: String? {
         didSet {
-            if let oldValue, oldValue != activeConversation { flushDrafts(); clearMemorySaveHint(for: oldValue) }
+            if let oldValue, oldValue != activeConversation { flushDrafts() }
             reconcileCanvas()
             renewViewLease()
         }
@@ -290,7 +285,6 @@ final class AppState: ObservableObject {
     deinit {
         initialTransferRefresh?.cancel()
         networkMonitor.cancel(); notificationTask?.cancel(); syncTask?.cancel(); authRefreshTask?.cancel(); toastTask?.cancel(); pushRetryTask?.cancel()
-        for task in memorySaveHintTasks.values { task.cancel() }
         for task in avatarPulseTasks.values { task.cancel() }
     }
     var signedIn: Bool { session != nil || preview }

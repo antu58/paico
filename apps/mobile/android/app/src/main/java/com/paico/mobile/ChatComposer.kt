@@ -1,16 +1,12 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -51,18 +47,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
@@ -169,7 +161,6 @@ internal fun ColumnScope.ChatComposer(
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
         conversation.backgroundWork(workspace)
     }
-    val memoryHint = model.memorySaveHintFor(conversation.id)
     val draft = model.sessionDraft(target)
     val sending = model.outbox.sending(conversation.id)
     val submitting = draft != null && model.outbox.has(conversation.id)
@@ -230,9 +221,6 @@ internal fun ColumnScope.ChatComposer(
             Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (memoryHint != null) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { MemorySaveHintPill(model, memoryHint) }
-            }
             if (draft == null) ActivityBar(model, conversation, running, candidates.isNotEmpty())
             if (candidates.isNotEmpty()) {
                 MentionPanel(model, candidates, ::choose, Modifier.heightIn(max = (mentionRows * 48 + 8).dp))
@@ -642,94 +630,6 @@ private fun StopControl(id: String, label: String, enabled: Boolean, stop: () ->
             Box(Modifier.size(24.dp).background(if (pressed || hovered) fill else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(8.5.dp).background(tint, RoundedCornerShape(1.8.dp)))
-            }
-        }
-    }
-}
-
-@Composable
-private fun MemorySaveHintPill(model: AppModel, hint: MemorySaveHint) {
-    val english = model.display.english()
-    AnimatedContent(
-        targetState = hint,
-        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-        contentKey = { it.phase },
-        label = "Memory save hint"
-    ) { current ->
-        val saved = current.phase == MemorySavePhase.Saved
-        val surface = if (saved) linear.successSurface else linear.panel
-        val ink = if (saved) linear.muted else linear.secondary
-        val iconColor = if (saved) linear.success else linear.secondary
-        val trackColor = linear.secondary.copy(alpha = if (linear.dark) 0.24f else 0.20f)
-        val rotation = if (current.phase == MemorySavePhase.Saving) {
-            val transition = rememberInfiniteTransition(label = "memory save ring")
-            transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 360f,
-                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
-                label = "memory save rotation"
-            )
-        } else null
-
-        Surface(
-            shape = CircleShape,
-            color = surface,
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-            modifier = Modifier
-                .testTag("memory-save-hint")
-                .semantics(mergeDescendants = true) {
-                    contentDescription = current.accessibilityLabel(english)
-                    liveRegion = LiveRegionMode.Polite
-                }
-        ) {
-            Row(
-                Modifier
-                    .testTag("memory-save-hint-${current.phase.name.lowercase()}")
-                    .heightIn(min = 28.dp)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Canvas(Modifier.size(12.dp)) {
-                    if (saved) {
-                        val s = size.minDimension / 12f
-                        val check = Path().apply {
-                            moveTo(2.4f * s, 6.3f * s)
-                            lineTo(5.0f * s, 8.9f * s)
-                            lineTo(9.8f * s, 3.5f * s)
-                        }
-                        drawPath(
-                            check,
-                            color = iconColor,
-                            style = Stroke(width = 1.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    } else if (rotation == null) {
-                        val s = size.minDimension / 12f
-                        drawCircle(iconColor, radius = 5.2f * s, style = Stroke(1.2f * s))
-                        drawCircle(iconColor, 0.8f * s, Offset(6 * s, 3.7f * s))
-                        drawLine(iconColor, Offset(6 * s, 6 * s), Offset(6 * s, 8.4f * s), 1.3f * s, StrokeCap.Round)
-                    } else {
-                        val stroke = 1.45.dp.toPx()
-                        val inset = stroke / 2f
-                        val diameter = size.minDimension - stroke
-                        drawCircle(trackColor, radius = diameter / 2f, style = Stroke(stroke))
-                        drawArc(
-                            color = iconColor,
-                            startAngle = -90f + rotation.value,
-                            sweepAngle = 235f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = Size(diameter, diameter),
-                            style = Stroke(width = stroke, cap = StrokeCap.Round)
-                        )
-                    }
-                }
-                Text(
-                    current.label(english),
-                    color = ink,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
-                )
             }
         }
     }

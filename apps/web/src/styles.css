@@ -1143,6 +1143,34 @@ code {
 .chat-inner > .empty > .avatar { order: -1; margin-bottom: 8px; }
 .chat-inner > .empty h3 { font-size: 20px; line-height: 1.35; text-wrap: balance; }
 .chat-inner > .empty .primary { margin-top: 12px; min-height: 42px; padding-inline: 20px; }
+.chat-inner > :has(+ .memory-update-row) { margin-bottom: 14px; }
+.memory-update-row {
+  position: relative;
+  overflow: clip;
+  margin: 14px 0;
+  font-size: calc(12rem / 14);
+  line-height: 1.5;
+}
+.memory-update-row > [data-label], .memory-update {
+  width: fit-content;
+  padding: 3px 10px;
+}
+.memory-update-row > [data-label] {
+  position: absolute;
+  visibility: hidden;
+  white-space: nowrap;
+}
+.memory-update-row > [data-label]::before { content: attr(data-label); }
+.memory-update {
+  max-width: 100%;
+  margin: auto;
+  border-radius: 999px;
+  background: light-dark(var(--hover), var(--line));
+  color: light-dark(var(--muted), #b4bac4);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 .date-rule {
   display: flex;
   align-items: center;
@@ -1584,7 +1612,7 @@ code {
   inset-inline: var(--chat-gutter);
   pointer-events: none;
 }
-.composer-overlay :is(.runtime-panel, .mention-panel, .running-bookmark, .activity-bookmarks > *) { pointer-events: auto; }
+.composer-overlay :is(.runtime-panel, .mention-panel, .running-bookmark) { pointer-events: auto; }
 .composer-overlay :is(.runtime-panel, .mention-panel) { box-shadow: var(--chat-panel-shadow); }
 .composer-wrap {
   position: relative;
@@ -3732,72 +3760,6 @@ button.runtime-title:hover { color:var(--text); }
   .runtime-tabs:has(:nth-child(2)) .running-bookmark { padding-inline:4px; gap:2px; font-size:11px; }
   .runtime-tabs:has(:nth-child(2)) svg { width:10px; }
 }
-.activity-bookmarks {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 6px;
-  margin: 0 auto 8px;
-  max-width: 720px;
-}
-.activity-bookmarks:empty { display:none; }
-.memory-save-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--subtle-fill);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 450;
-  line-height: 1;
-  white-space: nowrap;
-  user-select: none;
-  animation: memory-save-hint-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
-  transition: opacity 240ms ease, transform 240ms ease, background-color 180ms ease, color 180ms ease;
-}
-.memory-save-hint-rejected, .memory-save-hint-noop {
-  height: auto;
-  min-height: 27px;
-  padding-block: 5px;
-  line-height: 1.4;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  max-width: 100%;
-}
-.memory-save-hint-rejected { color: var(--amber); }
-.memory-save-hint-saved {
-  background: color-mix(in srgb, var(--success-bg) 52%, var(--surface));
-  color: var(--ink-muted);
-}
-.memory-save-hint.is-exiting {
-  opacity: 0;
-  transform: translateY(2px);
-}
-.memory-save-spinner {
-  flex: none;
-  color: var(--muted);
-  animation: memory-save-spin 1.05s linear infinite;
-}
-.memory-save-check {
-  flex: none;
-  color: var(--success);
-}
-@keyframes memory-save-hint-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes memory-save-spin {
-  to { transform: rotate(360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .memory-save-hint, .memory-save-spinner { animation: none; }
-  .memory-save-hint { transition: opacity 120ms linear; }
-  .memory-save-hint.is-exiting { transform: none; }
-}
 .send-button:disabled { background-color: var(--composer-send-disabled-bg); opacity: 1; color: var(--composer-send-disabled-fg); }
 
 /* The toolbar and left rail form a continuous frame; chat controls stay right
@@ -4445,7 +4407,6 @@ button.runtime-title:hover { color:var(--text); }
   .search-spinner, .search-message-highlight, .user-message.search-message-highlight .user-bubble { animation: none; }
 }
 
-.memory-change { display: block; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
 .member-profile-text { flex: 1; min-width: 0; }
 .member-profile-heading { display: flex; align-items: center; gap: 6px; }
 .member-profile-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5187,8 +5148,6 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .member-avatar-field { margin: 0; padding: 14px 0; }
 .phone-pai .member-profile-heading strong { font-size: 20px; }
 .phone-pai .member-profile-text p { font-size: 14px; line-height: 1.45; margin: 0; }
-.phone-pai .memory-change { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 45px; font-size: 13px; border-top: 1px solid var(--profile-separator); }
-.phone-pai .memory-change span { margin-left: auto; text-align: right; }
 .phone-pai .pai-config { margin-top: 16px; }
 .pai-setting { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; }
 .pai-setting > svg { margin-top: 17px; }

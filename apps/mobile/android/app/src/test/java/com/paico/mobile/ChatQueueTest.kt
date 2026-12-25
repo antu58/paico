@@ -64,19 +64,13 @@ class ChatQueueTest {
         assertEquals(listOf("b", "z", "a"), chatTimeline(ties, null).map { it.id })
     }
 
-    @Test fun runtimeActivityDeltaAndMemoryCursor() {
+    @Test fun runtimeActivityDelta() {
         val activity = RuntimeActivity(true, true, 2, 1, 3, 4)
         val delta = json("session_ids" to listOf("s"), "sessions" to listOf(
             json("id" to "s", "bot_id" to "b", "runtime_activity" to activity)))
         val result = mergeWorkspace(Workspace(), delta)
         assertEquals(activity, result.sessions.single().runtimeActivity)
         assertEquals("Pai is replying · 2 device tasks active · Collaborating · Results pending · Messages queued", activity.label(true))
-        val cursor = EventCursor("owner")
-        val frame = SseFrame(MEMORY_SAVE_EVENT_TYPE, "31", json("event_id" to "31", "type" to MEMORY_SAVE_EVENT_TYPE,
-            "user_id" to "owner", "resource_id" to "s", "payload" to json("session_id" to "s", "status" to "noop")).toString())
-        assertNull(EventCursor("other").accept(frame))
-        assertNotNull(cursor.accept(frame))
-        assertNull(cursor.lastEventId)
     }
 
     @Test fun stopAllWireAndRuntimeProjection() = runBlocking {

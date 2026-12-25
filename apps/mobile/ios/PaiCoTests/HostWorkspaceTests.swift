@@ -562,13 +562,21 @@ extension HostWorkspaceTests {
                 init(from decoder: Decoder) throws {
                     let c = try decoder.container(keyedBy: CodingKeys.self)
                     event = try c.decode(String.self, forKey: .event)
+                    if event == "memory.save.status" {
+                        XCTAssertThrowsError(try c.decode(WorkspaceEvent.self, forKey: .data))
+                        data = nil
+                        return
+                    }
                     data = event == "ready" ? nil : try c.decode(WorkspaceEvent.self, forKey: .data)
                 }
             }
             let events: [Frame]
         }
-        let events = try decoder.decode(Events.self, from: HostVectors.data("sse")).events
-        XCTAssertEqual(events.count, 15)
+        let events = try decoder.decode(Events.self, from: HostVectors.data("sse")).events.filter { $0.event != "memory.save.status" }
+        let required: Set = ["ready", "node.updated", "node.registered", "node.deleted", "node.agent.updated",
+                             "bot.created", "bot.updated", "bot.deleted", "bot.memory.changed", "profile.updated",
+                             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end"]
+        XCTAssertTrue(required.isSubset(of: events.map(\.event)))
         for frame in events where frame.event != "ready" { XCTAssertEqual(frame.event, frame.data?.type) }
         struct Failure: Decodable { struct Body: Decodable { let code: String }; let body: Body }
         let errors = try decoder.decode([Failure].self, from: HostVectors.data("errors"))

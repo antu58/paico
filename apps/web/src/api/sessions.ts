@@ -160,8 +160,14 @@ function messageTime(message: Message) {
 }
 
 export function chatMessages(messages: readonly Message[], liveReply?: Message): Message[] {
-  const rows = messages.filter(m => m.role !== "system" || !m.engine_switch)
-    .sort((a, b) => messageTime(a) - messageTime(b));
+  const rows = messages.filter(m => m.role !== "system" || !m.engine_switch);
+  // Replayed updates may share a timestamp with ordinary rows. Break the
+  // entire tie by ID, preserving legacy turn order at other timestamps.
+  const updates = new Set(rows.filter(m=>m.memory_update).map(messageTime));
+  rows.sort((a,b) => {
+    const time = messageTime(a);
+    return time - messageTime(b) || (updates.has(time) ? a.message_id.localeCompare(b.message_id) : 0);
+  });
   if (liveReply) rows.push(liveReply);
 
   // Keep chronology unless another user was admitted before this turn

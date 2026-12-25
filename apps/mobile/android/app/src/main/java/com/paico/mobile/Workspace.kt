@@ -546,7 +546,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
                    val resource: MessageResource? = null,
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
-                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false) {
+                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
@@ -609,7 +609,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "local_files" to localFiles)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles)
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -643,9 +643,13 @@ internal val Conversation.waitingQueue: List<Message>
     }
 
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
-    val rows = messages.uniqueMessages().filterNot { it.role == "system" && it.engineSwitch != null }
-        .map { it to runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH) }
-        .sortedBy { it.second }.mapTo(mutableListOf()) { it.first }
+    val rows = messages.uniqueMessages().filterNot {
+        it.role == "system" && (it.engineSwitch != null || it.memoryUpdate == null && it.text.isBlank())
+    }.groupBy {
+        runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH)
+    }.toSortedMap().values.flatMapTo(mutableListOf()) { batch ->
+        if (batch.size > 1 && batch.any { it.memoryUpdate != null }) batch.sortedBy { it.id } else batch
+    }
     val users = mutableMapOf<String, Int>()
     val turns = mutableMapOf<String, Int>()
     val nextUser = mutableMapOf<Int, Int>()
@@ -750,14 +754,16 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
-        "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { it.wire() },
+        "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
+            message.wire().apply { if (message.memoryUpdate != null) addProperty("session_id", id) }
+        },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
         "connector_id" to connectorId, "external_chat_id" to externalChatId, "runtime_activity" to runtimeActivity)
     companion object {
         fun from(row: JsonObject) = Conversation(
             id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), userId = row.str("user_id"),
-            beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.rows("messages").map(Message::from).uniqueMessages(),
+            beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.sessionMessages("messages", row.str("id")).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
             updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
@@ -1256,7 +1262,7 @@ class Repository(
             val path = "/sessions/${enc(id)}/messages?message_limit=48"
             val page = objectAt(if (cursor.isBlank()) path else "$path&before_cursor=${enc(cursor)}")
             if (cursor == before) drafts = page.rows("draft_attachments").map { it.decode<Attachment>() }
-            rows.addAll(0, page.rows("items").map(Message::from))
+            rows.addAll(0, page.sessionMessages("items", id))
             val next = page.str("next_before_cursor")
             if (next == cursor) break
             cursor = next

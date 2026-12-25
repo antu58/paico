@@ -56,7 +56,6 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
             } while historyRevision != state.taskRevision || (state.workspace.cursor != base.cursor && state.workspace.cursor != fresh.cursor)
             fresh.account = account
         } else {
-            state.clearMemorySaveHints()
             fresh = try await state.loadWorkspace(from: Workspace(account: account))
         }
         guard state.session == session else { return }
