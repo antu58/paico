@@ -8,7 +8,7 @@ import { lstat, mkdir, realpath, rename, rm, writeFile, copyFile, readdir, readF
 import { constants, createReadStream } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { agyAuthWatcher, agySession, agyUnified, googleBinding, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
+import { agyAuthWatcher, agySession, agyUnified, hasAgyCredentials, agentConfiguration, agentEnv, agentLocation, resolveAgent, validModel, redactor, cachedAgyFamilies } from "./cloud-agents.mjs";
 import { botKernel, botTurnRules, syncBotContext, withoutCapability, conversationScope, preserveOwnerProjectPaths } from "./bot-context.mjs";
 import { argumentLimit, checkArgumentBudget, argumentsFor, copyHistory, mountNativeSkills, sandbox, sessionID, stageExecutable } from "./external-cli.mjs";
 import { redactReply, redactedTextProjection } from "./chat-stream.mjs";
@@ -484,16 +484,17 @@ export async function externalChat(body,control,ctx){
     const filesList=await skillFiles(dir,body.skills);
     const known=new Set([mcpToken,body.token,process.env.SKIFF_CALLBACK_URL,control.lease]);
     const paths=[root,home];
+    const updateRedactor=()=>{clean=redactor(known,paths);setMCPRedactor(clean)};
     const refreshRedactor=async()=>{
       if(!pi)for(const value of (await agentConfiguration(engine,{home},{})).secrets)known.add(value);
-      clean=redactor(known,paths);setMCPRedactor(clean);
+      updateRedactor();
     };
     ctx.onSecretInput?.(value=>{
       // Some adapters embed serialized arguments inside a JSONL string.
       known.add(value);
       if(value.trim())known.add(value.trim());
       known.add(JSON.stringify(value).slice(1,-1));
-      clean=redactor(known,paths);setMCPRedactor(clean);
+      updateRedactor();
     });
     const cleanText=value=>clean(value,{preserveProjectPaths:preserveOwnerProjectPaths(conversationScope(body))}).trim();
     const cleanReply=value=>redactReply(value,cleanText);
@@ -542,38 +543,13 @@ export async function externalChat(body,control,ctx){
       // Saved selections were validated at write time. A cold model cache
       // must never block the actual command.
       if(personal&&!account.agent.logged_in)rejectAuth();
-      if(personal&&await googleBinding(location.home)!==(body.account_binding||""))rejectAuth();
-      const readOnly=[];
-      const bin=await stageExecutable(executable,home,{...options,location,readOnly});
-      for(const [name,content] of files){
-        if(upkeep&&name.endsWith("/settings.json"))continue;
-        const marker=personal&&name===agySession&&content===""&&files.has(agyUnified);
-        if(!content&&!marker)continue;
-        const path=join(home,name);
-        await checkQuota(Buffer.byteLength(content));checkAbort();
-        await mkdir(dirname(path),{recursive:true,mode:0o700});
-        await writeFile(path,content,{flag:"wx",mode:0o600});
-      }
+      if(personal&&account.binding!==(body.account_binding||""))rejectAuth();
       const mounted=await mountNativeSkills(engine,home,body.skills,filesList);
-      readOnly.push(...mounted);
-      const tmp=await ensureDescendant(home,"tmp");
-      const env=agentEnv(engine,home,[dirname(bin),"/usr/local/bin","/usr/bin","/bin",...(process.platform==="darwin"?["/opt/homebrew/bin"]:[])].join(delimiter),sourceEnv);
-      Object.assign(env,{TMPDIR:tmp,XDG_CONFIG_HOME:join(home,".config"),XDG_CACHE_HOME:join(home,".cache"),XDG_DATA_HOME:join(home,".local","share")});
-      if(await realpath(workspace)!==workspace||await realpath(home)!==home)throw failure();
-      for(const v of secrets)known.add(v);
-      paths.push(location.dir,location.home,bin,executable.file,executable.resolved);
-      await refreshRedactor();
       prefix=[botTurnRules(body,false,projectionPlan),...filesList.map((file,i)=>"Read-only skill "+body.skills[i].skill_id+"@"+body.skills[i].version+": "+file+
         (body.skills[i].references||[]).map(ref=>"\nReference: "+join(dirname(file),ref.path)).join(""))].join("\n");
       prompt=externalPrompt(body,prefix+"\n\n",
         attached.map(path=>"\nImage attachment: attachments/"+path.split("/").at(-1)).join(""),false);
-      await checkQuota(Buffer.byteLength(prompt));checkAbort();
       const args=argumentsFor({engine,model,thinking},ref,prompt,workspace,account?.rawAgyFamilies??cachedAgyFamilies(executable.file,location,files,sourceEnv),upkeep?[]:mounted);
-      const writeConfig=async(path,value)=>{
-        const content=JSON.stringify(value);await checkQuota(Buffer.byteLength(content));checkAbort();
-        await mkdir(dirname(path),{recursive:true,mode:0o700});await writeFile(path,content,{flag:"wx",mode:0o600});
-      };
-      await writeConfig(join(home,".gemini/config/mcp_config.json"),{mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}});
       // In print mode a review can end the turn; an explicit deny returns a tool error instead.
       const permissions={
         allow:mcpToolNames.map(name=>"mcp(skiff/"+name+")"),
@@ -584,6 +560,31 @@ export async function externalChat(body,control,ctx){
       else permissions.allow.push(...mounted.map(dir=>"read_file("+dir+")"));
       args.splice(args.length-1,0,"--disable-slash-commands","--settings",JSON.stringify({agentMode:"",toolPermission:"request-review",permissions}));
       checkArgumentBudget(args);
+
+      // One quota round trip for the complete, turn-local configuration.
+      const config=[...files].filter(([name,content])=>{
+        if(upkeep&&name.endsWith("/settings.json"))return false;
+        return content||personal&&name===agySession&&content===""&&files.has(agyUnified);
+      });
+      config.push([".gemini/config/mcp_config.json",JSON.stringify({mcpServers:{skiff:{disabled:false,serverUrl:mcpURL,headers:{Authorization:"Bearer "+mcpToken}}}})]);
+      await checkQuota(config.reduce((sum,[,content])=>sum+Buffer.byteLength(content),0));
+      const dirs=new Set();
+      for(const [name,content] of config){
+        checkAbort();
+        const path=join(home,name),dir=dirname(path);
+        if(!dirs.has(dir)){await mkdir(dir,{recursive:true,mode:0o700});dirs.add(dir)}
+        await writeFile(path,content,{flag:"wx",mode:0o600});
+      }
+      const readOnly=[...mounted];
+      const bin=await stageExecutable(executable,home,{...options,location,readOnly});
+      await checkQuota(Buffer.byteLength(prompt));checkAbort();
+      const tmp=await ensureDescendant(home,"tmp");
+      const env=agentEnv(engine,home,[dirname(bin),"/usr/local/bin","/usr/bin","/bin",...(process.platform==="darwin"?["/opt/homebrew/bin"]:[])].join(delimiter),sourceEnv);
+      Object.assign(env,{TMPDIR:tmp,XDG_CONFIG_HOME:join(home,".config"),XDG_CACHE_HOME:join(home,".cache"),XDG_DATA_HOME:join(home,".local","share")});
+      if(await realpath(workspace)!==workspace||await realpath(home)!==home)throw failure();
+      for(const v of secrets)known.add(v);
+      paths.push(location.dir,location.home,bin,executable.file,executable.resolved);
+      updateRedactor();
       const [program,argv]=sandbox(bin,args,{workspace,home,readOnly,workspaceReadOnly:true});
       result=new ChatResult(engine,ref,diagnostics);
       result.usage=ctx.usage;
