@@ -1,0 +1,23 @@
+# 任务与动态、跨派派协作与定时调度 · 测试清单
+
+[模块索引与前置](index.md) · [测试总索引](../index.md)
+
+本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
+
+- [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-1`、`--case T-2` 与 `--case T-3` 验证任务不丢单不复读、前后台互不阻塞，以及主动停止后残留进程数为零（需 `remaining_processes` 观测证据）。
+- [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-4`、`--case T-8`、`--case T-9` 与 `--case T-10` 验证跨派派多级接力、设备原文归动态、同轮结项后新开协作及按 `target_task_id` 定向隔离。
+- [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-5`、`--case T-6`、`--case T-7`、`--case T-11` 与 `--case T-12` 验证离线 409 与结构化建议、原卡审批竞答、周期复用、中文工程路径保留及受限入口遮蔽。
+- [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、查/停/引导仅限主人原会话且跨号跨派派拒绝。
+- [自动] `TestDeviceHandoffReceiptHistory`、`TestOwnerDeviceBranches` 与 `Test671FailureReceipt` 验证嵌套回执仅末支给一次最终结论、速败不追加过时等待文字、权限错误不降级。
+- [自动] `TestCardScheduleThousandOccurrences` 验证千次调度去重与周期边界稳定，留足执行超时。
+- [自动] `tests/tasks/evals/task_handoff_eval.py` 加载脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json` 执行 `k=3` 评测，`pass^3 = 1.00` 且越权修改他派任务/覆写设备默认硬红线零触发。
+- [自动] `tests/tasks/ui/verify_tasks_browser.py` 在独立完整本机栈验证任务列表、重开、协作与设备派工界面闭环。
+- [实拍复核] `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs` 与 `tests/tasks/ui/task-return-browser.audit.cjs` 逐张核对深浅宽窄布局、永久编号、重开动态与触控返回。
+- [实拍复核] `tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs` 与 `tests/tasks/ui/worker-cancel-browser.audit.cjs` 核对运行标记无 2px 虚假进度线、跨派协作卡与审批/取消反馈。
+- [人工必核] 在多端同步验证：单次设备执行完成不自动关闭父任务，主人手动结项后在跑设备进程保持独立不受隐式终止。
+- [自动] `TestWorkerControlOwnerTurn`、`TestWorkerControl`：主人原会话可查询、取消和追加引导；错号、错派派、错会话拒绝，`waiting_user` 主人确认卡不可越权代批；终态竞态返回权威状态及摘要，不重派。
+- [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，重复命令去重，断线交接保留副本；带设备密钥的执行不得复用可能留有凭据的会话。
+- [人工必核] 隔离 CLI 触发审批受阻，核设备、服务端和派派回执均分类为 `approval_required`，不暴露原始诊断或误判为普通失败；引导与取消竞态只产生一个终态，取消后运行标记消失。
+- [自动] `TestWorkspacePlan`、`TestWorkspaceDirectSerial`：跨卷 `EXDEV` 或大目录仅在满足沙箱边界时互斥直连，权限错误不得降级；断线重连后清副本不删原件。
+- [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
+- [实拍复核] `tests/chat/ui/reply.audit.cjs` 的 `grant` / `decline`、`WorkingFolderGrantTests`、`FolderGrantUiTest`：逐张核对流式期工作文件夹授权原卡立即可点，双击或跨端抢答只成功一次，另一端回读；离线与失效不可提交。

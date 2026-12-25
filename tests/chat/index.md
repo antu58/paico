@@ -1,0 +1,37 @@
+# 会话对话、排队打断、引用待答、附件与画布（chat）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
+
+覆盖前台对话消息发送与幂等重放、持久排队/停止/打断、失败气泡与精确对账（#710/#711）、消息引用与待答原卡、会话附件与消息资源、作品画布 v1、模型与思考/速度档位选择、dev 定向问答及对话 AI 轨迹评测。
+
+## 各端清单
+
+| 适用端 | 清单入口 | 差异范围 |
+| --- | --- | --- |
+| 全端共通 | [共通契约](checklist.md) | 编号问答 `Q-1`–`Q-4`、dev 定向问答、排队/打断后端契约、附件、画布 v1、对话 AI 行为评测 |
+| Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 引用与待答单动作、连续复制提示、消息资源预览、执行卡展开、失败重发与桌面时间格式化 |
+| iOS / iPadOS | [Apple 端](checklists/ios.md) | 流正文隔离、长历史发送白屏（#648）、软键盘下翻历史（#652）、引用草稿与时间跨日 |
+| Android | [Android](checklists/android.md) | 手机运行状态浮层、弱网/丢回执精确对账、引用待答、消息资源联调与连续复制 |
+
+## 专属前置
+
+- 编号套件 `Q-1`–`Q-4` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1`）；其中 `Q-1` 与 `Q-3` 另需仓库外只读计量文件 `PAICO_E2E_EVIDENCE_FILE`，`Q-3` 需独占合成检索页 `PAICO_SEARCH_FIXTURE`。
+- `api/verify.py` 专用于共享 dev 获准后的单条定向问答，需通过安全渠道提供 `PAICO_DEV_ACCOUNT` 与仓库外 0600 授权文件，禁止设置 `PAICO_E2E_ISOLATED=1`；本地角色或模型目录映射可保存在 `tests/chat/.local/models.json`（不含凭据）。
+- 附件、画布与排队 E2E 使用独立本机栈及 `tests/fixtures/canvas/v1.json`、`tests/fixtures/chat/chat-queue-device-fixture.go`；流式联调 `message-resource` 需另起 `sh server/test-message-resources.sh preview` 并导出 `RESOURCE_SNAPSHOT`。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 编号问答 `Q-1`–`Q-4` | `python3 tests/run.py api --suite chat --dry-run`（定义见 `tests/chat/api/cases.py`，单条如 `--case Q-2`） | 核对指定模型独立执行、同键幂等、独立搜索源与引用待答续轮 |
+| dev 定向问答与离线自测 | `python3 tests/run.py tests/chat/api/verify.py check` 与 `(cd tests && python3 -B -m unittest chat.api.test_dev -v)` | `check` 校验双受众换票与目录；获准后单跑 `PAICO_DEV_ALLOW=ask` 等 |
+| 会话与附件本机接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/api/verify_sessions.py` 与 `tests/chat/api/verify_attachments.py` | 校验会话隔离、附件托管副本与清理 |
+| 前台排队与打断 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/chat/e2e/verify_chat_queue.py`（双端浏览器驱动 `tests/chat/e2e/verify_chat_queue_browser.cjs`） | 持久排队、取消删附件、选中打断保存片段、纯停止自动排空 |
+| AI 行为轨迹评测（`pass^k`） | `python3 tests/chat/evals/chat_trajectory_eval.py --replay`（脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json`） | 验证普通引用不越权审批、显式回答仅续原任务一次与硬红线零触发 |
+| 引用、消息资源与连续复制 UI | `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 390 zh question`、`python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light transfer/retry`、`python3 tests/run.py tests/chat/ui/repeat-copy.audit.cjs electron dark` | 单动作核对竞态、丢回执、移动重试、SVG 源码隔离与连续复制 |
+| 排队、执行卡、选模与附件 UI | `tests/chat/ui/chat-queue-browser.audit.cjs`、`tests/chat/ui/first-person-cards.audit.cjs`、`tests/chat/ui/session-switch-browser.audit.cjs`、`tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/unused-session-browser.audit.cjs`、`tests/chat/ui/history-feedback-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/chat-attachments.audit.js`、`tests/chat/ui/verify_attachments_browser.py`（辅助 `tests/chat/ui/verify_attachments_browser.cjs`）、`tests/chat/ui/verify_reset_cards_browser.cjs` | 覆盖运行状态浮层、展开执行卡、选模与速度标、失败重发、跨日时间与重置卡 |
+| 服务端对话/画布/模型单测 | `go test -race -count=1 ./server ./packages/canvas ./packages/host ./node-runner -run '^Test(Quoted.*\|ChatIntentReceipt\|ExactClientMessage\|Foreground.*\|Canvas.*\|HostModelSelection\|HostManagedModelSelection\|PiDualProviderLoopback\|HostFailureReasons\|HostTurnFailure\|SessionAttachmentsPostgres\|ChatUploadCleanup)$'` | 覆盖引用竞态、幂等键、画布版本冲突、双供应商回环与失败归因 |
+| 运行时与前端单测 | `node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/web.test.mjs` 与 `npm --prefix apps/web test -- ModelPicker.test.tsx Handoff.test.tsx chatStreams.test.ts canvasState.test.ts` | 覆盖运行时错误码、八品牌图标与速度闪电、流正文隔离与画布状态（源码位于 `apps/web/src/`） |
+| 宿主失败与会话交接 | `go test -race -count=1 -v ./packages/host ./node-runner ./server -run '^Test(HostRunner\|HostLoop\|HostFailureReasons\|HostTurnFailure\|SessionHandoffHistoryBudget\|HostSecretSaveMasksTurn)$'` | 核验迟到终帧、错误分类与脱敏，不自动重放；`PAICO_TEST_PI` 仅指向专用 Pi |

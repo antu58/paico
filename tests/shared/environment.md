@@ -1,0 +1,58 @@
+# 公共环境与离线自检
+
+[总索引](../index.md) · [测试章程](../../TESTING.md) · [编号 API 与观测器](api.md) · [运维隔离](../../OPS.md)
+
+## 运行记录：只由一层管理
+
+从检出根执行。Python 3.9+，`SKILL_DIR` 指向本机已安装的 engineering-test v2 绝对目录，不复制脚本进仓库。先核对版本、端、账号角色、目标、读写授权、费用及清场责任人；缺项一次列清，保留 BLOCKED，不尝试绕过。
+
+```sh
+export SKILL_DIR="$HOME/.pi/agent/skills/engineering-test"
+runs() { python3 -B "$SKILL_DIR/scripts/runs.py" "$@"; }
+runs verify || exit 1
+python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
+```
+
+`verify` 核根规则 `/tests/.runs/`、`tests/**/.local/` 实际生效且无跟踪项。检查失败或输出不可重定向时不落盘。模块 `.local/` 只放本机角色映射、外部引用名与非公开样例，不放明文凭据。禁止强制跟踪、软链借道和提交追踪原件。
+
+- 单跑：`python3 tests/run.py <业务>/<层>/<脚本> [参数]` 或编号 API。无父记录时调度器调用 Skill 的 verify → start → 传 RUN_DIR → 写入进程退出后 finally 中 finish，返回子任务状态。旧的技术层在前的路径只作命令别名，不恢复已退役套件。
+- 批跑或原生工具：先 `RUN_DIR=$(runs start) || exit 1`，再 `export RUN_DIR`。调度器仅复用本仓活动记录，在其中为每条命令建独立子目录，不再创建或结束父记录。旧 `python3 tests/run.py --start` 等同分配父记录，由调用者收尾。
+- 工具不会自动重定向。显式将报告、截图、追踪指到 `$RUN_DIR/<工具>/`；采集前脱敏。调度器设 `SKIFF_QA_DIR`，只保存退出状态及编号 API 的脱敏成绩单，不归档原始控制台、账号、凭据、模型输入输出或会话。运维证据另存。
+- 外层在 finally 中等所有写入进程退出，保留首个失败及退出码，执行 `runs finish "${RUN_DIR##*/}"` 后 unset RUN_DIR。中断先核实进程，按原 ID 收尾；finish 不是通过。默认保留，确认无人使用后 `runs clean "$ID"` 预览，另获准才加 `--yes`，禁止按时间或通配符清理。
+
+## 固定资源与安全边界
+
+| 资源 | 隔离与准入 | 结束条件 |
+| --- | --- | --- |
+| 集成栈 | Go 1.26、Node 24、Docker Compose v2；[本机网关](../../deploy/local/README.md)用独立项目、网络、临时端口和前缀，一次性 PostgreSQL 16 与 Redis 7.4。只向本轮进程注入 `SKIFF_TEST_DATABASE_URL`、`SKIFF_TEST_REDIS_ADDR`。 | 只回收本轮容器、端口、卷、库与合成数据；不能证明归属就停下报告。严禁共享 dev、生产库或人工工作区。 |
+| Web / Electron | 本机回环预览 `SKIFF_QA_URL`，真实 Chrome，独立 userData、临时 profile 和存储分区；通过 `NODE_PATH` 提供 Playwright，桌面先构建 Web 与 Electron。 | 不连接运行中 App，绝不覆盖、退出或清空开发者正式登录态、Keychain 和浏览器数据。关闭本轮进程，回收临时配置。 |
+| [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试) | 固定串行复用已有 `iPhone 17`、`iPad Pro 11-inch (M5)`，核型号与 UDID，独立测试 Bundle ID 和隔离存储，禁并发克隆。严禁 `xcrun simctl create`。 | 每轮立即关闭本轮设备，确认 `simctl booted=0`，手机与平板不同时启动。最低 17.0、18 回归点与当前系统分别取证；缺系统记 BLOCKED。 |
+| [Android](../../apps/mobile/android/README.md#定向截图) | 只复用唯一 `Medium_Phone_API_36.1`，禁止新建 AVD。锁定序列号、独立 `uitest` 包（`.uitest`），只用 `adb install -r` 更新，严禁 `pm clear`。 | 先记初始大小、密度、旋转与覆盖值，宽窄屏后逐项恢复并回读，立即关机确认 `adb=0`、`qemu=0`。最低与当前系统分列。 |
+| 宿主与外部依赖 | 临时 HOME、空 state_dir、专用测试宿主和随机前缀；绝不读取 `~/.codex` 或个人 CLI 私有转录。真实模型、搜索、MCP、推送须单独核授权与限额。 | 逆序清本轮合成资源，撤销一次性授权；缺独立计量不能判通过。 |
+
+设备已被占用、缺失或有其他实例时不抢占、不新建、不批量关停。绝不触碰非指定真机。实拍逐端区分手机/平板、窄宽、浅深和中英，逐张核边界、热区、遮挡、焦点和反馈，截图存在不等于通过。镜像仅用本机 Docker Buildx，严禁 GitHub Actions 构建镜像；严禁创建或使用 GitHub PR。
+
+## 离线命令与共享脚本
+
+`--list`、`--dry-run` 不分配记录、不读取凭据、不访问服务。负选择器自测需 Node 与可解析的 Playwright、fflate，只对非法参数验证拒绝，不能启动浏览器。Python 回环夹具只绑定临时本机端口。
+
+```sh
+python3 -B tests/check_release_exit.py
+python3 tests/run.py api --list
+python3 tests/run.py api --dry-run
+python3 tests/run.py api-read --case P-1 --dry-run
+(cd tests && python3 -B -m unittest shared.test_e2e_harness shared.test_selection shared.test_eval_harness chat.api.test_dev extensions.api.test_draw devices.api.test_secret_replay)
+python3 -B -m unittest discover -s deploy -p 'test_*.py'
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
+```
+
+| 共享实现 | 使用与核验 |
+| --- | --- |
+| [编号调度](api_runner.py)、[脱敏客户端](api_common.py)、[回环宿主](host_fixture.py) | 编号只追加；[隔离与清场自测](test_e2e_harness.py)核参数、互斥、证据和回收。实跑另核 HTTPS、仓外 0600 授权文件、独占标志与宿主。 |
+| [浏览器驱动](browser.cjs)、[选择器反例](test_selection.py) | 页面脚本使用独立回环上下文；非法选择器不能回退为整组，零命中不通过。 |
+| [轨迹判分器](eval_harness.py)、[评测自测](test_eval_harness.py) | 三域按模块索引执行 `--replay`，只证明夹具与判分器。实测用 `--trajectories <脱敏文件>`，格式见下。 |
+| [共用只读夹具](../fixtures/) | 保留构建和原生工程依赖的画布、回环 CLI、设备与 MCP 合成样本，不写入真实配置。 |
+
+### 轨迹验收
+
+预注册固定模型版本、温度、k 和阈值；逐样本逐次重置状态，不挑选成功轮次。外部 JSON 含 `config`（与样本同结构，实际模型与温度）、`trajectories`（样本 ID → 独立轮次数组），每轮含唯一 `run`、有序动作及脱敏参数和最终状态。仅使用获准的合成标识，不把真实文本、凭据或原始追踪交给判分器。样本只认全部 k 次通过；缺次不报达标，越权或泄漏一次即失败。独立观测记录与模型实际版本另行复核。

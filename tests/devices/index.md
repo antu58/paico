@@ -1,0 +1,38 @@
+# 设备节点、托管智能体、工作文件夹与本机密钥（devices）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
+
+覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机工作文件夹授权与撤销、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。
+
+## 各端清单
+
+| 适用端 | 清单入口 | 差异范围 |
+| --- | --- | --- |
+| 全端共通 | [共通契约](checklist.md) | Host v1 接入与撤权、设备密钥 `S-1`–`S-4`、托管 CLI 生命周期、工作文件夹沙箱与脱敏故障回放 |
+| Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 本机工具箱安装与菜单、桌面零智能体重开、工作文件夹与 macOS 权限、设备密钥界面、存储与重置卡 |
+| iOS / iPadOS | [Apple 端](checklists/ios.md) | 移动端只读查看/管理设备密钥、智能体启用菜单、存储分盘展示与远程手动更新 |
+| Android | [Android](checklists/android.md) | 设备密钥页、托管 CLI 状态转换、工作文件夹流式授权原卡、存储空间与 Codex 重置卡 |
+
+## 专属前置
+
+- 编号密钥套件 `S-1`–`S-4` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与在线就绪独占宿主 `PAICO_E2E_HOST`），仅使用随机合成值，严禁开启请求体记录或调试追踪。
+- 物理机托管 CLI 集成测试须使用独立临时 `HOME`、空 `state_dir` 及 `PAICO_TEST_CHAT_STATE`（可选 `PAICO_TEST_CODEX_BIN` 指向隔离官方包），严禁读取个人 `~/.codex` 或日常登录态。
+- 如本机使用多台隔离测试节点，节点 ID 与能力清单映射记入 `tests/devices/.local/nodes.json`（不含凭据与密钥值），执行前先过 `runs verify`。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 设备密钥编号套件 `S-1`–`S-4` | `python3 tests/run.py api --suite secrets --dry-run`（定义见 `tests/devices/api/secrets_cases.py`，单条如 `--case S-4`） | 本机建密钥、对话仅传代号、直贴保存遮蔽、删后派工拒绝 |
+| 密钥遮蔽离线故障回放 | `(cd tests && python3 -B -m unittest devices.api.test_secret_replay -v)`（样本 `tests/devices/fixtures/secret-masking-replay.json`） | 脱敏回放断言无原文回流、`no-store` 响应头与删后拒绝码 |
+| 节点接入本机栈接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/devices/api/verify_nodes.py` | 验证节点注册、心跳、能力上报与隔离 |
+| 本机工具箱与权限 UI | `tests/devices/ui/local-setup.audit.cjs`（壳脚本 `tests/devices/ui/local-setup-electron.cjs`）、`tests/devices/ui/folder-permissions-browser.audit.cjs`（夹具 `tests/devices/ui/folder-permissions.fixture.cjs`）、`tests/devices/ui/desktop-installs.audit.cjs`、`tests/devices/ui/runner-reopen.audit.cjs`、`tests/devices/ui/section-help.audit.cjs` | 覆盖本机首屏、macOS 权限零主动扫描、工具箱禁用/启用、零智能体重开与帮助问号 |
+| 设备密钥、卡片与更新 UI | `DEVICE_CASE=phone-dark python3 tests/run.py tests/devices/ui/device-secrets.audit.cjs`、`tests/devices/ui/update-reset.audit.cjs`、`tests/devices/ui/device-cards.audit.cjs`、`tests/devices/ui/device-alias-browser.audit.cjs`、`tests/devices/ui/agent-more-browser.audit.cjs`、`tests/devices/ui/desktop-receive-agent-browser.audit.cjs`、`tests/devices/ui/settings-p2p-browser.audit.cjs`、`tests/devices/ui/nodes-ui-browser.audit.cjs`、`tests/devices/ui/verify_nodes_browser.py`、`tests/devices/ui/verify_nodes_layout.cjs` | 覆盖密钥空行/掩码/撤权、手动更新与重置卡、别名、P2P 与节点布局 |
+| Host v1 与托管 CLI 单测 | `go test -race -count=1 ./packages/protocol ./packages/host ./node-runner ./server -run '^Test(HostProtocolAdmission\|HostDesktopReregistration\|HostManagedAdmission\|ManagedCLI.*\|ManageNodeCLI\|GitHub.*\|DeviceToolsWebSocket\|PublicDeviceTools\|HostRestrictedChat\|HostChatInstalled)$'` | 覆盖 Host v1 准入、托管四态、GitHub 设备流与受限对话 |
+| 工作文件夹与密钥原生单测 | `go test -race -count=1 ./packages/devicesecrets ./packages/host ./packages/protocol ./node-runner ./server -run '^Test(WorkingFolderGrant.*\|WorkingFoldersRevoke\|WorkerIsolationDiscard\|DeviceSecrets\|LocalSecrets\|HostSecretSaveMasksTurn\|SecretInjectionAndBurn\|SecretEncodedVariants\|P2PTransferEndToEnd)$'` | 覆盖单根/三根授权、撤销停进程、子进程注入脱敏与 P2P 传输 |
+| 存储遥测与手动更新单测 | `go test -race -count=1 ./packages/protocol/telemetry ./node-runner ./server -run '^Test(DiskGroups\|DiskIdentityAndBounds\|HardwareSamplingAndCaching\|LocalDiskTelemetry\|StorageProjection\|NodeTelemetryHeartbeatAndWorkspace\|NodeVersionGate\|NodeUpdateHTTP\|NodeUpdateConfirmationAndDrain)$'` | 覆盖多盘去重、热插拔增量与节点确认式手动更新 |
+| 前端与桌面 IPC 单测 | `npm --prefix apps/web test -- HostDevices.test.tsx NodeView.test.tsx DeviceToolsSection.test.tsx StorageMeter.test.tsx nodeSecrets.test.ts hostSnapshot.test.ts` 与 `node --test apps/desktop/test/runner-config-ipc.test.cjs apps/desktop/test/account-agent-ipc.test.cjs apps/desktop/test/folder-permissions.test.cjs` | 覆盖设备切号隔离、十帧下载不重挂、密钥冲突与桌面 IPC（前端源码位于 `apps/web/src/`） |
+| 工具箱与进度 | `python3 tests/run.py tests/devices/ui/desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 启停不重装、第三方工具独立；回环单测 `go test -count=1 ./node-runner -run '^TestGitHubDeviceFlow$'` |
+| 本机密钥与文件边界 | `go test -race -count=1 ./packages/devicesecrets ./node-runner ./server -run '^Test(SecretReportAcrossWritesAndDecodedDeltas\|LocalFileRefsAdmissionQueueRetryAndHistory\|HostWorkerRevoke\|NodeAgentWorkerDefaults)$'` | 断线、撤权、跨次输出与重试不泄漏 |

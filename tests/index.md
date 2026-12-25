@@ -1,0 +1,27 @@
+# 派派协作（PaiCo）测试总索引
+
+[项目测试章程](../TESTING.md) · [公共环境与离线自检](shared/environment.md) · [编号 API 与独立计量](shared/api.md) · [运维规范](../OPS.md)
+
+项目入口：[tests/run.py](run.py) · [API 与 Go 选择器检查](check_release_exit.py)。按需求变更职责定位下表对应模块，进入模块索引获取分端清单、专属前置、脚本与源码旁原生测试的定向命令。发版准出检查按本索引逐模块、逐适用端核完清单，再核目标环境准出清单。
+
+## 需求模块索引
+
+| 需求目录 | 职责范围与变更入口 | 测试清单 | 模块索引与命令 |
+| --- | --- | --- | --- |
+| `auth/` | 统一登录与 SSO、令牌刷新、账号退出与注销安全、联系方式、macOS 钥匙串、系统时区与基础设置；身份与会话中间件变更须复测全部受保护入口 | [清单](auth/checklist.md) | [索引](auth/index.md) |
+| `workspace/` | 个人工作台快照与增量同步、首派创建与引导、派派详情/头像、全局搜索、独立 SSE 通知与推送、品牌图标、业务事实事件总线；同步或事件模型变更须联动 `chat/`、`tasks/`、`devices/` | [清单](workspace/checklist.md) | [索引](workspace/index.md) |
+| `chat/` | 前台对话发送与幂等重放、排队/停止/打断、失败气泡对账、引用与待答原卡、会话附件、画布 v1、模型与思考档位选择、dev 定向问答及对话轨迹评测 | [清单](chat/checklist.md) | [索引](chat/index.md) |
+| `memory/` | 派派个人长期记忆写入、改口与撤回、长条目按 ID 读全文、0 字节续聊、冷热分层与整理（upkeep）、协作/入站只读边界及记忆轨迹评测 | [清单](memory/checklist.md) | [索引](memory/index.md) |
+| `tasks/` | 任务永久编号（`T-001`）与重开、并行推进、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接轨迹评测 | [清单](tasks/checklist.md) | [索引](tasks/index.md) |
+| `devices/` | Host v1 接入与重注册、托管 CLI 工具箱（安装/登录/启停/升级）、工作文件夹本机授权与撤销、macOS 系统权限、设备环境变量密钥（`secret_refs`）、存储遥测与手动更新 | [清单](devices/checklist.md) | [索引](devices/index.md) |
+| `ingress/` | 飞书/企业微信/双向 Webhook 外部连接器、入站策略（`require_approval` / `bot_judged` / `full_trust`）、签名校验、防重放与密钥/提权隔离 | [清单](ingress/checklist.md) | [索引](ingress/index.md) |
+| `extensions/` | 三层技能资产、派派技能挂载与热换版、节点只读缓存、账号级远程 MCP 服务注册/刷新/停用/删除与独立账本反证 | [清单](extensions/checklist.md) | [索引](extensions/index.md) |
+| `operations/` | `/operations/` 运维后台匿名 404 与管理表单、账号准入与云空间配额、Nginx 边缘路由与 Web 镜像静态资产、单基线数据库升级与恢复演练、平台接口契约（`P-1` / `P-8` / `P-9` / `P-10`） | [清单](operations/checklist.md) | [索引](operations/index.md) |
+
+## 环境准出清单
+
+按阶段逐环境独立核验，前一环境通过不替代后一环境，发布后项目须另获授权单列证据：
+
+[local 隔离](environments/local.md) · [dev 联调](environments/dev.md) · [prod 产物与只读验收](environments/prod.md)
+
+跨模块运行器、API/评测共享库与离线校验自测归 `shared/`；跨端与构建共用的只读合成样本归 `fixtures/`。运行记录（`.runs/`）与模块本地私有资源（`.local/`）严禁作为模块登记或入库。

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Ordinary chat checks using a dedicated stack and an isolated chat engine.
+SKIFF_LOCAL_CONFIG_DIR may identify the running stack's deployment directory.
+Optional trailing arguments run a browser command after the API checks.
+Use --browser-only before that command to avoid repeating API checks.
+"""
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+
+CONFIG = Path(os.environ.get("SKIFF_LOCAL_CONFIG_DIR", Path(__file__).resolve().parents[3] / "deploy/local"))
+sys.path.insert(0, str(CONFIG))
+from login import login_registered as login
+from shared.host_fixture import device_fixture, eventually, send, reply
+
+
+def check_sessions():
+    suffix = secrets.token_hex(5)
+    owner = login(f"chat-owner-{suffix}@skiff.test")
+    other = login(f"chat-other-{suffix}@skiff.test")
+    with device_fixture(owner) as node:
+        sessions_for(owner, other, node)
+
+
+def sessions_for(owner, other, node):
+    base = "/api/v1"
+    bot = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Ordinary Chat Fixture"}, 201)["id"]
+    bot2 = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Other Pai"}, 201)["id"]
+    bot_path = f"/api/v1/bots/{bot}"
+    bot2_path = f"/api/v1/bots/{bot2}"
+    sessions = bot_path + "/sessions"
+    sp = lambda sid: f"/api/v1/sessions/{sid}"
+    def list_sessions():
+        return owner.request(sessions)["items"]
+    def session(sid):
+        return next(x for x in list_sessions() if x["id"] == sid)
+    try:
+        assert list_sessions() == []
+        first = owner.request(sessions, "POST", {}, 201)
+        a = first["id"]
+        b = owner.request(sessions, "POST", {"title": "Other ordinary chat"}, 201)["id"]
+        assert first["status"] == "idle" and "has_unread" not in first and not first["needs_you"] and first["unread_count"] == 0
+        assert [x["id"] for x in list_sessions()] == [b]  # An untouched untitled draft is not listed.
+        assert owner.request(sp(a) + "/messages")["items"] == []
+        other.request(sp(a) + "/messages", expected=404)
+        other.request(sp(a) + "/state", "PATCH", {"needs_you": True}, 404)
+        other.request(sp(a), "DELETE", expected=404)
+        send(owner, bot2, a, "wrong bot", expected=404)
+        owner.request(sp(a) + "/state", "PATCH", {"needs_you": True, "has_unread": True})
+        read = owner.request(sp(a) + "/read", "POST")
+        assert not read["needs_you"] and read["unread_count"] == 0 and read["last_read_at"]
+        first = send(owner, bot, a, "普通聊天第一条")
+        eventually(lambda: session(a)["status"] == "running")
+        assert not session(a)["needs_you"]
+        accepted = send(owner, bot, a, "busy")
+        assert accepted["queued"] and accepted["message"]["status"] == "queued"
+        owner.request(sp(a) + "/queue/" + accepted["message_id"], "DELETE", expected=204)
+        assert "普通聊天第一条" in reply(owner, first)["content"]
+        result = session(a)
+        assert result["status"] == "idle" and result["unread_count"] == 1
+        assert result["last_message_preview"].startswith("普通聊天测试回复")
+        assert list_sessions()[0]["id"] == a
+        history = owner.request(sp(a) + "/messages")["items"]
+        assert [x["role"] for x in history] == ["user", "assistant"] and history[0]["content"] == "普通聊天第一条"
+        assert owner.request(sp(b) + "/messages")["items"] == []
+        # Only stopping the observed turn fences an in-flight reply.
+        send(owner, bot, b, "reset old reply")
+        eventually(lambda: session(b)["status"] == "running")
+        turn = session(b)["active_turn_id"]
+        state = owner.request(sp(b) + "/state", "PATCH", {"status": "idle", "needs_you": False, "has_unread": False})
+        assert state["active_turn_id"] == turn and state["status"] == "running"
+        stopped = owner.request(sp(b) + "/stop", "POST", {"turn_id": turn})
+        assert stopped["stopped_turn_id"] == turn
+        assert session(b)["status"] == "idle" and len(owner.request(sp(b) + "/messages")["items"]) == 1
+        # Deletion is final even while an ordinary reply is being returned.
+        send(owner, bot, a, "delete old reply")
+        eventually(lambda: session(a)["status"] == "running")
+        owner.request(sp(a), "DELETE", expected=204)
+        owner.request(sp(a) + "/messages", expected=404)
+        assert all(x["id"] != a for x in list_sessions())
+        # Host failures keep the input and link a retryable failure to it.
+        failed = owner.request(bot2_path + "/sessions", "POST", {}, 201)["id"]
+        ack = send(owner, bot2, failed, "test model failure")
+        failure = reply(owner, ack)
+        assert failure["role"] == "assistant" and failure["status"] == "failed" and failure["retryable"]
+        assert owner.request(bot2_path + "/sessions")["items"][0]["status"] == "idle"
+        assert [m["id"] for m in owner.request(sp(failed) + "/messages")["items"]] == [ack["message_id"], failure["id"]]
+        owner.request(sp(failed), "DELETE", expected=204)
+        owner.request(sp(b), "DELETE", expected=204)
+        print("PASS: authenticated session CRUD, owner boundaries, ordinary text reply, unread/read/needs-you, queue admission, error/stop/delete fencing", flush=True)
+    finally:
+        owner.request(bot_path, "DELETE", expected=204)
+        owner.request(bot2_path, "DELETE", expected=204)
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    browser_only = bool(args and args[0] == "--browser-only")
+    if browser_only:
+        args.pop(0)
+        if not args:
+            raise SystemExit("--browser-only requires a command")
+    if not browser_only:
+        check_sessions()
+    if args:
+        subprocess.run(args, check=True)

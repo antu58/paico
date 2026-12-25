@@ -1,0 +1,18 @@
+# 技能资产与账号级远程 MCP · 测试清单
+
+[模块索引与前置](index.md) · [测试总索引](../index.md)
+
+本清单覆盖技能资产、节点缓存与账号级远程 MCP 的接口契约、独立账本验证及四端扩展界面。
+
+- [自动] `tests/extensions/api/skills_cases.py` 经 `python3 tests/run.py api --case SK-1` 验证原会话技能换版立即命中新码，未挂载派派及卸载后新会话均不泄漏旧码。
+- [自动] `tests/extensions/api/mcp_cases.py` 经 `python3 tests/run.py api --case MCP-1`（需独立账本与观测器）验证发现不调用、单次随机回执与账本逐行匹配、停用与删除后旧动作返回 404 且账本无新增行。
+- [自动] `tests/extensions/api/test_draw.py` 使用 `tests/fixtures/mcp/draw.py` 离线验证 MCP 协议握手、错授权 401、短窗口批次单次限制及未尝试拒绝反例。
+- [自动] `TestOwnerSkillActions`、`TestPlatformSkillsIsolationAndCopy` 与 `TestSkillReferenceCache` 验证三层技能隔离、个人副本版本递增及节点只读缓存一致性。
+- [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/skiff-mcp.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 `findActions` 混排分页。
+- [自动] `apps/web/src/components/McpPage.test.tsx` 验证列表加载失败隐藏上游诊断、重试恢复空态且不依赖云节点。
+- [实拍复核] `tests/extensions/ui/mcp-browser.audit.cjs` 覆盖 `retry`、`add`、`refresh`、`toggle`、`delete` 单动作，核对拒绝本机地址、刷新失败保留旧工具与二次确认移除。
+- [实拍复核] `tests/extensions/ui/skills-browser.audit.cjs`、`tests/extensions/ui/skill-detail-browser.audit.cjs`、`tests/extensions/ui/member-skills-browser.audit.cjs` 与 `tests/extensions/ui/skill-cache-browser.audit.cjs` 核对技能详情、派派绑定页（`info`）与缓存状态视觉。
+- [实拍复核][iOS/Android][local] Apple `PaiCoUITests/MCPServersUITests/testManagement`（含 `testAddFormDarkEnglish`）与 Android `McpUiTest#retryEmptyLightChinese`、`McpUiTest#addFormDarkEnglish` 核对空表单禁提、宽屏分栏与手机返回路径。
+- [人工必核] 变更远程 MCP 发现或调用链时，须在获准公网测试端点核实独立账本唯一调用记录与停用反证，结束后立即通知撤除一次性端点与授权，严禁以模型自述代替账本证据。
+- [自动] `TestPaiBootstrapAndCleanup`：新建派派初始化只挂载用户已添加且可用的技能，不自动复制或挂载系统推荐技能；空目录启动、重启均零挂载。
+- [人工必核] 四端 MCP 为与技能同级的独立主页面，宽屏从主导航、手机从「我的 → 扩展」进入。专属空态与技能页对齐，只留一个新增入口；无云节点仍可管理，换号不沿用旧列表。

@@ -1,0 +1,15 @@
+# 身份、账号安全与系统设置 · Web / Electron
+
+[模块索引与前置](../index.md) · [测试总索引](../../index.md)
+
+仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
+
+- [实拍复核] `tests/auth/ui/account-safety.audit.cjs` 自动采集 Chrome 与 Electron 中英深浅截图，逐张确认退出登录与注销账号入口分离、双语确认短语严格校验、失败保留上下文且切号彻底清场。
+- [实拍复核] `tests/auth/ui/desktop-login-policy-browser.audit.cjs` 与 `tests/auth/ui/lock-url-browser.audit.js` 核对桌面源站策略与锁定源站界面的错误提示和按钮边界。
+- [实拍复核] `tests/auth/ui/desktop-phone-auth-browser.audit.cjs` 核对桌面手机号验证码登录、失败重试与回退状态无残留。
+- [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs` 与 `tests/auth/ui/desktop-power-save-browser.audit.cjs` 核对设置页深浅双语布局、桌面托盘和防休眠状态同步。
+- [自动] `tests/auth/e2e/keychain-mac.audit.cjs` 验证 macOS Electron 凭据读写走独立测试用户目录且不污染日常 Keychain。
+- [自动] `tests/auth/e2e/keychain-bundle-id-mac.audit.cjs` 验证 `com.paico.app` Bundle ID 与 Keychain 服务名绑定一致。
+- [自动] `apps/web/src/components/AccountCenter.test.tsx` 验证联系方式折叠展开、旧方式校验、长值单行省略与无障碍读屏标签。
+- [自动] `apps/desktop/test/app-updater.test.cjs` 与 `apps/desktop/test/native-updates.test.cjs` 验证检查不自动下载、旧 `auto_update` 读回 false、坏包拒绝与确认安装。
+- [人工必核] 使用真实旧签名桌面包在干净环境验证匿名冷启、断网、强更提示、坏包拒绝与菜单检查兜底，升级后旧本地数据可读。

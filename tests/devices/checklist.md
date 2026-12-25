@@ -1,0 +1,19 @@
+# 设备节点、托管智能体、工作文件夹与本机密钥 · 共通清单
+
+[模块索引与各端清单](index.md) · [测试总索引](../index.md)
+
+本清单覆盖 Host v1 协议、设备密钥安全、工作文件夹授权与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
+
+- [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-1` 与 `--case S-2` 验证 API 建密钥、对话只传代号、直贴保存隐藏来源与长期记忆仅记代号。
+- [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-3` 与 `--case S-4` 验证同名替换、删除不回显及删后派工返回 202 但设备以缺失代号拒绝执行。
+- [自动] `tests/devices/api/test_secret_replay.py` 加载脱敏回放样本 `tests/devices/fixtures/secret-masking-replay.json` 验证无合成金丝雀原文回流、响应头含 `no-store` 及删后终态为 `failed`。
+- [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
+- [自动] `TestHostProtocolAdmission` 与 `TestHostDesktopReregistration` 验证旧协议以 WS 1008 拒绝、重复预登记保留节点与协议且拒绝冒充设备类型。
+- [自动] `TestWorkingFolderGrantMCP` 与 `TestWorkingFoldersRevoke` 验证工作文件夹本机授权、拒绝父级/多根越权及撤销后拦截排队并停止关联进程。
+- [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
+- [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
+- [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁。
+- [人工必核] 在干净 Mac/Windows 隔离测试环境实核：设备零引擎可上线、不合成引擎或代理推理，撤销工作文件夹授权后在跑进程立即终止且原件无损。
+- [人工必核] 物理设备通过统一「＋」工具箱管理第三方工具与智能体；智能体卡无开关，用「…」菜单禁用、从「＋」重新启用，不重装或退出。移除托管 GitHub 后系统 PATH 中的 `gh` 登录保持，重新添加可用。
+- [人工必核] 下载期间逐帧核对按钮引用、禁用状态和样式，零闪烁、零重挂，未确认节点不可写；多盘按 `metrics.disks` 分盘显示已用与剩余两段，热插拔不重复计量。
+- [人工必核] 已确认空列表才显示单行「环境变量 ⓘ / ＋ 添加」，帮助独立可点；非空只留加号和原操作，删空恢复单行。短断流保布局不写；断网与设备离线分开，离线页只有必要状态和操作，无重复说明，撤权或切号清敏感数据。

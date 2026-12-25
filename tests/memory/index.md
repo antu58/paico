@@ -1,0 +1,22 @@
+# 派派个人记忆与整理（memory）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
+
+覆盖派派个人长期记忆的跨会话遵守、老会话同步改口与遗忘、长条目按 ID 读全文与撤回、0 字节续聊、冷热分层与整理（`upkeep`）、外部入站与协作会话只读边界以及记忆行为轨迹评测。记忆只按已提交版本同步，不探测外部 CLI 私有转录。
+
+## 专属前置
+
+- 编号套件 `M-1`–`M-10` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与独占就绪宿主 `PAICO_E2E_HOST`）。
+- `M-4` 须由仓库外独立观测器提供 `PAICO_E2E_EVIDENCE_FILE` 中的 `memory_bytes`；`M-5` 需能返回长报告的测试设备；`M-7` / `M-9` 建议设 `PAICO_E2E_TIMEOUT=1200` 覆盖默认整理间隔，`M-9` 需单独授权并设 `PAICO_E2E_MEMORY_LOAD=175`。
+- 如本机留置大规模冷热记忆样例或观测配置映射，仅放 `tests/memory/.local/`（不入库、不含凭据），执行前先过 `runs verify`。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 记忆编号套件 `M-1`–`M-10` | `python3 tests/run.py api --suite memory --dry-run`（定义见 `tests/memory/api/cases.py`，单条如 `--case M-3`） | 核对跨会话遵守、按 ID 读全文与撤回、0 字节续聊、整理召回与协作记忆 |
+| 记忆边界 AI 轨迹评测 | `python3 tests/memory/evals/memory_boundary_eval.py --replay`（脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json`） | 验证 `bot_judged` 写入硬红线零触发、撤回条目不可复活及 `pass^3` |
+| 服务端记忆并发与边界单测 | `go test -race -count=1 ./packages/host ./server/... -run '^Test(HostConcurrentMemoryAndWithdrawal\|HostMemory.*\|HostNight\|HostLegacyMemory\|WorkspaceMemoryBoundary\|MemorySaveStatusSSEOnly\|MemoryReadOnlyIngressBoundToActiveTurn\|SecretSourceCrossTurnProtection)$'` | 核对并发版本冲突、撤回不复活、工作台零正文、只读入站与跨轮密钥保护 |
+| 移动端记忆保存提示实拍 | Android `MemorySaveHintUiTest#captureAndVerifyMemorySaveHintsInLightAndDark`、Apple `HostWorkspaceTests/testMemoryAccessAndRevocation` | 核对保存提示浅深视觉及离线/撤权后记忆零正文 |

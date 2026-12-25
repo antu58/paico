@@ -4,9 +4,10 @@ from pathlib import Path
 import re
 import shlex
 
-from api import runner
+from shared import api_runner as runner
 
-ROOT = Path(__file__).resolve().parents[1]
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parent
 
 
 @lru_cache(None)
@@ -33,29 +34,50 @@ def check_go(args):
             raise ValueError(f"Go 零命中：{packages} {branch}")
 
 
+def collect_docs():
+    docs = [ROOT / "TESTING.md", TESTS / "index.md", TESTS / "shared/environment.md", TESTS / "shared/api.md"]
+    docs.extend(sorted((TESTS / "environments").glob("*.md")))
+    for module in sorted(TESTS.iterdir()):
+        if module.name.startswith(".") or module.name in {"shared", "fixtures", "environments"} or not module.is_dir():
+            continue
+        for candidate in (module / "index.md", module / "checklist.md"):
+            if candidate.is_file():
+                docs.append(candidate)
+        docs.extend(sorted((module / "checklists").glob("*.md")))
+    if (ROOT / "commercial/TESTING.md").is_file():
+        docs.append(ROOT / "commercial/TESTING.md")
+        for folder in (ROOT / "commercial/tests").iterdir():
+            if not folder.name.startswith(".") and folder.is_dir():
+                docs.extend(folder.glob("*.md"))
+    return [doc for doc in docs if doc.is_file()]
+
+
 def main():
     _, cases = runner.select(["--list"])
+    native = set().union(*(tests(pkg) for pkg in ("./server/...", "./node-runner/...", "./packages/...",
+                                                  "./commercial/host", "./commercial/services", "./commercial/integration",
+                                                  "./commercial/native", "./commercial/release-platform/...")))
     api = go = 0
-    docs = ["TESTING.md", "tests/SELECTORS.md", "tests/api/README.md"]
-    if (ROOT / "commercial/TESTING.md").is_file():
-        docs.append("commercial/TESTING.md")
-    for doc in docs:
-        for n, line in enumerate((ROOT / doc).read_text().splitlines(), 1):
+    for doc in collect_docs():
+        rel = doc.relative_to(ROOT).as_posix()
+        for n, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
             for part in line.replace("\\|", "|").split("`"):
                 try:
-                    if "--case" in part:
-                        mode, *args = shlex.split(re.sub(r"^.*tests/run\.py ", "", part))
+                    if ("--case" in part or "--suite" in part) and "tests/run.py " in part:
+                        mode, *args = shlex.split(part.split("tests/run.py ", 1)[1])
                         if mode == "api-read":
                             args.append("--dev-read")
                         elif mode != "api":
                             raise ValueError("未知 API 入口")
                         runner.select(args)
                         api += 1
+                    if re.fullmatch(r"Test[A-Z0-9]\w+", part) and part not in native:
+                        raise ValueError("Go 选择器零命中")
                     if "go test " in part and " -run" in part:
                         check_go(shlex.split(part.split("go test ", 1)[1].replace("-run=", "-run ")))
                         go += 1
                 except (ValueError, IndexError, re.error, SystemExit) as exc:
-                    raise SystemExit(f"FAIL {doc}:{n}: {part} ({exc})") from None
+                    raise SystemExit(f"FAIL {rel}:{n}: {part} ({exc})") from None
     if not api or not go:
         raise SystemExit("FAIL: empty Release Exit Check index")
     print(f"PASS: {len(cases)} registered cases, {api} API examples, {go} Go selectors (source only)")

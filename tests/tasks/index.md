@@ -1,0 +1,25 @@
+# 任务与动态、跨派派协作与定时调度（tasks）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
+
+覆盖权威任务表 `items`、全局永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。单次设备执行或协作完成不得自动关闭父任务，主人结项不得隐式停止设备进程。
+
+## 专属前置
+
+- 编号套件 `T-1`–`T-12` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与在线就绪独占宿主 `PAICO_E2E_HOST`）；`T-3` 需独立观测器提供 `remaining_processes`，`T-5` / `T-12` 需账号下另有已注册但离线的测试设备。
+- 工作区断线交接需隔离 APFS、跨卷和授权测试目录，禁用个人目录；`ui/verify_tasks_browser.py` 需完整独立本机栈并设置 `SKIFF_WEB_URL`；其余 `ui/*.audit.cjs` 使用本机预览与合成夹具，产物统一写入 `SKIFF_QA_DIR`。
+- 本地大规模调度样例或协作拓扑配置仅保存在 `tests/tasks/.local/`（不入库、不含凭据）。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 任务编号套件 `T-1`–`T-12` | `python3 tests/run.py api --suite tasks --dry-run`（定义见 `tests/tasks/api/cases.py`，单条如 `--case T-9`） | 覆盖不丢单、前后台并行、停后清零、多级接力、定向协作与离线诊断 |
+| 任务交接 AI 轨迹评测 | `python3 tests/tasks/evals/task_handoff_eval.py --replay`（脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json`） | 验证设备回执不自动结项、定向携带 `target_task_id` 及越权硬红线零触发 |
+| 任务与协作本机栈 UI | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/tasks/ui/verify_tasks_browser.py` | 真实本机栈验证任务创建、重开、协作与设备派工闭环 |
+| 任务界面与卡片实拍 | `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs`、`tests/tasks/ui/task-return-browser.audit.cjs`、`tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs`、`tests/tasks/ui/worker-cancel-browser.audit.cjs` | 覆盖任务分栏、重开保号、运行书签、跨派协作卡、逐卡审批与取消停止 |
+| 服务端任务与协作单测 | `go test -race -count=1 ./server ./node-runner -run '^Test(DurableTaskLifecycle.*\|PlannedTaskOwnerAndSearch\|TaskReopenSSE\|TargetedCollaboration.*\|WorkerDecisionConversationLifecycle\|WorkerControl\|WorkerSteer\|DurableWorkerCommandAckAndQueuedReplay\|DurableWorkerCancelBeforeStartAndRunning\|DeviceHandoffReceiptHistory\|OwnerDeviceBranches\|671FailureReceipt\|CardScheduleThousandOccurrences)$'` | 覆盖永久编号、重开 SSE、设备查/停/引导隔离、并发回执与千次调度去重 |
+| 运行时与移动端原生入口 | `node --test runtime/bot-runtime/skiff-mcp.test.mjs`、Apple `testTaskTabs` / `testTaskActivityLoop`、Android `WorkerTasksUiTest` / `WorkerTasksTest.directedSourcesAndQueueOwnership` | 覆盖设备执行动作契约、任务标签与运行态浅深橙色标记（`#FFA000` / `#FFBF37`） |
+| 运行控制与工作区 | `go test -race -count=1 -v ./server ./node-runner -run '^Test(WorkerControlOwnerTurn\|WorkerSteerPublicSession\|WorkspacePlan\|WorkspaceDirectSerial\|WorkspaceDirectCancelWait\|671ExecutionFailure)$'` | 独占 PostgreSQL 和隔离 CLI，查停、引导、交接与互斥；权限错误不降级 |

@@ -1,0 +1,26 @@
+# 运维台、配额、边缘网关与升级恢复（operations）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
+
+覆盖 `/operations/` 运维后台匿名 404 与管理表单、账号准入与云空间配额核算、Nginx 边缘路由与 Web 镜像静态资产校验、单基线数据库（`001_initial.sql`）升级与回滚演练、网关操作合同校验及平台接口契约（`P-1` / `P-8` / `P-9` / `P-10`）。
+
+## 专属前置
+
+- `P-1` 为共享 dev 唯一允许的匿名只读平台用例（使用 `api-read --case P-1`，严禁设置 `PAICO_E2E_ISOLATED=1`）；`P-8` / `P-9` / `P-10` 仅限独占隔离栈，`P-9` 另需 `PAICO_E2E_UPDATE_FIXTURE` 指向合成桌面节点。
+- `api/verify-nginx.py` 需本机 Docker 与 `nginx:1.27.2-alpine`；`e2e/verify_upgrade.py` 需本机缓存 `postgres:16-alpine` 及非浅克隆历史基线对象，缺历史对象标 `BLOCKED`。
+- 部署机网关实检 `deploy/verify_gateway_contract.py` 须按 [OPS.md](../../OPS.md#备份升级与回退) 传入现网或候选 Compose 链的唯一 Core 与 Gateway 容器 ID；自定义运维环境清单保存在 `tests/operations/.local/`（不含凭据）。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 平台接口套件 `P-1/8/9/10` | `python3 tests/run.py api-read --case P-1 --dry-run` 与 `api --case P-8 --dry-run`（定义见 `tests/operations/api/cases.py`） | 校验匿名运维台 404、无效节点更新拒绝、合成桌面受理与桌面重登记 |
+| 网关与部署契约离线校验 | `python3 -m unittest discover -s deploy -p test_contract_checks.py`（实容器核验见 `deploy/verify_gateway_contract.py`） | 核对新增操作无遗漏、路径/方法/授权一致，移除 `manageDeviceTool` 反例必败 |
+| Web 镜像与 Nginx 边缘校验 | `python3 tests/operations/api/verify-nginx.py`（共享镜像工具 `tests/operations/api/web_image.py`） | 离线校验 local 与自托管边缘 200、首建 PNG 可解码、编辑器可用与未知路径 404 |
+| 单基线升级与回滚演练 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/e2e/verify_upgrade.py` | 无网络内存盘容器验旧表移除、合成数据保留、事务回滚与 `pg_dump`/`pg_restore` |
+| 账号准入与云空间配额 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/api/verify_quota_registration.py`、`tests/operations/ui/verify_quota_browser.py`、`tests/operations/ui/quota-group-browser.audit.cjs` | 验证管理员开户、云空间配额限制、配额分组与提示浮层 |
+| 运维后台浏览器实测 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/ui/verify_operations_browser.cjs`、`tests/operations/ui/operations-entry-browser.audit.cjs`、`tests/operations/ui/operations-forms-browser.audit.cjs` | 验证 `/operations/` 入口边界、管理员表单提交与普通用户拒绝 |
+| 服务端基线与配额原生单测 | `go test -race -count=1 ./server -run '^Test(WorkspaceBaselineFreshAndIdempotent\|TelemetryQuotaGroups\|CloudFileRefs\|CoreWithoutCloud\|HostDesktopReregistration)$'` | 核对启动拒绝错校验和、配额分组与云文件引用、开源无云管理边界与重登记 |
+| 平台同步与 Linux 沙箱专项 | `python3 -m unittest scripts/test_sync_platform_base.py` 与 `sh runtime/bot-runtime/test-linux.sh` | 核对平台同步脚本及容器化 Linux 运行时沙箱边界 |

@@ -1,0 +1,40 @@
+# 工作台、派派成员、实时同步与通知（workspace）
+
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
+
+覆盖个人工作台快照与增量同步、首派创建与引导教学、派派详情/软头像与成员抽屉、全局搜索、独立 `skiff-notification` SSE 长连接、在屏静默与两分钟补推、JetStream 业务事实事件总线及三端品牌图标资源。同步或事件契约变更须联动回归 `chat/`、`tasks/`、`devices/`。
+
+## 各端清单
+
+| 适用端 | 清单入口 | 差异范围 |
+| --- | --- | --- |
+| 全端共通 | [共通契约](checklist.md) | 工作台全量/增量契约、首派与保护、SSE 通知合并与补推、事件平台契约、水母头像与文件权限 |
+| Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 前台恢复零闪烁矩阵、侧栏 Pattern B2、全局搜索、桌面窗体/图标与通知定位 |
+| iOS / iPadOS | [Apple 端](checklists/ios.md) | 冷启快照恢复、iPad 侧栏与导航、软头像拍摄矩阵、推送点击原会话定位与品牌图标 |
+| Android | [Android](checklists/android.md) | 断线重连稳态展示、侧栏与手机触控热区、头像旋转编辑、推送定位与启动图标 |
+
+## 专属前置
+
+- 工作台 E2E 与通知验证需独立本机栈并设置 `PAICO_E2E_ISOLATED=1`；事件平台验证 `e2e/verify_events.py` 需本机 Docker，自带随机项目名与临时端口并自动清场。
+- 图标资源一致性验证 `ui/verify-icon-pack.py` 需 Python 3.11、Pillow 与 resvg-py，先以 `scripts/build-icon-pack.py` 输出至临时目录再只读比对。
+- 如本机使用自定义测试域名或通知代理映射，配置存入 `tests/workspace/.local/targets.json`（不存凭据），执行前先过 `runs verify`。
+
+## 定向入口
+
+在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
+
+| 行为与脚本 | 命令或入口 | 核验要点 |
+| --- | --- | --- |
+| 事件契约离线校验 | `python3 tests/run.py tests/workspace/e2e/verify.py --event-contract`（内部调用 `tests/workspace/api/check_contract.py`） | 离线检查事件主题、消费契约与字段定义 |
+| 工作台全链路 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/e2e/verify.py`（批量套件见 `tests/workspace/e2e/verify_all.py`） | 首派欢迎、27 头像、永久编号任务、隔离设备派工与删除保护 |
+| 业务事实事件平台 | `python3 tests/workspace/e2e/verify_events.py --race`（编排见 `tests/workspace/e2e/test-compose.yml`） | 独立 Docker 栈验证 JetStream 幂等投递与重连 |
+| 实时通知与推送 API | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/api/verify_notifications.py`、`tests/workspace/api/verify_browser_presence.py`、`tests/workspace/api/verify_push.py` | 校验 SSE 推送、60 秒真人活跃静默租约与设备注册 |
+| 通知浏览器实测 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/ui/verify_notifications_browser.py` | 真实浏览器验证多标签在屏状态与通知到达 |
+| 品牌与图标资源 | `node packages/flat-avatars/verify-assets.mjs`、`python3 tests/run.py tests/workspace/ui/verify-icon-pack.py "$ICON_PACK"`、`tests/workspace/ui/brand-browser.audit.cjs`、`tests/workspace/ui/desktop-app-icon-browser.audit.cjs` | 核对 27 款静态水母头像、三只水母彩稿、单色轮廓及桌面 Dock/菜单栏 |
+| 派派创建与成员界面 | `tests/workspace/ui/pai-creation-browser.audit.cjs`、`tests/workspace/ui/soft-avatars-browser.audit.cjs`、`tests/workspace/ui/rail-and-member-panel.audit.js`、`tests/workspace/ui/web-member-drawer.audit.js` | 核对首派静态预览、拍照重拍取消、成员抽屉与侧轨切换 |
+| 工作台核心与布局 UI | `tests/workspace/ui/workspace-live-browser.audit.cjs`、`tests/workspace/ui/sidebar-pattern-b-browser.audit.cjs`、`tests/workspace/ui/sidebar-b2-scenes-browser.audit.cjs`、`tests/workspace/ui/global-search-browser.audit.cjs`、`tests/workspace/ui/empty-center-browser.audit.cjs`、`tests/workspace/ui/mobile-touch-browser.audit.cjs` | 覆盖实时增量同步、侧栏分组、历史编号全局搜索、空态与手机触区 |
+| 窗口、浮层与润色 UI | `tests/workspace/ui/desktop-boot-browser.audit.cjs`、`tests/workspace/ui/desktop-window-audit.cjs`、`tests/workspace/ui/workspace-titlebar.audit.js`、`tests/workspace/ui/browser-rail-polish.audit.js`、`tests/workspace/ui/layout-hierarchy-browser.audit.cjs`、`tests/workspace/ui/verify_decoupled_layout.cjs`、`tests/workspace/ui/overlay-browser.audit.js`、`tests/workspace/ui/remote-surfaces.audit.js`、`tests/workspace/ui/forms-feedback-browser.audit.cjs`、`tests/workspace/ui/core-audit-browser.audit.cjs`、`tests/workspace/ui/milestone-browser.audit.cjs`、`tests/workspace/ui/stage1-closure.audit.js` | 覆盖桌面冷启、拖窗与标题栏、浮层边界、表单反馈与核心工作台闭环 |
+| 服务端通知与同步单测 | `go test -race -count=1 ./server ./server/notification -run '^Test(NoticeGroupingAndTwoMinuteFallback\|PushDispatchPostgresMapping\|VisibilityLeaseRejectsOldSceneAndIdleInput\|WorkspaceWindow\|WorkspaceDelta.*\|AvatarSeedAssetsAndPermissions\|AttachmentFileAuthorization)$'` | 校验提醒合并、两分钟仅补推手机一次、窗口增量与头像文件鉴权 |
+| 头像与首派原生单测 | `go test -count=1 ./server -run '^Test(Jelly.*\|NormalizeBotAvatarID\|Avatar.*\|BotAvatarWritesAndSequentialAllocation\|RetiredAvatarsAreReadOnly\|PaiBootstrapAndCleanup)$'` | 校验 27 张头像分配、旧编号只读、异常图拒绝与首派初始化 |
+| 前端实时同步与组件单测 | `npm --prefix apps/web test -- notifications.test.ts workspaceSync.test.ts avatars.test.ts HostSetup.test.tsx HostAcquisition.test.tsx` | 覆盖 SSE 重连、工作台差量合入、头像写后回读与首派引导（源码位于 `apps/web/src/`） |
+| 桌面图标原生单测 | `node --test apps/desktop/test/app-icon.test.cjs apps/desktop/test/mac-app-icon.test.cjs apps/desktop/test/package-win.test.cjs` | 校验桌面打包图标资源与摘要 |

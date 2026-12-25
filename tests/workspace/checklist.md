@@ -1,0 +1,19 @@
+# 工作台、派派成员、实时同步与通知 · 共通清单
+
+[模块索引与各端清单](index.md) · [测试总索引](../index.md)
+
+本清单覆盖跨端共通的工作台同步、首派创建、通知语义与事件总线契约；四端 UI 与平台交互差异见分端清单。
+
+- [自动] `tests/workspace/api/check_contract.py` 离线校验事件主题、版本与契约声明一致，无漂移。
+- [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、秘书删除保护及账号隔离。
+- [自动] `tests/workspace/e2e/verify_events.py` 在隔离 Docker 栈验证 JetStream 业务事实事件初始化与幂等消费，重复运行无副作用。
+- [自动] `tests/workspace/api/verify_notifications.py` 与 `tests/workspace/api/verify_browser_presence.py` 验证独立 SSE 事件流、按 `notice_id` 去重及 Web/桌面 60 秒真人活跃看屏静默租约。
+- [自动] `tests/workspace/api/verify_push.py` 验证推送设备注册/心跳/注销、角色隔离（200/403/401）及禁用态合成密钥无明文回显。
+- [自动] `TestNoticeGroupingAndTwoMinuteFallback` 待处理原卡与主人可见派派消息同轮合并且卡优先，静默卡两分钟仍待决只向手机补推一次。
+- [自动] `TestVisibilityLeaseRejectsOldSceneAndIdleInput` 旧场景与超 60 秒未活跃租约被拒绝，不能静默真实待决提醒。
+- [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
+- [自动] `packages/flat-avatars/verify-assets.mjs` 验证全套水母头像静态资源完整性与文件规范。
+- [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。
+- [人工必核] 四端用已登录快照冷启，延迟身份、节点登记与首个增量；直接进主台，无启动硬墙。首载无缓存失败可重试，同身份旧数据不清空，恢复后自动接续 SSE。
+- [人工必核] 切后台再回前台并模拟断流、慢握手、等值与变化增量：用量条、设备、会话和适用的派派空间横幅静默对账，清空、闪烁、主视图或浮层重挂均为 0，焦点与草稿保留。仅 401、退出或切号清身份缓存；撤权立即移除对应数据，未确认零写，拒绝迟到回包。
+- [人工必核] 原会话收到系统通知后另开新会话；点击通知并让前台 SSE ready 抢先，按原 `session_id` 定向回读 `history_id`，展示原会话及最新回复，不跳新会话、不重复导航。
