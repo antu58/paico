@@ -776,8 +776,18 @@ struct Workbench: View {
         guard windowWidth > 0 else { return size == .regular ? .wide : .phone }
         return WorkbenchLayout(width: windowWidth, shortWindow: verticalSize == .compact)
     }
-    private var isTablet: Bool { layout != .phone }
-    private var sidebarOpen: Bool { layout == .wide ? pinnedSidebar : sidebarDrawer }
+    // Keep the existing navigation stack until the standalone detail is popped.
+    private var isTablet: Bool { layout != .phone || (area == .bots && memberInspector) }
+    private let listWidth: CGFloat = 280
+    private let inspectorWidth: CGFloat = 304
+    private var roomForChat: CGFloat { windowWidth - TabletIconRail.width - inspectorWidth }
+    private var standaloneDetail: Bool {
+        area == .bots && memberInspector && windowWidth > 0 && (layout == .phone || roomForChat < 360)
+    }
+    private var sidebarOpen: Bool {
+        if memberInspector && roomForChat - listWidth < 360 { return false }
+        return layout == .wide ? pinnedSidebar : sidebarDrawer
+    }
     private var sidebarWidth: CGFloat {
         min(304, max(232, (windowWidth * 0.27 + 40).rounded()))
     }
@@ -1028,7 +1038,7 @@ struct Workbench: View {
 
     private var tabletShell: some View {
         HStack(spacing: 0) {
-            TabletIconRail(area: $area)
+            if !standaloneDetail { TabletIconRail(area: $area) }
             Group {
                 switch area {
                 case .bots:
@@ -1068,8 +1078,48 @@ struct Workbench: View {
             ?? state.workspace.orderedMembers.first
         let settingUp = activeBot.flatMap { state.hosts?.baseline?.bots[$0.id] }?.needsSetup == true
         let drawer = layout == .compact && sidebarOpen
-        let listWidth: CGFloat = 280
-        return VStack(spacing: 0) {
+        return HStack(spacing: 0) {
+            tabletConversation(activeBot, settingUp: settingUp)
+            if memberInspector, !standaloneDetail, !settingUp, let activeBot {
+                details(for: activeBot, inline: true)
+                    .frame(width: inspectorWidth)
+                    .overlay(alignment: .leading) { SkiffHairlineDivider(vertical: true) }
+            }
+        }
+        .navigationDestination(isPresented: Binding(get: { standaloneDetail }, set: { open in
+            if !open && standaloneDetail { memberInspector = false }
+        })) {
+            if let activeBot {
+                details(for: activeBot, inline: false)
+                    .navigationTitle(p.text("派派详情", "Pai Details"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+            }
+        }
+        .onChange(of: tabs.active) { _, active in
+            if active == nil { memberInspector = false }
+        }
+        .accessibilityHidden(drawer)
+        .padding(.leading, sidebarOpen && !drawer ? listWidth : 0)
+        .overlay {
+            if drawer { SkiffTheme.scrim.onTapGesture { sidebarDrawer = false } }
+        }
+        .overlay(alignment: .leading) {
+            if sidebarOpen { conversationList(activeBot) }
+        }
+    }
+
+    private func details(for bot: Bot, inline: Bool) -> some View {
+        BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
+            openTab(bot.id, id)
+            memberInspector = false
+        })
+        .environment(\.inlinePaiDetails, inline)
+        .id(bot.id)
+    }
+
+    private func tabletConversation(_ activeBot: Bot?, settingUp: Bool) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if !sidebarOpen { sidebarToggle }
                 SessionTabBar(tabs: $tabs, visibleRunningSession: sidebarOpen ? visibleRunningSession : nil)
@@ -1084,8 +1134,8 @@ struct Workbench: View {
                     .accessibilityIdentifier("skiff-chat-new-conversation")
 
                     if !settingUp {
-                        TabletBarButton(symbol: "ellipsis", label: p.text("派派详情", "Pai Details")) {
-                            withAnimation(.easeInOut(duration: 0.2)) { memberInspector.toggle() }
+                        TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
+                            memberInspector.toggle()
                         }
                         .accessibilityAddTraits(memberInspector ? .isSelected : [])
                         .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
@@ -1097,53 +1147,49 @@ struct Workbench: View {
             .padding(.horizontal, 6)
             .frame(height: 48)
 
-            TabletChatWorkspace(tabs: $tabs, memberInspector: $memberInspector)
+            TabletChatWorkspace(tabs: $tabs, activeBot: activeBot)
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .accessibilityHidden(drawer)
-        .padding(.leading, sidebarOpen && !drawer ? listWidth : 0)
-        .overlay {
-            if drawer { SkiffTheme.scrim.onTapGesture { sidebarDrawer = false } }
-        }
-        .overlay(alignment: .leading) {
-            if sidebarOpen {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        Text(p.text("对话", "Chats"))
-                            .font(.headline)
-                            .lineLimit(1)
-                            .accessibilityIdentifier("skiff-workspace-title")
-                        Spacer(minLength: 4)
-                        if !state.isHydratingWorkspace {
-                            TabletBarButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
-                                state.newRecord = .member
-                            }
-                            .disabled(state.busy)
-                            .accessibilityIdentifier("skiff-add-member")
-                        }
-                        sidebarToggle
+    }
+
+    private func conversationList(_ activeBot: Bot?) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(p.text("对话", "Chats"))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("skiff-workspace-title")
+                Spacer(minLength: 4)
+                if !state.isHydratingWorkspace {
+                    TabletBarButton(symbol: "plus", label: p.text("新建派派", "New Pai")) {
+                        state.newRecord = .member
                     }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 6)
-                    .frame(height: 48)
-                    WorkspaceList(area: .bots, selected: activeBot?.id,
-                                  selectedSession: tabs.active?.sessionID, select: openTab,
-                                  embeddedSidebar: true)
-                        .onPreferenceChange(VisibleRunningSession.self) { visibleRunningSession = $0 }
+                    .disabled(state.busy)
+                    .accessibilityIdentifier("skiff-add-member")
                 }
-                .frame(width: listWidth)
-                .background(SkiffTheme.canvas)
-                .overlay(alignment: .trailing) { SkiffHairlineDivider(vertical: true) }
+                sidebarToggle
             }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .frame(height: 48)
+            WorkspaceList(area: .bots, selected: activeBot?.id,
+                          selectedSession: tabs.active?.sessionID, select: openTab,
+                          embeddedSidebar: true)
+                .onPreferenceChange(VisibleRunningSession.self) { visibleRunningSession = $0 }
         }
+        .frame(width: listWidth)
+        .background(SkiffTheme.canvas)
+        .overlay(alignment: .trailing) { SkiffHairlineDivider(vertical: true) }
     }
 
     private var sidebarToggle: some View {
         TabletBarButton(symbol: "sidebar.left",
                        label: sidebarOpen ? p.text("收起左侧栏", "Collapse sidebar") : p.text("展开左侧栏", "Expand sidebar")) {
             withAnimation(.easeInOut(duration: 0.18)) {
-                if layout == .wide { pinnedSidebar.toggle() }
-                else { sidebarDrawer.toggle() }
+                let expand = !sidebarOpen
+                if expand && roomForChat - listWidth < 360 { memberInspector = false }
+                if layout == .wide { pinnedSidebar = expand }
+                else { sidebarDrawer = expand }
             }
         }
         .accessibilityIdentifier("skiff-toggle-sidebar")
@@ -1376,6 +1422,7 @@ struct TabletBarButton: View {
 // MARK: - iPad Left Icon Rail
 
 private struct TabletIconRail: View {
+    static let width: CGFloat = 56
     @EnvironmentObject private var p: Preferences
     @Binding var area: Area
 
@@ -1388,7 +1435,7 @@ private struct TabletIconRail: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
         }
-        .frame(width: 56)
+        .frame(width: Self.width)
         .background(SkiffTheme.rail.ignoresSafeArea(edges: [.top, .bottom, .leading]))
     }
 
@@ -1475,87 +1522,38 @@ private struct NarrowPadTabBar: View {
     }
 }
 
-// MARK: - iPad Chat Workspace + Floating Member Drawer
+// MARK: - iPad Chat Workspace
 
 struct TabletChatWorkspace: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Binding var tabs: SessionTabs
-    @Binding var memberInspector: Bool
-    private var activeBot: Bot? {
-        state.workspace.bots.first { $0.id == (tabs.active?.botID ?? tabs.lastBotID) }
-            ?? state.workspace.orderedMembers.first
-    }
+    let activeBot: Bot?
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .trailing) {
-                Group {
-                    if state.isHydratingWorkspace {
-                        WorkspaceUnavailable()
-                    } else if state.workspace.bots.isEmpty {
-                        PaiEmptyView()
-                    } else if let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup == true {
-                        PaiSetupStatus(bot: bot)
-                    } else if activeBot == nil {
-                        RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
-                    } else if let active = tabs.active, let bot = activeBot {
-                        // Keep task details inside the active conversation pane.
-                        NavigationStack {
-                            BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)
-                        }
-                        .id(active)
-                    } else {
-                        ChatEmptyGuide(bot: activeBot, canCreate: activeBot != nil && !state.busy) {
-                            if let bot = activeBot { create(for: bot.id) }
-                        }
-                    }
+        Group {
+            if state.isHydratingWorkspace {
+                WorkspaceUnavailable()
+            } else if state.workspace.bots.isEmpty {
+                PaiEmptyView()
+            } else if let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup == true {
+                PaiSetupStatus(bot: bot)
+            } else if activeBot == nil {
+                RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
+            } else if let active = tabs.active, let bot = activeBot {
+                // Keep task details inside the active conversation pane.
+                NavigationStack {
+                    BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SkiffTheme.canvas)
-
-                if memberInspector, let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup != true {
-                    SkiffTheme.scrim
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.2)) { memberInspector = false }
-                        }
-                        .transition(.opacity)
-
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Text(bot.displayName(chinese: p.chinese))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(SkiffTheme.ink)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) {
-                                withAnimation(.easeInOut(duration: 0.2)) { memberInspector = false }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        SkiffHairlineDivider()
-                        BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
-                            state.revealConversation(id)
-                            tabs.open(SessionTab(botID: bot.id, sessionID: id))
-                            memberInspector = false
-                        })
-                        .id(bot.id)
-                    }
-                    .frame(width: min(336, max(280, geometry.size.width * 0.40)))
-                    .frame(maxHeight: .infinity)
-                    .background(SkiffTheme.floatingBg)
-                    .overlay(alignment: .leading) { SkiffHairlineDivider(vertical: true) }
-                    .shadow(color: .black.opacity(0.24), radius: 24, x: -8, y: 0)
-                    .transition(.move(edge: .trailing))
+                .id(active)
+            } else {
+                ChatEmptyGuide(bot: activeBot, canCreate: activeBot != nil && !state.busy) {
+                    if let bot = activeBot { create(for: bot.id) }
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: memberInspector)
         }
-        .onChange(of: tabs.active) { _, active in
-            if active == nil { memberInspector = false }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SkiffTheme.canvas)
     }
 
     private func create(for botID: String) {

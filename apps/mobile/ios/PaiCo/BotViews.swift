@@ -3297,7 +3297,12 @@ private struct CodeBlock: View {
 
 // MARK: - Member Panel (Sessions + Information)
 
+extension EnvironmentValues {
+    @Entry var inlinePaiDetails = false
+}
+
 struct BotPanel: View {
+    @Environment(\.inlinePaiDetails) private var inline
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     var bot: Bot
@@ -3314,13 +3319,25 @@ struct BotPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker(p.text("派派详情", "Pai Details"), selection: $information) {
-                Text(p.text("信息", "Information")).tag(true)
-                Text(p.text("会话记录", "Chat history")).tag(false)
+            Group {
+                if inline {
+                    HStack(spacing: 20) {
+                        tab(p.text("信息", "Information"), info: true)
+                        tab(p.text("会话记录", "Chat history"), info: false)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) { SkiffHairlineDivider() }
+                    .padding(.horizontal, 16)
+                } else {
+                    Picker(p.text("派派详情", "Pai Details"), selection: $information) {
+                        Text(p.text("信息", "Information")).tag(true)
+                        Text(p.text("会话记录", "Chat history")).tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
+                }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("skiff-member-details-tabs")
 
@@ -3338,13 +3355,29 @@ struct BotPanel: View {
                 }
             }
         }
-        .background(ProfileStyle.canvas)
+        .background(inline ? SkiffTheme.sidebar : ProfileStyle.canvas)
         .alert(p.text("删除会话？", "Delete conversation?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { session in
             Button(p.text("删除", "Delete"), role: .destructive) { Task { await state.deleteConversation(session) } }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
         } message: { session in
             Text(state.deleteConfirmationMessage(session))
         }
+    }
+
+    private func tab(_ title: String, info: Bool) -> some View {
+        let selected = information == info
+        return Button { information = info } label: {
+            Text(title)
+                .font(.footnote.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
+                .frame(minWidth: 44, minHeight: 48)
+                .contentShape(Rectangle())
+                .overlay(alignment: .bottom) {
+                    if selected { SkiffTheme.muted.frame(height: 2) }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func history(_ rows: [Conversation]) -> some View {
@@ -3374,9 +3407,9 @@ struct BotPanel: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(4)
-                .background(ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .background(inline ? Color.clear : ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, inline ? 2 : 16)
+                .padding(.vertical, inline ? 0 : 10)
             }
             .onAppear {
                 if let selectedSession { reader.scrollTo(selectedSession, anchor: .top) }
@@ -3607,6 +3640,7 @@ struct MemberDeletionPrompt: ViewModifier {
 }
 
 struct MemberSettingRow<Content: View>: View {
+    @Environment(\.inlinePaiDetails) private var inline
     let symbol: String
     let title: String
     let status: String?
@@ -3614,7 +3648,7 @@ struct MemberSettingRow<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).frame(width: 22)
+            if !inline { Image(systemName: symbol).frame(width: 22) }
             Text(title).layoutPriority(1)
             Spacer(minLength: 0)
             if let status {
@@ -3623,8 +3657,8 @@ struct MemberSettingRow<Content: View>: View {
                 content()
             }
         }
-        .font(.callout).foregroundStyle(SkiffTheme.ink)
-        .padding(.horizontal, 16).frame(minHeight: 55).contentShape(Rectangle())
+        .font(inline ? .subheadline : .callout).foregroundStyle(SkiffTheme.ink)
+        .padding(.horizontal, 16).frame(minHeight: inline ? 44 : 55).contentShape(Rectangle())
     }
 }
 
@@ -3642,6 +3676,7 @@ struct MemberAddLabel: View {
 }
 
 struct MemberInformation: View {
+    @Environment(\.inlinePaiDetails) private var inline
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -3688,9 +3723,9 @@ struct MemberInformation: View {
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     private var profile: some View {
-        HStack(alignment: phone ? .center : .top, spacing: phone ? 14 : 12) {
+        HStack(alignment: phone || inline ? .center : .top, spacing: phone ? 14 : 12) {
             Button { avatarSheet = true } label: {
-                MemberAvatar(bot: bot, size: phone ? 60 : 64, variant: .circle)
+                MemberAvatar(bot: bot, size: inline ? 54 : phone ? 60 : 64, variant: .circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(p.text("更换头像", "Change avatar"))
@@ -3720,7 +3755,7 @@ struct MemberInformation: View {
                             .font(.system(size: 12))
                             .foregroundStyle(SkiffTheme.muted)
                     } else if requestDeletion == nil {
-                        memberMenu
+                        memberMenu.frame(minWidth: 44, minHeight: 44)
                     }
                 }
                 if let summary = bot.summary, !summary.isEmpty {
@@ -3755,7 +3790,7 @@ struct MemberInformation: View {
             ForEach(Array(selectedSkills.enumerated()), id: \.element.id) { index, skill in
                 if phone { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
                 HStack(spacing: 10) {
-                    if !phone {
+                    if !phone && !inline {
                         Image(systemName: "sparkles")
                             .font(.system(size: 13))
                             .foregroundStyle(SkiffTheme.muted)
@@ -3780,27 +3815,37 @@ struct MemberInformation: View {
                 }
                 .padding(.leading, phone ? 50 : 14)
                 .padding(.trailing, 14)
-                .padding(.vertical, phone ? 0 : 6)
+                .padding(.vertical, phone || inline ? 0 : 6)
             }
         }
     }
 
+    @ViewBuilder private var settings: some View {
+        if let hosts = state.hosts {
+            HostInformation(hosts: hosts, id: bot.id).id(bot.id)
+                .allowsTightening(inline)
+                .minimumScaleFactor(inline ? 0.8 : 1)
+                .padding(.horizontal, inline ? 16 : 14)
+                .padding(.vertical, inline ? 6 : 14)
+            if !inline { ProfileSeparator(inset: 50) }
+        }
+        skillRows
+        if !inline { ProfileSeparator(inset: 50) }
+        MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true, status: bindingStatus)
+    }
+
     private var informationGroups: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ProfileGroup {
-                profile.padding(.horizontal, 16).padding(.vertical, 18)
-            }
-            ProfileGroup {
-                if let hosts = state.hosts {
-                    HostInformation(hosts: hosts, id: bot.id).id(bot.id).padding(14)
-                    ProfileSeparator(inset: 50)
-                }
-                skillRows
-                ProfileSeparator(inset: 50)
-                MemberConnectorSection(presentation: connectorPresentation, botID: bot.id, inline: true, status: bindingStatus)
+        VStack(alignment: .leading, spacing: inline ? 0 : 16) {
+            if inline {
+                profile.padding(.horizontal, 16).padding(.vertical, 12)
+                SkiffHairlineDivider().padding(.horizontal, 16)
+                settings
+            } else {
+                ProfileGroup { profile.padding(.horizontal, 16).padding(.vertical, 18) }
+                ProfileGroup { settings }
             }
         }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
+        .padding(.horizontal, inline ? 0 : 16).padding(.top, inline ? 0 : 10).padding(.bottom, 16)
     }
 
     var body: some View {

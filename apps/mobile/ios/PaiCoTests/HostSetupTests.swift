@@ -397,6 +397,64 @@ extension HostSetupTests {
         XCTAssertEqual(row.count - 1 - (try XCTUnwrap(row.lastIndex(where: surface))), 16, accuracy: 1, label)
     }
 
+    @MainActor func testInspectorLayout() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad inspector") }
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "owner@example.test", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), store: store, transport: MockProtocol.session(), storage: storage)
+        app.loading = false
+        app.session = try await app.auth.restore()
+        MockProtocol.respond = { _ in (200, MockProtocol.json([])) }
+        defer { MockProtocol.respond = nil }
+        let hosts = try XCTUnwrap(app.hosts)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for language in [Language.zh, .en] {
+            p.language = language
+            window.overrideUserInterfaceStyle = p.chinese ? .light : .dark
+            hosts.reset(HostExample.account)
+            _ = hosts.receive(.ready, from: HostExample.account)
+            var page = HostExample.page()
+            var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
+            row["name"] = p.text("展览策划", "Exhibition planning and museum education research assistant")
+            row["summary"] = p.text("收集各地展览资料，按举办时间归纳。", "Collect regional exhibition schedules and organize them by date.")
+            row["effective_chat_model"] = ["provider": "openai", "model": "gpt-6.3-astra", "reasoning_effort": "high",
+                                            "speed": "fast", "inherited": true, "inherited_from": "device"]
+            row["memory_updated_at"] = NSNull()
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            let bot = try XCTUnwrap(app.workspace.bots.first)
+            var chat = Conversation(id: "tour", botID: bot.id, title: p.text("春季展览", "Spring exhibition"))
+            chat.next_before_cursor = "earlier"
+            chat.messages = [
+                .init(user: true, content: p.text("春季展览哪天开幕？", "When does the spring exhibition open?")),
+                .init(user: false, content: p.text("3 月 8 日上午 10 点开幕。", "It opens on March 8 at 10 am."))
+            ]
+            app.conversations = [chat]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+            let draft = p.text("把开幕时间记下来", "Save the opening time")
+            app.setDraftText(draft, sessionID: chat.id)
+            window.rootViewController = UIHostingController(rootView: Workbench(initialTabs: tabs, initialMemberInspector: true)
+                .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
+                .environment(\.scenePhase, .active))
+            window.makeKeyAndVisible()
+            for width: CGFloat in [1210, 1000, 834, 740, 600, 510, 960] {
+                window.frame = CGRect(x: 0, y: 0, width: width, height: width == 834 ? 1210 : 834)
+                window.traitOverrides.preferredContentSizeCategory = width == 740 ? .extraExtraExtraLarge : .large
+                // Wait for the system navigation transition across the single-column boundary.
+                if width == 600 || width == 960 { try await Task.sleep(for: .milliseconds(500)) }
+                try await screenshot(window, "Inspector-\(p.language.rawValue)-\(Int(width))")
+                XCTAssertEqual(app.draftText(for: chat.id), draft)
+                XCTAssertEqual(window.bounds.width, width, accuracy: 1)
+            }
+        }
+    }
+
     @MainActor func testChatIdentity() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)

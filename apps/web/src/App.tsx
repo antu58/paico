@@ -268,8 +268,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(pendingDeleteMember?.setup && pendingDeleteMember.id!==failedSetup)setPendingDeleteMember(undefined);
   },[pendingDeleteMember,failedSetup]);
   const [collapsedState, setCollapsedState] = useState<CollapsedSession[]>([]);
-  const [sidebarOpen,setSidebarOpen]=useState(true);
-  const sidebarRing = useVisibleIndicator(sidebarOpen ? sessionId ?? undefined : undefined);
+  const [sidebarPinned,setSidebarPinned]=useState(true);
   const [accountCenterOpen,setAccountCenterOpen]=useState(false);
   useEffect(() => {
     if (desktop || !state?.account) return;
@@ -335,8 +334,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     return()=>window.removeEventListener("keydown",shortcut);
   },[state?.account?.user_id]);
   const mobile = useMediaQuery("(max-width: 767px)");
+  // Rail + list + details leave 400px for chat at 960px.
+  const compactChat = useMediaQuery("(max-width: 959px)");
   const narrowPanel = useMediaQuery("(max-width: 1199px)");
-  const overlayPanel = !desktop || narrowPanel;
+  const closePanelOnSelection = !desktop || narrowPanel;
   useEffect(() => {
     if (!mobile) setDrawer(false);
     else setAccountPinned(false);
@@ -1066,6 +1067,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const draftSession=activeDraft&&activeDraft.botId===bot?.bot_id?(selectedSession??activeDraft.session):undefined;
   const visibleMemberSessions = sessionsByBot.get(bot?.bot_id ?? "") ?? [];
   const settingUp=!!bot?.setup_status && bot.setup_status!=="ready";
+  const yieldSidebar = !desktop && compactChat && panel && !!bot && !settingUp;
+  const sidebarOpen = sidebarPinned && !yieldSidebar;
+  const sidebarRing = useVisibleIndicator(sidebarOpen ? sessionId ?? undefined : undefined);
   const session = settingUp ? undefined : sessionId === null ? defaultSession(visibleMemberSessions) : selectedSession??draftSession;
   const loadHistory = async (id:string, before?:string, through?:string) => {
     if(!api.sync)return;
@@ -1221,7 +1225,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setSessionId(id);
     setPage("bots");
     setDrawer(false);
-    if (overlayPanel) setPanel(false);
+    if (closePanelOnSelection) setPanel(false);
   };
   openPush.current = target=>{
     pendingTaskChat.current?.abort();
@@ -1373,7 +1377,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setComposerFocus({targetSessionID:draft.draftSessionId, requestSeq:++composerFocusSeq.current});
     setPage("bots");
     setDrawer(false);
-    if(overlayPanel)setPanel(false);
+    if(closePanelOnSelection)setPanel(false);
   }
   async function newSession(forBot = bot) {
     if(!forBot||forBot.deleting_at)return;
@@ -1903,7 +1907,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
           panel={panel}
-          panelLayout={!desktop ? "web-drawer" : narrowPanel ? "drawer" : "inline"}
+          panelLayout={desktop && narrowPanel ? "drawer" : "inline"}
           notificationEntry={mobileNotification}
           requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
           setPanel={setPanel}
@@ -2051,7 +2055,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
         <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
           sidebarOpen={sidebarOpen} sidebarRunningVisible={sidebarRing.visible} newMember={()=>setCreation("bot")}
-          toggleSidebar={!mobile && page==="bots" ? ()=>setSidebarOpen(v=>!v) : undefined}
+          toggleSidebar={!mobile && page==="bots" ? ()=>{
+            if(yieldSidebar)setPanel(false);
+            setSidebarPinned(!sidebarOpen);
+          } : undefined}
           openChats={() => switchPage("bots")} tabs={titleTabs} temporarySessionIds={draftIds}
           bots={state.bots} activeSessionId={session?.session_id}
           bot={!mobile && !settingUp && page === "bots" ? bot : undefined} panelOpen={panel}

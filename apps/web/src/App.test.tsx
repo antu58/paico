@@ -78,7 +78,7 @@ async function render(width = 1440) {
   vi.stubGlobal("matchMedia", vi.fn((query: string) => query.includes("prefers-color-scheme") ? {
     get matches() { return query.includes("prefers-color-scheme: dark") ? !systemLight : systemLight; }, media: query, addEventListener: (_: string, listener: () => void) => themeListeners.add(listener), removeEventListener: (_: string, listener: () => void) => themeListeners.delete(listener),
   } : ({
-    matches: query.includes("max-width: 767px") ? width <= 767 : query.includes("max-width: 1199px") ? width <= 1199 : false,
+    matches: width <= Number(query.match(/max-width: (\d+)px/)?.[1]),
     media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   })));
   if (api.mode==="preview") {
@@ -124,7 +124,7 @@ async function openHistory(lang: "zh" | "en" = "zh") {
   await click([...panel.querySelectorAll<HTMLButtonElement>(".tabs button")].find(b => b.textContent === (lang === "zh" ? "会话记录" : "Chat history"))!);
   return panel;
 }
-function closeDetails() { return click(document.querySelector<HTMLButtonElement>(".bot-panel .panel-close")!); }
+function closeDetails() { return click(document.querySelector<HTMLButtonElement>(".bot-panel .panel-close") ?? titleButton("收起派派详情")); }
 function tabs() { return [...host.querySelectorAll<HTMLButtonElement>(".session-tab-select")]; }
 function tab(title: string) { return tabs().find(b => b.querySelector(".session-tab-title")?.textContent === title)!; }
 function findSession(name: string, title: string) {
@@ -1289,9 +1289,9 @@ describe("member sidebar navigation", () => {
     await click(topbarDetail("展开"));
     expect(document.querySelector(".context-sidebar")).toBeNull();
     await openHistory();
-    expect(document.querySelector("dialog[open] .bot-panel")?.textContent).toContain("Dev recent");
-    const close = document.querySelector<HTMLButtonElement>(".phone-pai > header button[aria-label='折叠派派详情']")!;
-    expect(close.querySelector("svg.lucide-x")).not.toBeNull();
+    expect(host.querySelector(".bot-workspace > .phone-pai")?.textContent).toContain("Dev recent");
+    const close = document.querySelector<HTMLButtonElement>(".phone-pai > header button[aria-label='返回']")!;
+    expect(close.querySelector("svg.lucide-chevron-left")).not.toBeNull();
     expect(document.querySelector(".bot-panel .panel-title")).toBeNull();
     await click(close);
     await openDrawer();
@@ -1451,7 +1451,7 @@ describe("workspace title bar", () => {
     expect(titleButton("通知中心").nextElementSibling).toBe(host.querySelector(".account-wrap"));
     expect(document.querySelector(".bot-panel")).toBeNull();
     await openDetails();
-    expect(document.querySelector(".web-member-drawer[open] .bot-panel .tabs")).not.toBeNull();
+    expect(document.querySelector(".bot-workspace > .bot-panel .tabs")).not.toBeNull();
     expect(center.contains(titleButton("收起派派详情"))).toBe(true);
     await click(titleButton("收起派派详情"));
     expect(host.querySelector(".workspace-titlebar-panel")).toBeNull();
@@ -1464,56 +1464,34 @@ describe("workspace title bar", () => {
     expect(host.querySelector(".workspace-titlebar-panel, .session-tabs, .context-sidebar")).toBeNull();
     expect(titleButton("收起左侧栏")).toBeNull();
   });
-  it("keeps both actions in the center at the drawer breakpoint, even when details are open", async () => {
-    await render(1199);
-    const center = host.querySelector(".workspace-titlebar-center")!;
-    expect(center.contains(titleButton("新建会话"))).toBe(true);
-    expect(center.contains(titleButton("展开派派详情"))).toBe(true);
-    await click(titleButton("展开派派详情"));
-    expect(document.querySelector("dialog[open] .bot-panel")).not.toBeNull();
-    expect(host.querySelector(".workspace-titlebar-panel")).toBeNull();
-    expect(center.contains(titleButton("收起派派详情"))).toBe(true);
-    await click(document.querySelector<HTMLButtonElement>('.bot-panel .panel-close')!);
-    expect(center.contains(titleButton("展开派派详情"))).toBe(true);
-  });
-  it.each([1440, 1024, 390])("opens member details in a modal drawer without touching the chat layout at %spx", async (width) => {
+  it.each([1440, 1199, 1000, 960, 959, 834, 768, 510, 390])("keeps the active chat mounted beside nonmodal Web details at %spx", async width => {
     await render(width);
-    const workspace = host.querySelector(".bot-workspace")!;
-    const chat = workspace.querySelector(".chat-area")!;
-    expect(document.querySelector(".bot-panel")).toBeNull();
-    const opener = () => width < 768 ? topbarDetail("展开") : titleButton("展开派派详情");
-    const drawer = () => document.querySelector<HTMLDialogElement>("dialog.web-member-drawer[open]")!;
-    async function expand() {
-      await click(opener());
-      expect(drawer()?.parentElement).toBe(document.body);
-      expect(drawer()?.querySelector(".bot-panel .tabs [aria-pressed=true]")?.textContent).toBe("信息");
-      expect(workspace.children).toHaveLength(1);
-      expect(workspace.firstElementChild).toBe(chat);
-      expect(document.documentElement.dataset.modalOpen).toBe("true");
-    }
-    function expectClosed() {
-      expect(drawer()).toBeNull();
-      expect(document.documentElement.dataset.modalOpen).toBeUndefined();
-      expect(opener()).not.toBeNull();
-    }
-    await expand();
+    const chat = host.querySelector(".chat-area")!;
+    const session = selected();
+    await click(width < 768 ? topbarDetail("展开") : titleButton("展开派派详情"));
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(document.documentElement.dataset.modalOpen).toBeUndefined();
+    expect(host.querySelector(".bot-workspace > .bot-panel")).not.toBeNull();
+    expect(Boolean(host.querySelector(".context-sidebar"))).toBe(width >= 960);
+    expect(Boolean(host.querySelector(".phone-pai"))).toBe(width < 768);
     await openHistory();
-    await act(async () => {
-      // Native dialogs deliver outside presses to their own surface.
-      const event = (type: string) => new MouseEvent(type, { bubbles:true, button:0, clientX:-1, clientY:-1 });
-      drawer().dispatchEvent(event("pointerdown"));
-      drawer().dispatchEvent(event("pointerup"));
-    });
-    expectClosed();
-    await expand();
-    await act(async () => drawer().dispatchEvent(new Event("cancel", {cancelable:true})));
-    expectClosed();
-    await expand();
+    await click(chat as HTMLElement);
+    expect(host.querySelector(".bot-panel")).not.toBeNull();
     await closeDetails();
-    expectClosed();
-    await expand();
-    await click(width < 768 ? topbarDetail("隐藏") : titleButton("收起派派详情"));
-    expectClosed();
+    expect(host.querySelector(".chat-area")).toBe(chat);
+    expect(selected()).toBe(session);
+    expect(Boolean(host.querySelector(".context-sidebar"))).toBe(width >= 768);
+  });
+  it("restores the preferred sidebar after temporary folding and lets the list reclaim space", async () => {
+    await render(834);
+    await click(titleButton("收起左侧栏"));
+    await openDetails();
+    await closeDetails();
+    expect(host.querySelector(".context-sidebar")).toBeNull();
+    await openDetails();
+    await click(titleButton("展开左侧栏"));
+    expect(host.querySelector(".bot-panel")).toBeNull();
+    expect(host.querySelector(".context-sidebar")).not.toBeNull();
   });
   it("keeps the existing narrow Electron fallback rather than adopting the web drawer", async () => {
     bridge.desktop = {isDesktop:true,hostname:"Mock desktop",runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
@@ -1673,7 +1651,7 @@ describe("workspace title bar", () => {
     const panel = await openDetails();
     expect(panel.firstElementChild?.className).toBe("tabs");
     expect(panel.querySelector(".panel-title, .bot-identity")).toBeNull();
-    expect(panel.querySelector(".panel-close svg.lucide-x")).not.toBeNull();
+    expect(panel.querySelector(".panel-close")).toBeNull();
     const [info, history] = panel.querySelectorAll<HTMLButtonElement>(".tabs button");
     expect([info.textContent, history.textContent]).toEqual(["信息", "会话记录"]);
     expect(info.getAttribute("aria-pressed")).toBe("true");
@@ -3697,10 +3675,14 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     const history=host.querySelector<HTMLDivElement>(".chat-scroll")!;
     Object.defineProperties(history,{scrollHeight:{value:1200,configurable:true},clientHeight:{value:500,configurable:true},scrollTop:{value:0,writable:true}});
     await act(async()=>history.dispatchEvent(new Event("scroll",{bubbles:true})));
+    await openDetails();
     vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
     await f.sendEvent(event("delta",2,{delta:"第二段"}));await f.sendEvent(event("delta",2,{delta:"第二段"}));
     expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
     expect(bubbles()[0].textContent).toContain("第一段第二段");expect(bubbles()[0].textContent).not.toContain("第二段第二段");
+    expect(host.querySelector(".bot-workspace > .bot-panel")).not.toBeNull();
+    await closeDetails();
+    expect(host.querySelector(".chat-scroll")).toBe(history);
     expect(host.querySelectorAll(".user-message")).toHaveLength(1);
     const count=f.sync.mock.calls.length;await act(async()=>vi.advanceTimersByTimeAsync(1000));expect(f.sync).toHaveBeenCalledTimes(count);
     f.revise({status:"idle",active_turn_id:null,messages:[userMessage(),finalMessage()]});

@@ -64,11 +64,13 @@ export function IconButton({
   label,
   onClick,
   className = "",
+  keepFocus,
 }: {
   children: ReactNode;
   label: string;
   onClick: () => void;
   className?: string;
+  keepFocus?: boolean;
 }) {
   return (
     <button
@@ -76,6 +78,7 @@ export function IconButton({
       className={"icon-button " + className}
       title={label}
       aria-label={label}
+      onMouseDown={keepFocus ? e => e.preventDefault() : undefined}
       onClick={onClick}
     >
       {children}
