@@ -41,3 +41,9 @@
 | 服务端对话/画布/模型单测 | `go test -race -count=1 ./server ./packages/canvas ./packages/host ./node-runner -run '^Test(Quoted.*\|ChatIntentReceipt\|ExactClientMessage\|Foreground.*\|Canvas.*\|HostModelSelection\|HostManagedModelSelection\|PiDualProviderLoopback\|HostFailureReasons\|HostTurnFailure\|SessionAttachmentsPostgres\|ChatUploadCleanup)$'` | 覆盖引用竞态、幂等键、画布版本冲突、双供应商回环与失败归因 |
 | 运行时与前端单测 | `node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/web.test.mjs` 与 `npm --prefix apps/web test -- ModelPicker.test.tsx Handoff.test.tsx chatStreams.test.ts canvasState.test.ts` | 覆盖运行时错误码、八品牌图标与速度闪电、流正文隔离与画布状态（源码位于 `apps/web/src/`） |
 | 宿主失败与会话交接 | `go test -race -count=1 -v ./packages/host ./node-runner ./server -run '^Test(HostRunner\|HostLoop\|HostFailureReasons\|HostTurnFailure\|SessionHandoffHistoryBudget\|HostSecretSaveMasksTurn)$'` | 核验迟到终帧、错误分类与脱敏，不自动重放；`PAICO_TEST_PI` 仅指向专用 Pi |
+
+### 文件引用阅读
+
+Web 与桌面沿用消息资源入口，先构建两端，安装本机 ffmpeg 并通过 NODE_PATH 提供 Playwright。执行 `python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light files/gallery`，将平台换为 electron、主题换为 dark 或动作换为 files/movie，按需设置 RESOURCE_LANG 和 RESOURCE_WIDTH。仅使用回环合成内容和隔离身份。
+
+Apple 平台定向执行 `PaiCoTests/MessageResourceTests` 的 `testFilePreviewScreens`、`testFilePreviewVideo`、`testFilePreviewPolicy`、`testFilePreviewScope`、`testFilesPreview`、`testFilesBatchDownload` 和 `testFilesCancellationAndLogout`。视频回环服务见 [iOS 清单](checklists/ios.md)。Android 执行 [Android 清单](checklists/android.md) 中的 FilePreviewTest、MessageResourcesTest 与 MessageResourceUiTest。

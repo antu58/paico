@@ -96,3 +96,59 @@ it("checks a canvas original against its authenticated digest even when the leng
   expect(await resources.bytes("m",file,signal)).toEqual(new TextEncoder().encode("abc"));
   await expect(resources.bytes("m",file,signal)).rejects.toThrow("INTERRUPTED");
 });
+
+it("refreshes a legacy files card and rejects unrelated or stale metadata",async()=>{
+  const legacy = {schema:1,id:"m",rev:3,title:"",kind:"files",items:[file]} as const;
+  const fresh = {...legacy,items:[{...file,preview_kind:"text"}]};
+  request.mockResolvedValueOnce(Response.json(fresh));
+  expect(await client.files("m",3,signal)).toEqual(fresh);
+  expect(request.mock.calls[0][0]).toBe("/api/v1/message-resources/m");
+  for(const bad of [card,{...fresh,id:"other"},{...fresh,rev:2}]) {
+    request.mockResolvedValueOnce(Response.json(bad));
+    await expect(client.files("m",3,signal)).rejects.toThrow();
+  }
+});
+
+it("bounds text before rendering and safely discards truncated UTF-8",async()=>{
+  const text = {...file,preview_kind:"text" as const,size_bytes:1048578};
+  request.mockResolvedValueOnce(new Response("a".repeat(1048575)+"家"));
+  const data = await client.preview("m",text,signal);
+  expect(data.truncated).toBe(true);
+  expect(data.text).toBe("a".repeat(1048575));
+  request.mockResolvedValueOnce(new Response("ok",{headers:{"X-Preview-Truncated":"true"}}));
+  expect((await client.preview("m",{...text,size_bytes:2},signal)).truncated).toBe(true);
+  for(const [,init] of request.mock.calls) {
+    expect(init).toMatchObject({cache:"no-store",credentials:"omit",redirect:"error",signal});
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer synthetic");
+  }
+  expect(request.mock.calls[0][0]).toBe("/api/v1/message-resources/m/files/f?preview=1");
+});
+
+it("requires exact bounded ranges and authenticated media types; never retries via download",async()=>{
+  const media={...file,preview_kind:"video" as const,size_bytes:5};
+  const headers={"Content-Range":"bytes 2-3/5","Content-Length":"2","Content-Type":"video/mp4","Accept-Ranges":"bytes"};
+  request.mockResolvedValueOnce(new Response("ok",{status:206,headers}));
+  expect((await client.range("m",media,2,3,signal)).type).toBe("video/mp4");
+  const [url,init]=request.mock.calls[0];
+  expect(url).toBe("/api/v1/message-resources/m/files/f?preview=1");
+  expect(new Headers(init?.headers).get("Range")).toBe("bytes=2-3");
+  for(const res of [new Response("ok",{headers}),new Response("ok",{status:206,headers:{...headers,"Content-Range":"bytes 0-1/5"}}),
+    new Response("ok",{status:206,headers:{...headers,"Content-Type":"text/html"}}),new Response(null,{status:416})]) {
+    request.mockResolvedValueOnce(res);
+    await expect(client.range("m",media,2,3,signal)).rejects.toThrow();
+  }
+  await expect(client.range("m",{...media,size_bytes:536870913},0,1,signal)).rejects.toThrow("TOO_LARGE");
+  await expect(client.range("m",media,0,1,AbortSignal.abort())).rejects.toThrow();
+  expect(request).toHaveBeenCalledTimes(5);
+});
+
+it("refuses active markup and ungranted files before decoding a media response",async()=>{
+  for(const preview_kind of ["none",undefined] as const) {
+    await expect(client.preview("m",{...file,preview_kind},signal)).rejects.toThrow("UNSUPPORTED");
+  }
+  expect(request).not.toHaveBeenCalled();
+  for(const type of ["image/svg+xml","text/html","application/xml"]) {
+    request.mockResolvedValueOnce(new Response("<svg/>",{headers:{"Content-Type":type}}));
+    await expect(client.preview("m",{...file,preview_kind:"image"},signal)).rejects.toThrow("UNSUPPORTED");
+  }
+});

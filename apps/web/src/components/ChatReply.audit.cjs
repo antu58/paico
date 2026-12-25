@@ -50,7 +50,7 @@ if (action==="boundary") messages.push(
     task_id:"sensitive",approval_id:"open",description:t("请求访问文件","Request file access"),
     expires_at:new Date(Date.now()+600000).toISOString()}}),
   row("resource","assistant","",{reply_kind:null,resource_card:{schema:1,id:"resource",kind:"files",rev:1,title:"Notes",
-    items:[{id:"file",name:"notes.txt",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"}]}}));
+    items:[{id:"file",name:"notes.txt",preview_kind:"none",node_id:"mac",device_name:"Mac",size_bytes:5,mime_type:"text/plain"}]}}));
 const fixtures = require("../../../../packages/protocol/testdata/host-v1/http.json");
 const workspace = fixtures.complete.body;
 const workers = [];
@@ -463,7 +463,8 @@ async function verify(page,shot) {
   if (action==="boundary") {
     await input.fill(text);
     assert.equal(await loc("#message-approval .message-reply,#message-resource .message-reply").count(),0);
-    await loc(".resource-summary").click();
+    assert.equal(await loc("#message-resource .lucide-eye").count(),0);
+    await loc("#message-resource .lucide-download").waitFor();
     await loc(".resource-name").filter({hasText:"notes.txt"}).waitFor();
   }
   if (["mine","pai","question","long"].includes(action)) await shot("selected");

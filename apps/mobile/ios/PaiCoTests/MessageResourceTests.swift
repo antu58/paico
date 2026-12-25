@@ -18,7 +18,7 @@ trap - EXIT
 xcrun xcresulttool export attachments --path "$RUN/results.xcresult" --output-path "$RUN/shots"
 
 替换 CASE，在 test.log 核对仅执行 1 项。按需要在 shots 复核以下场景。
-testFilesPreview             文件折叠、鉴权预览，检查浅色裁切和 SVG 纯源码。
+testFilesPreview             旧卡补读、鉴权预览与普通下载参数隔离。
 testFilesBatchDownload       逐项保存不覆盖、离线失败，检查深色长名称和扩展名。
 testMoveRetryThenConfirm     移动重试后仅待确认子集，检查目标和确认、取消热区。
 testArtifactVersionSwitch    切换后按版本鉴权，检查 v1 源码没有可执行内容。
@@ -43,6 +43,7 @@ testHistoryAndReconnect         快照乱序、SSE 触发、重连和切号。
 */
 import XCTest
 import SwiftUI
+import AVKit
 @testable import PaiCo
 
 @MainActor
@@ -74,11 +75,12 @@ final class MessageResourceTests: XCTestCase {
         """.utf8))
     }
 
-    private func fixture(_ raw: String, id: String = "a", transport: URLSession = MockProtocol.session()) async throws -> (AppState, MessageResource) {
+    private func fixture(_ raw: String, id: String = "a", transport: URLSession = MockProtocol.session(),
+                         origin: String = "https://fixture.invalid") async throws -> (AppState, MessageResource) {
         let storage = SkiffStorage(mode: .isolatedFresh)
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let store = storage.makeSessionStore()
-        let gateway = try Gateway("https://fixture.invalid")
+        let gateway = try Gateway(origin)
         try store.write(.init(token: "synthetic", email: "", expiresAt: Date().addingTimeInterval(3600), origin: gateway.origin))
         let state = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
                              transport: transport, storage: storage)
@@ -95,6 +97,7 @@ final class MessageResourceTests: XCTestCase {
     override func tearDown() {
         MockProtocol.respond = nil
         MockProtocol.hold = nil
+        MockProtocol.responseHeaders = [:]
         super.tearDown()
     }
 
@@ -215,31 +218,156 @@ final class MessageResourceTests: XCTestCase {
         XCTAssertEqual(state.conversations[0].messages.first?.resource?.rev, 2)
     }
 
+    private func fileCard(_ name: String, _ kind: String, _ size: Int = 1024) -> String {
+        files.replacingOccurrences(of: "report.pdf", with: name)
+            .replacingOccurrences(of: "1024", with: String(size))
+            .replacingOccurrences(of: #""mime_type":"#, with: #""preview_kind":"\#(kind)","mime_type":"#)
+    }
+
     func testFilesPreview() async throws {
         let (state, card) = try await fixture(files)
+        state.activeConversation = "s"
         let controls = MessageResourceControls()
-        let string = "<svg onload='alert(1)'><image href='http://example.invalid'/></svg>".padding(toLength: 1024, withPad: " ", startingAt: 0)
+        let source = "<svg onload='alert(1)'><image href='http://example.invalid'/></svg>".padding(toLength: 1024, withPad: " ", startingAt: 0)
+        var paths = [String]()
+        let fresh = fileCard("report.pdf", "text")
         MockProtocol.respond = { req in
-            XCTAssertEqual(req.url?.absoluteString, "https://fixture.invalid/api/v1/message-resources/a/files/f")
             XCTAssertFalse(req.httpShouldHandleCookies)
             XCTAssertEqual(req.value(forHTTPHeaderField: "Cache-Control"), "no-store")
             XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic")
-            return (200, Data(string.utf8))
+            paths.append(req.url?.absoluteString ?? "")
+            return (200, Data((paths.count == 1 ? fresh : source).utf8))
         }
-        XCTAssertFalse(controls.expanded)
-        try await render("files-folded", state, card, .init())
-        controls.expanded = true
-        controls.read(card.visibleItems, card: card, state: state, sessionID: "s", owner: state.draftGeneration)
-        await controls.work?.value
-        guard case .source(let text) = controls.preview else { return XCTFail("Expected source: \(controls.errors)") }
-        XCTAssertEqual(text, string)
-        try await render("files-source", state, card, controls)
+        let item = try XCTUnwrap(card.visibleItems.first)
+        XCTAssertNil(controls.fileKind(item))
+        for _ in 0..<2 {
+            await controls.refreshFiles(card, state: state, sessionID: "s", owner: state.draftGeneration)
+        }
+        XCTAssertEqual(controls.fileKind(item), .text)
+        MockProtocol.responseHeaders = ["Content-Type": "text/plain; charset=utf-8", "X-Preview-Truncated": "true"]
+        controls.openFile(item, card: card, state: state, sessionID: "s", owner: state.draftGeneration)
+        await controls.filePreview?.work?.value
+        guard case .source(let text, true) = controls.filePreview?.content else { return XCTFail("Expected source") }
+        XCTAssertEqual(text, source)
+        controls.stop()
+        _ = try await state.auth.resource(card, item: item, active: { true })
+        let root = "https://fixture.invalid/api/v1/message-resources/a"
+        XCTAssertEqual(paths, [root, root + "/files/f?preview=1", root + "/files/f"])
+
+        let stale = MessageResourceControls()
+        MockProtocol.respond = { _ in (200, Data(fresh.replacingOccurrences(of: "desktop-1", with: "other").utf8)) }
+        await stale.refreshFiles(card, state: state, sessionID: "s", owner: state.draftGeneration)
+        XCTAssertNil(stale.fileKind(item))
+
+        let late = MessageResourceControls()
+        let started = expectation(description: "metadata request")
+        var release: (() -> Void)?
+        MockProtocol.hold = { _, reply in release = reply; started.fulfill(); return true }
+        MockProtocol.respond = { _ in (200, Data(fresh.utf8)) }
+        let task = Task { await late.refreshFiles(card, state: state, sessionID: "s", owner: state.draftGeneration) }
+        await fulfillment(of: [started], timeout: 2)
+        state.activeConversation = "other"
+        release?()
+        await task.value
+        XCTAssertNil(late.fileKind(item))
+        MockProtocol.hold = nil
+
+        let prefix = Data(repeating: 65, count: 1_048_575)
+        let body = prefix + Data("汉字".utf8)
+        for kind in ["text", "markdown"] {
+            let (app, file) = try await fixture(fileCard("notes.md", kind))
+            app.activeConversation = "s"
+            MockProtocol.responseHeaders = ["Content-Type": "text/plain; charset=utf-8"]
+            if kind == "text" { MockProtocol.responseHeaders["Content-Length"] = String(body.count) }
+            MockProtocol.respond = { _ in (200, body) }
+            controls.openFile(file.visibleItems[0], card: file, state: app, sessionID: "s", owner: app.draftGeneration)
+            await controls.filePreview?.work?.value
+            switch controls.filePreview?.content {
+            case .source(let text, true): XCTAssertEqual(text.utf8.count, prefix.count)
+            case .markdown(let blocks, true):
+                guard case .paragraph(let text) = blocks.first else { return XCTFail("Expected a paragraph") }
+                XCTAssertEqual(text.utf8.count, prefix.count)
+            default: XCTFail("Oversized response was not safely truncated")
+            }
+            controls.stop()
+        }
+    }
+
+    func testFilePreviewPolicy() throws {
+        let controls = MessageResourceControls()
+        for ext in ["html", "svg", "xml", "xhtml", "htm"] {
+            for kind in ["image", "markdown", "text"] {
+                let item = try XCTUnwrap(message(fileCard("sample." + ext, kind)).resource?.visibleItems.first)
+                XCTAssertEqual(controls.fileKind(item), .text)
+            }
+        }
+        for type in ["text/html; charset=utf-8", "image/svg+xml", "application/xml"] {
+            let raw = fileCard("renamed.md", "markdown").replacingOccurrences(of: "application/pdf", with: type)
+            XCTAssertEqual(controls.fileKind(try XCTUnwrap(message(raw).resource?.visibleItems.first)), .text)
+        }
+        for kind in ["none", "other", ""] {
+            let item = try XCTUnwrap(message(fileCard("sample.pdf", kind)).resource?.visibleItems.first)
+            XCTAssertNil(controls.fileKind(item))
+        }
+        let inline = FilePreview.inline("![x](file:///a) [click](https://example.invalid) <script>void()</script>")
+        XCTAssertTrue(inline.runs.allSatisfy { $0.link == nil && $0.imageURL == nil })
+        XCTAssertEqual(try FilePreview.source(Data([97, 0xe4, 0xbf]), truncated: true), "a")
+        XCTAssertThrowsError(try FilePreview.source(Data([97, 0xff, 98]), truncated: true))
+        XCTAssertThrowsError(try FilePreview.source(Data(count: 1_048_577), truncated: true))
+    }
+
+    func testFilePreviewScope() async throws {
+        let (state, card) = try await fixture(fileCard("demo.png", "image"))
+        state.activeConversation = "s"
+        let controls = MessageResourceControls()
+        let item = card.visibleItems[0]
+        func open() throws -> FilePreview {
+            controls.openFile(item, card: card, state: state, sessionID: "s", owner: state.draftGeneration)
+            return try XCTUnwrap(controls.filePreview)
+        }
+        MockProtocol.respond = { _ in (200, Data(repeating: 65, count: 1024)) }
+        for type in ["text/html", "image/svg+xml", "image/png"] {
+            MockProtocol.responseHeaders = ["Content-Type": type]
+            let preview = try open()
+            await preview.work?.value
+            guard case .failed("UNSUPPORTED") = preview.content else { return XCTFail(type) }
+        }
+        MockProtocol.respond = { _ in (403, MockProtocol.json(["code":"ACCESS_REVOKED"])) }
+        let denied = try open()
+        await denied.work?.value
+        guard case .failed("ACCESS_REVOKED") = denied.content else { return XCTFail("Must deny access") }
+        let first = try open(), second = try open()
+        XCTAssertNil(first.content)
+        state.activeConversation = "other"
+        XCTAssertNotNil(second.issue)
+        state.activeConversation = "s"
+        state.networkAvailable = false
+        XCTAssertEqual(second.issue, "NODE_OFFLINE")
+        state.networkAvailable = true
+        state.resetWorkspace()
+        await second.work?.value
+        XCTAssertNil(second.content)
+        XCTAssertNotNil(second.issue)
+
+        let (videoState, video) = try await fixture(fileCard("demo.mp4", "video"))
+        for (status, start, accepts) in [(200, 4, "bytes"), (206, 3, "bytes"), (206, 4, ""), (206, 4, "none"), (416, 4, "bytes")] {
+            MockProtocol.responseHeaders = ["Content-Type": "video/mp4", "Content-Length": "4",
+                                            "Content-Range": "bytes \(start)-\(start + 3)/1024"]
+            if !accepts.isEmpty { MockProtocol.responseHeaders["Accept-Ranges"] = accepts }
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.value(forHTTPHeaderField: "Range"), "bytes=4-7")
+                return (status, Data(count: 4))
+            }
+            do {
+                _ = try await videoState.auth.filePreview(video, item: video.visibleItems[0], kind: .video, range: 4..<8) { true }
+                XCTFail("Accepted a missing or mismatched range")
+            } catch SkiffError.http(let code, _) { XCTAssertEqual(code, status == 416 ? 416 : 0) }
+        }
     }
 
     func testFilesBatchDownload() async throws {
         let (state, card) = try await fixture(batch)
         let controls = MessageResourceControls()
-        controls.expanded = true
         let folder = state.storage.temporaryDirectory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         MockProtocol.respond = { req in
@@ -257,24 +385,41 @@ final class MessageResourceTests: XCTestCase {
     }
 
     func testFilesCancellationAndLogout() async throws {
-        let (state, card) = try await fixture(files)
+        let (state, card) = try await fixture(fileCard("demo.log", "text"))
+        state.activeConversation = "s"
         let controls = MessageResourceControls()
         let owner = state.draftGeneration
         MockProtocol.respond = { _ in (200, Data(repeating: 0, count: 1000)) }
-        controls.read(card.visibleItems, card: card, state: state, sessionID: "s", owner: owner)
-        await controls.work?.value
-        XCTAssertEqual(controls.errors["f"], "INTERRUPTED")
+        do {
+            _ = try await state.auth.resource(card, item: card.visibleItems[0], active: { true })
+            XCTFail("Short download")
+        } catch SkiffError.http(_, "INTERRUPTED") {}
+        MockProtocol.responseHeaders = ["Content-Type": "text/plain"]
         MockProtocol.respond = { _ in (200, Data(repeating: 32, count: 1024)) }
-        controls.read(card.visibleItems, card: card, state: state, sessionID: "s", owner: owner)
-        let task = controls.work
-        controls.stop()
-        await task?.value
-        XCTAssertNil(controls.preview)
-        controls.read(card.visibleItems, card: card, state: state, sessionID: "s", owner: owner)
-        state.resetWorkspace()
-        await controls.work?.value
+        for logout in [false, true] {
+            controls.openFile(card.visibleItems[0], card: card, state: state, sessionID: "s", owner: owner)
+            let preview = try XCTUnwrap(controls.filePreview)
+            let task = preview.work
+            if logout { state.resetWorkspace() } else { controls.stop() }
+            await task?.value
+            XCTAssertNil(preview.content)
+        }
         XCTAssertNotEqual(owner, state.draftGeneration)
-        XCTAssertNil(controls.preview)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PendingFile.self]
+        let (next, file) = try await fixture(fileCard("pending.log", "text"), transport: URLSession(configuration: config))
+        next.activeConversation = "s"
+        let started = expectation(description: "preview request started")
+        let cancelled = expectation(description: "preview request cancelled")
+        PendingFile.started = started
+        PendingFile.cancelled = cancelled
+        defer { PendingFile.started = nil; PendingFile.cancelled = nil }
+        controls.openFile(file.visibleItems[0], card: file, state: next, sessionID: "s", owner: next.draftGeneration)
+        await fulfillment(of: [started], timeout: 3)
+        controls.stop()
+        await fulfillment(of: [cancelled], timeout: 3)
+        XCTAssertNil(controls.filePreview)
         XCTAssertThrowsError(try ResourcePreview(data: Data(repeating: 65, count: 1_048_577)))
         XCTAssertThrowsError(try ResourcePreview(data: Data([0, 1, 2])))
     }
@@ -424,7 +569,6 @@ final class MessageResourceTests: XCTestCase {
         let folder = state.storage.temporaryDirectory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let controls = MessageResourceControls()
-        controls.expanded = true
         let owner = state.draftGeneration
         controls.read(file.visibleItems, card: file, state: state, sessionID: "s", owner: owner, folder: folder)
         await controls.work?.value
@@ -542,8 +686,8 @@ extension MessageResourceTests {
         controls.previewKey = "2"
         controls.fullScreen = true
         try await render("source-full", state, card, controls, dark: true)
-        let (imageState, imageCard) = try await fixture(files.replacingOccurrences(of: "report.pdf", with: "chart.png")
-            .replacingOccurrences(of: "application/pdf", with: "image/png"))
+        let (imageState, imageCard) = try await fixture(artifact.replacingOccurrences(of: "design.html", with: "chart.png")
+            .replacingOccurrences(of: "text/html", with: "image/png"), id: "c")
         let bytes = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180)).pngData { ctx in
             UIColor.secondarySystemBackground.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
@@ -558,8 +702,7 @@ extension MessageResourceTests {
         attachment.mime_type = "image/jpeg"
         XCTAssertThrowsError(try attachmentRaster(bytes, for: attachment, edge: 960))
         controls.preview = .image(image)
-        controls.previewKey = "f"
-        controls.expanded = true
+        controls.previewKey = "2"
         controls.fullScreen = true
         controls.zoom.scale = 1.1
         try await render("image-full", imageState, imageCard, controls)
@@ -1024,6 +1167,242 @@ extension MessageResourceTests {
                 capture("fallback", window)
             }
             controls.stop()
+        }
+    }
+}
+
+private final class PendingFile: URLProtocol {
+    static var started: XCTestExpectation?
+    static var cancelled: XCTestExpectation?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.url?.query, "preview=1")
+        Self.started?.fulfill()
+    }
+    override func stopLoading() { Self.cancelled?.fulfill() }
+}
+
+extension MessageResourceTests {
+    private func capture(_ name: String, _ window: UIWindow) async throws {
+        try await Task.sleep(for: .milliseconds(250))
+        if #available(iOS 26, *), let scene = window.windowScene {
+            let geometry = scene.effectiveGeometry
+            print("FilePreview", name, "scene", geometry.coordinateSpace.bounds.size, "landscape", geometry.interfaceOrientation.isLandscape, "window", window.bounds.size)
+        }
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        }
+        let shot = XCTAttachment(image: image)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func display(_ name: String, _ state: AppState, _ card: MessageResource, dark: Bool,
+                         verify: (FilePreview, UIWindow) async throws -> Void) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        let controls = MessageResourceControls()
+        defer { controls.stop(); window.isHidden = true; previous?.makeKeyAndVisible() }
+        let owner = state.draftGeneration
+        state.activeConversation = "s"
+        state.restoreDraftsIfNeeded()
+        state.setDraftText("Draft", sessionID: "s")
+        state.preferences.language = dark ? .en : .zh
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        let body = MessageResourceView(sessionID: "s", card: card, owner: owner, pause: {}, controls: controls)
+            .frame(maxWidth: dark ? 286 : 460).padding()
+            .environmentObject(state).environmentObject(state.preferences)
+            .environment(\.locale, state.preferences.locale)
+            .dynamicTypeSize(dark ? .xxLarge : .large)
+        window.rootViewController = UIHostingController(rootView: body)
+        window.makeKeyAndVisible()
+        let landscape = dark && UIDevice.current.userInterfaceIdiom == .pad
+        if landscape { window.frame = CGRect(x: 0, y: 0, width: 1210, height: 834) }
+        try await capture(name + "-card", window)
+        if landscape { XCTAssertGreaterThan(window.bounds.width, window.bounds.height) }
+        controls.openFile(card.visibleItems[0], card: card, state: state, sessionID: "s", owner: owner)
+        let preview = try XCTUnwrap(controls.filePreview)
+        await preview.work?.value
+        try await Task.sleep(for: .milliseconds(200))
+        let overlay = try XCTUnwrap(scene.windows.first { $0.isKeyWindow })
+        XCTAssertFalse(overlay === window)
+        if landscape {
+            overlay.frame = window.bounds
+            overlay.layoutIfNeeded()
+            XCTAssertGreaterThan(overlay.bounds.width, overlay.bounds.height)
+        }
+        try await verify(preview, overlay)
+        controls.stop()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(window.isKeyWindow)
+        XCTAssertNil(preview.content)
+        XCTAssertEqual(state.activeConversation, "s")
+        XCTAssertEqual(state.draftText(for: "s"), "Draft")
+    }
+
+    private func capturePadWorkspace() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        let app = AppState(preferences: p, gateway: try Gateway("https://fixture.invalid"),
+                           transport: MockProtocol.session(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.orderedMembers.first)
+        var chat = Conversation(id: "files", botID: bot.id, title: "设计评审")
+        chat.messages = try [("a", "产品路线图-Product-Roadmap-2026-Design-Review-V2.pdf", "pdf"),
+                             ("b", "配套资料.zip", "none")].map { id, name, kind in
+            var row = try message(fileCard(name, kind).replacingOccurrences(of: #""id":"a""#, with: #""id":"\#(id)""#), id: id)
+            row.content = id == "a" ? "这是本周的评审文件。" : "附件已整理好。"
+            row.status = "sent"
+            return row
+        }
+        app.conversations = [chat]
+        app.setDraftText("保留这条草稿", sessionID: chat.id)
+        var tabs = SessionTabs()
+        tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let host = UIHostingController(rootView: Workbench(initialTabs: tabs, initialMemberInspector: true)
+            .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for width: CGFloat in [1210, 834] {
+            p.language = width == 1210 ? .zh : .en
+            window.overrideUserInterfaceStyle = width == 1210 ? .light : .dark
+            window.frame = CGRect(x: 0, y: 0, width: width, height: width == 1210 ? 834 : 1210)
+            try await Task.sleep(for: .milliseconds(400))
+            try await capture("workspace-\(Int(width))", window)
+            XCTAssertEqual(host.view.bounds.size, window.frame.size)
+            XCTAssertEqual(host.view.bounds.width, width, accuracy: 1)
+            XCTAssertEqual(app.activeConversation, chat.id)
+            XCTAssertEqual(app.draftText(for: chat.id), "保留这条草稿")
+            XCTAssertEqual(app.chatConversation(chat.id)?.messages.compactMap(\.resource).count, 2)
+        }
+    }
+
+    func testFilePreviewScreens() async throws {
+        if UIDevice.current.userInterfaceIdiom == .pad { try await capturePadWorkspace() }
+        let canvas = CGRect(x: 0, y: 0, width: 480, height: 640)
+        func draw(_ title: String) {
+            UIColor.systemIndigo.setFill()
+            UIBezierPath(roundedRect: canvas.insetBy(dx: 30, dy: 45), cornerRadius: 20).fill()
+            title.draw(at: CGPoint(x: 72, y: 140), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 44), .foregroundColor: UIColor.white])
+        }
+        let png = UIGraphicsImageRenderer(bounds: canvas).pngData { _ in draw("PaiCo") }
+        let pdf = UIGraphicsPDFRenderer(bounds: canvas).pdfData { context in
+            for page in 1...2 { context.beginPage(); draw("Page \(page)") }
+        }
+        let md = Data("""
+        # 计划与进展
+        这周完成了 **文件预览**。
+
+        - 校对正文
+        - 检查图片
+
+        > 只读预览
+
+        ```swift
+        let title = "PaiCo"
+        ```
+        ![remote](https://example.invalid/x) [local](file:///a)
+        <script>alert(1)</script>
+        """.utf8)
+        let text = Data("<svg onload='alert(1)'>\n  <!-- source -->\n</svg>".utf8)
+        for (kind, ext, type, bytes, dark) in [("image", "png", "image/png", png, false),
+                ("pdf", "pdf", "application/pdf", pdf, true), ("markdown", "md", "text/plain", md, false),
+                ("text", "svg", "text/plain", text, true)] {
+            let size = kind == "text" ? 1_048_577 : bytes.count
+            let (state, card) = try await fixture(fileCard("产品路线图-Product-Roadmap-2026-Design-Review-V2." + ext, kind, size))
+            if kind == "image" {
+                state.workspace.nodes = [Node(node_id: "desktop-1", name: "Mac", online: true, engines: [])]
+            }
+            MockProtocol.responseHeaders = ["Content-Type": type]
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.url?.query, "preview=1")
+                XCTAssertNil(req.value(forHTTPHeaderField: "Range"))
+                return (200, bytes)
+            }
+            try await display(kind, state, card, dark: dark) { preview, window in
+                switch preview.content {
+                case .image:
+                    XCTAssertEqual(kind, "image")
+                    try await capture("image", window)
+                    preview.zoom = PreviewZoom(scale: 2)
+                case .pdf(let document):
+                    XCTAssertEqual(document.numberOfPages, 2)
+                    let raster = await FilePage.raster(document.page(at: 1))
+                    let page = try XCTUnwrap(raster)
+                    let pixels = try XCTUnwrap(page.dataProvider?.data)
+                    // The indigo rectangle begins well before the first quarter of the page.
+                    let offset = page.height / 4 * page.bytesPerRow + page.width / 4 * page.bitsPerPixel / 8
+                    XCTAssertLessThan(CFDataGetBytePtr(pixels)[offset], 200)
+                    try await capture("page-1", window)
+                    preview.page = 2
+                case .markdown(let blocks, false):
+                    XCTAssertTrue(blocks.contains(.heading(1, "计划与进展")))
+                    XCTAssertTrue(blocks.contains(.listItem("•", "校对正文")))
+                case .source(let source, true): XCTAssertEqual(source, String(decoding: text, as: UTF8.self))
+                default: return XCTFail("Could not preview \(kind)")
+                }
+                try await capture(kind + "-full", window)
+                if kind == "image" {
+                    state.workspace.nodes = []
+                    try await capture("device-revoked", window)
+                    guard case .failed("ACCESS_REVOKED") = preview.content else { return XCTFail("Retained image") }
+                } else if kind == "pdf" {
+                    preview.zoom = PreviewZoom(scale: 2)
+                    try await capture("pdf-zoom", window)
+                } else if kind == "markdown" {
+                    state.workspace.nodes = [Node(node_id: "desktop-1", name: "Mac", online: false, engines: [])]
+                    try await capture("device-offline", window)
+                    guard case .failed("NODE_OFFLINE") = preview.content else { return XCTFail("Retained content") }
+                }
+            }
+        }
+    }
+
+    func testFilePreviewVideo() async throws {
+        guard let input = ProcessInfo.processInfo.environment["FILE_PREVIEW_VIDEO"] else {
+            throw XCTSkip("Start the local ios-file-preview.py fixture")
+        }
+        let values = input.split(separator: ",").compactMap { Int($0) }
+        guard values.count == 2, (1024...65535).contains(values[0]), values[1] > 2_097_152 else {
+            throw URLError(.badURL)
+        }
+        let origin = "http://127.0.0.1:\(values[0])"
+        let raw = fileCard("Video.mp4", "video", values[1])
+        let (state, card) = try await fixture(raw, transport: URLSession(configuration: .ephemeral), origin: origin)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: origin + card.path + "/files/f?preview=1")))
+        request.setValue("Bearer synthetic", forHTTPHeaderField: "Authorization")
+        request.setValue("bytes=\(values[1])-\(values[1])", forHTTPHeaderField: "Range")
+        let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request, delegate: NoRedirect())
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 416)
+        try await display("video", state, card, dark: false) { preview, window in
+            guard case .video(let video) = preview.content else { return XCTFail("Video unavailable") }
+            let player = video.player
+            player.play()
+            for _ in 0..<100 {
+                if player.currentTime().seconds > 0.2 { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertGreaterThan(player.currentTime().seconds, 0)
+            player.pause()
+            let buffered = player.currentItem?.loadedTimeRanges.map { $0.timeRangeValue.end.seconds }.max() ?? 0
+            XCTAssertLessThan(buffered, 25, "Must seek outside the buffered region")
+            let seek = await player.seek(to: CMTime(seconds: 25, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            XCTAssertTrue(seek)
+            XCTAssertEqual(player.currentTime().seconds, 25, accuracy: 0.5)
+            try await capture("video-seek", window)
+            player.play()
+            state.networkAvailable = false
+            try await capture("video-interrupted", window)
+            XCTAssertNil(player.currentItem)
+            XCTAssertEqual(player.rate, 0)
+            guard case .failed("NODE_OFFLINE") = preview.content else { return XCTFail("Video not cleared") }
         }
     }
 }

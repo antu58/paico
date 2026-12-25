@@ -17,6 +17,7 @@ struct MessageResource: Codable, Equatable {
         let error_code: String?
         let retryable: Bool?
         var canvas: CanvasMarker? = nil
+        var preview_kind: String? = nil
 
         var canRetry: Bool {
             retryable == true && (status == .failed || status == .canceled)

@@ -29,3 +29,13 @@
 - [自动] `canvasSurface.test.ts`、`canvasState.test.ts`、`App.test.tsx -t 718`：沙箱渲染只接受授权实例；按钮、整数滑杆切换与全屏返回不丢状态，丢 ACK 保留冻结快照。
 - [实拍复核] `node apps/web/test/canvas-preview.cjs --check`：逐张核对 samples 双作品、narrow 窄屏深色重试、chart 全屏无裁切；离线模拟回执不算真实发送。
 - [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。
+
+## 文件引用与全屏阅读
+
+- [自动] `ResourceVideo.test.ts` 验证 Service Worker 仅向发起页转交同源视频读取，并保留 nosniff、sandbox 和 private, no-store 保护。
+- [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 隐藏预览。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，HTML/SVG/XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
+- [自动] `cd apps/web && npm test -- ResourceFile` 校验桌面同机非空节点和桥接方法，定位只传卡、条目和节点 ID，六类错误中英提示且不补下载。跨机与浏览器只下载原件。同机截断引导打开原件。图片加载中进入全屏，加载完成后保留全屏，解码失败释放临时地址。切号、切会话、离线、撤权、关闭和换文件（含另一张卡）取消读取并清空预览，迟到结果失效。
+- [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏的文件行和全屏标题保留长名扩展名、来源大小、所有操作（含全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
+- [实拍复核] `tests/chat/ui/message-resource.audit.cjs electron dark files/reveal` 以隔离桥接替身逐图检查同机和异地行、长名、主操作、无路径定位参数与失败提示，同卡异地项走普通下载并核对原字节。
+- [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 文件卡单项直接展示文件名，未授权预览时只显示下载，卡片无消息回复入口。
+- [人工必核] 接入桌面定位桥接后，用隔离工作目录的原件点击「在文件夹中打开」，确认只定位该原件，移动或撤权后给出准确提示且不产生副本。

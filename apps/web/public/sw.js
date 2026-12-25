@@ -1,4 +1,4 @@
-/* Offline shell only. Never cache authenticated API responses. */
+/* Never cache authenticated API responses. */
 const CACHE = "skiff-shell-v24";
 self.addEventListener("install", (event) =>
   event.waitUntil(
@@ -37,11 +37,41 @@ self.addEventListener("activate", (event) =>
       .then(() => self.clients.claim()),
   ),
 );
+// A native video element cannot set Authorization. Only its owning page can
+// answer a seek. No account, file identifier, or credential lives here.
+async function videoResponse({clientId, request}) {
+  const client = await self.clients.get(clientId);
+  if (!client || request.signal.aborted) return Response.error();
+  const {port1, port2} = new MessageChannel();
+  return new Promise(resolve => {
+    const stop = () => {
+      port1.postMessage("cancel");
+      finish(Response.error());
+    };
+    const timer = setTimeout(stop, 30000);
+    function finish(response) {
+      clearTimeout(timer);
+      request.signal.removeEventListener("abort", stop);
+      port1.close();
+      resolve(response);
+    }
+    request.signal.addEventListener("abort", stop, {once:true});
+    port1.onmessage = ({data}) => finish(new Response(data.body, data));
+    client.postMessage({video:request.url, range:request.headers.get("Range")}, [port2]);
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   const scope = new URL(self.registration.scope).pathname;
   const path = url.pathname.slice(scope.length);
+  if (request.method === "GET" && request.destination === "video" &&
+      url.origin === self.location.origin && url.pathname.startsWith(scope) &&
+      /^__file_video__\/[a-f0-9-]{36}$/.test(path)) {
+    event.respondWith(videoResponse(event));
+    return;
+  }
   const jelly = path === "jelly-avatar/editor.html" || path === "jelly-avatar/first-pai.png";
   // A root worker also sees Identity, Gateway and protected documents.
   // Cache only the public shell and known static assets; never SPA-fallback

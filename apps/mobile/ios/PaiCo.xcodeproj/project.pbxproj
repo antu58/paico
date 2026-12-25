@@ -11,11 +11,15 @@
         E50300000000000000000002 = { isa = PBXBuildFile; fileRef = E50300000000000000000001; };
         C85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleEditor.swift; sourceTree = "<group>"; };
         E50200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceView.swift; sourceTree = "<group>"; };
+        E88100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
+        E88200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileVideo.swift; sourceTree = "<group>"; };
         E50500000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
         E50600000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreCanvas.swift; sourceTree = "<group>"; };
         E50400000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceViewer.swift; sourceTree = "<group>"; };
         C85800000000000000000002 = { isa = PBXBuildFile; fileRef = C85800000000000000000001; };
         E50200000000000000000002 = { isa = PBXBuildFile; fileRef = E50200000000000000000001; };
+        E88100000000000000000002 = { isa = PBXBuildFile; fileRef = E88100000000000000000001; };
+        E88200000000000000000002 = { isa = PBXBuildFile; fileRef = E88200000000000000000001; };
         E50500000000000000000002 = { isa = PBXBuildFile; fileRef = E50500000000000000000001; };
         E50600000000000000000002 = { isa = PBXBuildFile; fileRef = E50600000000000000000001; };
         E50400000000000000000002 = { isa = PBXBuildFile; fileRef = E50400000000000000000001; };
@@ -297,6 +301,8 @@
                 "BB0000000000000000000019",
                 C85800000000000000000001,
                 E50200000000000000000001,
+                E88100000000000000000001,
+                E88200000000000000000001,
                 E50500000000000000000001,
                 E50600000000000000000001,
                 E50400000000000000000001,
@@ -575,6 +581,8 @@
                 DB7550000000000000000002,
                 C85800000000000000000002,
                 E50200000000000000000002,
+                E88100000000000000000002,
+                E88200000000000000000002,
                 E50500000000000000000002,
                 E50600000000000000000002,
                 E50400000000000000000002,

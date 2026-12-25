@@ -182,7 +182,7 @@ internal fun SharedMarkdown(note: String, readingMode: Boolean = false, streamin
 }
 
 @Composable
-private fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: Boolean) {
+internal fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: Boolean) {
     when (node) {
         is Heading -> {
             val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)

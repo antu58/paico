@@ -2,7 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor @Observable final class MessageResourceControls {
-    var expanded = false
     var fullScreen = false { didSet { mount() } }
     var surface: CanvasSurface?
     @ObservationIgnored weak var inlineSlot: UIView?
@@ -26,6 +25,8 @@ import UniformTypeIdentifiers
     var zoom = PreviewZoom()
     var version: Int?
     var errors = [String: String]()
+    var fileTypes: [String: String]?
+    var filePreview: FilePreview?
     var preview: ResourcePreview?
     var previewKey: String?
     var downloads: [MessageResource.Item] = []
@@ -42,6 +43,8 @@ import UniformTypeIdentifiers
 
     func stop() {
         stopCanvas()
+        filePreview?.stop()
+        filePreview = nil
         work?.cancel()
         work = nil
         confirming = nil
@@ -55,6 +58,7 @@ import UniformTypeIdentifiers
     func read(_ items: [MessageResource.Item], card: MessageResource, state: AppState,
               sessionID: String, owner: UUID, folder: URL? = nil) {
         stop()
+        guard folder != nil || card.kind == .artifact else { return }
         work = Task {
             defer { if !Task.isCancelled { work = nil } }
             let scoped = folder?.startAccessingSecurityScopedResource() == true
@@ -97,6 +101,7 @@ import UniformTypeIdentifiers
     }
 
     static func code(_ error: Error) -> String {
+        if case SkiffError.http(403, "") = error { return "ACCESS_REVOKED" }
         if case SkiffError.http(_, let code) = error { return code }
         if case SkiffError.expired = error { return "ACCESS_REVOKED" }
         return ""
@@ -190,6 +195,7 @@ struct MessageResourceView: View {
         .onChange(of: state.draftGeneration) { controls.stop() }
         .onChange(of: card.rev) {
             controls.stop()
+            controls.fileTypes = nil
             controls.errors = [:]
             controls.version = nil
             controls.original = false
@@ -239,34 +245,49 @@ struct MessageResourceView: View {
 
     private var files: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                pause()
-                controls.expanded.toggle()
-                if !controls.expanded { controls.stop() }
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: rows.count == 1 ? "doc" : "doc.on.doc")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(rows.count == 1 ? rows.first?.name ?? "" : p.text("\(rows.count) 个文件", "\(rows.count) files"))
-                            .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        let devices = Set(rows.compactMap(\.device_name))
-                        caption(devices.count == 1 ? devices.first ?? "" : p.text("来自 \(devices.count) 台设备", "From \(devices.count) devices"))
+            ForEach(rows, id: \.key) { item in
+                let kind = controls.fileKind(item)
+                let unavailable = state.networkAvailable == false || offline(item)
+                HStack(spacing: 8) {
+                    Image(systemName: kind?.symbol ?? "doc").font(.title3)
+                        .foregroundStyle(LinearStyle.muted).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: item.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        caption(size(item.size_bytes) + " · " + (item.device_name ?? ""))
                     }
-                    Spacer(minLength: 0)
-                    if rows.contains(where: offline) {
-                        Image(systemName: "wifi.slash").foregroundStyle(LinearStyle.amber)
-                            .accessibilityLabel(p.text("设备离线", "Device offline"))
-                    }
-                    Image(systemName: controls.expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption).foregroundStyle(LinearStyle.muted)
-                }.frame(minHeight: 44).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 0) {
+                        if kind != nil {
+                            icon(p.text("预览", "Preview"), "eye", item) {
+                                pause()
+                                controls.openFile(item, card: card, state: state, sessionID: sessionID, owner: owner)
+                            }
+                        }
+                        icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
+                    }.disabled(unavailable)
+                }
+                if unavailable { errorLabel("NODE_OFFLINE") }
+                else if let code = controls.errors[item.key] { errorLabel(code) }
             }
-            .buttonStyle(.plain)
-            .accessibilityHint(controls.expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
-            if controls.expanded {
-                ForEach(rows, id: \.key) { item in file(item) }
-                if rows.count > 1 {
-                    actionButton(p.text("全部下载", "Download all")) { controls.downloads = rows }
+            if rows.count > 1 {
+                actionButton(p.text("全部下载", "Download all")) { controls.downloads = rows }
+                    .disabled(state.networkAvailable == false)
+            }
+        }
+        .task(id: state.activeConversation == sessionID && state.networkAvailable != false ? card.rev : nil) {
+            await controls.refreshFiles(card, state: state, sessionID: sessionID, owner: owner)
+        }
+        .background {
+            if let file = controls.filePreview {
+                ResourceViewer(title: file.item.name, preview: nil, zoom: $controls.zoom, file: file) {
+                    controls.stop()
+                }
+                .onChange(of: file.issue) { _, issue in
+                    if let issue {
+                        if state.activeConversation != sessionID || state.draftGeneration != owner || state.session == nil {
+                            controls.stop()
+                        } else { file.stop(issue) }
+                    }
                 }
             }
         }
@@ -345,10 +366,8 @@ struct MessageResourceView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    if card.kind != .files || rows.count > 1 {
-                        Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
-                    }
-                    let source = (card.kind == .files && rows.count == 1 ? nil : item.device_name).map { $0 + " · " } ?? ""
+                    Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
+                    let source = item.device_name.map { $0 + " · " } ?? ""
                     caption(source + size(item.size_bytes))
                 }
                 Spacer(minLength: 0)
@@ -482,7 +501,7 @@ struct MessageResourceView: View {
     }
 }
 
-private func resourceError(_ code: String) -> (zh: String, en: String) {
+func resourceError(_ code: String) -> (zh: String, en: String) {
     switch code {
     case "NODE_OFFLINE": ("设备离线", "Device offline")
     case "FILE_CHANGED": ("文件已更改", "File changed")

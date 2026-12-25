@@ -4,7 +4,14 @@ import { DialogSurface, registerDialog } from "./overlays";
 import { desktop } from "../desktop";
 import "./PreviewSurface.css";
 
+export function Filename({name}: {name: string}) {
+  const dot = name.lastIndexOf(".");
+  const split = dot > 0 && name.length - dot <= 12 ? dot : name.length;
+  return <bdi className="resource-name" title={name}><span>{name.slice(0, split)}</span>{name.slice(split)}</bdi>;
+}
+
 type SurfaceProps = {
+  filename?: boolean;
   title: string;
   zh: boolean;
   actions?: ReactNode;
@@ -12,12 +19,12 @@ type SurfaceProps = {
   children: ReactNode;
 };
 
-function Toolbar({title, zh, actions, toggle, close, full}: Omit<SurfaceProps, "children"> & {
+function Toolbar({title, filename, zh, actions, toggle, close, full}: Omit<SurfaceProps, "children"> & {
   toggle: () => void; full: boolean;
 }) {
   const label = full ? (zh ? "退出全屏" : "Exit full screen") : (zh ? "全屏" : "Full screen");
   return <div className="preview-toolbar">
-    <bdi>{title}</bdi>
+    {filename ? <Filename name={title}/> : <bdi>{title}</bdi>}
     {actions}
     <button type="button" aria-label={label} title={label} onClick={toggle}>
       {full ? <Minimize2 size={17}/> : <Maximize2 size={17}/>}
@@ -69,13 +76,30 @@ export function ZoomControls({zoom,setZoom,zh}:{zoom:number;setZoom:(n:number)=>
 
 // Chat thumbnails open directly in the same full-window viewer. Keep the
 // scale with the owning thumbnail so reopening does not discard user zoom.
-export function ImagePreview({src, title, zh, close, thumbnailOpen}: {
-  src:string; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean;
+export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, onError}: {
+  src:string|undefined; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean; filename?:boolean; onError?:()=>void;
 }) {
   const [zoom, setZoom] = useState(1);
+  const raster=useRef<HTMLImageElement>(null);
+  useLayoutEffect(()=>{
+    const image=raster.current;
+    if (!image || !filename || zoom===1) return;
+    const viewport=image.parentElement!;
+    const center=()=>{
+      viewport.scrollLeft=(viewport.scrollWidth-viewport.clientWidth)/2;
+      viewport.scrollTop=(viewport.scrollHeight-viewport.clientHeight)/2;
+    };
+    const observer=new ResizeObserver(center);
+    observer.observe(viewport);
+    center();
+    return ()=>observer.disconnect();
+  },[zoom,filename]);
   if (thumbnailOpen === false) return null;
+  if (!src) return <PreviewSurface title={title} filename={filename} zh={zh} close={close}>
+    <span role="status">{zh ? "读取中…" : "Loading…"}</span>
+  </PreviewSurface>;
   const actions=<ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>;
-  const image = <img className="preview-raster" src={src} alt={title} draggable={false}
+  const image = <img ref={raster} className="preview-raster" src={src} alt={title} onError={onError} draggable={false}
     style={zoom===1 ? undefined : {width:zoom*100+"%",height:zoom*100+"%"}}
     onDoubleClick={()=>setZoom(zoom===1 ? 2 : 1)}/>;
   return thumbnailOpen
@@ -83,5 +107,5 @@ export function ImagePreview({src, title, zh, close, thumbnailOpen}: {
         <Toolbar title={title} zh={zh} actions={actions} full toggle={close}/>
         <div className="preview-body" tabIndex={0}>{image}</div>
       </DialogSurface>
-    : <PreviewSurface title={title} zh={zh} actions={actions} close={close}>{image}</PreviewSurface>;
+    : <PreviewSurface title={title} filename={filename} zh={zh} actions={actions} close={close}>{image}</PreviewSurface>;
 }

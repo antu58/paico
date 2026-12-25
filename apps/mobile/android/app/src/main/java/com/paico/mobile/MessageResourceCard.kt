@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -34,8 +33,6 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
             TransferContent(model, session, card, busy)
             return@Column
         }
-        val artifact = card.kind == "artifact"
-        var open by remember { mutableStateOf(artifact) }
         var menu by remember { mutableStateOf(false) }
         var active by remember(card.rev) { mutableStateOf(card.items.last()) }
         var preview by remember(card.rev) { mutableStateOf<ResourceItem?>(null) }
@@ -88,24 +85,9 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
             }
         }
         val size = card.items.size
-        if (!artifact) {
-            val item = card.items.first()
-            val devices = card.items.map { it.device_name }.distinct()
-            val offline = model.workspace.nodes.any { it.node_id == item.node_id && !it.online }
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.then(tap)
-                .testTag("resource-files-${card.id}"), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (size == 1) item.name else model.t("$size 个文件", "$size files"),
-                        style = MaterialTheme.typography.titleSmall, color = linear.ink,
-                        maxLines = if (open && size == 1) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis)
-                    val source = if (size == 1) "${item.device_name} · ${fileSizeLabel(item.size_bytes)}"
-                        else devices.singleOrNull() ?: model.t("${devices.size} 台设备", "${devices.size} devices")
-                    Text(if (offline) model.t("离线", "Offline") + " · " + source else source,
-                        style = MaterialTheme.typography.labelMedium, color = if (offline) linear.warning else linear.muted,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(if (open) model.t("收起", "Collapse") else model.t("展开", "Expand"),
-                    color = linear.secondary, style = MaterialTheme.typography.labelLarge)
+        if (card.kind == "files") {
+            key(model.filePreviewEpoch, model.draftAccountScope, model.workspace.account?.user_id, session, card, model.fileClient) {
+                FileReferences(model, session, card, busy, errors, ::download)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,17 +107,11 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                     }
                 }
             }
-        }
-        if (open) {
-            if (!artifact && size > 1) LinearTextButton({ download(card.items) }, tap, !busy) {
-                Text(model.t("全部下载", "Download all"))
-            }
-            for (item in if (artifact) listOf(active) else card.items) {
-                if (artifact || size > 1) {
-                    Text(item.name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
-                    val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
-                    Text(info.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                }
+            key(active) {
+                val item = active
+                Text(item.name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
+                val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
+                Text(info.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
                 error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
                 val host = model.canvasFor(session)

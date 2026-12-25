@@ -3072,7 +3072,8 @@ enum NativeMarkdown {
     static func safeLink(_ url: URL) -> Bool {
         ["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil && url.user == nil && url.password == nil
     }
-    static func blocks(_ source: String) -> [MarkdownBlock] {
+    static func blocks(_ source: String) -> [MarkdownBlock] { blocks(source, tables: true) }
+    static func blocks(_ source: String, tables: Bool) -> [MarkdownBlock] {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var result: [MarkdownBlock] = []
         var paragraph: [String] = []
@@ -3122,7 +3123,7 @@ enum NativeMarkdown {
                 }
                 result.append(.quote(quote.joined(separator: "\n"))); continue
             }
-            if i + 1 < lines.count && trimmed.contains("|") && separator(lines[i + 1]) && cells(trimmed).count == cells(lines[i+1]).count {
+            if tables && i + 1 < lines.count && trimmed.contains("|") && separator(lines[i + 1]) && cells(trimmed).count == cells(lines[i+1]).count {
                 flush(); var rows = [cells(trimmed)]; i += 2
                 while i < lines.count && lines[i].contains("|") && !lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
                     let row = cells(lines[i])

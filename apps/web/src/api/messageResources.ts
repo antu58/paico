@@ -1,7 +1,16 @@
 import type { Message, Session, Workspace } from "./models";
 
 type Metadata = { name: string; size_bytes: number; mime_type: string };
-export type ResourceFile = Metadata & { id: string; node_id: string; device_name: string };
+export type PreviewKind = "markdown" | "image" | "video" | "pdf" | "text" | "none";
+export type ResourceFile = Metadata & { id: string; node_id: string; device_name: string; preview_kind?: PreviewKind };
+
+export function previewKind(file: ResourceFile) {
+  const kind = file.preview_kind;
+  if (!kind || !["markdown","image","video","pdf","text"].includes(kind)) return;
+  if (/\.(?:x?html?|svgz?|xml|xsl)$/i.test(file.name.trim()) ||
+      /^(?:text\/html|(?:application|text)\/xml|[^;]+\+xml)(?:;|$)/i.test(file.mime_type)) return "text";
+  return kind;
+}
 export type ResourceVersion = Metadata & { version: number; canvas?: unknown };
 const itemStates = ["pending", "running", "completed", "failed", "canceled"] as const;
 export type TransferStatus = typeof itemStates[number] | "partial";
