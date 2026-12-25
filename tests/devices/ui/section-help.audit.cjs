@@ -27,25 +27,22 @@ async function audit({page,app,open,shot},electron) {
       assert.equal(row[1],electron?26:44);
       assert.equal(row[4],0);
     }
-    await detail.locator(".working-folders").evaluate(el=>el.scrollIntoView({block:"start"}));
     assert.ok(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await shot(name);
     const before=await history();
     requests.length=0;
-    for(const kind of ["folders","tools"]){
-      const folder=kind==="folders";
-      const trigger=detail.getByRole("button",{name:folder?/工作文件夹使用说明|About working folders/:/第三方工具使用说明|About third-party tools/});
-      await trigger.press(folder?"Enter":"Space");
+    {
+      const trigger=detail.getByRole("button",{name:/第三方工具使用说明|About third-party tools/});
+      await trigger.press("Space");
       await pop.waitFor();
       assert.equal(await trigger.getAttribute("aria-expanded"),"true");
-      assert.match(await pop.innerText(),folder?/受系统保护|system permissions/:/授权的范围|permissions you grant/);
+      assert.match(await pop.innerText(),/授权的范围|permissions you grant/);
       assert.ok(await pop.evaluate(el=>{
         const r=el.getBoundingClientRect();
         return r.x>=0 && r.y>=0 && r.right<=innerWidth && r.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;
       }));
-      await shot(name+"-"+kind);
-      if(folder) await page.keyboard.press("Escape");
-      else await pop.getByRole("button",{name:/关闭说明|Close help/}).click();
+      await shot(name+"-tools");
+      await pop.getByRole("button",{name:/关闭说明|Close help/}).click();
       await pop.waitFor({state:"hidden"});
       assert.ok(await trigger.evaluate(el=>el===document.activeElement));
       await trigger.click();

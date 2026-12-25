@@ -74,16 +74,6 @@ func (a *app) expireAdmissions(ctx context.Context) {
 		}
 	}()
 	a.settleIngress(ctx)
-	var folders []struct{ User, Session, Decision string }
-	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",session_id AS "Session",id AS "Decision" FROM decisions WHERE target_kind='working-folder-grant' AND status='pending' AND expires_at<=now() LIMIT 100`), &folders))
-	for _, d := range folders {
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, d.User)
-			if exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND id=$2 AND status='pending' FOR UPDATE", d.User, d.Decision) {
-				settleDecision(ctx, t, d.User, d.Session, d.Decision, "expired", nil)
-			}
-		})
-	}
 	var due []struct{ User, Session, Decision string }
 	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",session_id AS "Session",decision_id AS "Decision" FROM admissions WHERE status='pending' AND expires_at<=now() LIMIT 100`), &due))
 	for _, d := range due {

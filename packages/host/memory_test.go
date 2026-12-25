@@ -31,7 +31,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		body, e := p.load(name)
-		if e != nil || strings.Count(body, "\n") != 8 || !strings.Contains(body, "suggest_topic_split") || !strings.Contains(body, "memory.remember") {
+		if e != nil || !strings.Contains(body, "MEMORY.md") || strings.Contains(body, "suggest_topic_split") {
 			t.Fatal("template missing", name)
 		}
 		if err := p.atomic(name, ""); err != nil {
@@ -42,7 +42,7 @@ func TestHostMemoryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, _ := p.load("AGENTS.md")
-	if other, _ := p.load("CLAUDE.md"); !strings.Contains(rules, "pais.list") || other != rules {
+	if other, _ := p.load("CLAUDE.md"); strings.Contains(rules, "pais.list") || !strings.Contains(rules, "MEMORY.md") || other != rules {
 		t.Fatal("template not restored")
 	}
 	if st, e := os.Stat(p.dir); e != nil || st.Mode().Perm()&0077 != 0 {

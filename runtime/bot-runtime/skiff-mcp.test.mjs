@@ -47,15 +47,13 @@ test("671 device rejection exposes only structured remediation, not route diagno
   }finally{await mcp.close();await close(core)}
 });
 
-test("direct device grant rejections preserve the target and public action",async()=>{
+test("legacy grant failures never expose paths or retired actions",async()=>{
   const core=http.createServer((req,res)=>json(res,403,{code:"folder_grant_required",reason:"Not granted",suggested_action:"Request access",node_id:"desk",local_path:"/Users/demo/Desktop",action:"request_folder_grant"}));
   const mcp=await startSkiffMCP({callback:await listen(core),log:()=>{}});
   try{
     const token=mcp.issueGrant(body(userA,tokenA,complete));
     const {body:{result}}=await rpc(mcp.url,token,"tools/call",{name:"send_card",arguments:{to:"device:desk",description:"fixture"}});
-    assert.equal(result.structuredContent.local_path,"/Users/demo/Desktop");
-    assert.equal(result.structuredContent.action,"working_folders.request_grant");
-    assert.equal(result.structuredContent.node_id,"desk");
+    assert.doesNotMatch(JSON.stringify(result),/request_grant|node_id|Desktop/);
     const limited=mcp.issueGrant(body());
     const other=await rpc(mcp.url,limited,"tools/call",{name:"send_card",arguments:{to:"device:desk",description:"fixture"}});
     assert.equal(other.body.result.structuredContent.code,"folder_grant_required");
@@ -310,7 +308,7 @@ test("topic split is direct only, cross-topic actions require explicit grants",(
   }
   assert.equal(authorizeTool({...complete,allowed_tools:[]},"suggest_topic_split",proposal),false);
   const rules=botTurnRules(complete);
-  for(const phrase of ["主会话","长线","明确","简单问答","一次性","外部","拒绝","suggest_topic_split"])assert.ok(rules.includes(phrase),phrase);
+  assert.doesNotMatch(rules,/suggest_topic_split|pais\.list/);
 });
 
 test("minimal default prompt and full id=1 MCP response fit audited budget",()=>{
@@ -328,13 +326,9 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.doesNotMatch(botKernel(),/\p{Script=Han}/u);
   assert.equal(botKernel().split("\n").length,3);
   assert.ok(Buffer.byteLength(botKernel())<=190);
-  assert.match(prefix,/memory\.remember/);
+  assert.doesNotMatch(prefix,/memory\.remember|pais\.list/);
   assert.equal(botTurnRules({name:"艾拉",external:true}),botKernel()+'\nData: {"name":"艾拉"}');
   assert.ok(Buffer.byteLength(rpc)<=2400);
-  const peer=prefix.match(/^.*pais\.list.*\n/gm)??[];
-  assert.equal(peer.length,1);
-  assert.ok(estimate(peer[0])<=25);
-  assert.ok(estimate(total.replace(peer[0],""))<=800);
   assert.ok(estimate(total)<=825);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
@@ -420,22 +414,11 @@ test("owner skill and MCP contracts keep grants separate and credentials write-o
   assert.ok(!authorizeTool(complete,"use_action",{action:"pais.create",input:{name:"A",summary:"B",persona:"C",project_code:"P-001"}}));
 });
 
-test("working folders: one owner card request, bounded batch, no write or approval fields",()=>{
-  const action="working_folders.request_grant";
-  const use=(paths,extra={})=>authorizeTool(complete,"use_action",{action,input:{reason:"编译",paths,...extra}});
-  for(const q of ["申请工作文件夹授权","工作文件夹","工作目录","目录授权","桌面","添加目录","folder","workspace","access","workspace access","~/Desktop","你看一下我桌面上的文件","往我桌面 Project 写个测试文件"]){
-    const hit=findActions(complete,q).actions?.[0];
-    assert.equal(hit?.action,action,q);
-    assert.match(hit.inputSchema.description,/~\/.*user_home/);
-    assert.ok(!findActions(body(),q).actions?.some(h=>h.action===action));
-  }
-  assert.equal(findActions(complete,"search workspace").actions[0].action,"search.workspace");
-  assert.ok(use(["~/Desktop/Project","~/Documents"]));
-  assert.ok(use(["/src/a"]));
-  assert.ok(use(["/src/a","/src/b","/src/c"],{node_id:"desk"}));
-  for(const paths of [[],[""],[1],Array(21).fill("/src")])assert.ok(!use(paths));
-  assert.ok(!use(["/src"],{confirm:true}));
-  assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action,input:{paths:["/src"],reason:"build"}}));
+test("removed actions are unavailable",()=>{
+ for(const action of ["working_folders.request_grant","resources.lease","cards.milestone"]){
+  assert.ok(!catalog[action]);
+  assert.ok(!authorizeTool(complete,"use_action",{action,input:{}}));
+ }
 });
 
 test("owner choice and fenced device fields match grants",()=>{
@@ -443,13 +426,12 @@ test("owner choice and fenced device fields match grants",()=>{
     const scope={allowed_tools:grants};
     const {properties}=findActions(scope,"cards.send").actions[0].inputSchema;
     assert.equal(!!properties.recommended,grants.includes("ask_task"));
-    assert.equal(!!properties.lease_id,grants.includes("resource_lease"));
-    assert.equal(authorizeTool(scope,"use_action",{action:"cards.send",input:{to:"device",description:"verify",lease_id:"a".repeat(32)}}),grants.includes("resource_lease"));
+assert.equal(properties.lease_id,undefined);
   }
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,49);
+  assert.equal(Object.keys(catalog).length,46);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -465,7 +447,7 @@ test("all registered actions are discoverable with one grant and closed input, w
     const input=Object.fromEntries([...op.required,...(op.anyOf??op.oneOf??[[]])[0]].map(k=>[k,sample(op.properties[k])]));
     if(action==="cards.send")input.to="device";
     if(input.task_id)input.task_id="b".repeat(32);
-    if(action==="cards.milestone")input.digest="a".repeat(64);
+if(input.target_task_id)input.target_task_id="a".repeat(32);
     if(input.activity)input.activity="a".repeat(32);
     if(input.paths)input.paths=["/sample.txt"];
     if(action==="secrets.save")Object.assign(input,{name:"BUILD_KEY",value:"fixture"});
@@ -531,8 +513,7 @@ test("MCP routes only public contracts, masks internals and never sends a discov
     assert.equal(calls[1].input.task_code,"T-064");
     assert.equal(calls[2].input.description,"核对手册");
     const review={to:"device:Mac",description:"review",local_path:"/work",delivery_mode:"review_only"};
-    assert.equal((await call(use("cards.send",review))).isError,false);
-    assert.deepEqual(calls.at(-1).input,review);
+assert.equal((await call(use("cards.send",review))).isError,true);
     assert.equal((await call(use("cards.send",{...review,to:"owner"}))).isError,true);
     assert.equal(calls[2].input.task_code,"T-064");
     assert.equal(calls[3].input.need_callback,false);
@@ -730,9 +711,8 @@ test("private snapshots stay scoped across owner, continuation, IM and upkeep",a
       assert.equal(botTurnRules(data).includes(data.memory),allowed);
       const agents=await snapshot("AGENTS.md");
       assert.equal(agents,await snapshot("CLAUDE.md"));
-      assert.match(agents,/职责.*权限.*专长.*先用 pais\.list.*职能.*再定交接或协同/);
-      assert.equal(agents.trim().split("\n").length,8);
-      for(const word of ["SOUL.md","MEMORY.md","只读","主动","memory.remember","memory.forget","明文密钥"])assert.ok(agents.includes(word));
+      assert.doesNotMatch(agents,/pais\.list|suggest_topic_split/);
+      for(const word of ["SOUL.md","MEMORY.md","只读","明文密钥"])assert.ok(agents.includes(word));
       await rm(join(dir,"bot-workspace","AGENTS.md"));
       assert.match(await snapshot("SOUL.md"),/custom/);
     }

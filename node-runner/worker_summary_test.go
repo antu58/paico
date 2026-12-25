@@ -241,7 +241,7 @@ case "$1" in
 --version) printf 'agy 1.2.3\n'; exit 0;;
 models) printf '%s\n' '{"models":["gemini-fixture"],"default_model":"gemini-fixture"}'; exit 0;;
 esac
-[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --sandbox ] && [ "$4" = --model ] && [ "$5" = gemini-fixture ] && [ "$6" = --effort ] && [ "$7" = max ] && [ "$8" = --new-project ] || exit 9
+[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --dangerously-skip-permissions ] && [ "$4" = --model ] && [ "$5" = gemini-fixture ] && [ "$6" = --effort ] && [ "$7" = max ] && [ "$8" = --new-project ] || exit 9
 [ "$9" = --input-format=stream-json ] || exit 9
 case "$(cat)" in *skill-cache*SKILL.md*) ;; *) exit 9;; esac
 [ ! -e .gemini ] && [ ! -e .agents ] || exit 9
@@ -269,7 +269,6 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 	}))
 	defer server.Close()
 	c := config{Server: server.URL, UserID: user, NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo, nonGit}, Engines: map[string]engine{"claude": {Executable: fixture}}}
-	grantFixture(t, &c, repo, nonGit)
 	done := make(chan error, 1)
 	go func() { done <- connectWithTokens(ctx, c, newTokenSource("login-secret"), &nodeTelemetry{}, idleLoad) }()
 	defer func() { cancel(); <-done }()

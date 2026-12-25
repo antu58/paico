@@ -11,7 +11,7 @@ import (
 
 // Replay: a device asks for confirmation while its dispatching turn is streaming.
 func TestDeviceHandoffPendingDecision(t *testing.T) {
-	for _, mode := range []string{"worker", "timeout", "no-callback", "folder", "ask", "other-task", "running"} {
+	for _, mode := range []string{"worker", "timeout", "no-callback", "ask", "other-task", "running"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			a, user := f.a, f.p.UserID
@@ -39,13 +39,6 @@ func TestDeviceHandoffPendingDecision(t *testing.T) {
 					t.Error("stale stream still visible after worker question")
 				}
 				stream.append(" late", false)
-			case "folder":
-				grant := f.tool(f.sender, "use_action", map[string]any{"action": "working_folders.request_grant", "input": map[string]any{
-					"node_id": "fixture-host", "paths": []string{"/src/test"}, "reason": "Clean test files",
-				}}, 202)
-				if grant["status"] != "needs-you" || grant["task_id"] != task {
-					t.Fatal("grant did not pause on this task")
-				}
 			case "ask", "other-task":
 				if mode == "other-task" {
 					f.tool(f.sender, "create_task", map[string]any{"title": "Other"}, 201)

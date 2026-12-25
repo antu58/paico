@@ -228,9 +228,6 @@ func (a *app) startHost(j *foregroundJob) {
    FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND w.status IN ('queued','running','waiting_user')
    ORDER BY w.created_at DESC LIMIT 20`, p.UserID, j.bot, j.session))
-			payload["device_workspaces"] = many(ctx, t, `SELECT id AS node_id,coalesce(nullif(alias,''),name) AS name,
-			  metrics->'user_home' AS user_home,coalesce(metrics->'working_folders','[]') AS working_folders
-			  FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND online AND supports_agents AND device_type IN ('desktop','server') ORDER BY id`, p.UserID, p.Subject)
 			if states := j.options["canvas_states"]; states != nil {
 				payload["untrusted_canvas_states"] = mask.json(states)
 			}
@@ -413,8 +410,6 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	defer func() {
 		switch e := recover().(type) {
-		case folderAccessError:
-			out = protocol.ToolResultPayload{Code: e.Code, Result: mustJSON(e)}
 		case apiError:
 			switch {
 			case e.message == executionApprovalRequired || e.message == "approval required" || e.message == "owner approval required to use secrets":
@@ -446,9 +441,6 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	r.Header.Set("X-Skiff-Tool-Operation", v.OperationID)
 	w := &toolResponse{headers: http.Header{}}
 	token := digest(x.frame.RequestID)
-	if v.Tool == "request_folder_grant" && args["node_id"] == nil {
-		args["node_id"] = jsonString(l.node)
-	}
 	tool := v.Tool
 	if action := bridgeActions[tool]; action != "" && (tool != "dispatch_worker" || args["to"] != nil) {
 		if routes := actionCatalog[action].Targets; routes != nil {

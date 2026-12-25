@@ -3960,7 +3960,6 @@ final class PaiCoUITests: XCTestCase {
             app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].firstMatch.tap()
             for (label, text, name) in [
-                (zh ? "工作文件夹使用说明" : "About working folders", zh ? "受系统保护" : "system permissions", "folders"),
                 (zh ? "第三方工具使用说明" : "About third-party tools", zh ? "授权的范围" : "permissions you grant", "tools")
             ] {
                 let button = app.buttons[label]
@@ -3981,7 +3980,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(alert.exists)
             help.tap()
             XCTAssertTrue(alert.waitForExistence(timeout: 5))
-            XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", zh ? "工作文件夹" : "work folder")).firstMatch.exists)
+            XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", zh ? "停止任务" : "Stopping a task")).firstMatch.exists)
             screenshot(zh ? "667-help-zh" : "667-help-en")
             alert.buttons[zh ? "关闭" : "Close"].tap()
             XCTAssertTrue(alert.waitForNonExistence(timeout: 5))

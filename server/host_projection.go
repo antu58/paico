@@ -99,7 +99,7 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 			}
 		}
 		configurable := supports && h.DeviceType != "cloud"
-		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: configurable, ProbeAgents: configurable, ConfigureAgents: configurable, ConfigureChat: configurable || h.ManagedModels, WorkingFolders: configurable}
+		h.Capabilities = hostCapabilities{Chat: supports, MemoryRead: h.Owned, Worker: supports, ManageCLI: configurable, ProbeAgents: configurable, ConfigureAgents: configurable, ConfigureChat: configurable || h.ManagedModels}
 		out[h.NodeID] = h
 	}
 	must(rows.Err())
@@ -180,7 +180,7 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 		delete(row, "default_worker_engine")
 	}
 	c := h.Capabilities
-	caps := map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "working_folders": c.WorkingFolders, "move": false}
+	caps := map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "move": false}
 	if c.ConfigureAgents && h.conn != nil && h.conn.registerModels {
 		caps["register_models"] = true
 	}

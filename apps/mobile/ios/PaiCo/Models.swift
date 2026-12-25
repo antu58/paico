@@ -335,14 +335,13 @@ struct Node: Codable, Identifiable, Equatable {
     var ephemeral: Bool? = nil
     var agent_probes: [AgentProbe]? = nil
     var tools: [DeviceTool]? = nil
-    var working_folders: [String]? = nil
     var showsDeviceTools: Bool { owned == true && !isBrowser && ["cloud", "desktop", "server"].contains(type) }
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
         case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
-        case node_update, update_status, working_folders
+        case node_update, update_status
     }
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
@@ -1034,42 +1033,21 @@ struct WorkspaceAction: Codable, Equatable {
     var paths: [String]?
     var reason: String?
 
-    var folderGrant: Bool { action == "grant_working_folders" }
 
     private static func readable(_ value: String) -> Bool {
         !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !value.unicodeScalars.contains { [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
     }
 
-    private static func absolutePath(_ path: String) -> Bool {
-        guard path.utf8.count <= 2048, readable(path), path == path.trimmingCharacters(in: .whitespaces) else { return false }
-        let windows = path.first?.isASCII == true && path.first?.isLetter == true && path.dropFirst().hasPrefix(":\\")
-        let root = windows ? String(path.dropFirst(2)).replacingOccurrences(of: "\\", with: "/") : path
-        return root.hasPrefix("/") && !root.contains("\\") && !root.contains(":") &&
-            root.dropFirst().split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
-    }
-
     func valid(for card: QuestionCard, messageID: String) -> Bool {
         guard Self.readable(proposal_id), Self.readable(target_id) else { return false }
-        guard folderGrant else {
             return ["update_skill", "delete_skill", "disable_device_agent", "trigger_update"].contains(action)
                 && (card.target_kind ?? "").isEmpty && (card.target_id == nil || card.target_id == target_id)
                 && paths == nil && node_name == nil && reason == nil
-        }
-        guard card.target_kind == "working-folder-grant", HostSnapshot.validNodeID(target_id), target_id != "cloud",
-              card.target_id == target_id,
-              let name = node_name, Self.readable(name), let reason, Self.readable(reason), reason.unicodeScalars.count <= 300,
-              let paths, (1...20).contains(paths.count), paths.allSatisfy(Self.absolutePath),
-              Set(paths.map { Data($0.utf8) }).count == paths.count,
-              let task = card.task_id, Self.readable(task), Self.readable(messageID), card.activity_id == messageID,
-              card.decision_id == nil || card.decision_id == messageID, let revision = card.revision, revision > 0,
-              card.deadline != nil else { return false }
-        return true
     }
 
     func displayTitle(chinese: Bool) -> String {
         switch action {
-        case "grant_working_folders": chinese ? "授权工作文件夹" : "Allow access to working folders"
         case "update_skill": chinese ? "修改技能" : "Update skill"
         case "delete_skill": chinese ? "删除技能" : "Delete skill"
         case "trigger_update": chinese ? "更新并重启设备" : "Update and restart device"
@@ -1172,10 +1150,6 @@ struct QuestionCard: Codable, Equatable {
     var target_id: String?
     var decision_id: String?
     var revision: Int?
-    var grantKey: String? {
-        guard let action = workspace_action, action.folderGrant, let revision else { return nil }
-        return "\(action.proposal_id):\(revision)"
-    }
     var workspaceRequest: Bool { kind == "workspace-action" || workspace_action != nil || target_kind == "working-folder-grant" }
     var task_id: String?
     var activity_id: String?
@@ -1742,12 +1716,11 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         return online ? .pending : .offline
     }
     var settledCardStatus: String? {
-        card_status == "" || (card_status == "pending" && question_card?.workspace_action?.folderGrant != true) ? nil : card_status
+        card_status == "" || card_status == "pending" ? nil : card_status
     }
     var pendingCard: Bool {
         if question_card?.workspaceRequest == true {
-            guard let action = workspaceAction, settledCardStatus == nil else { return false }
-            return !action.folderGrant || (question_card?.deadline ?? .distantPast) > Date()
+            return workspaceAction != nil && settledCardStatus == nil
         }
         return settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
                                      workerDecision != nil)
@@ -2352,7 +2325,7 @@ struct Workspace: Equatable {
                          default_worker_engine: "codex",
                          agent_probes: DeviceEngine.standard.map { engine in
                              .preview(engine.rawValue, found: engine != .zcode, available: engine != .zcode && engine != .gemini)
-                         }, tools: [.preview(.loggedOut)], working_folders: ["/Users/demo/Projects", "/Users/demo/Documents/Research"]),
+                         }, tools: [.preview(.loggedOut)]),
                    .init(node_id: "preview-no-cli", name: t("备用电脑", "Spare computer"), online: true, engines: [],
                          device_type: "desktop", supports_agents: true, owned: true, tools: [.preview(.notInstalled)]),
                    .init(node_id: "preview-ios", name: t("本机（预览）", "This device (preview)"), online: true, engines: [],

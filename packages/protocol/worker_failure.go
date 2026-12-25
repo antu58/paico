@@ -27,7 +27,6 @@ var failureText = map[string][4]string{
 	"device_update_required":     {"电脑上的派派协作版本过旧。", "更新派派协作后重试。", "PaiCo is out of date on this computer.", "Update PaiCo and retry."},
 	"device_updating":            {"电脑正在更新。", "更新完成后重试。", "The computer is updating.", "Retry after the update."},
 	"device_unavailable":         {"没有已就绪的电脑。", "检查设备连接和执行工具状态。", "No computer is ready.", "Check device connections and execution tools."},
-	"folder_grant_required":      {"工作文件夹未获授权或授权已移除。", "请在这台电脑上选择工作文件夹后重试。", "The working folder is not authorized or access was removed.", "Select a working folder on this computer and retry."},
 	"invalid_directory":          {"工作目录无效或不可用。", "选择可访问的文件夹并使用绝对路径。", "The working directory is unavailable.", "Use an accessible folder with an absolute path."},
 	"cloud_provider_unavailable": {"云电脑没有可用的执行模型。", "在派派引擎切换模型，或联系管理员在控制台配置服务提供商。", "No execution model is available on the cloud computer.", "Switch models in Pai Engine or ask an administrator to configure a provider."},
 	"agent_auth_expired":         {"执行工具的认证已失效。", "重新登录执行工具或检查服务提供商的认证。", "Authentication is no longer valid.", "Sign in again or check provider credentials."},
@@ -49,11 +48,6 @@ var failureText = map[string][4]string{
 	"execution_failed":           {"执行工具未能完成任务。", "检查执行工具状态和任务要求。", "The execution tool could not complete the task.", "Check tool status and task requirements."},
 
 	"workspace_permission_denied": {"系统拒绝访问工作文件夹。", "检查设备上的文件夹访问权限。", "The system denied access to the working folder.", "Check folder permissions on the computer."},
-	"workspace_cross_volume":      {"无法在另一磁盘上安全准备工作区。", "选择支持沙箱的托管工具或同盘目录。", "The working folder is on another volume.", "Use a sandboxed managed tool or a folder on the same volume."},
-	"workspace_limit":             {"工作文件夹过大，无法安全创建副本。", "指定较小的子目录。", "The working folder exceeds the safe copy limit.", "Select a smaller subfolder."},
-	"workspace_special_file":      {"工作文件夹含无法复制的特殊文件。", "选择不含特殊文件的子目录。", "The folder contains a special file that cannot be copied.", "Choose a subfolder without special files."},
-	"workspace_unsafe":            {"工作文件夹内有不安全的链接或文件。", "检查链接目标或指定其他子目录。", "The working folder contains an unsafe link or file.", "Check link targets or choose a different subfolder."},
-	"workspace_prepare_failed":    {"设备无法准备任务工作区。", "检查工作文件夹和设备可用空间。", "The device could not prepare the workspace.", "Check the working folder and free disk space."},
 }
 
 func ExecutionFailure(code string, exit int, english bool) *WorkerFailure {
@@ -105,8 +99,6 @@ func DiagnosticCode(text string) string {
 }
 
 var legacyFailureCodes = map[string]string{
-	"无法创建安全的任务工作区": "workspace_prepare_failed",
-	GrantRequired:  "folder_grant_required", "GRANT_REQUIRED": "folder_grant_required",
 	"DEVICE_SANDBOX_FAILED": "sandbox_failed", "DEVICE_APPROVAL_REQUIRED": "approval_required", "DEVICE_WRITE_FAILED": "write_failed",
 	"CLOUD_STORAGE_QUOTA_EXCEEDED":            "storage_quota_exceeded",
 	"engine is not configured or unavailable": "agent_unhealthy", "task execution cancelled or timed out": "execution_interrupted",

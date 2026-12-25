@@ -66,7 +66,7 @@ func (a *app) readMessageFile(w http.ResponseWriter, r *http.Request, p actor, r
 	if query.Has("reveal") {
 		require(item.Node != "cloud" && query.Get("reveal") == item.Node, 403, "ACCESS_REVOKED: wrong device")
 		n := a.checkResource(ctx, p, rec, idx)
-		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "reveal", Root: src.Root, Path: src.Path, Identity: src.Identity}})
+		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "reveal", Root: src.Root, Activity: src.Activity, Path: src.Path, Identity: src.Identity}})
 		require(out.Resource != nil && out.Resource.Identity == src.Identity && a.checkResource(ctx, p, rec, idx) == n, 409, "FILE_CHANGED: source changed")
 		jsonOut(w, 200, map[string]string{"ticket": out.RequestID})
 		return

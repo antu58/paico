@@ -274,7 +274,7 @@ func TestHostManagedAdmission(t *testing.T) {
 			t.Fatal(a)
 		}
 		caps := row["capabilities"].(map[string]any)
-		if len(caps) != 9 {
+		if len(caps) != 8 {
 			t.Fatal(caps)
 		}
 		for k, v := range caps {

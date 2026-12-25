@@ -11,15 +11,12 @@ import (
 	"unicode/utf8"
 )
 
-const GrantRequired = "GRANT_REQUIRED: 请在这台电脑上选择工作文件夹后重试"
-
 // NodeMetrics includes physical disks or a tenant quota, never both.
 type NodeMetrics struct {
 	UserHome string        `json:"user_home,omitempty"`
 	Disks    []Disk        `json:"disks,omitempty"`
 	Storage  *StorageUsage `json:"storage,omitempty"`
 
-	WorkingFolders   []string   `json:"working_folders,omitempty"`
 	CPUPercent       *float64   `json:"cpu_percent,omitempty"`
 	GPUPercent       *float64   `json:"gpu_percent,omitempty"`
 	GPUName          string     `json:"gpu_name,omitempty"`
@@ -189,24 +186,6 @@ type WorkerOption struct {
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
-// A milestone is reference data. WorkerID and ConnectionID belong to the
-// authenticated envelope, not to the assistant's structured message.
-type WorkerMilestonePayload struct {
-	Seq     int64  `json:"seq,omitempty"`
-	Key     string `json:"milestone_key"`
-	Version int32  `json:"version"`
-	Digest  string `json:"digest"`
-	Summary string `json:"summary"`
-}
-
-var milestoneKey = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
-var milestoneDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
-
-func (p WorkerMilestonePayload) Valid() bool {
-	return p.Version > 0 && milestoneKey.MatchString(p.Key) && milestoneDigest.MatchString(p.Digest) &&
-		strings.TrimSpace(p.Summary) != "" && !strings.ContainsRune(p.Summary, 0) && utf8.RuneCountInString(p.Summary) <= 240
-}
-
 type WorkerQuestionPayload struct {
 	SessionRef       string         `json:"session_ref,omitempty"`
 	QuestionID       string         `json:"question_id,omitempty"`
@@ -233,57 +212,29 @@ type WorkerDecisionPayload struct {
 // ProviderPool names only the credential source, never the job owner.
 const ProviderPool = "00000000000000000000000000000000"
 
-const (
-	ReviewOnly    = "review_only"
-	ReviewRequest = "workspace_review"
-	ReviewResult  = "workspace_review_result"
-)
-
-// Only owner inspection includes a redacted text preview.
-type WorkspaceReview struct {
-	Diff      string            `json:"diff,omitempty"`
-	ID        string            `json:"id"`
-	Version   string            `json:"version"`
-	Epoch     int64             `json:"epoch"`
-	Baseline  string            `json:"baseline"`
-	ExpiresAt int64             `json:"expires_at"`
-	Changes   []WorkspaceChange `json:"changes"`
-}
-type WorkspaceChange struct {
-	Path   string          `json:"path"`
-	Before *WorkspaceEntry `json:"before,omitempty"`
-	After  *WorkspaceEntry `json:"after,omitempty"`
-}
-type WorkspaceEntry struct {
-	Mode   uint32 `json:"mode"`
-	SHA256 string `json:"sha256,omitempty"`
-}
-
 type Job struct {
-	DeliveryMode  string                  `json:"delivery_mode,omitempty"`
-	TaskEpoch     int64                   `json:"task_epoch,omitempty"`
-	SecretRefs    []string                `json:"secret_refs,omitempty"`
-	AuthKind      string                  `json:"auth_kind,omitempty"`
-	TaskID        string                  `json:"task_id,omitempty"`
-	SessionRef    string                  `json:"session_ref,omitempty"`
-	ID            string                  `json:"worker_id"`
-	UserID        string                  `json:"user_id"`
-	BotID         string                  `json:"bot_id"`
-	NodeID        string                  `json:"node_id"`
-	Engine        string                  `json:"engine"`
-	Path          string                  `json:"local_path"`
-	Task          string                  `json:"task"`
-	Provider      string                  `json:"provider,omitempty"`
-	Speed         string                  `json:"speed,omitempty"`
-	Model         string                  `json:"model,omitempty"`
-	Thinking      string                  `json:"thinking,omitempty"`
-	Skills        []Skill                 `json:"skills"`
-	ResumeHistory []WorkerDecisionPayload `json:"resume_history,omitempty"`
+	LegacyDelivery string                  `json:"delivery_mode,omitempty"` // Reject pre-native queued review jobs.
+	SecretRefs     []string                `json:"secret_refs,omitempty"`
+	AuthKind       string                  `json:"auth_kind,omitempty"`
+	TaskID         string                  `json:"task_id,omitempty"`
+	SessionRef     string                  `json:"session_ref,omitempty"`
+	ID             string                  `json:"worker_id"`
+	UserID         string                  `json:"user_id"`
+	BotID          string                  `json:"bot_id"`
+	NodeID         string                  `json:"node_id"`
+	Engine         string                  `json:"engine"`
+	Path           string                  `json:"local_path"`
+	Task           string                  `json:"task"`
+	Provider       string                  `json:"provider,omitempty"`
+	Speed          string                  `json:"speed,omitempty"`
+	Model          string                  `json:"model,omitempty"`
+	Thinking       string                  `json:"thinking,omitempty"`
+	Skills         []Skill                 `json:"skills"`
+	ResumeHistory  []WorkerDecisionPayload `json:"resume_history,omitempty"`
 }
 
 const (
 	WorkerRunning         = "worker_running"
-	WorkerMilestone       = "worker_milestone"
 	WorkerQuestion        = "worker_question"
 	WorkerResume          = "worker_resume"
 	WorkerCancel          = "worker_cancel"
@@ -559,7 +510,6 @@ type WorkerUsage struct {
 type Message struct {
 	RunnerBusy bool `json:"runner_busy,omitempty"`
 	NodeVersion
-	ReviewSupported             bool                `json:"review_supported,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
 	ResolveModels               bool                `json:"resolve_models,omitempty"`
 	ManagedModels               bool                `json:"managed_models,omitempty"`
@@ -578,13 +528,11 @@ type Message struct {
 	WorkerSteerSupported        bool                `json:"worker_steer_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
-	FolderGrantSupported        bool                `json:"folder_grant_supported,omitempty"`
 	RegisterModels              bool                `json:"register_models,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`
 	Usage                       *WorkerUsage        `json:"usage,omitempty"`
-	WorkerMilestoneSupported    bool                `json:"worker_milestone_supported,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`
 	RemoveWorkspace             bool                `json:"remove_workspace,omitempty"`
 	Path                        string              `json:"path,omitempty"`

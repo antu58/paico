@@ -69,17 +69,8 @@ const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("o
 const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
 const gated = ["race","receipt"].includes(action);
-const grant = action==="grant" || action==="decline";
 const progress=t("已在原任务中追加要求。","I updated the original task.");
 const conclusion=t("本次执行失败，任务仍未结项。","This run failed. The task is still open.");
-if (grant) {
-  chat.active_turn_id=mine.turn_id="original";
-  chat.status="running";
-  messages.splice(1,3,row("grant","assistant","",{turn_id:"original",question_card:{
-    kind:"workspace-action",task_id:"access",activity_id:"grant",revision:7,target_kind:"working-folder-grant",target_id:"desk",
-    expires_at:new Date(Date.now()+600000).toISOString(),workspace_action:{proposal_id:"proposal",action:"grant_working_folders",
-      node_name:"Mac",target_id:"desk",paths:["/Studio/Atlas"],reason:t("核对项目","Review project")}}}));
-}
 const release = Promise.withResolvers();
 const server = createServer(async (req,res)=>{
   const path = new URL(req.url,"http://localhost").pathname;
@@ -94,13 +85,6 @@ const server = createServer(async (req,res)=>{
     res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
     res.on("close",()=>clients.delete(res));
     return;
-  }
-  if (grant && req.method==="POST" && path==="/api/v1/sessions/chat/workspace-action") {
-    calls.push(await new Response(req).json());
-    await release.promise;
-    chat.needs_you=false;
-    messages[1].card_status=action==="grant"?"confirmed":"denied";
-    return json({session_id:"chat",proposal_id:"proposal",status:messages[1].card_status});
   }
   if (action==="thinking" && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
@@ -332,26 +316,7 @@ async function verify(page,shot) {
     assert.equal(await stop.count(),0);
     return shot("final");
   }
-  if (grant) {
-    assert.equal(await loc(".stream-thinking").count(),0);
-    const live=t("正在准备项目","Preparing project");
-    emit("chat.stream.start",{seq:0});
-    emit("chat.stream.delta",{seq:1,delta:live});
-    await page.getByText(live,{exact:false}).first().waitFor();
-    const card=loc(".folder-grant");
-    const choice=action==="grant"?"confirm":"cancel";
-    const button=card.locator(choice==="confirm"?".primary":".secondary");
-    assert.ok(await button.isEnabled());
-    await shot("stream");
-    await button.evaluate(el=>{el.click();el.click()});
-    await page.waitForFunction(()=>document.querySelectorAll(".folder-grant button:disabled").length===2);
-    release.resolve();
-    await card.locator('[role="status"]').waitFor();
-    assert.deepEqual(calls,[{choice,activity_id:"grant",task_id:"access",proposal_id:"proposal",expected_version:7}]);
-    assert.equal(await card.locator("button").count(),0);
-    await shot("settled");
-    emit("chat.stream.end",{seq:2,status:"completed"});
-    if(choice==="cancel")return;
+  if (action==="fast-failure") {
     chat.active_turn_id="dispatch";
     emit("chat.stream.start",{seq:0});
     emit("chat.stream.delta",{seq:1,delta:progress});
@@ -594,7 +559,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["thinking","device","failure","grant","decline","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

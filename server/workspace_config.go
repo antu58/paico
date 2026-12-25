@@ -78,7 +78,7 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 	p, session, proposalID, choice := who(r), safeID(r.PathValue("id")), safeID(i.str("proposal_id")), i.str("choice")
 	ctx := r.Context()
 	require(choice == "confirm" || choice == "cancel", 400, "invalid confirmation choice")
-	var update, folderNode *nodeConn
+	var update *nodeConn
 	var retired int
 	var cleanup func()
 	var action workspaceAction
@@ -110,11 +110,6 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 					_, hasBody := action.Args["content"]
 					retired, cleanup = a.updateSkillTx(ctx, t, p, action.Target, action.Args, action.Args.raw("content"), "manual", "", hasBody, false)
 				}
-			case folderGrantAction:
-				// Legacy clients render a generic confirmation without the directory list.
-				require(i["expected_version"] != nil, 409, "FOLDER_GRANT_CLIENT_UPDATE: 请更新客户端以核对工作文件夹")
-				folderNode, _ = a.folderTarget(ctx, t, p, action.Target)
-				require(folderNode.generation == action.Fingerprint, 409, "FOLDER_GRANT_CHANGED: 设备已重新连接，请重新申请")
 			case "trigger_update":
 				n, _ := a.updateTarget(ctx, t, p, action.Target)
 				if action.Fingerprint != n.generation {
@@ -145,27 +140,11 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 				cardStatus = "expired"
 				result = localized(userLanguage(ctx, t, p.UserID), "配置或受影响派派已变化，原确认已失效，请重新提出。", "Settings or affected Pais changed. Submit a new request.")
 			}
-		} else if action.Action == folderGrantAction {
-			cardStatus = "denied"
-			result = localized(userLanguage(ctx, t, p.UserID), "已拒绝工作文件夹授权。", "Working folder access declined.")
 		}
 		activity := i.str("activity_id")
 		settleDecision(ctx, t, p.UserID, session, activity, cardStatus, nil)
-		if folderNode != nil {
-			// Commit before sending. If Core exits, the delayed receipt reports
-			// an unconfirmed outcome without retrying the device mutation.
-			changed(ctx, t, `UPDATE task_cards SET available_at=clock_timestamp()+interval '30 seconds'
-    WHERE user_id=$1 AND reply_to_card_id=$2 AND status='pending'`, p.UserID, activity)
-			return
-		}
 		workspaceResult(ctx, t, p.UserID, session, result)
 	})
-	if folderNode != nil {
-		result, stale = a.applyFolderGrant(context.WithoutCancel(ctx), p, session, i.str("activity_id"), action, folderNode)
-		if stale {
-			cardStatus = "failed"
-		}
-	}
 	if update != nil {
 		sendUpdate(update)
 	}

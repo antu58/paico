@@ -12,6 +12,28 @@ import (
 	"time"
 )
 
+func localAccountHome(c config, id, engine string) (string, error) {
+	parent, err := privateStatePath(c.StateDir, workerSessionDir(c, id), true)
+	if err != nil {
+		return "", err
+	}
+	if err = ensureRouterDirectory(parent); err != nil {
+		return "", err
+	}
+	home := filepath.Join(parent, "home")
+	if err = ensureRouterDirectory(home); err != nil {
+		return "", err
+	}
+	src, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if err = removeProfile(parent, engine); err != nil {
+		return "", err
+	}
+	return home, copyCLIProfile(src, home, engine)
+}
+
 // Only the selected physical CLI inherits its own optional authentication.
 // Never add GitHub or provider credentials to safeEnv (Git, other engines).
 var cliKeys = map[string][]string{

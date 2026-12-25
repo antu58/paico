@@ -373,6 +373,7 @@ internal fun TaskCard(
                         Text(member, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
                     }
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
+                    if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
                     if (task.summary.isNotBlank() && task.summary != task.description)
                         Text(task.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
                     HorizontalDivider(color = linear.border)

@@ -291,9 +291,6 @@ func requireCardBudget(ctx context.Context, t *sql.Tx, user, root string) {
 }
 
 func (c callContext) delegationParent(ctx context.Context, t *sql.Tx) string {
-	if c.WorkspaceWriteMode == "milestone" {
-		return c.host.card.Parent
-	}
 	return turnCollaboration(ctx, t, c.Actor.UserID, c.Session, c.Turn)
 }
 

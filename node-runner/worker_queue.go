@@ -38,14 +38,13 @@ type workerQueue struct {
 	pending     []queuedWorker
 	reconciling map[string]workerCommandRecord
 	running     map[string]context.CancelCauseFunc
-	waiting     map[string]string
 	runningJobs map[string]protocol.Job // immutable manifests, including pre-fetch execution
 	steps       map[string]*workerSteps
 	canceled    map[string]bool
 }
 
 // Only the child step is interruptible by guidance. The outer job retains its
-// reservation, workspace, timeout, grants and single terminal writer.
+// reservation, directory, timeout and single terminal writer.
 type workerSteps struct {
 	q         *workerQueue
 	current   *queuedWorker
@@ -118,7 +117,6 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 		}
 		return
 	}
-	delete(q.waiting, j.ID)
 	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID})
 	q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending))
 }
@@ -205,7 +203,7 @@ func (q *workerQueue) launchLocked() {
 					}
 				}
 				if question != nil {
-					q.ask(j, question)
+					q.conn.questionWorker(j.ID, question)
 				}
 			}
 			frame := q.conn.TakeUnsent(j.ID)
@@ -227,22 +225,7 @@ func (q *workerQueue) launchLocked() {
 	}
 }
 
-func (q *workerQueue) ask(j protocol.Job, question *protocol.WorkerQuestionPayload) {
-	if target := taskTarget(j); q.config.shared == nil && target != "" {
-		state, err := loadCommandState(q.config, j.ID)
-		state.WaitingGrant = q.config.grant(target)
-		if err != nil || state.WaitingGrant == "" || saveCommandState(q.config, j.ID, state) != nil {
-			q.conn.finishWorker(j.ID, "failed", protocol.GrantRequired)
-			q.cleanup(j.ID)
-			return
-		}
-		q.trackWaiting(j.ID, state.WaitingGrant)
-	}
-	q.conn.questionWorker(j.ID, question)
-}
-
 func (q *workerQueue) cleanup(id string) {
-	delete(q.waiting, id)
 	// Only runner-owned sessions and skill references are disposable.
 	// Historical user worktrees and explicit task directories are never
 	// touched, even when a cancellation includes their path.
@@ -268,12 +251,11 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 	}
 	if stop := q.running[id]; stop != nil {
 		stop(nil)
-		return // wait for process exit before removing its files
+		return // Release private state only after process exit.
 	}
 	q.conn.Untrack(id)
 	q.cleanup(id)
 	q.completeCancel(id)
-
 }
 
 // Accept the command durably before emitting its ACK. Replay of an accepted
@@ -350,7 +332,6 @@ func (q *workerQueue) accept(m protocol.Message) error {
 			}
 		}
 	}
-	state.WaitingGrant = ""
 	key := m.CommandID
 	if key == "" {
 		key = "legacy:" + m.Type + ":" + decision
@@ -490,13 +471,6 @@ func (q *workerQueue) restoreCommands() error {
 				}
 			}
 			continue
-		}
-		if state.WaitingGrant != "" {
-			q.trackWaiting(id, state.WaitingGrant)
-			if !q.config.hasGrant(state.WaitingGrant) {
-				q.revokeWaiting(id)
-				continue
-			}
 		}
 		for _, r := range state.Records {
 			if r.CommandType != protocol.WorkerResume {

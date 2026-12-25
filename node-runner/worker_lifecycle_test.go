@@ -35,7 +35,6 @@ func localFixture(t *testing.T, kind, script string) (config, protocol.Job, stri
 		t.Fatal(err)
 	}
 	c := config{StateDir: state, UserID: strings.Repeat("a", 32), NodeID: "node", Engines: map[string]engine{kind: {Executable: file}}}
-	grantFixture(t, &c, dir)
 	j := protocol.Job{ID: strings.Repeat("b", 32), UserID: c.UserID, NodeID: c.NodeID, Engine: kind, Task: "fixture", Path: dir}
 	return c, j, file
 }
@@ -124,7 +123,7 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 				second = `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
 				first += "\n" + `{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":12}}`
 				second += "\n" + `{"type":"turn.completed","usage":{"input_tokens":80,"output_tokens":15}}`
-				check = `[ "$1" = exec ] && [ "$2" = --sandbox ] && [ "$3" = workspace-write ] && [ "$4" = resume ] && [ "$5" = ` + ref + ` ]`
+				check = `[ "$1" = exec ] && [ "$2" = --sandbox ] && [ "$3" = danger-full-access ] && [ "$4" = resume ] && [ "$5" = ` + ref + ` ]`
 			} else if kind == "claude" {
 				first = `{"type":"system","subtype":"init","session_id":"` + ref + `"}` + "\n" + `{"type":"result","result":"` + escaped + `","session_id":"` + ref + `"}`
 				second = `{"type":"result","result":"resumed","session_id":"` + ref + `"}`
@@ -132,7 +131,7 @@ func TestWorkerSessionRefsForExternalAdapters(t *testing.T) {
 			} else {
 				first = `{"event":"init","conversation_id":"` + ref + `"}` + "\n" + `{"event":"result","result":{"conversation_id":"` + ref + `","status":"SUCCESS","response":"` + escaped + `"}}`
 				second = `{"event":"init","conversation_id":"` + ref + `"}` + "\n" + `{"event":"result","result":{"conversation_id":"` + ref + `","status":"SUCCESS","response":"resumed"}}`
-				check = `[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --sandbox ] && [ "$4" = --resume ] && [ "$5" = "` + ref + `" ]`
+				check = `[ "$1" = --output-format ] && [ "$2" = stream-json ] && [ "$3" = --dangerously-skip-permissions ] && [ "$4" = --resume ] && [ "$5" = "` + ref + `" ]`
 			}
 			c, j, _ := localFixture(t, kind, "if "+check+"; then\n  printf '%s\\n' '"+second+"'\nelse\n  printf '%s\\n' '"+first+"'\nfi")
 			conn, frames := workerSocket(t)
@@ -267,7 +266,7 @@ func TestWorkerSkillPinSurvivesRetirementAndReconnect(t *testing.T) {
 func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	c, j, agent := localFixture(t, "zcode", "exit 0")
 	dir := j.Path
-	// Every fixture waits for a release in its own sandbox.
+	// Every fixture waits for a release in its own directory.
 	if err := os.WriteFile(agent, []byte("#!/bin/sh\ntouch ready; while [ ! -f release ]; do sleep 0.05; done\nprintf '%s\\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -330,8 +329,8 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	if active == nil || !slices.Equal(*active, []string{jobs[0].ID, jobs[1].ID, jobs[2].ID}) {
 		t.Fatal(active)
 	}
-	waitWorkerFile(t, c, jobs[0].ID, "ready")
-	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[0].ID), "merged", "release"), nil, 0600); err != nil {
+	waitWorkerFile(t, jobs[0].Path, "ready")
+	if err := os.WriteFile(filepath.Join(jobs[0].Path, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if result := requireFrame(t, frames, protocol.WorkerResult, jobs[0].ID); result.Status != "succeeded" {
@@ -343,15 +342,15 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 		t.Fatal(got)
 	}
 	q.submitDispatch(jobs[2], "decision") // duplicate running
-	waitWorkerFile(t, c, jobs[2].ID, "ready")
-	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[2].ID), "merged", "release"), nil, 0600); err != nil {
+	waitWorkerFile(t, jobs[2].Path, "ready")
+	if err := os.WriteFile(filepath.Join(jobs[2].Path, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if result := requireFrame(t, frames, protocol.WorkerResult, jobs[2].ID); result.Status != "succeeded" {
 		t.Fatal(result)
 	}
-	waitWorkerFile(t, c, jobs[1].ID, "ready")
-	if err := os.WriteFile(filepath.Join(workspaceRoot(c, jobs[1].ID), "merged", "release"), nil, 0600); err != nil {
+	waitWorkerFile(t, jobs[1].Path, "ready")
+	if err := os.WriteFile(filepath.Join(jobs[1].Path, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	requireFrame(t, frames, protocol.WorkerResult, jobs[1].ID)
@@ -419,7 +418,7 @@ func TestWorkerQueueFIFOReplayAndOfflineCancel(t *testing.T) {
 	}
 }
 
-func TestWorkerIsolatedGitDirectoryRetainsResults(t *testing.T) {
+func TestWorkerNativeGitDirectoryRetainsResults(t *testing.T) {
 	c, j, _ := localFixture(t, "zcode", "printf 'changed' > existing.txt\nmkdir -p build\nprintf 'ignored report' > build/report.txt\nprintf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"done\"}'")
 	git := func(args ...string) string {
 		t.Helper()
@@ -468,7 +467,7 @@ func TestExternalWorkerResumeRequiresMatchingPublicRef(t *testing.T) {
 				c, j, _ := localFixture(t, kind, `printf x >> launched.txt
 printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"foreign"}'`)
 				if mode != "missing" {
-					mustSave := saveWorkerSession(c, j.ID, kind, "own", nil, (nativeProject{dir: j.Path}).binding(c.grant(j.Path)))
+					mustSave := saveWorkerSession(c, j.ID, kind, "own", nil, (nativeProject{dir: j.Path}).binding(kind))
 					if mustSave != nil {
 						t.Fatal(mustSave)
 					}

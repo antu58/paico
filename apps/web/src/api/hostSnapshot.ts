@@ -1,5 +1,5 @@
 const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","operations_panels"] as const;
-const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","register_models","working_folders","move"] as const;
+const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","register_models","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
 const stages = ["host_required","first_pai_required","complete"] as const;
 export const hostDomains = ["onboarding","nodes","bots"];
@@ -165,7 +165,7 @@ function node(value: unknown) {
   const managed_models = cloud && n.managed_models === true;
   if (cloud) {
     if (!managed_models) caps.configure_chat = false;
-    caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.register_models = caps.working_folders = false;
+    caps.manage_cli = caps.probe_agents = caps.configure_agents = caps.register_models = false;
   }
   const agents = attached ? list(n.agents ?? [],agent) : [];
   const probes = attached && !cloud ? list(n.agent_probes ?? [],probe) : [];

@@ -97,13 +97,6 @@ func TestPiHostUsage(t *testing.T) {
 func TestPiHostPool(t *testing.T) {
 	c, d := piFixture(t)
 	(*c.discovery.probes)[0].Models = []protocol.AgentModelCapability{{ID: "model", SupportedThinkingLevels: []string{"high"}}}
-	if err := c.loadFolders(); err != nil {
-		t.Fatal(err)
-	}
-	folder := canonicalProjectPath(t.TempDir())
-	if err := c.changeFolders([]string{folder}, ""); err != nil {
-		t.Fatal(err)
-	}
 	a := piRun(t, c, d)
 	d.MessageID = "next"
 	if a != piRun(t, c, d) {
@@ -122,13 +115,7 @@ func TestPiHostPool(t *testing.T) {
 	}
 	for _, change := range []func(){
 		func() { d.MemoryMode = "read_only" }, func() { d.AllowedTools = []string{"read_memory_index"} },
-		func() { d.Input = []byte(`{"device_workspaces":[{"working_folders":["/a"]}]}`) },
 		func() { d.Model = "model" }, func() { d.Thinking = "high" },
-		func() {
-			if err := c.changeFolders(nil, folder); err != nil {
-				t.Fatal(err)
-			}
-		},
 		func() { d.EngineGeneration++ }, func() { c.UserID = "other" },
 		func() { c.toolbox.pi.invalidate(d.BotID, d.SessionID) },
 	} {
@@ -141,7 +128,7 @@ func TestPiHostPool(t *testing.T) {
 	for _, msg := range []string{"die-fixture", "stall-fixture", "cancel-stall-fixture"} {
 		before := piRun(t, c, d)
 		bad := d
-		bad.Input = []byte(fmt.Sprintf(`{"message":%q,"device_workspaces":[{"working_folders":["/a"]}]}`, msg))
+		bad.Input = []byte(fmt.Sprintf(`{"message":%q}`, msg))
 		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 		if msg == "cancel-stall-fixture" {
 			waiting := filepath.Join(c.StateDir, "cli-home", "waiting")

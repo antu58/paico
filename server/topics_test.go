@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/antu58/paico/packages/protocol"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 type topicTest struct{ *collaborationFixture }
@@ -182,7 +183,7 @@ func TestTopicTrajectory(t *testing.T) {
 				}
 				if sample == "relay" {
 					f.relay(t)
-					t.Log("topics.read → candidates → list → read → send(ask) → isolated conclusion; self-send rejected")
+					t.Log("topics.read → candidates → list → read → send; self-send rejected")
 					return
 				}
 				title := strings.Repeat("🌊", 60)
@@ -264,25 +265,11 @@ func (f topicTest) relay(t *testing.T) {
 	if !strings.Contains(body, "进度") || strings.Contains(body, "PROTECTED") || len([]rune(body)) > 900 {
 		t.Fatal("bad snippet")
 	}
-	starts := make(chan protocol.Message, 1)
-	queuePeers.Store(f.a, func(m protocol.Message, send func(protocol.Message) error) {
-		starts <- m
-		answer := strings.Repeat("完成", 300)
-		must(send(hostEnvelope(protocol.TurnFinish, m, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &answer})))
-	})
-	defer queuePeers.Delete(f.a)
 	args["message"] = "何时完成？"
 	args["ask"] = true
-	out := f.action("topics.send", args, 200)
-	if n := len([]rune(out["conclusion"].(string))); n == 0 || n > 240 {
-		t.Fatal("unbounded reply")
-	}
-	m := <-starts
-	var turn protocol.TurnStartPayload
-	must(json.Unmarshal(m.Payload, &turn))
-	if m.BotID != bot || len(turn.AllowedTools) != 0 || turn.MemoryMode != "" || len(turn.History) != 1 || !strings.Contains(string(turn.Input), "何时完成") {
-		t.Fatal("loop or history breach")
-	}
+	f.action("topics.send", args, 400)
+	delete(args, "ask")
+	f.action("topics.send", args, 200)
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input#>>'{topic_message,source_session_id}'=$2`, sid, f.origin)
 	args["session_id"] = f.origin
 	f.action("topics.send", args, 409)

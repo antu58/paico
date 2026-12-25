@@ -54,7 +54,10 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
 
   const names = { desktop: t("桌面", "Desktop"), documents: t("文稿", "Documents"), downloads: t("下载", "Downloads") };
   const name = (entry: FolderPermission) => entry.kind === "volume" ? entry.name : names[entry.kind];
-  const label = (entry: FolderPermission) => entry.status === "granted" ? t("已授权", "Authorized") : t("未授权", "Not authorized");
+  const label = (entry: FolderPermission) => ({
+    granted:t("已授权","Authorized"), denied:t("未授权","Not authorized"), unchecked:t("未检查","Not checked"),
+    missing:t("位置不存在","Not found"), error:t("检查失败","Check failed"),
+  })[entry.status] ?? t("未检查","Not checked");
   const title = t("macOS 系统权限", "macOS permissions");
   const checking = t("检查中…", "Checking…");
   const entries = result?.entries;
@@ -75,7 +78,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
       : <ul className="folder-permissions-list" aria-busy={!!busy}>
         {entries.map(entry => {
           const Icon = icons[entry.kind];
-          const denied = entry.status !== "granted";
+          const denied = entry.status === "denied";
           const action = denied ? t("如何开启", "How to allow") : t("查看详情", "Details");
           return <li key={entry.id}>
             <Icon size={18} aria-hidden/>
@@ -84,7 +87,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
               {busy === entry.id ? checking : <>
                 <button type="button" disabled={!!busy} className="folder-result"
                   title={action} aria-label={`${action} · ${name(entry)} · ${label(entry)}`} onClick={() => setSelected(entry.id)}>
-                  {denied ? <CircleAlert size={15} className="denied" aria-hidden/> : <CircleCheck size={15} className="granted" aria-hidden/>}
+                  {denied ? <CircleAlert size={15} className="denied" aria-hidden/> : entry.status === "granted" && <CircleCheck size={15} className="granted" aria-hidden/>}
                   {label(entry)}
                 </button>
               </>}

@@ -32,8 +32,7 @@ internal fun MessageResource.withPreviewTypes(fresh: MessageResource): MessageRe
 }
 
 internal fun filePreviewBlock(previous: Node?, current: Node?, online: Boolean): String? = when {
-    previous != null && (current == null || previous.owned == true && current.owned != true ||
-        !current.working_folders.containsAll(previous.working_folders)) -> "ACCESS_REVOKED"
+    previous != null && (current == null || previous.owned == true && current.owned != true) -> "ACCESS_REVOKED"
     !online || current?.online == false -> "NODE_OFFLINE"
     else -> null
 }

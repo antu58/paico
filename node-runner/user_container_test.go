@@ -286,8 +286,8 @@ func TestCodexOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 	for _, ref := range []string{"", "fixture-session"} {
 		j.SessionRef = ref
 		args := executionArguments(j, engine{}, nil, newCloudPathBoundary(c, sharedWorkspace{}))
-		for _, safe := range [][]string{args, executionArguments(j, engine{}, nil, nil)} {
-			flags := strings.Join(safe, " ")
+		{
+			flags := strings.Join(args, " ")
 			if !strings.Contains(flags, "workspace-write") || strings.Contains(flags, "danger-full-access") || strings.Contains(flags, "approval_policy") {
 				t.Fatal("unsafe host policy")
 			}
@@ -330,7 +330,7 @@ func TestAgyOuterSandboxOnlyInVerifiedUserContainer(t *testing.T) {
 		}
 		want = append(want, "--model", "fixture", "--effort", "medium")
 		printArg := "--print=\nTask:\n" + j.Task
-		if !slices.Contains(host, "--sandbox") || !slices.Equal(args, append(want, printArg)) {
+		if !slices.Contains(host, "--dangerously-skip-permissions") || !slices.Equal(args, append(want, printArg)) {
 			t.Fatal("unexpected non-container Agy policy")
 		}
 		project := nativeProject{agyProjectID: "fixture-project"}

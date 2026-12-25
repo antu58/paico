@@ -1523,7 +1523,7 @@ async function audit(origin,electron) {
         Object.assign(install.progress,{bytes:0,total:20});
         await page.locator('.rail button[aria-label="'+(dark?"Devices":"设备")+'"]').click();
         await page.locator(".device-node-card").filter({hasText:"Studio"}).click();
-        await visible(".working-folder");
+        await visible(".managed-cli");
         const ticket=page.waitForResponse(r=>r.url().endsWith("/session-ticket"));
         await page.locator(".managed-cli").filter({hasText:"Codex"}).getByRole("button",{name:dark?"Sign in":"登录",exact:true}).click();
         await ticket;
@@ -1538,7 +1538,7 @@ async function audit(origin,electron) {
         assert.equal(await page.locator("dialog .remote-terminal").isVisible(),false);
         assert(!/远程终端|Remote terminal/.test(await page.locator("dialog").innerText()));
         await page.evaluate(()=>{
-          const selectors=[".node-title-row",".node-more",".node-add-agent",".managed-cli",".working-folders",".device-tool",".device-tool button",".device-secrets","dialog",".device-tool-login"];
+          const selectors=[".node-title-row",".node-more",".node-add-agent",".managed-cli",".device-tool",".device-tool button",".device-secrets","dialog",".device-tool-login"];
           const initial=selectors.flatMap(s=>[...document.querySelectorAll(s)]);
           window.challenge=document.querySelector("dialog code");
           const metrics=window.events={checking:0,removed:0,added:0,closed:0};
@@ -1654,7 +1654,7 @@ async function audit(origin,electron) {
         console.log(prefix,"Agy progress",sampled);
         assert(sampled.frames>=40);
         assert(Object.values(sampled.changes).every(n=>n===0));
-        await page.evaluate(()=>{window.fixedPanels=[".device-secrets",".working-folders",".device-tool",".managed-cli"].map(s=>document.querySelector(s));});
+        await page.evaluate(()=>{window.fixedPanels=[".device-secrets",".device-tool",".managed-cli"].map(s=>document.querySelector(s));});
         await codex.locator(".agent-more").click();
         await shot(prefix+"-logout");
         const logout=page.waitForResponse(r=>r.url().endsWith("/cli/codex"));

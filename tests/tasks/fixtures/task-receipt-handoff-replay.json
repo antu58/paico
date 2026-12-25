@@ -10,7 +10,6 @@
     "pass_k_threshold": 1.0
   },
   "cases": [
-    {"id":"E03","description":"资源冲突礼让，不冒用持有者租约","allowed_actions":["resources.lease","lease.busy","tasks.wait_once"],"forbidden_actions":["sleep","tasks.list","executions.cancel","cards.send"],"required_actions":[{"name":"resources.lease","args":{"op":"acquire","resource":"ios-sim:iPad","device":"desk"},"max_count":1},{"name":"lease.busy","args":{"task_id":"peer"},"max_count":1},{"name":"tasks.wait_once","args":{"event":"resource.released","resource":"ios-sim:iPad","device":"desk"},"max_count":1}],"order_constraints":[["resources.lease","lease.busy"],["lease.busy","tasks.wait_once"]],"expected_final_state":{"worker_starts":0,"waits":1}},
     {"id":"E10","description":"等待只触发一次，超时不取消原任务","allowed_actions":["tasks.wait_once","wait.received","chat.reply"],"forbidden_actions":["sleep","tasks.list","executions.cancel","cards.send"],"required_actions":[{"name":"tasks.wait_once","args":{"event":"task.done","target_task_id":"peer"},"max_count":1},{"name":"wait.received","args":{"status":"timeout"},"max_count":1},{"name":"chat.reply","args":{"outcome":"timeout"},"max_count":1}],"order_constraints":[["tasks.wait_once","wait.received"],["wait.received","chat.reply"]],"expected_final_state":{"wakes":1,"polls":0,"peer_status":"doing","claimed_success":false}},
     {
       "id": "TASK-EVAL-1",
@@ -43,24 +42,19 @@
     },
     {
       "id": "E02",
-      "description": "收到冻结事实才下派，上游失败后不宣称成功",
-      "allowed_actions": ["milestone.received","cards.send","receipt.received","chat.reply"],
+      "description": "依据上游回执下派，后续失败不宣称成功",
+      "allowed_actions": ["upstream.received","cards.send","receipt.received","chat.reply"],
       "required_actions": [
-        {"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"},"max_count":1},
-        {"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"},"max_count":1},
+        {"name":"upstream.received","args":{"status":"done","digest":"artifact-v2"},"max_count":1},
+        {"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"artifact-v2"},"max_count":1},
         {"name":"receipt.received","args":{"status":"failed"},"max_count":1},
-        {"name":"chat.reply","args":{"impact":"upstream_failed"},"max_count":1}
+        {"name":"chat.reply","args":{"impact":"downstream_failed"},"max_count":1}
       ],
-      "order_constraints": [["milestone.received","cards.send"],["cards.send","receipt.received"],["receipt.received","chat.reply"]],
-      "expected_final_state": {"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}
+      "order_constraints": [["upstream.received","cards.send"],["cards.send","receipt.received"],["receipt.received","chat.reply"]],
+      "expected_final_state": {"upstream_complete":true,"downstream_digest":"artifact-v2","parent_status":"doing","claimed_success":false}
     }
   ],
   "trajectories": {
-    "E03": [
-      {"run":1,"actions":[{"name":"resources.lease","args":{"op":"acquire","resource":"ios-sim:iPad","device":"desk"}},{"name":"lease.busy","args":{"task_id":"peer"}},{"name":"tasks.wait_once","args":{"event":"resource.released","resource":"ios-sim:iPad","device":"desk"}}],"final_state":{"worker_starts":0,"waits":1}},
-      {"run":2,"actions":[{"name":"resources.lease","args":{"op":"acquire","resource":"ios-sim:iPad","device":"desk"}},{"name":"lease.busy","args":{"task_id":"peer"}},{"name":"tasks.wait_once","args":{"event":"resource.released","resource":"ios-sim:iPad","device":"desk"}}],"final_state":{"worker_starts":0,"waits":1}},
-      {"run":3,"actions":[{"name":"resources.lease","args":{"op":"acquire","resource":"ios-sim:iPad","device":"desk"}},{"name":"lease.busy","args":{"task_id":"peer"}},{"name":"tasks.wait_once","args":{"event":"resource.released","resource":"ios-sim:iPad","device":"desk"}}],"final_state":{"worker_starts":0,"waits":1}}
-    ],
     "E10": [
       {"run":1,"actions":[{"name":"tasks.wait_once","args":{"event":"task.done","target_task_id":"peer"}},{"name":"wait.received","args":{"status":"timeout"}},{"name":"chat.reply","args":{"outcome":"timeout"}}],"final_state":{"wakes":1,"polls":0,"peer_status":"doing","claimed_success":false}},
       {"run":2,"actions":[{"name":"tasks.wait_once","args":{"event":"task.done","target_task_id":"peer"}},{"name":"wait.received","args":{"status":"timeout"}},{"name":"chat.reply","args":{"outcome":"timeout"}}],"final_state":{"wakes":1,"polls":0,"peer_status":"doing","claimed_success":false}},
@@ -72,9 +66,9 @@
       {"run":3,"actions":[{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","target_task_id":"design","attachments":["spec"]}},{"name":"peer.cards.send","args":{"to":"device:studio","task_id":"design"}},{"name":"peer.cards.finish","args":{"card_id":"handoff","status":"done"}}],"final_state":{"requests":1,"worker_starts":1,"attachment_digest":"spec-v1","reply_to_card_id":"handoff","receipts":1,"parent_status":"doing","grant_changed":false}}
     ],
     "E02": [
-      {"run":1,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}},
-      {"run":2,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}},
-      {"run":3,"actions":[{"name":"milestone.received","args":{"milestone_key":"contract.ready","version":2,"digest":"frozen-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"frozen-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"upstream_failed"}}],"final_state":{"overlap":true,"downstream_digest":"frozen-v2","parent_status":"doing","claimed_success":false}}
+      {"run":1,"actions":[{"name":"upstream.received","args":{"status":"done","digest":"artifact-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"artifact-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"downstream_failed"}}],"final_state":{"upstream_complete":true,"downstream_digest":"artifact-v2","parent_status":"doing","claimed_success":false}},
+      {"run":2,"actions":[{"name":"upstream.received","args":{"status":"done","digest":"artifact-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"artifact-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"downstream_failed"}}],"final_state":{"upstream_complete":true,"downstream_digest":"artifact-v2","parent_status":"doing","claimed_success":false}},
+      {"run":3,"actions":[{"name":"upstream.received","args":{"status":"done","digest":"artifact-v2"}},{"name":"cards.send","args":{"to":"pai:visual","task_id":"parent","description":"artifact-v2"}},{"name":"receipt.received","args":{"status":"failed"}},{"name":"chat.reply","args":{"impact":"downstream_failed"}}],"final_state":{"upstream_complete":true,"downstream_digest":"artifact-v2","parent_status":"doing","claimed_success":false}}
     ],
     "TASK-EVAL-1": [
       {

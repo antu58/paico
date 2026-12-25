@@ -85,10 +85,6 @@ Web 和 Electron 共用[会话时间线与停止契约](../../docs/okf/services/
 
 桌面侧栏、手机运行明细与设备维护见[客户端契约](../../docs/okf/services/多端客户端形态.md)。
 
-## 工作文件夹授权卡（766）
-
-在 `apps/web` 执行 `npm test -- src/api/workspaceAction.test.ts src/components/NodeView.test.tsx src/api/remote.test.ts src/App.test.tsx -t 'folder grant|all paths|working folders|workspace action|dedicated workspace configuration'`。检查 20 项完整纯文本、异常字段、从任务定位原卡、版本与提交白名单、丢响应只回读，以及 Electron 编辑期间合并目录变化和清空。真实联调只用隔离账号和临时目录。异端同意后，保持桌面本机设备页打开，检查目录自动出现，撤销到最后一项时列表清空，拒绝或写入失败时不增加目录。
-
 ## 测试与构建
 
 在 `apps/web/` 下执行：

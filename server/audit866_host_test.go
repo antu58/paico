@@ -27,7 +27,7 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
 	must(err)
 	exe := filepath.Join(dir, "managed")
 	must(os.WriteFile(exe, []byte("#!"+node+"\n"+`
- const {tools,contracts,results,input}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\n').at(-1));
+ const {contracts,results,input}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\n').at(-1));
  const call=(tool,args)=>({tool,args});
  const result=(()=>{`+script+`})();
  console.log(JSON.stringify({result:result?JSON.stringify(result):"done"}));
@@ -135,9 +135,7 @@ func TestAudit866HostHandoff(t *testing.T) {
 	}
 	f.a.collaborationDispatcher().runJob(ctx, j)
 	auditHost(t, next(protocol.TurnStart), next, fmt.Sprintf(`const card_id="%s"
- return [call("cards.milestone",{card_id,milestone_key:"contract.ready",version:1,digest:"a".repeat(64),summary:"frozen"}),
- call("cards.finish",{card_id,status:"done",summary:"accepted"})][results.length]`, j.ID), "", "")
-	f.fact("SELECT FROM task_events WHERE event_type='milestone' AND activity_id=$1", j.ID)
+return [call("cards.finish",{card_id,status:"done",summary:"accepted"})][results.length]`, j.ID), "")
 	f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND target_session_id=$2 HAVING count(*)=1", j.ID, f.origin)
 	f.fact("SELECT FROM items WHERE id=$1 AND summary='updated' AND status='doing'", j.Task)
 	r, _ := f.claim()

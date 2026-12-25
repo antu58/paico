@@ -112,7 +112,7 @@ final class FilePreview {
               state.transportAccount?.user_id == account else { return "ACCESS_REVOKED" }
         let current = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
         guard state.networkAvailable != false, current?.online != false else { return "NODE_OFFLINE" }
-        if let device, current == nil || current?.working_folders != device.working_folders ||
+        if let device, current == nil ||
             (device.owned == true && current?.owned != true) { return "ACCESS_REVOKED" }
         return nil
     }

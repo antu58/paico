@@ -80,7 +80,7 @@ struct HostDevice: Decodable, Equatable {
     struct Capabilities: Decodable, Equatable {
         let chat, memory_read, worker, move: Bool?
         var register_models: Bool?
-        fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat, working_folders: Bool?
+        fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat: Bool?
     }
     struct Agent: Decodable, Equatable {
         let id, engine, name, auth_status: String
@@ -220,7 +220,6 @@ struct HostSnapshot: Equatable {
                     node.capabilities?.configure_chat = false
                 }
                 node.capabilities?.probe_agents = false
-                node.capabilities?.working_folders = false
                 node.agent_probes = nil
                 node.agents = node.agents?.filter { $0.engine == "managed" }.map {
                     var agent = $0

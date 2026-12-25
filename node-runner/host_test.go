@@ -88,10 +88,10 @@ case "$1" in
  *failure-empty*) echo '{"result":"  "}'; exit 0;;
  *failure-exit*) echo 'never-return' >&2; exit 7;;
  *memory_upkeep*friday*T-123*|*memory_upkeep*T-123*friday*)
- case "$input" in *'SOUL.md'*'MEMORY.md'*'"read_memory_index","remember_fact","forget_fact"'*) ;; *) exit 43;; esac
+ case "$input" in *'SOUL.md'*'MEMORY.md'*'"memory","memory.remember","memory.forget"'*) ;; *) exit 43;; esac
  case "$input" in
  *'"staged":true'*) echo '{"result":"done"}';;
- *) echo '{"result":"{\"tool\":\"remember_fact\",\"args\":{\"fact\":\"Friday digest\"}}"}';;
+ *) echo '{"result":"{\"tool\":\"memory.remember\",\"args\":{\"fact\":\"Friday digest\"}}"}';;
  esac
  exit 0;;
  esac

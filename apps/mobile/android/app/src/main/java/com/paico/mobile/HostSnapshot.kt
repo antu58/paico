@@ -27,7 +27,7 @@ internal data class HostProbe(
 internal data class HostCapabilities(
     val chat: Boolean, val memoryRead: Boolean, val worker: Boolean, val manageCli: Boolean,
     val probeAgents: Boolean, val configureAgents: Boolean, val configureChat: Boolean,
-    val workingFolders: Boolean, val move: Boolean, val registerModels: Boolean = false
+    val move: Boolean, val registerModels: Boolean = false
 )
 
 internal data class HostNode(
@@ -191,7 +191,7 @@ private fun JsonObject.hostNode(): HostNode {
     val capabilities = HostCapabilities(caps.allows("chat"), caps.allows("memory_read"), caps.allows("worker"),
         editable && caps.allows("manage_cli"), editable && caps.allows("probe_agents"),
         editable && caps.allows("configure_agents"), editable && caps.allows("configure_chat"),
-        editable && caps.allows("working_folders"), caps.allows("move"), editable && caps.allows("register_models"))
+        caps.allows("move"), editable && caps.allows("register_models"))
     val agents = if (!attached) emptyList() else rows("agents").map {
         HostAgent(it.text("id").also { key -> require(key.matches(hostRecordId)) }, it.text("engine"), it.str("name"),
             it.flag("enabled"), it.flag("ready"), it.str("auth_status"), if (editable) it.str("model") else "",

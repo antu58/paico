@@ -677,27 +677,6 @@ struct NodeDetail: View {
                         DeviceModelDefaults(host: host)
                     }
 
-                    if node.isOwnedPersistentDevice, preview ? node.type == "desktop" : host?.capabilities?.working_folders == true {
-                        VStack(alignment: .leading, spacing: 10) {
-                            DeviceHelpHeading(title: p.text("工作文件夹授权", "Working folders"),
-                                label: p.text("工作文件夹使用说明", "About working folders"),
-                                question: p.text("派派能在哪里启动任务？", "Where can Pai start tasks?"),
-                                message: p.text("派派只能在已添加的工作文件夹内启动任务。访问受系统保护的位置时，可能还需另行授权。", "Pai can start tasks only in folders you add. Access to protected locations may require additional system permissions."))
-                            SkiffGroupedCard {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(node.working_folders ?? [], id: \.self) { path in
-                                        Text(path).foregroundStyle(SkiffTheme.ink)
-                                    }
-                                    Text(p.text("请在这台电脑上选择文件夹", "Select folders on this computer."))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                }
-                                .font(.system(size: 13))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(14)
-                            }
-                        }
-                    }
-
                     if !node.isBrowser, ["desktop", "server"].contains(node.type) {
                         DeviceSecretsSection(node: node)
                     }
@@ -727,8 +706,8 @@ struct NodeDetail: View {
                                 DeviceHelpHeading(title: p.text("智能体", "Agents"),
                                     label: p.text("智能体使用说明", "About agents"),
                                     question: p.text("智能体有什么用？", "What do agents do?"),
-                                    message: p.text("启用智能体后，派派就能使用这台电脑工作，比如运行程序、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
-                                                "Enable an agent so Pai can run programs or organize files on this computer. To work with its files, add the relevant work folder on that computer first."))
+                                    message: p.text("智能体按当前系统账号权限直接操作文件。停止任务不会撤销修改。",
+                                                    "Agents edit files with this account’s permissions. Stopping a task won’t undo changes."))
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {

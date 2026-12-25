@@ -39,12 +39,12 @@ func Test665CloudQuotaHiddenEvenWithCachedNode(t *testing.T) {
 	}
 }
 
-func TestWorkingFoldersReadOnly(t *testing.T) {
+func TestHomeMetricsPrivate(t *testing.T) {
 	for _, typ := range []string{"ios", "android", "cloud", "server", "desktop"} {
 		for _, owner := range []bool{true, false} {
-			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(protocol.NodeMetrics{UserHome: "/Users/demo", WorkingFolders: []string{"/demo"}})}
+			row := map[string]json.RawMessage{"device_type": mustJSON(typ), "owned": mustJSON(owner), "metrics": mustJSON(map[string]any{"user_home": "/Users/demo", "working_folders": []string{"/demo"}})}
 			cleanNodeRow(row)
-			if (len(row["working_folders"]) != 0) != (owner && (typ == "desktop" || typ == "server")) || strings.Contains(string(row["metrics"]), "/demo") {
+			if len(row["working_folders"]) > 0 || strings.Contains(string(row["metrics"]), "/demo") {
 				t.Fatal(typ, owner)
 			}
 		}
@@ -170,7 +170,6 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		recoverHTTP(http.HandlerFunc(a.nodeSocket)).ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	}))
 	defer wsServer.Close()
-	var connectionID string
 	connect := func(nid, typ, osVersion string, engines []string, metrics *protocol.NodeMetrics, quotas map[string]*protocol.AgentQuota) *websocket.Conn {
 		t.Helper()
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(wsServer.URL, "http", "ws", 1), nil)
@@ -184,7 +183,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		}
 		must(ws.WriteJSON(registration))
 		if typ == "desktop" {
-			connectionID = readHostRegistration(t, ws).ConnectionID
+			readHostRegistration(t, ws)
 		} else if readAgentProbeFrame(t, ws).Type != "registered" {
 			t.Fatal("mobile registration failed")
 		}
@@ -204,19 +203,12 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		if err := ws.WriteJSON(protocol.Message{Type: "heartbeat", Metrics: metrics, AgentQuotas: quotas}); err != nil {
 			t.Fatal(err)
 		}
-		if len(metrics.WorkingFolders) == 0 {
-			var invalidation protocol.Message
-			if err := ws.ReadJSON(&invalidation); err != nil || invalidation.Type != protocol.HostInvalidate || invalidation.ConnectionID != connectionID {
-				t.Fatalf("missing folder revocation before heartbeat: %s %v", invalidation.Type, err)
-			}
-		}
 		var reply protocol.Message
 		if err := ws.ReadJSON(&reply); err != nil || reply.Type != "heartbeat" {
 			t.Fatalf("heartbeat not acknowledged %+v %v", reply, err)
 		}
 	}
 	m.Disks = []protocol.Disk{{ID: "vol-0123456789abcdef12345678", Name: "System", TotalBytes: 100, UsedBytes: telemetryPtr(int64(40)), FreeBytes: telemetryPtr(int64(60))}}
-	m.WorkingFolders = []string{"/demo/Project", "invalid\npath"}
 	m.CPUPercent = telemetryPtr(91.0)
 	q.Windows[0].UsedPercent = telemetryPtr(22.0)
 	heartbeat(m, map[string]*protocol.AgentQuota{"codex": q, "agy": agyQuota, "claude": q})
@@ -259,7 +251,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 					t.Fatal("mobile metrics exposed")
 				}
 			case "device":
-				if cleared && len(row["working_folders"]) > 0 || !cleared && string(row["working_folders"]) != `["/demo/Project"]` || strings.Contains(string(row["metrics"]), "working_folders") {
+				if len(row["working_folders"]) > 0 || strings.Contains(string(row["metrics"]), "working_folders") {
 					t.Fatal("working folder projection mismatch", string(row["working_folders"]))
 				}
 				if string(row["os_version"]) != `"Ubuntu 24.04.1 LTS"` {

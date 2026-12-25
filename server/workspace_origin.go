@@ -78,7 +78,7 @@ func (c callContext) pass() turnPass {
 		p.upkeep, p.audience = true, originMemory
 	case c.Permission == "full" && c.origin() == originOwner && !background && (c.WorkspaceWriteMode == "" || c.WorkspaceWriteMode == "none"):
 		p.workspace, p.readOnly, p.audience = true, true, originOwner
-	case p.bound && (c.WorkspaceWriteMode == "milestone" || c.WorkspaceWriteMode == "wait_once") && c.Collaboration && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.Kind == c.WorkspaceWriteMode:
+	case p.bound && c.WorkspaceWriteMode == "wait_once" && c.Collaboration && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.Kind == c.WorkspaceWriteMode:
 		p.mode, p.internal, p.execute = c.WorkspaceWriteMode, true, true
 	case p.bound:
 		p.direct = !background && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct"
@@ -173,9 +173,6 @@ func (c callContext) workspaceLive(ctx context.Context, q querier) bool {
 	case "wait_once":
 		return exists(ctx, q, "SELECT"+activeSession+" AND "+workbenchSession+` AND EXISTS(SELECT FROM task_events w JOIN items i ON (i.user_id,i.id,i.epoch)=(w.user_id,w.task_id,w.epoch)
              WHERE w.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND w.activity_id=$6 AND w.event_type='wait.claimed' AND i.status IN `+taskActive+")", append(c.liveArgs(), c.host.card.Collaboration)...)
-	case "milestone":
-		return exists(ctx, q, "SELECT"+milestoneFrom+milestoneLive+" AND c.user_id=$1 AND c.id=$2 AND s.bot_id=$3 AND s.id=$4 AND s.active_turn_id=$5",
-			c.Actor.UserID, c.host.card.Collaboration, c.Bot, c.Session, c.Turn)
 	case "continuation":
 		origin, kind, _ := continuationSource(ctx, q, c)
 		return origin == c.RootOrigin && (kind == "device_result") == c.AllowOwnerWorkerMemorySave
@@ -198,7 +195,7 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 	if !call.pass().bound || bindIngress(ctx, t, call) {
 		return
 	}
-	if call.host != nil && call.host.card != nil && (call.host.card.Kind == "milestone" || call.host.card.Kind == "wait_once") {
+	if call.host != nil && call.host.card != nil && call.host.card.Kind == "wait_once" {
 		call.RootOrigin, call.WorkspaceWriteMode, call.SourceTaskID = originOwner, call.host.card.Kind, call.host.card.Task
 		requireWorkspaceTurn(ctx, t, *call)
 		return

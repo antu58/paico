@@ -55,7 +55,7 @@ export function allowedTools(grant){
     if(names.has("dispatch_worker")){
       fields.local_path=S;
       if(names.has("list_secrets"))fields.secret_refs={type:"array",items:S};
-      hints.push("device[:name](files)");
+      hints.push("device[:name](local_path defaults to user_home; edits immediate)");
     }
     if(fields.local_path||names.has("send_to_bot")){
       fields.attachments={type:"array",items:S};
@@ -74,7 +74,7 @@ export function allowedTools(grant){
     add(op.backend,op.description,op.properties,op.required);
   }
   if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
-    add("find_actions",names.has("request_folder_grant")?vocabulary.request_folder_grant:"",{query:S},["query"]);
+    add("find_actions","",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
@@ -82,7 +82,6 @@ export function allowedTools(grant){
 
 const domains={
   executions:"设备执行 设备任务 运行中 活跃 排队 worker executions",
-  working_folders:"文件夹 目录 桌面 folder directory desktop ~/",
   skills:"技能 推荐 skill",mcp_servers:"MCP 服务 server",
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 环境变量 secret password credential environment",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
@@ -109,7 +108,6 @@ function schema(grant,op){
     const targets=Object.keys(cardTargets).filter(k=>cardBackend(names,k==="pai"?"pai:name":k));
     const allowed=new Set(["to","description",...targets.flatMap(k=>cardTargets[k].fields)]);
     if(!names.has("list_secrets"))allowed.delete("secret_refs");
-    if(!names.has("resource_lease"))allowed.delete("lease_id");
     for(const k of Object.keys(properties))if(!allowed.has(k))delete properties[k];
     properties.to={...properties.to,pattern:"^("+targets.map(k=>cardTargets[k].pattern).join("|")+")$"};
     description+=" "+
@@ -134,9 +132,7 @@ export function findActions(grant,query,lookup){
     if(!availableAction(grant,names,op))continue;
     const [domain,verb]=action.split(".");
     available.add(domain);
-    // A folder intent is more specific than a file match (文件夹 contains 文件).
     const score=action===q?100:q===op.label||q===op.label_en.toLowerCase()?8:
-      domain==="working_folders"&&(match(domains[domain])||q==="workspace"||q==="access"||q.includes("workspace access"))?7:
       (match(domain+" "+domains[domain])?4:0)+
       (match(verb+" "+(aliases[verb]??""))?2:0);
     if(score)hits.push({score,action,inputSchema:schema(grant,op)});
@@ -367,11 +363,6 @@ async function responseText(response,clean,preserveTaskPaths,searchResponse,pres
       const failure={};
       for(const key of ["code","reason","suggested_action","engine","node_name"]){
         if(typeof parsed[key]==="string")failure[key]=clean(parsed[key]).split(/[\r\n]/,1)[0].replace(/\bcookie\s*[:=].*/i,"[redacted]").slice(0,256);
-      }
-      if(preserveTaskPaths&&parsed.code==="folder_grant_required"&&parsed.action==="request_folder_grant"&&typeof parsed.local_path==="string"){
-        failure.local_path=clean(parsed.local_path,{preserveProjectPaths:true});
-        failure.action=vocabulary[parsed.action];
-        failure.node_id=clean(parsed.node_id);
       }
       return {...toolResult(JSON.stringify(failure),true),structuredContent:failure};
     }
@@ -604,7 +595,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["resource_lease","wait_once","send_topic","steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
+      if(["wait_once","send_topic","steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -618,12 +609,12 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       const workbench=response.ok&&preserveOwnerProjectPaths(scope);
       const preserveMemory=response.ok&&name==="read_memory_index"&&privateMemory(scope)&&
         (workbench||scope.permission==="memory_upkeep"||scope.permission==="full");
-      const preserveTaskPaths=name==="dispatch_worker"&&grantedNames(scope).has("request_folder_grant")&&preserveOwnerProjectPaths(scope)||
+      const preserveTaskPaths=
         workbench&&["devices.list","executions.inspect","executions.list","cards.send","cards.finish",
         "tasks.list","tasks.create","tasks.update","tasks.read_report"].includes(action);
       const result=await responseText(response,redact,preserveTaskPaths,workbench&&name==="search_workspace",preserveMemory,name==="call_mcp_tool",name==="dispatch_worker");
       const closedSchedule=scope.rootOrigin==="schedule"&&action==="tasks.update"&&args.status==="done";
-      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)))turn.committedCard=true;
+      if(response.ok&&!result.isError&&(closedSchedule||["ask_task","send_to_bot","dispatch_worker","reply_collaboration","reference_files","propose_transfer","publish_artifact","trigger_update"].includes(name)))turn.committedCard=true;
       if(name==="dispatch_worker"&&response.status===202&&!result.isError){
         const data=JSON.parse(result.content[0].text.replace(/^HTTP 202: /,""));
         if(data.accepted===true && data.activity){

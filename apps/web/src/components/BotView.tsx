@@ -199,14 +199,14 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
   const [custom,setCustom]=useState("");const [path,setPath]=useState("");const [busy,setBusy]=useState(false);
   const options=route.options||[];
   const node=route.status==="ready"?route.node_id:selected.find(id=>options.some(n=>n.id===id&&n.online))||route.node_id;
-  const folderHost=useHostValue(()=>api.hosts?.deviceDisplay?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.working_folders));
+  const folderHost=useHostValue(()=>api.hosts?.deviceDisplay?.nodes.find(n=>n.node_id===node && n.online && n.capabilities.worker && ["desktop","server"].includes(n.device_type)));
   useEffect(()=>setPath(""),[node]);
   useEffect(()=>{setSelected(route.status==="ready"&&route.node_id?[route.node_id]:[]);setPath("");},[route.status,route.node_id]);
   const t=(zh:string,en:string)=>lang==="en"?en:zh;
   const run=async(action:()=>Promise<boolean>)=>{setBusy(true);try{await action();}finally{setBusy(false);}};
   return <div className="question-card">
     {route.status!=="ready"&&options.length>0&&<QuestionOptions field={{id:"execution_node",label:t("选择设备","Choose a device"),mode:"single",options:options.map(n=>({id:n.id,label:nodeNameForId(nodes,n.id,n.name,lang),online:n.online,recommended:n.recommended})),custom_input:false}} selected={selected} setSelected={value=>{setSelected(value);setPath("");}} custom={custom} setCustom={setCustom} disabled={disabled||busy} lang={lang}/>}
-    {folderHost&&<Field label={t("工作文件夹（可选）","Working folder (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
+    {folderHost&&<Field label={t("起始目录（可选）","Starting directory (optional)")}><input value={path} onChange={e=>setPath(e.target.value)} disabled={disabled||busy}/></Field>}
     <div className="actions">
       {(node||route.node_id)&&<button className="secondary" onClick={()=>openNode(node||route.node_id!)}>{t("查看设备","View device")}</button>}
       {!disabled&&<button className="secondary ghost" disabled={busy} onClick={()=>void run(cancel)}>{t("取消","Cancel")}</button>}
@@ -1027,10 +1027,10 @@ export function BotView({
                     </CanvasResource>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
-                      card={m.question_card} status={m.card_status} blocked={m.grant_blocked} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
-                        (m.question_card.workspace_action?.action!=="grant_working_folders" && (disabled || Boolean(running)))}
+                      card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
+                        disabled || Boolean(running)}
                       submit={(choice,onError)=>mutate({...ref!,type:"workspace.action.answer",session_id:session.session_id,proposal_id:m.question_card!.workspace_action!.proposal_id,
-                        expected_version:m.question_card!.workspace_action!.action==="grant_working_folders"?m.question_card!.revision:undefined,choice},onError)}/>}
+                        choice},onError)}/>}
                     {!workspace && !question && m.question_card?.kind==="worker-decision" && m.question_card.worker_decision &&
                       <WorkerDecisionQuestion status={m.card_status} key={m.question_card.worker_decision.question_id}
                         card={{...m.question_card.worker_decision,node_name:nodeNameForId(state.nodes,m.question_card.worker_decision.node_id,m.question_card.worker_decision.node_name||"",lang)}}

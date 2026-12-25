@@ -104,15 +104,9 @@ func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatP
 	}
 	// Bind the verified host scope, not model-supplied identity. Start a
 	// fresh in-memory RPC session; only the process and static profile stay hot.
-	var input struct {
-		Workspaces json.RawMessage `json:"device_workspaces"`
-	}
-	if json.Unmarshal(d.Input, &input) != nil {
-		return nil, os.ErrInvalid
-	}
 	selection := d.TurnEngine
 	selection.MessageID = ""
-	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools, input.Workspaces})
+	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools})
 	key := hash(raw)
 	var profile [3]os.FileInfo
 	for i, name := range []string{"auth.json", "models.json", "settings.json"} {

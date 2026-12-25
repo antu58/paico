@@ -283,7 +283,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const session=s.sessions.find(x=>x.session_id===a.session_id);
       const message=session?.messages.find(m=>matchesWorkspaceAction(m,a));
       const card=message?.question_card, proposal=card?.workspace_action;
-      if(!session||!proposal||proposal.action==="grant_working_folders"||!validWorkspaceAction(card))
+      if(!session||!proposal||!validWorkspaceAction(card))
         throw new RemoteRequestError("No pending workspace action",409);
       let next=s;
       if(a.choice==="confirm"){

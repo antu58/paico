@@ -257,7 +257,7 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 		require(ok && !slices.Contains(paths[:idx], file) && localFileText(file, 2048), 400, "invalid file selection")
 		src := resourceSource{Activity: i.str("worker_id"), Path: file, Stamp: stamp}
 		src.authorize(ctx, a.db, p, c.Session, node)
-		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root}})
+		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root, Activity: src.Activity}})
 		t, r := out.Transfer, out.Resource
 		name := file[strings.LastIndexAny(file, "/\\")+1:]
 		require(t != nil && r != nil && t.FileName == name && protocol.ValidUploadName(name) && transferHash.MatchString(t.SHA256) && transferHash.MatchString(r.Identity) && t.FileSize >= 0 && int64(len(r.Chunks)) == (t.FileSize+protocol.ResourceChunk-1)/protocol.ResourceChunk, 409, "INTERRUPTED: invalid snapshot")
@@ -345,7 +345,7 @@ func (a *app) streamResource(ctx context.Context, p actor, rec *resourceRecord, 
 func (a *app) streamResourceRange(ctx context.Context, p actor, rec *resourceRecord, idx int, start, end int64, write func([]byte)) {
 	src, item := rec.Sources[idx], rec.Card.Items[idx]
 	n := a.checkResource(ctx, p, rec, idx)
-	req := protocol.ResourceRPC{Op: "inspect", Root: src.Root, Path: src.Path, Identity: src.Identity}
+	req := protocol.ResourceRPC{Op: "inspect", Root: src.Root, Activity: src.Activity, Path: src.Path, Identity: src.Identity}
 	chunks := src.Chunks
 	if len(chunks) == 0 { // Pre-preview cards, empty files and transfers.
 		out := resourceRPC(ctx, n, protocol.Message{Resource: &req})

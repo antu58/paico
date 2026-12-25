@@ -175,8 +175,6 @@ func recoverHTTP(next http.Handler) http.Handler {
 				switch e := v.(type) {
 				case hostError:
 					e.write(w)
-				case folderAccessError:
-					jsonOut(w, 403, e)
 				case executionRouteError:
 					jsonOut(w, 409, map[string]any{"error": e.route.Message, "code": strings.ToUpper(e.route.Status), "execution_route": e.route, "failure": e.failure})
 				case versionConflict:
@@ -604,7 +602,6 @@ func (a *app) routes() []route {
 	add("GET", base+"/workers", "listWorkers", a.workers)
 	add("GET", base+"/workers/{id}", "getWorker", a.workers)
 	add("POST", base+"/workers/{id}/cancel", "cancelWorker", a.cancelWorker)
-	add("POST", base+"/workers/{id}/review", "workerReview", a.workerReview)
 	add("GET", base+"/workers/{id}/skills/{skill}/{version}", "downloadSkill", a.downloadSkill)
 	add("POST", base+"/bots/{id}/retry-setup", "retryBotSetup", a.retrySetup)
 	add("POST", base+"/bots/first", "createFirstPai", a.firstPai)

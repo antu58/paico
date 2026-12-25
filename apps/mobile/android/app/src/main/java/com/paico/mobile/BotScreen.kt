@@ -789,8 +789,7 @@ private fun Chat(
                                                     message = message,
                                                     card = card,
                                                     action = card.workspace_action,
-                                                    canSubmit = message.pendingWorkspaceAction && (if (card.workspace_action.grantsFolders)
-                                                        model.toolNetworkAvailable else !model.isGenerating(conversation) && !model.busy),
+                                                    canSubmit = message.pendingWorkspaceAction && !model.isGenerating(conversation) && !model.busy,
                                                     status = message.card_status
                                                 )
                                                 card.kind == "worker-decision" -> card.worker_decision?.let { decision ->
@@ -1294,21 +1293,11 @@ private fun WorkspaceActionCard(
     model: AppModel, sessionId: String, message: Message, card: QuestionCard, action: WorkspaceAction,
     canSubmit: Boolean, status: String?
 ) {
-    val grant = action.grantsFolders
-    val deadline = if (grant) card.deadline else null
-    var overflow by remember(card, LocalDensity.current) { mutableStateOf(false) }
-    var expired by remember(deadline) { mutableStateOf(deadline != null && deadline <= Instant.now()) }
-    LaunchedEffect(deadline, status) {
-        if (deadline != null && status == null && !expired) {
-            delay((deadline.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0) + 1)
-            expired = true
-        }
-    }
-    val settledStatus = status?.takeUnless { !grant && it == "pending" } ?: if (expired) "expired" else null
+    val settledStatus = status?.takeUnless { it == "pending" }
     val owner = model.activeRepository
     val error = model.workspaceActionErrors[action.proposal_id to card.revision]
     val inFlight = message.id in model.workspaceActionsInFlight
-    val heading = if (grant) model.t("授权工作文件夹", "Allow access to working folders") else workspaceActionHeading(model, card, action)
+    val heading = workspaceActionHeading(model, card, action)
     val answer: (String) -> Unit = { choice -> model.answerWorkspaceAction(owner, sessionId, message, choice) }
     Surface(shape = LinearTokens.lg, color = linear.panel) {
         Column(Modifier.fillMaxWidth().testTag("workspace-action-${action.proposal_id}").padding(16.dp),
@@ -1320,32 +1309,9 @@ private fun WorkspaceActionCard(
                     itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(heading, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (!grant && settledStatus != null) LinearStatus(cardStatusText(model, settledStatus))
+                    if (settledStatus != null) LinearStatus(cardStatusText(model, settledStatus))
                 }
-                if (grant) {
-                    Text(model.t("后续任务仍可访问这些文件夹，可在「设备」中撤销。不会额外授予 macOS 系统权限。",
-                        "Future tasks can still access these folders. Revoke access in Devices. No extra macOS permissions are granted."),
-                        style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
-                    Text(model.t("设备", "Device"), style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
-                    Text(action.node_name)
-                    Text("ID  ${action.target_id}", style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                    Text(model.t("用途", "Purpose"), style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
-                    Text(action.reason, style = MaterialTheme.typography.bodyMedium)
-                    Text(model.t("工作文件夹（${action.paths.size}）", "Working folders (${action.paths.size})"),
-                        style = MaterialTheme.typography.labelMedium, color = linear.muted, modifier = Modifier.padding(top = 6.dp))
-                    action.paths.forEachIndexed { index, path ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${index + 1}.", color = linear.muted, style = MaterialTheme.typography.bodyMedium)
-                            Text(path, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                                onTextLayout = { if (it.hasVisualOverflow) overflow = true })
-                        }
-                    }
-                    if (settledStatus != null) Text(when (settledStatus) {
-                        "confirmed" -> model.t("已同意，授权结果见设备回执", "Approved. See the device receipt for the result.")
-                        "denied" -> model.t("已拒绝", "Declined")
-                        else -> model.t("已失效", "Expired")
-                    }, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
-                } else if (action.affected_members.isNotEmpty()) {
+                if (action.affected_members.isNotEmpty()) {
                     Text(
                         model.t("涉及的派派：", "Affected Pais: ") + action.affected_members.joinToString(model.t("、", ", ")),
                         style = MaterialTheme.typography.bodySmall,
@@ -1370,18 +1336,17 @@ private fun WorkspaceActionCard(
                     )
                 }
             }
-            if (overflow) Text(model.t("无法完整显示目录，暂不能授权。", "Cannot show every path in full. Access cannot be granted."), color = linear.danger)
-            else if (settledStatus == null && (!grant || error == null)) {
+            if (settledStatus == null) {
                 val enabled = canSubmit && !inFlight
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LinearSecondaryButton(style = SecondaryStyle.Ghost,
                         onClick = { answer("cancel") }, enabled = enabled,
                         modifier = Modifier.sizeIn(minWidth = 78.dp, minHeight = 48.dp).testTag("workspace-action-cancel-${action.proposal_id}")
-                    ) { Text(if (grant) model.t("拒绝全部", "Decline all") else model.t("取消", "Cancel")) }
+                    ) { Text(model.t("取消", "Cancel")) }
                     LinearPrimaryButton(
                         onClick = { answer("confirm") }, enabled = enabled,
                         modifier = Modifier.sizeIn(minWidth = 78.dp, minHeight = 48.dp).testTag("workspace-action-confirm-${action.proposal_id}")
-                    ) { Text(if (grant) model.t("同意全部", "Allow all") else model.t("确认", "Confirm")) }
+                    ) { Text(model.t("确认", "Confirm")) }
                     if (inFlight) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.6.dp, color = linear.secondary)
                 }
             }
@@ -1527,9 +1492,9 @@ private fun ConversationExecutionCard(model: AppModel, sessionId: String, messag
             else if (candidates.isEmpty()) Text(model.t("暂无可用设备", "No available devices"), color = linear.danger)
             else Choice(model.t("设备", "Device"), nodeId, candidates, { nodeId = it; path = "" }, enabled = !model.busy)
             val allowPath = if (model.preview) model.workspace.nodes.any { it.node_id == nodeId && it.isPhysical }
-                else snapshot?.nodes?.get(nodeId)?.capabilities?.workingFolders == true
+                else snapshot?.nodes?.get(nodeId)?.let { it.canWork && it.deviceType in setOf("desktop", "server") } == true
             if (allowPath) {
-                Field(path, { path = it }, model.t("执行目录（选填）", "Execution directory (optional)"), enabled = !model.busy)
+                Field(path, { path = it }, model.t("起始目录（选填）", "Starting directory (optional)"), enabled = !model.busy)
             }
             if (route.status in setOf("agent_unavailable", "node_offline")) {
                 LinearTextButton(onClick = { model.page = Page.Nodes }) { Text(model.t("检查设备", "Check devices")) }

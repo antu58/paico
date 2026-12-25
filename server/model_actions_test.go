@@ -57,7 +57,13 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 			use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 409)
 			callPlatform(t, a, "PATCH", "/api/v1/tasks/T-001", "updateTask", `{"status":"doing"}`, false, 200)
 		}
-		row := use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 200)
+		var row map[string]any
+		if s == "needs-you" {
+			use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 400)
+			row = use("cards.send", map[string]any{"task_code": "T-001", "to": "owner", "description": "Continue?"}, 200)
+		} else {
+			row = use("tasks.update", map[string]any{"task_code": "T-001", "status": s}, 200)
+		}
 		if row["code"] != "T-001" || row["status"] != s {
 			t.Fatal(row)
 		}

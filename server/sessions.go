@@ -337,7 +337,6 @@ const settledHandoff = deviceHandoff + `
 	    WHERE (d.user_id,d.session_id,d.task_id,d.task_epoch)=(r.user_id,r.origin_session_id,r.task_id,r.task_epoch)
 	     AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
 	     AND CASE WHEN d.kind='worker-decision' THEN d.target_id=r.id
-	              WHEN d.target_kind='working-folder-grant' THEN d.turn_id=$2 AND d.target_id=r.node_id
 	              ELSE d.turn_id=$2 END)
 	  ))`
 

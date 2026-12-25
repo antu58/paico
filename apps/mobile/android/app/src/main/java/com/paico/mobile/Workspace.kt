@@ -129,8 +129,7 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
                 val alias: String = "", val tools: List<DeviceTool> = emptyList(),
-                val node_update: NodeUpdate? = null, val update_status: String? = null,
-                val working_folders: List<String> = emptyList()) {
+                val node_update: NodeUpdate? = null, val update_status: String? = null) {
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
@@ -166,8 +165,7 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                     ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty(),
-                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null },
-                row.get("working_folders")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty())
+                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null })
         }
     }
 }
@@ -381,19 +379,9 @@ data class BotCollaboration(val id: String, val title: String, val status: Strin
 private fun JsonObject.plain(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
 private val invisible = Regex("""[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]""")
 private fun String.visible() = isNotBlank() && !invisible.containsMatchIn(this)
-private fun grantPath(path: String): Boolean {
-    if (!path.visible() || path != path.trim() || path.toByteArray().size > 2048) return false
-    val drive = path.length > 2 && path[0].lowercaseChar() in 'a'..'z' && path[1] == ':'
-    val root = if (drive) path.drop(2).replace('\\', '/') else path
-    return root.startsWith('/') && '\\' !in root && ':' !in root && root.drop(1).split('/').all {
-        it.isNotEmpty() && it != ".." && it != "." && (!drive || it.trimEnd(' ', '.') == it)
-    }
-}
-
 data class WorkspaceAction(val proposal_id: String, val action: String, val target_id: String,
                            val affected_members: List<String> = emptyList(), val node_name: String = "",
                            val paths: List<String> = emptyList(), val reason: String = "") {
-    val grantsFolders get() = action == "grant_working_folders"
     companion object {
         fun from(row: JsonObject) = WorkspaceAction(
             row.plain("proposal_id"), row.plain("action"), row.plain("target_id"), row.strings("affected_members"),
@@ -416,14 +404,9 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
     val validAction: Boolean get() {
         val a = workspace_action ?: return false
         if (kind != "workspace-action" || !a.proposal_id.visible() || !a.target_id.visible()) return false
-        if (!a.grantsFolders) return a.action in setOf("trigger_update", "disable_device_agent", "update_skill", "delete_skill") &&
+        return a.action in setOf("trigger_update", "disable_device_agent", "update_skill", "delete_skill") &&
             target_kind.isEmpty() && (target_id.isEmpty() || target_id == a.target_id) &&
             a.paths.isEmpty() && a.node_name.isEmpty() && a.reason.isEmpty()
-        return target_kind == "working-folder-grant" && target_id == a.target_id && target_id != "cloud" &&
-            validHostNodeId(target_id) && a.node_name.visible() && revision != null && revision > 0 && deadline != null &&
-            task_id?.visible() == true && activity_id?.visible() == true && (decision_id == null || decision_id == activity_id) &&
-            a.reason.visible() && a.reason.codePointCount(0, a.reason.length) <= 300 &&
-            a.paths.size in 1..20 && a.paths.distinct().size == a.paths.size && a.paths.all(::grantPath)
     }
     val deadline get() = expires_at?.let { runCatching { Instant.parse(it).also { date -> date.toEpochMilli() } }.getOrNull() }
     companion object {
@@ -598,13 +581,11 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     }
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
-        val terminal = if (question_card?.workspace_action?.grantsFolders == true) setOf("confirmed", "denied", "expired")
-            else if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
+        val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
         return if (status in terminal) copy(card_status = status) else this
     }
     val pendingWorkspaceAction get() = isPendingCard && bound && role == "assistant" && execution_route == null &&
-        question_card?.validAction == true && (question_card.workspace_action?.grantsFolders != true ||
-            card_status == null && question_card.deadline?.isAfter(Instant.now()) == true)
+        question_card?.validAction == true
     val pendingWorkerDecision get() = isPendingCard && question_card?.kind == "worker-decision" && question_card.worker_decision?.actionable == true
     fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "attachments" to attachments,
@@ -1023,12 +1004,7 @@ class Repository(
         val proposalId = requireNotNull(message.question_card?.workspace_action?.proposal_id)
         require(sessionId.isNotBlank() && message.pendingWorkspaceAction && choice in setOf("confirm", "cancel"))
         val fields = message.decisionFields("workspace-action", json("proposal_id" to proposalId, "choice" to choice))
-        val grant = message.question_card.workspace_action.grantsFolders
-        if (grant) fields.addProperty("expected_version", message.question_card.revision)
-        val response = objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST", fields)
-        if (grant) require(response.plain("session_id") == sessionId && response.plain("proposal_id") == proposalId &&
-            response.str("status") == if (choice == "confirm") "confirmed" else "denied")
-        return response
+        return objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST", fields)
     }
     suspend fun cancelCollaboration(id: String) { request("/collaborations/${enc(id)}/cancel", "POST", json()) }
     suspend fun cancelWorker(workerId: String) {

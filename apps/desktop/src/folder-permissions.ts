@@ -136,14 +136,6 @@ export class FolderPermissions {
     };
   }
 
-  // Main-process startup only. Renderer IPC cannot initiate a batch probe.
-  startup() {
-    if (this.deps.platform !== "darwin") return;
-    this.pending = this.pending.then(async () => {
-      for (const target of await this.targets()) await this.probe(target);
-    }).catch(() => {});
-  }
-
   async list(): Promise<FolderPermissionsResult> {
     await this.pending;
     if (this.deps.platform !== "darwin") return this.snapshot([]);

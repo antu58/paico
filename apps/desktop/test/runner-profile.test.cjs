@@ -7,6 +7,19 @@ const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
 const { runnerProfile } = require("../dist/runner-profile.js");
 const { claimSetupHint } = require("../dist/desktop-settings.js");
 
+test("a legacy folder binding alone identifies the account without reading its contents", t => {
+  const { userData, cleanup } = resolveDesktopTestUserData();
+  t.after(cleanup);
+  const user = "b".repeat(32), node = "old-desktop";
+  const key = createHash("sha256").update(["one",user,node].join("\0")).digest("hex");
+  const legacy = join(userData,"node-state",user,"working-folders");
+  mkdirSync(legacy,{recursive:true});
+  writeFileSync(join(legacy,key+".json"),"invalid old data");
+  writeFileSync(join(userData,"runner-settings.json"),JSON.stringify({node_id:node}));
+  assert.notEqual(runnerProfile(userData,"two",user).node_id,node);
+  assert.equal(runnerProfile(userData,"one",user).node_id,node);
+});
+
 test("same account ID at two gateways cannot claim another host or setup hint", t => {
   const { userData, cleanup } = resolveDesktopTestUserData();
   t.after(cleanup);

@@ -78,13 +78,9 @@ export interface DesktopBridge {
   toolboxStatus?(user:string,node:string):Promise<AgentCapability[]>;
   onTransferResult?(listener:(event:{message:string;record?:Transfer})=>void):()=>void;
   serverSettings(): Promise<ServerSettings>;
-  workingFoldersList?(user: string): Promise<string[]>;
-  workingFoldersAdd?(user: string): Promise<string[]>;
-  workingFoldersRemove?(user: string,path: string): Promise<string[]>;
   onFolderPermissionsChanged?(listener: () => void): () => void;
   folderPermissionsList?(): Promise<FolderPermissionsResult>;
   folderPermissionCheck?(id: string): Promise<FolderPermissionsResult>;
-  folderPermissionsAuthorizeAll?(): Promise<FolderPermissionsResult>;
   openSystemPrivacySettings?(target: SystemPrivacyTarget): Promise<void>;
   updateUI?(locale?: "zh" | "en", release?: string): Promise<void>;
   updateState?(): Promise<UpdateState>;

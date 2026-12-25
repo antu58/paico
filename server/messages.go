@@ -68,7 +68,6 @@ var messageEN = map[string]string{
 	"云电脑不支持远程扫描":                        "Remote scanning is unavailable on Cloud Computer.",
 	"设备离线，未授权":                          "The device is offline. No access was granted.",
 	"设备已重新连接，请重新申请":                     "The device reconnected. Request access again.",
-	"请更新客户端以核对工作文件夹":                    "Update PaiCo to review the working folders.",
 	"请更新电脑端":                            "Update PaiCo on the computer.",
 	"设备离线":                              "The device is offline.",
 	"设备连接已变更":                           "The device connection changed.",

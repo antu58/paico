@@ -186,7 +186,6 @@ extension HostPage {
                      "model":agent.model ?? "", "thinking":agent.thinking ?? ""] as [String:Any]
                 }
                 if node.capabilities?.manage_cli != true { nodes[i]["agent_probes"] = nil }
-                if node.capabilities?.working_folders != true { nodes[i]["working_folders"] = nil }
             }
         }
         root["nodes"] = nodes

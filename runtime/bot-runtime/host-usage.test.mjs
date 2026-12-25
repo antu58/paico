@@ -14,7 +14,7 @@ for(const engine of ['pi-agent','codex','claude','gemini']){
     const executable=join(cwd,'agent');
     writeFileSync(executable,`#!${process.execPath}
 const {results}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
-const text=results.length?'ok':JSON.stringify({tool:'list_tasks',args:{}});
+const text=results.length?'ok':JSON.stringify({tool:'tasks.list',args:{}});
 const send=row=>console.log(JSON.stringify(row));
 switch('${engine}'){
   case 'pi-agent':

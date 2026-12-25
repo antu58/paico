@@ -106,15 +106,15 @@ it("disposes visible or pending content on close, offline, account and conversat
 
 it("clears stale content on workspace access revocation and reauthorizes after recovery",async()=>{
   const node={node_id:"n",name:"Mac",type:"device" as const,agents:[],online:true,owned:true};
-  const show=(folders:string[])=>act(async()=>root.render(
+  const show=(owned:boolean)=>act(async()=>root.render(
     <MessageResource card={{schema:1,id:"c",title:"",rev:1,kind:"files",items:[file]}} body=""
-      client={client} update={()=>{}} nodes={[{...node,working_folders:folders}]} zh={false}/>));
-  await show(["grant"]);
+      client={client} update={()=>{}} nodes={[{...node,owned}]} zh={false}/>));
+  await show(true);
   await click("Preview");
   expect(host.querySelector("h1")).toBeTruthy();
-  await show([]);
+  await show(false);
   expect(host.querySelector(".resource-preview")).toBeNull();
-  await show(["grant"]);
+  await show(true);
   preview.mockRejectedValueOnce(Error("ACCESS_REVOKED"));
   await click("Preview");
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Access revoked");

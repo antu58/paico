@@ -67,7 +67,7 @@ func resourceParent(c config, req *protocol.ResourceRPC) (*os.Root, string, erro
 	if err != nil || !filepath.IsLocal(rel) || protectedTaskPath(rel) {
 		return nil, "", os.ErrPermission
 	}
-	if c.shared == nil && (c.blockedFolder(path) || c.grant(base) == "" && !(filepath.Dir(path) == base && c.selectedFile(path, nil))) {
+	if c.shared == nil && (c.blockedFolder(path) || req.Activity == "" && (filepath.Dir(path) != base || !c.selectedFile(path, nil))) {
 		return nil, "", os.ErrPermission
 	}
 	actual, err := filepath.EvalSymlinks(base)
@@ -102,6 +102,10 @@ func resourceParent(c config, req *protocol.ResourceRPC) (*os.Root, string, erro
 		root.Close()
 		if e != nil {
 			return nil, "", e
+		}
+		if child, err := next.Stat("."); err != nil || !os.SameFile(st, child) {
+			next.Close()
+			return nil, "", os.ErrPermission
 		}
 		root = next
 	}
@@ -168,9 +172,8 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if err != nil || !os.SameFile(st, opened) {
 		return "FILE_CHANGED"
 	}
-	generation := c.grant(r.Root)
 	allowed := func() bool {
-		return c.shared != nil || generation != "" && c.grant(r.Root) == generation || c.selectedFile(r.Path, opened)
+		return c.shared != nil || r.Activity != "" || c.selectedFile(r.Path, opened)
 	}
 	if !allowed() {
 		return "ACCESS_REVOKED"
@@ -194,7 +197,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		out.Resource = &protocol.ResourceRPC{Identity: stamp, Chunks: chunks}
 		out.Transfer = &protocol.Transfer{FileName: name, FileSize: size, SHA256: sum}
 	case "reveal":
-		if c.shared != nil || c.folders == nil || !validID.MatchString(m.RequestID) {
+		if c.shared != nil || c.files == nil || !validID.MatchString(m.RequestID) {
 			return "ACCESS_REVOKED"
 		}
 		out.Resource = &protocol.ResourceRPC{Identity: stamp}
@@ -230,9 +233,9 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		return "FILE_CHANGED"
 	}
 	if r.Op == "reveal" {
-		c.folders.Lock()
-		c.folders.reveal = localReveal{m.RequestID, time.Now().Add(15 * time.Second), *r}
-		c.folders.Unlock()
+		c.files.Lock()
+		c.files.reveal = localReveal{m.RequestID, time.Now().Add(15 * time.Second), *r}
+		c.files.Unlock()
 	}
 	return ""
 }

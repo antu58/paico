@@ -157,7 +157,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 | 方法/路径（均以 /api/v1 开头，需 skiff.access） | 请求和响应 |
 | --- | --- |
-| GET /tasks | 可选 `bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和历史 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[]}` |
+| GET /tasks | 可选 `bot_id,session_id,task_id,task_code,status`；默认 active（所有未完成），in_progress 仅查 doing、needs-you 和 blocked，all 含历史；可单查 planned/todo/doing/needs-you/done/canceled/blocked，返回 `{tasks:[]}` |
 | POST /tasks | 主人新建 `{title,description?,done_means?,status?,client_request_id?}`，默认 planned，也可 todo 或 doing；同账号同键重放返回同一任务，改变内容返回 409；201 Task |
 | PATCH /tasks/{id} | `{title?,description?,summary?,done_means?,status?,expected_version?}`；200 Task。标题必填时非空，标题、描述、摘要分别最多 120、8000、4000 个 Unicode 码点 |
 | POST /tasks/{id}/start | planned 或 todo 置 doing，已 doing 时幂等，其余状态 409；不派工 |
@@ -172,10 +172,10 @@ Task 字段：`id,code,bot_id,bot_name,session_id,session_title,title,descriptio
 | Core 任务接口 | 参数与约束 |
 | --- | --- |
 | list_tasks | `bot_id?,status?,session_id?,current_session_only?,task_id?,task_code?`；status 同 GET /tasks；`current_session_only:true` 使用当前授权会话，和显式 session_id 不一致返回 400。IM 和 Webhook 不授予此操作 |
-| list_tasks 概览 | `overview:true` 可按派派、会话过滤，`limit` 默认 50、上限 100，以 `next_cursor` 续传 `cursor`。返回活跃任务及仍有设备执行、有效待决或待审包的任务，`total/running/queued/pending/reviews` 按授权全量统计，任务行列 `decision_ids/review_ids`；单行证据过多按任务 ID 续页合并。只读，无正文，不按任务状态推断设备在跑。 |
+| list_tasks 概览 | `overview:true` 可按派派、会话过滤，`limit` 默认 50、上限 100，以 `next_cursor` 续传 `cursor`。返回活跃任务及仍有设备执行、有效待决的任务，`total/running/queued/pending` 按授权全量统计，任务行列 `decision_ids`；单行证据过多按任务 ID 续页合并。只读，无正文，不按任务状态推断设备在跑。 |
 | create_task | `title,description?,summary?,status?`；201 Task，负责派派、会话来自当前 Core 授权；默认 doing，可选 planned 或 todo 排队 |
 | update_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status`；仅负责派派，blocked 只读，终态只能由主人通过 reopen 命令重开 |
-| ask_task | `task_id` 或 `task_code`、`question`、可选 `options` 与 `expected_version`，返回带原卡活动的 Task |
+| cards.send(to="owner")（兼容 ask_task） | `task_id` 或 `task_code`、`description`（旧接口为 `question`）、可选 `options` 与 `expected_version`，返回带原卡活动的 Task |
 | executions.list / executions.inspect | 主人直发轮查本会话的设备执行、任务、目标和实时进度。activity 为设备执行 ID |
 | executions.cancel / executions.steer | 仅本账号、本派派、本会话。取消排队、执行或待决工作；引导仅对排队和执行生效。待决返回 waiting_user，须由主人处理原卡或明确取消；已结束返回终态与安全摘要。引导不授予权限，不改变父任务、设备和工作区 |
 | run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。只能关联 doing，须先开始 |
@@ -199,7 +199,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭显式父任务。
 
-[一次性派工](dispatch_task.go)仅针对主人聊天中设备派工自动创建的当代任务。活动、回执、等待、租约与评审均结束后，全部成功记为 `done`，失败或取消记为 `canceled` 并保留原因。明确继续推进、转为计划或待办后改为手动结项；不追溯无来源标记的旧任务。
+[一次性派工](dispatch_task.go)只结算主人聊天自动创建的当代任务。活动、回执、待决与等待结束后，成功为 `done`，失败为 `blocked` 并显示失败摘要，主动取消为 `canceled`。明确继续推进或转为计划、待办后由主人或负责派派结项。
 
 宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
 
@@ -237,17 +237,9 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 主人确认时在同一事务校验会话、指定卡片及提议、受影响派派/技能版本及设备在途执行，再执行；拒绝只取消；已变化的技能或目标令卡片失效（409 + expired），关停出现新的执行任务则 409 并保留待确认。响应 `{session_id,proposal_id,status:"confirmed"|"canceled"|"expired",text}`。重复确认 409；消息关联持久化决策，失败或重启不会丢失。SSE `question.updated` / `message.created` / `session.updated` 通知补同步，处理后重算 needs_you。四端均使用专用确认卡和端点，保留历史卡终态。
 
-#### 工作文件夹申请
+#### 实体设备起始目录
 
-主人工作台直发的 `device_workspaces` 和 `lookup_nodes` 按本人设备提供 `user_home`、`working_folders`。`~` 按目标设备的用户主目录展开，申请卡和实际派工使用绝对路径。未授权的目录在派工前拒绝，返回 `folder_grant_required`，主人直发回执含目标 `local_path`、`node_id` 和可用的申请动作。
-
-仅主人工作台直发轮次可申请。skiff MCP 的 `find_actions` 可按「工作文件夹」「添加目录」「桌面」或 `folder` 发现 `working_folders.request_grant`，由 `use_action` 调用；Host v1 直接使用 `request_folder_grant`。`node_id` 是本人在线实体电脑或自建服务器的精确 ID，缺省为当前宿主；不支持云电脑。必填 `paths`（1–20 个已有目录，绝对路径或 `~/` 开头，展开后每个不超过 2048 字节，规范化后去重）和 `reason`（1–300 字）。调用只生成一张 15 分钟有效的确认卡，返回 202 与 `{status:"needs-you",node_id,task_id,activity_id}`。外部 IM、Webhook、定时任务和回执轮次无权申请。
-
-原卡 `kind="workspace-action"`、`target_kind="working-folder-grant"`，`workspace_action={proposal_id,action:"grant_working_folders",target_id,node_name,paths,reason}`。沿用上述确认接口，同意时须带 `expected_version=revision`（初版 1），防止不展示目录的旧端误批。不接收客户端回传的路径。拒绝为 `denied`；离线、换代、过期或重复决定返回 409，不下发指令。
-
-文件夹授权卡在原轮生成期间即可提交；同意与拒绝只接受第一次有效决定，回执等原轮释放会话后处理。派工轮提交时已有终态设备回执的，不再追加等待正文，流以无消息 ID 的完成事件结束。主人工作台同派派、同会话的嵌套设备回执只在最后一个有效分支结算时展示完整结论，不自动结束父任务。
-
-确认提交后，Core 向原代节点发一次[批量授权](../node-runner/README.md#本机工作文件夹授权)。节点确认落盘才返回 `confirmed`；本机拒绝或结果不明返回 409 与 `status:"failed"` 和 `text`，不重发。卡片终态表示主人的决定，写入结果另有会话消息。确认与拒绝均经原任务回执唤醒派派；`node.updated` 驱动本人工作台重读 `working_folders`。
+实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 可为绝对路径或 `~/` 路径；省略时由设备取实际用户家目录，不是托管工具的私有 HOME。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。主人直发轮次通过 `devices.list` 按需读取 `user_home`。旧显式审阅参数返回错误，不转为直写。
 
 ### 派派档案
 
@@ -311,7 +303,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。身份规则、SOUL.md 与已提交 MEMORY.md 在宿主独立重注，不参与整理。段内固定契约、身份、热页基线和摘要排在动态状态前，新增记忆追加到尾部；换段、授权变化、改口撤回、引擎变更或宿主重建时重新锚定。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
 
-仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点，ask 可选）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id,ask,conclusion?}`；提问使用无工具、无记忆的单跳宿主轮次，仅回传最多 240 码点结论。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id}`，只转贴，不启动问答轮次。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
 
 ## 对话、提问卡片与执行路由
 
@@ -336,7 +328,6 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,node_id?,account_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
 | GET /workers；GET /workers/{id} | Worker 记录含 `user_id,id,task_id,bot_id,user_subject,session_id?,message_id?,node_id,engine,model,thinking,task,local_path,status,log_summary,created_at,updated_at,skills`；`log_summary` 仅保存终态答复或失败原因（最多 8 KiB），运行中为空 |
-| POST /workers/{id}/review | 仅主人，`id` 即包 ID。派工指定 `delivery_mode:"review_only"` 与授权 `local_path`，要求支持隔离交付的在线物理设备。传 `{"action":"inspect"}` 读回基线、版本、代次、有效期及增改删前后模式和摘要；小文本附限长脱敏 diff，隐藏路径、二进制或已漂移内容不提供正文。传 `action:apply` 或 `discard` 须回传 `version` 与 `epoch`。已处置、过期、换代、撤权或冲突均拒绝，不自动重试。 |
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
@@ -401,7 +392,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 QuestionCard 支持 `kind,title,name,description,fields`；字段 `mode` 为 single 或 multiple，`options` 可选 `reason/online/agent_count`，`custom_input` 可补充输入。事项与明确执行在对应会话确认。
 
-ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点优先使用 `default_worker_model`，未设置时使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 是本次任务的设备目录提示，Core 按 POSIX 或 Windows 绝对路径语法及实体机工作文件夹快照核验，设备独立校验存在性、授权代次与原生权限，并按原生项目主目录执行。
+ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/update_required/updating，含目标设备、引擎、模型、强度与提示。根据显式指定、唯一设备或最近成功设备选择；无匹配时请求确认。物理节点优先使用 `default_worker_model`，未设置时使用 `default_worker_engine` 和节点 Agent 配置。不读取派派或请求的遗留配置；不可用或离线时 options 返回可在线执行的目标设备，卡内改选后重新确认。`local_path` 为可选的[实体设备起始目录](#实体设备起始目录)。
 
 ## Skills、Items、连接器
 

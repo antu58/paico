@@ -61,7 +61,7 @@ func checkHostProjection(t *testing.T, f *agentProbeFixture) {
 				t.Fatalf("%s %s host projection incomplete", source, key)
 			}
 			caps, _ := row["capabilities"].(map[string]any)
-			for _, cap := range []string{"chat", "memory_read", "worker", "manage_cli", "probe_agents", "configure_agents", "configure_chat", "working_folders", "move"} {
+			for _, cap := range []string{"chat", "memory_read", "worker", "manage_cli", "probe_agents", "configure_agents", "configure_chat", "move"} {
 				if caps[cap] != (cap != "move") {
 					t.Fatalf("%s %s missing/wrong %s", source, key, cap)
 				}

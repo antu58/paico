@@ -13,12 +13,12 @@ import (
 	"time"
 )
 
-func TestHostWorkerRevoke(t *testing.T) {
+func TestHostWorkerNative(t *testing.T) {
 	for _, engine := range []string{"claude", "codex", "gemini", "agy"} {
-		t.Run(engine, func(t *testing.T) { hostWorkerRevoke(t, engine) })
+		t.Run(engine, func(t *testing.T) { hostWorkerNative(t, engine) })
 	}
 }
-func hostWorkerRevoke(t *testing.T, engine string) {
+func hostWorkerNative(t *testing.T, engine string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
 	}
@@ -95,16 +95,16 @@ func hostWorkerRevoke(t *testing.T, engine string) {
 	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
 	api.call(a.plainChat, "POST", bot, string(mustJSON(map[string]string{"message": "dispatch", "session_id": session, "client_message_id": "dispatch"})), "", 202)
 	for deadline := time.Now().Add(10 * time.Second); ; {
-		if exists(ctx, a.db, `SELECT FROM workers WHERE node_id='E2' AND bot_id=$1 AND local_path=$2 AND status='failed' AND log_summary LIKE '%folder_grant_required%'`, bot, root) {
+		if exists(ctx, a.db, `SELECT FROM workers WHERE node_id='E2' AND bot_id=$1 AND local_path=$2 AND status='succeeded'`, bot, root) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("revoke failed: %s", many(ctx, a.db, `SELECT node_id,status,left(log_summary,100) FROM workers`))
+			t.Fatalf("native dispatch failed: %s", many(ctx, a.db, `SELECT node_id,status,left(log_summary,100) FROM workers`))
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if _, e := os.Stat(filepath.Join(root, "started")); !os.IsNotExist(e) {
-		t.Fatal("revoked Worker published its private copy")
+	if _, e := os.Stat(filepath.Join(root, "started")); e != nil {
+		t.Fatal(e)
 	}
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='accepted by Core'`, session)

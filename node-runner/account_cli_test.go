@@ -113,8 +113,7 @@ func TestAccountCLIWorkers(t *testing.T) {
 			}
 			script := `set -eu
 grep -q fixture-private "$HOME/` + rel + `"
-grep -q skiff "$HOME/` + workerMCPPath[engine] + `"
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node "$HOME/.paico/mcp.cjs" | grep -q read_device_rules
+test ! -e "$HOME/.paico/mcp.cjs"
 case "$*" in *--thinking*|*--effort*)exit 3;; *"--model chosen"*) ;; *) exit 4;; esac
 echo "private diagnostics" >&2
 if test -e "$HOME/history";then

@@ -83,7 +83,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Metrics: &protocol.NodeMetrics{WorkingFolders: []string{"/tmp/fixture"}}, Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
 		readHostRegistration(t, conn)
 		return conn
 	}
@@ -336,9 +336,9 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "stale"})
 	heartbeat()
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
-	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Failure: protocol.ExecutionFailure("folder_grant_required", 0, false)})
+	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Failure: protocol.ExecutionFailure("invalid_directory", 0, false)})
 	heartbeat()
-	wait("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='failed' AND w.log_summary LIKE '%[folder_grant_required] %' AND w.pending_question_id IS NULL AND d.status='revoked' AND NOT s.needs_you", worker)
+	wait("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='failed' AND w.log_summary LIKE '%[invalid_directory] %' AND w.pending_question_id IS NULL AND d.status='revoked' AND NOT s.needs_you", worker)
 	// A 33rd question must terminate before it creates an unanswerable card.
 	session, turn, worker = dispatch("device")
 	read("dispatch")
@@ -358,7 +358,6 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	// A second personal node answers and resumes using the same durable protocol.
 	connectRemote, closeRemote := reauditSocket(t, a, p, "claude")
 	remote := connectRemote("remote")
-	exec(ctx, db, `UPDATE agent_nodes SET metrics=metrics||'{"working_folders":["/tmp/fixture"]}'::jsonb WHERE id='remote'`)
 	defer closeRemote(remote, "remote")
 	session, turn, worker = dispatch("remote")
 	if !a.finishPlainChat(p, session, turn, "已提交远端", "", true) {

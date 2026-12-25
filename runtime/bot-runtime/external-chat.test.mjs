@@ -200,7 +200,7 @@ const emit=(text,thinking="fixture reasoning")=>{
     }
     if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","send_card"])assert.ok(names.includes(name),name);
   }
-  assert.match(read("AGENTS.md"),/memory\.remember/);assert.equal(read("CLAUDE.md"),read("AGENTS.md"));
+  assert.match(read("AGENTS.md"),/MEMORY\.md/);assert.equal(read("CLAUDE.md"),read("AGENTS.md"));
   assert.ok(kernel.includes("You are Pai"));
   assert.ok(prompt.includes('"name":"fixture Bot"'));
   assert.ok(prompt.includes("fixture persona"));
@@ -606,7 +606,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(await exists(join(dir(key),"external-history",config[engine])),false);
       const workspace=join(dir(key),"bot-workspace"),rules=join(workspace,"AGENTS.md");
       assert.equal((await lstat(rules)).mode&0o777,0o400);
-      assert.match(await readFile(rules,"utf8"),/memory\.remember/);
+      assert.match(await readFile(rules,"utf8"),/MEMORY\.md/);
       assert.equal(await readFile(join(workspace,"CLAUDE.md"),"utf8"),await readFile(rules,"utf8"));
       await wait(()=>usage.length>=2);
       assert.deepEqual(await ok("/chat",body),first);

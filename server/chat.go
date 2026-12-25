@@ -20,9 +20,6 @@ func runtimeToolHints(ctx context.Context, t querier, payload map[string]any, us
 		user, bot, session, turn).Scan(&connectors, &received, &main))
 	payload["internal_chat"], payload["is_main"] = main.Valid, main.Bool
 	payload["has_connectors"], payload["has_received_collaborations"] = connectors, received
-	if received {
-		payload["can_publish_milestone"] = exists(ctx, t, "SELECT"+milestoneFrom+milestoneLive+" AND c.user_id=$1 AND c.target_session_id=$2 AND c.turn_id=$3", user, session, turn)
-	}
 }
 
 func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContext, token string, i input, tool string) {
@@ -79,13 +76,13 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
 		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
-			if tool != "trigger_update" && tool != "request_folder_grant" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
+			if tool != "trigger_update" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
 				resolveActionTarget(ctx, a.db, call, i)
 			}
 		}
 	}
-	if pass.mode == "milestone" || pass.mode == "wait_once" {
-		require((i["task_id"] == nil || i.str("task_id") == call.SourceTaskID) && i["task_code"] == nil && i["secret_refs"] == nil, 403, "milestone scope")
+	if pass.mode == "wait_once" {
+		require((i["task_id"] == nil || i.str("task_id") == call.SourceTaskID) && i["task_code"] == nil && i["secret_refs"] == nil, 403, "wait scope")
 		i["task_id"] = jsonString(call.SourceTaskID)
 	} else if call.IngressID != "" {
 		switch tool {
@@ -103,7 +100,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "resource_lease", "wait_once", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update", "request_folder_grant":
+	case "wait_once", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -118,7 +115,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	require(!protocol.IsMemoryTool(tool), 403, "local memory only")
 
 	// A lost response must not replay an attempted side effect.
-	if pass.mode != "milestone" && pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
+	if pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
 		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
 	}
 
@@ -164,9 +161,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		taskResult(200, a.listTasksTool(ctx, call, i))
 		return
-	case "resource_lease", "wait_once":
+	case "wait_once":
 		require(modelAction, 403, "use_action required")
-		taskResult(200, a.coordinate(ctx, call, tool, i))
+		taskResult(200, a.waitOnce(ctx, call, i))
 		return
 	case "ask_task":
 		scheduleFields(i, "task_id", "task_code", "question", "options", "recommended", "expected_version")
@@ -214,14 +211,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(exists(ctx, a.db, "SELECT FROM workers WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4", p.UserID, bot, call.Session, worker), 403, "task access denied")
 		a.inspectWorkerProgress(w, ctx, call, worker)
 		return
-	case "publish_milestone":
-		var v protocol.WorkerMilestonePayload
-		require(modelAction && json.Unmarshal(mustJSON(i), &v) == nil && v.Valid(), 400, "invalid milestone")
-		tx(ctx, a.db, func(t *sql.Tx) {
-			require(a.recordMilestone(ctx, t, p.UserID, i.str("card_id"), v, &call, "", ""), 409, "milestone conflict")
-		})
-		jsonOut(w, 200, map[string]bool{"accepted": true})
-		return
 	case "send_to_bot", "list_collaborations", "reply_collaboration":
 		a.collaborationTool(w, ctx, tool, call, i)
 		return
@@ -261,8 +250,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "save_secret", "list_secrets":
 		require(modelAction, 403, "use_action required")
 		a.secretAction(ctx, w, call, tool, i)
-	case "request_folder_grant":
-		jsonOut(w, 202, a.requestFolderGrant(ctx, call, i))
 	case "trigger_update":
 		require(modelAction && pass.direct, 403, "direct owner request required")
 		jsonOut(w, 202, a.triggerUpdate(ctx, call, i.str("node_id")))

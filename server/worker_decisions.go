@@ -102,7 +102,7 @@ func localizeDeviceQuestion(lang string, q *protocol.WorkerQuestionPayload) {
 		if hint != "" {
 			q.Summary += " Suggested: " + hint
 		}
-		q.Guide = "Enter the absolute path allowed for this task only."
+		q.Guide = "Enter an existing directory’s absolute path."
 	case "需要本机目录访问权限":
 		q.Title = "Folder access required"
 		q.Summary = "The operating system blocked access to the selected folder."
@@ -193,7 +193,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	if chosen.ID == "choose_task_directory" {
 		path, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(strings.TrimSpace(note), deviceHome(ctx, t, p, job.NodeID)))
 		require(ok, 400, "请输入有效的绝对目录路径")
-		note = path
+		note, job.Path = path, path
 	}
 	cancel := isWorkerCancellation(chosen)
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
@@ -218,18 +218,13 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
-	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,local_path=$6,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking, job.Path)
 	syncWorker(ctx, t, p.UserID, worker)
 	a.resumeWorker(ctx, t, job, decision)
 	return false
 }
 
 func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decision workerDecision) {
-	err := t.QueryRowContext(ctx, `SELECT epoch FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID).Scan(&job.TaskEpoch)
-	if err != sql.ErrNoRows {
-		must(err)
-		job.DeliveryMode = protocol.ReviewOnly
-	}
 	job.Skills = []protocol.Skill{}
 	rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
 			JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version)

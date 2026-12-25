@@ -101,11 +101,10 @@ type workerCommandRecord struct {
 var errCommandStateOwner = errors.New("worker command belongs to another node or user")
 
 type workerCommandState struct {
-	WaitingGrant string                `json:"waiting_grant,omitempty"`
-	UserID       string                `json:"user_id"`
-	NodeID       string                `json:"node_id"`
-	Records      []workerCommandRecord `json:"commands"`
-	Canceled     bool                  `json:"canceled,omitempty"`
+	UserID   string                `json:"user_id"`
+	NodeID   string                `json:"node_id"`
+	Records  []workerCommandRecord `json:"commands"`
+	Canceled bool                  `json:"canceled,omitempty"`
 }
 
 func commandStatePath(c config, id string) string {

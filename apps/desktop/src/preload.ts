@@ -56,9 +56,6 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   onAuthSession:(listener:(value:PublicSession|null)=>void)=>{const receive=(_event:Electron.IpcRendererEvent,value:PublicSession|null)=>listener(value);ipcRenderer.on("skiff:auth-session-changed",receive);return()=>ipcRenderer.removeListener("skiff:auth-session-changed",receive);},
   onWindowHidden:(listener:()=>void)=>{const receive=()=>listener();ipcRenderer.on("skiff:window-hidden",receive);return()=>ipcRenderer.removeListener("skiff:window-hidden",receive);},
   serverSettings:()=>ipcRenderer.invoke("skiff:server-settings"),
-  workingFoldersList: (user: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-list",user),
-  workingFoldersAdd: (user: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-add",user),
-  workingFoldersRemove: (user: string,path: string): Promise<string[]> => ipcRenderer.invoke("skiff:working-folders-remove",user,path),
   onFolderPermissionsChanged: (listener: () => void) => {
     const receive = () => listener();
     ipcRenderer.on("skiff:folder-permissions-changed", receive);
@@ -66,7 +63,6 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   },
   folderPermissionsList: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-list"),
   folderPermissionCheck: (id: string): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permission-check", id),
-  folderPermissionsAuthorizeAll: (): Promise<FolderPermissionsResult> => ipcRenderer.invoke("skiff:folder-permissions-authorize-all"),
   openSystemPrivacySettings: (target: SystemPrivacyTarget): Promise<void> => ipcRenderer.invoke("skiff:open-system-privacy-settings", target),
   updateUI: (locale?: string, release?: string) => ipcRenderer.invoke("skiff:update-ui", locale, release),
   updateState: (): Promise<UpdateState> => ipcRenderer.invoke("skiff:update-state"),

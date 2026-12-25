@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -193,82 +192,6 @@ func ensureRouterBotDir(state string) (string, error) {
 	return dir, nil
 }
 
-func rememberApprovedPath(state, path, engine string) {
-	dir, err := ensureRouterBotDir(state)
-	if err != nil || path == "" || path == dir {
-		return
-	}
-	routerMemoryMu.Lock()
-	defer routerMemoryMu.Unlock()
-	file := filepath.Join(dir, "MEMORY.md")
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 60<<10 {
-		return
-	}
-	data, err := readPrivateState(state, file, 64<<10)
-	if err != nil {
-		return
-	}
-	fact := fmt.Sprintf("Completed task directory: %q (engine: %s)", path, engine)
-	if strings.Contains(string(data), fact) {
-		return
-	}
-	if !safeRouterMemoryText(fact, "") {
-		return
-	}
-	line := fmt.Sprintf("- %s %s\n", time.Now().Format("2006-01-02"), fact)
-	content := string(data)
-	if strings.HasPrefix(content, "# ") {
-		if headingEnd := strings.IndexByte(content, '\n'); headingEnd >= 0 {
-			rest := strings.TrimPrefix(content[headingEnd+1:], "\n")
-			if rest != "" && !strings.HasPrefix(rest, "- ") {
-				rest = "\n" + rest
-			}
-			content = content[:headingEnd+1] + "\n" + line + rest
-		} else {
-			content += "\n\n" + line
-		}
-	} else {
-		content = line + content
-	}
-	if len(content) > 64<<10 || !safeRouterMemoryText(content, "") {
-		return
-	}
-	_ = replaceRouterIndex(file, info, content)
-}
-
-// The device is allowed to remember real local paths (unlike cloud member
-// memory), but not known credentials or recognizable credential formats.
-var extraMemoryCredentials = regexp.MustCompile(`(?i)\bbasic\s+[\w+/=.~-]+|-----BEGIN [^-]*PRIVATE KEY|\bAKIA[A-Z0-9]{16}\b|https?://[^\s/@]+:[^\s/@]+@`)
-
-func safeRouterMemoryText(text, token string) bool {
-	return !strings.ContainsRune(text, '\x00') && !extraMemoryCredentials.MatchString(text) && newWorkerSummary("", safeEnv(), token).redact(text) == text
-}
-
-// Publish a complete index without overwriting a newer edit.
-func replaceRouterIndex(file string, info os.FileInfo, content string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(file), ".memory-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.WriteString(content)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	now, err := os.Lstat(file)
-	if err != nil || !now.Mode().IsRegular() || !os.SameFile(info, now) || now.Size() != info.Size() || now.ModTime() != info.ModTime() {
-		return errors.New("router memory changed")
-	}
-	return os.Rename(tmp.Name(), file)
-}
-
 func routerContextFor(c config, sealed bool) (string, string, error) {
 	state, rules := routerStateDir(c), executionRules(c.shared != nil, sealed)
 	dir, err := ensureRouterBotDir(state)
@@ -338,7 +261,7 @@ func directoryDecision(hint string) *protocol.WorkerQuestionPayload {
 	}
 	return &protocol.WorkerQuestionPayload{
 		Kind: "decision", Title: "确认本次工作目录", Summary: summary,
-		Guide:            "请填写已授权工作文件夹内的绝对路径。添加授权需在这台电脑上选择文件夹。",
+		Guide:            "请填写这台电脑上已有目录的绝对路径。",
 		AllowCustomInput: true,
 		Options:          []protocol.WorkerOption{{ID: chooseTaskDirectory, Label: "使用填写的目录", Style: "primary"}, {ID: "cancel", Label: "取消任务", Style: "danger"}},
 	}

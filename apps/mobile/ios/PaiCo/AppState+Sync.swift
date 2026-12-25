@@ -482,7 +482,6 @@ extension AppState {
         }
         if accountSwitched {
             workspaceActionsInFlight.removeAll()
-            folderGrantIssues.removeAll()
             conversations = []
             await userAvatarCache.clearAll()
             guard currentSession == session else { return }
@@ -567,14 +566,6 @@ extension AppState {
                 for j in messages.indices where messages[j].topic_split?.status == "pending" {
                     if let old = history?.byID[messages[j].id]?.topic_split, old.status != "pending" {
                         messages[j].topic_split = old
-                    }
-                }
-                // A snapshot started before question.updated cannot reopen a settled grant.
-                for index in messages.indices where messages[index].question_card?.workspace_action?.folderGrant == true {
-                    let incoming = messages[index]
-                    if incoming.settledCardStatus == nil, let old = history?.byID[incoming.id],
-                       old.question_card?.grantKey == incoming.question_card?.grantKey, let status = old.settledCardStatus {
-                        messages[index].card_status = status
                     }
                 }
                 next[i].messages = messages

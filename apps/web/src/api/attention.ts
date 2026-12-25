@@ -4,7 +4,6 @@ import type { Lang } from "../preferences";
 export function workspaceActionLabel(action: WorkspaceAction["action"], lang: Lang): string {
   const zh = lang === "zh";
   switch (action) {
-    case "grant_working_folders": return zh ? "授权工作文件夹" : "Allow access to working folders";
     case "update_skill": return zh ? "修改技能" : "Update skill";
     case "delete_skill": return zh ? "删除技能" : "Delete skill";
     case "trigger_update": return zh ? "更新并重启设备" : "Update and restart device";

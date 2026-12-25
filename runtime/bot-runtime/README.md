@@ -12,7 +12,7 @@ Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间�
 
 仅在 Core 授权时，`find_actions` 合并账号下[远程 MCP](../../server/README.md#账号级远程-mcp) 的缓存命中，返回 `action`、`server`、`description` 和 `inputSchema`。服务地址、认证头和完整工具目录不随轮次下发。远程动作键为 `mcp.<服务 id>.<工具名>`，参数原样交给 Core 代理，不套用内置动作字段映射。
 
-发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 needs-you、done、canceled。历史 blocked 只读。
+发现结果每页至多 4 项，按 `next_query` 继续。任务查询可按单项状态、`active`、`in_progress` 或 `all` 筛选；创建必填标题，仅允许 planned、todo、doing；更新须指定任务，另可写 done、canceled。向主人发卡提问进入 needs-you；blocked 由系统标记。
 
 Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开放工具。Runtime 与 Core 共用 [动作合同](actions/catalog.json)，分别校验闭合字段、类型和参数组合。Core 在 `/internal/tools/use_action` 复核当前授权、资源归属、租约和业务确认。模型使用 `activity`、`device`、`pai`，已有 HTTP 字段和数据表不变。操作键由 MCP 请求 ID 派生，创建任务、设备使用、委托按原始消息去重。
 
@@ -38,17 +38,13 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 ## 任务与动态
 
-Host v1 的 stdio 入口从同一目录按已签发操作裁剪 `tasks.create/update`、`schedules.*`、`cards.send/finish/milestone`。发卡目标分别绑定 `ask_task`、`send_to_bot` 或 `dispatch_worker`，Core 复核原目标和活轮次。原有 `dispatch_worker(node_id,task)` 仍可用。
+Host v1 与 MCP 共享动作目录。模型用 `cards.send` 发卡，Core 按目标映射到已签发的内部操作，复核账号、父卡、目标与活轮次。`to="owner"` 是进入待主人处理的提问入口。实体设备的 `local_path` 可选，缺省为设备用户家目录，修改即时生效。
 
 `cards.send(to="owner")` 可附最多 8 个不重复的 `options` 文本和从 0 起的 `recommended` 下标。推荐不代表批准。主人按原卡选择 `choice-N` 或自填，回执带 `option_id`、`option_label` 和 `answer`；无选项仍可引用回复。
 
-`resources.lease` 以账号、设备和命名资源为互斥范围，绑定当前派派、会话和任务代次。获取、续期需 `ttl_seconds`（1–86400），续期和归还核对 `lease_id`。忙时返回持有人和期限。`cards.send` 设备派工可携带租约，此时状态以执行退出为准，断线或超时本身不解锁。未声明资源的执行和设备外部进程不受仲裁。
+`tasks.wait_once` 仅等待独立任务的 `task.done`。绑定目标任务当前代次，在完成或 RFC3339 `deadline` 到达时唤醒一次。普通回调和定时任务独立处理。
 
-`tasks.wait_once` 在原任务登记一个事实和 RFC3339 `deadline`：`task.done` 指定另一任务，`milestone` 指定本任务的原卡与键，`resource.released` 指定设备和资源。事实时间不晚于截止时返回 `event`，否则返回 `timeout`；原会话忙或宿主不可用时延后领取，任务结项或换代后不再领取。等待不占用推理轮次，也不取消原执行或预留资源。
-
-`cards.milestone` 只发布当前可回调请求的冻结事实（`card_id`、`milestone_key`、正整数 `version`、64 位小写十六进制 `digest`、最多 240 字的 `summary`）。同键同版同摘要幂等，低版或冲突拒收，每项活动最多 16 条。仅主人来源、任务仍在执行且代次匹配时唤醒原请求会话；该轮只能在原任务范围内委派，既不是授权也不是最终结论。上游继续执行，成功或失败时仍单独回执。
-
-用 `tasks` 按永久编号查询、创建和更新任务。`tasks.list` 支持 `planned/todo/doing/needs-you/done/canceled` 及旧 `blocked`，也支持 `active/in_progress/all`。需要会话、派派等组合筛选时用 `find_actions` 获取完整参数。
+用 `tasks` 按永久编号查询、创建和更新任务。`tasks.list` 支持 `planned/todo/doing/needs-you/done/canceled` 及 `blocked`，也支持 `active/in_progress/all`。需要会话、派派等组合筛选时用 `find_actions` 获取完整参数。
 
 为兼容不接受顶层 `oneOf` 的 CLI，`tools/list` 中的混合 `tasks` 用 `action` 和 `status` 枚举列出本轮授权分支与状态并集，用描述标注各分支约束。并集不是可写状态表。只有单一动作时，Schema 同时限定该动作的字段及必填项。执行时 MCP 按动作目录再次校验，Core 独立复核：list 不接收 title，create 必填 title 且不接收 task，update 必填 task；`blocked/active/in_progress/all` 只用于查询。
 

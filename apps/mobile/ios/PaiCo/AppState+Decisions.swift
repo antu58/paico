@@ -2,21 +2,6 @@ import SwiftUI
 import NetworkBasePush
 import CryptoKit
 
-enum FolderGrantIssue: Equatable {
-    case failed(String), changed, offline, update, conflict, unknown
-
-    @MainActor func description(_ p: Preferences) -> String {
-        switch self {
-        case .failed(let text): text.isEmpty ? p.text("设备未确认写入，请核对设备详情。", "Access unconfirmed. Check device details.") : text
-        case .changed: p.text("设备已重新连接，请重新申请。", "The device reconnected. Request access again.")
-        case .offline: p.text("设备离线，未授权。请在设备上线后重新申请。", "Device offline. No access granted. Request again once online.")
-        case .update: p.text("请更新派派协作后再核对申请。", "Update PaiCo to review this request.")
-        case .conflict: p.text("申请状态已变化，请查看最新消息。", "The request changed. Check the latest message.")
-        case .unknown: p.text("提交结果未确认，请查看最新消息并核对设备详情。", "Decision unconfirmed. Check the latest message and device details.")
-        }
-    }
-}
-
 extension AppState {
     func settleDecision(sessionID: String, task: String, activity: String, status: String) {
         guard !task.isEmpty, !activity.isEmpty,
@@ -25,9 +10,8 @@ extension AppState {
                   $0.id == activity && $0.activityID == activity && $0.decisionTaskID == task && $0.settledCardStatus == nil
               }) else { return }
         let approval = conversations[c].messages[m].isApproval
-        let folderGrant = conversations[c].messages[m].workspaceAction?.folderGrant == true
         guard (approval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"]).contains(status)
-                || (folderGrant && status == "denied") else { return }
+                else { return }
         revision += 1 // Discard any in-flight delta that still shows this card as pending.
         conversations[c].messages[m].card_status = status
         endpoint.didSettle(self, sessionID: sessionID, task: task, activity: activity, status: status)
@@ -74,39 +58,23 @@ extension AppState {
         }
     }
 
-    func answerWorkspaceAction(sessionID: String, messageID: String, action: WorkspaceAction, choice: String,
-                               shown: QuestionCard? = nil, owner: UUID? = nil) async -> String? {
+    func answerWorkspaceAction(sessionID: String, messageID: String, action: WorkspaceAction, choice: String) async -> String? {
         guard ["confirm", "cancel"].contains(choice), !workspaceActionsInFlight.contains(messageID) else { return nil }
         guard let conversation = conversations.first(where: { $0.id == sessionID }),
               let message = conversation.history.byID[messageID], message.pendingCard, message.workspaceAction == action,
               let task = message.decisionTaskID, (try? message.decisionFields([:])) != nil else {
             return preferences.workspaceActionError(SkiffError.http(409, "conflict"))
         }
-        let grant = action.folderGrant
-        if grant {
-            guard session != nil, owner == draftGeneration, activeConversation == sessionID, networkAvailable != false,
-                  message.question_card == shown, let key = shown?.grantKey, folderGrantIssues[key] == nil else {
-                return FolderGrantIssue.conflict.description(preferences)
-            }
-        }
         let expectedSession = session
         let generation = draftGeneration
         workspaceActionsInFlight.insert(messageID)
         defer { if generation == draftGeneration { workspaceActionsInFlight.remove(messageID) } }
-        let refreshNodes = grant || action.action == "disable_device_agent"
-        func originalCard() -> ChatMessage? {
-            guard generation == draftGeneration,
-                  let row = conversations.first(where: { $0.id == sessionID })?.history.byID[messageID],
-                  row.question_card == message.question_card else { return nil }
-            return row
-        }
+        let refreshNodes = action.action == "disable_device_agent"
         do {
             try await endpoint.answerWorkspace(self, sessionID: sessionID, message: message, action: action, choice: choice)
             guard generation == draftGeneration else { return nil }
-            if !grant || originalCard() != nil {
                 settleDecision(sessionID: sessionID, task: task, activity: messageID,
-                               status: choice == "confirm" ? "confirmed" : grant ? "denied" : "canceled")
-            }
+                               status: choice == "confirm" ? "confirmed" : "canceled")
             try? await reload(refreshNodes: refreshNodes, refreshTasks: true, sessionIDs: [sessionID])
             return nil
         } catch SkiffError.expired {
@@ -117,25 +85,10 @@ extension AppState {
             // Keep both actions locked until the authoritative card has been read back.
             try? await reload(refreshNodes: refreshNodes, refreshTasks: true, sessionIDs: [sessionID])
             guard generation == draftGeneration else { return nil }
-            if case SkiffError.workspaceActionExpired = error, !grant || originalCard() != nil {
+            if case SkiffError.workspaceActionExpired = error {
                 settleDecision(sessionID: sessionID, task: task, activity: messageID, status: "expired")
             }
-            if grant, let key = shown?.grantKey, let current = originalCard() {
-                if let receipt = error as? FolderGrantReceipt, receipt.session_id == sessionID,
-                   receipt.proposal_id == action.proposal_id, current.settledCardStatus == nil || current.settledCardStatus == "confirmed" {
-                    // The owner decision is final even if the device could not apply it.
-                    settleDecision(sessionID: sessionID, task: task, activity: messageID, status: "confirmed")
-                    folderGrantIssues[key] = .failed(receipt.text)
-                } else if current.pendingCard {
-                    if case SkiffError.http(409, let code) = error {
-                        if code.hasPrefix("FOLDER_GRANT_OFFLINE") { folderGrantIssues[key] = .offline }
-                        else if code.hasPrefix("FOLDER_GRANT_CHANGED") { folderGrantIssues[key] = .changed }
-                        else if code.hasPrefix("FOLDER_GRANT_CLIENT_UPDATE") { folderGrantIssues[key] = .update }
-                        else { folderGrantIssues[key] = .conflict }
-                    } else { folderGrantIssues[key] = .unknown }
-                }
-            }
-            return grant ? nil : preferences.workspaceActionError(error)
+            return preferences.workspaceActionError(error)
         }
     }
 
@@ -211,19 +164,19 @@ extension AppState {
             try await reload()
         }
     }
-    func confirmExecution(sessionID: String, nodeID: String? = nil, authorizedDirectory: String? = nil, confirm: Bool = true, messageID: String? = nil) async -> Bool {
+    func confirmExecution(sessionID: String, nodeID: String? = nil, startingDirectory: String? = nil, confirm: Bool = true, messageID: String? = nil) async -> Bool {
         await perform {
             guard let conversation = conversations.first(where: { $0.id == sessionID }),
                   let pendingMessage = conversation.pendingDecision(messageID, kind: "execution-route") else { throw SkiffError.invalidInput }
             if confirm {
                 guard let nodeID, let node = workspace.nodes.first(where: { $0.id == nodeID }), canExecute(on: node),
                       pendingMessage.execution_route?.options?.contains(where: { $0.id == nodeID && $0.online }) ?? (node.readyWorkerEngine != nil),
-                      authorizedDirectory?.isEmpty != false || (!node.isCloud && canUseHost(nodeID, \.working_folders))
+                      startingDirectory?.isEmpty != false || ["desktop", "server"].contains(node.type)
                 else { throw SkiffError.invalidInput }
             }
             var fields: [String: Any] = ["confirm": confirm]
             if let nodeID { fields["node_id"] = nodeID }
-            if let authorizedDirectory, !authorizedDirectory.isEmpty { fields["local_path"] = authorizedDirectory }
+            if let startingDirectory, !startingDirectory.isEmpty { fields["local_path"] = startingDirectory }
             try await endpoint.execute(self, sessionID: sessionID, fields: pendingMessage.decisionFields(fields), nodeID: nodeID, confirm: confirm)
             try await reload()
         }

@@ -57,7 +57,7 @@ async function run() {
           const codex=card("Codex"),agy=card("Agy");
           if(mobile)assert.ok((await page.locator(".node-title-row").boundingBox()).y>=56);
           await agy.scrollIntoViewIfNeeded();
-          assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("存储空间","Storage"),t("工作文件夹","Working folders"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
+          assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("存储空间","Storage"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
           assert.equal(await page.locator(".device-delete,.transfer-card,.node-session").count(),0);
           const more=page.locator(".node-title-row .node-more"),plus=page.locator(".section-heading .node-add-agent");
           const toggle=page.locator(".node-title-row [role=switch]");

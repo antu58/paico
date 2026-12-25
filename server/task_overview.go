@@ -19,17 +19,12 @@ const overviewSQL = `WITH scope AS (
  JOIN scope i ON (i.id,i.epoch)=(d.task_id,d.task_epoch)
  WHERE d.user_id=$1 AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
  AND (d.kind='worker-decision' OR i.status IN ` + taskActive + `) GROUP BY d.task_id,d.task_epoch
-), reviews AS (
- SELECT e.task_id,e.epoch,array_agg(e.activity_id ORDER BY e.activity_id) review_ids
- FROM task_events e WHERE e.user_id=$1 AND ` + liveReview + `
- GROUP BY e.task_id,e.epoch
 ), overview AS (
- SELECT i.*,coalesce(running,0) running,coalesce(queued,0) queued,coalesce(decision_ids,'{}') decision_ids,coalesce(review_ids,'{}') review_ids
+ SELECT i.*,coalesce(running,0) running,coalesce(queued,0) queued,coalesce(decision_ids,'{}') decision_ids
  FROM scope i LEFT JOIN runs r ON r.task_id=i.id LEFT JOIN pending d ON (d.task_id,d.task_epoch)=(i.id,i.epoch)
- LEFT JOIN reviews v ON (v.task_id,v.epoch)=(i.id,i.epoch)
- WHERE i.status IN ` + taskActive + ` OR r.task_id IS NOT NULL OR d.task_id IS NOT NULL OR v.task_id IS NOT NULL
+ WHERE i.status IN ` + taskActive + ` OR r.task_id IS NOT NULL OR d.task_id IS NOT NULL
 )
-SELECT count(*),coalesce(sum(running),0),coalesce(sum(queued),0),coalesce(sum(cardinality(decision_ids)),0),coalesce(sum(cardinality(review_ids)),0),
+SELECT count(*),coalesce(sum(running),0),coalesce(sum(queued),0),coalesce(sum(cardinality(decision_ids)),0),
  (SELECT coalesce(json_agg(p),'[]') FROM (SELECT * FROM overview WHERE id>=$4 ORDER BY id LIMIT $5) p) FROM overview`
 
 func (a *app) taskOverview(ctx context.Context, user, bot, session string, i input) map[string]any {
@@ -49,13 +44,13 @@ func (a *app) taskOverview(ctx context.Context, user, bot, session string, i inp
 	if start != "" {
 		safeID(start)
 	}
-	var total, running, queued, pending, reviews int
+	var total, running, queued, pending int
 	var raw []byte
-	must(a.db.QueryRowContext(ctx, overviewSQL, user, bot, session, start, limit+1).Scan(&total, &running, &queued, &pending, &reviews, &raw))
+	must(a.db.QueryRowContext(ctx, overviewSQL, user, bot, session, start, limit+1).Scan(&total, &running, &queued, &pending, &raw))
 	var rows []map[string]any
 	must(json.Unmarshal(raw, &rows))
 	page := []json.RawMessage{}
-	result := map[string]any{"total": total, "running": running, "queued": queued, "pending": pending, "reviews": reviews}
+	result := map[string]any{"total": total, "running": running, "queued": queued, "pending": pending}
 	// Reserve space for totals and the Host envelope. Split even a single
 	// oversized task's ID lists instead of truncating the evidence.
 	remaining := 60 << 10
@@ -65,15 +60,13 @@ func (a *app) taskOverview(ctx context.Context, user, bot, session string, i inp
 			result["next_cursor"] = key
 			break
 		}
-		d, r := row["decision_ids"].([]any), row["review_ids"].([]any)
+		d := row["decision_ids"].([]any)
 		if key != start {
 			offset = 0
 		}
-		dskip := min(offset, len(d))
-		rskip := min(offset-dskip, len(r))
-		d, r = d[dskip:], r[rskip:]
-		take := min(len(d)+len(r), 1000)
-		row["decision_ids"], row["review_ids"] = d[:min(len(d), take)], r[:max(0, take-len(d))]
+		d = d[min(offset, len(d)):]
+		take := min(len(d), 1000)
+		row["decision_ids"] = d[:take]
 		b := mustJSON(row)
 		if len(b) > remaining {
 			result["next_cursor"] = key
@@ -81,7 +74,7 @@ func (a *app) taskOverview(ctx context.Context, user, bot, session string, i inp
 		}
 		page = append(page, b)
 		remaining -= len(b) + 1
-		if take < len(d)+len(r) {
+		if take < len(d) {
 			result["next_cursor"] = key + ":" + strconv.Itoa(offset+take)
 			break
 		}

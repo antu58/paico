@@ -2,26 +2,26 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
-// nativeProject is only a launch-directory hint for an already approved local
-// target. It cannot authorize a remote-supplied project ID or change a cloud
-// worker's sandbox.
 type nativeProject struct {
 	dir          string
 	agyProjectID string
 	agyNew       bool
 }
 
-func (p nativeProject) binding(generation string) string {
-	return hash([]byte(generation + "\x00" + p.dir + "\x00" + p.agyProjectID))
+func (p nativeProject) binding(engine string) string {
+	info, err := os.Stat(p.dir)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return "native-v1:" + hash([]byte(fmt.Sprintf("%s\x00%s\x00%v\x00%s", engine, p.dir, directoryIdentity(info), p.agyProjectID)))
 }
 
 func canonicalProjectPath(path string) string {
@@ -49,79 +49,6 @@ func existingProjectDir(path string) string {
 	return actual
 }
 
-type projectRootGuard struct {
-	config
-	home, routerDir string
-	tempDirs        []string
-}
-
-func newProjectRootGuard(c config, home, routerDir string) projectRootGuard {
-	c.StateDir = canonicalProjectPath(c.StateDir)
-	g := projectRootGuard{config: c, home: canonicalProjectPath(home), routerDir: canonicalProjectPath(routerDir)}
-	for _, path := range []string{os.TempDir(), "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"} {
-		if canonical := canonicalProjectPath(path); canonical != "" {
-			g.tempDirs = append(g.tempDirs, canonical)
-		}
-	}
-	return g
-}
-
-func (g projectRootGuard) eligible(path string) bool {
-	if path == "" || g.grant(path) == "" {
-		return false
-	}
-	// Never enlarge a target to a home, router, temp root, or their
-	// ancestors. A named project within a temporary volume can itself be
-	// explicit, but the broad temporary-directory root is not a project.
-	if g.home != "" && inside(path, g.home) ||
-		g.routerDir != "" && (inside(path, g.routerDir) || inside(g.routerDir, path)) {
-		return false
-	}
-	for _, temp := range g.tempDirs {
-		if inside(path, temp) {
-			return false
-		}
-	}
-	for _, component := range strings.Split(filepath.ToSlash(path), "/") {
-		if strings.HasPrefix(component, ".") {
-			return false
-		}
-	}
-	return true
-}
-
-func (g projectRootGuard) match(approved, path string) string {
-	// Check both the configured spelling and the resolved target; a
-	// hidden or unsafe symlink is not a valid project registration.
-	if !filepath.IsAbs(path) || !g.eligible(filepath.Clean(path)) {
-		return ""
-	}
-	path = existingProjectDir(path)
-	if !g.eligible(path) || !inside(path, approved) {
-		return ""
-	}
-	return path
-}
-
-// Codex registers projects as TOML tables keyed by absolute directory.
-// Parse TOML, not individual lines: quoted paths may contain escapes, and
-// text in a multiline value must not be mistaken for a project table.
-func (g projectRootGuard) codexProject(approved, home string) string {
-	var config struct {
-		Projects map[string]map[string]any `toml:"projects"`
-	}
-	if toml.Unmarshal(readProbeFile(filepath.Join(home, ".codex", "config.toml")), &config) != nil {
-		return ""
-	}
-	best := ""
-	for path := range config.Projects {
-		if root := g.match(approved, path); len(root) > len(best) {
-			best = root
-		}
-	}
-	return best
-}
-
 // Agy resource URIs may use percent-encoded Unicode and can name ordinary
 // or Git folders. Only local absolute directories participate in matching.
 func projectFolderPath(uri string) string {
@@ -144,13 +71,12 @@ func projectFolderPath(uri string) string {
 	return filepath.FromSlash(path)
 }
 
-func (g projectRootGuard) agyProject(approved, home string) (string, string) {
+func agyProject(dirPath, home string) string {
 	dir := filepath.Join(home, ".gemini", "config", "projects")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", ""
+		return ""
 	}
-	best, id := "", ""
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") || entry.IsDir() {
 			continue
@@ -175,68 +101,15 @@ func (g projectRootGuard) agyProject(approved, home string) (string, string) {
 				continue
 			}
 			for _, uri := range []string{resource.FolderURI, resource.GitFolder.FolderURI} {
-				root := g.match(approved, projectFolderPath(uri))
-				// os.ReadDir sorts by name, making tied registrations stable.
-				if len(root) > len(best) {
-					best, id = root, project.ID
+				if existingProjectDir(projectFolderPath(uri)) == dirPath {
+					return project.ID
 				}
 			}
-		}
-	}
-	return best, id
-}
-
-func (g projectRootGuard) nearestGitRoot(approved string) string {
-	for path := approved; g.eligible(path); path = filepath.Dir(path) {
-		// Git repositories and worktrees use a directory or a file.
-		// Do not follow a symlink pretending to be the repository marker.
-		if info, err := os.Lstat(filepath.Join(path, ".git")); err == nil &&
-			(info.IsDir() || info.Mode().IsRegular()) {
-			return path
 		}
 	}
 	return ""
 }
 
-func resolveNativeProject(c config, routerDir, approved, engine string) nativeProject {
-	result := nativeProject{dir: approved}
-	// This branch deliberately precedes even the home/temporary path
-	// lookup, so cloud workers never inspect any host-native projects.
-	if c.shared != nil || approved == routerDir || (engine != "codex" && engine != "agy") {
-		return result
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) {
-		// Without a reliable home boundary, leave the approved working
-		// directory untouched rather than adopting an overbroad root.
-		return result
-	}
-	g := newProjectRootGuard(c, home, routerDir)
-	approved = existingProjectDir(approved)
-	if !g.eligible(approved) {
-		return result
-	}
-	if engine == "codex" {
-		if root := g.codexProject(approved, managedHome()); root != "" {
-			result.dir = root
-			return result
-		}
-	} else if root, id := g.agyProject(approved, managedHome()); root != "" {
-		result.dir, result.agyProjectID = root, id
-		return result
-	}
-	if root := g.nearestGitRoot(approved); root != "" {
-		result.dir = root
-	} else {
-		result.dir = approved
-	}
-	result.agyNew = engine == "agy"
-	return result
-}
-
-// Agy takes its prompt in the final --print argument. Project flags apply
-// only to new sessions: a runner-owned resume is already bound to its
-// original conversation and must not create or switch projects.
 func (p nativeProject) agyArguments(args []string, sessionRef string) []string {
 	if sessionRef != "" || (!p.agyNew && p.agyProjectID == "") {
 		return args

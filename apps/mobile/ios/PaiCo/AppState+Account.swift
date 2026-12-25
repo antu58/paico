@@ -230,7 +230,7 @@ extension AppState {
         pendingNotificationActions = []; deletingBotIDs = []; deletedBotIDs = []; showsNotificationCenter = false
         toastTask?.cancel(); toastTask = nil; operationToasts = []
         taskRevision = 0
-        workspaceActionsInFlight = []; folderGrantIssues = [:]; taskActionsInFlight = []
+        workspaceActionsInFlight = []; taskActionsInFlight = []
         conversations = []
         activeConversation = nil
         conversationOwner = nil

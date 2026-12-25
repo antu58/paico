@@ -205,7 +205,7 @@ let runnerConfig:
 let runnerMessage = "";
 const nodeUpdate = new NodeUpdate(line => runner?.socket.write(line), () => !!runner);
 const skillCache = new SkillCacheControl();
-const folderReplies = new Map<string, (paths?: string[]) => void>();
+const fileReplies = new Map<string, (paths?: string[]) => void>();
 
 function localRunner(user: unknown) {
   if (!runner?.socket.writable || !runnerConfig || runnerConfig.user_id !== user ||
@@ -238,7 +238,7 @@ function toolboxStatus(user: unknown, node: unknown) {
   return result;
 }
 
-function folderRequest(child: Socket, action: "list"|"add"|"remove"|"select"|"check"|"reveal", paths: string[] = []) {
+function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: string[] = []) {
   return new Promise<string[]>((resolve, reject) => {
     const id = randomUUID().replaceAll("-", "");
     const fail = () => finish();
@@ -246,19 +246,19 @@ function folderRequest(child: Socket, action: "list"|"add"|"remove"|"select"|"ch
     function finish(result?: string[]) {
       clearTimeout(timer);
       child.off("close", fail);
-      folderReplies.delete(id);
+      fileReplies.delete(id);
       if (result && runner?.socket === child && runnerConfig && authStore.publicSession()?.token === runnerConfig.token) resolve(result);
-      else reject(Error("Working folder access unavailable"));
+      else reject(Error("File unavailable"));
     }
     child.once("close", fail);
-    folderReplies.set(id, finish);
-    child.write(JSON.stringify({folders:{id,action,paths}})+"\n", err => { if(err) fail(); });
+    fileReplies.set(id, finish);
+    child.write(JSON.stringify({files:{id,action,paths}})+"\n", err => { if(err) fail(); });
   });
 }
 
 async function recordSelection<T extends {local_files: {is_directory:boolean;path:string}[]}>(result:T) {
-  const files = result.local_files.filter(f => !f.is_directory).map(f => f.path);
-  if (runner && files.length) await folderRequest(localRunner(runnerConfig?.user_id), "select", files);
+  const files = result.local_files.map(f => f.path);
+  if (runner && files.length) await fileRequest(localRunner(runnerConfig?.user_id), "select", files);
   return result;
 }
 const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
@@ -394,10 +394,10 @@ async function startRunner() {
       }
       return;
     }
-    if (line.startsWith("SKIFF_FOLDERS ")) {
+    if (line.startsWith("SKIFF_FILES ")) {
       if (child === runner?.socket) try {
-        const {id,ok,paths} = JSON.parse(line.slice("SKIFF_FOLDERS ".length));
-        folderReplies.get(id)?.(ok && Array.isArray(paths) ? paths : undefined);
+        const {id,ok,paths} = JSON.parse(line.slice("SKIFF_FILES ".length));
+        fileReplies.get(id)?.(ok && Array.isArray(paths) ? paths : undefined);
       } catch { /* invalid reply times out */ }
       return;
     }
@@ -484,7 +484,7 @@ function installIpc() {
     const local = chatFileDevice().node_id;
     if (!local || local !== nodeId) throw Error("Not on this device");
     const selected = checkChatPath(path);
-    await folderRequest(localRunner(runnerConfig?.user_id), "check", [selected]);
+    await fileRequest(localRunner(runnerConfig?.user_id), "check", [selected]);
     shell.showItemInFolder(revealChatPath(selected, nodeId, local));
   }, false, true);
   handle("skiff:reveal-resource-file", async (card: unknown, file: unknown, node: unknown) => {
@@ -506,7 +506,7 @@ function installIpc() {
       const {ticket, code} = await response.json();
       if (!response.ok) return ["NOT_FOUND","FILE_CHANGED","ACCESS_REVOKED","NODE_OFFLINE"].includes(code) ? code : "INTERRUPTED";
       if (!valid(ticket) || config !== runnerConfig || child !== runner?.socket) return "ACCESS_REVOKED";
-      const [path] = await folderRequest(child, "reveal", [ticket]).catch(() => []);
+      const [path] = await fileRequest(child, "reveal", [ticket]).catch(() => []);
       if (!path || config !== runnerConfig || local !== chatFileDevice().node_id) return "ACCESS_REVOKED";
       shell.showItemInFolder(revealChatPath(path, node, local));
     } catch (error) {
@@ -531,28 +531,8 @@ function installIpc() {
     try{await sso.fetch(gateway()+"/api/logout",{method:"POST",credentials:"include",headers:{Origin:gateway(),"Content-Type":"application/json",...(value?{Authorization:"Bearer "+value.token}:{})},body:"{}"});}catch{/* Clearing the local credential is unconditional. */}
     await sso.clearStorageData({origin:gateway()});
   },true);
-  handle("skiff:working-folders-list", (user: unknown) => folderRequest(localRunner(user),"list"), false, true);
-  handle("skiff:working-folders-add", async (user: unknown) => {
-    const child = localRunner(user);
-    const pick = await dialog.showOpenDialog(window!, {properties:["openDirectory","multiSelections"]});
-    if (child !== localRunner(user)) throw Error("Login changed");
-    return pick.canceled ? folderRequest(child,"list") : folderRequest(child,"add",pick.filePaths);
-  }, false, true);
-  handle("skiff:working-folders-remove", async (user: unknown, path: unknown) => {
-    const child = localRunner(user);
-    if (typeof path !== "string" || !(await folderRequest(child,"list")).includes(path)) throw Error("Unknown folder");
-    const zh = /^zh(?:[-_]|$)/i.test(systemLocale());
-    const choice = await dialog.showMessageBox(window!, {
-      message: zh ? "移除工作文件夹授权？" : "Remove folder access?",
-      detail: path + "\n" + (zh ? "此文件夹中的任务将停止，文件不会被删除。" : "Tasks in this folder will stop. Files will not be deleted."),
-      buttons: zh ? ["取消","移除"] : ["Cancel","Remove"], cancelId:0, defaultId:0,
-    });
-    if (child !== localRunner(user)) throw Error("Login changed");
-    return choice.response === 1 ? folderRequest(child,"remove",[path]) : folderRequest(child,"list");
-  }, false, true);
   handle("skiff:folder-permissions-list", () => folderPermissions.list());
   handle("skiff:folder-permission-check", (id: unknown) => folderPermissions.check(id));
-  handle("skiff:folder-permissions-authorize-all", () => { throw Error("Check one location at a time"); });
   handle("skiff:open-system-privacy-settings", (target: unknown) => folderPermissions.openSystemPrivacySettings(target));
   handle("skiff:power-settings", () => powerSave!.state());
   handle("skiff:set-prevent-sleep", (value: unknown) =>
@@ -976,7 +956,6 @@ if (!primaryInstance) {
   app
     .whenReady()
     .then(async () => {
-      folderPermissions.startup();
       const locale = systemLocale();
       const name = localizedAppName(locale);
       app.setName(name);

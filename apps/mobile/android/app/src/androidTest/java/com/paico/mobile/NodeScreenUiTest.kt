@@ -32,9 +32,7 @@ class NodeScreenUiTest {
                 model.changeAppearance(if (zh) Appearance.light else Appearance.dark)
             }
             val theme = if (zh) "zh-light" else "en-dark"
-            compose.onAllNodesWithText(if (zh) "工作文件夹授权" else "Working folders").assertCountEquals(1)
             for ((label, text, name) in listOf(
-                Triple(if (zh) "工作文件夹使用说明" else "About working folders", if (zh) "受系统保护" else "system permissions", "folders"),
                 Triple(if (zh) "第三方工具使用说明" else "About third-party tools", if (zh) "授权的范围" else "permissions you grant", "tools")
             )) {
                 compose.onNodeWithContentDescription(label).performScrollTo().performClick()
@@ -48,7 +46,7 @@ class NodeScreenUiTest {
             compose.onNodeWithContentDescription(if (zh) "智能体使用说明" else "About agents").performScrollTo().performClick()
             title.assertIsDisplayed()
             compose.onNode(hasAnyAncestor(isDialog()) and hasText(
-                if (zh) "添加对应的工作文件夹" else "add the relevant work folder", substring = true
+                if (zh) "停止任务" else "Stopping a task", substring = true
             )).assertIsDisplayed()
             captureUxScreenshot("667-help-$theme")
             compose.onNodeWithText(if (zh) "关闭" else "Close").performClick()
@@ -92,7 +90,6 @@ class NodeScreenUiTest {
             shot(theme, "devices")
             tag("node-row-demo-mac").performClick()
             tag("storage-breakdown").assertIsDisplayed()
-            compose.onNodeWithText(if (en) "Working folders" else "工作文件夹授权").assertIsDisplayed()
             shot(theme, "detail")
             compose.onNodeWithContentDescription(if (en) "About third-party tools" else "第三方工具使用说明")
                 .performScrollTo().performClick()

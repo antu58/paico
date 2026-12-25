@@ -1,17 +1,17 @@
-# 设备节点、托管智能体、工作文件夹与本机密钥（devices）
+# 设备节点、托管智能体、原生执行与本机密钥（devices）
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 
-覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机工作文件夹授权与撤销、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。
+覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。
 
 ## 各端清单
 
 | 适用端 | 清单入口 | 差异范围 |
 | --- | --- | --- |
-| 全端共通 | [共通契约](checklist.md) | Host v1 接入与撤权、设备密钥 `S-1`–`S-4`、托管 CLI 生命周期、工作文件夹沙箱与脱敏故障回放 |
-| Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 本机工具箱安装与菜单、桌面零智能体重开、工作文件夹与 macOS 权限、设备密钥界面、存储与重置卡 |
+| 全端共通 | [共通契约](checklist.md) | Host v1 接入与撤权、设备密钥 `S-1`–`S-4`、托管 CLI 生命周期、原生执行与脱敏故障回放 |
+| Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 本机工具箱安装与菜单、桌面零智能体重开、原生执行与 macOS 权限、设备密钥界面、存储与重置卡 |
 | iOS / iPadOS | [Apple 端](checklists/ios.md) | 移动端只读查看/管理设备密钥、智能体启用菜单、存储分盘展示与远程手动更新 |
-| Android | [Android](checklists/android.md) | 设备密钥页、托管 CLI 状态转换、工作文件夹流式授权原卡、存储空间与 Codex 重置卡 |
+| Android | [Android](checklists/android.md) | 设备密钥页、托管 CLI 状态转换、原生执行、存储空间与 Codex 重置卡 |
 
 设备答复与续跑对账（独占 PostgreSQL）：`go test -race -count=1 ./server -run '^Test(WorkerDecisionConversationLifecycle|ReauditWorkerReconcile|ReauditStartupWorkerReconcile|ReauditDurableNodeACKAndTerminalResult|DispatchTaskOfflineResumeCancel)$'`。
 
@@ -34,9 +34,9 @@
 | 设备密钥、卡片与更新 UI | `DEVICE_CASE=phone-dark python3 tests/run.py tests/devices/ui/device-secrets.audit.cjs`、`tests/devices/ui/update-reset.audit.cjs`、`tests/devices/ui/device-cards.audit.cjs`、`tests/devices/ui/device-alias-browser.audit.cjs`、`tests/devices/ui/agent-more-browser.audit.cjs`、`tests/devices/ui/desktop-receive-agent-browser.audit.cjs`、`tests/devices/ui/settings-p2p-browser.audit.cjs`、`tests/devices/ui/nodes-ui-browser.audit.cjs`、`tests/devices/ui/verify_nodes_browser.py`、`tests/devices/ui/verify_nodes_layout.cjs` | 覆盖密钥空行/掩码/撤权、手动更新与重置卡、别名、P2P 与节点布局 |
 | 模型渠道与档位 | `go test -race -count=1 ./packages/protocol ./node-runner ./server -run '^Test(ModelChannel.*\|HostModel.*\|HostManagedModelSelection)$'` | 隔离配置、数据库与回环宿主，核本人登记、目录、权限、读回与执行 |
 | Host v1 与托管 CLI 单测 | `go test -race -count=1 ./packages/protocol ./packages/host ./node-runner ./server -run '^Test(HostProtocolAdmission\|HostDesktopReregistration\|HostManagedAdmission\|ManagedCLI.*\|ManageNodeCLI\|GitHub.*\|DeviceToolsWebSocket\|PublicDeviceTools\|HostRestrictedChat\|HostChatInstalled)$'` | 覆盖 Host v1 准入、托管四态、GitHub 设备流与受限对话 |
-| 工作文件夹与密钥原生单测 | `go test -race -count=1 ./packages/devicesecrets ./packages/host ./packages/protocol ./node-runner ./server -run '^Test(WorkingFolderGrant.*\|WorkingFoldersRevoke\|WorkerIsolationDiscard\|DeviceSecrets\|LocalSecrets\|HostSecretSaveMasksTurn\|SecretInjectionAndBurn\|SecretEncodedVariants\|P2PTransferEndToEnd)$'` | 覆盖单根/三根授权、撤销停进程、子进程注入脱敏与 P2P 传输 |
+| 原生执行与密钥原生单测 | `go test -race -count=1 ./packages/devicesecrets ./packages/host ./packages/protocol ./node-runner ./server -run '^Test(Native917.*\|DeviceSecrets\|LocalSecrets\|HostSecretSaveMasksTurn\|SecretInjectionAndBurn\|SecretEncodedVariants\|P2PTransferEndToEnd)$'` | 覆盖原地执行、取消、子进程注入脱敏与 P2P 传输 |
 | 桌面独立运行与排空 | `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain\|Control)'`、`npm --prefix apps/desktop test` | 隔离临时目录、回环控制鉴权、更新重连与排空后换版、显式停止 |
 | 存储遥测与手动更新单测 | `go test -race -count=1 ./packages/protocol/telemetry ./node-runner ./server -run '^Test(DiskGroups\|DiskIdentityAndBounds\|HardwareSamplingAndCaching\|LocalDiskTelemetry\|StorageProjection\|NodeTelemetryHeartbeatAndWorkspace\|NodeVersionGate\|NodeUpdateHTTP\|NodeUpdateConfirmationAndDrain)$'` | 覆盖多盘去重、热插拔增量与节点确认式手动更新 |
 | 前端与桌面 IPC 单测 | `npm --prefix apps/web test -- HostDevices.test.tsx NodeView.test.tsx DeviceToolsSection.test.tsx StorageMeter.test.tsx nodeSecrets.test.ts hostSnapshot.test.ts` 与 `node --test apps/desktop/test/runner-config-ipc.test.cjs apps/desktop/test/account-agent-ipc.test.cjs apps/desktop/test/folder-permissions.test.cjs` | 覆盖设备切号隔离、十帧下载不重挂、密钥冲突与桌面 IPC（前端源码位于 `apps/web/src/`） |
 | 工具箱与进度 | `python3 tests/run.py tests/devices/ui/desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 启停不重装、第三方工具独立；回环单测 `go test -count=1 ./node-runner -run '^TestGitHubDeviceFlow$'` |
-| 本机密钥与文件边界 | `go test -race -count=1 ./packages/devicesecrets ./node-runner ./server -run '^Test(SecretReportAcrossWritesAndDecodedDeltas\|LocalFileRefsAdmissionQueueRetryAndHistory\|HostWorkerRevoke\|NodeAgentWorkerDefaults)$'` | 断线、撤权、跨次输出与重试不泄漏 |
+| 本机密钥与文件边界 | `go test -race -count=1 ./packages/devicesecrets ./node-runner ./server -run '^Test(SecretReportAcrossWritesAndDecodedDeltas\|LocalFileRefsAdmissionQueueRetryAndHistory\|NativeHomeCancel\|NodeAgentWorkerDefaults)$'` | 断线、撤权、跨次输出与重试不泄漏 |

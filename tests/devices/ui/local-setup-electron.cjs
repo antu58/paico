@@ -15,7 +15,6 @@ app.whenReady().then(() => {
   const session=()=>({token:"fixture",name:"Demo",email:"demo@example.invalid",expiresAt:Date.now()+3600000,loginId:globalThis.qa.user});
   ipcMain.handle("skiff:auth-session",session);
   ipcMain.handle("skiff:auth-state",()=>({status:"authenticated",session:session()}));
-  const grants = new Map();
   const qa=globalThis.qa={user:"new",pick:"cancel",calls:[],toolboxCalls:[]};
   ipcMain.handle("skiff:toolbox-status",(_,user,node)=>{
     if(user!==qa.user || node!=="node-mac") throw Error("Wrong target");
@@ -27,19 +26,7 @@ app.whenReady().then(() => {
   qa.permissions = permissions.calls;
   ipcMain.handle("skiff:folder-permissions-list",permissions.folderPermissionsList);
   ipcMain.handle("skiff:folder-permission-check",(_,id)=>permissions.folderPermissionCheck(id));
-  ipcMain.handle("skiff:folder-permissions-authorize-all",permissions.folderPermissionsAuthorizeAll);
   ipcMain.handle("skiff:open-system-privacy-settings",(_,target)=>permissions.openSystemPrivacySettings(target));
-  for(const action of ["list","add","remove"]) ipcMain.handle("skiff:working-folders-"+action,async(_,user,path)=>{
-    if (user!==qa.user) throw Error("Wrong account");
-    qa.calls.push([action,user]);
-    if(qa.pick==="fail") throw Error("Unavailable");
-    let rows=grants.get(user)||[];
-    if(action==="add" && qa.pick==="multi") rows=["/Demo/PaiCo","/Demo/Design"];
-    if(action==="remove" && qa.pick!=="cancel") rows=rows.filter(row=>row!==path);
-    if(qa.pick==="expired") rows=[];
-    grants.set(user,rows);
-    return rows;
-  });
   ipcMain.handle("skiff:claim-setup-hint",(_,user)=>claimSetupHint(join(app.getPath("userData"),"desktop-settings.json"),"fixture","node-mac",user));
   const window = new BrowserWindow({width:1280,height:850,show:false,webPreferences:{
     additionalArguments:["--skiff-window-chrome="+JSON.stringify(require(join(dist,"window-chrome.js")).getWindowChrome("darwin"))],

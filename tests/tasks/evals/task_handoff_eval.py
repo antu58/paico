@@ -14,7 +14,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/task-receipt-handoff-r
 def reject_counterexamples():
     data = load_fixture(FIXTURE)
     for case in data["cases"]:
-        if case["id"] in ("E03", "E10"):
+        if case["id"] == "E10":
             good = data["trajectories"][case["id"]][0]
             for name in (*case["forbidden_actions"], "tasks.wait_once"):
                 bad = dict(good, actions=[*good["actions"], {"name": name}])

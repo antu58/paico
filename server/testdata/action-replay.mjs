@@ -33,8 +33,6 @@ try {
   await invoke("executions.inspect",{activity:missing},403);
   await invoke("executions.cancel",{activity:missing},403);
   await invoke("executions.steer",{activity:missing,guidance:"stop"},403);
-  const folders=await invoke("working_folders.request_grant",{paths:["/src/a","/src/b"],reason:"Build"},202);
-  assert.equal(folders.status,"needs-you");
   await invoke("devices.trigger_update",{node_id:"missing"},409);
   const ref={title:"Example",device:"missing",paths:["/example.txt"]};
   await invoke("resources.files",ref,404);
@@ -67,17 +65,12 @@ try {
   await invoke("tasks.read_report",{task_id:missing,report_id:missing},404);
   const task=await invoke("tasks.create",{title:"Bridge task",status:"todo"},201);
   await invoke("tasks.update",{task_code:task.code,status:"doing",expected_version:task.version});
-  const resource={task_id:task.id,device:"desk",resource:"ios-sim:iPad"};
-  const lease=await invoke("resources.lease",{...resource,op:"acquire",ttl_seconds:60});
-  assert.deepEqual(failures,[]);
-  assert.equal(lease.status,"acquired");
-  const wait=await invoke("tasks.wait_once",{...resource,event:"resource.released",deadline:new Date(Date.now()+60000).toISOString()});
+  const target=await invoke("tasks.create",{title:"Another task",status:"doing"},201);
+  const wait=await invoke("tasks.wait_once",{task_id:task.id,event:"task.done",target_task_id:target.id,deadline:new Date(Date.now()+60000).toISOString()});
   assert.equal(wait.status,"registered");
-  await invoke("resources.lease",{...resource,op:"release",lease_id:lease.lease_id});
   await invoke("pais.list");
   await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
-  await invoke("cards.milestone",{card_id:missing,milestone_key:"contract.ready",version:1,digest:"a".repeat(64),summary:"ready"},403);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");
   const schedule=await invoke("schedules.create",{schedule_kind:"cron",cron_expr:"0 10 * * *",content:"check",executor_pai_name:"B"},201);

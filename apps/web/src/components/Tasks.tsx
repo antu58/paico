@@ -143,6 +143,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       <h2>{task.title}</h2>
       <div className="task-properties">{bot&&<Avatar bot={bot} size={16}/>}{name}</div>
       {task.description&&<p>{task.description}</p>}
+      {task.done_means?.trim()&&<p><strong>{zh?"完成标准：":"Done when: "}</strong>{task.done_means}</p>}
       {task.summary&&task.summary!==task.description&&<p>{task.summary}</p>}
       <Timeline {...{task,state,lang,openTask}}/>
     </article>:<li className="structured-task" data-task-id={task.id} data-task-code={task.code} data-status={task.status} aria-current={selected===task.id}>

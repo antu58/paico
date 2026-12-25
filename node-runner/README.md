@@ -4,7 +4,7 @@
 
 - 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
 - [设备环境变量密钥](../docs/okf/services/密钥库与设备注入.md)按网关、账号、设备保存在 `state_dir/.secrets-<scope>/`，不在工作目录。只在 Worker 启动时解析 `secret_refs`，本机注入并脱敏；缺失则拒绝执行。备份需保护整个私有目录。
-- 实体机任务遵循[工作文件夹授权](#本机工作文件夹授权)、入口校验和工具沙箱限制，同时保留操作系统权限、根目录、节点 `state_dir` 和凭据保护；
+- [实体机任务](#本机原生执行)在真实目录运行，受限对话与云端执行保持独立边界；
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
@@ -16,7 +16,6 @@
 
 ## Worker 生命周期与结果
 
-- 协商支持里程碑且未挂载设备密钥时，执行器可在独立助手消息中提交 [冻结事实](../runtime/bot-runtime/README.md#任务与动态)：`type=worker_milestone`，仅含 `milestone_key/version/digest/summary`。节点绑定连接代次、作业和递增序号，不解析工具日志猜测进度。里程碑不挂起进程，也不替代终态。
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
 - 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
 - `copilot`、`cursor-agent` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。
@@ -60,9 +59,9 @@ Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重�
 
 Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 禁用工具与扩展。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。
 
-工作文件夹不是聊天前提。本机受保护的控制通道（独立 Server 用 stdin）每行一个 JSON，例如 `{"folders":{"id":"11111111111111111111111111111111","action":"add","paths":["/absolute/project"]}}`；list 查询，remove 撤销单根。读取对应的 `SKIFF_FOLDERS` 回执；绝不把该输入代理给远端。撤销会重验队列并停止关联执行，不能依靠协议上报的目录授权。
+本机控制通道使用 `files` 请求与 `SKIFF_FILES` 回包，只接受 `select`、`check` 和 `reveal`。选择绑定文件身份，不授权父目录。定位票据限 15 秒内使用一次。
 
-桌面与 Server 共用 `packages/host`。受限对话进程没有任意文件、命令或 MCP 权限；宿主统一维护 `AGENTS.md` 与 `CLAUDE.md`。模型仅用 `remember_fact` 和 `forget_fact` 更新记忆，`read_memory_index` 只读 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。用户工作文件夹仍需单独授权。
+桌面与 Server 共用 `packages/host`。受限对话进程没有任意文件、命令或 MCP 权限；宿主统一维护 `AGENTS.md` 与 `CLAUDE.md`。模型仅用 `memory.remember` 和 `memory.forget` 更新记忆，`memory` 只读 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。
 
 每个目录独占写锁，提交时校验修订或内容哈希，临时文件同步后原子替换。旧主本只读导出后保留 `memory.sqlite.migrated.bak`。缺盘或代次不符时停止接手，不重建空目录。恢复误写可在宿主停止后用 `.snapshots/` 中核对过的热页替换 `MEMORY.md`，保留 `.tombstones` 和 `.state.json`。
 
@@ -93,40 +92,23 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 | [Qwen Code](https://github.com/QwenLM/qwen-code) · `qwen` | `/auth` 选择订阅账号或 API Key；体检读取 `.qwen/settings.json` 的认证选择和本地密钥，或相应 OAuth 文件。 | `--safe-mode --approval-mode default`，macOS 显式 `--sandbox sandbox-exec`，其他系统不自动运行容器。 |
 | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | 2.11.0 起使用 `-p --stdin --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |
 
-Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工作副本和登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
+Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工具登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
-注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。实体机任务的显式路径（含续跑、决策卡）必须位于本机已授权工作文件夹内，否则返回 `GRANT_REQUIRED`。没有目标路径的任务只在独立的 `state_dir/empty-work/<worker_id>/` 中启动。有目标目录的执行默认在私有副本中进行，成功后才回写差异；下述互斥直连例外。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
+注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
-Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱，Codex 保留 `workspace-write` 原生沙箱，不传实际具有可写含义的 `--add-dir`，避免令 Skill 共享缓存变成可写目录。
+Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱。
 
 终态文本或代码块中的有效 `device_question`（兼容 `worker_question`）转为待确认；明确缺少命令执行能力时报告失败。权限提示只显示可确认的工作区相对位置，未知位置不推断为根目录。
 
-## 本机工作文件夹授权
+## 本机原生执行
 
-桌面端可从「设备 → 本机电脑」原生选择器添加目录。本人也可在工作台直发对话中确认派派提交的[工作文件夹申请](../server/README.md#工作文件夹申请)。授权按服务、账号、设备隔离，保存在 `state_dir/working-folders/`，不继承历史任务、记忆、`allowed_repos` 或 macOS 系统权限。远端仅向本人展示最近上报的列表。移除时终止关联进程树、拒绝排队和待决工作，保留用户目录中的文件。消息资源使用同一授权边界；主动选择的单文件仅对当前运行器会话中的原文件有效，收件目录不是通用读取授权。
+实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 可为绝对路径或 `~/` 路径；省略时由设备取实际用户家目录，不是托管工具的私有 HOME。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。
 
-实体电脑与自建服务器上报运行用户的 `user_home` 与已授权绝对路径 `working_folders`。目录参数中的 `~` 以该用户主目录为准。桌面托管 CLI 仍用私有 `HOME` 和配置目录；Worker 只以本次批准的目录为执行范围。
+起始目录不是权限根。拒绝选择本节点状态、工具箱和用户凭据根（SSH、AWS、GnuPG、钥匙串等），但这不是对同一系统用户或任意 shell 的隔离。不要在不信任的项目中运行全权限工具。设备密钥仍只按代号注入，不随普通会话续跑。
 
-实体电脑与自建服务器在注册时声明 `folder_grant_supported`。节点只从当前认证连接接收 `grant_working_folders`，核对账号、节点、连接代次、决策 ID、有效期和路径。申请路径须与真实目录一致，不跟随符号链接改授其他目标。整批复用本机授权锁与原子写入；同一目录不换代，任一路径无效、重叠或超出 64 根上限则不添加。节点先通过心跳同步授权列表，再以 `grant_working_folders_result` 回应成功，不开放远程撤销或通用 stdin 转发。
+物理执行的 Pi 可调用 bash；Codex 用 `danger-full-access` 和 `approval_policy="never"`；Agy、Claude 跳过交互授权；Gemini、Qwen 用 yolo，关闭工具沙箱。Agy 只复用精确匹配的单根项目。原生会话按引擎、真实路径、目录身份及 Agy 项目绑定 `native-v1`，不匹配时不重放。旧审阅请求直接拒绝。
 
-本机新建与续跑使用 Codex `workspace-write`、Agy `--sandbox`（不支持则提示升级）、Claude Code 内置沙箱配置和 macOS 上的 Gemini CLI Seatbelt。Gemini 其他平台仅用应用层目录检查，不自动启动容器。工具、系统和依赖决定实际写入限制，不提供同用户进程间的读取隔离。
-
-### 隔离、回写与冲突
-
-- 副本模式在 `state_dir/worker-work/<worker_id>/merged` 执行。macOS 优先 APFS 克隆，Linux 优先 OverlayFS、fuse-overlayfs，再尝试 FICLONE；固定的容器绑定目录直接尝试克隆。不可克隆时独立复制，Windows 使用复制。实际模式见 `worker_result.payload.isolation_mode`（`apfs_cow`、`overlay`、`fuse-overlayfs`、`reflink_cow` 或 `copy_fallback`）。Linux 不为挂载提权。Overlay 的只读底层指向原目录，其他写者的更改可能在读取时可见。
-- 先比较卷，再分批检查元数据。跨卷、超出 2 万项、512 MiB 或深度边界，或发现套接字、命名管道时，具备独立托管主目录及原生写沙箱的 Codex、Agy、Claude Code 和 macOS Gemini CLI 可在本次授权目录互斥直连（`direct_locked`），不复制、哈希或发布整棵目录。直连与同授权根的快照、回写及其他直连互斥；写入立即生效，失败或取消不回滚。权限错误、已识别的越界链接和撤权不触发降级。
-- 副本单次扫描最多 25 万个条目、32 GiB、128 层；拒绝越界链接、外部 Git 目录指针及设备、管道等特殊文件。扫描成本随条目数和内容字节数增长。工作区隔离不是同用户恶意进程的系统级访问控制。
-- 副本以 SHA-256、文件类型、权限和链接目标记录基线。待决期间保留私有副本，失败、取消或撤权不发布。默认成功时按授权根加锁，对全部变更复核授权和基线，再逐文件原子替换，出错回滚；不是整个目录的崩溃原子事务。冲突时不覆盖，回执与完整报告列出冲突，节点保留 `state_dir/worker-conflicts/<evidence>/manifest.json` 和 `files/` 供人工合并。
-- macOS / Linux 物理节点可选 `delivery_mode:"review_only"`，必须指定授权目录；不允许降级直连。成功后在 `state_dir/worker-reviews/<worker_id>` 封存增量，七天内可由主人[查看、合入或丢弃](../server/README.md#对话提问卡片与执行路由)。合入复用原锁、冲突检查和逐文件回滚，整包拒绝含 `.git` 元数据的变更。未处置包过期后在连接或每小时清理。隔离交付只是不自动回写原目录，**不禁止工具向远端推送**。
-- 选测：`go test -race -count=1 ./node-runner ./packages/host -run '^Test(WorkerIsolation.*|WorkerLoadAdmission|WorkerUnconfirmedExit|WorkerLaunchCircuit|WorkerProcessTreeCancellation|Workspace.*|Linux.*|MaxWorkLoadPercent|QuotaCPU|WorkingFoldersRevoke)$'`。Linux 另在非 root、去除全部能力和禁止提升权限的容器中验回退。
-
-### 本机 Codex/Agy 原生项目归属
-
-由 `node-runner/project_root.go` 负责批准路径与原生项目根的匹配；Core 只校验设备绝对路径语法，实际存在性和授权由目标设备校验。
-
-- Codex 使用本次批准的确切目录，不因上级项目登记或 Git 根扩大范围。
-- Agy 只读查找 `$HOME/.gemini/config/projects/*.json` 的单根资源目录（支持 `file://` URI，忽略多根项目），仅匹配本次批准目录本身。首次会话在副本内传 `--new-project`，不传指向原目录的项目 ID。已有会话只按持久化原生 ID `--resume`，不重复创建项目。
-- 项目根和 Git 向上查找均止于授权目录，真实路径校验排除系统根、家目录本身、过宽的系统临时目录根、隐藏目录和运行状态目录；这些目录不触发新原生项目注册。配置损坏或不可读时仍使用本次批准目录。
+云端仍在独立容器中扫描、隔离和发布工作区。设备选文件、成功执行后的文件引用与跨端传输独立校验来源、对象身份和大小；缺省家目录不作为文件共享根。
 
 ## 两层设备记忆
 
@@ -141,7 +123,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 同一任务（无任务 ID 时按 Worker ID）只允许一份在途执行。连续三次启动异常后该任务熔断，节点进程内跨重连保留；成功启动重置连续计数。异常退出留下的 `state_dir/worker-active/<任务标识的 SHA-256>` 不按超时回收，须先人工确认旧进程退出再清理对应标记和残留沙箱，已挂载的目录必须先卸载。
 
-追加引导沿用原执行和工作区。排队时原位合并；运行时只中断本步，等待进程退出后携带累计引导继续。CLI 公开会话标识首次出现即写入本任务私有记录；标识出现前的引导沿用原任务、现有进展和工作文件。须复核工作目录与授权，不从引导读取权限或会话标识。原卡决定的续跑仍要求匹配本地记录。
+追加引导沿用原执行和工作区。排队时原位合并；运行时只中断本步，等待进程退出后携带累计引导继续。CLI 公开会话标识首次出现即写入本任务私有记录；标识出现前的引导沿用原任务、现有进展和工作文件。须复核原生目录身份和会话绑定，不从引导读取权限或会话标识。原卡决定的续跑仍要求匹配本地记录。
 
 排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
 

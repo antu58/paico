@@ -15,7 +15,6 @@ module.exports = function permissions() {
       entries.find(e=>e.id===id).status="granted";
       return {supported:true,entries};
     },
-    folderPermissionsAuthorizeAll() { calls.push("all"); throw Error("unexpected bulk request"); },
     openSystemPrivacySettings(target) { calls.push(target); },
   };
 };

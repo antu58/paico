@@ -34,7 +34,7 @@ func TestWorkerPrivateInput(t *testing.T) {
 				if e.script != "" {
 					writeAgentFixture(t, filepath.Dir(e.script), filepath.Base(e.script), "// fixture", 0600)
 				}
-				writeManagedFixture(t, c.toolbox, name, "#!/bin/sh\nif test \"$1\" = --help; then echo '--new-project --sandbox --input-format'; exit; fi\n"+script)
+				writeManagedFixture(t, c.toolbox, name, "#!/bin/sh\nif test \"$1\" = --help; then echo '--new-project --dangerously-skip-permissions --input-format'; exit; fi\n"+script)
 			}
 			dir, err := ensureRouterBotDir(c.StateDir)
 			if err != nil {

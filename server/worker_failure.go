@@ -15,7 +15,6 @@ var dispatchCodes = map[string]string{
 	"update_required": "device_update_required", "updating": "device_updating",
 	"agent is unavailable": "agent_unhealthy", "cloud_agent_setup_required": "cloud_provider_unavailable",
 	"absolute execution directory required": "invalid_directory", "invalid_directory": "invalid_directory",
-	"folder_grant_required": "folder_grant_required", "grant_required": "folder_grant_required",
 }
 
 // Keep legacy HTTP route codes and choices for clients, but never expose

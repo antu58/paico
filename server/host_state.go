@@ -25,7 +25,7 @@ type hostFacts struct {
 }
 
 type hostCapabilities struct {
-	Chat, MemoryRead, Worker, ManageCLI, ProbeAgents, ConfigureAgents, ConfigureChat, WorkingFolders, Move bool
+	Chat, MemoryRead, Worker, ManageCLI, ProbeAgents, ConfigureAgents, ConfigureChat, Move bool
 }
 
 type hostAgent struct {

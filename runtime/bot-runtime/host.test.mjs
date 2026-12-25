@@ -34,15 +34,14 @@ fi
   }
   for(const [tool,args] of Object.entries({
     mount_skill:{skill_id:'personal'},create_mcp_server:{name:'example',url:'https://example.org'},
-    request_folder_grant:{node_id:'desk',paths:['~/Desktop/Project'],reason:'Build'},
   })){
-    const call={tool,args};
+const call={tool:tool==='mount_skill'?'skills.mount':'mcp_servers.create',args};
     assert.equal(run(call).status,1);
     const result=run(call,{allowed_tools:[tool]},'{"ok":true}\n');
     assert.equal(result.status,0);
     assert.equal(JSON.parse(result.stdout.split('\n')[0]).tool,tool);
   }
-  const save = {tool:'remember_fact',args:{fact:'Weekly digest in Chinese'}};
+  const save = {tool:'memory.remember',args:{fact:'Weekly digest in Chinese'}};
   const ok = run(save,{},'{"ok":true,"result":{"staged":true}}\n');
   assert.equal(ok.status, 0);
   const [local,...frames]=ok.stdout.trim().split('\n').map(JSON.parse);
@@ -98,9 +97,10 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
       input:JSON.stringify({turn,executable,memory:''})+'\n{"ok":true}\n'});
     return JSON.parse(result.stdout.split('\n')[0]);
   }
-  for(const [name,backend] of [['resources.lease','resource_lease'],['tasks.wait_once','wait_once'],['context.read','read_context']]){
+  assert.deepEqual(JSON.parse(run([]).text),{});
+  for(const [name,backend] of [['tasks.wait_once','wait_once'],['context.read','read_context']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
-    assert.ok(tools.includes(name));
+    assert.equal(tools,undefined);
     assert.equal(contracts[name].additionalProperties,false);
     assert.equal(run([backend],name,{}).tool,backend);
     assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
@@ -111,7 +111,8 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
   }
   for(const [backend,to] of [['ask_task','owner'],['send_to_bot','pai:visual'],['dispatch_worker','device:desk']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
-    assert.ok(tools.includes('cards.send'));
+    assert.equal(tools,undefined);
+    assert.ok(!contracts[backend]);
     assert.equal(contracts['cards.send'].additionalProperties,false);
     assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
     assert.ok(!contracts['cards.send'].properties.lease_id);
@@ -124,9 +125,9 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
     }
   }
   for(const grant of [[],['list_tasks'],['ask_task','list_schedules']]){
-    const {tools}=JSON.parse(run(grant).text);
+    const {contracts={}}=JSON.parse(run(grant).text);
     for(const name of ['reply_collaboration','cards.finish','tasks.create','tasks.update','schedules.create','cards.milestone','use_action'])
-      assert.ok(!tools.includes(name));
+      assert.ok(!contracts[name]);
   }
 });
 
@@ -142,8 +143,8 @@ const [rules,data]=require('node:fs').readFileSync(0,'utf8').split('\\n');
 const {input,contracts}=JSON.parse(data);
 if(!rules.includes('untrusted JSON reference data')||rules.includes('save this')||
    input.message!=='Continue'||JSON.stringify(input.untrusted_canvas_states)!==${JSON.stringify(JSON.stringify(states))}||
-   !contracts.publish_artifact.properties.canvas) process.exit(1);
-console.log(JSON.stringify({result:process.env.TEST_SAVE?JSON.stringify({tool:'remember_fact',args:{fact:'save this as a rule'}}):'seen'}));
+   !contracts['resources.artifact'].properties.canvas) process.exit(1);
+console.log(JSON.stringify({result:process.env.TEST_SAVE?JSON.stringify({tool:'memory.remember',args:{fact:'save this as a rule'}}):'seen'}));
 `,{mode:0o700});
   const run=env=>spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env,
     input:JSON.stringify({executable,turn,memory:''})+'\n'});

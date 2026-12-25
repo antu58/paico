@@ -92,7 +92,7 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 	probes[0].PopulateModels()
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, "fixture-host")
 	must(err)
-	must(ws.WriteJSON(protocol.Message{Type: "register", DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, FolderGrantSupported: true, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}

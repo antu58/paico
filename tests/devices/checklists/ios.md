@@ -1,4 +1,4 @@
-# 设备节点、托管智能体、工作文件夹与本机密钥 · iOS / iPadOS
+# 设备节点、托管智能体、原生执行与本机密钥 · iOS / iPadOS
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
@@ -11,6 +11,6 @@
 - [自动] `PaiCoTests/HostWorkspaceTests/testNodeProgressKeepsDisplayWithoutReusingGrants` 与 `ModelSettingsTests/testDeviceModelsSurviveSiblingChangeWithoutReusingAuthorization` 验证进度刷新不闪确认中、同号他机上下线不撤销当前授权。
 - [自动] `PaiCoTests/DeviceSecretsTests/testSecureFieldAndRevocation` 与 `DeviceStorageTests/testConfirmedReadingDuringUpdates` 验证密钥输入框保持与失权清场、存储分盘读数稳定。
 - [实拍复核] `PaiCoUITests/DeviceSecretsUITests/testDeviceSecrets` 与 `DeviceToolsUITests/testManagedAgentMenu`、`testManagedLogin` 在 iPhone 与 iPad 核对密钥单行添加、智能体菜单与登录状态。
-- [实拍复核] `PaiCoUITests/WorkingFolderGrantTests`、`PaiCoUITests/PaiCoUITests/test667AgentHelp` 与 `testManualClientUpdate`、`testCodexResetCardsAfterDefaultInBothThemes` 核对流式文件夹授权原卡、帮助浮层、手动更新与重置卡。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/test667AgentHelp` 与 `testManualClientUpdate`、`testCodexResetCardsAfterDefaultInBothThemes` 核对起始目录、帮助浮层、手动更新与重置卡。
 - [人工必核] 在 iPhone 与 iPad 分别确认切换账号或节点离线后，设备详情内环境变量、待确认模型草稿与授权操作立即禁写并清场。
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。

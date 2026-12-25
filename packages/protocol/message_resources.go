@@ -37,6 +37,7 @@ func ResourceFileLimit(name string) int64 {
 // directory admitted by Core, never an HTTP parameter. No bytes on inspect.
 type ResourceRPC struct {
 	Op       string   `json:"op"`
+	Activity string   `json:"activity_id,omitempty"`
 	Root     string   `json:"root,omitempty"`
 	Path     string   `json:"path,omitempty"`
 	Identity string   `json:"identity,omitempty"`

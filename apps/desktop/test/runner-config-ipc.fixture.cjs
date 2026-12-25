@@ -103,33 +103,20 @@ async function check(window){
   assert.equal(requests.length,1);
   assert.equal(one[0].status,"not_installed");
   assert.ok(!Object.hasOwn(one[0],"path")&&!Object.hasOwn(one[0],"command"));
-  const folders=[];
   const selected=new Set();
   let revealed;
   shell.showItemInFolder=path=>{revealed=path;};
   child.stdin.on("data",line=>{
-    const r=JSON.parse(String(line)).folders;if(!r)return;
+    const r=JSON.parse(String(line )).files;if(!r)return;
     if(r.action==="reveal"){
       const path=join(first,"notes.txt");
       const ok=r.paths[0]==="d".repeat(32)&&selected.has(path);
-      return child.stdout.write("SKIFF_FOLDERS "+JSON.stringify({id:r.id,ok,paths:[path]})+"\n");
+      return child.stdout.write("SKIFF_FILES "+JSON.stringify({id:r.id,ok,paths:[path]})+"\n");
     }
-    if(r.action==="add") folders.push(...r.paths);
-    if(r.action==="remove") folders.splice(folders.indexOf(r.paths[0]),1);
     if(r.action==="select")r.paths.forEach(path=>selected.add(path));
     const ok=r.action!=="check"||selected.has(r.paths[0]);
-    child.stdout.write("SKIFF_FOLDERS "+JSON.stringify({id:r.id,ok,paths:folders})+"\n");
+    child.stdout.write("SKIFF_FILES "+JSON.stringify({id:r.id,ok,paths:[]})+"\n");
   });
-  dialog.showOpenDialog=async(_parent,options)=>{
-    assert.deepEqual(options.properties,["openDirectory","multiSelections"]);
-    return {canceled:false,filePaths:["/native/a","/native/b"]};
-  };
-  dialog.showMessageBox=async()=>({response:1});
-  await assert.rejects(invoke("workingFoldersList","b".repeat(32)));
-  assert.deepEqual(await invoke("workingFoldersList",account),[]);
-  assert.deepEqual(await invoke("workingFoldersAdd",account,["/forged"]),["/native/a","/native/b"]);
-  assert.deepEqual(await invoke("workingFoldersRemove",account,"/native/a"),["/native/b"]);
-  await assert.rejects(invoke("workingFoldersRemove",account,"/forged"));
   const status=await invoke("runnerStatus");
   assert.equal(Object.hasOwn(status,"allowed_repos"),false);
   if(process.platform==="darwin"){
@@ -222,7 +209,6 @@ async function check(window){
   await invoke("startRunner");
   assert.notEqual(configurations.at(-1).state_dir,config.state_dir);
   assert.notEqual(environments.at(-1).CODEX_HOME,environment.CODEX_HOME);
-  await assert.rejects(invoke("workingFoldersList",account));
   await pending;
   await assert.rejects(readStatus(),/Local device unavailable/);
   assert.equal(configurations.length,3);

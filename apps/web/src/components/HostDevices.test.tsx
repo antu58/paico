@@ -206,10 +206,9 @@ it("allows only confirmed physical capabilities and immediately closes the menu 
 
 it("does not open a remote credential terminal or grant remote folders on a Server",async()=>{
   publish({...http.complete.body,nodes:[{...desk,device_type:"server",supports_terminal:true}]});
-  await renderDevice({device_type:"server",supports_terminal:true,working_folders:["/test/folder"],
+  await renderDevice({device_type:"server",supports_terminal:true,
     agent_probes:[{engine:"codex",managed:true,status:"needs_login",found:true,runnable:false}]});
   expect(document.body.textContent).toContain("Sign in on the device");
-  expect(document.body.textContent).toContain("/test/folder");
   expect(button("Add folders")).toBeUndefined();
   expect(document.querySelector(".managed-cli button")).toBeNull();
   await openMenu();
@@ -223,21 +222,17 @@ it("uses the local authenticated toolbox to complete setup without enabling agen
   const toolboxStatus = vi.fn(async()=>[row]);
   const install = vi.spyOn(api,"manageNodeCLI").mockResolvedValue(undefined);
   const mutate = vi.fn(async()=>true);
-  const list = vi.fn(async()=>[]);
   bridge.desktop={isDesktop:true,runnerStatus:async()=>({node_id:desk.node_id,running:true}),
-    workingFoldersList:list,workingFoldersAdd:vi.fn(),workingFoldersRemove:vi.fn(),toolboxStatus} as unknown as DesktopBridge;
+    toolboxStatus} as unknown as DesktopBridge;
   const sample = http.attached.body;
   publish({...sample,nodes:[{...desk,...sample.nodes[0],agents:[],host_bot_ids:[],agent_probes:[row]}]});
   await renderDevice({local:true,agents:[],agent_probes:[row]},mutate);
   expect(toolboxStatus).toHaveBeenCalledWith(expect.any(String),desk.node_id);
-  expect(list).toHaveBeenCalledOnce();
-  expect(button("Add folders")).toBeDefined();
   await act(async()=>byLabel("Enable agent")!.click());
   await click("Enable");
   expect(install).toHaveBeenCalledWith(desk.node_id,"codex","install");
   expect(mutate).not.toHaveBeenCalled();
   act(()=>sync.connection(false));
-  expect(button("Add folders")!.disabled).toBe(false);
   expect(sync.confirmed).toBeUndefined();
 });
 
@@ -250,12 +245,12 @@ it("updates ten download frames in place, even when every host revision changes"
       progress:{action:"install",bytes,total:20}} as const;
     const props={supports_terminal:true,agent_probes:[row,login]};
     publish({...http.complete.body,nodes:[{...desk,...props,host_revision:String(bytes)}]});
-    await renderDevice({...props,local:true,working_folders:["/demo"]});
+    await renderDevice({...props,local:true});
   };
   await step(0);
   await click("Sign in");
   const dialog=document.querySelector("dialog")!;
-  const nodes=[".node-title-row",".managed-cli",".working-folders",".device-secret-row","dialog[open] [data-login]"].map(s=>document.querySelector(s)!);
+  const nodes=[".node-title-row",".managed-cli",".device-secret-row","dialog[open] [data-login]"].map(s=>document.querySelector(s)!);
   expect(nodes.every(Boolean)).toBe(true);
   for(let i=1;i<=10;i++){
     const before=sync.deviceDisplay;

@@ -2,7 +2,6 @@ import { ServiceMark, agentModelMark } from "./ServiceMark";
 import { HostModels } from "./ModelPicker";
 import { canRegisterModels } from "../api/hostCommands";
 import { AgentHelp } from "./AgentHelp";
-import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 import { addedCLI, useDesktopInstalls } from "./useDesktopInstalls";
 import { ManagedCLI, useAgentLogin } from "./ManagedCLI";
@@ -127,7 +126,6 @@ function DeviceDetail({
   const managed = node.agent_probes?.filter(p=>p.managed) || [];
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && node.local);
   const caps = device.capabilities;
-  const folders = caps.working_folders && device.online;
   const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const {signIn,dialog}=useAgentLogin(node,state.account?.user_id,lang,manageable && device.supports_terminal);
   const update=useClientUpdate({...node,
@@ -207,12 +205,9 @@ function DeviceDetail({
           {device.online && ["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}/>}
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model || canRegisterModels(device)) && <HostModels node={device} lang={lang} pending={pending}/>}
               <DeviceExtension device={device} lang={lang}/>
-              {folders && ["desktop","server"].includes(deviceType(node)) &&
-                <WorkingFoldersPanel key={node.node_id+":"+runnerState?.running} lang={lang} userId={state.account?.user_id ?? ""}
-                  local={writable} disabled={unavailable} folders={node.working_folders}/>}
-              {folders && writable && <FolderPermissionsSetting lang={lang}/>}
+              {writable && <FolderPermissionsSetting lang={lang}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
-                <AgentHelp key={node.node_id} local={writable} lang={lang}/>
+                <AgentHelp key={node.node_id} lang={lang}/>
                 {canAdd && <button disabled={unavailable} type="button" className="icon-button node-add-agent" title={manageLabel}
                   aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
               </>}>

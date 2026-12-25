@@ -34,6 +34,9 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       if(path==="/api/v1/bot-avatars")return send([]);
       if(path==="/api/v1/nodes/register-device")return send({});
       const chat=workspace.sessions[0];
+      if(path.endsWith("/topics"))return send({main_session:{...chat,user_id:user,is_main:true,topic_status:null},items:[],has_more:false});
+      if(path==="/api/v1/workspace/streams")return send({streams:[]});
+      if(path.endsWith("/connectors")||path==="/api/v1/transfers")return send([]);
       if(path==="/api/v1/sessions/667/read"){
         chat.unread_count=0;
         chat.last_read_at=chat.updated_at;
@@ -57,10 +60,10 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         chat.messages.push(message);
         return send({message,session:chat,queued:false});
       }
-      if(path.endsWith("/tools")||path==="/api/v1/bots/ella/connectors")return send([]);
+      if(path.endsWith("/tools"))return send([]);
       return route.abort();
     });
-    const hint=page.locator(".setup-hint"), panel=page.locator(".local-setup"), field=page.locator(".composer textarea");
+    const field=page.locator(".composer textarea");
     const shot=name=>page.screenshot({path:join(out,platform+"-"+name+".png"),animations:"disabled"});
     function setWorkspace(id,mode,lang) {
       user=id;
@@ -82,7 +85,6 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       }
       if(mode==="ready"){
         mac.agents=[{id:"local",engine:"claude",enabled:true,ready:true,runnable:true}];
-        mac.working_folders=["/Demo/Design"];
       }
       workspace={sessions:[chat],tasks:[],workers:[],collaborations:[],skills:[],schedules:[],
         bots:[{id:"ella",kind:"secretary",role_type:"secretary",name:lang==="zh"?"艾拉":"Ella",avatar:"mascot:ella"}],
@@ -98,7 +100,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
           token:"fixture",name:"Demo",email:"demo@example.invalid",expiresAt:Date.now()+3600000
         }));
       },{lang,theme});
-      if(electron)await control({user,pick:"cancel"});
+      if(electron)await control({user});
       setWorkspace(user,mode,lang);
       configure?.(mac,workspace);
       if(electron)await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
@@ -111,12 +113,12 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       assert.equal(await page.locator("dialog").count(),0);
       assert.doesNotMatch(await page.locator("body").innerText(),/API Key|登录云端|Add account/);
     }
-    async function help(local,name) {
+    async function help(name) {
       const trigger=page.getByRole("button",{name:/智能体使用说明|About agents/});
       await trigger.press("Enter");
       const pop=page.locator(".agent-help-popup");
       await pop.waitFor();
-      assert.match(await pop.innerText(),local?/本机文件|local files/:/在这台电脑上|on that computer/);
+      assert.match(await pop.innerText(),/运行代码|run code/);
       const box=await pop.boundingBox(),size=page.viewportSize();
       assert.ok(box.x>=0 && box.y>=0 && box.x+box.width<=size.width && box.y+box.height<=size.height);
       await pop.locator("button").click({trial:true});
@@ -133,167 +135,15 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
       await page.locator(".device-node-card:visible").first().click();
       await page.locator(".managed-cli").first().waitFor();
-      if (!electron) assert.equal(await page.locator(".folder-permissions-setting,.working-folders button:not(.agent-help)").count(),0);
+      assert.equal(await page.locator(".working-folders").count(),0);
       await shot(name);
-      await help(electron,name+"-help");
+      await help(name+"-help");
       assert.ok(await page.locator(".node-add-agent").isVisible());
     }
     console.log(platform,restart?"restart":"initial", app.version ? app.version() : await app.evaluate(()=>process.versions.electron));
     if(audit) return await audit({page,app,open,control,shot});
     await open("new");
-    if(!electron || restart) {
-      await page.locator(".assistant-message").first().waitFor();
-      assert.equal(await hint.count(),0);
-      await shot(restart?"restart":"web");
-      if(!restart) {
-        await devices("wide");
-        await open("web","blank","en",390);
-        assert.equal(await hint.count(),0);
-        await devices("narrow");
-      }
-      return;
-    }
-    await hint.waitFor();
-    await shot("first");
-    await field.fill("草稿");
-    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-    await hint.locator(".primary").click();
-    await panel.waitFor();
-    await panel.locator(".managed-cli").first().waitFor();
-    assert.deepEqual(await app.evaluate(()=>globalThis.qa.permissions),[]);
-    const reads=await app.evaluate(()=>globalThis.qa.toolboxCalls);
-    assert.equal(reads.length,1);
-    assert.doesNotMatch(await panel.innerText(),/扫描|未找到|Rescan|Not scanned|Not found/);
-    console.log(JSON.stringify({setupReads:reads}));
-    await panel.getByRole("button",{name:"工作文件夹使用说明"}).click();
-    await panel.getByRole("region",{name:"派派能在哪里启动任务？"}).waitFor();
-    await page.keyboard.press("Escape");
-    await panel.waitFor();
-    await shot("panel");
-    await help(true,"panel-help");
-    assert.equal(await panel.getByRole("button",{name:/^更新/}).count(),0);
-    await panel.locator(".agent-more:has(.update-dot)").click();
-    await panel.locator(".agent-menu").getByRole("button",{name:/更新 Gemini.*1\.1/}).click({trial:true});
-    await shot("panel-update");
-    await page.keyboard.press("Escape");
-    async function probe(change) {
-      Object.assign(mac.agent_probes[0],change);
-      await control({toolbox:mac.agent_probes});
-      const sync=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/v1/workspace");
-      await page.waitForTimeout(320); // Existing foreground event debounce is 300 ms.
-      await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-      await sync;
-    }
-    await probe({progress:{action:"install",bytes:31,total:100}});
-    await panel.getByText("正在启用 31%").waitFor();
-    await shot("progress");
-    await probe({progress:{action:"install",error:"network"}});
-    await panel.getByText(/下载失败/).waitFor();
-    await shot("download-error");
-    await probe({progress:null});
-    await panel.getByText(/下载失败/).waitFor({state:"hidden"});
-    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/cli/codex")),panel.getByText("启用",{exact:true}).click()]);
-    assert.deepEqual(calls,["install"]);
-    await probe({found:true,status:"needs_login"});
-    await panel.locator(".managed-cli").first().getByText("登录",{exact:true}).waitFor();
-    assert.equal(await panel.getByRole("switch",{checked:true}).count(),0);
-    await probe({status:"ready",found:true,runnable:true,available:true});
-    await panel.getByRole("switch",{name:"Codex",checked:false}).click();
-    await panel.getByRole("switch",{name:"Codex",checked:true}).waitFor();
-    assert.equal(await panel.getByText("完成").count(),0);
-    await shot("after-install");
-    await panel.locator(".agent-more").first().click();
-    await panel.getByText("卸载",{exact:true}).click({trial:true});
-    await page.keyboard.press("Escape");
-    const folders=panel.locator(".working-folders"), add=folders.getByRole("button",{name:"添加文件夹"});
-    const done=panel.getByText("完成",{exact:true});
-    async function pick(mode) {
-      await control({pick:mode});
-      await add.click();
-      await panel.locator('.working-folders[aria-busy="false"]').waitFor();
-    }
-    await pick("cancel");
-    assert.equal(await folders.locator(".working-folder").count(),0);
-    assert.equal(await done.count(),0);
-    await pick("fail");
-    await folders.getByRole("alert").waitFor();
-    await shot("folder-error");
-    await control({pick:"cancel"});
-    await folders.getByRole("button",{name:"重试"}).click();
-    await folders.getByRole("alert").waitFor({state:"hidden"});
-    await pick("multi");
-    await done.waitFor();
-    assert.equal(await folders.locator(".working-folder").count(),2);
-    await shot("ready");
-    await folders.getByRole("button",{name:"移除 /Demo/PaiCo"}).click();
-    await folders.getByText("/Demo/PaiCo",{exact:true}).waitFor({state:"hidden"});
-    await folders.getByText("/Demo/Design",{exact:true}).waitFor();
-    await pick("expired");
-    await done.waitFor({state:"hidden"});
-    assert.equal(await folders.locator(".working-folder").count(),0);
-    await pick("multi");
-    await done.click();
-    await hint.waitFor({state:"hidden"});
-    assert.equal(await field.inputValue(),"草稿");
-    await devices("resume");
-    await page.getByRole("button",{name:"Codex · 更多"}).waitFor();
-    await page.getByRole("button",{name:"移除 /Demo/PaiCo"}).click();
-    await page.getByText("/Demo/PaiCo",{exact:true}).waitFor({state:"hidden"});
-    await page.getByText("/Demo/Design",{exact:true}).waitFor();
-    await open("another","blank","en",805);
-    await hint.waitFor();await shot("english");
-    await hint.locator(".primary").click();
-    await panel.waitFor();await shot("english-panel");
-    await help(true,"english-help");
-    await control({pick:"multi"});
-    await folders.getByRole("button",{name:"Add folders"}).click();
-    await folders.getByText("/Demo/Design",{exact:true}).waitFor();
-    setWorkspace("switched","blank","en");
-    await app.evaluate(()=>globalThis.qa.switchTo("switched"));
-    await panel.waitFor({state:"hidden"});
-    await hint.locator(".primary").click();
-    await panel.locator('.working-folders[aria-busy="false"]').waitFor();
-    assert.equal(await folders.locator(".working-folder").count(),0);
-    assert.deepEqual(await app.evaluate(()=>globalThis.qa.calls.at(-1)),["list","switched"]);
-    await shot("switched");
-    await panel.getByRole("button",{name:/Set up later|稍后再配置/}).click();
-    await open("ready","ready");
-    assert.equal(await hint.count(),0);
-    await open("skip","blank");
-    await hint.locator(".secondary").click();
-    await open("skip","blank");
-    assert.equal(await hint.count(),0);
-    await open("offline","offline","en",790);
-    await hint.locator(".primary").click();
-    await panel.getByText(/offline/).waitFor();await shot("offline");
-    await panel.getByRole("button",{name:"Close setup"}).click();
-    await open("unbound","unbound");
-    await hint.locator(".primary").click();
-    await panel.getByText("本机尚未连接").waitFor();await shot("unbound");
-    await page.keyboard.press("Escape");
-    await open("unbound","blank");
-    assert.equal(await hint.count(),0);
-    await open("send","offline");
-    await hint.waitFor();await field.fill("你好");
-    await Promise.all([page.waitForResponse(r=>r.url().endsWith("/ella/chat")),field.press("Enter")]);
-    await page.locator(".user-message").first().waitFor();
-    assert.equal(await hint.count(),0);await shot("send");
-    await open("send","blank");
-    assert.equal(await hint.count(),0);
-    await open("short","blank","en",820);
-    await page.setViewportSize({width:820,height:410});
-    await hint.locator(".primary").click();
-    await panel.getByText("Set up later").click({trial:true});
-    await panel.getByText("Add folders").click({trial:true});
-    await shot("short");
-    await panel.getByText("Set up later").click();
-    for(const mode of ["history","read"]) {
-      await open(mode,mode);
-      await page.locator(".assistant-message").first().waitFor();
-      await page.evaluate(()=>window.skiffDesktop.runnerStatus());
-      assert.equal(await hint.count(),0);
-    }
-    assert.deepEqual(calls,["install","enable","chat"]);
+    await devices("device");
   } finally {await app.close();}
 }
 module.exports=run;

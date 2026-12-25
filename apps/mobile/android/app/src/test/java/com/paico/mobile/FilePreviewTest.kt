@@ -108,13 +108,12 @@ class FilePreviewTest {
     }
 
     @Test fun revokedSourceCannotKeepAnOpenPreview() {
-        val node = Node("node", "Mac", true, emptyList(), owned = true, working_folders = listOf("a", "b"))
-        val revoked = listOf(null, node.copy(owned = false), node.copy(owned = null),
-            node.copy(working_folders = listOf("b")), node.copy(working_folders = listOf("a", "c")))
+        val node = Node("node", "Mac", true, emptyList(), owned = true)
+        val revoked = listOf(null, node.copy(owned = false), node.copy(owned = null))
         for (current in revoked) assertEquals("ACCESS_REVOKED", filePreviewBlock(node, current, true))
         assertEquals("NODE_OFFLINE", filePreviewBlock(node, node.copy(online = false), true))
         assertEquals("NODE_OFFLINE", filePreviewBlock(node, node, false))
-        assertNull(filePreviewBlock(node, node.copy(working_folders = listOf("b", "a", "c")), true))
+        assertNull(filePreviewBlock(node, node, true))
         assertNull(filePreviewBlock(null, null, true))
     }
 

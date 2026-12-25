@@ -38,11 +38,6 @@ func TestCloudRouterPathContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	approved := "/tmp/skiff-worker-turns/user/task"
-	hint := taskDirectoryContext(c, dir, approved, approved)
-	if hint != "" {
-		t.Fatal("duplicate cloud rules")
-	}
 	for _, value := range []string{rules} {
 		for _, hidden := range []string{c.shared.root, c.StateDir, home, "Desktop", "HOME:", "/Volumes", "/tmp/skiff-worker-turns", "Device memory directory:"} {
 			if strings.Contains(value, hidden) {
@@ -72,12 +67,6 @@ func TestCloudRouterPathContext(t *testing.T) {
 		if !strings.Contains(rules, part) || strings.Contains(rules, cloudRouterEnvironment) {
 			t.Fatalf("personal context lost %q: %s", part, rules)
 		}
-	}
-	if got := taskDirectoryContext(c, dir, desktop, desktop); got != "\nAuthorized task directory: "+desktop+"." {
-		t.Fatal(got)
-	}
-	if got := taskDirectoryContext(c, dir, desktop, home); got != "\nProject root: "+home+". Task directory: "+desktop+"." {
-		t.Fatal(got)
 	}
 }
 

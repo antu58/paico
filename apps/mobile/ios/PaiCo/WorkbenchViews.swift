@@ -968,6 +968,7 @@ struct TaskCardView: View {
                 Text(task.title).font(.title2.bold()).padding(.top, 8)
                 meta
                 if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
+                if let done = task.done_means, !done.isEmpty { Text(p.text("完成标准：", "Done when: ") + done) }
                 if !task.summary.isEmpty && task.description != task.summary {
                     Text(task.summary).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                 }

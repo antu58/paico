@@ -93,17 +93,12 @@ func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, bin
 	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage, Binding: binding})
 	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
-func emptyWorkspace(c config, id string) string { return filepath.Join(c.StateDir, "empty-work", id) }
 func cleanupWorkerSessions(c config, id string) {
 	if validID.MatchString(id) {
-		discardSuspended(c, id)
 		if dir, err := privateStatePath(c.StateDir, workerSessionDir(c, id), false); err == nil {
 			_ = os.RemoveAll(dir)
 		}
 		removePrivateState(c.StateDir, sessionRefPath(c, id))
-		if dir, err := privateStatePath(c.StateDir, emptyWorkspace(c, id), false); err == nil {
-			_ = os.RemoveAll(dir)
-		}
 	}
 }
 

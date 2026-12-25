@@ -132,7 +132,7 @@ async function run() {
       await list().locator(".device-node-card").filter({hasText:"MacBook Pro"}).click();
       assert.equal(await page.locator(".device-runtime .device-os").textContent(),"macOS 15.4");
       const sections=await page.locator(".detail-inner .section-heading h3").evaluateAll(elements=>elements.map(el=>({text:el.textContent,y:el.getBoundingClientRect().top})));
-      assert.deepEqual(sections.map(s=>s.text),[t("设备信息","Device Info"),t("存储空间","Storage"),t("工作文件夹","Working folders"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
+      assert.deepEqual(sections.map(s=>s.text),[t("设备信息","Device Info"),t("存储空间","Storage"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
       assert.ok(sections.every((s,i)=>!i||s.y>sections[i-1].y));
       assert.equal(await page.locator(".device-delete").count(),0);
       assert.equal(await page.locator(".node-title-row .node-more").count(),1);

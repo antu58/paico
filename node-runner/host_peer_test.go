@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,9 +43,7 @@ func TestHostPeer(t *testing.T) {
 		t.Setenv("PAICO_MANAGED_HOME", private)
 		box := newToolbox(peer.State)
 		c := config{Server: peer.URL, UserID: peer.User, NodeID: "desk", DeviceType: "desktop", Name: "desk", StateDir: peer.State, HostNode: node, HostModule: module, toolbox: box}
-		if err := c.loadFolders(); err != nil {
-			t.Fatal(err)
-		}
+		c.files = newLocalFiles()
 		writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
  --version) echo 0.180.0;;
@@ -55,12 +52,11 @@ case "$1" in
  exec)
   if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   test "$HOME" = "`+private+`" && test "$CODEX_HOME" = "$HOME/.codex" || exit 43
-  parent=${PWD%/*}
   if test -f seed; then
     /bin/cat seed > test.txt
   else
-    echo updated > "${parent##*/}"
-    while [ ! -f ../release ]; do /bin/sleep 0.02; done
+    echo updated > result
+    while [ ! -f release ]; do /bin/sleep 0.02; done
   fi
   echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
   echo '{"type":"turn.completed","usage":{"input_tokens":30,"output_tokens":6}}';;
@@ -77,24 +73,8 @@ esac
 		c := config{Server: peer.URL, UserID: peer.User, NodeID: name, DeviceType: "server", Name: name, StateDir: state, HostNode: node, HostModule: module, toolbox: box}
 		c.ClientVersion = "1.0.2"
 		tokens := newTokenSource("synthetic")
-		task, _ := json.Marshal(map[string]any{"tool": "dispatch_worker", "args": map[string]string{"node_id": "E2", "task": "read this folder", "local_path": peer.Root}})
+		task, _ := json.Marshal(map[string]any{"tool": "cards.send", "args": map[string]any{"need_callback": false, "to": "device:E2", "description": "read this folder", "local_path": peer.Root}})
 		reply, _ := json.Marshal(map[string]string{"result": string(task)})
-		if name == "E2" {
-			grantFixture(t, &c, peer.Root)
-			tokens.local = c
-			tokens.maintenance = &desktopCacheMaintenance{stateDir: state}
-			// The Worker writes into a private copy. Signal revocation outside the grant.
-			marker := managedEngine("claude", filepath.Join(box.root, "claude", "v-1")).Executable + ".started"
-			wg.Go(func() {
-				for ctx.Err() == nil {
-					if _, e := os.Stat(marker); e == nil {
-						tokens.handleFolders(folderRequest{ID: strings.Repeat("e", 32), Action: "remove", Paths: []string{peer.Root}})
-						return
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-			})
-		}
 		if name == "H1" && peer.Engine == "agy" {
 			t.Setenv("GEMINI_API_KEY", "synthetic")
 			writeManagedFixture(t, box, "agy", `#!/bin/sh
@@ -164,7 +144,7 @@ case "$1" in
 `+string(reply)+`
 JSON
     fi;;
-  *) echo started >started; : >"$0.started"; /bin/sleep 45;;
+  *) echo started >started; echo '{"type":"result","result":"done"}';;
  esac;;
 esac
 `)

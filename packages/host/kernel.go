@@ -525,7 +525,7 @@ func validCanvasInput(d protocol.TurnStartPayload) bool {
 }
 
 func isolatedQuestion(origin string) bool {
-	return origin == protocol.SessionTitleOrigin || origin == protocol.TopicQuestionOrigin
+	return origin == protocol.SessionTitleOrigin
 }
 
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {

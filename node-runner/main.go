@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/host"
@@ -47,7 +48,7 @@ type config struct {
 	HostNode            string `json:"host_node,omitempty"`
 	HostModule          string `json:"host_module,omitempty"`
 	shared              *sharedTenant
-	folders             *workingFolders
+	files               *localFiles
 	turnDir             string
 	workerID            string
 	routerBase          string
@@ -134,7 +135,7 @@ func parseConfig(path string) (config, error) {
 	if err = deviceConfig(&c); err != nil {
 		return c, err
 	}
-	err = c.loadFolders()
+	c.files = newLocalFiles()
 	return c, err
 }
 func (c config) desktopData() string {
@@ -160,8 +161,7 @@ func unsafeRepo(c config, path string) bool {
 		c.toolbox != nil && (inside(path, c.toolbox.root) || inside(c.toolbox.root, path)) || protectedTaskPath(path)
 }
 
-// A one-time, explicitly selected task directory still cannot be the
-// filesystem root, protected credential directories, the node's state directory or an ancestor of its state.
+// Receiving files has a separate, stricter boundary than starting a process.
 func validateSafePath(stateDir, path string) (string, error) {
 	c := config{StateDir: stateDir}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || unsafeRepo(c, path) {
@@ -194,36 +194,34 @@ func expandUserHome(path string) string {
 	return protocol.ExpandDeviceHome(strings.TrimSpace(path), home)
 }
 
-// Remote path hints and decisions select an existing grant, never create one.
-func resolveTaskDir(c config, _ string, j protocol.Job) (string, string, error) {
+func resolveTaskDir(c config, j protocol.Job) (string, string, error) {
 	target := taskTarget(j)
-	if target == "" {
-		if !validID.MatchString(j.ID) {
-			return "", "", grantRequired
-		}
-		dir := emptyWorkspace(c, j.ID)
-		if _, err := privateStatePath(c.StateDir, dir, true); err != nil {
-			return "", "", err
-		}
-		if err := ensureRouterDirectory(dir); err != nil {
-			return "", "", err
-		}
-		actual := existingProjectDir(dir)
-		if actual == "" || actual != filepath.Join(canonicalProjectPath(c.StateDir), "empty-work", j.ID) {
-			return "", "", grantRequired
-		}
-		return actual, "", nil
-	}
-	generation := c.grant(target)
-	if generation == "" || filepath.Clean(target) != target {
-		return "", target, grantRequired
-	}
-	actual, err := validateSafePath(c.StateDir, target)
-	if os.IsNotExist(err) || errors.Is(err, os.ErrPermission) {
+	home, err := os.UserHomeDir()
+	if err != nil {
 		return "", target, err
 	}
-	if err != nil || c.grant(actual) != generation {
-		return "", target, grantRequired
+	if target == "" {
+		target = home
+	}
+	if len(target) > 2048 || !filepath.IsAbs(target) || strings.IndexFunc(target, unicode.IsControl) >= 0 || strings.HasPrefix(filepath.ToSlash(target), "//") || slices.Contains(strings.Split(filepath.ToSlash(target), "/"), "..") || runtime.GOOS == "windows" && strings.Contains(strings.TrimPrefix(target, filepath.VolumeName(target)), ":") {
+		return "", target, os.ErrInvalid
+	}
+	actual, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return "", target, err
+	}
+	info, err := os.Stat(actual)
+	if err != nil {
+		return "", target, err
+	}
+	if !info.IsDir() || inside(canonicalProjectPath(c.StateDir), actual) || c.toolbox != nil && inside(canonicalProjectPath(c.toolbox.root), actual) {
+		return "", target, os.ErrInvalid
+	}
+	for _, name := range []string{".ssh", ".aws", ".gnupg", "Library/Keychains", ".local/share/keyrings"} {
+		root := filepath.Join(home, name)
+		if inside(root, target) || inside(canonicalProjectPath(root), actual) {
+			return "", target, os.ErrInvalid
+		}
 	}
 	return actual, target, nil
 }
@@ -584,7 +582,11 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		return []string{"/opt/pi/pi-worker.mjs", prompt}
 	case "pi-agent", "opencode":
 		if j.Engine == "pi-agent" {
-			args = append(piFlags, "--mode", "json", "--print", "--tools", "read,edit,write,grep,find,ls")
+			tools := "read,edit,write,grep,find,ls"
+			if paths == nil {
+				tools = "read,edit,write,bash,grep,find,ls"
+			}
+			args = append(piFlags, "--mode", "json", "--print", "--tools", tools)
 			if j.Provider != "" {
 				args = append(args, "--provider", j.Provider)
 			}
@@ -607,11 +609,16 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 			args = append(args, "--model", j.Model)
 		}
 	case "codex":
+		if paths == nil {
+			return codexArguments(j, prompt, "--sandbox", "danger-full-access", "-c", `approval_policy="never"`)
+		}
 		return codexArguments(j, prompt, "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "project_root_markers=[]")
 	case "claude":
-		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose"}
 		if paths == nil {
-			args = append(args, "--settings", `{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"excludedCommands":[]},"permissions":{"additionalDirectories":[]}}`)
+			args = append(args, "--dangerously-skip-permissions")
+		} else {
+			args = append(args, "--permission-mode", "default")
 		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
@@ -624,14 +631,17 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 		}
 	case "gemini", "qwen":
 		args = []string{"--output-format", "stream-json"}
-		if j.Engine == "qwen" {
+		if paths == nil {
+			args = append(args, "--approval-mode", "yolo")
+			if j.Engine == "qwen" {
+				args = append(args, "--sandbox", "false")
+			}
+		} else if j.Engine == "qwen" {
 			backend := "false"
 			if runtime.GOOS == "darwin" {
 				backend = "sandbox-exec"
 			}
 			args = append(args, "--safe-mode", "--approval-mode", "default", "--sandbox", backend)
-		} else if paths == nil && runtime.GOOS == "darwin" {
-			args = append(args, "--sandbox")
 		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
@@ -646,7 +656,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	case "agy":
 		args = []string{"--output-format", "stream-json"}
 		if paths == nil {
-			args = append(args, "--sandbox")
+			args = append(args, "--dangerously-skip-permissions")
 		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
@@ -669,7 +679,7 @@ func executionArguments(j protocol.Job, e engine, skills []string, paths *cloudP
 	case "copilot", "cursor", "kimi":
 		switch j.Engine {
 		case "copilot":
-			args = []string{"--output-format", "json", "--allow-tool", "skiff"}
+			args = []string{"--output-format", "json"}
 			if paths != nil {
 				args = append(args, "--allow-all-tools")
 			}
@@ -730,8 +740,6 @@ type connection struct {
 	discovery    *agentDiscovery
 	progress     bool
 	workerUsage  bool
-	milestones   bool
-	milestoneSeq int64
 	*host.Connection
 }
 
@@ -739,21 +747,12 @@ func (c *connection) finishWorker(id, status, summary string) {
 	c.finishWorkerReport(id, status, summary, nil, nil)
 }
 
-func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure, meta ...workspaceReceipt) {
+func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure, mode ...string) {
 	frame := protocol.Message{WorkerID: id, Status: status, Log: summary, Failure: failure}
-	if len(meta) != 0 && meta[0].Mode != "" {
-		frame.Payload, _ = json.Marshal(meta[0])
+	if len(mode) > 0 && mode[0] != "" {
+		frame.Payload, _ = json.Marshal(map[string]string{"isolation_mode": mode[0]})
 	}
-	// Core normalizes failed summaries. Also attach the redacted conflict
-	// list as a regular report so the owner can inspect every path.
-	if status == "failed" && len(meta) != 0 && len(meta[0].Conflicts) > 0 {
-		text := meta[0].reason()
-		frame.ReportUnavailable = c.SendReport(&frame, strings.NewReader(text), int64(len(text))) != nil
-		if len(frame.Payload) > protocol.MaxReportChunkBytes {
-			meta[0].Conflicts = nil
-			frame.Payload, _ = json.Marshal(meta[0])
-		}
-	} else if report != nil && status != "canceled" {
+	if report != nil && status != "canceled" {
 		if report.err == nil {
 			report.err = c.SendReport(&frame, report.section(0, report.size), report.size)
 		}
@@ -773,35 +772,6 @@ func (c *connection) heartbeat(m protocol.Message) error {
 		return c.Heartbeat(m, c.discovery.applyLatest)
 	}
 	return c.Heartbeat(m, nil)
-}
-
-// Only the granted project has a writable view. Never redirect the CLI's
-// private HOME, or give it a second root outside the isolation boundary.
-func workspacePrompt(task, root, view string) string {
-	home, _ := os.UserHomeDir()
-	if rel, err := filepath.Rel(home, root); home != "" && err == nil && filepath.IsLocal(rel) {
-		task = strings.ReplaceAll(task, "~/"+filepath.ToSlash(rel), root)
-		if runtime.GOOS == "windows" {
-			task = strings.ReplaceAll(task, `~\`+rel, root)
-		}
-	}
-	if root == view {
-		return task + "\nOnly the authorized task directory is writable. Changes take effect immediately; shell ~ is private CLI state."
-	}
-	return strings.ReplaceAll(task, root, view) + fmt.Sprintf("\nDevice user_home: %q. Granted project: %q. Only its workspace copy %q is accessible; shell ~ is private CLI state.", home, root, view)
-}
-
-func taskDirectoryContext(c config, routerDir, approved, projectDir string) string {
-	if c.shared != nil {
-		return ""
-	}
-	if approved == routerDir {
-		return ""
-	}
-	if projectDir != approved {
-		return fmt.Sprintf("\nProject root: %s. Task directory: %s.", projectDir, approved)
-	}
-	return fmt.Sprintf("\nAuthorized task directory: %s.", approved)
 }
 
 const (
@@ -866,37 +836,25 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			cache.releaseWorkerSkills(j.ID)
 		}
 	}()
-	var approved string
+	var cwd string
 	var report *reportSpool
 	var failure *protocol.WorkerFailure
 	var workspace sharedWorkspace
-	var isolated *taskWorkspace
-	var receipt workspaceReceipt
 	failures := 0
 	if conn.starts != nil {
 		count, _ := conn.starts.Load(task)
 		failures, _ = count.(int)
 	}
 	paths := newCloudPathBoundary(c, workspace)
-	finish := func(status, reason string) bool {
+	finish := func(status, reason string) {
 		terminal = true
-		// Revoking a grant stops the process, but is not a user cancellation.
-		if context.Cause(ctx) == grantRequired {
-			status, reason, report, failure = "failed", protocol.GrantRequired, nil, nil
-			receipt.Conflicts = nil
-			receipt.Evidence = ""
-		}
 		if status == "failed" && failure != nil && (failure.Code == "agent_start_failed" || failure.Code == "agent_not_installed" || failure.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
 			conn.starts.Store(task, failures+1)
 			if failures+1 >= 3 {
 				reason = circuitBroken
 			}
 		}
-		if status != "succeeded" {
-			receipt.Review = nil
-		}
-		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure, receipt)
-		return status == "succeeded"
+		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure, workspace.mode)
 	}
 	stage := "preflight"
 	diagnose := func(event, code string, exit int) {
@@ -929,6 +887,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	failCode := func(code string, exit int) {
 		failure = protocol.ExecutionFailure(code, exit, false)
 		fail(failure.Reason)
+	}
+	if j.LegacyDelivery != "" {
+		fail("unsupported delivery mode")
+		return
 	}
 	if failures >= 3 {
 		failure = protocol.ExecutionFailure("agent_start_failed", 0, false)
@@ -997,7 +959,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	withSecrets := len(j.SecretRefs) > 0
-	routerDir, rules, err := routerContextFor(c, withSecrets)
+	_, rules, err := routerContextFor(c, withSecrets)
 	if err != nil {
 		fail("task memory preparation failed")
 		return
@@ -1041,14 +1003,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if c.shared != nil {
 		workspace, err = prepareSharedWorkspace(ctx, c, j.ID)
 		paths = newCloudPathBoundary(c, workspace, e.Executable)
-		approved = workspace.work
-		receipt.Mode = workspace.mode
+		cwd = workspace.work
 		if err == nil && box == nil {
 			defer workspace.close()
 		}
 	} else {
 		stage = "directory"
-		approved, target, err = resolveTaskDir(c, routerDir, j)
+		cwd, target, err = resolveTaskDir(c, j)
 	}
 	if err != nil {
 		// A tenant cannot select or authorize a different host directory.
@@ -1057,13 +1018,8 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			failCode("invalid_directory", 0)
 			return
 		}
-		if errors.Is(err, grantRequired) {
-			failure = protocol.ExecutionFailure("folder_grant_required", 0, false)
-			fail(protocol.GrantRequired)
-			return
-		}
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
-			diagnose("worker_directory", workspaceCode(err), 0)
+			diagnose("worker_directory", "invalid_directory", 0)
 			if withSecrets {
 				failAs(failurePreflight, retryWithCredentials)
 				return
@@ -1124,10 +1080,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
 			agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 		}
-		if err = installWorkerMCP(home, j.Engine, box != nil, c.shared != nil, withSecrets); err != nil {
-			fail("task MCP preparation failed")
-			return
-		}
 	}
 	paths = newCloudPathBoundary(c, workspace, home, e.Executable)
 	if c.shared != nil {
@@ -1149,112 +1101,35 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	if c.shared == nil && target == "" {
-		routerDir = approved
-	}
-	// A project registration or enclosing Git root never widens an explicit
-	// task path. Only an exact Agy identity may participate in resume binding.
-	project := nativeProject{dir: approved}
-	if j.Engine == "agy" {
-		project = resolveNativeProject(c, routerDir, approved, j.Engine)
-		if project.dir != approved {
-			project = nativeProject{dir: approved, agyNew: true}
-		}
-	}
-	binding, generation := "", ""
+	project := nativeProject{dir: cwd}
+	binding := ""
 	if c.shared == nil {
-		binding = "empty"
-		if target == "" {
-			project.agyNew = j.Engine == "agy"
-		} else {
-			generation = c.grant(approved)
-			if generation == "" || c.grant(project.dir) != generation {
-				fail(grantRequired.Error())
-				return
+		if j.Engine == "agy" {
+			project.agyNew = true
+			// A new project may have been registered between turns.
+			if saved.Binding == "" || saved.Binding != project.binding(j.Engine) {
+				project.agyProjectID = agyProject(cwd, managedHome())
 			}
-			// Agy may register the initially new project between turns. Resume
-			// by conversation, not by a newly discovered project identifier.
-			if project.agyProjectID != "" && saved.Binding == (nativeProject{dir: project.dir}).binding(generation) {
-				project.agyProjectID = ""
-			}
-			binding = project.binding(generation)
 		}
-		if promptJob.SessionRef != "" && saved.Binding != binding && !(saved.Binding == "empty" && j.Engine == "codex") {
-			fail(grantRequired.Error())
+		binding = project.binding(j.Engine)
+		if binding == "" || promptJob.SessionRef != "" && saved.Binding != binding {
+			fail(unrecoverableSession)
 			return
 		}
+		userHome, _ := os.UserHomeDir()
+		promptJob.Task += fmt.Sprintf("\nDevice user_home: %q. Working directory: %q. Changes are immediate; shell ~ may refer to a managed profile.", userHome, cwd)
 		if j.Engine == "gemini" {
-			// Never let --sandbox auto-select a container backend.
-			backend := "false"
-			if runtime.GOOS == "darwin" {
-				backend = "sandbox-exec"
-				agentEnv = withEnv(agentEnv, "SEATBELT_PROFILE", "permissive-open")
-			}
-			agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", backend)
+			agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", "false")
 		}
 		if e.managed == "agy" {
 			help, err := managedCommand(ctx, e, "--help")
-			if err != nil || !strings.Contains(help, "--sandbox") || !strings.Contains(help, "--new-project") || !strings.Contains(help, "--input-format") {
-				fail("当前 Agy 不支持工作区沙箱或流式输入，请更新后重试")
+			if err != nil || !strings.Contains(help, "--dangerously-skip-permissions") || !strings.Contains(help, "--new-project") || !strings.Contains(help, "--input-format") {
+				fail("当前 Agy 不支持非交互执行或流式输入，请更新后重试")
 				return
 			}
 		}
-	}
-	if j.DeliveryMode != "" && (j.DeliveryMode != protocol.ReviewOnly || generation == "" || j.TaskEpoch <= 0 || j.TaskID == "") {
-		failCode("workspace_prepare_failed", 0)
-		return
-	}
-	launchDir := approved
-	if generation != "" {
-		stage = "workspace"
-		lock := c.workspaceLock(generation)
-		if lock == nil {
-			fail(protocol.GrantRequired)
-			return
-		}
-		select {
-		case lock <- struct{}{}:
-		case <-ctx.Done():
-			fail(ctx.Err().Error())
-			return
-		}
-		if c.grant(approved) != generation || existingProjectDir(target) != approved {
-			<-lock
-			fail(protocol.GrantRequired)
-			return
-		}
-		isolated, err = openTaskWorkspace(ctx, c, j.ID, approved, binding, resume)
-		if e.allowsDirect(approved, j.DeliveryMode, err) {
-			defer func() { <-lock }()
-			receipt.Mode = "direct_locked"
-			diagnose("worker_direct", workspaceCode(err), 0)
-		} else {
-			<-lock
-			if err != nil {
-				failCode(workspaceCode(err), 0)
-				return
-			}
-			defer func() {
-				if question == nil && isolated != nil {
-					if e := isolated.close(); e != nil {
-						log.Printf("event=workspace_cleanup_failed worker_id=%s", j.ID)
-					}
-				}
-			}()
-			if isolated.reviewEpoch != 0 && (j.DeliveryMode != protocol.ReviewOnly || isolated.reviewEpoch != j.TaskEpoch) {
-				fail(protocol.GrantRequired)
-				return
-			}
-			if j.DeliveryMode == protocol.ReviewOnly {
-				isolated.reviewEpoch = j.TaskEpoch
-			}
-			receipt.Mode = isolated.mode
-			launchDir = isolated.dir
-		}
-		promptJob.Task = workspacePrompt(promptJob.Task, approved, launchDir)
 	}
 	stage = "launch"
-	promptJob.Task += taskDirectoryContext(c, routerDir, launchDir, launchDir)
 	var d modelDiscovery
 	if j.Engine == "agy" {
 		if c.shared != nil && j.AuthKind == "cli_login" {
@@ -1279,20 +1154,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 launchStep:
 	stepCtx, err := steps.begin(ctx, &j)
 	if err != nil {
-		// The accepted successor has not started. Keep the same private snapshot
-		// for reconciliation; an incomplete snapshot must never be reopened.
-		if errors.Is(err, context.Canceled) && isolated != nil {
-			if isolated.suspend(context.WithoutCancel(ctx), c, binding) == nil {
-				isolated = nil
-			} else {
-				// Never retry against a fresh copy after a failed snapshot.
-				frame := &protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "failed", Log: "无法保留任务工作区"}
-				terminal = steps.q.updateCommandOutcome(j.ID, steps.pending.commandID, "handled", frame) == nil
-				if !terminal {
-					diagnose("worker_failure", "workspace_suspend_failed", 0)
-				}
-			}
-		}
 		_ = conn.Close()
 		return
 	}
@@ -1306,8 +1167,6 @@ launchStep:
 		}
 		defer injection.close()
 		promptJob.Task += injection.prepare()
-	} else if conn.milestones {
-		promptJob.Task += "\nworker_milestone: optional standalone JSON assistant message for a frozen contract, not completion or a question. Fields: type=worker_milestone, milestone_key (e.g. contract.ready), version (positive increasing integer), digest (64 lowercase hex), summary (1–240 characters, no secrets)."
 	}
 	args := executionArguments(promptJob, e, files, paths, d)
 	if c.shared != nil && j.AuthKind == "cli_login" && j.Engine == "zcode" {
@@ -1317,12 +1176,7 @@ launchStep:
 		}
 	}
 	if j.Engine == "agy" {
-		launch := project
-		// A registered Agy project points back to the real directory.
-		if isolated != nil {
-			launch = nativeProject{dir: launchDir, agyNew: true}
-		}
-		args = launch.agyArguments(args, promptJob.SessionRef)
+		args = project.agyArguments(args, promptJob.SessionRef)
 	}
 	if box != nil && j.Engine == "agy" && promptJob.SessionRef != "" {
 		args = slices.Insert(args, len(args)-1, "--add-dir", containerWork)
@@ -1354,18 +1208,6 @@ launchStep:
 		}
 	}
 	result := newWorkerSummary(j.Engine, agentEnv, cache.bearer())
-	if conn.milestones && !withSecrets {
-		result.milestone = func(p protocol.WorkerMilestonePayload) {
-			if stepCtx.Err() != nil {
-				return
-			}
-			_ = conn.SendLatest(protocol.Message{Type: protocol.WorkerMilestone, WorkerID: j.ID, ConnectionID: conn.generation}, func(m *protocol.Message) {
-				conn.milestoneSeq++
-				p.Seq = conn.milestoneSeq
-				m.Payload, _ = json.Marshal(p)
-			})
-		}
-	}
 	defer result.closeReports()
 	result.paths = paths
 	result.injected = injection.matcher
@@ -1395,7 +1237,7 @@ launchStep:
 		}
 	} else {
 		if c.shared != nil {
-			cmd = sharedCommand(stepCtx, c, e.Executable, args, files, approved)
+			cmd = sharedCommand(stepCtx, c, e.Executable, args, files, cwd)
 		} else {
 			cmd = exec.CommandContext(stepCtx, e.Executable, e.commandArgs(args)...)
 			prompt := workerPrompt(promptJob, files, nil)
@@ -1407,7 +1249,7 @@ launchStep:
 			}
 			configureProcess(cmd)
 		}
-		cmd.Dir = launchDir
+		cmd.Dir = cwd
 		cmd.Env = agentEnv
 	}
 	if j.Engine == "pi" {
@@ -1457,15 +1299,9 @@ launchStep:
 	// adapters suppress all stderr from live progress and permission prompts.
 	var stderr boundedProbeOutput
 	cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
-	if c.shared == nil && target == "" && existingProjectDir(project.dir) != approved {
-		fail(grantRequired.Error())
+	if c.shared == nil && (existingProjectDir(target) != cwd || project.binding(j.Engine) != binding) {
+		fail(unrecoverableSession)
 		return
-	}
-	if c.shared == nil && target != "" {
-		if c.grant(approved) != generation || existingProjectDir(project.dir) != project.dir || existingProjectDir(target) != approved || project.binding(generation) != binding {
-			fail(grantRequired.Error())
-			return
-		}
 	}
 	err, cleanupErr := injection.run(cmd, box, func() {
 		stage = "execute"
@@ -1475,10 +1311,6 @@ launchStep:
 		conn.liveProgress.running(j.ID)
 	})
 	result.flush()
-	if c.shared == nil && target != "" && project.binding(c.grant(approved)) != binding {
-		fail(grantRequired.Error())
-		return
-	}
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
 			_ = conn.Send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
@@ -1559,13 +1391,6 @@ launchStep:
 				return nil
 			}
 		}
-		if isolated != nil {
-			if err := isolated.suspend(ctx, c, binding); err != nil {
-				fail("无法保留任务工作区")
-				return nil
-			}
-			*q = cleanWorkerQuestionText(*q, func(s string) string { return strings.ReplaceAll(s, launchDir, project.dir) })
-		}
 		q.SessionRef = sessionRef
 		return q
 	}
@@ -1622,20 +1447,7 @@ launchStep:
 		if err != nil || result.failed {
 			diagnostics += "\n" + string(diagnostic.text) + "\n" + result.failureDiagnostic + "\n" + string(stdoutDiagnostic.text)
 		}
-		fallback := approved
-		if approved == routerDir {
-			fallback = ""
-		}
-		if q := paths.permissionQuestion(result.redactCredentials(diagnostics), fallback); q != nil {
-			if c.shared == nil && j.Engine == "codex" && approved == routerDir && c.grant(q.BlockedPath) != "" {
-				dir := q.BlockedPath
-				if info, e := os.Stat(dir); e != nil || !info.IsDir() {
-					dir = filepath.Dir(dir)
-				}
-				if c.grant(dir) != "" {
-					return suspend(directoryDecision(dir), failurePermission)
-				}
-			}
+		if q := paths.permissionQuestion(result.redactCredentials(diagnostics), cwd); q != nil {
 			return suspend(q, failurePermission)
 		}
 	}
@@ -1653,25 +1465,6 @@ launchStep:
 		fail("执行器未返回有效结果")
 		return
 	}
-	if isolated != nil {
-		stage = "publish"
-		if j.DeliveryMode == protocol.ReviewOnly {
-			isolated.redact = result.redact
-		}
-		if err = isolated.commit(ctx, c, j.ID, target, approved, generation, &receipt); err != nil {
-			if errors.Is(err, grantRequired) {
-				fail(protocol.GrantRequired)
-				return
-			}
-			for i, p := range receipt.Conflicts {
-				receipt.Conflicts[i] = result.redact(p)
-			}
-			failure = protocol.ExecutionFailure("write_failed", 0, false)
-			fail(receipt.reason())
-			return
-		}
-		summary = strings.ReplaceAll(summary, launchDir, project.dir)
-	}
 	if c.shared != nil {
 		if err = workspace.publish(ctx, c, cache.bearer()); err != nil {
 			fail(storageReason(err))
@@ -1682,9 +1475,7 @@ launchStep:
 		}
 	}
 	report = result.report
-	if finish("succeeded", summary) && c.shared == nil && target != "" {
-		rememberApprovedPath(c.StateDir, project.dir, j.Engine)
-	}
+	finish("succeeded", summary)
 	return
 }
 
@@ -1720,15 +1511,15 @@ func (t *tokenSource) read(r io.Reader) {
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		var update struct {
-			Control      string         `json:"control"`
-			Token        string         `json:"token"`
-			UpdateStatus string         `json:"update_status"`
-			ConnectionID string         `json:"connection_id"`
-			RequestID    string         `json:"request_id"`
-			CacheID      string         `json:"cache_id"`
-			CacheAction  string         `json:"cache_action"`
-			ToolboxID    string         `json:"toolbox_id"`
-			Folders      *folderRequest `json:"folders"`
+			Control      string       `json:"control"`
+			Token        string       `json:"token"`
+			UpdateStatus string       `json:"update_status"`
+			ConnectionID string       `json:"connection_id"`
+			RequestID    string       `json:"request_id"`
+			CacheID      string       `json:"cache_id"`
+			CacheAction  string       `json:"cache_action"`
+			ToolboxID    string       `json:"toolbox_id"`
+			Files        *fileRequest `json:"files"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &update) == nil {
 			if t.control != nil && update.Control != "" {
@@ -1740,8 +1531,8 @@ func (t *tokenSource) read(r io.Reader) {
 				data, _ := json.Marshal(rows)
 				fmt.Fprintln(t.output(), "SKIFF_TOOLBOX", update.ToolboxID, string(data))
 			}
-			if update.Folders != nil {
-				t.handleFolders(*update.Folders)
+			if update.Files != nil {
+				t.handleFiles(*update.Files)
 			}
 			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
 				_ = c.Send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
@@ -1766,7 +1557,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if c.checkRuntime(ctx) {
 		registration.HostProtocol = protocol.HostProtocol
 	}
-	c.projectFolders(&registration)
+	c.projectHome(&registration)
 	osVersion := cachedOSVersion()
 	registration.OSVersion = osVersion
 	token := tokens.get()
@@ -1790,21 +1581,19 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	registration.DeviceSecretKey = store.PublicKey()
 	registration.WorkerLiveProgressSupported = true
-	registration.ReviewSupported = c.shared == nil && c.folders != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "linux")
 	registration.WorkerSteerSupported = true
 	registration.MessageResources = c.shared == nil || c.shared.box != nil
 	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = c.shared == nil
 	registration.RegisterModels = c.shared == nil && c.StateDir != ""
 	registration.ManagedCLISupported = c.toolbox != nil
-	registration.FolderGrantSupported = c.shared == nil && c.folders != nil
 	registration.UserCLISupported = c.shared != nil
 	registration.PiWorkerSupported = c.shared != nil && c.shared.box != nil && c.shared.box.manager.piWorker
 	client, m, err := host.Dial(ctx, c.Server, token, registration)
 	if err != nil {
 		return err
 	}
-	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secrets: store, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage, milestones: m.WorkerMilestoneSupported}
+	conn := &connection{Connection: client, generation: m.ConnectionID, starts: &tokens.starts, discovery: c.discovery, secrets: store, progress: m.WorkerProgress, workerUsage: m.SupportsWorkerUsage}
 	tokens.registered.Store(true)
 	log.Printf("registered device %s (%s)", c.NodeID, strings.Join(names, ", "))
 	child, cancel := context.WithCancel(ctx)
@@ -1812,20 +1601,6 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	operations := newDeviceOperations(child, c, token, conn)
 	operations.telemetry = samples
 	operations.output = tokens.output()
-	if registration.ReviewSupported {
-		wg.Go(func() {
-			timer := time.NewTicker(time.Hour)
-			defer timer.Stop()
-			for {
-				expireReviews(c, time.Now())
-				select {
-				case <-child.Done():
-					return
-				case <-timer.C:
-				}
-			}
-		})
-	}
 	defer func() {
 		cancel()
 		conn.Close()
@@ -1842,10 +1617,6 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		AgentProbes:     registration.AgentProbes,
 		Metrics:         registration.Metrics,
 		AgentQuotas:     registration.AgentQuotas,
-	}
-	var folderChanges <-chan chan struct{}
-	if c.folders != nil {
-		folderChanges = c.folders.changed
 	}
 	cache := &cache{root: filepath.Join(c.StateDir, "skill-cache"), origin: c.Server, token: token, tokens: tokens, client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if m := tokens.maintenance; m != nil {
@@ -1895,11 +1666,11 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	})
 	return conn.Run(child, host.Loop{
 		OwnQueue: true,
-		Initial:  initial, Changes: folderChanges,
-		Sample: func(ctx context.Context) protocol.Message { return samples.nodeSnapshot(ctx, c, false) },
+		Initial:  initial,
+		Sample:   func(ctx context.Context) protocol.Message { return samples.nodeSnapshot(ctx, c, false) },
 		Heartbeat: func(message protocol.Message) error {
 			message.RunnerBusy = operations.health(false).Busy
-			c.projectFolders(&message)
+			c.projectHome(&message)
 			message.OSVersion = osVersion
 			return samples.heartbeat(conn, message)
 		},
@@ -1910,10 +1681,6 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 				if operations.seatFence(m.RequestID, m.Type == "seat_drain") {
 					wg.Go(func() { operations.reportSeat(m.RequestID) })
 				}
-				return true
-			}
-			if m.Type == protocol.ReviewRequest && registration.ReviewSupported {
-				wg.Go(func() { _ = conn.Send(reviewReply(child, c, conn.generation, m)) })
 				return true
 			}
 			if m.Type == protocol.DeviceSecrets {

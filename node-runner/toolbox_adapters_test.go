@@ -62,7 +62,7 @@ func TestManagedCLIPrivateAdapters(t *testing.T) {
 		{"opencode", "XDG_DATA_HOME", ".local/share", "--standalone", `{"type":"step_start","sessionID":"session-1"}
 {"type":"text","part":{"text":"done"}}
 {"type":"step_finish","part":{"reason":"stop"}}`},
-		{"qwen", "QWEN_HOME", ".qwen", "--safe-mode", `{"type":"result","session_id":"session-1","result":"done","is_error":false}`},
+		{"qwen", "QWEN_HOME", ".qwen", "yolo", `{"type":"result","session_id":"session-1","result":"done","is_error":false}`},
 		{"kimi", "KIMI_CODE_HOME", ".kimi-code", "-p", `{"role":"assistant","content":"done"}
 {"role":"meta","type":"session.resume_hint","session_id":"session-1"}`},
 	} {

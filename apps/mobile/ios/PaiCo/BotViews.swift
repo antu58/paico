@@ -797,10 +797,9 @@ struct BotChat: View {
                                             card: card,
                                             action: action,
                                             status: message.settledCardStatus,
-                                            disabled: action.folderGrant ? state.networkAvailable == false : state.busy || session.foregroundBusy,
-                                            owner: state.draftGeneration
+                                            disabled: state.busy || session.foregroundBusy
                                         )
-                                        .id(card.grantKey ?? action.proposal_id)
+                                        .id(action.proposal_id)
                                     } else if message.question_card?.workspaceRequest == true {
                                         Text(p.text("无法核对申请，请重新申请。", "Cannot verify this request. Request again."))
                                             .font(.footnote).foregroundStyle(SkiffTheme.muted)
@@ -1996,19 +1995,6 @@ struct WorkspaceActionCard: View {
     let action: WorkspaceAction
     let status: String?
     let disabled: Bool
-    let owner: UUID
-    @State private var now = Date()
-
-    private var expired: Bool {
-        action.folderGrant && (card.deadline ?? .distantPast) <= max(now, Date())
-    }
-
-    private var issue: FolderGrantIssue? {
-        guard let key = card.grantKey, let issue = state.folderGrantIssues[key] else { return nil }
-        if case .failed = issue { return issue }
-        return status == nil && !expired ? issue : nil
-    }
-
     @State private var pendingChoice: String? = nil
     @State private var errorText = ""
 
@@ -2063,48 +2049,24 @@ struct WorkspaceActionCard: View {
 
     private func statusText(_ value: String) -> String {
         switch value {
-        case "confirmed": action.folderGrant
-            ? p.text("已同意，写入结果请查看设备回执。", "Approved. See the device receipt for the result.")
-            : p.text("已确认", "Confirmed")
-        case "denied": p.text("已拒绝", "Declined")
-        case "failed": p.text("设备未确认写入，请核对设备详情。", "Access unconfirmed. Check device details.")
+        case "confirmed": p.text("已确认", "Confirmed")
         case "canceled", "cancelled": p.text("已取消", "Canceled")
         default: p.text("已失效", "Expired")
         }
     }
 
     private func submit(_ choice: String) {
-        guard status == nil, !expired, issue == nil, !disabled, !inFlight else { return }
+        guard status == nil, !disabled, !inFlight else { return }
         pendingChoice = choice
         errorText = ""
         Task {
-            let err = await state.answerWorkspaceAction(sessionID: sessionID, messageID: messageID, action: action, choice: choice, shown: card, owner: owner)
+            let err = await state.answerWorkspaceAction(sessionID: sessionID, messageID: messageID, action: action, choice: choice)
             pendingChoice = nil
             if let err { errorText = err }
         }
     }
 
     @ViewBuilder private var details: some View {
-        if let paths = action.paths, let name = action.node_name, let reason = action.reason {
-            Text(p.text("后续任务仍可访问这些文件夹，可在「设备」中撤销。不会额外授予 macOS 系统权限。",
-                        "Future tasks can access these folders until you revoke access in Devices. No additional macOS permissions are granted."))
-                .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: p.text("设备　", "Device  ") + name)
-                Text(verbatim: "ID  " + action.target_id)
-                Text(verbatim: p.text("用途　", "Purpose  ") + reason)
-            }
-            .font(.subheadline)
-            Text(p.text("工作文件夹（\(paths.count)）", "Working folders (\(paths.count))"))
-                .font(.footnote.weight(.semibold)).padding(.top, 4)
-            ForEach(paths.indices, id: \.self) { index in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(index + 1)").monospacedDigit().foregroundStyle(SkiffTheme.muted)
-                    Text(verbatim: paths[index])
-                }
-                .font(.footnote.monospaced())
-            }
-        } else {
             if !affectedMembers.isEmpty {
                 Text(p.text("涉及的派派：", "Affected Pais: ") + affectedMembers.joined(separator: p.text("、", ", ")))
                     .font(.system(size: 13)).foregroundStyle(SkiffTheme.inkMuted)
@@ -2112,7 +2074,6 @@ struct WorkspaceActionCard: View {
             if let riskNote {
                 Text(riskNote).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
             }
-        }
     }
 
     private func button(_ choice: String, label: String) -> some View {
@@ -2127,36 +2088,31 @@ struct WorkspaceActionCard: View {
             }
             .frame(minWidth: 54, minHeight: 32)
         }
-        .buttonStyle(MessageActionStyle(choice == "confirm" ? .primary : action.folderGrant ? .ghost : .secondary))
+        .buttonStyle(MessageActionStyle(choice == "confirm" ? .primary : .secondary))
         .accessibilityIdentifier("skiff-workspace-action-" + choice + "-" + action.proposal_id)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             let verb = action.displayTitle(chinese: p.chinese)
-            Text(action.folderGrant || targetDisplay.isEmpty ? verb : "\(verb) · \(targetDisplay)")
+            Text(targetDisplay.isEmpty ? verb : "\(verb) · \(targetDisplay)")
                 .font(.callout.weight(.semibold))
             details
-            if let status = status ?? (expired ? "expired" : nil) {
+            if let status {
                 Text(statusText(status))
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(SkiffTheme.muted)
                     .accessibilityIdentifier("skiff-workspace-action-status-" + action.proposal_id)
-            } else if issue == nil {
+            } else {
                 MessageActions {
-                    if action.folderGrant {
-                        button("cancel", label: p.text("拒绝全部", "Decline all"))
-                        button("confirm", label: p.text("同意全部", "Allow all"))
-                    } else {
                         button("confirm", label: p.text("确认", "Confirm"))
                         button("cancel", label: p.text("取消", "Cancel"))
-                    }
                 }
                 .disabled(disabled || inFlight)
                 .padding(.top, 8)
             }
 
-            let feedback = issue?.description(p) ?? (status == nil ? errorText : "")
+            let feedback = (status == nil ? errorText : "")
             if !feedback.isEmpty {
                 Text(verbatim: feedback)
                     .font(.footnote).foregroundStyle(SkiffTheme.danger)
@@ -2166,12 +2122,6 @@ struct WorkspaceActionCard: View {
         .foregroundStyle(SkiffTheme.ink)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: card.expires_at) {
-            guard action.folderGrant, status == nil, let deadline = card.deadline else { return }
-            let delay = deadline.timeIntervalSinceNow
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            if !Task.isCancelled { now = Date() }
-        }
         .padding(16)
         .frame(maxWidth: 520, alignment: .leading)
         .linearPanel(SkiffTheme.card, radius: 14, border: .clear)
@@ -2381,15 +2331,15 @@ struct ExecutionRouteView: View {
             if online.isEmpty {
                 Text(p.text("暂无可执行的在线设备", "No available work devices")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
             }
-            if !selected.isEmpty, state.canUseHost(selected, \.working_folders),
-               state.deviceWorkspace.nodes.first(where: { $0.id == selected })?.isCloud == false {
-                SkiffTextField(placeholder: p.text("工作目录（可选）", "Working directory (optional)"), text: $directory, fill: SkiffTheme.canvas)
+            let native = state.deviceWorkspace.nodes.contains { $0.id == selected && ["desktop", "server"].contains($0.type) }
+            if native {
+                SkiffTextField(placeholder: p.text("起始目录（可选）", "Starting directory (optional)"), text: $directory, fill: SkiffTheme.canvas)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
             MessageActions {
                 Button(p.text("确认执行", "Confirm execution")) {
-                    Task { _ = await state.confirmExecution(sessionID: sessionID, nodeID: selected, authorizedDirectory: state.canUseHost(selected, \.working_folders) ? directory : nil, messageID: messageID) }
+                    Task { _ = await state.confirmExecution(sessionID: sessionID, nodeID: selected, startingDirectory: native ? directory : nil, messageID: messageID) }
                 }
                 .buttonStyle(MessageActionStyle(.primary))
                 .disabled(disabled || state.busy || !online.contains { $0.id == selected })
@@ -2847,7 +2797,7 @@ extension ChatMessage {
 
     var transcriptText: String? {
         if replyFailed { return nil }
-        if question_card?.workspaceRequest == true && workspaceAction?.folderGrant != false { return nil }
+        if question_card?.workspaceRequest == true && workspaceAction == nil { return nil }
         if replyQuestion {
             return [content, question_card?.description, workerDecision?.summary, question_card?.title]
                 .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

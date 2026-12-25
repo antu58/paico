@@ -3,13 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
 func (f *collaborationFixture) action(token, name string, args map[string]any, status int, op ...string) map[string]any {
@@ -23,115 +20,16 @@ func (f *collaborationFixture) idle() {
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 }
 
-func TestP1Host(t *testing.T) {
-	f := newCollaborationFixture(t)
-	m, next := f.startOwnerTurn("exclusive")
-	auditHost(t, m, next, fmt.Sprintf(`const task_id=results[0]?.result?.id, device="desk",resource="ios-sim:iPad";
- return [call("tasks.create",{title:"test",status:"doing"}),call("resources.lease",{op:"acquire",task_id,device,resource,ttl_seconds:60}),
- call("tasks.wait_once",{task_id,event:"resource.released",device,resource,deadline:"%s"}),
- call("resources.lease",{op:"release",task_id,device,resource,lease_id:results[1]?.result?.lease_id})][results.length]`, time.Now().Add(time.Hour).Format(time.RFC3339)), "", "", "", "")
-	j, _ := f.claim()
-	if !strings.Contains(j.Prompt, "resource.released") || j.Session != f.origin {
-		t.Fatal(j.Prompt)
-	}
-	_, _, finish := f.a.startTestCard(t, j)
-	finish("received")
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM scheduled_tasks) AND NOT EXISTS(SELECT FROM task_cards)")
+func TestNativeDispatchContract(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	memoryDeviceDispatcher(t, f, mid)
+	args := map[string]any{"to": "device:My laptop", "description": "discuss ~/example", "delivery_mode": "review_only"}
+	f.action(f.sender, "cards.send", args, 400)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+	delete(args, "delivery_mode")
+	f.action(f.sender, "cards.send", args, 202)
+	f.fact("SELECT FROM workers WHERE local_path=''")
 }
-
-func TestP1Lease(t *testing.T) {
-	f := newCollaborationFixture(t)
-	other := testOwnerToolTurn(f.ctx, f.a, f.p, f.bots[1])
-	peer := f.cap(f.p, other.Bot, other.Session, other.Turn)
-	tokens := []string{f.sender, peer}
-	tasks := []string{f.doing(f.sender), f.doing(peer)}
-	lease := func(n int, device, op, lease string, ttl, status int) map[string]any {
-		args := map[string]any{"device": device, "op": op, "resource": "ios-sim:iPad", "task_id": tasks[n]}
-		if lease != "" {
-			args["lease_id"] = lease
-		}
-		if ttl > 0 {
-			args["ttl_seconds"] = ttl
-		}
-		return f.action(tokens[n], "resources.lease", args, status)
-	}
-	start := make(chan struct{})
-	done := make(chan int, 2)
-	var res [2]map[string]any
-	for n := range tokens {
-		go func() { defer func() { done <- n }(); <-start; res[n] = lease(n, "desk", "acquire", "", 30, 200) }()
-	}
-	close(start)
-	<-done
-	<-done
-	win := 0
-	if res[1]["status"] == "acquired" {
-		win = 1
-	}
-	lose := 1 - win
-	if res[win]["status"] != "acquired" || res[lose]["status"] != "busy" || res[lose]["task_id"] != tasks[win] || res[lose]["bot_id"] != f.bots[win] || res[lose]["session_id"] == nil || res[lose]["expires_at"] == nil {
-		t.Fatal(res)
-	}
-	key := res[win]["lease_id"].(string)
-	if lease(lose, "worker", "acquire", "", 10, 200)["status"] != "acquired" {
-		t.Fatal("unrelated device blocked")
-	}
-	lease(lose, "desk", "renew", key, 60, 409)
-	lease(lose, "desk", "release", key, 0, 409)
-	renewed := lease(win, "desk", "renew", key, 90, 200)
-	if renewed["expires_at"] == res[win]["expires_at"] {
-		t.Fatal("not renewed")
-	}
-	lease(win, "desk", "release", key, 0, 200)
-	next := lease(lose, "desk", "acquire", "", 1, 200)
-	if next["status"] != "acquired" {
-		t.Fatal(next)
-	}
-	lease(win, "desk", "release", key, 0, 409)
-	time.Sleep(1100 * time.Millisecond)
-	if lease(win, "desk", "inspect", "", 0, 200)["status"] != "free" {
-		t.Fatal("lease did not expire")
-	}
-}
-
-func TestP1LeaseWorker(t *testing.T) {
-	f := newCollaborationFixture(t)
-	ws, _ := connectProgressFixture(t, f, "desk", true)
-	task := f.doing(f.sender)
-	args := map[string]any{"device": "desk", "resource": "port:9000", "op": "acquire", "task_id": task, "ttl_seconds": 1}
-	lease := f.action(f.sender, "resources.lease", args, 200)
-	send := map[string]any{"to": "device:desk", "task_id": task, "lease_id": lease["lease_id"], "description": "check"}
-	worker := f.action(f.sender, "cards.send", send, 202)["activity"].(string)
-	f.action(f.sender, "cards.send", send, 409)
-	time.Sleep(1100 * time.Millisecond)
-	args["task_id"] = f.doing(f.sender)
-	if f.action(f.sender, "resources.lease", args, 200)["status"] != "busy" {
-		t.Fatal("reissued while executing")
-	}
-	f.fact("SELECT FROM workers HAVING count(*)=1")
-	must(ws.Close())
-	reauditWait(t, f.a, "SELECT 1 FROM workers WHERE id=$1 AND status='failed'", worker)
-	ws, _ = connectProgressFixture(t, f, "desk", true)
-	for _, ids := range [][]string{nil, {worker}, {}} {
-		m := protocol.Message{Type: "heartbeat", NodeVersion: currentTestNode}
-		if ids != nil {
-			m.ActiveWorkerIDs = &ids
-		}
-		must(ws.WriteJSON(m))
-		var ack protocol.Message
-		for ack.Type != "heartbeat" {
-			must(ws.ReadJSON(&ack))
-		}
-		want := "busy"
-		if ids != nil && len(ids) == 0 {
-			want = "acquired"
-		}
-		if got := f.action(f.sender, "resources.lease", args, 200); got["status"] != want {
-			t.Fatal(ids, got)
-		}
-	}
-}
-
 func TestP1Choice(t *testing.T) {
 	f := newCollaborationFixture(t)
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
@@ -267,48 +165,5 @@ func TestP1Wait(t *testing.T) {
 				t.Fatal("duplicate")
 			}
 		})
-	}
-}
-
-func TestP1WaitMilestoneLate(t *testing.T) {
-	f := newCollaborationFixture(t)
-	f.send(f.sender, f.bots[1], nil, 202)
-	var card, task string
-	must(f.a.db.QueryRow("SELECT id,task_id FROM task_cards WHERE status='pending'").Scan(&card, &task))
-	deadline := time.Now().Add(300 * time.Millisecond)
-	f.action(f.sender, "tasks.wait_once", map[string]any{"task_id": task, "event": "milestone", "card_id": card, "milestone_key": "contract.ready", "deadline": deadline}, 200)
-	j, _ := f.claim()
-	_, token, _ := f.a.startTestCard(t, j)
-	f.idle()
-	time.Sleep(time.Until(deadline) + time.Millisecond)
-	wake, _ := f.claim()
-	var got struct{ Status string }
-	if json.Unmarshal([]byte(wake.Prompt), &got) != nil || got.Status != "timeout" {
-		t.Fatal(wake.Prompt)
-	}
-	_, _, finish := f.a.startTestCard(t, wake)
-	finish("timeout")
-	f.tool(token, "use_action", milestoneInput(j.ID, 1, digest("v1")), 200)
-	if f.a.collaborationDispatcher().claim(f.ctx) != nil {
-		t.Fatal("late wake")
-	}
-}
-
-func TestP1WaitMilestone(t *testing.T) {
-	f := newCollaborationFixture(t)
-	f.send(f.sender, f.bots[1], nil, 202)
-	j, _ := f.claim()
-	_, token, _ := f.a.startTestCard(t, j)
-	f.action(f.sender, "tasks.wait_once", map[string]any{"task_id": j.Task, "event": "milestone", "card_id": j.ID, "milestone_key": "contract.ready", "deadline": time.Now().Add(time.Hour)}, 200)
-	f.tool(token, "use_action", milestoneInput(j.ID, 1, digest("v1")), 200)
-	f.idle()
-	wake, _ := f.claim()
-	if !strings.Contains(wake.Prompt, "wait_id") || !strings.Contains(wake.Prompt, digest("v1")) {
-		t.Fatal(wake.Prompt)
-	}
-	_, _, finish := f.a.startTestCard(t, wake)
-	finish("accepted")
-	if f.a.collaborationDispatcher().claim(f.ctx) != nil {
-		t.Fatal("duplicate milestone")
 	}
 }

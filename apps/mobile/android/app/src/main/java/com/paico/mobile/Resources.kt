@@ -717,15 +717,6 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     if (client != null && details != null && (details.hasModels || details.registrationEngines.isNotEmpty() ||
                                             details.effectiveChatModel != null || details.effectiveWorkerModel != null))
                                         HostModels(model, client, details)
-                                    if (if (client == null) n.isPhysical && n.device_type == "desktop" else host?.capabilities?.workingFolders == true) Panel {
-                                        DeviceHelpHeading(model, n, model.t("工作文件夹授权", "Working folders"),
-                                            model.t("工作文件夹使用说明", "About working folders"),
-                                            model.t("派派能在哪里启动任务？", "Where can Pai start tasks?"),
-                                            model.t("派派只能在已添加的工作文件夹内启动任务。访问受系统保护的位置时，可能还需另行授权。", "Pai can start tasks only in folders you add. Access to protected locations may require additional system permissions."))
-                                        n.working_folders.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                                        Text(model.t("请在这台电脑上选择文件夹", "Select folders on this computer."),
-                                            style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                                    }
                                     if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
                                 NodeDetailSection.Secrets -> DeviceSecretsSection(model, n)
@@ -747,8 +738,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     DeviceHelpHeading(model, n, model.t("智能体", "Agents"),
                                         model.t("智能体使用说明", "About agents"),
                                         model.t("智能体有什么用？", "What do agents do?"),
-                                        model.t("启用智能体后，派派就能使用这台电脑工作，比如运行程序、整理文件。要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。",
-                                            "Enable an agent so Pai can run programs or organize files on this computer. To work with its files, add the relevant work folder on that computer first.")
+                                        model.t("智能体按当前系统账号权限直接操作文件。停止任务不会撤销修改。",
+                                            "Agents edit files with this account’s permissions. Stopping a task won’t undo changes.")
                                     ) {
                                         if (n.canManageExternalAgents()) DeviceAddAction(model.t("管理智能体", "Manage agents"), "manage-agents") { manageAgents = true }
                                     }

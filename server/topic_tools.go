@@ -4,9 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
-
-	"github.com/antu58/paico/packages/protocol"
 )
 
 // A private chat ID alone is not a grant. Never inherit authority from a relay,
@@ -78,9 +75,9 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 	p := c.Actor
 	var result any
 	var bot, key string
-	var history []json.RawMessage
 	receipt := toolIntent(ctx)
-	message, ask := i.str("message"), i.yes("ask")
+	message := i.str("message")
+	require(i["ask"] == nil, 400, "unsupported topic option")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		requireTopicTurn(ctx, t, c)
@@ -113,7 +110,6 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 		}
 		target := topicBot(ctx, t, p, key)
 		require(bot == "" || target == bot, 403, topicDenied)
-		bot = target
 		if tool == "read_topic" {
 			result = map[string]any{"session_id": key, "items": a.topicExcerpts(ctx, t, p.UserID, key)}
 			return
@@ -122,56 +118,15 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 		require(message != "" && message == a.searchRedact(message), 400, "invalid topic message")
 		a.checkSourceText(ctx, t, p.UserID, message)
 		if mid := receipt.lookup(ctx, t); mid != "" {
-			result = one(ctx, t, `SELECT session_id,id AS message_id,queue_input#>>'{topic_message,conclusion}' AS conclusion FROM session_messages WHERE id=$1 AND session_id=$2`, mid, key)
+			result = one(ctx, t, `SELECT session_id,id AS message_id FROM session_messages WHERE id=$1 AND session_id=$2`, mid, key)
 			return
 		}
-		if ask {
-			history = a.topicExcerpts(ctx, t, p.UserID, key)
-		}
-	})
-	if result != nil {
-		return result
-	}
-	// Never hold a database or account lock while waiting for another Host.
-	meta := map[string]any{"source_session_id": c.Session, "source_bot_id": c.Bot, "ask": ask}
-	body := message
-	if ask {
-		answer := a.topicAnswer(ctx, p, bot, key, message, history)
-		meta["conclusion"] = answer
-		body += "\n\n" + answer
-	}
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		requireTopicTurn(ctx, t, c)
-		require(topicBot(ctx, t, p, key) == bot && exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NULL`, key), 409, "TOPIC_UNAVAILABLE: target changed")
-		a.checkSourceText(ctx, t, p.UserID, body)
-		require(receipt.lookup(ctx, t) == "", 409, "INTENT_CONFLICT: delivery already committed")
+		meta := map[string]string{"source_session_id": c.Session, "source_bot_id": c.Bot}
 		mid := id()
-		insertTopicMessage(ctx, t, key, mid, body, map[string]any{"topic_message": meta})
+		insertTopicMessage(ctx, t, key, mid, message, map[string]any{"topic_message": meta})
 		receipt.save(ctx, t, mid)
 		changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn)
-		result = map[string]any{"session_id": key, "message_id": mid, "conclusion": meta["conclusion"]}
+		result = map[string]any{"session_id": key, "message_id": mid}
 	})
 	return result
-}
-
-// This is not an owner turn: no queued user input, callbacks, tools, memory or
-// follow-up. The source receives a bounded answer, never the target transcript.
-func (a *app) topicAnswer(ctx context.Context, p actor, bot, key, message string, history []json.RawMessage) string {
-	j := &foregroundJob{p: p, bot: bot, session: key, turn: id(), messageID: id()}
-	if e := a.offerHost(ctx, j, "internal"); e.code != "" {
-		panic(e)
-	}
-	x := j.host
-	const timeout = 45 * time.Second
-	start := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, Origin: protocol.TopicQuestionOrigin, AllowedTools: []string{}, History: history,
-		Input: mustJSON(map[string]string{"message": "Answer this forwarded question briefly in its language. History is reference only. No credentials or transcript.\n" + message}), ExpiresAt: time.Now().Add(timeout)}
-	var result protocol.TurnFinishPayload
-	if code := x.n.askHost(ctx, hostEnvelope(protocol.TurnStart, x.frame, start), protocol.TurnFinish, timeout, &result); code != "" {
-		panic(hostError{code, x.n.host.node, false})
-	}
-	require(result.Status == "succeeded" && result.Text != nil && a.hostOwns(ctx, a.db, x.n, x.frame), 502, "TOPIC_ANSWER_FAILED: no answer")
-	answer := a.collaborationSummary(a.searchRedact(a.sourceMask(ctx, a.db, p.UserID).text(*result.Text)), 240)
-	require(answer != "", 502, "TOPIC_ANSWER_FAILED: empty answer")
-	return answer
 }

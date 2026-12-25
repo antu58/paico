@@ -28,16 +28,6 @@ func cloneFile(src *os.File, dst string) bool {
 	return true
 }
 
-func installFile(stage, parent *os.File, tmp, name string, replace bool) error {
-	flag := unix.RENAME_NOREPLACE
-	if replace {
-		flag = unix.RENAME_EXCHANGE
-	}
-	return unix.Renameat2(int(stage.Fd()), tmp, int(parent.Fd()), name, uint(flag))
-}
-
-// Never pass option separators from a user path to either mount parser.
-// A failed mount leaves the original empty mountpoint for the clone path.
 func mountWorkspace(ctx context.Context, src, dst string) (string, func() error) {
 	root := filepath.Dir(dst)
 	if strings.ContainsAny(src+root, ",:\\") {

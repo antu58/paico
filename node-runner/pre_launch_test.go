@@ -43,7 +43,7 @@ func TestPreLaunchExternal(t *testing.T) {
 				}
 				script := fmt.Sprintf(`printf launched >> calls.txt
 case "$*" in
-*'exec --sandbox workspace-write resume '*|*'--resume '*)
+*'exec --sandbox danger-full-access resume '*|*'--resume '*)
   [ -f report.txt ] || exit 8
   printf '%%s\n' '%s';;
 *)
@@ -90,10 +90,7 @@ esac`, next, first)
 				if card == nil || card.SessionRef != ref {
 					t.Fatalf("first engine launch did not suspend with a real reference: %+v", card)
 				}
-				if _, err := os.Stat(filepath.Join(repo, "report.txt")); !os.IsNotExist(err) {
-					t.Fatal("suspended output escaped")
-				}
-				if body, err := os.ReadFile(filepath.Join(workspaceRoot(c, j.ID), "merged", "report.txt")); err != nil || string(body) != "first launch" {
+				if body, err := os.ReadFile(filepath.Join(repo, "report.txt")); err != nil || string(body) != "first launch" {
 					t.Fatalf("first launch output: %q %v", body, err)
 				}
 				if saved, err := readWorkerSession(c, j.ID, kind); err != nil || saved.PreLaunch || saved.Ref != ref {
@@ -116,7 +113,7 @@ esac`, next, first)
 				m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
 				calls, err := os.ReadFile(filepath.Join(repo, "calls.txt"))
 				if mode == "deleted-record" {
-					if m.Status != "failed" || m.Log != unrecoverableSession || !os.IsNotExist(err) {
+					if m.Status != "failed" || m.Log != unrecoverableSession || err != nil || string(calls) != "launched" {
 						t.Fatalf("lost record ran CLI: %+v calls=%q", m, calls)
 					}
 				} else if err != nil || m.Status != "succeeded" || m.Log != "resumed" || string(calls) != "launchedlaunched" {
@@ -163,7 +160,7 @@ func TestPreLaunchMarkerConsumedWithoutSessionRef(t *testing.T) {
 	if m := requireFrame(t, frames, protocol.WorkerResult, j.ID); m.Status != "failed" || m.Log != unrecoverableSession {
 		t.Fatal(m)
 	}
-	if body, err := os.ReadFile(filepath.Join(repo, "calls.txt")); !os.IsNotExist(err) {
+	if body, err := os.ReadFile(filepath.Join(repo, "calls.txt")); err != nil || string(body) != "launched" {
 		t.Fatalf("lost session launched a second process: %q %v", body, err)
 	}
 }

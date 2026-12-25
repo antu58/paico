@@ -11,7 +11,7 @@ import (
 // Replay a dispatch followed by a plain-text receipt, without relying on a
 // model to issue a separate task update. Use the real card/worker triggers.
 func TestDispatchTask(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait", "review"} {
+	for _, mode := range []string{"success", "failure", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
@@ -75,8 +75,6 @@ func TestDispatchTask(t *testing.T) {
 						finish(next["activity"].(string), "succeeded")
 						j, _ = f.claim()
 					}
-				case "review":
-					exec(ctx, a.db, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type,evidence_ref) VALUES($1,$2,1,$3,'device','review.ready','{"expires_at":4102444800}')`, user, task, worker)
 				}
 				var err error
 				if mode == "interrupted" {
@@ -87,7 +85,7 @@ func TestDispatchTask(t *testing.T) {
 				}
 			}
 			switch mode {
-			case "explicit", "keep", "wait", "review":
+			case "explicit", "keep", "wait":
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
 				if mode == "wait" {
 					exec(ctx, a.db, "UPDATE items SET status='done' WHERE id=$1", target)
@@ -97,14 +95,13 @@ func TestDispatchTask(t *testing.T) {
 					_, _, reply := a.startTestCard(t, wake)
 					reply("等待结束")
 				}
-				if mode == "review" {
-					exec(ctx, a.db, "INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type) VALUES($1,$2,1,$3,'owner','review.applied')", user, task, worker)
-				}
 				a.recoverDispatchTasks(ctx)
 				open := mode == "explicit" || mode == "keep"
 				f.fact("SELECT FROM items WHERE id=$1 AND (status='doing')=$2 AND (status='done')<>$2", task, open)
-			case "failure", "cancel", "interrupted":
-				f.fact(`SELECT FROM items WHERE id=$1 AND status='canceled' AND closed_at IS NOT NULL AND cancel_reason<>'' AND ($2<>'failure' OR cancel_reason LIKE '%execution_failed%') AND NOT EXISTS(SELECT FROM decisions WHERE task_id=$1)`, task, mode)
+			case "failure", "interrupted":
+				f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND summary<>'' AND cancel_reason='' AND ($2<>'failure' OR summary LIKE '%execution_failed%')", task, mode)
+			case "cancel":
+				f.fact("SELECT FROM items WHERE id=$1 AND status='canceled' AND closed_at IS NOT NULL AND cancel_reason<>''", task)
 			default:
 				f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
 				f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done' AND actor_kind='system' HAVING count(*)=1", task)

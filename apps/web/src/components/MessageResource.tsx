@@ -204,7 +204,7 @@ export function MessageResource({card, body, client, update, zh, nodes, localNod
   if (card.kind === "files") {
     const access = card.items.map(item=>{
       const node = nodes.find(n=>n.node_id===item.node_id);
-      return [item.id,item.preview_kind,node?.online,node?.owned,node?.working_folders];
+      return [item.id,item.preview_kind,node?.online,node?.owned];
     });
     return <section className="message-resource file-resource" aria-busy={!!busy}>
       <FileList key={JSON.stringify([offline,access])} card={card} client={client} zh={zh} localNodeId={localNodeId}

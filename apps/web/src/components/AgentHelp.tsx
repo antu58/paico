@@ -2,15 +2,12 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { CircleHelp, X } from "lucide-react";
 import { Popover } from "./overlays";
 
-export function AgentHelp({lang, local}: {lang:"zh"|"en"; local:boolean}) {
+export function AgentHelp({lang}: {lang:"zh"|"en"}) {
   const zh = lang === "zh";
   return <DeviceSectionHelp lang={lang} label={zh ? "智能体使用说明" : "About agents"}
     title={zh ? "智能体有什么用？" : "What do agents do?"}>
     <p>{zh ? "启用智能体后，派派就能使用这台电脑工作，比如运行代码、整理文件。" :
       "Enable an agent so Pai can run code or organize files on this computer."}</p>
-    <p>{local
-      ? zh ? "要处理本机文件，请先添加对应的工作文件夹。" : "To work with local files, add the relevant work folder first."
-      : zh ? "要处理电脑上的文件，请先在这台电脑上添加对应的工作文件夹。" : "To work with its files, add the relevant work folder on that computer first."}</p>
   </DeviceSectionHelp>;
 }
 

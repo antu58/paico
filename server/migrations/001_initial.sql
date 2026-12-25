@@ -1971,7 +1971,7 @@ BEGIN
             INSERT INTO task_cards(user_id,id,task_id,task_epoch,root_id,parent_id,kind,purpose,origin,grant_ref,from_bot_id,origin_session_id,
                    origin_message_id,to_kind,status,description,need_callback)
             VALUES(NEW.user_id,NEW.id,NEW.task_id,NEW.task_epoch,NEW.id,parent,'decision',NEW.kind,coalesce(source,'owner_workbench'),current_grant,
-                   sender,NEW.session_id,NEW.id,'owner',state,'',NEW.kind='task-question' OR NEW.target_kind='working-folder-grant');
+                   sender,NEW.session_id,NEW.id,'owner',state,'',NEW.kind='task-question');
             RETURN NULL;
         END IF;
     END IF;

@@ -215,7 +215,7 @@ func (a *app) transferItem(p actor, rec *resourceRecord, idx int) (failure strin
 		n, _, _ := a.resourceNode(ctx, p, card.Target, rec.TargetStamp)
 		require(n == target && ctx.Err() == nil && time.Until(p.Expires) > 15*time.Second && min(source.expiresAt.Load(), target.expiresAt.Load()) > time.Now().Add(15*time.Second).UnixNano(), 403, "ACCESS_REVOKED: transfer authority expired")
 		uncertain = "DELIVERY_UNKNOWN"
-		reply := source.deviceRPC(ctx, protocol.Message{Type: protocol.ResourceRequest, Resource: &protocol.ResourceRPC{Op: "remove", Root: src.Root, Path: src.Path, Identity: src.Identity, Deadline: time.Now().Add(10 * time.Second).UnixMilli()}, Transfer: t}, 15*time.Second, "NODE")
+		reply := source.deviceRPC(ctx, protocol.Message{Type: protocol.ResourceRequest, Resource: &protocol.ResourceRPC{Op: "remove", Root: src.Root, Activity: src.Activity, Path: src.Path, Identity: src.Identity, Deadline: time.Now().Add(10 * time.Second).UnixMilli()}, Transfer: t}, 15*time.Second, "NODE")
 		if reply.Error != "" {
 			return "SOURCE_RETAINED"
 		}

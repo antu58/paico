@@ -75,8 +75,7 @@ enum HostExample {
         }
         if let device = nodes.firstIndex(where: { $0["device_type"] as? String == "desktop" && $0["supports_agents"] as? Bool == true }) {
             nodes[device].merge(["host_protocol": 1, "host_attached": true, "host_revision": "r", "owned": true,
-                                 "capabilities": ["configure_agents": true, "worker": true, "probe_agents": true, "manage_cli": true,
-                                                  "working_folders": true]]) { _, value in value }
+                                 "capabilities": ["configure_agents": true, "worker": true, "probe_agents": true, "manage_cli": true]]) { _, value in value }
         }
         result["host_schema_version"] = 1
         result["onboarding"] = setup

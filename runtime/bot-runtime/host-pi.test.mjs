@@ -74,7 +74,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   if(type==='new_session')return emit({type:'response',id,command:type,success:true,data:{cancelled:true}});
   emit({type:'response',id,command:type,success:true,data:{disposition:'started'}});
   const mode='${mode}';
-  const text=mode==='delayed'?'OK':mode==='pending'?'{"tool":"private"':JSON.stringify({tool:'list_tasks',args:{}});
+  const text=mode==='delayed'?'OK':mode==='pending'?'{"tool":"private"':JSON.stringify({tool:'tasks.list',args:{}});
   emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}});
   if(mode==='native')emit({type:'tool_execution_start'});
   emit({type:'agent_settled',aborted:mode==='aborted'});
@@ -87,14 +87,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 });
 
 test('Pi scoped core and exact discovery → use_action pass^3',t=>{
-  const allowed=['ask_task','list_tasks','read_memory_index','read_topic','resource_lease','publish_artifact','suggest_topic_split'];
+  const allowed=['ask_task','list_tasks','read_memory_index','read_topic','publish_artifact','suggest_topic_split'];
   for(let k=0;k<3;k++)for(const direct of [true,false]){
     const opts=fixture(t,`const {contracts,tools,results}=prompt;
-if(!contracts['cards.send']||!contracts.read_memory_index||!contracts.suggest_topic_split||!contracts.list_tasks||!tools.includes('list_tasks')||
-   !tools.includes('topics.read')||!tools.includes('find_actions')||!tools.includes('use_action')||tools.includes('topics.send')||
-   contracts['topics.read']||contracts.publish_artifact||JSON.stringify(contracts).length>1750)process.exit(2);
+if(!contracts['cards.send']||!contracts.memory||!contracts.suggest_topic_split||!contracts['tasks.list']||tools||
+   !contracts.find_actions.includes('topics.read')||contracts.find_actions.includes('topics.send')||
+   contracts['topics.read']||contracts['resources.artifact']||JSON.stringify(contracts).length>1750)process.exit(2);
 if(results.at(-1)?.ok)end('OK');
-else if(${direct})end(JSON.stringify({tool:'read_memory_index',args:{}}));
+else if(${direct})end(JSON.stringify({tool:'memory',args:{}}));
 else if(!results.length)end(JSON.stringify({tool:'find_actions',args:{query:'topics.read'}}));
 else if(results[0]['topics.read']?.properties&&!results[0]['resources.lease'])end(JSON.stringify({tool:'use_action',args:{action:'topics.read',input:{topic:'a'}}}));`,allowed);
     const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n'});

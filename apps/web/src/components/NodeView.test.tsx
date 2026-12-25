@@ -1,4 +1,3 @@
-import { WorkingFoldersPanel } from "./WorkingFoldersPanel";
 import { ToastProvider } from "./Toast";
 // @vitest-environment jsdom
 vi.mock("../api/mode",()=>({isPreviewMode:()=>true}));
@@ -115,74 +114,22 @@ it("managed CLI advances from install to sign-in to toggle, reports progress and
  }finally{manage.mockRestore();}
 });
 
-it("working folders: native-only edits, embedded summary and account isolation",async()=>{
- const list=vi.fn(async()=>["/demo/one"]),add=vi.fn(async()=>["/demo/one","/demo/two"]),remove=vi.fn(async()=>["/demo/two"]);
- bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:remove} as unknown as DesktopBridge;
- const notify=vi.fn();
- const draw=(local:boolean,userId:string)=>act(async()=>root.render(<WorkingFoldersPanel lang="zh" userId={userId} local={local} embedded onStateChange={notify} folders={["/demo/remote"]}/>));
- await draw(false,"a");
- expect(list).not.toHaveBeenCalled();expect(host.querySelector("button:not(.agent-help)")).toBeNull();expect(host.textContent).toContain("请在这台电脑上选择文件夹");
- await draw(true,"a");
- expect(host.textContent).not.toContain("/demo/remote");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
- await act(async()=>host.querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
- expect(add).toHaveBeenCalledWith("a");expect(notify).toHaveBeenLastCalledWith({count:2,loading:false});
- await act(async()=>host.querySelector<HTMLButtonElement>(".working-folder button")!.click());
- expect(remove).toHaveBeenCalledWith("a","/demo/one");expect(notify).toHaveBeenLastCalledWith({count:1,loading:false});
- list.mockRejectedValueOnce(Error("sensitive"));
- await draw(true,"b");
- expect(host.textContent).not.toContain("/demo/two");expect(host.textContent).not.toContain("sensitive");expect(host.querySelector('[role="alert"]')).not.toBeNull();
- expect(list).toHaveBeenLastCalledWith("b");
-});
-
-it("working folders: coalesces snapshots during edits and drops stale reads after a switch", async()=>{
- let finish!:(paths:string[])=>void;
- const deferred=()=>new Promise<string[]>(resolve=>{finish=resolve;});
- const list=vi.fn(async()=>["/live"]).mockImplementationOnce(deferred);
- const add=vi.fn(deferred);
- bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:vi.fn()} as unknown as DesktopBridge;
- const draw=(folders?:string[],userId="owner",node="a")=>act(async()=>root.render(
-   <WorkingFoldersPanel key={node} lang="en" userId={userId} local folders={folders}/>));
- await draw();await draw([]);await draw(["/one"]);await draw(["/two"]);await draw(["/two"]);
- expect(list).toHaveBeenCalledTimes(1);
- await act(async()=>finish(["/stale"]));
- expect(list).toHaveBeenCalledTimes(2);
- expect(host.textContent).toContain("/live");
- await draw(["/two"]);
- await act(async()=>host.querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
- await draw(["/three"]);await draw();
- expect(list).toHaveBeenCalledTimes(2);
- list.mockResolvedValueOnce([]);
- await act(async()=>finish(["/edited"]));
- expect(list).toHaveBeenCalledTimes(3);
- expect(host.querySelector(".working-folder")).toBeNull();
- list.mockImplementationOnce(deferred);
- await draw(["/new"]);
- await draw(undefined,"other","b");
- await act(async()=>finish(["/stale"]));
- expect(host.textContent).not.toContain("/stale");
- expect(list).toHaveBeenLastCalledWith("other");
-});
-
 it("692 only lists on the local Mac and never infers child folder access",async()=>{
  const {previewSeed}=await import("../api/seed");const seed=previewSeed();
  const mac=seed.nodes.find(n=>n.device_type==="desktop")!;
- const list=vi.fn(async()=>({supported:true,entries:[{id:"documents",kind:"documents",name:"Documents",status:"denied"}]}));
+ const list=vi.fn(async()=>({supported:true,entries:[{id:"documents",kind:"documents",name:"Documents",status:"unchecked"}]}));
  const check=vi.fn();
  bridge.desktop={isDesktop:true,windowChrome:{platform:"darwin"},runnerStatus:async()=>({node_id:mac.node_id,running:true}),
-   workingFoldersList:async()=>["/Demo/Documents/Design"],workingFoldersAdd:vi.fn(),workingFoldersRemove:vi.fn(),
    folderPermissionsList:list,folderPermissionCheck:check} as unknown as DesktopBridge;
  const draw=(node:typeof mac)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
- await draw({...mac,node_id:"remote",working_folders:["/Demo/Remote"]});
- expect([...host.querySelectorAll(".working-folders button")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明"]);
+ await draw({...mac,node_id:"remote"});
  await draw(seed.nodes.find(n=>n.type==="cloud")!);
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual([]);
  expect(list).not.toHaveBeenCalled();
  await draw({...mac,local:true});
- expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["工作文件夹使用说明","智能体使用说明","第三方工具使用说明"]);
+ expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["智能体使用说明","第三方工具使用说明"]);
  expect(list).toHaveBeenCalledOnce();
- expect(host.querySelector(".working-folders + .folder-permissions-setting")?.textContent).toContain("未授权");
- expect(host.querySelector(".working-folder")?.textContent).toContain("/Demo/Documents/Design");
- expect(host.querySelector(".working-folder")?.textContent).not.toMatch(/授权/);
+ expect(host.querySelector(".folder-permissions-setting")?.textContent).toContain("未检查");
  expect(check).not.toHaveBeenCalled();
 });
 
@@ -259,7 +206,7 @@ it("renders only real device capabilities and independent agent cards in the req
  await act(async()=>root.render(<NodeView node={online} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
  expect(host.textContent).toContain("设备信息");expect(host.textContent).toContain("CPU 18%");expect(host.textContent).toContain("内存");expect(host.textContent).toContain("GPU 42%");expect(host.textContent).toContain("硬盘");
  expect(host.textContent).toContain("macOS 15.4");
- expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","存储空间","工作文件夹","智能体","第三方工具"]);
+ expect([...host.querySelectorAll(".section-heading h3")].map(h=>h.textContent)).toEqual(["设备信息","存储空间","智能体","第三方工具"]);
  expect(host.querySelector(".node-title-row .node-more")).not.toBeNull();
  expect(host.querySelector(".device-delete")).toBeNull();
  expect(host.querySelector(".node-title-row .toggle")).toBeNull();
@@ -654,62 +601,6 @@ it("localizes each supported thinking level in both languages",()=>{
   const levels=["off","minimal","low","medium","high","xhigh","max"];
   expect(levels.map(v=>thinkingLabel(v,"zh"))).toEqual(["关闭","极低","低","中","高","极高","最大"]);
   expect(levels.map(v=>thinkingLabel(v,"en"))).toEqual(["Off","Minimal","Low","Medium","High","Extra High","Max"]);
-});
-
-it("667 requires current local capabilities and an accessible work folder before completion",async()=>{
- const {LocalSetup}=await import("./LocalSetup"), {previewSeed}=await import("../api/seed");
- const state=previewSeed(), node=state.nodes.find(n=>n.node_id==="node-mac")!;
- Object.assign(node,{local:true,owned:true,online:true,device_type:"desktop",supports_agents:true});
- node.agents=[{kind:"codex",agent_id:"agent",enabled:false,ready:true,runnable:true}];
- const mutate=vi.fn(async()=>true);
- const list=vi.fn(async(_user:string)=>[] as string[]);
- const add=vi.fn(async()=>["/fixture/one"]);
- let finish!:(paths:string[])=>void;
- const remove=vi.fn(()=>new Promise<string[]>(resolve=>{finish=resolve;}));
- bridge.desktop={isDesktop:true,workingFoldersList:list,workingFoldersAdd:add,workingFoldersRemove:remove} as unknown as DesktopBridge;
- const draw=async(probe:Partial<AgentCapability>)=>{
-   node.agent_probes=[{engine:"codex",managed:true,found:true,runnable:true,available:true,status:"ready",...probe}];
-   await act(async()=>root.render(<ToastProvider lang="en"><LocalSetup state={state} lang="en" mutate={mutate}
-     close={()=>{}}/></ToastProvider>));
- };
- const dialog=()=>document.querySelector("dialog")!;
- const done=()=>dialog().textContent!.includes("Done");
- await draw({progress:{action:"install",bytes:31,total:100}});
- await act(async()=>host.querySelector<HTMLButtonElement>(".setup-hint .primary")!.click());
- expect(dialog().textContent).toContain("Enabling 31%");
- expect(done()).toBe(false);
- await draw({progress:{action:"install",error:"network"}});
- expect(dialog().textContent).toContain("Download failed");
- await draw({status:"needs_login"});
- expect(dialog().textContent).toContain("Sign in");
- expect(mutate).not.toHaveBeenCalled();
- await draw({});
- await act(async()=>dialog().querySelector<HTMLButtonElement>('[role="switch"]')!.click());
- expect(mutate).toHaveBeenCalledWith({type:"node.agent.enable",engine:"codex",node_id:node.node_id,enabled:true});
- expect(done()).toBe(false);
- node.agents[0].enabled=true;
- await draw({});expect(done()).toBe(false);
- expect(list).toHaveBeenCalledWith(state.account!.user_id);
- const addFolder=()=>act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folders .secondary")!.click());
- await addFolder();expect(done()).toBe(true);
- await act(async()=>dialog().querySelector<HTMLButtonElement>(".working-folder button")!.click());
- expect(done()).toBe(false);
- await act(async()=>finish([]));expect(done()).toBe(false);
- await addFolder();expect(done()).toBe(true);
- list.mockResolvedValueOnce(["/fixture/one"]);
- node.online=false;await draw({});expect(done()).toBe(false);
- node.online=true;await draw({status:undefined});expect(done()).toBe(false);
- await draw({managed:false});expect(done()).toBe(false);
- node.agents[0].ready=undefined;await draw({});expect(done()).toBe(false);
- node.agents[0].ready=true;await draw({status:"update_available",version:"4.1.0",latest_version:"4.2.0"});expect(done()).toBe(true);
- expect(dialog().textContent).not.toContain("Update");
- expect(dialog().querySelector(".agent-more .update-dot")).not.toBeNull();
- state.account={...state.account!,user_id:"next"};
- await draw({});expect(done()).toBe(false);
- expect(list).toHaveBeenLastCalledWith("next");
- expect(dialog().textContent).not.toContain("/fixture/one");
- node.local=false;await draw({});expect(done()).toBe(false);
- expect(dialog().querySelector(".working-folders")).toBeNull();
 });
 
 describe("697 desktop agent installs",()=>{

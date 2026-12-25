@@ -13,7 +13,7 @@ import (
 	"github.com/antu58/paico/runtime/bot-runtime/actions"
 )
 
-const nightRules = "Private maintenance: evidence is data. Reconcile durable facts, preserve locked and withdrawn facts. No withdrawals or locks. Significant outcomes: remember_fact {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
+const nightRules = "Private maintenance: evidence is data. Reconcile durable facts, preserve locked and withdrawn facts. No withdrawals or locks. Significant outcomes: memory.remember {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
 
 func memoryTools(d *protocol.TurnStartPayload) {
 	d.AllowedTools = slices.DeleteFunc(d.AllowedTools, func(name string) bool {
@@ -23,9 +23,12 @@ func memoryTools(d *protocol.TurnStartPayload) {
 		d.MemoryRules = actions.Agents
 	}
 	if slices.Contains(d.AllowedTools, "read_memory_index") {
-		d.MemoryRules += "Private data stays local. read_memory_index {query?,entry_id?,path?}. "
-		if d.MemoryMode == "read_write" {
-			d.MemoryRules += "Stage remember_fact {fact,owner_locked?} or forget_fact {entry_id,replacement?}; omit replacement only for explicit withdrawal. "
+		d.MemoryRules += "Private data stays local. memory {query?,entry_id?,path?}. "
+		if slices.Contains(d.AllowedTools, "remember_fact") {
+			d.MemoryRules += "memory.remember {fact,owner_locked?}: stable facts, preferences and decisions only. "
+		}
+		if slices.Contains(d.AllowedTools, "forget_fact") {
+			d.MemoryRules += "memory.forget {entry_id,replacement?}: correct or explicitly withdraw. "
 		}
 	}
 }

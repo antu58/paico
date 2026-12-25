@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -55,13 +54,11 @@ type nodeConn struct {
 	probePending          map[string]*agentProbePending
 	probeSending          int
 	toolSupported         bool
-	folderGrantSupported  bool
 	managedCLISupported   bool
 	registerModels        bool
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
-	reviewSupported       bool
 	steerSupported        bool
 	disconnected          bool
 	engines               map[string]bool
@@ -189,12 +186,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
-		reviewSupported:       m.ReviewSupported,
 		steerSupported:        m.WorkerSteerSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		managedCLISupported:   personal && m.ManagedCLISupported,
-		folderGrantSupported:  personal && m.FolderGrantSupported,
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
@@ -340,7 +335,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, WorkerMilestoneSupported: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -385,13 +380,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			return
 		}
 	}
-	milestoneSeq := map[string]int64{}
 	uploads := make(reportUploads)
 	defer uploads.close()
-	var folders []string
-	if m.Metrics != nil {
-		folders = m.Metrics.WorkingFolders
-	}
 	heartbeatDeadline := time.Now().Add(nodeHeartbeatTimeout)
 	for {
 		deadline := heartbeatDeadline
@@ -435,7 +425,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
-		case protocol.ReviewResult, protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
+		case protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult:
 			m.DecisionID = wire.DecisionID
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
@@ -475,13 +465,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if !a.nodeHeartbeat(ctx, p.UserID, nid, n, caps, m) {
 				return
 			}
-			if personal && m.Metrics != nil {
-				next := m.Metrics.WorkingFolders
-				if slices.ContainsFunc(folders, func(path string) bool { return !slices.Contains(next, path) }) {
-					a.invalidateHost(p, "", "", "")
-				}
-				folders = next
-			}
 			heartbeatDeadline = time.Now().Add(nodeHeartbeatTimeout)
 			if n.send(protocol.Message{Type: "heartbeat"}) != nil {
 				return
@@ -502,18 +485,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if !a.reconcileWorkerCommands(ctx, p.UserID, nid, n, m.Reconcile) {
 				return
 			}
-		case protocol.WorkerMilestone:
-			var v protocol.WorkerMilestonePayload
-			if m.ConnectionID != n.generation || !validID.MatchString(m.WorkerID) || len(m.Payload) > 4096 || (m.NodeID != "" && m.NodeID != nid) || (m.UserID != "" && m.UserID != p.UserID) {
-				continue
-			}
-			d := json.NewDecoder(bytes.NewReader(m.Payload))
-			d.DisallowUnknownFields()
-			if d.Decode(&v) == nil && v.Valid() && v.Seq > milestoneSeq[m.WorkerID] {
-				if a.workerMilestone(ctx, p.UserID, nid, n.generation, m.WorkerID, v) {
-					milestoneSeq[m.WorkerID] = v.Seq
-				}
-			}
 		case protocol.WorkerReportChunk:
 			uploads.accept(ctx, a, p.UserID, nid, n.generation, m)
 		case protocol.WorkerQuestion:
@@ -530,7 +501,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			status, summary := "running", ""
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
-				delete(milestoneSeq, m.WorkerID)
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
 					return
 				}
@@ -595,10 +565,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
 				if count > 0 && terminal {
-					a.releaseFinishedLeases(ctx, t, p.UserID, nid, m.WorkerID, nil)
 					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
 					if status == "succeeded" {
-						recordReview(ctx, t, p.UserID, m)
 						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
 						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
 					}
@@ -793,7 +761,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 			failures = failNodeWorkers(ctx, t, user, node, "task no longer reported by the device", consecutive)
 		}
 		n.missingWorkers = missing
-		a.releaseFinishedLeases(ctx, t, user, node, "", active)
 	})
 	a.finalizeFailedWorkers(user, failures)
 	return updated
@@ -829,7 +796,6 @@ func (a *app) projectNodesWithHosts(ctx context.Context, q querier, p actor, bot
 		cleanNodeRow(row)
 		if bot != "" || string(row["owned"]) != "true" {
 			delete(row, "tools")
-			delete(row, "working_folders")
 		}
 		hosts.node(row)
 	})
@@ -888,8 +854,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
-	scheduleString(i, "delivery_mode", &job.DeliveryMode)
-	require(i["delivery_mode"] == nil || job.DeliveryMode == protocol.ReviewOnly, 400, "invalid delivery mode")
+	require(i["delivery_mode"] == nil && i["lease_id"] == nil, 400, "unsupported delivery option")
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
@@ -932,16 +897,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		node = a.nodes[nodeKey(p.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
 		require(node != nil, 409, "device offline")
-		job.Path = executionDirectory(ctx, t, p, node, job, i.str("local_path"), !issued || pass.direct)
-		if job.DeliveryMode != "" {
-			require(node.reviewSupported && !node.TrustedCloud && job.Path != "", 409, "isolated review unavailable")
-		}
+		job.Path = executionDirectory(ctx, t, p, node, job.NodeID, i.str("local_path"))
 		autoTask := job.TaskID == ""
 		if autoTask {
 			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
-		}
-		if i["lease_id"] != nil {
-			pinLease(ctx, t, call, job.TaskID, job.NodeID, required(i.str("lease_id")), job.ID)
 		}
 		var sessionID, messageID any
 		if len(origins) > 0 {
@@ -993,10 +952,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		if autoTask && sourceSession != "" && source == originOwner && grant == "" {
 			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
-		}
-		if job.DeliveryMode == protocol.ReviewOnly {
-			must(t.QueryRowContext(ctx, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
- SELECT user_id,task_id,task_epoch,id,'device','review.requested' FROM workers WHERE user_id=$1 AND id=$2 RETURNING epoch`, p.UserID, job.ID).Scan(&job.TaskEpoch))
 		}
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
@@ -1067,13 +1022,13 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	a.requireOwner(r)
 	i := readInput(w, r)
-	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs", "delivery_mode")
+	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
 	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed})
 }
 
 // The path belongs to the device, not to Core's operating system.
-// Check syntax here; existence and authorization are still checked by the node.
+// Check syntax here; existence and system permissions are still checked by the node.
 func deviceDirectoryPath(value string) (string, bool) {
 	if value == "" || strings.ContainsRune(value, 0) {
 		return "", false
@@ -1081,7 +1036,7 @@ func deviceDirectoryPath(value string) (string, bool) {
 	if len(value) >= 3 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) &&
 		value[1] == ':' && (value[2] == '\\' || value[2] == '/') {
 		tail := strings.ReplaceAll(value[2:], "\\", "/")
-		if tail == "/" || path.Clean(tail) != tail {
+		if strings.Contains(tail, ":") || tail == "/" || path.Clean(tail) != tail {
 			return "", false
 		}
 		return value[:2] + strings.ReplaceAll(tail, "/", "\\"), true

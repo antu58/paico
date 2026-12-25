@@ -315,8 +315,8 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 		}
 	}
 	c := config{StateDir: state}
-	grantFixture(t, &c, project)
-	actual, _, err := resolveTaskDir(c, "", protocol.Job{Path: project})
+	t.Setenv("HOME", root)
+	actual, _, err := resolveTaskDir(c, protocol.Job{Path: project})
 	if err != nil || actual != project {
 		t.Fatalf("explicit target: %q %v", actual, err)
 	}
@@ -324,8 +324,10 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 	if err = os.Symlink(credentials, alias); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{state, root, credentials, alias, filepath.VolumeName(root) + string(filepath.Separator)} {
-		if _, err = validateSafePath(state, path); err == nil {
+	c.toolbox = newToolbox(testDir(t, filepath.Join(root, "tools")))
+	testDir(t, c.toolbox.root)
+	for _, path := range []string{state, c.toolbox.root, credentials, alias, testDir(t, filepath.Join(root, ".aws")), testDir(t, filepath.Join(root, ".gnupg")), testDir(t, filepath.Join(root, "Library", "Keychains"))} {
+		if _, _, err = resolveTaskDir(c, protocol.Job{Path: path}); err == nil {
 			t.Fatalf("unsafe target accepted: %s", path)
 		}
 	}
@@ -333,8 +335,8 @@ func TestExplicitTaskDirectorySafety(t *testing.T) {
 func TestArgumentBoundaries(t *testing.T) {
 	j := protocol.Job{Engine: "codex", Task: "-untrusted", Skills: []protocol.Skill{{ID: "test", Version: 1}}}
 	args := executionArguments(j, engine{}, []string{"/tmp/SKILL.md"}, nil)
-	if strings.Contains(strings.Join(args, " "), "--add-dir") || !strings.Contains(strings.Join(args, " "), "--sandbox workspace-write") {
-		t.Fatal("cache writable or sandbox missing")
+	if strings.Contains(strings.Join(args, " "), "--add-dir") || !strings.Contains(strings.Join(args, " "), "--sandbox danger-full-access") {
+		t.Fatal("unexpected Codex native flags")
 	}
 }
 
@@ -350,34 +352,28 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	routerDir, err := ensureRouterBotDir(state)
-	if err != nil {
-		t.Fatal(err)
-	}
 	escaped := filepath.Join(desktop, "escape")
 	if err := os.Symlink(state, escaped); err != nil {
 		t.Fatal(err)
 	}
 	c := config{StateDir: state}
-	grantFixture(t, &c, desktop, sibling)
+	t.Setenv("HOME", root)
 	id := strings.Repeat("1", 32)
-	if got, _, err := resolveTaskDir(c, routerDir, protocol.Job{ID: id}); err != nil || got != emptyWorkspace(c, id) {
-		t.Fatalf("empty workspace: %q %v", got, err)
+	if got, _, err := resolveTaskDir(c, protocol.Job{ID: id}); err != nil || got != root {
+		t.Fatalf("default home: %q %v", got, err)
 	}
 	for _, path := range []string{desktop, child, sibling} {
-		got, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: path})
+		got, _, err := resolveTaskDir(c, protocol.Job{Path: path})
 		if err != nil || got != path {
 			t.Fatalf("explicit path %q: %q %v", path, got, err)
 		}
 	}
-	// Safety guardrails still reject /, state_dir, ancestors of state_dir, and symlink escapes into state_dir.
-	for _, path := range []string{"/", root, state, escaped, desktop + "/Project/.."} {
-		if _, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: path}); err == nil {
+	for _, path := range []string{state, escaped, desktop + "/Project/.."} {
+		if _, _, err := resolveTaskDir(c, protocol.Job{Path: path}); err == nil {
 			t.Fatalf("unexpectedly accepted unsafe path %q", path)
 		}
 	}
-	// Unmounted, ungranted targets must not cause a remote directory prompt.
-	if _, _, err := resolveTaskDir(c, routerDir, protocol.Job{Path: disk}); err != grantRequired {
+	if _, _, err := resolveTaskDir(c, protocol.Job{Path: disk}); !os.IsNotExist(err) {
 		t.Fatalf("unmounted path: %v", err)
 	}
 	file := filepath.Join(root, "config.json")
@@ -415,9 +411,8 @@ func TestNonGitWorkDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := config{StateDir: state, AllowedRepos: []string{approved}}
-	grantFixture(t, &c, approved)
 	j := protocol.Job{ID: strings.Repeat("b", 32), Path: approved}
-	dir, _, err := resolveTaskDir(c, "", j)
+	dir, _, err := resolveTaskDir(c, j)
 	if err != nil || dir != approved {
 		t.Fatalf("non-Git work directory: %s %v", dir, err)
 	}

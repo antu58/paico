@@ -11,7 +11,6 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   if(!electron){
     for(const [name,fn] of Object.entries(fixture)) if(typeof fn==="function") await page.exposeFunction(name,fn);
     await page.addInitScript(platform=>{
-      let paths=[];
       const runner=async()=>({running:true,configured:true,node_id:"node-mac"});
       window.skiffDesktop={
         isDesktop:true,windowChrome:{platform,immersive:true,titleBarHeight:42,controlsSide:platform==="darwin"?"left":"right",insetLeft:platform==="darwin"?80:0,insetRight:0},
@@ -19,17 +18,14 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
         serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture"}),
         runnerStatus:runner,configureRunner:runner,startRunner:runner,
         powerSettings:async()=>({preventSleep:false}),receiveDir:async()=>"/Demo/Downloads",
-        workingFoldersList:async()=>paths,
-        workingFoldersAdd:async()=>paths=platform==="win32"?["D:\\Design"]:["/Demo/Documents/Design"],
-        workingFoldersRemove:async(_,path)=>paths=paths.filter(p=>p!==path),
         folderPermissionsList:window.folderPermissionsList,folderPermissionCheck:window.folderPermissionCheck,
-        folderPermissionsAuthorizeAll:window.folderPermissionsAuthorizeAll,openSystemPrivacySettings:window.openSystemPrivacySettings,
+        openSystemPrivacySettings:window.openSystemPrivacySettings,
       };
     },platform);
   }
   const photo=async stage=>{
     await page.mouse.move(1,1);
-    const bad=await page.locator(".working-folders,.folder-permissions-setting,.folder-permissions-list li,dialog[open]").evaluateAll(nodes=>
+    const bad=await page.locator(".folder-permissions-setting,.folder-permissions-list li,dialog[open]").evaluateAll(nodes=>
       nodes.some(el=>el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().right>innerWidth+1));
     assert.ok(!bad,"horizontal overflow");
     assert.equal(await page.locator(".toast [role=alert]").count(),0);
@@ -54,20 +50,9 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   assert.deepEqual(await history(),[]);
   await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
   await page.locator(".device-node-card:visible").first().click();
-  const work=page.locator(".working-folders"), sys=page.locator(".folder-permissions-setting");
-  const add=work.getByRole("button",{name:/添加文件夹|Add folders/});
-  await add.waitFor();
-  if(electron){
-    await add.click();
-    assert.equal(await work.locator(".working-folder").count(),0);
-    await control({pick:"multi"});
-  }
-  await add.click();
-  await work.locator(".working-folder").first().waitFor();
-  assert.doesNotMatch(await work.innerText(),/拒绝|可访问|denied|Accessible/);
+  const sys=page.locator(".folder-permissions-setting");
+  assert.equal(await page.locator(".working-folders").count(),0);
   if(windows){
-    assert.match(await work.innerText(),/D:\\Design/);
-    await work.evaluate(el=>el.scrollIntoView({block:"start"}));
     assert.equal(await sys.count(),0);
     assert.deepEqual(await history(),[]);
     await photo("windows");
@@ -78,18 +63,12 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await sys.locator("li").last().waitFor();
   assert.equal(await sys.locator("li").count(),4);
   assert.doesNotMatch(await sys.innerText(),/预授权|完全磁盘|Authorize all|Full Disk|重新检测|Check again/);
-  await work.evaluate(el=>el.scrollIntoView({block:"start"}));
+  await sys.scrollIntoViewIfNeeded();
   await photo("mixed");
   assert.equal(await sys.locator(".granted").count(),1);
-  assert.doesNotMatch(await sys.innerText(),/未检查|Not checked|请求访问|Request access|失败|Failed/);
-  assert.equal(await sys.locator(".denied").count(),3);
-  await work.locator(".icon-button").press("Enter");
+  assert.match(await sys.innerText(),/未检查|Not checked/);
+  assert.equal(await sys.locator(".denied").count(),1);
   const dialog=page.getByRole("dialog");
-  const help=page.locator(".agent-help-popup");
-  await help.getByText(/受系统保护|system permissions/).waitFor();
-  if(electron)await photo("help");
-  await page.keyboard.press("Escape");
-  await help.waitFor({state:"hidden"});
   await toggle.click();
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();
@@ -100,32 +79,20 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   if(electron)await photo("guide");
   await dialog.getByRole("button",{name:/打开系统设置|Open System Settings/}).click();
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.locator('.node-detail-main[aria-busy="false"]').waitFor();
   assert.deepEqual(await history(),["list","files_and_folders"]);
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
+  await dialog.waitFor({state:"hidden"});
   await sys.locator("li").nth(1).locator(".granted").waitFor();
-  await sys.getByRole("button",{name:/如何开启 · 下载|How to allow · Downloads/}).click();
+  await sys.getByRole("button",{name:/查看详情 · 下载|Details · Downloads/}).click();
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").nth(2).locator(".granted").waitFor();
-  assert.deepEqual(await work.locator(".working-folder .muted").allTextContents(),
-    electron?["/Demo/PaiCo","/Demo/Design"]:["/Demo/Documents/Design"]);
-  await sys.getByRole("button",{name:/如何开启 · Archive|How to allow · Archive/}).click();
+  await sys.getByRole("button",{name:/查看详情 · Archive|Details · Archive/}).click();
   await dialog.getByRole("button",{name:/重新检查|Check again/}).click();
   await sys.locator("li").last().locator(".granted").waitFor();
   assert.equal(await sys.locator(".granted").count(),4);
-  const remove=work.locator(".working-folder button").first();
-  if(electron){
-    await control({pick:"cancel"});
-    await remove.click();
-    await work.locator(".working-folder").nth(1).waitFor();
-    await control({pick:"confirm"});
-  }
-  await remove.click();
-  await work.locator(".working-folder").nth(electron?1:0).waitFor({state:"hidden"});
-  assert.equal(await work.locator(".working-folder").count(),electron?1:0);
   assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive"]);
   if(electron && lang==="zh"){
-    await remove.click();
-    await work.locator(".working-folder").waitFor({state:"hidden"});
     await photo("accessible");
   }
   if(!electron){

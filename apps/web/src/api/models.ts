@@ -56,7 +56,6 @@ export type Node = {
   mcp_capabilities?: unknown[];
   owned?: boolean;
   metrics?: NodeMetrics;
-  working_folders?: string[];
 };
 export type SkillChanges = {add:string[]; remove:string[]};
 export type Bot = ChatDefaults & {
@@ -191,7 +190,6 @@ export type Message = {
   thinking?: string;
   status?: string;
   error?: string;
-  grant_blocked?: "changed" | "update" | "conflict";
   card_status?:"confirmed"|"canceled"|"expired"|"allowed"|"denied"|null;
   secret_export_card?: boolean; // Legacy mixed cards must still block canvas execution.
   question_card?: QuestionCard;
@@ -245,7 +243,7 @@ export type WorkerDecisionCard = {
   answer?: {option_label:string; custom_input:string};
   allow_custom_input?: boolean;
 };
-export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"|"grant_working_folders"; target_id:string; node_name?:string; paths?:string[]; reason?:string; affected_members?:string[]|null};
+export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
 export type QuestionCard = DecisionRef & { target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
@@ -405,7 +403,7 @@ export type Action =
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
-  | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; expected_version?:number; proposal_id:string; choice:"confirm"|"cancel" }
+  | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"task.create"; client_request_id?:string; status?:"todo"|"planned"|"doing"; title:string; description:string }
   | { type:"task.start"|"task.complete"|"task.cancel"; expected_version?:number; task_id:string }
   | { type:"task.reopen"; expected_version?:number; task_id:string; summary?:string }

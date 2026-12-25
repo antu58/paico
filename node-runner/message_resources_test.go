@@ -40,7 +40,10 @@ func TestSyntheticResourcePeer(t *testing.T) {
 			}
 			defer ws.Close()
 			c := config{NodeID: node, DeviceType: "desktop", Name: node, UserID: args.User, ReceivedDir: filepath.Join(args.Root, "target"), StateDir: t.TempDir()}
-			grantFixture(t, &c, filepath.Join(args.Root, "source"))
+			c.files = newLocalFiles()
+			if node == "source" {
+				c.selectFiles([]string{filepath.Join(args.Root, node, "notes.txt")})
+			}
 			conn := testConnection(ws)
 			if err = conn.Send(protocol.Message{Type: "register", HostProtocol: 1, NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, Capabilities: c.capabilities()}); err != nil {
 				t.Fatal(err)
@@ -149,10 +152,33 @@ func TestResourceCloudPeer(t *testing.T) {
 	}
 }
 
+func TestResourceSelectionIdentity(t *testing.T) {
+	base := testDir(t, t.TempDir())
+	d := deviceOperations{config: config{StateDir: t.TempDir(), files: newLocalFiles()}}
+	file, sibling := filepath.Join(base, "chosen.txt"), filepath.Join(base, "other.txt")
+	writeFixture(t, file, "selected")
+	writeFixture(t, sibling, "other")
+	d.config.selectFiles([]string{base, file})
+	inspect := func(path, want string) {
+		t.Helper()
+		r := protocol.ResourceRPC{Op: "inspect", Root: base, Path: path}
+		if got := d.resourceSource(protocol.Message{Resource: &r}, &protocol.Message{}); got != want {
+			t.Fatalf("inspect %q: got %q, want %q", path, got, want)
+		}
+	}
+	inspect(file, "")
+	inspect(sibling, "ACCESS_REVOKED")
+	if err := os.Rename(file, file+".old"); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, file, "selected")
+	inspect(file, "ACCESS_REVOKED")
+}
+
 func TestResourceReveal(t *testing.T) {
 	base := testDir(t, t.TempDir())
 	d := &deviceOperations{config: config{StateDir: t.TempDir()}, ctx: t.Context()}
-	grantFixture(t, &d.config, base)
+	d.config.files = newLocalFiles()
 	path := filepath.Join(base, "movie.mp4")
 	if err := os.WriteFile(path, []byte("movie"), 0600); err != nil {
 		t.Fatal(err)
@@ -160,7 +186,7 @@ func TestResourceReveal(t *testing.T) {
 	if err := os.Truncate(path, protocol.MaxCloudUploadBytes+1); err != nil {
 		t.Fatal(err)
 	}
-	r := &protocol.ResourceRPC{Op: "inspect", Path: path, Root: base}
+	r := &protocol.ResourceRPC{Op: "inspect", Path: path, Root: base, Activity: "fixture"}
 	var reply protocol.Message
 	call := func(want string) {
 		t.Helper()
@@ -180,13 +206,10 @@ func TestResourceReveal(t *testing.T) {
 		t.Fatal("reveal ticket binding or replay")
 	}
 	call("")
-	if err := d.config.changeFolders(nil, base); err != nil {
-		t.Fatal(err)
-	}
+	d.config.files.reveal.expires = time.Now().Add(-time.Second)
 	if d.config.takeReveal(ticket) != "" {
 		t.Fatal("revoked ticket")
 	}
-	grantFixture(t, &d.config, base)
 	if err := os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +224,7 @@ func TestResourceReveal(t *testing.T) {
 func TestResourceSourceIdentity(t *testing.T) {
 	base := testDir(t, t.TempDir())
 	d := &deviceOperations{config: config{StateDir: t.TempDir()}, ctx: t.Context()}
-	grantFixture(t, &d.config, base)
+	d.config.files = newLocalFiles()
 	name := "sample.txt"
 	file := filepath.Join(base, name)
 	write := func(s string) {
@@ -211,7 +234,7 @@ func TestResourceSourceIdentity(t *testing.T) {
 		}
 	}
 	write("abc")
-	req := &protocol.ResourceRPC{Op: "inspect", Root: base, Path: file}
+	req := &protocol.ResourceRPC{Op: "inspect", Root: base, Path: file, Activity: "fixture"}
 	var out protocol.Message
 	call := func(want string) {
 		t.Helper()

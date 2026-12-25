@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,9 +16,9 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-func waitWorkerFile(t *testing.T, c config, id, name string) string {
+func waitWorkerFile(t *testing.T, dir, name string) string {
 	t.Helper()
-	path := filepath.Join(workspaceRoot(c, id), "merged", name)
+	path := filepath.Join(dir, name)
 	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
 		if _, err := os.Stat(path); err == nil {
 			return path
@@ -72,171 +69,6 @@ func requireFrameOrChunk(t *testing.T, frames <-chan protocol.Message, reports m
 	}
 }
 
-func TestWorkerIsolationConcurrent(t *testing.T) {
-	for _, kind := range []string{"plain", "git", "conflict", "editor"} {
-		t.Run(kind, func(t *testing.T) {
-			const count = 4
-			c, j, _ := localFixture(t, "zcode", `set -eu
-task=$(cat)
-n=$(printf '%s' "$task" | grep -o 'job[0-9]' | head -1)
-test -f cache/data
-test -f "$n"
-printf "%s" "$n" > "$n"
-mkdir "$n.dir"
-printf new > "$n.dir/file"
-rm "$n.old"
-case "$task" in *collide*) printf "%s" "$n" > common ;; esac
-touch ready
-while [ ! -e release ]; do sleep 0.01; done
-rm ready release
-printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
-			if kind == "git" {
-				if err := exec.Command("git", "-C", j.Path, "init", "-q").Run(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			testDir(t, filepath.Join(j.Path, "cache"))
-			writeFixture(t, filepath.Join(j.Path, "cache/data"), strings.Repeat("x", 1<<20))
-			writeFixture(t, filepath.Join(j.Path, "common"), "base")
-			jobs := make([]protocol.Job, count)
-			for i := range jobs {
-				name := fmt.Sprintf("job%d", i)
-				writeFixture(t, filepath.Join(j.Path, name), "base")
-				writeFixture(t, filepath.Join(j.Path, name+".old"), "delete")
-				jobs[i] = j
-				jobs[i].ID = fmt.Sprintf("%032x", i+1)
-				jobs[i].Task = name
-				if kind == "conflict" || kind == "editor" {
-					jobs[i].Task += " collide"
-				}
-			}
-			q, frames := testQueue(t, c)
-			start := time.Now()
-			for _, job := range jobs {
-				q.submitDispatch(job, "")
-			}
-			for range count {
-				requireFrame(t, frames, protocol.WorkerRunning, "")
-			}
-			for i, job := range jobs {
-				dir := filepath.Dir(waitWorkerFile(t, c, job.ID, "ready"))
-				for k := range jobs {
-					n := fmt.Sprintf("job%d", k)
-					checkFixture(t, filepath.Join(j.Path, n), "base")
-					want := "base"
-					if k == i {
-						want = n
-					}
-					checkFixture(t, filepath.Join(dir, n), want)
-				}
-			}
-			t.Logf("%d real processes ready in %v", count, time.Since(start))
-			if kind == "editor" {
-				writeFixture(t, filepath.Join(j.Path, "common"), "user")
-			}
-			for _, job := range jobs {
-				writeFixture(t, filepath.Join(workspaceRoot(c, job.ID), "merged/release"), "")
-			}
-			passed := 0
-			winner := "user"
-			reports := map[string]string{}
-			for range jobs {
-				m := requireFrameOrChunk(t, frames, reports)
-				var r workspaceReceipt
-				if err := json.Unmarshal(m.Payload, &r); err != nil || r.Mode == "" {
-					t.Fatal("missing receipt", err, m)
-				}
-				if runtime.GOOS == "darwin" && r.Mode != "apfs_cow" {
-					t.Fatal(r)
-				}
-				t.Log(m.WorkerID, r.Mode, m.Status)
-				i := slices.IndexFunc(jobs, func(job protocol.Job) bool { return job.ID == m.WorkerID })
-				n := fmt.Sprintf("job%d", i)
-				if m.Status == "succeeded" {
-					passed++
-					winner = n
-					checkFixture(t, filepath.Join(j.Path, n), n)
-					checkFixture(t, filepath.Join(j.Path, n+".dir/file"), "new")
-					if _, e := os.Stat(filepath.Join(j.Path, n+".old")); !os.IsNotExist(e) {
-						t.Fatal("missing deletion")
-					}
-				} else {
-					if !strings.Contains(reports[m.WorkerID], "common") || !strings.Contains(reports[m.WorkerID], r.Evidence) || m.Status != "failed" || !strings.Contains(m.Log, "common") || !slices.Contains(r.Conflicts, "common") || r.Evidence == "" {
-						t.Fatal(m, r)
-					}
-					dir := filepath.Join(c.StateDir, "worker-conflicts", r.Evidence)
-					checkFixture(t, filepath.Join(dir, "files/common"), n)
-					if b, e := os.ReadFile(filepath.Join(dir, "manifest.json")); e != nil || !strings.Contains(string(b), n+".old") {
-						t.Fatal("missing patch", e)
-					}
-					checkFixture(t, filepath.Join(j.Path, n), "base")
-					checkFixture(t, filepath.Join(j.Path, n+".old"), "delete")
-				}
-			}
-			q.wg.Wait()
-			if entries, _ := os.ReadDir(filepath.Join(c.StateDir, "worker-work")); len(entries) != 0 {
-				t.Fatal("sandbox retained")
-			}
-			want := count
-			if kind == "conflict" {
-				want = 1
-			}
-			if kind == "editor" {
-				want = 0
-			}
-			if passed != want {
-				t.Fatalf("success count %d want %d", passed, want)
-			}
-			if want < count {
-				checkFixture(t, filepath.Join(j.Path, "common"), winner)
-			}
-		})
-	}
-}
-
-func TestWorkerIsolationDiscard(t *testing.T) {
-	for _, kind := range []string{"failed", "canceled", "revoked"} {
-		t.Run(kind, func(t *testing.T) {
-			script := "echo changed > file; rm delete; touch new; "
-			if kind == "failed" {
-				script += "exit 1"
-			} else {
-				script += "sleep 60 & echo $! > pid; wait"
-			}
-			c, j, _ := localFixture(t, "zcode", script)
-			writeFixture(t, filepath.Join(j.Path, "file"), "base")
-			writeFixture(t, filepath.Join(j.Path, "delete"), "base")
-			q, frames := testQueue(t, c)
-			q.submitDispatch(j, "")
-			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-			if kind != "failed" {
-				waitWorkerFile(t, c, j.ID, "pid")
-				if kind == "canceled" {
-					q.cancel(j.ID, nil)
-				} else {
-					if err := c.changeFolders(nil, j.Path); err != nil {
-						t.Fatal(err)
-					}
-					q.revoke(j.Path)
-				}
-			}
-			m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
-			if m.Status == "succeeded" || kind == "revoked" && m.Log != protocol.GrantRequired || kind == "canceled" && m.Status != "canceled" {
-				t.Fatal(m)
-			}
-			q.wg.Wait()
-			if _, err := os.Stat(workspaceRoot(c, j.ID)); !os.IsNotExist(err) {
-				t.Fatal("sandbox retained")
-			}
-			checkFixture(t, filepath.Join(j.Path, "file"), "base")
-			checkFixture(t, filepath.Join(j.Path, "delete"), "base")
-			if files, _ := os.ReadDir(j.Path); len(files) != 2 {
-				t.Fatal("failed changes escaped")
-			}
-		})
-	}
-}
-
 func TestWorkerLoadAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -270,6 +102,7 @@ echo '{"type":"worker_result","summary":"done"}'`)
 				jobs[i] = j
 				jobs[i].ID = fmt.Sprintf("%032x", i)
 				jobs[i].TaskID = "task-" + jobs[i].ID
+				jobs[i].Path = testDir(t, filepath.Join(j.Path, jobs[i].ID))
 				q.submitDispatch(jobs[i], "")
 			}
 			if tc.queue {
@@ -291,7 +124,7 @@ echo '{"type":"worker_result","summary":"done"}'`)
 				requireFrame(t, frames, protocol.WorkerRunning, "")
 			}
 			for _, job := range jobs {
-				waitWorkerFile(t, c, job.ID, "ready")
+				waitWorkerFile(t, job.Path, "ready")
 			}
 			q.submitDispatch(jobs[0], "")
 			dup := jobs[0]
@@ -301,7 +134,7 @@ echo '{"type":"worker_result","summary":"done"}'`)
 				t.Fatal("duplicate ran")
 			}
 			for _, job := range jobs {
-				writeFixture(t, filepath.Join(workspaceRoot(c, job.ID), "merged/release"), "")
+				writeFixture(t, filepath.Join(job.Path, "release"), "")
 			}
 			for range jobs {
 				if m := requireFrame(t, frames, protocol.WorkerResult, ""); m.Status != "succeeded" {
@@ -326,28 +159,6 @@ func TestWorkerUnconfirmedExit(t *testing.T) {
 		t.Fatal(m)
 	}
 	checkFixture(t, mark, "previous runner")
-}
-
-func TestWorkspaceDirectoryRace(t *testing.T) {
-	c, j, _ := localFixture(t, "zcode", "exit 0")
-	dir := testDir(t, filepath.Join(j.Path, "dir"))
-	writeFixture(t, filepath.Join(dir, "old"), "base")
-	g := c.grant(j.Path)
-	w, err := openTaskWorkspace(t.Context(), c, j.ID, j.Path, g, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.close()
-	if err = os.RemoveAll(filepath.Join(w.dir, "dir")); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, filepath.Join(dir, "extra"), "user")
-	var receipt workspaceReceipt
-	if err = w.commit(t.Context(), c, j.ID, j.Path, j.Path, g, &receipt); err == nil || !slices.Contains(receipt.Conflicts, filepath.Join("dir", "extra")) {
-		t.Fatal(err, receipt)
-	}
-	checkFixture(t, filepath.Join(dir, "extra"), "user")
-	checkFixture(t, filepath.Join(dir, "old"), "base")
 }
 
 func TestWorkerLaunchCircuit(t *testing.T) {

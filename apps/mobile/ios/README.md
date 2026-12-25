@@ -56,7 +56,6 @@
 
 更新专项使用独立测试包名及离线数据。选择 `-only-testing:PaiCoTests/AppUpdateTests` 覆盖双通道竞争、同版本高构建、忽略与重查、乱序响应、平台与商店链接校验、通知状态、强制更新及设置页实拍。选择 `-only-testing:PaiCoUITests/PaiCoUITests/testUpdateSettingsNavigation` 检查设置跳转、手动检查失败、开关和返回后状态。预览模式不请求发行服务，不发真实通知。
 
-工作文件夹原卡测试使用隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.grant766`，选 `-only-testing:PaiCoTests/WorkingFolderGrantTests`。在已有且空闲的 iPhone 和 iPad 上串行运行。`testInvalidAndStaleDoNotSubmit` 检查无效卡片、过期、版本变化、重入与切号，`testWireAndReadback` 拦截确认和拒绝的请求原文，核对冲突、节点失败、断网回读及跨端拒绝，`testConflictReadbackSupersedesLocalError` 核对 409 后只显示回读到的终态，`testCardAppearance` 用合成数据在真实 SwiftUI 会话中截取中英深浅、长路径与终态，图片保存在 xcresult。全程不写入设备授权。
 
 恢复登录选测 `-only-testing:PaiCoTests/PaiCoTests/testRestoredDeviceChecksIDsWithManagedCloud`。托管云电脑不返回 `engines` 时，按 `node_id` 核对本机是否仍在列表中；已删除的本机不得自动重新注册。
 

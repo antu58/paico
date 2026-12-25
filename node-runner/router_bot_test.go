@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
@@ -95,12 +94,6 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 		if strings.Count(prompt, routerRules) != 1 || strings.Contains(prompt, "You execute background tasks on this device") {
 			t.Fatalf("%s duplicated rules", kind)
 		}
-	}
-	rememberApprovedPath(state, "/tmp/example-approved", "claude")
-	rememberApprovedPath(state, "/tmp/example-approved", "claude")
-	b, err := os.ReadFile(memory)
-	if err != nil || !strings.HasPrefix(string(b), "# 已有记忆\n\n- "+time.Now().Format("2006-01-02")) || !strings.HasSuffix(string(b), "- 2026-01-01 本机项目路径映射\n") || strings.Count(string(b), "/tmp/example-approved") != 1 {
-		t.Fatalf("memory did not persist: %q %v", b, err)
 	}
 }
 
@@ -199,9 +192,8 @@ func TestSuspendedGitTargetRetainsChangesOnResume(t *testing.T) {
 	git("add", "fixture.txt")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture")
 	c := config{StateDir: state, AllowedRepos: []string{repo}}
-	grantFixture(t, &c, repo)
 	j := protocol.Job{ID: strings.Repeat("a", 32), Path: repo}
-	tree, _, err := resolveTaskDir(c, "", j)
+	tree, _, err := resolveTaskDir(c, j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +201,7 @@ func TestSuspendedGitTargetRetainsChangesOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{OptionID: "retry"}}
-	resumed, _, err := resolveTaskDir(c, "", j)
+	resumed, _, err := resolveTaskDir(c, j)
 	if err != nil || resumed != tree {
 		t.Fatalf("resume %q %v", resumed, err)
 	}
@@ -270,7 +262,6 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	defer func() { ws.Close(); <-done }()
 	c := config{UserID: strings.Repeat("a", 32), NodeID: "fixture", StateDir: state, AllowedRepos: []string{repo}, Engines: map[string]engine{"zcode": {Executable: executable}}}
 	conn := testConnection(ws)
-	grantFixture(t, &c, repo)
 	j := protocol.Job{ID: strings.Repeat("b", 32), NodeID: c.NodeID, UserID: c.UserID, Engine: "zcode", Task: "fixture", Path: repo}
 	cache := &cache{}
 	q := runJob(context.Background(), c, cache, conn, j)

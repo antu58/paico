@@ -36,7 +36,6 @@ export function HostGuide({lang,close,extensions}: Setup & {extensions?: HostExt
           <li>{zh ? "在 Linux、Mac 或 Windows 上安装派派协作 Server 套件。" : "Install PaiCo Server on Linux, Mac or Windows."}</li>
           <li>{zh ? "在终端登录同一账号，固定设备 ID 和专用数据目录。" : "Sign in to the same account in the terminal. Keep the device ID and dedicated data directory stable."}</li>
           <li>{zh ? "用本机配置启动并保持运行" : "Start with your local configuration and keep it running"} <code>node-runner -config {zh ? "<配置路径>" : "<config path>"}</code></li>
-          <li>{zh ? "如需工作文件夹，请在服务器本机授权。" : "Grant optional folder access on the server itself."}</li>
           <li>{zh ? "在那台设备上安装、登录并启用支持对话的智能体。" : "Install, sign in and enable a chat-capable agent on that device."}</li>
         </> : <>
           <li>{zh ? "在派派协作官网下载并打开 Mac 或 Windows 桌面端。" : "Download and open the Mac or Windows app from the PaiCo website."}
@@ -45,6 +44,7 @@ export function HostGuide({lang,close,extensions}: Setup & {extensions?: HostExt
           <li>{zh ? "登录同一个派派协作账号，电脑会自动接入。打开内置工具箱。" : "Sign in to the same PaiCo account to connect automatically. Open the built-in toolbox."}</li>
           <li>{zh ? "启用支持对话的智能体并登录。" : "Enable a chat-capable agent and sign in to it."}</li>
         </>}
+        <li>{nativeNotice(lang)}</li>
       </ol>
     : <>
       <p>{zh ? "接入一台设备，就能在这里与派派对话。" : "Connect a device to chat with Pai here."}</p>
@@ -60,6 +60,7 @@ export function HostGuide({lang,close,extensions}: Setup & {extensions?: HostExt
 }
 
 const engineName=(kind:AgentKind)=>kind==="custom"?kind:deviceEngineNames[kind] || kind;
+const nativeNotice=(lang:Lang)=>lang==="zh" ? "智能体按当前系统账号权限直接操作文件。停止任务不会撤销修改。" : "Agents edit files with this account’s permissions. Stopping a task won’t undo changes.";
 const desktopTitle=(lang:Lang)=>lang==="zh"?"在这台电脑上运行派派":"Run Pai on this computer";
 
 type Startup = {
@@ -90,6 +91,7 @@ export function DesktopHostSetup(props:Setup & (Startup | Toolbox)) {
   const {dialog,signIn}=useAgentLogin(tools?.node,tools?.user,lang,!!(tools?.loginAllowed ?? tools?.enabled));
   if(dialog)return dialog;
   return <Step lang={lang} close={close} title={desktopTitle(lang)}>
+    <p>{nativeNotice(lang)}</p>
     {"status" in props ? <StartupStatus {...props}/> :
       <ToolboxRows {...props} signIn={signIn}/>}
   </Step>;

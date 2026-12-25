@@ -174,7 +174,7 @@ func TestAgyAdapterArgumentsAndExecution(t *testing.T) {
 		{"", "", "", nil},
 	} {
 		args := executionArguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking, Task: "fixture", SessionRef: tc.session}, engine{}, nil, nil)
-		want := append([]string{"--output-format", "stream-json", "--sandbox"}, tc.flags...)
+		want := append([]string{"--output-format", "stream-json", "--dangerously-skip-permissions"}, tc.flags...)
 		if !slices.Equal(args[:len(args)-1], want) || args[len(args)-1] != "--input-format=stream-json" {
 			t.Fatalf("agy args: %q", args)
 		}
@@ -306,7 +306,7 @@ fi
 		{"gemini-pro-orchestrator-high", "high", "gemini-pro-orchestrator-high", ""},
 	} {
 		args := executionArguments(protocol.Job{Engine: "agy", Model: tc.model, Thinking: tc.thinking}, e, nil, nil, d)
-		want := []string{"--output-format", "stream-json", "--sandbox", "--model", tc.raw}
+		want := []string{"--output-format", "stream-json", "--dangerously-skip-permissions", "--model", tc.raw}
 		if tc.effort != "" {
 			want = append(want, "--effort", tc.effort)
 		}

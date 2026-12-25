@@ -20,7 +20,6 @@ func (a *app) lookupNodes(ctx context.Context, q querier, p actor, onlineOnly, d
 			if json.Unmarshal(row["metrics"], &m) == nil && m.UserHome != "" {
 				row["user_home"] = mustJSON(m.UserHome)
 			}
-			row["working_folders"] = json.RawMessage("[]")
 		}
 		cleanNodeRow(row)
 		delete(row, "owned")
