@@ -19,6 +19,7 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 		{"okf-generate", "developer", "OKF 文档生成", "Write OKF docs", "Docs Development General"},
 		{"okf-consume", "general", "OKF 文档消费", "Read OKF docs", "Docs General"},
 		{"okf-audit", "developer", "OKF 文档审查", "Audit OKF docs", "Docs Review Development"},
+		{"engineering-arch", "developer", "工程架构", "Engineering Architecture", "Architecture Review Development"},
 		{"engineering-ops", "ops", "工程运维", "Engineering Operations", "Ops Deployment Development"},
 		{"engineering-test", "qa", "工程测试", "Engineering Testing", "Testing Quality Development"},
 		{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
@@ -60,6 +61,13 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 					}
 				}
 				if strings.HasPrefix(s.Slug, "engineering-") {
+					version := "2.0.1"
+					if s.Slug == "engineering-arch" {
+						version = "1.0.0"
+					}
+					if !strings.Contains(body, `version: "`+version+`"`) {
+						t.Fatal("wrong package version", s.Slug)
+					}
 					if len(files["agents/openai.yaml"]) == 0 {
 						t.Errorf("%s: missing agent metadata", s.Slug)
 					}
@@ -74,6 +82,31 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 	}
 }
 
+func TestRecommendedEngineeringUpgrade(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := t.Context()
+	a.initRecommendedSkills(ctx)
+	a.testOwner(t, "platform-owner")
+	for slug, oldHash := range map[string]string{
+		"engineering-test": "31e72597023375296368c07168c164efffe964a0004d4a512b7e274d2a881436",
+		"engineering-ops":  "8c09c7b20f94491a85f8f0d602176ba5c8e106a39dcc1dfaa27fec83aadf3ad8",
+	} {
+		var key string
+		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", slug).Scan(&key))
+		copyID := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
+		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,name='custom',enabled=false WHERE id=$1`, key, oldHash)
+		a.initRecommendedSkills(ctx)
+		body, _ := loadRecommendedSeed(slug)
+		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND NOT enabled AND name='custom'`, key, digest(body)) {
+			t.Fatal("missed upgrade", slug)
+		}
+		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,content='custom body' WHERE id=$1`, key, digest("custom body"))
+		a.initRecommendedSkills(ctx)
+		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content='custom body'`, key) || !exists(ctx, a.db, `SELECT FROM skill_versions WHERE skill_id=$1 HAVING count(*)=1 AND bool_and(content=$2)`, copyID, body) {
+			t.Fatal("overwrote custom or personal package")
+		}
+	}
+}
 func TestRetiredRecommendedSkills(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()

@@ -17,10 +17,12 @@ import (
 type localFiles struct {
 	sync.RWMutex
 	selected map[string]os.FileInfo
-	reveal   localReveal
+	reveal   map[string]localReveal
 }
 
-func newLocalFiles() *localFiles { return &localFiles{selected: make(map[string]os.FileInfo)} }
+func newLocalFiles() *localFiles {
+	return &localFiles{selected: make(map[string]os.FileInfo), reveal: make(map[string]localReveal)}
+}
 func (c config) blockedFolder(path string) bool {
 	if unsafeRepo(c, path) || len(path) > 2048 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return true
@@ -76,10 +78,9 @@ func (c config) selectedFile(path string, info os.FileInfo) bool {
 	return selected != nil && (info == nil || os.SameFile(selected, info))
 }
 
-// Only the local desktop pipe can consume the most recent reveal ticket.
+// Only the local desktop pipe can consume a reveal ticket.
 // Reopen under the original scope and check the exact file identity again.
 type localReveal struct {
-	ticket  string
 	expires time.Time
 	request protocol.ResourceRPC
 }
@@ -87,13 +88,12 @@ type localReveal struct {
 func (c config) takeReveal(ticket string) string {
 	f := c.files
 	f.Lock()
-	pending := f.reveal
-	if ticket == "" || ticket != pending.ticket || time.Now().After(pending.expires) {
-		f.Unlock()
+	pending, ok := f.reveal[ticket]
+	delete(f.reveal, ticket)
+	f.Unlock()
+	if !ok || ticket == "" || !time.Now().Before(pending.expires) {
 		return ""
 	}
-	f.reveal = localReveal{}
-	f.Unlock()
 	pending.request.Op = "stat"
 	d := deviceOperations{config: c}
 	if d.resourceSource(protocol.Message{Resource: &pending.request}, &protocol.Message{}) != "" {

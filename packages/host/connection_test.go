@@ -95,3 +95,34 @@ func TestHostConnection(t *testing.T) {
 		t.Fatal("connection not closed")
 	}
 }
+
+func TestNativeHandshake(t *testing.T) {
+	for _, core := range []bool{false, true} {
+		for _, runner := range []bool{false, true} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				up := websocket.Upgrader{}
+				ws, err := up.Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer ws.Close()
+				var reg protocol.Message
+				if ws.ReadJSON(&reg) != nil {
+					t.Error("registration")
+					return
+				}
+				ws.WriteJSON(protocol.Message{Type: "registered", NodeID: "desk", NativeExecution: core && reg.NativeExecution})
+			}))
+			c, ack, err := host.Dial(t.Context(), srv.URL, "fixture", protocol.Message{NodeID: "desk", UserID: "owner", NativeExecution: runner})
+			srv.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Close()
+			if ack.NativeExecution != (core && runner) || runner && (c.NativeAllowed(protocol.Job{NativeExecution: true}) != core || c.NativeAllowed(protocol.Job{})) {
+				t.Fatal(core, runner)
+			}
+		}
+	}
+}

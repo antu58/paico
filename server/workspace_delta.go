@@ -159,6 +159,8 @@ func (s workspaceSelection) sortedSessionIDs() []string {
 
 func (s *workspaceSelection) apply(resource, id, session string) bool {
 	switch resource {
+	case "mcp":
+		return true // Account directory is fetched separately, not part of the workspace.
 	case "canvas":
 		return true // Saved state is never a workspace projection.
 	case "profile":

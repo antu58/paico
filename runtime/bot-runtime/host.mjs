@@ -372,6 +372,7 @@ async function run({executable,script,turn,memory,codex}){
       call={tool:call.args?.action,args:call.args?.input};
       if(!tools.includes(call.tool)||call.tool==='use_action'||call.tool==='find_actions')throw new Failure('CLI_INVALID_TOOL');
     }
+    if(call.tool==='remote.call'&&!/^mcp\.mcp_[a-f0-9]{32}\.[A-Za-z0-9_.-]{1,128}$/.test(call.args?.action))throw new Failure('CLI_INVALID_TOOL');
     if(!call.args||typeof call.args!=='object'||Array.isArray(call.args))throw new Failure('CLI_INVALID_TOOL');
     const op=catalog[call.tool];
     if(op){

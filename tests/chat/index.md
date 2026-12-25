@@ -57,3 +57,7 @@ Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test
 Web 与桌面沿用消息资源入口，先构建两端，安装本机 ffmpeg 并通过 NODE_PATH 提供 Playwright。执行 `python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light files/gallery`，将平台换为 electron、主题换为 dark 或动作换为 files/movie，按需设置 RESOURCE_LANG 和 RESOURCE_WIDTH。仅使用回环合成内容和隔离身份。
 
 Apple 平台定向执行 `PaiCoTests/MessageResourceTests` 的 `testFilePreviewScreens`、`testFilePreviewVideo`、`testFilePreviewPolicy`、`testFilePreviewScope`、`testFilesPreview`、`testFilesBatchDownload` 和 `testFilesCancellationAndLogout`。视频回环服务见 [iOS 清单](checklists/ios.md)。Android 执行 [Android 清单](checklists/android.md) 中的 FilePreviewTest、MessageResourcesTest 与 MessageResourceUiTest。
+
+## dev 轻载体对话
+
+用 [轻载体入口](e2e/light.py) 离线列出 01–10；`python3 tests/run.py tests/chat/e2e/light.py 07 1` 仅预览第 07 组第 1 条。核[开发环境](../environments/dev.md)、[任务](../tasks/checklist.md)与[记忆](../memory/checklist.md)后，沿用定向问答的身份、主机、费用和单模型前置。仅在独立测试账号中准备名称为 e2e-甲、e2e-乙、e2e-丙 的测试派派、指定宿主的甲及标题以 e2e- 开头的空白测试话题；另备隔离实体机与云端、空目标目录和合成文件，禁用真实外发。设 `PAICO_DEV_BOT_ID`、`PAICO_DEV_SESSION_ID`，逐次获准后仅对该步设 `PAICO_DEV_ALLOW=light-07-1` 并加 `--send`；换话题先重绑会话。按界面进度分步发送，拍板、文件选取、证据复核与清场由人执行，发送成功不代表通过。

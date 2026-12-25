@@ -3,7 +3,7 @@ name: engineering-test
 description: Maintain TESTING.md, tests/index.md and checklists by requirement, client and environment; run targeted regressions and release checks, turn bugs into replay tests, evaluate AI trajectories, and isolate local resources and run evidence across stacks.
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   display_name: "工程测试"
   publisher: antu58
 ---
@@ -11,6 +11,8 @@ metadata:
 # 工程测试
 
 先读项目约束、根 `TESTING.md` 和 `tests/index.md`，用实际差异、调用方和 CI 核对索引。沿用原生工具。仅计划或审查时只读；未经授权不改文件、不写业务数据、不调用外部服务、不发布。
+
+`tests/<模块>/checklist.md` 是具体功能行为的活规格，需求变更先改清单与用例，不另维护详细 PRD。高层产品目标、核心信条与架构错题由 `engineering-arch` 记录在 `ARCHITECTURE.md`，不混入测试清单；环境管理与线上操作归 `engineering-ops`。
 
 ## 四条执行规则
 

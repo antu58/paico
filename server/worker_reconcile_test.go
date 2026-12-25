@@ -27,6 +27,48 @@ func reconcileFrames(t *testing.T, ws *websocket.Conn, items []protocol.WorkerRe
 	return result.Reconcile
 }
 
+func TestNativeCommandReconnect(t *testing.T) {
+	for _, oldRunner := range []bool{false, true} {
+		a := platformTestApp(t)
+		p, bot := reauditOwner(t, a)
+		ctx := t.Context()
+		connect, closeSocket := reauditSocket(t, a, p, "codex")
+		ws := connect("device")
+		session := id()
+		exec(ctx, a.db, "INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)", session, p.UserID, bot)
+		w := reauditInsertWorker(a, p, bot, "device", "codex", "running", session)
+		q := reauditAsk(t, a, p, "device", w)
+		closeSocket(ws, "device")
+		reauditDecide(t, a, session, w, q, "retry", 200)
+		if !oldRunner {
+			exec(ctx, a.db, `UPDATE worker_commands SET payload=payload #- '{job,native_execution_v1}' WHERE worker_id=$1`, w)
+		}
+		reconnect, _ := nativeSocket(t, a, p, "codex", !oldRunner)
+		ws = reconnect("device")
+		cmd := reauditReadCommand(t, ws, protocol.WorkerCancel)
+		if cmd.WorkerID != w || cmd.Job != nil {
+			t.Fatal(cmd)
+		}
+		must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: w, CommandID: cmd.CommandID}))
+		reauditHeartbeat(t, ws)
+		if !exists(ctx, a.db, `SELECT FROM workers WHERE id=$1 AND status='canceled'`, w) {
+			t.Fatal("legacy command remained active")
+		}
+		if oldRunner {
+			if r := a.routeExecution(ctx, a.db, p, bot, "device"); r.Status != "update_required" {
+				t.Fatal(r.Status)
+			}
+			w = reauditInsertWorker(a, p, bot, "device", "codex", "running", session)
+			q = reauditAsk(t, a, p, "device", w)
+			reauditDecide(t, a, session, w, q, "retry", 409)
+			reauditDecide(t, a, session, w, q, "cancel", 200)
+			if cmd := reauditReadCommand(t, ws, protocol.WorkerCancel); cmd.WorkerID != w {
+				t.Fatal(cmd)
+			}
+		}
+	}
+}
+
 func TestReauditWorkerReconcile(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)
@@ -41,7 +83,7 @@ func TestReauditWorkerReconcile(t *testing.T) {
 		qid := reauditAsk(t, a, p, "device", worker)
 		reauditDecide(t, a, session, worker, qid, "retry", 200)
 		cmd := reauditReadCommand(t, ws, protocol.WorkerResume)
-		if cmd.WorkerID != worker || cmd.DecisionID != qid {
+		if cmd.Job == nil || !cmd.Job.NativeExecution || cmd.WorkerID != worker || cmd.DecisionID != qid {
 			t.Fatal(cmd)
 		}
 		must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: worker, CommandID: cmd.CommandID}))

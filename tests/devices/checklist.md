@@ -32,3 +32,6 @@
 
 - [自动] `go test -race -count=1 ./node-runner -run '^TestSeat'` 换机排空可撤销，不触发更新，不接受新工作，旧代次不能撤销新排空；踢出通知停止重连。
 - [自动] `TestSeatTransfer` 浏览器作为文件发送端或手机作为接收端，传输期间不可推荐；排空阻止新传输，原任务结束自动交接。
+
+- [自动] `go test ./packages/host ./server -run 'Native|WorkerDecision|DispatchTask'`：新旧 Core × 实体节点四格，仅双向声明原生能力且作业带标记可在 HOME 首发、恢复。重连丢弃旧恢复，取消、状态与升级仍可用。
+- [自动] `go test -race ./node-runner -run ResourceReveal`：两张独立揭示票并发兑换各一次，过期、重放、换号、文件替换均不得返回路径。

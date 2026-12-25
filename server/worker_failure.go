@@ -11,7 +11,8 @@ import (
 )
 
 var dispatchCodes = map[string]string{
-	"node_offline": "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
+	"managed_skills_unsupported": "managed_skills_unsupported",
+	"node_offline":               "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
 	"update_required": "device_update_required", "updating": "device_updating",
 	"agent is unavailable": "agent_unhealthy", "cloud_agent_setup_required": "cloud_provider_unavailable",
 	"absolute execution directory required": "invalid_directory", "invalid_directory": "invalid_directory",

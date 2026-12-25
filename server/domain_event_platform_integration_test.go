@@ -120,7 +120,7 @@ func TestEventPlatformProcesses(t *testing.T) {
 	must(err)
 	defer ws.Close()
 	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}}
-	must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, NodeID: "desktop-fixture", UserID: p.UserID, Name: "桌面测试", OSVersion: "test", AgentProbes: &probes, Engines: []string{"codex"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, HostProtocol: 1, NodeVersion: currentTestNode, NodeID: "desktop-fixture", UserID: p.UserID, Name: "桌面测试", OSVersion: "test", AgentProbes: &probes, Engines: []string{"codex"}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	readHostRegistration(t, ws)
 	fact := func(name, query string, args ...any) {
 		t.Helper()

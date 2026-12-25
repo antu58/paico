@@ -20,3 +20,7 @@
 - [自动] `TestPaiBootstrapAndCleanup`：新建派派初始化只挂载用户已添加且可用的技能，不自动复制或挂载系统推荐技能；空目录启动、重启均零挂载。
 - [人工必核] 四端 MCP 为与技能同级的独立主页面，宽屏从主导航、手机从「我的 → 扩展」进入。专属空态与技能页对齐，只留一个新增入口；无云节点仍可管理，换号不沿用旧列表。
 - [实拍复核][Android][local] `SessionTabsUiTest#primaryRailSelection` 逐图核对技能与 MCP 服务主导航切页沿用统一左轨、分栏与选中项；窄屏从「我的」进入并按原路径返回。
+
+- [自动] `go test ./server -run 'MCPResource|HostMCP'`：Host 仅按授权发现缓存动作，发现不外呼；单次调用一条回执，停用或目标变化后旧调用失效；写删各产生一次不含敏感值的账号目录失效。
+- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构、测试、运维官方包完整可复制，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
+- [自动] `go test ./server -run '^TestWorkerDecisionConversationLifecycle$'`：bot、worker、both 仅后两者冻结到实体设备；托管执行首发及恢复遇冻结技能均明确拒绝。

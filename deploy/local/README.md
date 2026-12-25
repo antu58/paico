@@ -39,4 +39,4 @@ Nginx 通过内部位置 `/_internal/ops-auth` 直连 `identity-provider:18082/i
 
 运行 `python3 tests/run.py api/notifications/verify_push.py` 在隔离本机栈验证真实管理员、普通用户及未登录请求（200/403/401）、管理员写入、派派协作设备注册/心跳/注销与 Identity subject。隔离空白测试栈可加 `--credential-fixture` 验证禁用的 APNs 合成密钥保存与无明文回显。使用独立测试项目和本机端口；自定义后端网段时同步设置 `SKIFF_GATEWAY_IP`、`SKIFF_EDGE_IP`、`SKIFF_PUSH_PROXY_IP` 与 `SKIFF_BACKEND_IP_RANGE`（渲染默认统一推导）。改变既有 Compose 网络配置时先执行本项目的 `docker compose down`（不加 `-v`）再启动以保留数据卷。
 
-记忆、任务重开、原生项目归属与 SSE 重连的公测定向验收见 [编号 API](../../tests/api/README.md) 和[工作台验收](../../tests/e2e/workspace/verify.py)；使用独立测试账号和专用设备。
+记忆、任务重开、原生项目归属与 SSE 重连的公测定向验收见 [编号 API](../../tests/index.md) 和[工作台验收](../../tests/workspace/e2e/verify.py)；使用独立测试账号和专用设备。

@@ -145,23 +145,21 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 	require(len(note) <= 4096 && !strings.ContainsRune(note, 0), 400, "invalid custom input")
 	activity := safeID(i.str("activity_id"))
 	task := safeID(i.str("task_id"))
-	status := "running"
+	status, summary := "running", ""
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
 		if worker == activity {
 			require(qid == activity, 409, "question changed")
 			a.answerTaskQuestion(ctx, t, p, session, activity, task, option, note)
-		} else if a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note) {
-			status = "canceled"
 		} else {
-			status = "queued"
+			status, summary = a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note)
 		}
 	})
-	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session})
+	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session, "log_summary": summary})
 }
 
-func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) bool {
+func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) (string, string) {
 	var job workerJob
 	var status, questionID string
 	var question, history []byte
@@ -190,13 +188,18 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		chosen = protocol.WorkerOption{ID: "custom", Label: localized(userLanguage(ctx, t, p.UserID), "自定义决定", "Custom decision")}
 	}
 	require(chosen.ID != "", 400, "invalid option")
+	cancel := isWorkerCancellation(chosen)
+	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
+	if !cancel {
+		if reason := a.blockLegacyResume(ctx, t, job, session, qid); reason != "" {
+			return "canceled", reason
+		}
+	}
 	if chosen.ID == "choose_task_directory" {
 		path, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(strings.TrimSpace(note), deviceHome(ctx, t, p, job.NodeID)))
 		require(ok, 400, "请输入有效的绝对目录路径")
 		note, job.Path = path, path
 	}
-	cancel := isWorkerCancellation(chosen)
-	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
 	cardStatus := "confirmed"
 	if cancel {
 		cardStatus = "canceled"
@@ -214,14 +217,24 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	if cancel {
 		cancelWorkerTx(ctx, t, job, session, qid)
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
-		return true
+		return "canceled", ""
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
 	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,local_path=$6,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking, job.Path)
 	syncWorker(ctx, t, p.UserID, worker)
 	a.resumeWorker(ctx, t, job, decision)
-	return false
+	return "queued", ""
+}
+
+func (a *app) blockLegacyResume(ctx context.Context, t *sql.Tx, job workerJob, session, qid string) string {
+	if !exists(ctx, t, `SELECT FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID) {
+		return ""
+	}
+	reason := localized(userLanguage(ctx, t, job.UserID), "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
+	stopWorkerTx(ctx, t, job, session, qid, reason)
+	onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
+	return reason
 }
 
 func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decision workerDecision) {
@@ -241,6 +254,14 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	err = rows.Err()
 	rows.Close()
 	must(err)
+	requireExecutionSkills(job.Job)
+	job.NativeExecution = exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND device_type IN ('desktop','server')`, job.UserID, job.NodeID)
+	if job.NativeExecution {
+		a.nodesMu.Lock()
+		node := a.nodes[nodeKey(job.UserID, job.NodeID)]
+		a.nodesMu.Unlock()
+		require(node == nil || node.nativeExecution, 409, "请更新设备后再恢复。 Update the device before resuming.")
+	}
 	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, decision.QuestionID, &decision)
 	onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
 }
@@ -249,6 +270,9 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 // Both entry points commit terminal state, card updates and the outbox command
 // before sending anything to the node.
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
+	stopWorkerTx(ctx, t, job, session, decisionID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
+}
+func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, reason string) {
 	if session != "" {
 		var activity string
 		err := t.QueryRowContext(ctx, `SELECT d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
@@ -259,7 +283,7 @@ func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, deci
 		}
 	}
 	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason)
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
 }
@@ -309,6 +333,10 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 				result["accepted"] = true
 			}
 			onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+			return
+		}
+		if reason := a.blockLegacyResume(ctx, t, job, session, firstConfigured(question, id())); reason != "" {
+			result["status"], result["reason"] = "canceled", reason
 			return
 		}
 		if status == "waiting_user" {

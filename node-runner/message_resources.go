@@ -234,7 +234,21 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	}
 	if r.Op == "reveal" {
 		c.files.Lock()
-		c.files.reveal = localReveal{m.RequestID, time.Now().Add(15 * time.Second), *r}
+		now := time.Now()
+		var oldest string
+		for key, entry := range c.files.reveal {
+			if !now.Before(entry.expires) {
+				delete(c.files.reveal, key)
+				continue
+			}
+			if oldest == "" || entry.expires.Before(c.files.reveal[oldest].expires) {
+				oldest = key
+			}
+		}
+		if len(c.files.reveal) >= 64 {
+			delete(c.files.reveal, oldest)
+		}
+		c.files.reveal[m.RequestID] = localReveal{now.Add(15 * time.Second), *r}
 		c.files.Unlock()
 	}
 	return ""

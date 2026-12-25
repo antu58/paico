@@ -25,3 +25,5 @@
 - [人工必核] 变更记忆提示词或整理策略后，在获准隔离或留置环境跨正常整理窗口核实 `upkeep` 新版本提交、旧会话不复活已撤回事实，且不探测任何外部 CLI 私有目录。
 - [自动] `TestHostMemoryFiles`、`TestHostLegacyMemory`、`TestHostMemoryCommitFence`：新建与重开均为纯明文目录体系（`SOUL.md`、`MEMORY.md`、`memory/`、`.tombstones`），不新建或依赖 `memory.sqlite`，无 `topic` 子系统；撤回只按已提交版本生效。
 - [自动] `python3 tests/run.py api --case M-5` 用能返回长报告的隔离设备核实执行回执与记忆边界；高负载 M-9 须另获费用授权并设 `PAICO_E2E_MEMORY_LOAD=175`，不在共享环境施压。
+
+- [人工必核] dev 轻载体 07：主动记下合成偏好，纠正后另起话题召回，仅新版生效；核已提交版本和独立读回，禁止引用已撤回内容。

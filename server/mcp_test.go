@@ -25,6 +25,48 @@ func expectMCPError(t *testing.T, status int, fn func()) {
 	fn()
 }
 
+func TestHostMCP(t *testing.T) {
+	f := newCollaborationFixture(t)
+	key := "mcp_" + id()
+	exec(f.ctx, f.a.db, `INSERT INTO mcp_servers(user_id,id,name,url,enabled,tools) VALUES($1,$2,'Weather','https://8.8.8.8/old',true,'[{"name":"forecast","input_schema":{"type":"object"}}]')`, f.p.UserID, key)
+	var calls, requests atomic.Int32
+	fixtureMCP(t, f.a, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		var req struct {
+			Method string
+			ID     int
+			Params input
+		}
+		must(json.NewDecoder(r.Body).Decode(&req))
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}`)
+		case "notifications/initialized":
+			w.WriteHeader(202)
+		case "tools/call":
+			if req.Params.str("name") != "forecast" {
+				t.Error("wrong target")
+			}
+			calls.Add(1)
+			exec(f.ctx, f.a.db, "UPDATE mcp_servers SET enabled=false,version=version+1 WHERE id=$1", key)
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":"clear"}]}}`, req.ID)
+		default:
+			t.Error("unexpected remote request")
+		}
+	})
+	m, next := f.startOwnerTurn("weather")
+	auditHost(t, m, next, `
+      if(!results.length)return call("remote.find",{query:"weather",offset:0});
+      const {action,version}=results[0].result[0];
+      if(results.length===2&&results[1].result.text!=="clear") throw Error("receipt")
+      if(results.length<=2) return call("remote.call",{action,version,input:{}})
+    `, "", "", "permission_denied")
+	if calls.Load() != 1 || requests.Load() != 3 {
+		t.Fatal("unexpected remote IO", calls.Load(), requests.Load())
+	}
+}
+
 func TestMCPPublicOnly(t *testing.T) {
 	ctx := t.Context()
 	for _, u := range []string{"stdio:command", "http://8.8.8.8", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::ffff:127.0.0.1]", "https://169.254.169.254/latest", "https://[fd00::1]", "https://user@8.8.8.8", "https://8.8.8.8:9000", "https://8.8.8.8/?key=private"} {
@@ -306,7 +348,7 @@ func TestMCPResourceAndActions(t *testing.T) {
 	patch(`{"url":"https://8.8.8.8/new","enabled":true,"headers":{"X-API-Key":"`+replacement+`"}}`, 200)
 	before = requests.Load()
 	expectMCPError(t, 403, func() {
-		a.useMCPAction(ctx, c, token, input{"action": mustJSON(action)}, stale)
+		a.useMCPAction(ctx, c, token, input{"action": mustJSON(action)}, stale, 0)
 	})
 	if requests.Load() != before {
 		t.Fatal("old approval reached replacement destination")
@@ -317,6 +359,9 @@ func TestMCPResourceAndActions(t *testing.T) {
 	}
 	use(200)
 	api("DELETE", path, "deleteMCPServer", "", 204)
+	if !exists(ctx, a.db, `SELECT FROM event_outbox WHERE user_id=$1 AND type='mcp.updated' AND resource_type='mcp' AND resource_id=$2 HAVING count(*)>=4 AND bool_and(payload='{}')`, p.UserID, key) || !(&workspaceSelection{}).apply("mcp", key, "") {
+		t.Fatal("missing or unsafe MCP invalidation")
+	}
 	find("", 200, 0)
 	use(404)
 	public := api("POST", "", "createMCPServer", `{"name":"Public","url":"https://8.8.8.8/clear","enabled":false}`, 201)

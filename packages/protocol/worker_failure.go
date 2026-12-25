@@ -17,6 +17,7 @@ type WorkerFailure struct {
 }
 
 var failureText = map[string][4]string{
+	"managed_skills_unsupported": {"托管执行不支持设备技能。", "调整技能范围或选择实体设备。", "Managed execution does not support device skills.", "Change the skill scope or select a personal device."},
 	"agent_not_installed":        {"电脑未安装所需执行工具。", "在「设备 → 该电脑」一键安装。", "The execution tool is not installed.", "Install it under Devices → this computer."},
 	"agent_not_logged_in":        {"执行工具尚未登录。", "在「设备 → 该电脑」点击登录。", "The execution tool is not signed in.", "Sign in under Devices → this computer."},
 	"agent_update_required":      {"执行工具版本过旧。", "在「设备 → 该电脑」一键更新。", "The execution tool is out of date.", "Update it under Devices → this computer."},

@@ -23,6 +23,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		"okf-generate":     {"文档", "开发", "通用"},
 		"okf-consume":      {"文档", "通用"},
 		"okf-audit":        {"文档", "审查", "开发"},
+		"engineering-arch": {"架构", "评审", "开发"},
 		"engineering-ops":  {"运维", "部署", "开发"},
 		"engineering-test": {"测试", "质量", "开发"},
 		"video-shotcraft":  {"视频", "宣传片", "设计"},
@@ -103,7 +104,7 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 	}{
 		{"部署", []string{"engineering-ops"}},
 		{"质量", []string{"engineering-test", "okf-audit"}},
-		{"开发", []string{"engineering-ops", "engineering-test", "okf-audit", "okf-generate"}},
+		{"开发", []string{"engineering-arch", "engineering-ops", "engineering-test", "okf-audit", "okf-generate"}},
 		{"UI", []string{"paico-design"}},
 		{"ui", []string{"paico-design"}},
 		{"文档", []string{"okf-audit", "okf-consume", "okf-generate"}},
@@ -122,7 +123,7 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 	for query, want := range map[string][]string{
 		"deployment":  {"engineering-ops"},
 		"QUALITY":     {"engineering-test", "okf-audit"},
-		"development": {"engineering-ops", "engineering-test", "okf-audit", "okf-generate"},
+		"development": {"engineering-arch", "engineering-ops", "engineering-test", "okf-audit", "okf-generate"},
 	} {
 		assertSlugs(platformArray(t, callPlatform(t, en, "GET", "/api/v1/recommended-skills?query="+query, "listRecommendedSkills", "", false, 200)), want)
 	}

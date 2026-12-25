@@ -202,11 +202,25 @@ func TestResourceReveal(t *testing.T) {
 		t.Fatal("path or data over network")
 	}
 	ticket := strings.Repeat("a", 32)
+	second := strings.Repeat("b", 32)
+	var another protocol.Message
+	if got := d.resourceSource(protocol.Message{RequestID: second, Resource: r}, &another); got != "" {
+		t.Fatal(got)
+	}
+	got := make(chan string, 2)
+	for range 2 {
+		go func() { got <- d.config.takeReveal(second) }()
+	}
+	if a, b := <-got, <-got; a+b != path {
+		t.Fatal("second ticket was lost or reused")
+	}
 	if d.config.takeReveal("wrong") != "" || d.config.takeReveal(ticket) != path || d.config.takeReveal(ticket) != "" {
 		t.Fatal("reveal ticket binding or replay")
 	}
 	call("")
-	d.config.files.reveal.expires = time.Now().Add(-time.Second)
+	expired := d.config.files.reveal[ticket]
+	expired.expires = time.Now().Add(-time.Second)
+	d.config.files.reveal[ticket] = expired
 	if d.config.takeReveal(ticket) != "" {
 		t.Fatal("revoked ticket")
 	}

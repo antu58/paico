@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -48,6 +49,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		return
 	}
 	var approvedDestination string
+	var remoteVersion int64
 	// Privacy-only callback for saves rejected before use_action (including
 	// denied native confirmations). It cannot write a credential or grant.
 	if tool == "protect_secret_source" {
@@ -66,6 +68,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	envelope := i
 	if modelAction {
 		action := i.raw("action")
+		if call.host != nil && strings.HasPrefix(action, "mcp.") {
+			require(json.Unmarshal(i["version"], &remoteVersion) == nil && remoteVersion > 0, 400, "MCP version required")
+			delete(i, "version")
+		}
 		if action == "secrets.save" {
 			defer clear(envelope["input"])
 			require(pass.direct, 403, "direct owner request required")
@@ -141,7 +147,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		return
 	case "call_mcp_tool":
 		require(modelAction, 403, "use_action required")
-		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination))
+		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination, remoteVersion))
 		return
 	case "read_context":
 		require(modelAction, 403, "use_action required")

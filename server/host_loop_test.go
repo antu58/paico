@@ -178,7 +178,7 @@ func hostLoop(t *testing.T, drop bool) {
 			h1 = c
 		}
 		probes := []protocol.AgentProbeStatus{{Engine: "claude", Found: true, Runnable: true, Available: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
-		must(c.Send(protocol.Message{Type: "register", NodeVersion: f.version, UserID: p.UserID, NodeID: node, Name: node, HostProtocol: 1, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+		must(c.Send(protocol.Message{Type: "register", NativeExecution: true, NodeVersion: f.version, UserID: p.UserID, NodeID: node, Name: node, HostProtocol: 1, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 		r := readAgentProbeFrame(t, ws)
 		if r.Type != "registered" || r.HostProtocol != 1 {
 			t.Fatal("negotiation")

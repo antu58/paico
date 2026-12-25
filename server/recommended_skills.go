@@ -48,7 +48,7 @@ func loadRecommendedSeed(slug string) (string, map[string][]byte) {
 	return string(body), files
 }
 
-func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, slug, description string) func() {
+func (a *app) upgradePackagedSeed(ctx context.Context, t *sql.Tx, slug, description string) func() {
 	var key, hash string
 	var raw []byte
 	err := t.QueryRowContext(ctx, `SELECT id,content_hash,references_manifest FROM recommended_skills
@@ -67,7 +67,20 @@ func (a *app) upgradeDesignSeed(ctx context.Context, t *sql.Tx, slug, descriptio
 	must(json.Unmarshal(raw, &refs))
 	// Admin edits can retain builtin_seed. Match the complete published package,
 	// including reference-only revisions (v1, then v2.0–2.1 in Git order).
-	switch digest(hash + string(mustJSON(refs))) {
+	fingerprint := digest(hash + string(mustJSON(refs)))
+	if slug == "engineering-test" || slug == "engineering-ops" {
+		// Only the unmodified 2.0.0 package; source_type alone survives admin edits.
+		previous := map[string]string{
+			"engineering-test": "6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645",
+			"engineering-ops":  "8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c",
+		}
+		if fingerprint != previous[slug] {
+			return nil
+		}
+		body, files := loadRecommendedSeed(slug)
+		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)
+	}
+	switch fingerprint {
 	case "e3d55598925eeb571b50c706f49475078b4f36de9350d90c00016af7ec73f114",
 		"fc8a859e0c8b3ffde3076ac82e9ecf925b3b492436e841fd07207b02882385f9",
 		"f52d789a80beef07f9a3b2e5178caba74d8ba4c99915d1d02a18df62c469789b",

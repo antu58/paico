@@ -431,7 +431,7 @@ assert.equal(properties.lease_id,undefined);
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,46);
+  assert.equal(Object.keys(catalog).length,48);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -678,7 +678,7 @@ test("decision metadata and business codes are projected without editing documen
 });
 
 test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
-  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].direct).sort(),["memory","memory.forget","memory.remember","suggest_topic_split"]);
+  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].direct).sort(),["memory","memory.forget","memory.remember","remote.call","remote.find","suggest_topic_split"]);
   assert.deepEqual(findActions({...complete,permission:"memory_upkeep"},"title"),{domains:[]});
   for(const [action,op] of Object.entries(catalog))if(!op.direct)
     for(const q of [action,op.label,op.label_en])assert.ok(findActions(op.upkeep?{...complete,permission:"memory_upkeep"}:complete,q).actions.some(x=>x.action===action),q);

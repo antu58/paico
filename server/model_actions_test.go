@@ -33,6 +33,20 @@ func TestCardInputEmptyArraysAndTypes(t *testing.T) {
 	}
 }
 
+func TestDeviceAttachments(t *testing.T) {
+	card := actionCatalog["cards.send"].actionInput
+	for _, target := range []string{"device", "device:desk", "pai:other"} {
+		for _, refs := range []string{"[]", `["report"]`} {
+			i := input{"action": jsonString("cards.send"), "input": json.RawMessage(`{"description":"run","to":"` + target + `","attachments":` + refs + `}`)}
+			if refs != "[]" && target != "pai:other" {
+				expectMCPError(t, 400, func() { card(i) })
+			} else if _, data := card(i); (data["attachments"] != nil) != (refs != "[]") {
+				t.Fatal(target, refs)
+			}
+		}
+	}
+}
+
 func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 	a := platformTestApp(t)
 	p, bot := reauditOwner(t, a)

@@ -54,6 +54,7 @@ type nodeConn struct {
 	probePending          map[string]*agentProbePending
 	probeSending          int
 	toolSupported         bool
+	nativeExecution       bool
 	managedCLISupported   bool
 	registerModels        bool
 	probeAgentsSupported  bool
@@ -189,6 +190,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		steerSupported:        m.WorkerSteerSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
+		nativeExecution:       personal && m.NativeExecution,
 		managedCLISupported:   personal && m.ManagedCLISupported,
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
@@ -271,6 +273,20 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 
 			// A reconnect cannot adopt another connection's in-flight tasks.
 			failures = failNodeWorkers(ctx, t, p.UserID, nid, "device reconnected", nil)
+			if personal {
+				// Pending resumes can predate the handshake. An ACK clears the payload;
+				// the runner still checks its durable copy before starting it.
+				var stale []struct{ ID string }
+				must(json.Unmarshal(many(ctx, t, `SELECT DISTINCT w.id FROM workers w JOIN worker_commands c ON (w.user_id,w.node_id,w.id)=(c.user_id,c.node_id,c.worker_id)
+                    WHERE w.user_id=$1 AND w.node_id=$2 AND w.status IN ('queued','running') AND c.command_type='worker_resume' AND c.started_at IS NULL
+                    AND (NOT $3 OR (c.delivered_at IS NULL AND c.payload #> '{job,native_execution_v1}' IS DISTINCT FROM 'true'::jsonb)
+                    OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution), &stale))
+				for _, w := range stale {
+					job := workerJob{Job: protocol.Job{ID: w.ID, NodeID: nid, UserID: p.UserID}}
+					stopWorkerTx(ctx, t, job, "", id(), localized(userLanguage(ctx, t, p.UserID), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request."))
+					failures = append(failures, w.ID)
+				}
+			}
 		})
 		a.finalizeFailedWorkers(p.UserID, failures)
 		if blocked {
@@ -335,7 +351,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.send(protocol.Message{Type: "registered", NativeExecution: n.nativeExecution, HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -841,6 +857,10 @@ func (a *app) taskCardText(title, description, task string) (string, string) {
 	return title, description
 }
 
+func requireExecutionSkills(job protocol.Job) {
+	require(job.Engine != protocol.ManagedEngine || len(job.Skills) == 0, 409, "managed_skills_unsupported: 托管执行不支持设备技能，请调整技能范围或选择实体设备。 Managed execution does not support device skills.")
+}
+
 func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission string, origins ...dispatchOrigin) protocol.Job {
 	call, issued := ctx.Value(workspaceCallContextKey{}).(callContext)
 	pass := call.pass()
@@ -855,6 +875,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil, 400, "unsupported delivery option")
+	if raw, ok := i["attachments"]; ok {
+		var refs []string
+		require(json.Unmarshal(raw, &refs) == nil && refs != nil && len(refs) == 0, 400, "device attachments are not supported")
+	}
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
@@ -897,6 +921,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		node = a.nodes[nodeKey(p.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
 		require(node != nil, 409, "device offline")
+		job.NativeExecution = node.nativeExecution
+		require(node.TrustedCloud || job.NativeExecution, 409, "update the device for native execution")
 		job.Path = executionDirectory(ctx, t, p, node, job.NodeID, i.str("local_path"))
 		autoTask := job.TaskID == ""
 		if autoTask {
@@ -927,7 +953,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		var parent, grant string
 		source := originOwner
 		callback := len(origins) > 0 && scheduleBool(i, "need_callback", true)
-		attachments := "[]"
 		if len(origins) > 0 {
 			if issued {
 				parent = call.delegationParent(ctx, t)
@@ -941,13 +966,12 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			}
 			if issued {
 				source, grant = call.origin(), call.IngressID
-				attachments = cardAttachments(ctx, t, call, i)
 			}
 		}
 		if refs == nil {
 			refs = []string{}
 		}
-		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
+		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)))
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed)
 		if autoTask && sourceSession != "" && source == originOwner && grant == "" {
 			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
@@ -967,6 +991,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		e := rows.Err()
 		rows.Close()
 		must(e)
+		requireExecutionSkills(job)
 		for _, s := range job.Skills {
 			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
 		}

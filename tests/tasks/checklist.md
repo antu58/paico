@@ -33,3 +33,8 @@
 - [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [人工必核] 在四端确认有值时显示验收标准与真实失败摘要，历史目录申请无操作，正常提问仍可回答。旧 review_only 请求明确拒绝且原件不变。
 - [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/skiff-mcp.test.mjs` 验设备卡参数、概览游标不被派发回执替代。
+
+- [自动] `go test ./server -run WorkerDecisionConversationLifecycle`：升级前只审预启动问题选重试或改目录，原卡结清、提示重发、只发取消不启动 CLI；新卡仍冻结技能并正常恢复。
+- [自动] `go test ./server -run DeviceAttachments`：同一正文，派派可带附件；设备仅可省略或传空数组，旧非空输入不得建单。
+- [人工必核] dev 轻载体 01–05：单向委托只回一次；打回重审按原任务多轮修订后终签；并行两派各回一次再汇总；不点名按在手任务查表交接；运行中追加引导后取消，不再启动或冒报成功。
+- [人工必核] dev 轻载体 10：一次性短定时仅触发一次；用真实文件引用跨机复制，对照两端内容摘要与目标，不能把本机路径当交付。

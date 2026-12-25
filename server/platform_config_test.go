@@ -357,7 +357,7 @@ func TestPlatformSkillsIsolationAndCopy(t *testing.T) {
 	}
 
 	recs := platformArray(t, call("GET", base+"/recommended-skills", "listRecommendedSkills", "", 200))
-	const seedCount = 7
+	const seedCount = 8
 	if len(recs) != seedCount {
 		t.Fatalf("seeds=%d want %d", len(recs), seedCount)
 	}

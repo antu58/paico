@@ -888,6 +888,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		failure = protocol.ExecutionFailure(code, exit, false)
 		fail(failure.Reason)
 	}
+	if conn.Connection != nil && !conn.NativeAllowed(j) {
+		failCode("device_update_required", 0)
+		return
+	}
 	if j.LegacyDelivery != "" {
 		fail("unsupported delivery mode")
 		return
@@ -1554,6 +1558,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	c.discovery = &agentDiscovery{box: c.toolbox}
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
+	registration.NativeExecution = c.shared == nil
 	if c.checkRuntime(ctx) {
 		registration.HostProtocol = protocol.HostProtocol
 	}

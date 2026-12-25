@@ -25,7 +25,7 @@ func connectProgressFixture(t *testing.T, f *collaborationFixture, node string, 
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 	must(err)
 	t.Cleanup(func() { _ = ws.Close(); <-done })
-	must(ws.WriteJSON(protocol.Message{Type: "register", NodeVersion: currentTestNode, HostProtocol: 1, UserID: f.p.UserID, AgentProbes: &[]protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true, Runnable: true}}, NodeID: node, Name: node, Engines: []string{"codex"},
+	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, NodeVersion: currentTestNode, HostProtocol: 1, UserID: f.p.UserID, AgentProbes: &[]protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true, Runnable: true}}, NodeID: node, Name: node, Engines: []string{"codex"},
 		WorkerSteerSupported: supported, WorkerLiveProgressSupported: supported, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 	if readHostRegistration(t, ws).SupportsWorkerUsage {
 		t.Fatal("Core advertised retired Worker metering")

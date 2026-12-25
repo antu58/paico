@@ -36,6 +36,10 @@ func reauditOwner(t *testing.T, a *app) (actor, string) {
 }
 
 func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]byte) (func(string) *websocket.Conn, func(*websocket.Conn, string)) {
+	return nativeSocket(t, a, p, engine, true, publicKey...)
+}
+
+func nativeSocket(t *testing.T, a *app, p actor, engine string, native bool, publicKey ...[]byte) (func(string) *websocket.Conn, func(*websocket.Conn, string)) {
 	t.Helper()
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
@@ -49,9 +53,11 @@ func reauditSocket(t *testing.T, a *app, p actor, engine string, publicKey ...[]
 		if len(publicKey) != 0 {
 			pub = publicKey[0]
 		}
-		must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, DeviceSecretKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
+		must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: native, HostProtocol: 1, NodeVersion: currentTestNode, DeviceSecretKey: pub, NodeID: node, UserID: p.UserID, Name: "Device", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: engine, Found: true, Available: true, Runnable: true}}, Engines: []string{engine},
 			Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
-		readHostRegistration(t, ws)
+		if ack := readHostRegistration(t, ws); ack.NativeExecution != native {
+			t.Fatal("wrong native acknowledgement")
+		}
 		t.Cleanup(func() { ws.Close() })
 		return ws
 	}

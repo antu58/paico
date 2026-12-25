@@ -22,7 +22,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set SKIFF_TEST_DATABASE_URL for isolated PostgreSQL")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	admin, err := sql.Open("postgres", dsn)
 	must(err)
@@ -83,7 +83,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
 		readHostRegistration(t, conn)
 		return conn
 	}
@@ -179,7 +179,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	session, turn, worker := dispatch("device")
 	j := read("dispatch").Job
-	if j == nil || j.ID != worker || j.Engine != "claude" {
+	if j == nil || !j.NativeExecution || j.ID != worker || j.Engine != "claude" {
 		t.Fatalf("wrong dispatch %+v", j)
 	}
 	if len(j.Skills) != 1 || j.Skills[0].ID != personal || len(j.Skills[0].References) != 1 {
@@ -384,6 +384,54 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='远端执行完成（正式汇报）'", session)
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
 
+	for _, option := range []string{"retry", "choose_task_directory", "cancel"} {
+		s, tr, w := dispatch("device")
+		read("dispatch")
+		if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
+			t.Fatal("planner")
+		}
+		q := question
+		q.Options = append(q.Options, protocol.WorkerOption{ID: "choose_task_directory", Label: "目录"})
+		exec(ctx, db, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type) SELECT user_id,task_id,task_epoch,id,'system','review.requested' FROM workers WHERE id=$1`, w)
+		must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w}, Question: &workerQuestionWire{WorkerQuestionPayload: q}}))
+		heartbeat()
+		decision(s, w, qidFor(w), option, "/tmp/fixture", 200)
+		if cmd := readCommand(protocol.WorkerCancel); cmd.WorkerID != w || cmd.Job != nil {
+			t.Fatal("legacy work could reach CLI")
+		}
+		if !exists(ctx, db, `SELECT FROM workers w JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND NOT s.needs_you AND ($2='cancel' OR w.log_summary LIKE '%重新发起%') AND NOT EXISTS(SELECT FROM worker_commands WHERE worker_id=w.id AND command_type='worker_resume')`, w, option) {
+			t.Fatal(option)
+		}
+	}
+	for _, scope := range []string{"bot", "worker", "both"} {
+		exec(ctx, db, "UPDATE skills SET scope=$2 WHERE id=$1", personal, scope)
+		s, tr, w := dispatch("device")
+		job := read("dispatch").Job
+		if (len(job.Skills) == 1) != (scope != "bot") {
+			t.Fatal(scope, job.Skills)
+		}
+		if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
+			t.Fatal("planner")
+		}
+		must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w}, Question: &workerQuestionWire{WorkerQuestionPayload: question}}))
+		heartbeat()
+		exec(ctx, db, "UPDATE skills SET scope='bot' WHERE id=$1", personal)
+		decision(s, w, qidFor(w), "retry", "", 200)
+		resumed := readCommand(protocol.WorkerResume).Job
+		if len(resumed.Skills) != len(job.Skills) {
+			t.Fatal("scope changed frozen snapshot", scope)
+		}
+		for _, frozen := range [][]protocol.Skill{job.Skills, resumed.Skills} {
+			managed := protocol.Job{Engine: protocol.ManagedEngine, Skills: frozen}
+			if scope == "bot" {
+				requireExecutionSkills(managed)
+			} else {
+				expectMCPError(t, 409, func() { requireExecutionSkills(managed) })
+			}
+		}
+		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: w, Status: "succeeded", Log: "done"})
+		heartbeat()
+	}
 	// A fast physical worker can finish while the remote planner still owns
 	// its turn; node heartbeats must not wait on a reply.
 	func() {

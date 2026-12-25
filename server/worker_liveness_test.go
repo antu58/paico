@@ -75,7 +75,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 			t.Fatalf("expected %s: %+v %v", typ, m, err)
 		}
 	}
-	write(protocol.Message{Type: "register", HostProtocol: 1, UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
+	write(protocol.Message{Type: "register", NativeExecution: true, HostProtocol: 1, UserID: user, NodeID: node, Name: "Fixture", Engines: []string{"claude"}})
 	if !readHostRegistration(t, ws).SupportsWorkerUsage {
 		t.Fatal("missing negotiated usage")
 	}

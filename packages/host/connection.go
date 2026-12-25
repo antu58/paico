@@ -39,13 +39,14 @@ func (s Socket) WriteJSON(v any) error {
 }
 
 type Connection struct {
-	ws               Transport
-	userID, nodeID   string
-	mu               sync.Mutex
-	active, canceled map[string]bool
-	unsent           map[string]protocol.Message
-	queued           []protocol.Job
-	tasks            map[string]string // worker ID -> task; includes queued work
+	ws                               Transport
+	userID, nodeID                   string
+	nativeRequired, nativeNegotiated bool
+	mu                               sync.Mutex
+	active, canceled                 map[string]bool
+	unsent                           map[string]protocol.Message
+	queued                           []protocol.Job
+	tasks                            map[string]string // worker ID -> task; includes queued work
 }
 
 // NewConnection wraps an already authenticated socket with its immutable identity.
@@ -111,6 +112,8 @@ func Dial(ctx context.Context, server, token string, registration protocol.Messa
 		ws.Close()
 		return nil, protocol.Message{}, err
 	}
+	c.nativeRequired = registration.NativeExecution
+	c.nativeNegotiated = registration.NativeExecution && reply.NativeExecution
 	return c, reply, nil
 }
 
@@ -222,6 +225,11 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 
 var workerID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// NativeAllowed also checks locally restored jobs, which bypass the socket.
+func (c *Connection) NativeAllowed(j protocol.Job) bool {
+	return !c.nativeRequired || c.nativeNegotiated && j.NativeExecution
+}
+
 func (c *Connection) worker(l *Loop, m protocol.Message) error {
 	switch m.Type {
 	case protocol.WorkerReconcileResult:
@@ -255,6 +263,10 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 		}
 		if !workerID.MatchString(j.ID) || j.NodeID != c.nodeID || j.UserID != c.userID {
 			return nil
+		}
+		if !c.NativeAllowed(*j) {
+			f := protocol.ExecutionFailure("device_update_required", 0, false)
+			return c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, CommandID: m.CommandID, DecisionID: m.DecisionID, Status: "failed", Log: f.Reason, Failure: f})
 		}
 		if m.Type == protocol.WorkerResume {
 			if l.Accept == nil {

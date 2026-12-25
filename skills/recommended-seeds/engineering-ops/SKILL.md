@@ -3,7 +3,7 @@ name: engineering-ops
 description: Maintain OPS.md, ops/index.md, environment contracts and runbooks across web, backend, desktop, mobile, self-hosted and cloud deployments. Use for read-only troubleshooting, drift checks, credential and record isolation, backup verification, controlled upgrades, release and rollback gates.
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
   display_name: "工程运维"
   publisher: antu58
 ---
@@ -59,6 +59,7 @@ metadata:
 按 `环境/版本/运行 ID｜授权与范围｜差异与备份引用｜预期/实测｜脱敏证据｜结论与遗留风险` 汇报。
 `PASS` 有证据符合；`FAIL` 实测违背；`PARTIAL` 仅部分有结论；`BLOCKED` 缺条件；`SKIP` 仅明确不适用并注明依据。必核未通过不放行，回退成功不抹去原失败。
 
+单向门的架构取舍、协议与表结构兼容决策、架构错题复盘归 `engineering-arch`（`ARCHITECTURE.md`），不混入运维手册。
 部署成功 ≠ 业务验收通过。另获授权后按 `TESTING.md`、`tests/environments/<环境>.md` 与 `$engineering-test` 独立回归。缺清单或证据列出补验项，按环境分报部署、回退及业务验收结果。
 
 ## 离线校验与记录隔离

@@ -107,6 +107,10 @@ func (a *app) mcpServersHTTP(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, status, result)
 }
 
+func invalidateMCP(ctx context.Context, t *sql.Tx, user, key string) {
+	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('mcp.updated',$1,'mcp',$2,'{}')`, user, key)
+}
+
 func (a *app) deleteMCP(ctx context.Context, p actor, key string) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -116,6 +120,7 @@ func (a *app) deleteMCP(ctx context.Context, p actor, key string) {
 		err := t.QueryRowContext(ctx, "DELETE FROM mcp_servers WHERE user_id=$1 AND id=$2 RETURNING id", p.UserID, key).Scan(&deleted)
 		require(err != sql.ErrNoRows, 404, mcpNotFound)
 		must(err)
+		invalidateMCP(ctx, t, p.UserID, key)
 	})
 }
 
@@ -238,6 +243,7 @@ func (a *app) saveMCP(ctx context.Context, p actor, key string, i input, refresh
 			tools=coalesce($10,mcp_servers.tools),tools_synced_at=CASE WHEN $10 IS NULL THEN mcp_servers.tools_synced_at ELSE now() END,
 			version=mcp_servers.version+1,updated_at=now()`, user, key, s.name, s.URL, s.enabled, []byte(s.headerNames), s.Ciphertext, s.Nonce, s.Wrapped, tools)
 		result = one(ctx, t, "SELECT "+mcpFields+" FROM mcp_servers WHERE user_id=$1 AND id=$2", user, key)
+		invalidateMCP(ctx, t, user, key)
 		toolIntent(ctx).save(ctx, t, key)
 	})
 	if create {

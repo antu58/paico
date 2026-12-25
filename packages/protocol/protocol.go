@@ -213,24 +213,25 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
-	LegacyDelivery string                  `json:"delivery_mode,omitempty"` // Reject pre-native queued review jobs.
-	SecretRefs     []string                `json:"secret_refs,omitempty"`
-	AuthKind       string                  `json:"auth_kind,omitempty"`
-	TaskID         string                  `json:"task_id,omitempty"`
-	SessionRef     string                  `json:"session_ref,omitempty"`
-	ID             string                  `json:"worker_id"`
-	UserID         string                  `json:"user_id"`
-	BotID          string                  `json:"bot_id"`
-	NodeID         string                  `json:"node_id"`
-	Engine         string                  `json:"engine"`
-	Path           string                  `json:"local_path"`
-	Task           string                  `json:"task"`
-	Provider       string                  `json:"provider,omitempty"`
-	Speed          string                  `json:"speed,omitempty"`
-	Model          string                  `json:"model,omitempty"`
-	Thinking       string                  `json:"thinking,omitempty"`
-	Skills         []Skill                 `json:"skills"`
-	ResumeHistory  []WorkerDecisionPayload `json:"resume_history,omitempty"`
+	NativeExecution bool                    `json:"native_execution_v1,omitempty"`
+	LegacyDelivery  string                  `json:"delivery_mode,omitempty"` // Reject pre-native queued review jobs.
+	SecretRefs      []string                `json:"secret_refs,omitempty"`
+	AuthKind        string                  `json:"auth_kind,omitempty"`
+	TaskID          string                  `json:"task_id,omitempty"`
+	SessionRef      string                  `json:"session_ref,omitempty"`
+	ID              string                  `json:"worker_id"`
+	UserID          string                  `json:"user_id"`
+	BotID           string                  `json:"bot_id"`
+	NodeID          string                  `json:"node_id"`
+	Engine          string                  `json:"engine"`
+	Path            string                  `json:"local_path"`
+	Task            string                  `json:"task"`
+	Provider        string                  `json:"provider,omitempty"`
+	Speed           string                  `json:"speed,omitempty"`
+	Model           string                  `json:"model,omitempty"`
+	Thinking        string                  `json:"thinking,omitempty"`
+	Skills          []Skill                 `json:"skills"`
+	ResumeHistory   []WorkerDecisionPayload `json:"resume_history,omitempty"`
 }
 
 const (
@@ -510,6 +511,7 @@ type WorkerUsage struct {
 type Message struct {
 	RunnerBusy bool `json:"runner_busy,omitempty"`
 	NodeVersion
+	NativeExecution             bool                `json:"native_execution_v1,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
 	ResolveModels               bool                `json:"resolve_models,omitempty"`
 	ManagedModels               bool                `json:"managed_models,omitempty"`

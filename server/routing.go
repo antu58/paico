@@ -124,6 +124,14 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	for idx := range nodes {
+		if nodes[idx].Online && hardwareDevice(nodes[idx].DeviceType) {
+			a.nodesMu.Lock()
+			n := a.nodes[nodeKey(p.UserID, nodes[idx].ID)]
+			a.nodesMu.Unlock()
+			if n != nil && !n.nativeExecution {
+				nodes[idx].UpdateRequired = true
+			}
+		}
 		if nodes[idx].UpdateRequired || nodes[idx].Draining {
 			nodes[idx].Engines = nil
 			continue

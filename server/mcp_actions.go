@@ -20,7 +20,7 @@ func (a *app) findMCPActions(ctx context.Context, user string, i input) json.Raw
 	if query == "list" || query == "列表" || query == "列出" {
 		terms = nil
 	}
-	return many(ctx, a.db, `SELECT 'mcp.'||s.id||'.'||(t->>'name') AS action,s.name AS server,t->>'description' AS description,t->'input_schema' AS "inputSchema"
+	return many(ctx, a.db, `SELECT 'mcp.'||s.id||'.'||(t->>'name') AS action,s.version,s.name AS server,t->>'description' AS description,t->'input_schema' AS "inputSchema"
 		FROM mcp_servers s CROSS JOIN LATERAL jsonb_array_elements(s.tools) t
 		WHERE s.user_id=$1 AND s.enabled AND NOT EXISTS (
 			SELECT FROM unnest($2::text[]) word WHERE strpos(lower(concat_ws(' ','mcp.'||s.id||'.'||(t->>'name'),s.name,t->>'description')),word)=0)
@@ -35,17 +35,21 @@ func (a *app) mcpAction(ctx context.Context, user, action string) (mcpServer, st
 
 func (s mcpServer) destination() string { return s.ID + ":" + strconv.FormatInt(s.version, 10) }
 
-func (a *app) useMCPAction(ctx context.Context, c callContext, token string, i input, approved string) map[string]any {
+func (a *app) useMCPAction(ctx context.Context, c callContext, token string, i input, approved string, version int64) map[string]any {
 	s, tool := a.mcpAction(ctx, c.Actor.UserID, i.raw("action"))
-	require(approved == "" || approved == s.destination(), 403, "MCP destination changed")
+	require((version == 0 || version == s.version) && (approved == "" || approved == s.destination()), 403, "MCP destination changed")
 	ctx, cancel := context.WithDeadline(ctx, c.Until)
 	defer cancel()
 	return a.callTool(ctx, s.URL, s.headers(), tool, i["input"], func() {
 		// Initialization can outlive an approval, turn or resource version.
-		a.callsMu.Lock()
-		live, ok := a.calls[token]
-		a.callsMu.Unlock()
-		require(ok && live.Until.After(time.Now()) && live.Turn == c.Turn, 403, "conversation access expired")
+		if c.host != nil {
+			require(c.Until.After(time.Now()) && c.host.live(ctx, a.db), 403, "conversation access expired")
+		} else {
+			a.callsMu.Lock()
+			live, ok := a.calls[token]
+			a.callsMu.Unlock()
+			require(ok && live.Until.After(time.Now()) && live.Turn == c.Turn, 403, "conversation access expired")
+		}
 		requireWorkspaceTurn(ctx, a.db, c)
 		require(exists(ctx, a.db, `SELECT FROM mcp_servers WHERE user_id=$1 AND id=$2 AND enabled AND version=$3`, s.Owner, s.ID, s.version), 403, "MCP destination changed")
 	})

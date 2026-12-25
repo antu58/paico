@@ -442,6 +442,20 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	w := &toolResponse{headers: http.Header{}}
 	token := digest(x.frame.RequestID)
 	tool := v.Tool
+	if tool == "list_mcp_actions" {
+		op := actionCatalog["remote.find"]
+		validateFields(args, op.Properties, op.Required)
+	}
+	if tool == "call_mcp_tool" {
+		// The granted operation may only become a versioned MCP invocation.
+		op := actionCatalog["remote.call"]
+		scheduleFields(args, op.Required...)
+		for _, k := range []string{"action", "version"} {
+			op.Properties[k].validate(k, args[k])
+		}
+		require(strings.HasPrefix(args.raw("action"), "mcp."), 403, "invalid MCP action")
+		tool = "use_action"
+	}
 	if action := bridgeActions[tool]; action != "" && (tool != "dispatch_worker" || args["to"] != nil) {
 		if routes := actionCatalog[action].Targets; routes != nil {
 			kind, _, _ := strings.Cut(args.str("to"), ":")

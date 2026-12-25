@@ -118,7 +118,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	connect := func(version string) *websocket.Conn {
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 		must(err)
-		must(ws.WriteJSON(protocol.Message{Type: "register", HostProtocol: 1, NodeID: "desk", Name: "Desk", UserID: f.p.UserID, NodeVersion: protocol.NodeVersion{ClientVersion: version, ProtocolVersion: 1, SelfUpdate: true}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
+		must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, HostProtocol: 1, NodeID: "desk", Name: "Desk", UserID: f.p.UserID, NodeVersion: protocol.NodeVersion{ClientVersion: version, ProtocolVersion: 1, SelfUpdate: true}, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}}))
 		readHostRegistration(t, ws)
 		return ws
 	}

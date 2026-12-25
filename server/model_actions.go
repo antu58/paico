@@ -135,7 +135,7 @@ func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (c
 		return ctx, "call_mcp_tool", i
 	}
 	op, ok := actionCatalog[action]
-	require(ok && !protocol.IsMemoryTool(op.Backend) && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
+	require(action != "remote.call" && action != "remote.find" && ok && !protocol.IsMemoryTool(op.Backend) && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
 	dynamic := action == "cards.send"
 	if !dynamic {
 		ctx = a.authorizeTool(ctx, call, op.Backend)
@@ -194,6 +194,9 @@ func (op actionContract) actionInput(i input) (string, input) {
 		delete(data, "description")
 		delete(data, "to")
 		kind, _, _ := strings.Cut(target, ":")
+		if kind == "device" {
+			require(data["attachments"] == nil, 400, "device attachments are not supported")
+		}
 		route := op.Targets[kind]
 		scheduleFields(data, route.Fields...)
 		op.Backend = route.Backend
