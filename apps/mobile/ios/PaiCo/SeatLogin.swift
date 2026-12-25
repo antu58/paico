@@ -11,6 +11,7 @@ enum SeatExit: Error { case drained, replaced }
 
 // Shared by every REST operation, including requests that bypass Repository.
 @MainActor final class SeatAccess {
+    nonisolated static let subscriptionRequests: Set<String> = []
     weak var state: AppState?
     nonisolated init() {}
 
@@ -21,13 +22,16 @@ enum SeatExit: Error { case drained, replaced }
         }
     }
 
-    func begin(business: Bool) throws -> UUID? {
-        if business && state?.admission.blocked == true { throw CancellationError() }
-        return state?.admission.epoch
+    func begin(_ request: SeatAdmission.Request) throws -> UUID? {
+        try state?.admission.authorize(request)
     }
 
     func check(_ epoch: UUID?) throws {
-        if epoch != state?.admission.epoch { throw CancellationError() }
+        guard let state else {
+            if epoch != nil { throw CancellationError() }
+            return
+        }
+        try state.admission.check(epoch)
     }
 
     func recheck(_ epoch: UUID?) {

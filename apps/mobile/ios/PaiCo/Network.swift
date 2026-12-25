@@ -306,10 +306,14 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let seatRequest = pathParts.prefix(3) == ["api", "v1", "seats"]
-        let business = !seatRequest && path.hasPrefix("/api/") && path != "/api/me" && path != "/api/logout"
-        let epoch = try await seats.begin(business: business)
-        let protected = seatRequest || path == "/api/me" || secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
+        let route = SeatAdmission.Request(method, path, subscriptions: SeatAccess.subscriptionRequests)
+        let epoch = try await seats.begin(route)
+        if route == .subscription {
+            guard token?.isEmpty == false, headers.isEmpty, url.absoluteString == gateway.origin + path else {
+                throw SkiffError.invalidResponse
+            }
+        }
+        let protected = route == .seat || route == .subscription || path == "/api/me" || secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -336,6 +340,7 @@ struct HTTPClient {
             req.timeoutInterval = min(remaining, 5)
         }
         if path == "/api/logout" { req.timeoutInterval = 5 }
+        if route == .subscription { try await seats.check(epoch) }
         let (data, response): (Data, URLResponse)
         do {
             if let resourceLimit, read == .mapped {
@@ -385,7 +390,8 @@ struct HTTPClient {
             (data, response) = try await transport.data(for: req)
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
-        if business {
+        if route == .subscription && http.url != url { throw SkiffError.invalidResponse }
+        if route == .subscription || (route == .business && path.hasPrefix("/api/")) {
             try await seats.check(epoch)
             if http.statusCode == 423,
                let failure = try? JSONDecoder().decode(IdentityHTTPFailure.self, from: data),

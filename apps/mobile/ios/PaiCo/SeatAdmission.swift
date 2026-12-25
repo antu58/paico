@@ -67,3 +67,36 @@ struct SeatAdmission {
         phase = .cancelling
     }
 }
+
+extension SeatAdmission {
+    enum Request {
+        case identity, seat, subscription, business
+
+        init(_ method: String, _ path: String, subscriptions: Set<String>) {
+            switch (method, path) {
+            case ("GET", "/api/me"), ("POST", "/api/logout"), ("POST", "/oauth2/token"):
+                self = .identity
+            case ("GET", "/api/v1/seats"), ("POST", "/api/v1/seats/swap"),
+                 ("POST", "/api/v1/seats/cancel"), ("POST", "/api/v1/seats/logout"):
+                self = .seat
+            default:
+                guard subscriptions.contains(method + " " + path),
+                      method.range(of: #"\A[A-Z]+\z"#, options: .regularExpression) != nil,
+                      path.range(of: #"\A/api/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z"#, options: .regularExpression) != nil
+                else { self = .business; return }
+                self = .subscription
+            }
+        }
+    }
+
+    func authorize(_ request: Request) throws -> UUID {
+        if blocked && (request == .business || (request == .subscription && phase != .pending)) {
+            throw CancellationError()
+        }
+        return epoch
+    }
+
+    func check(_ expected: UUID?) throws {
+        guard epoch == expected else { throw CancellationError() }
+    }
+}

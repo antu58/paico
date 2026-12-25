@@ -21,3 +21,4 @@
 - [实拍复核] `SeatLoginTests/testScreens` 在 iPhone 和 iPad 逐张检查中英文深浅外观、窄屏与分栏布局、最高档直达选择、等待态和安全区，底部取消登录完整可见，列表最后一行可达且推荐顺序不变。
 - [人工必核] 隔离账号联调正式订阅入口、关闭、升级确认回读与旧回调隔离。普通返回与确认页取消不结束登录，取消登录关闭流并撤销原凭据。忙机任务完成后及空闲换入只进入一次真实工作台，原设备被替换后停止重连并提示。
 - [自动] `SeatAdmissionTests/testDeviceOrderAndWaiting` 和 `SeatAdmissionTests/testMalformedSnapshots` 验证忙机等待后迟到的普通待登录快照不恢复选择，超过三条推荐、重复或空白设备编号不展示，空白登录编号即使有准入回执也不启动工作台。
+- [自动] `SeatAdmissionTests/testSubscriptionRequests` 验证待准入时订阅请求默认拒绝，仅允许静态注册的精确方法和路径。错误方法、相似路径、跨源地址、路径别名、查询和片段不得放行，取消后拒绝迟到响应。

@@ -51,6 +51,33 @@ final class SeatAdmissionTests: XCTestCase {
         XCTAssertTrue(gate.blocked)
     }
 
+    func testSubscriptionRequests() throws {
+        var gate = SeatAdmission()
+        gate.phase = .pending
+        let path = "/api/example"
+        let keys: Set<String> = ["GET " + path, "POST /api/example/confirm"]
+        typealias Request = SeatAdmission.Request
+        XCTAssertThrowsError(try gate.authorize(Request("GET", path, subscriptions: [])))
+        XCTAssertThrowsError(try gate.authorize(Request("POST", path, subscriptions: keys)))
+        XCTAssertThrowsError(try gate.authorize(Request("get", path, subscriptions: keys)))
+        for other in ["/api/examples", "/api/example/more", "/api/Example"] {
+            XCTAssertThrowsError(try gate.authorize(Request("GET", other, subscriptions: keys)))
+        }
+        for alias in ["https://example.invalid/api/example", "//example.invalid/api/example", "/api/./example",
+                      "/api/v1/seats/../../example", "/api/%65xample", "/api//example", "/api/example/",
+                      "/api/example?x=1", "/api/example#x", "/api/example\\x"] {
+            XCTAssertThrowsError(try gate.authorize(Request("GET", alias, subscriptions: ["GET " + alias])))
+        }
+        let exact = Request("GET", path, subscriptions: keys)
+        XCTAssertEqual(exact, .subscription)
+        XCTAssertNoThrow(try gate.authorize(Request("POST", "/api/example/confirm", subscriptions: keys)))
+        let epoch = try gate.authorize(exact)
+        try gate.check(epoch)
+        gate.cancel()
+        XCTAssertThrowsError(try gate.check(epoch))
+        XCTAssertThrowsError(try gate.authorize(exact))
+    }
+
     func testActivation() throws {
         var gate = SeatAdmission()
         let epoch = gate.epoch
