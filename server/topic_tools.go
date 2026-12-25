@@ -85,7 +85,10 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 		userLock(ctx, t, p.UserID)
 		requireTopicTurn(ctx, t, c)
 		if tool == "suggest_topic_split" {
-			result = a.proposeTopic(ctx, t, c, i)
+			result = struct {
+				topicSplit
+				WaitingFor string `json:"waiting_for"`
+			}{a.proposeTopic(ctx, t, c, i), "owner"}
 			return
 		}
 		bot = i.str("bot_id")

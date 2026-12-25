@@ -191,7 +191,7 @@ func TestTopicTrajectory(t *testing.T) {
 				f.tool(f.sender, "suggest_topic_split", map[string]any{"title": title + "字", "context_summary": summary}, 400)
 				card := f.tool(f.sender, "suggest_topic_split", input, 200)
 				pid := card["proposal_id"].(string)
-				if card["status"] != "pending" {
+				if card["status"] != "pending" || card["waiting_for"] != "owner" {
 					t.Fatal(card)
 				}
 				path := "sessions/" + main + "/topic-split"

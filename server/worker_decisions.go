@@ -34,12 +34,14 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	terminal := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		var session sql.NullString
+		var session, turn sql.NullString
 		var rounds int
 		var path, task, bot string
-		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path,coalesce(w.task_id,''),w.bot_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path,coalesce(w.task_id,''),w.bot_id,
+			(SELECT queue_input->>'activity_turn_id' FROM session_messages WHERE session_id=w.session_id AND id=w.message_id)
+			FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			WHERE w.user_id=$1 AND w.id=$2 AND w.node_id=$3 AND w.status IN ('queued','running')
-			AND n.online AND n.connection_id=$4 AND $4<>'' FOR UPDATE OF w`, user, worker, node, generation).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot)
+			AND n.online AND n.connection_id=$4 AND $4<>'' FOR UPDATE OF w`, user, worker, node, generation).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot, &turn)
 		if err == sql.ErrNoRows {
 			return
 		}
@@ -75,6 +77,9 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		changed(ctx, t, `UPDATE workers SET status='waiting_user',pending_question_id=$3,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, q.QuestionID, sessionRef)
 		insertDecision(ctx, t, user, session.String, "", task, id(), q.Summary, card, nil, nil)
 		syncWorker(ctx, t, user, worker)
+		if turn.Valid {
+			onTransactionCommit(t, func() { a.chatStreams.finish(user, session.String, turn.String, "completed", "") })
+		}
 		stored = true
 	})
 	if terminal {

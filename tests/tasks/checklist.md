@@ -11,6 +11,7 @@
 - [自动] `TestP1Wait`：任务完成、指定活动里程碑、资源释放与截止时间竞争；原会话忙时不抢占，先到事件不被晚领取误报超时，重投、重启、并发领取、跨账号、撤销或换代不重复唤醒、不另建定时卡；可见的超时结论仅一条提醒意图；同源里程碑可在派发后立即登记，超时后迟到也不重复唤醒。
 - [自动] `python3 tests/tasks/evals/task_handoff_eval.py --replay`：E03/E10 资源冲突只登记一次等待，不抢占、不轮询；超时不取消原执行、不宣称成功，离线 pass^3=1。
 - [自动] `TestAsyncDeviceReport`、`TestDeviceHandoffReceiptHistory`：设备仍在执行而前台超时才生成交接提示；结果先到、Core 重启时只留原回执，不补过期占位，不丢失内联或附件报告。
+- [自动] `TestDeviceHandoffPendingDecision`：设备派发后先弹确认卡，再收到原轮进度或超时；原卡仍待答、会话需主人处理，流式预览清空，不追加进度或兜底消息。关联的工作文件夹授权与任务提问同样接管；正常执行或无关任务待答不吞进度。
 - [自动] `TestAudit866HostHandoff`：真实 host.mjs stdio → Kernel → Core 完成任务创建/更新、原卡提问、定向委派、显式回复及定时规则增查改删；重放不重复委派，终态只回原会话一次，不关闭父任务。
 - [自动] `TestAudit866HostToolParity`、`node --test runtime/bot-runtime/host.test.mjs`：按签发动作与目标裁剪闭合目录；受限入站、只读协作、回执轮不可见未授权动作，伪造回调、跨账号、错目标与过期授权无副作用；仅透传安全错误码。
 - [自动] `TestAudit866MilestoneOverlap`：上游屏障内实测冻结提交 < 原父会话领取 < 下游读同摘要开工 < 上游退出；期间原活动 running，无待答、无提前回执，退出后独立终态回执仅一份。

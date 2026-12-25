@@ -275,7 +275,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			var state, summary string
 			var wake bool
 			must(a.db.QueryRowContext(ctx, `SELECT w.status,w.log_summary,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &summary, &wake))
-			message := "Async dispatch. No waiting or polling."
+			message := "Async dispatch. Execution may pause for owner confirmation or permission."
 			if wake {
 				message += " Completion starts a new turn automatically."
 			}

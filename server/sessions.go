@@ -327,9 +327,17 @@ const dispatchCard = ` FROM session_messages card
 
 const settledHandoff = deviceHandoff + `
 	 AND EXISTS(SELECT FROM task_cards r WHERE r.user_id=$3 AND r.origin_session_id=card.session_id
-	  AND r.origin_message_id=card.id AND r.kind='request' AND r.to_kind='device' AND r.need_callback
-	  AND (r.status IN ('done','failed','canceled') OR EXISTS(SELECT FROM task_cards receipt
-	   WHERE receipt.user_id=r.user_id AND receipt.reply_to_card_id=r.id AND receipt.kind='receipt' AND receipt.status='pending')))`
+	  AND r.origin_message_id=card.id AND r.kind='request' AND r.to_kind='device'
+	  AND (
+	   (r.need_callback AND (r.status IN ('done','failed','canceled') OR EXISTS(SELECT FROM task_cards receipt
+	    WHERE receipt.user_id=r.user_id AND receipt.reply_to_card_id=r.id AND receipt.kind='receipt' AND receipt.status='pending')))
+	   OR EXISTS(SELECT FROM decisions d
+	    WHERE (d.user_id,d.session_id,d.task_id,d.task_epoch)=(r.user_id,r.origin_session_id,r.task_id,r.task_epoch)
+	     AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
+	     AND CASE WHEN d.kind='worker-decision' THEN d.target_id=r.id
+	              WHEN d.target_kind='working-folder-grant' THEN d.turn_id=$2 AND d.target_id=r.node_id
+	              ELSE d.turn_id=$2 END)
+	  ))`
 
 func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
 	// Includes legacy in-flight rows after an upgrade. Delivery is final.
@@ -412,8 +420,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		return false, ""
 	}
 
-	// A device may finish while the dispatching turn is still streaming.
-	// Its receipt, not the now-obsolete progress bubble, owns the next reply.
+	// A receipt or pending owner decision supersedes the dispatching turn's progress.
 	if content != "" && exists(ctx, t, settledHandoff, key, turn, p.UserID) {
 		content = ""
 	}

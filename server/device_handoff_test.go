@@ -6,7 +6,73 @@ import (
 	"testing"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/eventbus"
 )
+
+// Replay: a device asks for confirmation while its dispatching turn is streaming.
+func TestDeviceHandoffPendingDecision(t *testing.T) {
+	for _, mode := range []string{"worker", "timeout", "no-callback", "folder", "ask", "other-task", "running"} {
+		t.Run(mode, func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			a, user := f.a, f.p.UserID
+			task := f.tool(f.sender, "create_task", map[string]any{"title": "Clean test files"}, 201)["id"]
+			ack := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{
+				"to": "device:fixture-host", "description": "Remove test file", "task_id": task, "need_callback": mode != "no-callback",
+			}}, 202)
+			if mode == "worker" && !strings.Contains(ack["handoff"].(string), "owner") {
+				t.Error("dispatch receipt omits possible owner intervention")
+			}
+			worker := ack["activity"].(string)
+			exec(f.ctx, a.db, "UPDATE workers SET status='running' WHERE id=$1", worker)
+			bus := &eventbus.Memory{}
+			events, err := bus.Subscribe(t.Context())
+			must(err)
+			stream := a.chatStreams.start(bus, user, f.bots[0], f.origin, f.turn)
+			defer a.chatStreams.finish(user, f.origin, f.turn, "canceled", "")
+			const text = "Still processing"
+			stream.append(text, false)
+			waitChatStream(t, events, "chat.stream.delta")
+			switch mode {
+			case "worker", "timeout", "no-callback":
+				reauditAsk(t, a, f.p, "fixture-host", worker)
+				if _, active := stream.activeSnapshot(); active {
+					t.Error("stale stream still visible after worker question")
+				}
+				stream.append(" late", false)
+			case "folder":
+				grant := f.tool(f.sender, "use_action", map[string]any{"action": "working_folders.request_grant", "input": map[string]any{
+					"node_id": "fixture-host", "paths": []string{"/src/test"}, "reason": "Clean test files",
+				}}, 202)
+				if grant["status"] != "needs-you" || grant["task_id"] != task {
+					t.Fatal("grant did not pause on this task")
+				}
+			case "ask", "other-task":
+				if mode == "other-task" {
+					f.tool(f.sender, "create_task", map[string]any{"title": "Other"}, 201)
+				}
+				if f.tool(f.sender, "ask_task", map[string]any{"question": "Continue?"}, 200)["status"] != "needs-you" {
+					t.Fatal("question did not pause")
+				}
+			}
+			a.finishPlainChat(f.p, f.origin, f.turn, text, "", mode != "timeout", modelTimeout.reason())
+			end := waitChatStream(t, events, "chat.stream.end")
+			keep := mode == "running" || mode == "other-task"
+			if end.Status != "completed" || (end.MessageID != "") != keep {
+				t.Error("incorrect stream outcome", end)
+			}
+			f.fact("SELECT WHERE EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1)=$2", mid, keep)
+			if keep {
+				f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2", end.MessageID, text)
+			} else {
+				f.fact(`SELECT FROM bot_sessions s JOIN decisions d ON d.session_id=s.id JOIN session_messages m ON m.id=d.id
+				 WHERE s.id=$1 AND s.active_turn_id IS NULL AND s.needs_you AND d.status='pending' AND d.task_id=$2`, f.origin, task)
+				if mode == "worker" || mode == "timeout" || mode == "no-callback" {
+					f.fact("SELECT FROM bot_sessions WHERE id=$1 AND status='idle'", f.origin)
+				}
+			}
+		})
+	}
+}
 
 // A host timeout cannot retract a committed device dispatch. Its receipt
 // must refer to the original request, never the latest message or a sibling.

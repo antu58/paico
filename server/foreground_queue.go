@@ -15,7 +15,7 @@ import (
 // and dependency rules. Only the foreground dispatcher consumes other inputs.
 const foregroundOwned = "coalesce(m.queue_input->'source'->>'kind','') NOT IN ('collaboration','business_event','schedule')"
 const foregroundRunnable = foregroundOwned + " AND m.status='queued' AND NOT (m.queue_input ? 'canceling')"
-const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ` + collaborationActive + `)
+const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running'))
 	OR EXISTS(SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
 	THEN 'running' ELSE 'idle' END`
 
