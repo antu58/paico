@@ -21,8 +21,7 @@ const overviewSQL = `WITH scope AS (
  AND (d.kind='worker-decision' OR i.status IN ` + taskActive + `) GROUP BY d.task_id,d.task_epoch
 ), reviews AS (
  SELECT e.task_id,e.epoch,array_agg(e.activity_id ORDER BY e.activity_id) review_ids
- FROM task_events e WHERE e.user_id=$1 AND ` + openReview + `
- AND CASE WHEN e.event_type='review.ready' THEN (e.evidence_ref::jsonb->>'expires_at')::bigint>extract(epoch FROM now()) END
+ FROM task_events e WHERE e.user_id=$1 AND ` + liveReview + `
  GROUP BY e.task_id,e.epoch
 ), overview AS (
  SELECT i.*,coalesce(running,0) running,coalesce(queued,0) queued,coalesce(decision_ids,'{}') decision_ids,coalesce(review_ids,'{}') review_ids

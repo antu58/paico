@@ -47,7 +47,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T09:55:00Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T11:58:40.266Z" }
 ---
 
 # 节点体系与生命周期
@@ -174,7 +174,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 | --- | --- |
 | `worker_running` | Worker ID（续跑开工时附带 `command_id`/`decision_id`），标志着任务已从排队真正开始执行并写入服务端 `started_at` |
 | `worker_question` | 固定结构化权限或决策挂起请求（`kind=permission/decision`、`title`、`summary`、`guide?`、`blocked_path?`、`options`、`allow_custom_input?`、`session_ref?`），`node-runner` 在工具/输出层逐行检测未解决的真实系统权限错误（`Operation not permitted`/`EACCES`/`Permission denied`/`Read-only file system`；内置文件护栏拒绝与成功摘要引用错误文本均不发权限卡；有未解决的结构化工具失败或真实失败证据才转为权限卡片）；服务端发卡前校验 32 轮上限后写入原会话 `worker-decision` 卡片并置 `waiting_user` |
-| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 主人直发轮的追加引导与原卡决定共用至多 32 条有序历史，待决时只允许主人决定或取消。用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端在同一事务写入 `worker_commands`（含外键级联清理与 `started_at`），提交后推送节点；节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
+| `worker_resume` / `worker_cancel` / `worker_command_ack` / `worker_reconcile` | 主人直发轮的追加引导与原卡决定共用至多 32 条有序历史，待决时只允许主人决定或取消。用户在原会话点选待决卡或通过 `POST /api/v1/workers/{id}/cancel` 取消排队/运行/待决任务后，服务端在同一事务写入 `worker_commands`（含外键级联清理与 `started_at`），提交后推送节点；原卡确认后的续跑先记为 `queued`，仍可取消。节点先持久化接单再回 `worker_command_ack`，服务端收到当前代次合法 ACK 后标记 `delivered_at` 并剥离载荷；仅 ACK 不算开工，收到运行帧才记为 `running`。断线或服务重启豁免尚未开工（`started_at IS NULL`）的排队续跑，节点重连后先发 `worker_reconcile` 按命令与决定 ID 对账，仅收到 `worker_reconcile_result` 的 `proceed` 才执行，收到 `canceled`/`drop` 立即丢弃，保证双端按命令及决定 ID 对账；已开工期间进程崩溃则明确回报中断而不盲目重跑 |
 | `heartbeat` | `active_worker_ids`：当前活跃 Worker ID 集合（含排队中与等待用户确认中的任务）；空数组表示空闲 |
 | `worker_report_chunk` | 长结果从执行引擎最终正文提取、脱敏后按 UTF-8 边界分块，每帧正文最多 32 KiB，携带总字节数和字节偏移。Core 按账户预留空间，复核连接、执行、任务代次和连续性。 |
 | `worker_result` | 设备执行终态与脱敏摘要（最多 1,600 字符），空答复不能报成功。长报告核对字节数、SHA-256 和敏感内容后随终态原子发布。总量受存储配额和实际资源约束，未能保存时保留执行结果并提示报告不可用。[^runner][^devices] |
@@ -228,7 +228,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 [^transfer-ice]: `server/transfer_ice.go`、`server/transfers.go`、`server/notifications.go`、`server/p2p_transfer_test.go`、`node-runner/transfers.go` 及各端传输实现。
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
-[^devices]: `server/devices.go`、`server/host_projection.go`、`server/managed_host.go`、`server/codex_reset_credits.go`。
+[^devices]: `server/devices.go`、`server/worker_commands.go`、`server/worker_decisions.go`、`server/host_projection.go`、`server/managed_host.go`、`server/codex_reset_credits.go`。
 [^managed-host]: `server/managed_host.go` 校验签名并核销授权；`server/managed_host_test.go` 覆盖双连接、只读门禁、工具与扩展位。
 [^host]: `packages/host/connection.go`、`packages/host/worker.go`、`packages/protocol/host.go`、`packages/protocol/testdata/host-v1/`、`server/host_state.go`、`server/host_link.go`、`server/host_turn.go`、`node-runner/host.go`、`node-runner/host_pi.go`、`runtime/bot-runtime/host.mjs`。
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_commit.go`、`node-runner/cloud_paths.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/shared_host.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。

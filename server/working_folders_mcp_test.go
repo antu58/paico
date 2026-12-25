@@ -140,11 +140,13 @@ func TestWorkingFolderGrantMCP(t *testing.T) {
 		finish("Still waiting for device")
 		f.fact(`SELECT WHERE NOT EXISTS (SELECT FROM session_messages WHERE session_id=$1 AND content='Still waiting for device')`, f.origin)
 		receipt, _ := f.claim()
+		f.fact(`SELECT FROM items WHERE id=$1 AND status='done'`, j.Task)
+		f.fact(`SELECT FROM items WHERE id=$1 AND status='doing' AND id<>$2`, receipt.Task, j.Task)
 		if receipt.Parent != j.ID || receipt.From != "device" || !a.collaborationDispatcher().saveOutcome(receipt, chatModelReply{Text: "Verified on device"}, nil) {
 			t.Fatal("nested device result was not settled")
 		}
 		f.fact(`SELECT count(*) FROM session_messages WHERE session_id=$1 AND content='Verified on device' HAVING count(*)=1`, f.origin)
-		f.fact(`SELECT FROM items WHERE id=$1 AND status='doing'`, receipt.Task)
+		f.fact(`SELECT FROM items WHERE id=$1 AND status='done'`, receipt.Task)
 		// The standalone decision task closes on confirmation. The new work
 		// must still link to that decision's receipt on the original session.
 		f.fact(`SELECT FROM workers WHERE session_id=$1 AND node_id='desk' AND local_path=$2 AND status='succeeded' AND collaboration_id=$3`, f.origin, paths[0], j.ID)

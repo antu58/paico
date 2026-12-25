@@ -229,17 +229,31 @@ func TestCardOwnerQuestionWithoutPriorTask(t *testing.T) {
 }
 
 func TestCardCanceledDependencyReleasesParkedParent(t *testing.T) {
-	f := newCollaborationFixture(t)
-	d := f.a.collaborationDispatcher()
-	f.send(f.sender, f.bots[1], nil, 202)
-	j, token := f.claim()
-	child := f.send(token, f.bots[2], nil, 202)["collaboration"].(map[string]any)["id"].(string)
-	if !d.saveOutcome(j, chatModelReply{Text: "waiting"}, nil) {
-		t.Fatal("park")
+	for _, mode := range []string{"reply", "timeout", "disconnect"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			f.send(f.sender, f.bots[1], nil, 202)
+			j, token := f.claim()
+			child := f.send(token, f.bots[2], nil, 202)["collaboration"].(map[string]any)["id"].(string)
+			switch mode {
+			case "timeout":
+				exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_expires_at=now()-interval '1 second' WHERE id=$1", j.Session)
+				f.a.reapForegroundTurns(f.ctx)
+			case "disconnect":
+				tx(f.ctx, f.a.db, func(tx *sql.Tx) {
+					userLock(f.ctx, tx, j.User)
+					f.a.loseHost(f.ctx, tx, j.Actor, j.hostJob.host.n)
+				})
+			default:
+				if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "waiting"}, nil) {
+					t.Fatal("park")
+				}
+			}
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND turn_id IS NULL AND lease_until IS NULL", j.ID)
+			f.a.cancelCollaboration(f.ctx, f.p, nil, child)
+			f.fact("SELECT FROM task_cards WHERE root_id=$1 HAVING count(*)=2 AND bool_and(status='canceled')", j.ID)
+		})
 	}
-	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND turn_id IS NULL", j.ID)
-	f.a.cancelCollaboration(f.ctx, f.p, nil, child)
-	f.fact("SELECT FROM task_cards WHERE root_id=$1 HAVING count(*)=2 AND bool_and(status='canceled')", j.ID)
 }
 
 func TestCardExpiredTurnCannotPublishSuccess(t *testing.T) {

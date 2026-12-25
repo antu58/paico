@@ -45,13 +45,9 @@ type collaborationJob struct {
 func (a *app) recoverCollaborationTurns(ctx context.Context) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		var jobs []collaborationJob
-		must(json.Unmarshal(many(ctx, t, `SELECT id,user_id AS "User",target_session_id AS "Session",parent_id AS "Parent",kind,schedule_id AS "Schedule" FROM task_cards WHERE to_kind='pai' AND status='running' AND turn_id IS NOT NULL FOR UPDATE`), &jobs))
+		must(json.Unmarshal(many(ctx, t, `SELECT id,user_id AS "User" FROM task_cards WHERE to_kind='pai' AND status='running' AND turn_id IS NOT NULL FOR UPDATE`), &jobs))
 		for _, j := range jobs {
-			if collaborationBlocked(ctx, t, j.User, j.ID, j.Session) {
-				exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
-			} else {
-				settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
-			}
+			settleCard(ctx, t, j.User, j.ID, "failed", localized(userLanguage(ctx, t, j.User), "处理已中断，请核对执行结果", "Interrupted. Check the result before retrying."), true)
 		}
 	})
 }
@@ -309,7 +305,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			}
 		}
 		if j.Kind == "milestone" || j.Kind == "wait_once" {
-			// Release only the waiting session, never settle the source.
+			// Wake completion releases the session, not the source activity.
 			if j.Kind == "milestone" || runErr != nil || !j.hostJob.host.call.workspaceLive(ctx, t) {
 				reply = chatModelReply{}
 			}
@@ -317,6 +313,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			if ok {
 				streamStatus = "completed"
 			}
+			settleDispatch(ctx, t, j.User, j.Task)
 			return
 		}
 		var expired bool
@@ -380,10 +377,6 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		if state != "running" {
 			return
 		}
-		if blocked {
-			exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2", j.User, j.ID)
-			return
-		}
 		status := "done"
 		if !stored {
 			if j.WorkerID != "" {
@@ -429,10 +422,15 @@ SELECT FROM chain root WHERE root.parent_id IS NULL AND root.reply_to_card_id=ro
 func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary string, login bool) {
 	for key != "" {
 		var parent, kind, session, schedule string
-		err := t.QueryRowContext(ctx, `SELECT coalesce(parent_id,''),kind,target_session_id,coalesce(schedule_id,'') FROM task_cards c
-     WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' AND NOT `+collaborationHasPending+` FOR UPDATE`, user, key).Scan(&parent, &kind, &session, &schedule)
+		var blocked bool
+		err := t.QueryRowContext(ctx, `SELECT coalesce(parent_id,''),kind,target_session_id,coalesce(schedule_id,''),`+collaborationHasPending+` FROM task_cards c
+     WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' FOR UPDATE`, user, key).Scan(&parent, &kind, &session, &schedule, &blocked)
 		mustUnlessNoRows(err)
 		if err != nil {
+			return
+		}
+		if blocked {
+			exec(ctx, t, "UPDATE task_cards SET turn_id=NULL,lease_until=NULL WHERE user_id=$1 AND id=$2 AND turn_id IS NOT NULL", user, key)
 			return
 		}
 		// Receipt processing failures are terminal even if another branch

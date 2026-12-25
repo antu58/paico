@@ -149,8 +149,8 @@ func TestReauditDurableNodeACKAndTerminalResult(t *testing.T) {
 	var command string
 	must(a.db.QueryRow("SELECT id FROM worker_commands WHERE worker_id=$1 AND delivered_at IS NULL AND payload->>'command_id'=id AND payload->>'decision_id'=decision_id", worker).Scan(&command))
 	closeSocket(ws, "device")
-	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker) {
-		t.Fatal("unacknowledged resume failed on disconnect")
+	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='queued'", worker) {
+		t.Fatal("unacknowledged resume not queued on disconnect")
 	}
 	ws = connect("device")
 	cmd := reauditReadCommand(t, ws, protocol.WorkerResume)

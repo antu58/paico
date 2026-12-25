@@ -154,6 +154,8 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 			a.answerTaskQuestion(ctx, t, p, session, activity, task, option, note)
 		} else if a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note) {
 			status = "canceled"
+		} else {
+			status = "queued"
 		}
 	})
 	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session})
@@ -216,7 +218,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
-	changed(ctx, t, `UPDATE workers SET status='running',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
+	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking)
 	syncWorker(ctx, t, p.UserID, worker)
 	a.resumeWorker(ctx, t, job, decision)
 	return false

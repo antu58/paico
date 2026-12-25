@@ -15,6 +15,7 @@ func (a *app) runForegroundRecovery(ctx context.Context) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {
+		a.recoverDispatchTasks(ctx)
 		select {
 		case <-ctx.Done():
 			return

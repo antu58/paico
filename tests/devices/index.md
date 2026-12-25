@@ -13,6 +13,8 @@
 | iOS / iPadOS | [Apple 端](checklists/ios.md) | 移动端只读查看/管理设备密钥、智能体启用菜单、存储分盘展示与远程手动更新 |
 | Android | [Android](checklists/android.md) | 设备密钥页、托管 CLI 状态转换、工作文件夹流式授权原卡、存储空间与 Codex 重置卡 |
 
+设备答复与续跑对账（独占 PostgreSQL）：`go test -race -count=1 ./server -run '^Test(WorkerDecisionConversationLifecycle|ReauditWorkerReconcile|ReauditStartupWorkerReconcile|ReauditDurableNodeACKAndTerminalResult|DispatchTaskOfflineResumeCancel)$'`。
+
 ## 专属前置
 
 - 编号密钥套件 `S-1`–`S-4` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与在线就绪独占宿主 `PAICO_E2E_HOST`），仅使用随机合成值，严禁开启请求体记录或调试追踪。

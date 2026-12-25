@@ -324,7 +324,10 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 	if status == "completed" {
 		status = "done"
 	}
-	exec(ctx, t, `UPDATE task_cards SET status=$3,
+	var task string
+	err := t.QueryRowContext(ctx, `UPDATE task_cards SET status=$3,
  result_summary=CASE WHEN kind='request' AND from_kind='pai' THEN $4 ELSE left($4,1200) END
- WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai'`, user, key, status, summary)
+ WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' RETURNING coalesce(task_id,'')`, user, key, status, summary).Scan(&task)
+	mustUnlessNoRows(err)
+	settleDispatch(ctx, t, user, task)
 }

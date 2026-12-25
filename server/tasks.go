@@ -350,6 +350,12 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		args = append(args, value)
 		assignments = append(assignments, field+"=$"+strconv.Itoa(len(args)))
 	}
+	// An explicit decision to keep work open takes precedence even when
+	// setting doing again would not change the task version.
+	if !reopen && (status == "doing" || status == "planned" || status == "todo" || i["done_means"] != nil) {
+		exec(ctx, t, `UPDATE task_events e SET event_type='dispatch.managed' FROM items i
+ WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch) AND i.user_id=$1 AND i.id=$2 AND e.event_type='dispatch.auto'`, user, key)
+	}
 	if status != "" && status != current {
 		set("status", status)
 	}

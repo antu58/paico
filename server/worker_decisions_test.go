@@ -232,7 +232,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	decision(session, worker, qid, "retry", "补充说明", 200)
 	wait(`SELECT 1 FROM decisions WHERE session_id=$1 AND (payload_json->'card')#>>'{worker_decision,question_id}'=$2 AND answer_json->>'option_label'='继续' AND answer_json->>'custom_input'='补充说明'`, session, qid)
 	wait("SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2 AND delivered_at IS NULL", worker, qid)
-	wait("SELECT 1 FROM workers WHERE id=$1 AND status='running'", worker)
+	wait("SELECT FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.id=$1 AND w.status='queued' AND c.status='pending'", worker)
 	ws = connect()
 	defer ws.Close()
 	resumed := readCommand(protocol.WorkerResume)

@@ -24,13 +24,15 @@ func releaseOrderSession(ctx context.Context, t *sql.Tx, user, session string) b
 	return n > 0
 }
 
-// A worker is an activity. Finishing it never finishes its parent task.
+// A callback creates a pending receipt in the same transaction; only a
+// terminal execution without a remaining activity can settle its own task.
 func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
-	var session, status, order string
-	must(t.QueryRowContext(ctx, `SELECT coalesce(session_id,''),status,coalesce(collaboration_id,'') FROM workers WHERE user_id=$1 AND id=$2`, user, worker).Scan(&session, &status, &order))
+	var session, status, task string
+	must(t.QueryRowContext(ctx, `SELECT coalesce(session_id,''),status,coalesce(task_id,'') FROM workers WHERE user_id=$1 AND id=$2`, user, worker).Scan(&session, &status, &task))
 	terminal := status == "succeeded" || status == "failed" || status == "canceled"
 	if terminal {
 		exec(ctx, t, `DELETE FROM worker_commands WHERE user_id=$1 AND worker_id=$2 AND (delivered_at IS NOT NULL OR command_type='worker_resume')`, user, worker)
+		settleDispatch(ctx, t, user, task)
 	}
 	if session == "" {
 		return

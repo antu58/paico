@@ -191,7 +191,9 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 三类动态共用 `task_id + activity_id`。主人决策取 `session_messages.id`，派派间协作取 `task_cards.id`，设备执行取 `workers.id`。设备执行中的决策有独立消息 ID，不用 Worker ID 代替。客户端从原消息 `question_card` 取两个标识，执行确认也可从 `execution_route` 取同一对 ID。会话的 `needs_you` 是权威待办汇总，不是授权或卡片标识。
 
-[activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭已有父任务。
+[activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭显式父任务。
+
+[一次性派工](dispatch_task.go)仅针对主人聊天中设备派工自动创建的当代任务。活动、回执、等待、租约与评审均结束后，全部成功记为 `done`，失败或取消记为 `canceled` 并保留原因。明确继续推进、转为计划或待办后改为手动结项；不追溯无来源标记的旧任务。
 
 宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
 
@@ -323,7 +325,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
 | POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED` |
-| POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；已失效返回 409 |
+| POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；续跑返回 `queued`，取消返回 `canceled`，已失效返回 409 |
 | GET /bots/{id}/execution-route?node_id=&account_id= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
 | POST /sessions/{id}/execution | `{task_id,activity_id,confirm:true,node_id?,account_id?,local_path?}`；202 `{session_id,worker_id,text}`；实际提交前再次检查节点与 Agent，未就绪返回 409 并使原卡过期；新 `execution_route` 保留 `task_id`，须按新 `activity_id` 选择设备并确认；`confirm:false` 或 `cancel:true` 取消，200 `{session_id,text,canceled:true}` |
 | POST /bots/{id}/workers | `{task,task_id?,task_code?,node_id?,account_id?,engine?,model?,thinking?,local_path?,secret_refs?}`；202 `{worker_id,task_id,user_id,bot_id,node_id,engine,model?,thinking?}`；显式任务提交入口 |
@@ -503,7 +505,7 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 - 按需扫描：个人电脑注册声明 `probe_agents_supported: true`；Core 向当前连接发送 `probe_agents_request`，按 32 位小写十六进制 `request_id` 等待 `probe_agents_result`，15 秒超时。成功结果需含 `detected_engines` 和 `agent_probes`（显式空数组表示无结果）；完整探测清单为权威，清洗后按连接代次、归属及消息顺序更新，不改变启用开关或托管节点的只读边界。未匹配/过期的结果不落库，不传本机路径、命令参数或凭据。
 - Worker 生命周期：节点启动执行发送 `worker_running`（Worker ID，续跑附命令和决定 ID），15 秒心跳附带 `active_worker_ids`（空数组表示当前无活跃 Worker，省略表示未声明活跃集）；服务端仅更新当前账户、节点及连接代次的运行记录存活时间。任务结束发送 `worker_result`（Worker ID、终态、`log` 精炼摘要及可选 `failure`）。派工拒绝向派派返回 `code`、`reason`、`suggested_action`；失败回执和 `tasks.list` 的设备活动通过 `failure` 提供同一结构。失败报告保留引用，不自动展开。服务端将摘要写入 `log_summary`；空成功摘要收敛为 failed。执行过程、工具调用与 stdout/stderr 留在节点本地，过程帧不落库、不广播。
 - 按需实时进展：有 `worker_live_progress_supported` 注册能力且在线的在途 Worker 通过 `worker_progress_read` / `worker_progress_result` 按 RequestID 和 Worker ID 关联，5 秒内读取单次有界快照。成功返回 `live_source=node_live` 与 `live_progress`；离线、未声明能力、超时或节点无记录返回 `live_source=database`、当前状态、`log_summary` 和 `live_note`。终态直接读取数据库，不请求节点；响应前重新校验归属和终态。快照不写数据库、不发 SSE，不触发任务派发、续跑或取消。
-- Worker 续跑与取消：物理节点的 `worker_resume` / `worker_cancel` 携带顶层 `command_id`、`decision_id` 和 `worker_id`。当前节点持久接单后返回匹配的 `worker_command_ack`，确认送达并剥离载荷；实际执行由 `worker_running` 或 `worker_question` 确认。断线或服务重启保留未开工续跑，已开工任务收敛为失败。重连先通过 `worker_reconcile` 对账本地排队命令（每批最多 256 项），服务端回 `worker_reconcile_result`，逐项返回 `proceed`（可继续）、`canceled`（已取消）或 `drop`（不再执行）；未 ACK 的有效续跑及取消命令仍会补投。
+- Worker 续跑与取消：物理节点的 `worker_resume` / `worker_cancel` 携带顶层 `command_id`、`decision_id` 和 `worker_id`。当前节点持久接单后返回匹配的 `worker_command_ack`，确认送达并剥离载荷；实际执行由 `worker_running` 或 `worker_question` 确认。断线或服务重启保留未开工续跑，已开工任务收敛为失败。重连先通过 `worker_reconcile` 对账本地排队命令（每批最多 256 项），服务端回 `worker_reconcile_result`，逐项返回 `proceed`（可继续）、`canceled`（已取消）或 `drop`（不再执行）；仅补投未 ACK 且未开工的有效续跑及待送达取消命令。
 - 节点支持进度消息时上报准备技能、启动和生成结果三个阶段。
 - Worker 失联收敛：连续明确的活跃集合均缺少该 Worker、且距最后活动已满 45 秒时标记失败；节点 45 秒未收到心跳、断连或换代时关闭对应在途任务并记录简洁原因，但有未确认续跑命令的 Worker 保留可恢复状态。状态变化由事务 outbox 产生 `worker.updated`。
 - `register` 和 `heartbeat` 可携带 `metrics` 与 `agent_quotas: { [engine]: quota | null }`（按已广播 engine 对应已启用的登记 Agent）；null 表示此次探测无有效额度并清除旧快照。15 秒保活不变，每隔一次心跳携带硬件快照，额度仅缓存刷新时上报。快照绑定账户、节点及当前连接代次并持久化；普通保活不覆盖已有数据。

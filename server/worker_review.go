@@ -32,6 +32,8 @@ const openReview = `e.event_type='review.ready' AND NOT EXISTS(SELECT FROM task_
  WHERE (x.user_id,x.task_id,x.activity_id,x.epoch)=(e.user_id,e.task_id,e.activity_id,e.epoch)
  AND x.event_type IN ('review.applied','review.discarded'))`
 
+const liveReview = openReview + ` AND CASE WHEN e.event_type='review.ready' THEN (e.evidence_ref::jsonb->>'expires_at')::bigint>extract(epoch FROM now()) END`
+
 // Owner API only: neither a tool call nor a successful worker receipt can
 // authorize publication. Hold the task generation through the bounded RPC.
 func (a *app) workerReview(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +87,7 @@ func (a *app) workerReview(w http.ResponseWriter, r *http.Request) {
 				event = "review.discarded"
 			}
 			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type,evidence_ref) VALUES($1,$2,$3,$4,'owner',$5,$6)`, p.UserID, task, epoch, worker, event, pin.Version)
+			settleDispatch(ctx, t, p.UserID, task)
 		}
 	})
 	require(!replay, 409, "review already settled")

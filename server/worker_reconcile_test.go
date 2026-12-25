@@ -78,8 +78,8 @@ func TestReauditWorkerReconcile(t *testing.T) {
 	expectStarted(waiting)
 	expect(waiting, "waiting_user")
 	closeSocket(ws, "device")
-	expect(queued, "running")
-	expect(canceled, "running")
+	expect(queued, "queued")
+	expect(canceled, "queued")
 	expect(started, "failed")
 	expect(legacy, "failed")
 	callPlatform(t, a, "POST", "/api/v1/workers/"+canceled.WorkerID+"/cancel", "cancelWorker", "", false, 200)
@@ -113,6 +113,7 @@ func TestReauditWorkerReconcile(t *testing.T) {
 	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerRunning, WorkerID: queued.WorkerID, CommandID: compat.CommandID, DecisionID: queued.DecisionID}))
 	reauditHeartbeat(t, ws)
 	expectStarted(queued)
+	expect(queued, "running")
 	if got := reconcileFrames(t, ws, []protocol.WorkerReconcileItem{queued}); got[0].Status != "drop" {
 		t.Fatal("already started command could reconcile", got)
 	}
@@ -123,9 +124,12 @@ func TestReauditWorkerReconcile(t *testing.T) {
 	// Online nodes repeatedly omitting an acknowledged task must still fail
 	// it after the liveness grace period, even though it never started.
 	missing := resume()
-	unacked := resume()
-	exec(ctx, a.db, "UPDATE worker_commands SET delivered_at=NULL WHERE id=$1", unacked.CommandID)
-	exec(ctx, a.db, "UPDATE workers SET updated_at=now()-interval '46 seconds' WHERE id IN ($1,$2)", missing.WorkerID, unacked.WorkerID)
+	unacked, running := resume(), resume()
+	exec(ctx, a.db, "UPDATE worker_commands SET delivered_at=NULL WHERE id IN ($1,$2)", unacked.CommandID, running.CommandID)
+	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerRunning, WorkerID: running.WorkerID, CommandID: running.CommandID}))
+	reauditHeartbeat(t, ws)
+	expectStarted(running)
+	exec(ctx, a.db, "UPDATE workers SET updated_at=now()-interval '46 seconds' WHERE id IN ($1,$2,$3)", missing.WorkerID, unacked.WorkerID, running.WorkerID)
 	for i := 0; i < 2; i++ {
 		empty := []string{}
 		must(ws.WriteJSON(protocol.Message{Type: "heartbeat", ActiveWorkerIDs: &empty}))
@@ -136,7 +140,8 @@ func TestReauditWorkerReconcile(t *testing.T) {
 		}
 	}
 	expect(missing, "failed")
-	expect(unacked, "running")
+	expect(running, "failed")
+	expect(unacked, "queued")
 	closeSocket(ws, "device")
 }
 

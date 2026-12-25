@@ -2,6 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到含引号、换行、前导短横线和记忆的超 40 KiB 输入；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
 - [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：本机长记忆保留索引线索与全文位置，默认最多注入 8 KiB 正文，不改原件。
@@ -19,7 +20,7 @@
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
 - [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
 - [自动] `TestHostProtocolAdmission` 与 `TestHostDesktopReregistration` 验证旧协议以 WS 1008 拒绝、重复预登记保留节点与协议且拒绝冒充设备类型。
-- [自动] `TestWorkingFolderGrantMCP` 与 `TestWorkingFoldersRevoke` 验证工作文件夹本机授权、拒绝父级/多根越权及撤销后拦截排队并停止关联进程。
+- [自动] `TestWorkingFolderGrantMCP` 与 `TestWorkingFoldersRevoke` 验证工作文件夹本机授权、拒绝父级/多根越权及撤销后拦截排队并停止关联进程。授权独立结项；授权回执新派的一次性作业另建任务，最终设备回执前保持进行中，成功后独立完成。
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
 - [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁。

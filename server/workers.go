@@ -564,9 +564,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				must(err)
 				count, err := res.RowsAffected()
 				must(err)
-				if count > 0 {
-					syncWorker(ctx, t, p.UserID, m.WorkerID)
-				}
 				if count > 0 && !terminal {
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
@@ -578,6 +575,9 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
 						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
 					}
+				}
+				if count > 0 {
+					syncWorker(ctx, t, p.UserID, m.WorkerID)
 				}
 			})
 			if terminal {
@@ -610,7 +610,7 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 	// already acknowledged command running forever.
 	pending := "c.started_at IS NULL"
 	if missing != nil {
-		pending = "c.delivered_at IS NULL"
+		pending += " AND c.delivered_at IS NULL"
 	}
 	query := `UPDATE workers SET status='failed',log_summary=$3,updated_at=now()
 		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
@@ -900,7 +900,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		if job.DeliveryMode != "" {
 			require(node.reviewSupported && !node.TrustedCloud && job.Path != "", 409, "isolated review unavailable")
 		}
-		if job.TaskID == "" {
+		autoTask := job.TaskID == ""
+		if autoTask {
 			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
 		}
 		if i["lease_id"] != nil {
@@ -953,6 +954,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed)
+		if autoTask && sourceSession != "" && source == originOwner && grant == "" {
+			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
+ SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
+		}
 		if job.DeliveryMode == protocol.ReviewOnly {
 			must(t.QueryRowContext(ctx, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
  SELECT user_id,task_id,task_epoch,id,'device','review.requested' FROM workers WHERE user_id=$1 AND id=$2 RETURNING epoch`, p.UserID, job.ID).Scan(&job.TaskEpoch))

@@ -2,7 +2,7 @@
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
 
-覆盖权威任务表 `items`、全局永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。单次设备执行或协作完成不得自动关闭父任务，主人结项不得隐式停止设备进程。
+覆盖权威任务表 `items`、全局永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式父任务不随单次执行或协作自动关闭；聊天派工自动建单仅在同代活动清空后收口。主人结项不得隐式停止设备进程。
 
 ## 专属前置
 
@@ -16,10 +16,11 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 一次性派工与停等恢复 | `go test -race -count=1 ./server -run '^Test(DispatchTask.*\|CardCanceledDependencyReleasesParkedParent)$'` | 独占 PostgreSQL；验证终态事件、失败原因、续派、显式目标与代次隔离、末支取消 |
 | 任务编号套件 `T-1`–`T-12` | `python3 tests/run.py api --suite tasks --dry-run`（定义见 `tests/tasks/api/cases.py`，单条如 `--case T-9`） | 覆盖不丢单、前后台并行、停后清零、多级接力、定向协作与离线诊断 |
 | 资源互斥、事件等待与原卡选择 | `go test -race -count=1 -v ./server -run '^TestP1'`、`node --test runtime/bot-runtime/host.test.mjs` | 独占临时 PostgreSQL，真实 Host + 合成推理，E03/E10 同任务交接回放入口 |
 | Host 授权与非终态里程碑 | `go test -race -count=1 -v ./server ./node-runner -run '^TestAudit866(HostHandoff\|HostToolParity\|MilestoneOverlap\|MilestoneFence\|WorkerMilestone)$'`、`node --test runtime/bot-runtime/host.test.mjs` | 独占 PostgreSQL、Node 24、临时 HOME 与脚本化 CLI；核对打包入口、权限交集、回调、时间屏障、设备帧与终态隔离 |
-| 任务交接 AI 轨迹评测 | `python3 tests/tasks/evals/task_handoff_eval.py --replay`（脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json`） | 设备回执不自动结项，E01 定向交接、E02 冻结并行及反例；固定离线轨迹，非真实模型实测 |
+| 任务交接 AI 轨迹评测 | `python3 tests/tasks/evals/task_handoff_eval.py --replay`（脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json`） | 设备回执不自动关闭显式父任务，E01 定向交接、E02 冻结并行及反例；固定离线轨迹，非真实模型实测 |
 | 任务与协作本机栈 UI | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/tasks/ui/verify_tasks_browser.py` | 真实本机栈验证任务创建、重开、协作与设备派工闭环 |
 | 任务界面与卡片实拍 | `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs`、`tests/tasks/ui/task-return-browser.audit.cjs`、`tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs`、`tests/tasks/ui/worker-cancel-browser.audit.cjs` | 覆盖任务分栏、重开保号、运行书签、跨派协作卡、逐卡审批与取消停止 |
 | 服务端任务与协作单测 | `go test -race -count=1 ./server ./node-runner -run '^Test(DurableTaskLifecycle.*\|PlannedTaskOwnerAndSearch\|TaskReopenSSE\|TargetedCollaboration.*\|WorkerDecisionConversationLifecycle\|WorkerControl\|WorkerSteer\|DurableWorkerCommandAckAndQueuedReplay\|DurableWorkerCancelBeforeStartAndRunning\|DeviceHandoffReceiptHistory\|DeviceHandoffPendingDecision\|OwnerDeviceBranches\|671FailureReceipt\|CardScheduleThousandOccurrences)$'` | 覆盖永久编号、重开 SSE、设备查/停/引导隔离、并发回执与千次调度去重 |

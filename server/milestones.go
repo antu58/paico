@@ -131,6 +131,9 @@ func (d *collaborationDispatcher) claimSignal(ctx context.Context, kind, query s
 		}
 		j.hostJob, candidate.host.card = candidate, j
 		a.activateHost(ctx, t, candidate)
+		if kind == "wait_once" {
+			touchTask(ctx, t, j.User, j.Task, j.Session)
+		}
 	})
 	if j.hostJob == nil {
 		return nil
