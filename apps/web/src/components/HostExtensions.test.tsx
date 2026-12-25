@@ -9,8 +9,7 @@ it("keeps registered device slots visible during refresh without retaining comma
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const sync=new HostSync(), target=document.createElement("div"), root=createRoot(target);
   const Slot = () => <button/>;
-  const registered = {"node.list.banner":Slot,"host.acquire":Slot,"node.detail":Slot,"account.extensions":Slot,
-    "operations.panels":Slot};
+  const registered = {"node.list.banner":Slot,"host.acquire":Slot,"node.detail":Slot,"account.extensions":Slot};
   const refresh=(extensions:unknown)=>{
     const batch=sync.begin();
     const state=batch.decode({host_schema_version:1,cursor:"cur",nodes:[{node_id:"desk",device_type:"desktop",
@@ -28,8 +27,6 @@ it("keeps registered device slots visible during refresh without retaining comma
       <HostExtension {...props} slot="node.detail" nodeId="desk"/>
       <HostExtension {...props} slot="node.detail" nodeId="missing"/>
       <HostExtension {...props} slot="account.extensions"/>
-      <HostExtension {...props} slot="operations.panels" administrator/>
-      <HostExtension {...props} slot="operations.panels" administrator={false}/>
     </>));
   };
   try {
@@ -41,7 +38,7 @@ it("keeps registered device slots visible during refresh without retaining comma
     refresh({host_acquisition:true});
     expect(target.childElementCount).toBe(1);
     refresh({host_acquisition:true,node_detail:true,account_extensions:true,operations_panels:true});
-    expect(target.childElementCount).toBe(4);
+    expect(target.childElementCount).toBe(3);
     refresh({"node.list.banner":"true",node_list_banner:true});
     expect(target.innerHTML).toBe("");
     refresh({"node.list.banner":true});

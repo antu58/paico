@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/antu58/paico/platform/gateway/internal/config"
@@ -79,6 +81,7 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Unsetenv("TEST_GATEWAY_RESOURCE_SECRET") })
+	var sidCalls, browserCalls, interactiveCalls, patCalls atomic.Int32
 	identity := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/readyz" {
 			writer.WriteHeader(http.StatusOK)
@@ -96,6 +99,22 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 			claims = map[string]any{
 				"active": true, "iss": "https://identity.example", "sub": "user-42", "principal_type": "user",
 				"client_id": "orders-web", "aud": "https://api.example.com/orders", "scope": "orders.read", "exp": 4102444800,
+			}
+		case "interactive", "pat", "sid-only", "browser-only", "incomplete":
+			claims = map[string]any{"active": true, "sub": "user-42", "principal_type": "user",
+				"aud": "https://api.example.com/orders", "scope": "orders.read"}
+			switch request.Form.Get("token") {
+			case "interactive":
+				claims["credential_type"], claims["sid"], claims["browser_session_id"] = "interactive", "family-1", "browser-1"
+			case "pat":
+				patCalls.Add(1)
+				claims["credential_type"] = "pat"
+			case "sid-only":
+				claims["sid"], claims["active"] = "family-2", sidCalls.Add(1) == 1
+			case "browser-only":
+				claims["browser_session_id"], claims["active"] = "browser-2", browserCalls.Add(1) == 1
+			case "incomplete":
+				claims["credential_type"], claims["active"] = "interactive", interactiveCalls.Add(1) == 1
 			}
 		case "legacy-user-token":
 			claims = map[string]any{
@@ -126,6 +145,9 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 	cfg.Identity.ResourceServerClientID = "gateway-data-plane"
 	cfg.Identity.ResourceServerClientSecretEnv = "TEST_GATEWAY_RESOURCE_SECRET"
 	cfg.SystemRoutes[0].ResourceURI = "https://api.example.com/orders"
+	// Protocol passthrough must not leak credentials on introspected operations.
+	enabled := true
+	cfg.SystemRoutes[0].ForwardAccessKey = &enabled
 	cfg.SystemRoutes[0].Operations = []config.OperationConfig{
 		{Method: http.MethodGet, PathTemplate: "/orders/{id}", OperationID: "getOrder", Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{{Scheme: "oauth", Type: "oauth2", Scopes: []string{"orders.read"}}}}}}},
 		{Method: http.MethodPost, PathTemplate: "/orders", OperationID: "createOrder", Security: config.OperationSecurityConfig{Alternatives: []config.SecurityAlternativeConfig{{Requirements: []config.SecurityRequirementConfig{{Scheme: "oauth", Type: "oauth2", Scopes: []string{"orders.write"}}}}}}},
@@ -138,7 +160,12 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 		t.Helper()
 		request, _ := http.NewRequest(method, gatewayServer.URL+path, nil)
 		request.Host = "orders.api.test"
+		for _, key := range []string{"X-Identity-Session-ID", "X-Identity-Credential-Type"} {
+			request.Header.Add(key, "forged")
+			request.Header.Add(strings.ToLower(key), "forged-again")
+		}
 		if token != "" {
+			request.Header.Set("X-Access-Key", token)
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 		response, err := http.DefaultClient.Do(request)
@@ -146,6 +173,44 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		return response
+	}
+	for _, tc := range []struct {
+		token     string
+		kind, sid []string
+	}{
+		{"interactive", []string{"interactive"}, []string{"family-1"}},
+		{"pat", []string{"pat"}, nil},
+		{"pat", []string{"pat"}, nil},
+		{"legacy-user-token", nil, nil},
+		{"incomplete", []string{"interactive"}, nil},
+		{"sid-only", nil, nil},
+		{"browser-only", nil, nil},
+	} {
+		response := call(http.MethodGet, "/orders/42", tc.token)
+		response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s: status = %d", tc.token, response.StatusCode)
+		}
+		h := <-received
+		if !slices.Equal(h.Values("X-Identity-Session-ID"), tc.sid) || !slices.Equal(h.Values("X-Identity-Credential-Type"), tc.kind) {
+			t.Errorf("%s: incorrect or forged session headers", tc.token)
+		}
+		if h.Get("Authorization") != "" || h.Get("X-Access-Key") != "" {
+			t.Errorf("%s: raw credential forwarded", tc.token)
+		}
+	}
+	if patCalls.Load() != 1 {
+		t.Error("expected positive caching for sessionless PAT")
+	}
+	for _, key := range []string{"sid-only", "browser-only", "incomplete"} {
+		response := call(http.MethodGet, "/orders/42", key)
+		response.Body.Close()
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("cached stale session: %s", key)
+			if response.StatusCode == http.StatusNoContent {
+				<-received
+			}
+		}
 	}
 	response := call(http.MethodGet, "/orders/42", "read-token")
 	response.Body.Close()
@@ -213,7 +278,9 @@ func TestGatewayEnforcesPublishedOperationAudienceAndScope(t *testing.T) {
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("public operation response = %d", response.StatusCode)
 	}
-	<-received
+	if h := <-received; h.Get("X-Identity-Session-ID") != "" || h.Get("X-Identity-Credential-Type") != "" {
+		t.Error("forged session headers reached a public operation")
+	}
 	response = call(http.MethodGet, "/unpublished", "")
 	response.Body.Close()
 	if response.StatusCode != http.StatusNotFound {

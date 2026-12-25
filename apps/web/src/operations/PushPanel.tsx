@@ -54,15 +54,16 @@ export function PushPanel({client, notify, onError}: PanelProps) {
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   }
-  const headers = [t("通道", "Channel"), t("凭据", "Credentials"), t("状态", "Status"), t("操作", "Actions")];
+  const headers = [t("通道", "Channel"), t("凭据", "Credentials"), t("环境", "Environment"), t("状态", "Status"), t("操作", "Actions")];
   return <>
     <PageHeader loading={busy} title={t("消息推送", "Push notifications")} actions={<Refresh disabled={busy} onClick={() => void load()} />} />
     <ResponsiveTable headers={headers}>{channels.map(channel => {
       const row = configs?.find(item => item.channel === channel.key);
       return <tr key={channel.key}><td data-label={headers[0]}>{channel.name}</td>
         <td data-label={headers[1]}>{!configs ? "—" : row?.credentials_configured ? t("已配置", "Configured") : t("未配置", "Not configured")}</td>
-        <td data-label={headers[2]}>{!configs ? "—" : <Status active={!!row?.enabled}>{row?.enabled ? t("已启用", "Enabled") : t("已停用", "Off")}</Status>}</td>
-        <td data-label={headers[3]}><Button disabled={busy || !configs} onClick={() => {
+        <td data-label={headers[2]}>{row?.environment === "production" || row?.environment === "sandbox" ? environments[row.environment] : "—"}</td>
+        <td data-label={headers[3]}>{!configs ? "—" : <Status active={!!row?.enabled}>{row?.enabled ? t("已启用", "Enabled") : t("已停用", "Off")}</Status>}</td>
+        <td data-label={headers[4]}><Button disabled={busy || !configs} onClick={() => {
           setEditing(channel); setEnabled(!!row?.enabled); setClearSandbox(false);
           setEnvironment(row?.environment === "sandbox" ? "sandbox" : "production");
         }}>{t("配置", "Configure")}</Button></td></tr>;

@@ -266,6 +266,7 @@ func TestBootstrapCreatesConfiguredAdmin(t *testing.T) {
 	if _, err := Bootstrap(config); err != nil {
 		t.Fatalf("second Bootstrap() error = %v", err)
 	}
+	createBackupAdmin(t, store)
 	disabled, err := store.UpdateUser(admin.ID, func(user User) (User, error) {
 		user.Disabled = true
 		return user, nil

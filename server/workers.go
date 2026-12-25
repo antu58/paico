@@ -33,6 +33,7 @@ type deviceUsage struct {
 }
 
 type nodeConn struct {
+	seatID                string
 	resolveModels         bool
 	TrustedCloud          bool
 	host                  *hostLink
@@ -94,6 +95,10 @@ func (a *app) extendConnection(w http.ResponseWriter, ctx context.Context, p act
 	a.nodesMu.Unlock()
 	require(n != nil && n.generation == gen, 409, "connection no longer active")
 	require(n.TrustedCloud == managed, 403, "managed host mismatch")
+	if n.seatID != "" {
+		v := currentSeat(ctx)
+		require(v != nil && v.AttemptID == n.seatID, 403, "seat mismatch")
+	}
 	require(time.Unix(0, n.expiresAt.Load()).After(time.Now()), 409, "connection expired")
 	if p.Expires.After(time.Unix(0, n.expiresAt.Load())) {
 		res, err := a.db.ExecContext(ctx, "UPDATE agent_nodes SET connection_expires_at=$4 WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND owner_subject=$5 AND online", p.UserID, node, gen, p.Expires, p.Subject)
@@ -224,6 +229,13 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				blocked, revoked = true, true
 				return
 			}
+			if v := currentSeat(r.Context()); v != nil {
+				n.seatID = v.AttemptID
+				if !bindSeat(ctx, t, n.seatID, nid, m.Name, caps.DeviceType == "ios" || caps.DeviceType == "android") {
+					blocked, revoked = true, true
+					return
+				}
+			}
 			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 			wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
 			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,allowed_repos,os_version)
@@ -335,6 +347,9 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n.registered = true
 	n.commandMu.Unlock()
 	close(n.registrationDone)
+	if n.seatID != "" && caps.DeviceType != "ios" && caps.DeviceType != "android" {
+		a.signalFence(n, "seat_drain", "")
+	}
 	if n.host != nil {
 		a.syncHost(ctx, n)
 		if n.chatUploads {
@@ -402,6 +417,16 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			continue
 		}
 		switch m.Type {
+		case "seat_health":
+			if n.seatID != "" && m.ConnectionID == n.generation && m.RequestID != "" {
+				res, err := a.db.ExecContext(ctx, `UPDATE device_seats SET runner_busy=$3,runner_idle=NOT $3 WHERE id=$1 AND reservation_id=$2 AND seat_state='draining' AND EXISTS(SELECT FROM agent_nodes WHERE user_id=$4 AND id=$5 AND connection_id=$6)`, n.seatID, m.RequestID, m.Status != "idle", p.UserID, nid, n.generation)
+				must(err)
+				count, err := res.RowsAffected()
+				must(err)
+				if count == 1 && m.Status == "idle" {
+					a.decideSeat(ctx, p, nil, "seatReady", nil, m.RequestID)
+				}
+			}
 		case "update_status":
 			if caps.DeviceType == "desktop" {
 				a.updateProgress(ctx, p.UserID, nid, n, m)
@@ -682,6 +707,15 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	var failures []string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		if n.seatID != "" {
+			res, err := t.ExecContext(ctx, `UPDATE device_seats SET last_used_at=now(),runner_busy=$2,runner_idle=runner_idle AND NOT $2 WHERE id=$1 AND seat_state<>'released' AND EXISTS(SELECT FROM agent_nodes WHERE user_id=$3 AND id=$4 AND connection_id=$5)`, n.seatID, m.RunnerBusy, user, node, n.generation)
+			must(err)
+			count, err := res.RowsAffected()
+			must(err)
+			if count == 0 {
+				return
+			}
+		}
 		metrics := hardwareDevice(caps.DeviceType) && m.Metrics != nil
 		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET last_seen=now(),metrics=CASE WHEN $4 THEN CASE WHEN metrics ?| array['tools','node_update'] THEN COALESCE($5::jsonb,'{}') || jsonb_strip_nulls(jsonb_build_object('tools',metrics->'tools','node_update',metrics->'node_update','update_status',metrics->'update_status')) ELSE $5::jsonb END ELSE metrics END,allowed_repos='{}',os_version=COALESCE(NULLIF($6,''),os_version) WHERE user_id=$1 AND id=$2 AND connection_id=$3`, user, node, n.generation, metrics, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion))
 		must(err)
@@ -981,6 +1015,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		for _, s := range job.Skills {
 			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
 		}
+		requireNotDraining(ctx, t, p.UserID, job.NodeID, job.NodeID)
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
 	})

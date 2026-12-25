@@ -62,6 +62,9 @@ func TestWorkloadClientCredentialsAndIntrospectionLifecycle(t *testing.T) {
 	}
 	resourceServerSecret := resourceServer.InitialCredential.ClientSecret
 	introspection := introspectTestToken(t, server.URL, resourceServer.ClientID, resourceServerSecret, accessToken)
+	if introspection["credential_type"] != "client_credentials" || introspection["sid"] != nil || introspection["browser_session_id"] != nil {
+		t.Error("workload introspection must identify client credentials without a session")
+	}
 	if introspection["active"] != true || introspection["sub"] != workload.Subject ||
 		introspection["principal_type"] != "workload" || introspection["aud"] != resource ||
 		introspection["scope"] != "gateway.release.write" {

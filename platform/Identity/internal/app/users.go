@@ -203,7 +203,7 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 	var shouldRevokeSessions bool
 	var before User
-	updated, err := a.store.UpdateUser(r.PathValue("user_id"), func(user User) (User, error) {
+	updated, err := a.store.updateUserAs(r.PathValue("user_id"), admin.ID, func(user User) (User, error) {
 		before = user
 		next := user
 		if rawName, ok := raw["name"]; ok {
@@ -222,15 +222,14 @@ func (a *App) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 				return User{}, errors.New("invalid disabled")
 			}
 		}
+		if user.ID == admin.ID && (!next.IsAdmin || next.Disabled) {
+			return User{}, errors.New("current admin cannot be demoted or disabled")
+		}
 		shouldRevokeSessions = (!user.Disabled && next.Disabled) || (user.IsAdmin && !next.IsAdmin)
 		return next, nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-			return
-		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeUserMutationError(w, err, http.StatusBadRequest, err.Error())
 		return
 	}
 	if shouldRevokeSessions {
@@ -275,23 +274,6 @@ func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "current admin user cannot be deleted"})
 		return
 	}
-	if _, ok := a.store.User(userID); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-		return
-	}
-	if err := a.store.RevokeUserSessions(userID, time.Now()); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke user sessions"})
-		return
-	}
-	if err := a.store.RevokeSSOSessionsByUser(userID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke user SSO sessions"})
-		return
-	}
-	if err := a.store.RevokePersonalAccessTokensByUser(userID, time.Now()); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke personal access tokens"})
-		return
-	}
-
 	deleted, err := a.store.DeleteUserWithAudit(userID, AdminAuditLog{
 		ID:           "audit_" + randomToken(16),
 		ActorUserID:  admin.ID,
@@ -305,15 +287,23 @@ func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:    time.Now(),
 	})
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete user"})
+		writeUserMutationError(w, err, http.StatusInternalServerError, "could not delete user")
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "user_id": deleted.ID})
+}
+
+func writeUserMutationError(w http.ResponseWriter, err error, status int, message string) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		status, message = http.StatusNotFound, "user not found"
+	case errors.Is(err, errInactiveAdmin):
+		status, message = http.StatusForbidden, errInactiveAdmin.Error()
+	case errors.Is(err, errLastAdmin):
+		status, message = http.StatusConflict, errLastAdmin.Error()
+	}
+	writeJSON(w, status, map[string]string{"error": message})
 }
 
 func (a *App) handleAdminListUserExternalIdentities(w http.ResponseWriter, r *http.Request) {

@@ -43,11 +43,20 @@ func (a *App) handleIntrospection(w http.ResponseWriter, r *http.Request) {
 		"exp": claims["exp"], "iat": claims["iat"], "nbf": claims["nbf"], "jti": claims["jti"],
 		"principal_type": principalType(token),
 	}
-	if token.SessionFamilyID != "" {
-		response["sid"] = token.SessionFamilyID
-	}
-	if token.BrowserSessionID != "" {
-		response["browser_session_id"] = token.BrowserSessionID
+	// Use the verified credential record, never the absence of a session ID.
+	switch token.CredentialType {
+	case personalAccessTokenCredentialType:
+		response["credential_type"] = "pat"
+	case oauthClientCredentialType:
+		response["credential_type"] = "client_credentials"
+	case "":
+		response["credential_type"] = "interactive"
+		if token.SessionFamilyID != "" {
+			response["sid"] = token.SessionFamilyID
+		}
+		if token.BrowserSessionID != "" {
+			response["browser_session_id"] = token.BrowserSessionID
+		}
 	}
 	if principalType(token) == "user" && principal.HasUser {
 		if slices.Contains(token.Scope, "profile") && strings.TrimSpace(principal.User.Name) != "" {

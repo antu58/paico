@@ -257,5 +257,5 @@ func (d *deviceOperations) dispatch(q *workerQueue, j protocol.Job) {
 
 func deviceRevoked(err error) bool {
 	var e *websocket.CloseError
-	return errors.As(err, &e) && e.Code == websocket.ClosePolicyViolation && e.Text == "DEVICE_REVOKED"
+	return errors.As(err, &e) && e.Code == websocket.ClosePolicyViolation && (e.Text == "DEVICE_REVOKED" || e.Text == "evicted_by_swap" || e.Text == "evicted_after_drain")
 }

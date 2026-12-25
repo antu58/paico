@@ -11,7 +11,7 @@ export type VerificationReceipt = {identifier?: string};
 type Reauthenticate = (receipt: VerificationReceipt) => Promise<void>;
 
 export interface Profile {
-  id: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
+  id: string; sub?: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
 }
 export interface PanelProps {
   client: AccountClient;
@@ -94,8 +94,8 @@ export class AccountClient {
 }
 
 export const resourcePath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}`;
-export function writeJSON(client: AccountClient, base: string, id: string, payload: object) {
-  return client.request(id ? resourcePath(base, id) : base, {
+export function writeJSON<T = unknown>(client: AccountClient, base: string, id: string, payload: object) {
+  return client.request<T>(id ? resourcePath(base, id) : base, {
     method: id ? "PATCH" : "POST", body: JSON.stringify(payload)
   });
 }

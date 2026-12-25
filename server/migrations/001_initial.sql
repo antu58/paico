@@ -29,6 +29,29 @@ CREATE TABLE users (
     CONSTRAINT users_avatar_identity_check CHECK (avatar_file_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_batch_id ~ '^[a-zA-Z0-9_-]{1,128}$' AND avatar_upload_id ~ '^[a-zA-Z0-9_-]{1,128}$')
 );
 
+CREATE TABLE IF NOT EXISTS device_seats (
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sid text NOT NULL,
+    client_id text NOT NULL,
+    id text NOT NULL UNIQUE,
+    kind text NOT NULL,
+    name text NOT NULL,
+    last_used_at timestamptz NOT NULL DEFAULT now(),
+    seat_state text NOT NULL DEFAULT 'released' CHECK (seat_state IN ('active','draining','released')),
+    activation_id text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT '',
+    waiting_for text,
+    reservation_id text NOT NULL DEFAULT '',
+    node_id text NOT NULL DEFAULT '',
+    runner_busy boolean NOT NULL DEFAULT false,
+    runner_idle boolean NOT NULL DEFAULT false,
+    push_device text NOT NULL DEFAULT '',
+    revoke_pending boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (user_id,sid),
+    UNIQUE (user_id,waiting_for),
+    CHECK ((seat_state='draining') = (waiting_for IS NOT NULL AND reservation_id<>''))
+);
+
 CREATE TABLE agent_nodes (
     host_configured_at timestamptz,
     host_protocol smallint NOT NULL DEFAULT 0 CHECK (host_protocol>=0),

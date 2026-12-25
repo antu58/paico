@@ -149,7 +149,7 @@ func (c *identityClient) Introspect(ctx context.Context, accessKey, resourceURI 
 		}
 	}
 	claims = cloneClaims(claims)
-	if claims["sid"] == nil && claims["browser_session_id"] == nil {
+	if claims["sid"] == nil && claims["browser_session_id"] == nil && claims["credential_type"] != "interactive" {
 		c.store(cacheKey, claims, nil, ttl)
 	}
 	return cloneClaims(claims), nil
@@ -346,6 +346,13 @@ func principalHeaders(claims map[string]any) http.Header {
 	setStringClaimHeader(headers, "X-User-Subject", claims, "sub")
 	setBoolClaimHeader(headers, "X-User-Is-Admin", claims, "is_admin")
 	setStringClaimHeader(headers, "X-Gateway-Client-ID", claims, "client_id")
+	switch kind := stringClaim(claims, "credential_type"); kind {
+	case "interactive", "pat":
+		headers.Set("X-Identity-Credential-Type", kind)
+		if kind == "interactive" && !strings.ContainsAny(stringClaim(claims, "sid"), ", \t") {
+			setStringClaimHeader(headers, "X-Identity-Session-ID", claims, "sid")
+		}
+	}
 	return headers
 }
 

@@ -556,6 +556,7 @@ type WorkerUsage struct {
 }
 
 type Message struct {
+	RunnerBusy bool `json:"runner_busy,omitempty"`
 	NodeVersion
 	ReviewSupported             bool                `json:"review_supported,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`

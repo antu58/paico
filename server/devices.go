@@ -85,6 +85,9 @@ func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 		}
 		exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 		if mobile {
+			if v := currentSeat(ctx); v != nil {
+				require(bindSeat(ctx, t, v.AttemptID, nid, name, true), 409, "device login changed")
+			}
 			notifyDeviceJoined(ctx, t, p.UserID, nid)
 			if !wasOnline {
 				enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.online")
