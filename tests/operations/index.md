@@ -8,7 +8,7 @@
 
 - `P-1` 为共享 dev 唯一允许的匿名只读平台用例（使用 `api-read --case P-1`，严禁设置 `PAICO_E2E_ISOLATED=1`）；`P-8` / `P-9` / `P-10` 仅限独占隔离栈，`P-9` 另需 `PAICO_E2E_UPDATE_FIXTURE` 指向合成桌面节点。
 - `api/verify-nginx.py` 需本机 Docker 与 `nginx:1.27.2-alpine`；`e2e/verify_upgrade.py` 需本机缓存 `postgres:16-alpine` 及非浅克隆历史基线对象，缺历史对象标 `BLOCKED`。
-- 部署机网关实检 `deploy/verify_gateway_contract.py` 须按 [OPS.md](../../OPS.md#备份升级与回退) 传入现网或候选 Compose 链的唯一 Core 与 Gateway 容器 ID；自定义运维环境清单保存在 `tests/operations/.local/`（不含凭据）。
+- 部署机网关实检 `deploy/verify_gateway_contract.py` 须按 [升级手册的合同实检](../../ops/runbooks/deploy.md#合同实检) 传入现网或候选 Compose 链的唯一 Core 与 Gateway 容器 ID；自定义运维环境清单保存在 `tests/operations/.local/`（不含凭据）。
 
 ## 定向入口
 

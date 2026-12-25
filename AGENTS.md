@@ -26,10 +26,11 @@
 
 ## 测试与运维
 
-改需求、修 Bug、选测回归、补用例或发版准出时，先加载 `engineering-test` Skill，按 [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md) 定向执行。
-改需求先改清单，修缺陷补反例与脱敏回放；单条足够不跑整组。记录与校验使用已安装的 Skill 脚本，不复制进仓库。
+改需求、修 Bug、选测回归、补用例或发版准出时，先加载 `engineering-test` Skill。
+按 [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md) 定向执行；改需求先改清单，修缺陷补反例与脱敏回放，单条足够不跑整组。
 
-连接环境、部署、备份、升级与回退先读 [OPS.md](OPS.md)，按 `engineering-ops` 核对隔离。凭据仅存本地 `.ops.local/` 或受控外部来源，运维与测试记录分开。
+连接环境、排障、备份升级、配置变更、漂移核对或发布回退时，先加载 `engineering-ops` Skill。
+按 [OPS.md](OPS.md) → [ops/index.md](ops/index.md) 执行；默认只读，写操作先授权。运维与测试记录分开，只用已安装的 Skill 脚本，不复制进仓库。
 
 ## 密钥安全共责与提示词边界
 

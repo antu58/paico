@@ -6,7 +6,7 @@ Python 3.9+ 标准库，无需安装依赖。在仓库根目录执行。按[变�
 
 ## 平台接口选测
 
-[platform 条款](../operations/api/cases.py)共用脱敏成绩单。先按 [OPS.md](../../OPS.md) 核对目标与授权；只在受信环境注入 HTTPS 源站 `PAICO_E2E_BASE_URL`，授权文件须在仓库外、仅本人可读（0600 普通文件）。不要把值放入命令、截图或日志。
+[platform 条款](../operations/api/cases.py)共用脱敏成绩单。先按 [联调契约](../../ops/environments/dev.md#预检与漂移) 核对目标与授权；只在受信环境注入 HTTPS 源站 `PAICO_E2E_BASE_URL`，授权文件须在仓库外、仅本人可读（0600 普通文件）。不要把值放入命令、截图或日志。
 
 ```sh
 python3 tests/run.py api --suite platform --list

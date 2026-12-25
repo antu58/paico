@@ -1,6 +1,6 @@
 # 公共环境与离线自检
 
-[总索引](../index.md) · [测试章程](../../TESTING.md) · [编号 API 与观测器](api.md) · [运维隔离](../../OPS.md)
+[总索引](../index.md) · [测试章程](../../TESTING.md) · [编号 API 与观测器](api.md) · [运维隔离](../../ops/shared/standards.md#凭据与记录)
 
 ## 运行记录：只由一层管理
 
@@ -25,7 +25,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 | 资源 | 隔离与准入 | 结束条件 |
 | --- | --- | --- |
 | 集成栈 | Go 1.26、Node 24、Docker Compose v2；[本机网关](../../deploy/local/README.md)用独立项目、网络、临时端口和前缀，一次性 PostgreSQL 16 与 Redis 7.4。只向本轮进程注入 `SKIFF_TEST_DATABASE_URL`、`SKIFF_TEST_REDIS_ADDR`。 | 只回收本轮容器、端口、卷、库与合成数据；不能证明归属就停下报告。严禁共享 dev、生产库或人工工作区。 |
-| Web / Electron | 本机回环预览 `SKIFF_QA_URL`，真实 Chrome，独立 userData、临时 profile 和存储分区；通过 `NODE_PATH` 提供 Playwright，桌面先构建 Web 与 Electron。 | 不连接运行中 App，绝不覆盖、退出或清空开发者正式登录态、Keychain 和浏览器数据。关闭本轮进程，回收临时配置。 |
+| Web / Electron | 本机回环预览 `SKIFF_QA_URL`，真实 Chrome，独立 userData、临时 profile 和存储分区；通过 `NODE_PATH` 提供 Playwright；离线选择器反例也需要 Web 锁定依赖中的 `fflate`。桌面先构建 Web 与 Electron。 | 不连接运行中 App，绝不覆盖、退出或清空开发者正式登录态、Keychain 和浏览器数据。关闭本轮进程，回收临时配置。 |
 | [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试) | 固定串行复用已有 `iPhone 17`、`iPad Pro 11-inch (M5)`，核型号与 UDID，独立测试 Bundle ID 和隔离存储，禁并发克隆。严禁 `xcrun simctl create`。 | 每轮立即关闭本轮设备，确认 `simctl booted=0`，手机与平板不同时启动。最低 17.0、18 回归点与当前系统分别取证；缺系统记 BLOCKED。 |
 | [Android](../../apps/mobile/android/README.md#定向截图) | 只复用唯一 `Medium_Phone_API_36.1`，禁止新建 AVD。锁定序列号、独立 `uitest` 包（`.uitest`），只用 `adb install -r` 更新，严禁 `pm clear`。 | 先记初始大小、密度、旋转与覆盖值，宽窄屏后逐项恢复并回读，立即关机确认 `adb=0`、`qemu=0`。最低与当前系统分列。 |
 | 宿主与外部依赖 | 临时 HOME、空 state_dir、专用测试宿主和随机前缀；绝不读取 `~/.codex` 或个人 CLI 私有转录。真实模型、搜索、MCP、推送须单独核授权与限额。 | 逆序清本轮合成资源，撤销一次性授权；缺独立计量不能判通过。 |
