@@ -498,7 +498,7 @@ private fun TabletRail(
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
     Column(
         Modifier.width(RailWidth).fillMaxHeight()
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

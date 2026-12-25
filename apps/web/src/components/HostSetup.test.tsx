@@ -74,6 +74,9 @@ it.each([true,false])("groups a granted third choice without leaving a gap on re
   expect(rows()).toHaveLength(initial);
   draw(Entry);
   act(()=>sync.connection(false));
+  expect(rows()).toHaveLength(3);
+  expect(sync.confirmed).toBeUndefined();
+  act(()=>sync.revoke());
   expect(rows()).toHaveLength(initial);
 });
 
@@ -120,7 +123,7 @@ it("keeps a neutral visual slot for a managed engine without a local mark",async
   expect(button("启用").disabled).toBe(false);
 });
 
-it("renders only a scoped summary date or explicit null, clearing it on disconnect and revocation",()=>{
+it("renders only a scoped summary date or explicit null, retaining it on disconnect but clearing it on revocation",()=>{
   const sync=new HostSync();
   vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
   const read=vi.spyOn(api,"readHostMemory");
@@ -142,10 +145,11 @@ it("renders only a scoped summary date or explicit null, clearing it on disconne
   expect(text()).toContain("2026");
   expect(document.querySelector(".host-origin button, .host-origin svg, dialog")).toBeNull();
   act(()=>sync.connection(false));
-  expect(text()).toContain("暂不可用");
-  expect(text()).not.toContain("2026");
+  expect(text()).toContain("2026");
+  expect(sync.memory(state.bots[0].id)).toBeUndefined();
   state.nodes[0].capabilities.memory_read=false;
   act(()=>{sync.connection(true);sync.begin().publish({...state});});
   expect(text()).toContain("暂不可用");
+  expect(text()).not.toContain("2026");
   expect(read).not.toHaveBeenCalled();
 });

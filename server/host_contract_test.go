@@ -105,7 +105,17 @@ func TestMemoryUpdateHistory(t *testing.T) {
 		t.Fatal("invalid change")
 	}
 	get := hostRead(t, f.a)
+	exec(ctx, db, "UPDATE bot_sessions SET unread_count=2,last_message_preview='reply' WHERE id=$1", f.origin)
 	var base struct{ Cursor string }
+	var delta struct {
+		Sessions []struct {
+			ID      string
+			Preview string   `json:"last_message_preview"`
+			Unread  int      `json:"unread_count"`
+			Turn    string   `json:"active_turn_id"`
+			Changed []string `json:"changed_message_ids"`
+		}
+	}
 	must(json.Unmarshal(get(f.p, "workspace?message_limit=2&history_id="+f.origin, 200), &base))
 	publish(payload)
 	publish(payload)
@@ -118,7 +128,7 @@ func TestMemoryUpdateHistory(t *testing.T) {
 		t.Fatal("order or duplicate")
 	}
 	row := history.Items[2]
-	if row["id"] != key || row["role"] != "system" || row["engine_switch"] != nil || row["content"] != "" || string(mustJSON(row["memory_update"])) != net {
+	if row["id"] != key || row["session_id"] != f.origin || row["status"] != "sent" || row["role"] != "system" || row["engine_switch"] != nil || row["content"] != "" || string(mustJSON(row["memory_update"])) != net {
 		t.Fatal("wrong capsule")
 	}
 	for _, path := range []string{"sessions/" + f.origin + "/messages?message_limit=1", "workspace?message_limit=1&history_id=" + f.origin, "workspace/delta?domains=sessions&message_limit=1&since=" + url.QueryEscape(base.Cursor)} {
@@ -126,6 +136,19 @@ func TestMemoryUpdateHistory(t *testing.T) {
 		if !bytes.Contains(body, []byte(key)) || !bytes.Contains(body, []byte("memory_update")) || bytes.Contains(body, []byte("private-")) {
 			t.Fatal("unsafe or missing history", path)
 		}
+		if strings.HasPrefix(path, "workspace/delta") {
+			must(json.Unmarshal(body, &delta))
+		}
+	}
+	if len(delta.Sessions) != 1 || delta.Sessions[0].ID != f.origin {
+		t.Fatal("wrong delta session")
+	}
+	got := delta.Sessions[0]
+	if len(got.Changed) != 1 || got.Changed[0] != key {
+		t.Fatal("wrong memory change set")
+	}
+	if got.Preview != "reply" || got.Unread != 2 || got.Turn != f.turn {
+		t.Fatal("memory changed session state")
 	}
 	f.fact(`SELECT FROM event_outbox WHERE user_id=$1 AND type='message.created' AND resource_id=$2
  AND payload=jsonb_build_object('session_id',$3::text,'operation','insert','role','system','created_at',(SELECT created_at FROM session_messages WHERE id=$2),'memory_update',$4::jsonb)

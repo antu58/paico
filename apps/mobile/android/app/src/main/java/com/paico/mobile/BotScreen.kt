@@ -711,8 +711,12 @@ private fun Chat(
         }
     }
     Column(Modifier.fillMaxSize().background(linear.canvas)) {
+        val fontScale = LocalDensity.current.fontScale
+        val compact = LocalConfiguration.current.screenWidthDp < 360 * fontScale
+        val source = conversation?.let { sourceLabel(model, it) }
         if (!wide) CenterAlignedTopAppBar(
             modifier = Modifier.testTag("page-top-bar"),
+            expandedHeight = if (source == null) navigationBarHeight else maxOf(navigationBarHeight, 40.dp * fontScale),
             windowInsets = WindowInsets(0, 0, 0, 0),
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = linear.canvas, scrolledContainerColor = linear.canvas,
@@ -720,7 +724,6 @@ private fun Chat(
                 actionIconContentColor = linear.secondary
             ),
             title = {
-                val source = conversation?.let { sourceLabel(model, it) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(model.memberName(member), Modifier.paiStatus(model, member),
                         style = if (source == null) LocalTextStyle.current else MaterialTheme.typography.titleMedium,
@@ -740,11 +743,11 @@ private fun Chat(
                     description = model.t("新建会话", "New conversation"),
                     onClick = model::addConversation
                 )
-                TextButton(onClick = onDetails) {
+                if (!compact) TextButton(onClick = onDetails) {
                     Text(model.t("详情", "Details"), style = MaterialTheme.typography.bodySmall)
                 }
                 NotificationBell(model)
-                SessionTitleMenu(model, conversation)
+                SessionTitleMenu(model, conversation, if (compact) onDetails else null)
             }
         )
         if (conversation == null) {

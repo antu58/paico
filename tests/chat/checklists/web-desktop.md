@@ -4,6 +4,7 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对当前会话操作按钮与新建、详情、通知的顺序及图标尺寸。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
 - [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单、历史、当前会话与标签右键，临时会话不可改，生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、增量更新、顺序与聊天内容不变。模拟键盘压缩可视区后，编辑框和操作区仍可见。

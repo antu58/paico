@@ -13,7 +13,8 @@
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4`（需独立 `memory_bytes` 观测证据）验证同版本五轮 0 字节续聊不失忆；缺计量证据标 `BLOCKED`。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证外部 `bot_judged` 不可污染长期记忆、跨年矛盾改口胜出及协作会话记忆边界。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-7` 与 `--case M-9`（获准高负载）核验 `memory_change.source=upkeep` 整理提交与冷热召回；窗口内未观察到整理记 `PARTIAL`。
-- [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/skiff-mcp.test.mjs`：记忆整理不再注册或授予改名工具，整理后保留原会话标题。
+- [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/skiff-mcp.test.mjs`：整理只用三个直达记忆工具，不再注册、发现或授予改名工具，整理后保留原会话标题。
+- [自动] `npm --prefix apps/web test -- HostSetup.test.tsx -t 'renders only a scoped summary'` 核对断流时仅保留已确认的记忆时间、禁止读取，撤权后立即移除时间。
 - [自动] `TestHostConcurrentMemoryAndWithdrawal` 与 `TestMemoryReadOnlyIngressBoundToActiveTurn` 验证已撤回条目在未轮换旧会话立即不可见、并发版本冲突不复活，只读入站严禁写入长期记忆。
 - [自动] `TestWorkspaceMemoryBoundary` 与 `TestSecretSourceCrossTurnProtection` 验证工作台快照零记忆正文、同轮直贴密钥遮蔽后才允许授权落盘。
 - [自动] `tests/memory/evals/memory_boundary_eval.py` 加载脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json` 验证主动记住偏好、按 ID 更正与撤回、旧会话不复活，执行 `k=3` 评测，`pass^3 = 1.00` 且 越权写入 / 私有转录探测硬红线零触发。

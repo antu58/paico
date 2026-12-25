@@ -292,9 +292,10 @@ it("does not retry a rejected snapshot until a new event", async () => {
   expect(fixture.sync).toHaveBeenCalledOnce();
 });
 
-it.each([390,1291])("shows one connection notice on the device page at %i and restores the rows",async width=>{
+it.each([390,1291])("shows one connection notice on the device page without a baseline at %i and restores the rows",async width=>{
   const network=vi.spyOn(navigator,"onLine","get").mockReturnValue(false);
   await render(width);
+  act(()=>api.hosts!.reset());
   await click(width===390 ? [...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="设备")! : titleButton("设备"));
   expect(host.querySelectorAll(".device-notice")).toHaveLength(1);
   expect(host.textContent).toContain("网络已断开，正在重连");
@@ -1369,7 +1370,7 @@ describe("workspace title bar", () => {
       expect(button.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.6");
     }
     for (const button of host.querySelectorAll(".workspace-titlebar-actions > button")) {
-      expect(button.querySelector("svg")?.getAttribute("width")).toBe("18");
+      expect(button.querySelector("svg")?.getAttribute("width")).toBe(button.matches(".session-more") ? "17" : "18");
     }
     const buttons = rail.querySelectorAll(".rail-button");
     expect(buttons).toHaveLength(6);
@@ -1455,7 +1456,7 @@ describe("workspace title bar", () => {
     expect(center.contains(titleButton("收起派派详情"))).toBe(true);
     await click(titleButton("收起派派详情"));
     expect(host.querySelector(".workspace-titlebar-panel")).toBeNull();
-    expect([...center.querySelectorAll(".workspace-titlebar-actions button")].map(b => b.getAttribute("aria-label"))).toEqual(["新建会话", "展开派派详情"]);
+    expect([...center.querySelectorAll(".workspace-titlebar-actions button")].map(b => b.getAttribute("aria-label"))).toEqual(["会话操作 Secretary chat", "新建会话", "展开派派详情"]);
     await click(titleButton("展开派派详情"));
     expect(center.contains(titleButton("新建会话"))).toBe(true);
     expect(center.contains(titleButton("收起派派详情"))).toBe(true);
@@ -2771,7 +2772,8 @@ describe("global notifications and async member deletion", () => {
     await render(390);
     const trigger = host.querySelector<HTMLButtonElement>('.chat-area .topbar [aria-label="Notifications"]')!;
     expect(trigger).toBeTruthy();
-    expect(trigger.nextElementSibling?.getAttribute("aria-label")).toBe("Expand Pai Details");
+    expect(trigger.nextElementSibling?.getAttribute("aria-label")).toBe("Chat actions Secretary chat");
+    expect(trigger.nextElementSibling?.nextElementSibling?.getAttribute("aria-label")).toBe("Expand Pai Details");
     await click(trigger);
     expect(center().textContent).toContain("Could not delete Pai");
     expect(center().textContent).toContain("Tasks are running.");
@@ -3306,7 +3308,7 @@ it("shows remote working folders read-only without duplicate detail headers or l
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");
   await click(host.querySelector<HTMLButtonElement>(".node-more")!);
-  expect([...document.querySelectorAll(".node-menu > button")].map(b=>b.textContent)).toEqual(["客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
+  expect([...document.querySelectorAll(".node-menu button")].map(b=>b.textContent)).toEqual(["客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
   const remove=document.querySelector<HTMLButtonElement>(".node-menu .device-delete")!;
   expect(remove.disabled).toBe(true);
   await click(remove);
@@ -4220,7 +4222,7 @@ it("renames personal devices, uses the live display name on task cards, and clea
   const detailTitle=()=>host.querySelector("h1")?.textContent;
   const rename=async()=>{
     await click(host.querySelector<HTMLButtonElement>(".node-more")!);
-    await click([...document.querySelectorAll<HTMLButtonElement>(".node-menu > button")].find(b=>b.textContent==="修改设备名称")!);
+    await click([...document.querySelectorAll<HTMLButtonElement>(".node-menu button")].find(b=>b.textContent==="修改设备名称")!);
     return document.querySelector("dialog")!;
   };
   const submit=(dialog:HTMLDialogElement)=>act(async()=>dialog.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));

@@ -42,9 +42,11 @@ internal fun ComposeTestRule.enterPreviewIfSignedOut(model: AppModel) = startPos
     runOnIdle { model.enterPreview() }
 }
 
-/** The phone uses the original text button; wide screens use the fixed sidebar icon. */
-internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details") =
-    onNode(hasTestTag("tablet-member-details") or hasText(phoneLabel)).assertIsDisplayed().performClick()
+internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details") {
+    val details = hasTestTag("tablet-member-details") or hasText(phoneLabel)
+    if (onAllNodes(details).fetchSemanticsNodes().isEmpty()) onNodeWithTag("session-title-menu").performClick()
+    onNode(details).assertIsDisplayed().performClick()
+}
 
 internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") =
     onNode(hasTestTag("tablet-member-details") or (hasContentDescription(if (phoneLabel == "收起") "返回" else "Back") and hasAnyAncestor(hasTestTag("page-top-bar"))))

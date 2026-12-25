@@ -244,6 +244,14 @@ class SessionTabsUiTest {
         toggle.performClick()
         input.performClick().performTextReplacement(draft)
         input.assertIsFocused()
+        if (InstrumentationRegistry.getArguments().getString("ime") == "true") {
+            val view = compose.activity.window.decorView
+            compose.waitUntil(5_000) { view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()) }
+            tag("rail-Nodes").performScrollTo().assertIsDisplayed()
+            val button = tag("tablet-user-menu-trigger").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            captureUxScreenshot("rail-ime")
+            assertTrue(button.bottom <= view.height - view.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom)
+        }
         compose.runOnIdle { width.value = 800.dp }
         input.assertIsFocused()
         compose.onNodeWithTag("tablet-member-details").performClick()

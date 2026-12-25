@@ -417,7 +417,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,42);
+  assert.equal(Object.keys(catalog).length,41);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -659,7 +659,8 @@ test("decision metadata and business codes are projected without editing documen
 });
 
 test("discovery pages bounded, ranked and complete, including exact bilingual labels",()=>{
-  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].upkeep).sort(),["memory.forget","memory.index","memory.remember"]);
+  assert.deepEqual(Object.keys(catalog).filter(k=>catalog[k].direct).sort(),["memory","memory.forget","memory.remember"]);
+  assert.deepEqual(findActions({...complete,permission:"memory_upkeep"},"title"),{domains:[]});
   for(const [action,op] of Object.entries(catalog))if(!op.direct)
     for(const q of [action,op.label,op.label_en])assert.ok(findActions(op.upkeep?{...complete,permission:"memory_upkeep"}:complete,q).actions.some(x=>x.action===action),q);
   assert.deepEqual(findActions(complete,"update".repeat(512)),{error:"shorter_query_required"});

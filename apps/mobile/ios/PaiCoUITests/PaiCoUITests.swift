@@ -1015,9 +1015,17 @@ final class PaiCoUITests: XCTestCase {
         list.swipeDown()
         XCTAssertTrue(avatar.isHittable)
         editor.tap()
-        editor.typeText("Keep this draft")
         XCTAssertTrue(avatar.isHittable)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        screenshot("Inspector-before-scroll")
+        let start = app.buttons["skiff-rail-mcp"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -115)))
         screenshot("Inspector-keyboard")
+        let account = app.buttons["skiff-tablet-user-menu"]
+        XCTAssertTrue(account.isHittable)
+        XCTAssertLessThanOrEqual(account.frame.maxY, keyboard.frame.minY)
+        editor.typeText("Keep this draft")
         details.tap()
         XCTAssertTrue(avatar.waitForNonExistence(timeout: 5))
         XCTAssertEqual(list.frame.width, full, accuracy: 1)
