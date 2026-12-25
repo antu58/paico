@@ -222,6 +222,9 @@ internal fun DeviceIcon(type: String, modifier: Modifier = Modifier.size(20.dp),
                 rect(2.5f, 3.5f, 19f, 13f); line(12f, 16.5f, 12f, 20.5f); line(7.5f, 20.5f, 16.5f, 20.5f)
             }
             "server" -> repeat(3) { i -> rect(3f, 2.5f + i * 6.8f, 18f, 4.8f); drawCircle(color, s, point(6f, 4.9f + i * 6.8f)) }
+            "tablet" -> {
+                rect(4f, 2f, 16f, 20f, 2.5f); line(10f, 19.5f, 14f, 19.5f)
+            }
             "ios" -> {
                 rect(6f, 1.5f, 12f, 21f, 3f); line(10f, 4.5f, 14f, 4.5f); line(10f, 19.5f, 14f, 19.5f)
             }

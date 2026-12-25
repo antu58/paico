@@ -201,7 +201,8 @@ internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = fal
 
 class AppModel internal constructor(application: Application, val gateway: Gateway,
                                     transport: Transport = HttpTransport(gateway),
-                                    private val hostExtensions: HostExtensions = HostExtensions()) : AndroidViewModel(application) {
+                                    private val hostExtensions: HostExtensions = HostExtensions(),
+                                    val seatSubscription: (@androidx.compose.runtime.Composable (() -> Unit, () -> Unit) -> Unit)? = null) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
     internal var clipboard: AppClipboard = SystemClipboard(application)
@@ -212,7 +213,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         runCatching { Language.valueOf(settings.getString("language", "system")!!) }.getOrDefault(Language.system),
         runCatching { Appearance.valueOf(settings.getString("appearance", "system")!!) }.getOrDefault(Appearance.system)))
         private set
-    private val auth = AuthClient(gateway, store, transport) {
+    internal var seatLogin by mutableStateOf<SeatLogin?>(null)
+        private set
+    private val auth = AuthClient(gateway, store, transport, tablet = application.resources.configuration.smallestScreenWidthDp >= 600) {
         when (display.language) {
             Language.zh -> "zh-CN"
             Language.en -> "en-US"
@@ -1211,11 +1214,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     fun restore() = launchAction(onFailure = { e ->
-        retryRestore = e !is SessionExpired
+        retryRestore = e !is SessionExpired && !(e is ApiFailure && e.status == 401 && auth.expired)
         error = e
     }) {
         retryRestore = false
-        auth.restore()?.let { open(auth, it.email, false) }
+        auth.restore()?.let { checkSeat() }
     }
     fun clearLoginInput() {
         challengeIdentifier = ""
@@ -1234,10 +1237,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun login(identifier: String, code: String) = launchAction(onFailure = { e ->
         if (e is ApiFailure && e.status == 429) setLoginCooldown(e.retryAfter)
-        error = e; retryRestore = repository != null
+        error = e; retryRestore = !auth.expired
     }) {
-        val token = auth.login(identifier, code)
-        open(auth, token.email, false)
+        auth.login(identifier, code)
+        loading = true
+        checkSeat()
     }
     private fun setLoginCooldown(retryAfter: Int) {
         val duration = if (retryAfter > 0) retryAfter else 60
@@ -1249,16 +1253,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         stopRealtime()
         auth.clearSession()
         resetWorkspace()
-        open(endpoint, "preview@skiff.test", true)
-    }
-    private suspend fun open(endpoint: Endpoint, email: String, demo: Boolean) {
-        val device = device(demo)
-        val repo = Repository(endpoint, email, device, isForeground = { foreground })
-        zoneJob?.cancel()
-        hosts?.sync?.close()
-        hosts = null
+        val repo = Repository(endpoint, "preview@skiff.test", device(true), isForeground = { foreground })
         repository = repo
-        preview = demo
+        preview = true
         previewChatEndpoint = (endpoint as? PreviewEndpoint)?.also { fixture ->
             fixture.enableLiveChat(viewModelScope) { event ->
                 if (repository === repo) {
@@ -1277,38 +1274,82 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 }
             }
         }
-        avatarSource = (endpoint as? AuthClient)?.let(::GatewayAvatarSource)
-        if (demo) syncWorkspace(repo) else {
-            // Authentication ends at identity verification. Registration and workspace reads run via realtime sync.
-            val identity = repo.identity()
-            if (repository !== repo) return
-            val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
-            sync.foreground(foreground)
-            val client = HostClient(sync, endpoint, hostExtensions)
-            repo.hostClient = { account ->
-                if (repository !== repo) throw StaleHostRead()
-                if (identity.user_id != account.user_id || identity.subject != account.subject) throw SessionExpired()
-                client
+        syncWorkspace(repo)
+        startWorkspace()
+    }
+
+    private suspend fun checkSeat() {
+        lateinit var login: SeatLogin
+        login = SeatLogin(viewModelScope, auth, ::openWorkspace) { reason ->
+            if (seatLogin !== login) return@SeatLogin
+            resetWorkspace()
+            when (reason) {
+                "evicted_after_drain" -> showOperationToast("当前任务已完成，这台设备已退出登录。", "The task finished and this device was signed out.")
+                "evicted_by_swap" -> showOperationToast("你已在另一台设备上确认退出这台设备。", "You signed this device out from another device.")
             }
-            workspace = Workspace(account = identity)
-            hosts = client
         }
-        notifications = (endpoint as? AuthClient)?.let { WorkspaceNotifications(it, requireNotNull(workspace.account).user_id).also { stream ->
+        seatLogin = login
+        auth.onSeatRequired = {
+            viewModelScope.launch {
+                if (seatLogin !== login || !signedIn) return@launch
+                auth.restricted = true
+                actionJob?.cancel()
+                resetWorkspace()
+                loading = true
+                try { checkSeat() }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e; retryRestore = !auth.expired }
+                finally { loading = false }
+            }
+        }
+        try { login.start(foreground) }
+        catch (e: Exception) {
+            if (seatLogin === login) {
+                login.close()
+                seatLogin = null
+                auth.onSeatRequired = null
+                if (e is ApiFailure && e.status == 401) auth.clearSession()
+            }
+            throw e
+        }
+    }
+
+    private fun openWorkspace(identity: Account) {
+        val repo = Repository(auth, identity.email, device(), isForeground = { foreground })
+        repository = repo
+        avatarSource = GatewayAvatarSource(auth)
+        val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
+        sync.foreground(foreground)
+        val client = HostClient(sync, auth, hostExtensions)
+        repo.hostClient = { account ->
+            if (repository !== repo) throw StaleHostRead()
+            if (identity.user_id != account.user_id || identity.subject != account.subject) throw SessionExpired()
+            client
+        }
+        workspace = Workspace(account = identity)
+        hosts = client
+        notifications = WorkspaceNotifications(auth, identity.user_id).also { stream ->
             stream.installation = installation.replace("-", "").lowercase()
-        } }
+        }
+        startWorkspace()
+    }
+
+    private fun startWorkspace() {
         signedIn = true
         syncSystemZone()
-        if (!demo) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
+        if (!signedIn) return
+        if (!preview) runCatching { push.login(requireNotNull(workspace.account).user_id, false) }
         consumePushLink()
         authJob?.cancel()
-        if (!demo) authJob = viewModelScope.launch {
+        if (!preview) authJob = viewModelScope.launch {
             try { auth.maintain(snapshotFlow { foreground }) }
             catch (e: SessionExpired) { resetWorkspace(); error = e }
         }
         retryRestore = false
-        startRealtime()
+        if (foreground) startRealtime()
     }
     fun logout() = launchAction {
+        auth.onSeatRequired = null
         hosts?.sync?.close()
         zoneJob?.cancel()
         cancelResourceJobs()
@@ -1316,11 +1357,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         stopRealtime()
         authJob?.cancel(); authJob = null
         nodeOperations?.close()
-        if (!preview) push.logout()
+        if (!preview) {
+            push.logout()
+            runCatching { seatLogin?.logout() }
+        }
         auth.logout()
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        seatLogin?.close()
+        seatLogin = null
+        auth.onSeatRequired = null
         topics = TopicDirectory(this)
         closeTitleEditor()
         hosts?.sync?.close()
@@ -1377,6 +1424,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun setActive(value: Boolean) {
         if (foreground != value) {
             sceneGeneration++
+            seatLogin?.foreground(value)
             if (!value) filePreviewEpoch++
         }
         active = value; foreground = value
@@ -3180,6 +3228,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
+        seatLogin?.close()
         clearCanvases()
         hosts?.sync?.close()
         deviceTools.detach()

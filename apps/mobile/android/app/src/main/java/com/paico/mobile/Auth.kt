@@ -101,7 +101,7 @@ data class LoginChallenge(val identifier: String, val verifier: String, val stat
 }
 
 data class TokenSession(val token: String, val email: String, val expiresAt: Long, val origin: String, val clientId: String,
-                        val refresh: String = "", val refreshExpiresAt: Long = 0L) {
+                        val refresh: String = "", val refreshExpiresAt: Long = 0L, val cancellingSeat: String? = null) {
     fun matches(gateway: Gateway) = origin == gateway.transport && clientId == gateway.clientId
     fun valid(now: Long = System.currentTimeMillis()) = token.orEmpty().isNotBlank() && expiresAt > now
     fun canRefresh(now: Long = System.currentTimeMillis()) = refresh.orEmpty().isNotBlank() &&
@@ -234,7 +234,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
+                path.startsWith(SEAT_PATH) || nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
                     method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
@@ -266,6 +266,8 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                             val value = if (raw.isBlank()) JsonObject() else runCatching { JsonParser.parseString(raw) }.getOrDefault(JsonObject())
                             if (!it.isSuccessful) {
                                 if (it.code == 426) throw ApiFailure(426)
+                                if (it.code == 423 && value.isJsonObject && value.asJsonObject.seatRequired())
+                                    throw ApiFailure(423, json("code" to "seat_pending"))
                                 if (nodeSecrets) {
                                     val code = if (value.isJsonObject) value.asJsonObject.str("code") else ""
                                     throw ApiFailure(it.code, if (code == "node_offline" || code == "secret_exists") json("code" to code) else JsonObject())
@@ -304,18 +306,43 @@ interface Endpoint {
 }
 
 class AuthClient(val gateway: Gateway, private val store: SessionStore, transport: Transport = HttpTransport(gateway),
-                 internal val acceptLanguage: () -> String = { java.util.Locale.getDefault().toLanguageTag() }) : Endpoint {
+                 private val tablet: Boolean = false, internal val acceptLanguage: () -> String = { java.util.Locale.getDefault().toLanguageTag() }) : Endpoint {
     internal val upgradeRequired = androidx.compose.runtime.mutableStateOf(false)
     internal val publicTransport = transport.withUpgradeGate { upgradeRequired.value = true }
+    @Volatile internal var onSeatRequired: (() -> Unit)? = null
+    @Volatile internal var restricted = false
+    private val clientHeaders = buildMap {
+        put("X-Skiff-Client", "android")
+        if (tablet) put("X-Skiff-Device-Kind", "tablet")
+    }
+
+    internal fun seatRequired(e: ApiFailure): Boolean {
+        if (e.status != 423 || !e.body.seatRequired()) return false
+        if (!restricted) onSeatRequired?.invoke()
+        return true
+    }
+
     private val http = Transport { path, method, body, headers ->
-        publicTransport.send(path, method, body, headers + mapOf("Accept-Language" to acceptLanguage(), "X-Skiff-Client" to "android"))
+        val owner = ownerGeneration
+        if (restricted && path != "/api/me" && path != "/api/logout" && path != "/oauth2/token" && !path.startsWith(SEAT_PATH))
+            throw CancellationException("Waiting for a seat")
+        try {
+            val reply = publicTransport.send(path, method, body, headers + clientHeaders + ("Accept-Language" to acceptLanguage()))
+            if (path == "/api/me" && onSeatRequired != null && !restricted && reply.value.isJsonObject && reply.value.asJsonObject.obj("seat")?.str("status") == "pending")
+                throw ApiFailure(423, json("code" to "seat_pending"))
+            reply
+        } catch (e: ApiFailure) {
+            if (owner == ownerGeneration && path.startsWith("/api/") && path != "/api/logout" && !path.startsWith(SEAT_PATH)) seatRequired(e)
+            throw e
+        }
     }
     private val attachmentHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
     private val mutex = Mutex()
     private var challenge: LoginChallenge? = null
     private var session: TokenSession? = null
-    @Volatile private var ownerGeneration = 0L
+    @Volatile internal var ownerGeneration = 0L
+        private set
     private var accountBearer: Pair<String, Long>? = null
     private val updates = MutableStateFlow<TokenSession?>(null)
     internal val sessions = updates.asStateFlow()
@@ -344,6 +371,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             "resource" to gateway.resource))
         val next = TokenSession.from(tokens, pending.identifier, gateway)
         ownerGeneration++
+        restricted = false
         persist(next)
         accountBearer = null
         challenge = null
@@ -373,12 +401,41 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
     private suspend fun forget() {
         ownerGeneration++
+        restricted = false
         session = null; challenge = null; accountBearer = null
         updates.value = null
         withContext(NonCancellable + Dispatchers.IO) { store.clear() }
     }
     suspend fun clearSession() = mutex.withLock { forget() }
-    suspend fun logout() = mutex.withLock {
+    internal suspend fun clearSeatSession(owner: Long) = mutex.withLock {
+        if (owner == ownerGeneration) forget()
+        session == null
+    }
+    internal suspend fun markSeatCancellation(owner: Long, attempt: String) = mutex.withLock {
+        if (owner != ownerGeneration) throw CancellationException()
+        val current = session ?: throw SessionExpired()
+        if (current.cancellingSeat == null) persist(current.copy(cancellingSeat = attempt))
+        else check(current.cancellingSeat == attempt)
+    }
+    internal suspend fun seatRequest(owner: Long, suffix: String = "", body: JsonObject? = null): JsonObject {
+        val token = active(owner = owner).token
+        val response = http.send(SEAT_PATH + suffix, if (body == null) "GET" else "POST", body?.toString(),
+            mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json", "Cache-Control" to "no-store"))
+        if (owner != ownerGeneration) throw CancellationException()
+        if (suffix == "/cancel" || suffix == "/logout") {
+            check(response.status == 204)
+            return JsonObject()
+        }
+        check(response.status == 200)
+        return response.value.asJsonObject
+    }
+
+    internal suspend fun seatFrames(owner: Long) = attachmentHttp.frames(
+        attachmentRequest("$SEAT_PATH/stream", active(owner = owner).token)
+            .header("Accept", "text/event-stream").header("Cache-Control", "no-store").build()
+    )
+    suspend fun logout(owner: Long? = null) = mutex.withLock {
+        if (owner != null && owner != ownerGeneration) return@withLock
         val prior = session ?: withContext(Dispatchers.IO) { store.read() }
         try {
             if (prior?.matches(gateway) == true) {
@@ -400,7 +457,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
                 val reply = token(mapOf("grant_type" to "refresh_token", "client_id" to gateway.clientId,
                     "refresh_token" to previous.refresh, "resource" to gateway.resource))
                 val next = TokenSession.from(reply, previous.email, gateway)
-                next.copy(refresh = next.refresh.ifBlank { previous.refresh },
+                next.copy(refresh = next.refresh.ifBlank { previous.refresh }, cancellingSeat = previous.cancellingSeat,
                     refreshExpiresAt = if (next.refresh.isBlank() && !reply.has("refresh_expires_in")) previous.refreshExpiresAt else next.refreshExpiresAt)
                     .also { persist(it) }
             }
@@ -483,8 +540,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             if (sessions.value == current) delay(15_000)
         }
     }
-    internal suspend fun <T> authorized(replay: Boolean = true, owner: Long? = null, send: suspend (String) -> T): T {
+    internal suspend fun <T> authorized(replay: Boolean = true, owner: Long? = null, allowRestricted: Boolean = false, send: suspend (String) -> T): T {
         val current = active(owner = owner)
+        if (restricted && !allowRestricted) throw CancellationException("Waiting for a seat")
         return try { send(current.token) } catch (e: ApiFailure) {
             if (e.status != 401 || !replay) throw e
             send(active(current.token, owner).token)
@@ -519,14 +577,16 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
     }
     private fun attachmentRequest(path: String, token: String): Request.Builder =
-        Request.Builder().url(gateway.transport + path).header("Authorization", "Bearer $token").header("Accept-Language", acceptLanguage()).header("X-Skiff-Client", "android").apply {
+        Request.Builder().url(gateway.transport + path).tag(ownerGeneration)
+            .header("Authorization", "Bearer $token").header("Accept-Language", acceptLanguage()).apply {
+            clientHeaders.forEach { (key, value) -> header(key, value) }
             gateway.hostHeader?.let { header("Host", it) }
         }
     private val resourceReadHttp by lazy { attachmentHttp.newBuilder().retryOnConnectionFailure(false).build() }
     private fun attachmentFailure(response: okhttp3.Response): ApiFailure {
         if (response.code == 426) upgradeRequired.value = true
         val body = runCatching { JsonParser.parseString(response.body?.string().orEmpty()).asJsonObject }.getOrDefault(JsonObject())
-        return ApiFailure(response.code, body)
+        return ApiFailure(response.code, body).also { if (response.request.tag() == ownerGeneration) seatRequired(it) }
     }
     override suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray,
                                           clientUploadId: String): JsonObject {
@@ -708,9 +768,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private suspend fun apiRequest(path: String, method: String, body: JsonObject?, owner: Long?,
                                    extra: Map<String, String> = emptyMap()): JsonElement {
         require(path.startsWith("/api/") && !path.contains(".."))
-        val sensitive = owner != null || path.endsWith("/chat") ||
+        val sensitive = owner != null || path == "/api/me" || path.endsWith("/chat") ||
             (method == "PATCH" && body?.has("chat") == true)
-        return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner) { token ->
+        return authorized(replay = !sensitive || method == "GET" && !path.nodeMaintenance(), owner = owner, allowRestricted = path == "/api/me") { token ->
             val headers = mutableMapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
             headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
