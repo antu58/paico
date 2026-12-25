@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AccountUsageTest {
+    @Test fun tokenFormatting() {
+        val cases = listOf(
+            0L to "0", 547L to "547", 999L to "999",
+            1000L to "1.0K", 1050L to "1.1K", 12935L to "12.9K",
+            999949L to "999.9K", 999950L to "1.0M", 999999L to "1.0M",
+            1000000L to "1.0M", 1049999L to "1.0M", 1050000L to "1.1M",
+            1200000L to "1.2M", 1000000000L to "1000.0M", 9007199254740991L to "9007199254.7M",
+            Long.MAX_VALUE to "9223372036854.8M"
+        )
+        for ((value, expected) in cases) assertEquals(value.toString(), expected, formatTokenUsage(value))
+    }
+
     @Test fun totalsCountEachTokenOnce() {
         assertEquals(21L, PeriodUsage(7, 14, mapOf("A" to 20, "B" to 1)).total)
         assertEquals(0L, PeriodUsage(0, 0, emptyMap()).total)

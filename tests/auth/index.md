@@ -19,6 +19,10 @@
 - 涉及多角色或测试手机号/邮箱映射时，按公共环境隔离规则存放到 `tests/auth/.local/accounts.json`（仅记录角色与外部凭据引用，不存明文口令），落盘前先验证 `runs verify` 通过。
 - 浏览器与桌面 UI 审计仅使用本机回环预览（`SKIFF_QA_URL`）与合成身份，不能代替候选环境真实 SSO 验收。
 
+## Token 用量显示
+
+用合成数据在账号扩展挂载组件，未注册或未授权时不显示。Web / Electron 选 `apps/web/src/components/AccountUsage.test.tsx`，Apple 选 `PaiCoTests/AccountUsageTests` 和 `PaiCoTests/TokenUsageTests`，Android 选 `AccountUsageTest`、`TokenUsageTest`、`HostFlowUiTest#accountUsage` 和 `TokenUsageUiTest#usage`。原生端另测保留的分组统计视图。
+
 ## 定向入口
 
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：

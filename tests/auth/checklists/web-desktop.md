@@ -13,3 +13,8 @@
 - [自动] `apps/web/src/components/AccountCenter.test.tsx` 验证联系方式折叠展开、旧方式校验、长值单行省略与无障碍读屏标签。
 - [自动] `apps/desktop/test/app-updater.test.cjs` 与 `apps/desktop/test/native-updates.test.cjs` 验证检查不自动下载、旧 `auto_update` 读回 false、坏包拒绝与确认安装。
 - [人工必核] 使用真实旧签名桌面包在干净环境验证匿名冷启、断网、强更提示、坏包拒绝与菜单检查兜底，升级后旧本地数据可读。
+
+## Token 用量显示
+
+- [自动] `npm --prefix apps/web test -- src/components/AccountUsage.test.tsx` 验证账号累计和今日、近 7 天、近 30 天的总量、对话、执行、模型按原数相加和排序，即使缩写相同也按原数排序，越界或缺数据不显示零。999 保留整数，1000、1050、999949、999950、1050000 依次显示 1.0K、1.1K、999.9K、1.0M、1.1M，大值仍用 M。
+- [人工必核] 在 Chrome 和 Electron 用合成授权挂载 `AccountUsage`，核对中英文、深浅、宽窄屏的长模型名、悬浮精确值、读屏和弹窗边界，额度保持原显示。

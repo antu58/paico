@@ -404,7 +404,7 @@ class HostFlowUiTest {
                 when (days) {
                     1 -> PeriodUsage(0, 0, emptyMap())
                     7 -> week.await()
-                    else -> PeriodUsage(10_500, 3_000, mapOf("Model A" to 8_500, "Model B" to 5_000))
+                    else -> PeriodUsage(999_949, 1_050, mapOf("Atlas-Research-Large-Context-2026-12" to 988_064, "Model B" to 12_935))
                 }
             })
         })))
@@ -422,7 +422,7 @@ class HostFlowUiTest {
         }
         val card = compose.onNodeWithTag("account-usage")
         val sheet = compose.onNodeWithTag("account-usage-sheet")
-        val next = compose.onNodeWithText("扩展")
+        val next = compose.onNodeWithText(if (wide) "通用" else "扩展")
         card.assertDoesNotExist()
         val without = next.getUnclippedBoundsInRoot()
         assertEquals(null, HostExtensions().resolve(HostSlot.Account, model.hosts!!.sync))
@@ -463,7 +463,9 @@ class HostFlowUiTest {
         compose.onNodeWithText("近 7 天").performClick()
         compose.onNodeWithText("近 30 天").performClick()
         compose.runOnIdle { week.complete(PeriodUsage(70, 0, mapOf("Week" to 70))) }
-        compose.onNodeWithText("13,500").assertIsDisplayed()
+        for (text in listOf("1.0M", "999.9K", "1.1K", "988.1K", "12.9K")) {
+            compose.onNodeWithText(text).assertIsDisplayed()
+        }
         compose.onNodeWithText("Week").assertDoesNotExist()
         assertEquals(listOf(1, 7, 30), reads)
         shot("usage-detail")
@@ -492,11 +494,13 @@ class HostFlowUiTest {
         compose.onNodeWithText("All-time used 0 / Limit 1,000,000").assertIsDisplayed()
         assertEquals(empty, card.getUnclippedBoundsInRoot())
         compose.runOnIdle { revision = 3; store.update(other, revision) }
-        compose.onNodeWithText("All-time used 1,234,567,890,123 / Limit 9,000,000,000,000").assertIsDisplayed()
+        compose.onNodeWithText("All-time used 1234567.9M / Limit 9,000,000,000,000").assertIsDisplayed()
         shot("usage-large")
         card.performClick()
         compose.onNodeWithText("Last 30 days").performClick()
-        compose.onNodeWithText("13,500").assertIsDisplayed()
+        for (text in listOf("1.0M", "999.9K", "1.1K", "988.1K", "12.9K")) {
+            compose.onNodeWithText(text).assertIsDisplayed()
+        }
         shot("usage-detail-large")
         compose.runOnIdle { grant = false; model.refreshHosts() }
         compose.waitUntil(10_000) { model.hosts!!.sync.current?.onboarding?.extensions?.isEmpty() == true }

@@ -117,13 +117,13 @@ struct AccountUsageCard: View {
     @EnvironmentObject private var p: Preferences
     @Bindable var usage: AccountUsage
 
-    private var subtitle: String {
+    private func subtitle(exact: Bool = false) -> String {
         switch usage.summary.result {
         case nil: usage.access == .pending ? p.text("等待连接…", "Waiting for connection…") : p.text("加载中…", "Loading…")
         case .failure: p.text("暂时无法加载", "Usage unavailable")
         case .success(nil): p.text("暂无用量数据", "No usage data")
         case .success(let value?):
-            p.text("累计已用 ", "All-time used ") + value.used.formatted(.number.locale(p.locale))
+            p.text("累计已用 ", "All-time used ") + (exact ? value.used.formatted(.number.locale(p.locale)) : formatTokenUsage(value.used))
                 + (value.limit.map { p.text(" / 额度 ", " / Limit ") + $0.formatted(.number.locale(p.locale)) } ?? "")
         }
     }
@@ -140,7 +140,7 @@ struct AccountUsageCard: View {
                                     .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                                 ZStack(alignment: .leading) {
                                     if typeSize >= .xxLarge { Text("\n").hidden() }
-                                    Text(subtitle)
+                                    Text(subtitle()).accessibilityLabel(subtitle(exact: true))
                                 }
                                 .font(.footnote).monospacedDigit().foregroundStyle(SkiffTheme.muted)
                             }
@@ -191,7 +191,7 @@ private struct AccountUsageDetails: View {
                     ProfileGroup {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(p.text("周期总量", "Period total")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                            Text(report.total, format: .number).font(.largeTitle.bold())
+                            tokenUsageText(report.total).font(.largeTitle.bold())
                                 .fixedSize(horizontal: false, vertical: true)
                         }.padding(15)
                         ProfileSeparator()
@@ -237,11 +237,11 @@ private struct AccountUsageDetails: View {
             HStack {
                 Text(label)
                 Spacer(minLength: 12)
-                Text(value, format: .number)
+                tokenUsageText(value)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(label)
-                Text(value, format: .number)
+                tokenUsageText(value)
             }
         }
         .font(.subheadline)

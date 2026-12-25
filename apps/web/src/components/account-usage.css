@@ -11,9 +11,10 @@
 .usage-periods button:hover { background: var(--hover); }
 .usage-periods button[aria-pressed=true] { background: var(--selection-bg); color: var(--text); font-weight: 550; }
 .usage-total, .usage-dialog h3 { color: var(--muted); font-size: .95rem; }
-.usage-total strong { display: block; font-size: 2rem; color: var(--text); }
+.usage-total strong { display: block; font-size: min(2rem, max(1rem, 10cqi)); color: var(--text); }
 .usage-dialog .modal-body { container-type: inline-size; }
-.usage-total .long-total { font-size: min(2rem, max(1rem, 8cqi)); }
+.usage-card abbr, .usage-dialog abbr { text-decoration: none; }
+.usage-dialog dt { overflow-wrap: anywhere; }
 .usage-dialog h3 { margin: 16px 0 4px; }
 .usage-dialog dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 16px; padding-block: 9px; }
 .usage-dialog dl > div + div { border-top: 1px solid var(--line); }
