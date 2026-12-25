@@ -3,6 +3,7 @@ import { coreCanvas } from "./canvasSurface";
 import {hostCommands} from "./hostCommands";
 import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
+import {SeatSession, type Seat} from "./seats";
 import { readHostMemory } from "./hostMemory";
 import { HostSync } from "./hostSync";
 import { InvalidHostSnapshot, setupStatus, type HostSnapshot } from "./hostSnapshot";
@@ -27,7 +28,7 @@ import {
 } from "./userAvatar";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
-import { authorizedFetch, authIdentity, desktopAuthIdentity, getAuth, getDesktopAuthState, isDesktopAuthRestoring, validAuth, RemoteAuth, gateway, signOut } from "./auth";
+import { authorizedFetch, authIdentity, desktopAuthIdentity, getAuth, getDesktopAuthState, isDesktopAuthRestoring, validAuth, RemoteAuth, gateway } from "./auth";
 import { createResourceClient } from "./resourceRequests";
 import {
   type Action,
@@ -162,6 +163,7 @@ const blank = (): Workspace => ({
 export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]): SkiffApi {
   const copy = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
   const auth = new RemoteAuth(base);
+  const seats = new SeatSession(base);
   let cache = blank(),
     userId = "",
     subject = "";
@@ -578,7 +580,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
 
   async function loadSnapshot(signal?:AbortSignal, options?: WorkspaceSyncOptions, authenticated?:(shell:Workspace)=>void): Promise<Workspace> {
     signal?.throwIfAborted();
-    if(desktop&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false))){
+    if(seats.view)return blank();
+    if(desktop&&!seats.blocked&&(isDesktopAuthRestoring()||(getAuth()&&globalThis.navigator?.onLine===false))){
       if(options?.canCommit && hosts.deviceDisplay)throw new TypeError("Offline");
       return offlineWorkspace();
     }
@@ -605,7 +608,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
       if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity())
         hosts.revoke();
-      if(desktop&&!(options?.canCommit && hosts.deviceDisplay)&&(isDesktopAuthRestoring()||getAuth())&&
+      if(desktop&&!seats.blocked&&!(options?.canCommit && hosts.deviceDisplay)&&(isDesktopAuthRestoring()||getAuth())&&
           !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
       throw error;
     }
@@ -638,7 +641,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     let batch=hosts.begin(options?.domains,options?.receiptBot);
     // Node refreshes can read local runner state alongside the network. On
     // unrelated deltas no native IPC is needed.
-    let localStatus=(!options||!cursor||options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
+    let localStatus=options&&cursor&&(options.domains?.includes("nodes")||offlineSinceLastLoad)?readRunnerStatus():undefined;
     // The cursor is private to this in-memory account cache. A gap or an old
     // server can request a fresh snapshot without discarding the visible cache.
     if (options && cursor && cache.account && userId && subject && !hosts.requiresFull) {
@@ -661,18 +664,28 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if (!partial && hosts.snapshot) {hosts.invalidate(true);batch=hosts.begin();}
     }
     if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
-    if(!partial||snapshot?.nodes)localStatus??=readRunnerStatus();
-    if(!snapshot){
-      let me: { subject: string; user_id: string };
+    if(!snapshot&&!(userId&&subject&&seats.takeActivation())){
+      let me: { subject: string; user_id: string; seat?: Partial<Seat> };
       try {me=await request("/api/me","GET",undefined,signal);}
       catch(e){if(!getAuth())return blank();throw e;}
       if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");
-      if((partial || hosts.snapshot) && userId!==me.user_id){
+      if(!me||typeof me.user_id!=="string"||!me.user_id.trim()||typeof me.subject!=="string"||!me.subject.trim())
+        throw new RemoteRequestError(copy("无法确认登录身份","Invalid identity"),403);
+      if(generation!==authGeneration())throw new DOMException("Account changed","AbortError");
+      if((partial || hosts.snapshot) && (userId!==me.user_id||subject!==me.subject)){
         hosts.reset();
         throw new DOMException("Account changed","AbortError");
       }
       userId=me.user_id;subject=me.subject;
+      if(!await seats.admit(me.seat)){
+        hosts.reset();
+        cursor="";
+        cache=unfilteredCache=blank();
+        return cache;
+      }
     }
+    if(authIdentity()!==identity||generation!==authGeneration()||seats.blocked)throw new DOMException("Login changed","AbortError");
+    if(!partial||snapshot?.nodes)localStatus??=readRunnerStatus();
     const account = {user_id:userId,name:user.name||user.email.split("@")[0],email:user.email};
     if(!snapshot){
       if(userId && subject && generation===authGeneration())authenticated?.({...blank(),account,loading:true});
@@ -878,8 +891,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "account.login":
         return load();
       case "account.logout":
+        await seats.logout();
         await clearUserAvatarCache();
-        await signOut();
         return load();
       case "bot.create": throw Error(copy("请先选择设备","Choose a device first"));
       case "bot.profile":
@@ -1120,7 +1133,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   }
   const currentHosts = ()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity() ? hosts.confirmed : undefined;
   return {
-    mode: "remote", canvas, topics,
+    mode: "remote", canvas, topics, seats,
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,currentHosts),
     readHostMemory(lease, signal, entry) {

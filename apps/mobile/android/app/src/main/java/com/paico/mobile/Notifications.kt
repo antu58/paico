@@ -243,6 +243,33 @@ internal class EventCursor(private val userId: String) {
     }
 }
 
+internal fun OkHttpClient.frames(request: Request) = callbackFlow {
+    val call = newCall(request)
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) { close(e) }
+        override fun onResponse(call: Call, response: Response) {
+            try {
+                response.use {
+                    if (!it.isSuccessful) {
+                        val error = if (it.code == 423) runCatching { JsonParser.parseString(it.body?.string()).asJsonObject }.getOrNull() else null
+                        throw ApiFailure(it.code, error ?: JsonObject())
+                    }
+                    if (it.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream")
+                        throw IOException("Invalid notification content type")
+                    val source = it.body?.source() ?: throw IOException("Missing notification response")
+                    val parser = SseFrames()
+                    while (!call.isCanceled() && !source.exhausted()) {
+                        val frame = parser.line(source.readUtf8LineStrict(1_048_576)) ?: continue
+                        if (trySendBlocking(frame).isFailure) break
+                    }
+                }
+                close()
+            } catch (e: Exception) { close(e) }
+        }
+    })
+    awaitClose { call.cancel() }
+}
+
 /**
  * OkHttp reads the streaming body off the main thread. Cancelling the flow
  * cancels its Call, including a blocked read. Auth/Host match the REST gateway.
@@ -267,7 +294,7 @@ internal class WorkspaceNotifications(
             "seq" to ++seq, "idle_ms" to 0, "visible_session_id" to session)
         auth.request("/api/v1/notifications/visibility", "POST", body)
     }
-    private fun frames(token: String) = callbackFlow {
+    private fun frames(token: String): kotlinx.coroutines.flow.Flow<SseFrame> {
         val request = Request.Builder().url(auth.gateway.transport + "/notifications/stream")
             .header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
             .header("X-Skiff-View", "$installation:$scene:$generation")
@@ -275,27 +302,7 @@ internal class WorkspaceNotifications(
                 auth.gateway.hostHeader?.let { header("Host", it) }
                 cursor.lastEventId?.let { header("Last-Event-ID", it) }
             }.build()
-        val call = http.newCall(request)
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { close(e) }
-            override fun onResponse(call: Call, response: Response) {
-                try {
-                    response.use {
-                        if (!it.isSuccessful) throw ApiFailure(it.code)
-                        if (it.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream")
-                            throw IOException("Invalid notification content type")
-                        val source = it.body?.source() ?: throw IOException("Missing notification response")
-                        val parser = SseFrames()
-                        while (!call.isCanceled() && !source.exhausted()) {
-                            val frame = parser.line(source.readUtf8LineStrict(1_048_576)) ?: continue
-                            if (trySendBlocking(frame).isFailure) break
-                        }
-                    }
-                    close()
-                } catch (e: Exception) { close(e) }
-            }
-        })
-        awaitClose { call.cancel() }
+        return http.frames(request)
     }
 
     /** Null event means re-read both snapshots (ready, including after resync). */
@@ -328,7 +335,7 @@ internal class WorkspaceNotifications(
             } catch (e: CancellationException) { throw e }
             catch (e: SessionExpired) { onUnauthorized(); return }
             catch (e: ApiFailure) {
-                if (e.status == 400) return
+                if (auth.seatRequired(e) || e.status == 400) return
                 if (e.status == 426) { auth.upgradeRequired.value = true; return }
                 if (e.status == 401 && token != null && !retried) {
                     rejected = token

@@ -575,14 +575,23 @@ func TestRevokeUserSessionsAndSSOSessionsCleanBrowserSessions(t *testing.T) {
 }
 
 func TestAdminDemotionRevokesSessionsBrowserSessionsAndPATs(t *testing.T) {
+	testAdminAccessRemoval(t, map[string]bool{"is_admin": false}, userEventUpdated)
+}
+
+func TestAdminDisableRevokesSessionsBrowserSessionsAndPATs(t *testing.T) {
+	testAdminAccessRemoval(t, map[string]bool{"disabled": true}, userEventDisabled)
+}
+
+func testAdminAccessRemoval(t *testing.T, patch map[string]bool, wantEvent string) {
+	isolateTestDatabase(t)
 	identity, server, _ := newTestServer(t, Config{Issuer: "https://identity.demote.test"},
 		testClient(testClientID, testClientSecret, testClientRedirectURI),
 	)
 
-	_, operatorToken := directInteractiveUserAccessToken(t, identity, true)
+	operator, operatorToken := directInteractiveUserAccessToken(t, identity, true)
 	target, targetAccessToken := directInteractiveUserAccessToken(t, identity, true)
 
-	// Confirm the demoted target currently holds working admin access.
+	// Confirm the target currently holds working admin access.
 	userJSON(t, http.MethodGet, server.URL+"/admin/users?limit=1", targetAccessToken, nil, http.StatusOK)
 
 	// Attach a browser_session_v2, SSO session, refresh token, and PAT to target.
@@ -625,29 +634,29 @@ func TestAdminDemotionRevokesSessionsBrowserSessionsAndPATs(t *testing.T) {
 	patExchanged := exchangePersonalAccessToken(t, server.URL, createdPAT.Token, "openid admin:read", http.StatusOK)
 	userJSON(t, http.MethodGet, server.URL+"/admin/users?limit=1", patExchanged.AccessToken, nil, http.StatusOK)
 
-	// Demote target from is_admin=true to is_admin=false.
-	updatedBody := userJSON(t, http.MethodPatch, server.URL+"/admin/users/"+target.ID, operatorToken, map[string]any{
-		"is_admin": false,
-	}, http.StatusOK)
+	updatedBody := userJSON(t, http.MethodPatch, server.URL+"/admin/users/"+target.ID, operatorToken, patch, http.StatusOK)
 	var updatedResp userResponse
 	if err := json.Unmarshal(updatedBody, &updatedResp); err != nil {
 		t.Fatalf("decode updated user: %v", err)
 	}
-	if updatedResp.IsAdmin {
-		t.Fatal("target user should be demoted to is_admin=false")
+	_, demoted := patch["is_admin"]
+	if updatedResp.IsAdmin == demoted || updatedResp.Disabled != patch["disabled"] {
+		t.Fatal("unexpected administrator flags after update")
 	}
+	assertAdminUpdateAudit(t, identity, operator.ID, target.ID, updatedResp.IsAdmin, updatedResp.Disabled)
+	assertActiveAdmin(t, identity, server.URL, operator, operatorToken)
 
 	// Old admin interactive access token must immediately fail.
 	userJSON(t, http.MethodGet, server.URL+"/admin/users?limit=1", targetAccessToken, nil, http.StatusUnauthorized)
 	if _, _, err := identity.authenticatedAccessToken(targetAccessToken, time.Now()); err == nil {
-		t.Fatal("demoted admin access token remained active")
+		t.Fatal("target admin access token remained active")
 	}
 	// Browser session and SSO session must be gone.
 	if err := identity.store.CheckBrowserSession(browserID, target.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("demoted admin browser_session_v2 survived: err=%v", err)
+		t.Fatalf("target admin browser_session_v2 survived: err=%v", err)
 	}
 	if _, err := identity.store.SSOSession(ssoToken, time.Now()); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("demoted admin SSO session survived: err=%v", err)
+		t.Fatalf("target admin SSO session survived: err=%v", err)
 	}
 	// Refresh token must no longer rotate.
 	refreshResp, err := http.PostForm(server.URL+"/oauth2/token", url.Values{
@@ -661,16 +670,15 @@ func TestAdminDemotionRevokesSessionsBrowserSessionsAndPATs(t *testing.T) {
 	}
 	defer refreshResp.Body.Close()
 	if refreshResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("demoted admin refresh status = %d, want 400", refreshResp.StatusCode)
+		t.Fatalf("target admin refresh status = %d, want 400", refreshResp.StatusCode)
 	}
 	// PAT and PAT-exchanged access token must be revoked.
 	userJSON(t, http.MethodGet, server.URL+"/admin/users?limit=1", patExchanged.AccessToken, nil, http.StatusUnauthorized)
 	exchangePersonalAccessToken(t, server.URL, createdPAT.Token, "openid admin:read", http.StatusBadRequest)
 
-	// Outbox must record user.updated for the demotion.
 	outboxRecords := listOutboxRecordsForUser(t, identity.store, target.ID)
-	if len(outboxRecords) < 2 || outboxRecords[len(outboxRecords)-1].EventType != userEventUpdated {
-		t.Fatalf("expected user.updated outbox record on admin demotion, got %+v", outboxRecords)
+	if len(outboxRecords) < 2 || outboxRecords[len(outboxRecords)-1].EventType != wantEvent {
+		t.Fatalf("expected %s outbox record on admin update", wantEvent)
 	}
 }
 

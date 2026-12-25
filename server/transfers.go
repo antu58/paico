@@ -24,6 +24,7 @@ var transferHash = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type transferEntry struct {
 	protocol.Transfer
+	seatID       string
 	UserID       string           `json:"user_id"`
 	Subject      string           `json:"-"`
 	SourceNodeID *string          `json:"source_node_id"`
@@ -85,6 +86,10 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 	t := transferEntry{Transfer: protocol.Transfer{ID: id(), FileName: name, FileSize: size, SHA256: sum, Status: "connecting"}, UserID: p.UserID, Subject: p.Subject, TargetNodeID: target, SourceName: "Web", CreatedAt: now, UpdatedAt: now}
 	tx(ctx, a.db, func(q *sql.Tx) {
 		userLock(ctx, q, p.UserID)
+		if v := currentSeat(ctx); v != nil {
+			t.seatID = v.AttemptID
+			require(exists(ctx, q, "SELECT FROM device_seats WHERE id=$1 AND seat_state='active'", t.seatID), 409, "device draining")
+		}
 		requireNotDraining(ctx, q, p.UserID, source, target)
 		if i["session_id"] != nil || i["bot_id"] != nil {
 			t.ChatSessionID = safeID(i.str("session_id"))

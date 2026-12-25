@@ -20,16 +20,24 @@ function enter(name: string) {
   act(() => { input.dispatchEvent(new Event("input", {bubbles: true})); });
 }
 
+const more = (row: number) => click(`tbody tr:nth-child(${row}) [aria-haspopup=menu]`);
+const items = () => [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')];
+async function tokens(row: number) {
+  fetcher.mockResolvedValueOnce(Response.json({personal_access_tokens: [existing]}));
+  await more(row);
+  await click('[role=menuitem]:nth-of-type(2)');
+}
+
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   document.body.append(host);
   root = createRoot(host);
-  const users = [admin, {...admin, id: "member", is_admin: false}, {...admin, id: "off", disabled: true}];
-  fetcher.mockResolvedValueOnce(Response.json({users, total: users.length, offset: 0}))
-    .mockResolvedValueOnce(Response.json({personal_access_tokens: [existing]}));
+  const users = [admin, {...admin, id: "member", name: "Rin", is_admin: false}, {...admin, id: "off", disabled: true}];
+  fetcher.mockResolvedValueOnce(Response.json({users, total: users.length, offset: 0}));
   await act(async () => root.render(<UsersPanel profile={admin} client={new AccountClient("fixture", verify)} notify={vi.fn()} onError={vi.fn()} />));
 });
 afterEach(() => {
@@ -42,7 +50,7 @@ afterEach(() => {
 it("replays the opted-in admin creation after 428 and reveals the result only once", async () => {
   const writeText = vi.fn();
   vi.stubGlobal("navigator", {clipboard: {writeText}});
-  await click("tbody tr:first-child .text-button");
+  await tokens(1);
   await submit();
   expect(checkbox()?.checked).toBe(false);
   enter("界".repeat(34));
@@ -72,8 +80,11 @@ it("replays the opted-in admin creation after 428 and reveals the result only on
 });
 
 it("offers no action for disabled users and no admin access for members", async () => {
-  expect(host.querySelector("tbody tr:last-child .text-button")).toBeNull();
-  await click("tbody tr:nth-child(2) .text-button");
+  await more(3);
+  expect(items().map(b => b.disabled)).toEqual([true, false]);
+  expect(items()[1].textContent).toBe(t("启用账号", "Enable account"));
+  await more(3);
+  await tokens(2);
   await submit();
   expect(checkbox()).toBeNull();
   enter("CLI");
@@ -85,7 +96,7 @@ it("offers no action for disabled users and no admin access for members", async 
 });
 
 it("lists masked metadata and removes a token only after confirmation", async () => {
-  await click("tbody tr:first-child .text-button");
+  await tokens(1);
   const row = document.querySelector("article")!.textContent;
   for (const value of [existing.name, existing.token_prefix, t("已过期", "Expired"), t("个人访问", "Personal access")]) expect(row).toContain(value);
   await click("article button");
@@ -95,4 +106,74 @@ it("lists masked metadata and removes a token only after confirmation", async ()
   expect(fetcher.mock.calls[2][0].pathname).toBe(`${url}/old`);
   expect(fetcher.mock.calls[2][1].method).toBe("DELETE");
   expect(document.querySelector("article")).toBeNull();
+});
+
+it("blocks self changes and protects a sole enabled admin only on a complete roster", async () => {
+  await more(1);
+  expect(items().map(b => b.disabled)).toEqual([true, false, true]);
+  await more(1);
+  const users = [{...admin, id:"other"}, {...admin, disabled:true}];
+  for (const total of [2, 24]) {
+    fetcher.mockResolvedValueOnce(Response.json({users, total, offset:0}));
+    await click(".ops-refresh");
+    await more(1);
+    expect(items().map(b => b.disabled)).toEqual([total === 2, false, total === 2]);
+    await more(1);
+  }
+  expect(fetcher.mock.calls.every(([,init]) => !init.method)).toBe(true);
+});
+
+it("confirms only the requested role, keeps it on failure, and explains immediate sign-out", async () => {
+  const role = () => host.querySelector("tbody tr:nth-child(2) td:nth-child(3)")?.textContent;
+  async function change() {
+    await more(2);
+    await click('[role=menuitem]');
+    expect(document.querySelector("dialog")?.textContent).toContain("Rin");
+    expect(items()).toHaveLength(0);
+  }
+  await change();
+  await click(".modal-footer .secondary");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const member = {id:"member",name:"Rin",disabled:false,is_admin:false};
+  for (const [grant, success] of [[true,false],[true,true],[false,true]]) {
+    await change();
+    if (!grant) expect(document.querySelector("dialog")?.textContent).toMatch(/立即下线|signed out immediately/);
+    const updated = {...member,is_admin:grant && success};
+    fetcher.mockResolvedValueOnce(Response.json(success ? updated : {}, {status:success ? 200 : 409}))
+      .mockResolvedValueOnce(Response.json({users:[admin,updated],offset:0,total:2}));
+    await click(".modal-footer button:last-child");
+    const [url,init] = fetcher.mock.calls.at(-2)!;
+    expect([url.pathname,init.method,JSON.parse(init.body)]).toEqual(["/admin/users/member","PATCH",{is_admin:grant}]);
+    expect(role()).toBe(updated.is_admin ? t("管理员","Administrator") : t("用户","User"));
+    expect(document.querySelector("dialog")).toBeNull();
+  }
+});
+
+it("enables only the disabled user and clears page-local search on next page", async () => {
+  const enabled = {...admin, id:"off"};
+  fetcher.mockResolvedValueOnce(Response.json(enabled))
+    .mockResolvedValueOnce(Response.json({users:[enabled],offset:0,total:21}))
+    .mockResolvedValueOnce(Response.json({users:[admin],offset:20,total:21}));
+  await more(3);
+  await click('[role=menuitem]:last-child');
+  const [path, init] = fetcher.mock.calls[1];
+  expect([path.pathname, init.method, JSON.parse(init.body)]).toEqual(["/admin/users/off","PATCH",{disabled:false}]);
+  const input = host.querySelector<HTMLInputElement>('input[type=search]')!;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "unmatched");
+  act(() => { input.dispatchEvent(new Event("input", {bubbles:true})); });
+  expect(host.querySelector("tbody")).toBeNull();
+  await click(".ops-pages button:last-child");
+  expect(input.value).toBe("");
+  expect(host.querySelector("tbody")).not.toBeNull();
+  expect(fetcher.mock.calls.at(-1)![0].searchParams.get("offset")).toBe("20");
+});
+
+it("keeps the confirmed role if the following refresh fails", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({...admin, id:"member", name:"Rin"}))
+    .mockResolvedValueOnce(Response.json({}, {status:503}));
+  await more(2);
+  await click('[role=menuitem]');
+  await submit();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(host.querySelector("tbody tr:nth-child(2) td:nth-child(3)")?.textContent).toBe(t("管理员","Administrator"));
 });

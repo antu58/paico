@@ -263,6 +263,7 @@ enum MobileConnectionFailure {
 struct HTTPClient {
     enum ResourceRead { case complete, mapped, prefix }
     let upgrade = UpgradeGate()
+    let seats = SeatAccess()
     let gateway: Gateway
     let transport: URLSession
     let acceptLanguage: @MainActor @Sendable () -> String
@@ -305,7 +306,14 @@ struct HTTPClient {
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
         let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
-        let protected = secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
+        let route = SeatAdmission.Request(method, path, subscriptions: SeatAccess.subscriptionRequests)
+        let epoch = try await seats.begin(route)
+        if route == .subscription {
+            guard token?.isEmpty == false, headers.isEmpty, url.absoluteString == gateway.origin + path else {
+                throw SkiffError.invalidResponse
+            }
+        }
+        let protected = route == .seat || route == .subscription || path == "/api/me" || secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -319,7 +327,7 @@ struct HTTPClient {
             req.httpShouldHandleCookies = false
         }
         req.setValue(await acceptLanguage(), forHTTPHeaderField: "Accept-Language")
-        req.setValue("ios", forHTTPHeaderField: "X-Skiff-Client")
+        await SeatAccess.identify(&req)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue(gateway.origin, forHTTPHeaderField: "Origin")
         if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -332,6 +340,7 @@ struct HTTPClient {
             req.timeoutInterval = min(remaining, 5)
         }
         if path == "/api/logout" { req.timeoutInterval = 5 }
+        if route == .subscription { try await seats.check(epoch) }
         let (data, response): (Data, URLResponse)
         do {
             if let resourceLimit, read == .mapped {
@@ -377,9 +386,20 @@ struct HTTPClient {
             try await Task.sleep(for: .milliseconds(250))
             guard await isForeground() else { throw error }
             try Task.checkCancellation()
+            try await seats.check(epoch)
             (data, response) = try await transport.data(for: req)
         }
         guard let http = response as? HTTPURLResponse else { throw SkiffError.invalidResponse }
+        if route == .subscription && http.url != url { throw SkiffError.invalidResponse }
+        if route == .subscription || (route == .business && path.hasPrefix("/api/")) {
+            try await seats.check(epoch)
+            if http.statusCode == 423,
+               let failure = try? JSONDecoder().decode(IdentityHTTPFailure.self, from: data),
+               failure.error == "seat_pending" || failure.code == "seat_pending" {
+                await seats.recheck(epoch)
+                throw CancellationError()
+            }
+        }
         if secretAccess != nil {
             guard http.url == url else { throw SkiffError.invalidResponse }
             if [409, 503].contains(http.statusCode) {
@@ -564,6 +584,16 @@ actor AuthService {
         renewal = nil
         session = nil
         try store.clear()
+    }
+    // Remove persistent credentials before a cancellable network operation.
+    // A failed cancellation can only retry the detached login in memory.
+    func detachSeatLogin() async throws -> AuthSession? {
+        let epoch = generation
+        if let refreshFlight { _ = try? await refreshFlight.value }
+        guard epoch == generation else { throw CancellationError() }
+        let previous = session
+        try clear()
+        return previous
     }
     func logout() async throws {
         let previous = session

@@ -72,7 +72,8 @@ func newReverseProxy(route *runtimeRoute, forwardAccessKey bool, backendRootCAs 
 			outgoing.Host = incoming.Host
 		}
 
-		removeUntrustedHeaders(outgoing.Header, forwardAccessKey)
+		// Explicit protocol passthrough does not apply to published operations.
+		removeUntrustedHeaders(outgoing.Header, forwardAccessKey && len(route.operations) == 0)
 		outgoing.Header.Set("X-Forwarded-For", contextString(incoming.Context(), contextClientIP))
 		outgoing.Header.Set("X-Forwarded-Host", incoming.Host)
 		outgoing.Header.Set("X-Forwarded-Proto", contextString(incoming.Context(), contextRequestScheme))
@@ -130,6 +131,7 @@ func removeUntrustedHeaders(header http.Header, forwardAccessKey bool) {
 		canonical := http.CanonicalHeaderKey(key)
 		if strings.HasPrefix(canonical, "X-User-") ||
 			strings.HasPrefix(canonical, "X-Gateway-") ||
+			strings.HasPrefix(canonical, "X-Identity-") ||
 			strings.HasPrefix(canonical, "X-Workload-") ||
 			strings.HasPrefix(canonical, "X-Internal-") ||
 			strings.HasPrefix(canonical, "X-Organization-Internal-") ||

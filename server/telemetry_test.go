@@ -170,6 +170,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		recoverHTTP(http.HandlerFunc(a.nodeSocket)).ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	}))
 	defer wsServer.Close()
+	var connectionID string
 	connect := func(nid, typ, osVersion string, engines []string, metrics *protocol.NodeMetrics, quotas map[string]*protocol.AgentQuota) *websocket.Conn {
 		t.Helper()
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(wsServer.URL, "http", "ws", 1), nil)
@@ -183,7 +184,7 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		}
 		must(ws.WriteJSON(registration))
 		if typ == "desktop" {
-			readHostRegistration(t, ws)
+			connectionID = readHostRegistration(t, ws).ConnectionID
 		} else if readAgentProbeFrame(t, ws).Type != "registered" {
 			t.Fatal("mobile registration failed")
 		}
@@ -202,6 +203,12 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		t.Helper()
 		if err := ws.WriteJSON(protocol.Message{Type: "heartbeat", Metrics: metrics, AgentQuotas: quotas}); err != nil {
 			t.Fatal(err)
+		}
+		if len(metrics.WorkingFolders) == 0 {
+			var invalidation protocol.Message
+			if err := ws.ReadJSON(&invalidation); err != nil || invalidation.Type != protocol.HostInvalidate || invalidation.ConnectionID != connectionID {
+				t.Fatalf("missing folder revocation before heartbeat: %s %v", invalidation.Type, err)
+			}
 		}
 		var reply protocol.Message
 		if err := ws.ReadJSON(&reply); err != nil || reply.Type != "heartbeat" {

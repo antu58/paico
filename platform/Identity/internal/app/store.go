@@ -27,6 +27,8 @@ import (
 var migrationFS embed.FS
 
 var (
+	errLastAdmin             = errors.New("at least one enabled admin is required")
+	errInactiveAdmin         = errors.New("enabled admin authorization required")
 	ErrNotFound              = errors.New("not found")
 	ErrExpired               = errors.New("expired")
 	ErrUserNotRegistered     = errors.New("user is not registered")
@@ -36,6 +38,7 @@ var (
 
 const (
 	signingKeyRotationLockID    int64 = 204566470689822
+	adminChangeLockID           int64 = 204566470689823
 	defaultDatabaseMaxOpenConns       = 30
 	defaultDatabaseMaxIdleConns       = 10
 )
@@ -1020,14 +1023,44 @@ func (s *Store) ExternalIdentitiesByUser(userID string) ([]ExternalIdentity, err
 	return identities, rows.Err()
 }
 
+// The target is already locked. Serialize changes across different targets too,
+// then take a fresh READ COMMITTED snapshot after any preceding writer commits.
+func guardAdminChange(tx *sql.Tx, actorID string, target User, remove bool) error {
+	removesAdmin := remove && target.IsAdmin && !target.Disabled
+	if actorID == "" && !removesAdmin {
+		return nil
+	}
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, adminChangeLockID); err != nil {
+		return err
+	}
+	var actorActive, otherActive bool
+	if err := tx.QueryRow(`SELECT
+		EXISTS (SELECT 1 FROM users WHERE id=$1 AND is_admin AND NOT disabled),
+		EXISTS (SELECT 1 FROM users WHERE id<>$2 AND is_admin AND NOT disabled)`,
+		actorID, target.ID).Scan(&actorActive, &otherActive); err != nil {
+		return err
+	}
+	if actorID != "" && !actorActive {
+		return errInactiveAdmin
+	}
+	if removesAdmin && !otherActive {
+		return errLastAdmin
+	}
+	return nil
+}
+
 func (s *Store) UpdateUser(id string, update func(User) (User, error)) (User, error) {
-	tx, err := s.db.Begin()
+	return s.updateUserAs(id, "", update)
+}
+
+func (s *Store) updateUserAs(id, actorID string, update func(User) (User, error)) (User, error) {
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback()
 
-	user, err := scanUser(tx.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE id=$1 FOR UPDATE`, id))
+	user, err := scanUser(tx.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE id=$1 FOR NO KEY UPDATE`, id))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
@@ -1036,6 +1069,9 @@ func (s *Store) UpdateUser(id string, update func(User) (User, error)) (User, er
 	}
 	updated, err := update(user)
 	if err != nil {
+		return User{}, err
+	}
+	if err := guardAdminChange(tx, actorID, user, !updated.IsAdmin || updated.Disabled); err != nil {
 		return User{}, err
 	}
 	updated.ID = id
@@ -1062,13 +1098,25 @@ func (s *Store) UpdateUser(id string, update func(User) (User, error)) (User, er
 }
 
 func (s *Store) DeleteUserWithAudit(id string, audit AdminAuditLog) (User, error) {
-	return s.deleteUserWithAudit("id", id, audit, nil)
+	return s.deleteUserWithAudit("id", id, audit, func(tx *sql.Tx, user User) error {
+		if err := guardAdminChange(tx, audit.ActorUserID, user, true); err != nil {
+			return err
+		}
+		now := time.Now()
+		if err := s.revokeUserSessions(tx, user.ID, now); err != nil {
+			return err
+		}
+		if err := s.RevokeSSOSessionsByUser(user.ID); err != nil {
+			return err
+		}
+		return s.revokePersonalAccessTokensByUser(tx, user.ID, now)
+	})
 }
 
 // The target check and deletion share the same row lock as account updates.
 // Delegation adds a guard; deletion and auditing retain the existing mechanism.
 func (s *Store) deleteOrdinaryUserWithAudit(subject string, audit AdminAuditLog, revoke func(string) error) (User, error) {
-	return s.deleteUserWithAudit("subject", subject, audit, func(user User) error {
+	return s.deleteUserWithAudit("subject", subject, audit, func(_ *sql.Tx, user User) error {
 		if user.IsAdmin {
 			return errDirectoryAdminProtected
 		}
@@ -1076,24 +1124,24 @@ func (s *Store) deleteOrdinaryUserWithAudit(subject string, audit AdminAuditLog,
 	})
 }
 
-func (s *Store) deleteUserWithAudit(key, id string, audit AdminAuditLog, beforeDelete func(User) error) (User, error) {
-	tx, err := s.db.Begin()
+func (s *Store) deleteUserWithAudit(key, id string, audit AdminAuditLog, beforeDelete func(*sql.Tx, User) error) (User, error) {
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback()
 
-	user, err := scanUser(tx.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE `+key+`=$1 FOR UPDATE`, id))
+	// Allow a concurrent winner's audit FK to take KEY SHARE on its actor
+	// while the losing operation waits for the admin change lock.
+	user, err := scanUser(tx.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE `+key+`=$1 FOR NO KEY UPDATE`, id))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrNotFound
 		}
 		return User{}, err
 	}
-	if beforeDelete != nil {
-		if err := beforeDelete(user); err != nil {
-			return User{}, err
-		}
+	if err := beforeDelete(tx, user); err != nil {
+		return User{}, err
 	}
 	id = user.ID
 	audit.ResourceID = user.ID
@@ -1526,6 +1574,12 @@ func (s *Store) RotateRefreshToken(tokenHashValue string, now time.Time, create 
 	}
 	defer tx.Rollback()
 
+	// Serialize with RevokeUserSession before taking a row lock. A rotation
+	// inserts a new row that a concurrent UPDATE's snapshot cannot see.
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(family_id, 0))
+		FROM refresh_tokens WHERE token_hash=$1`, tokenHashValue); err != nil {
+		return RefreshToken{}, err
+	}
 	old, err := scanRefreshToken(tx.QueryRow(`SELECT id, family_id, token_hash, user_id, client_id, scope, audience, expires_at, family_expires_at, used_at, revoked_at, replaced_by, created_at, last_used_at, last_used_ip, user_agent, browser_session_id, session_idle_timeout_seconds
 		FROM refresh_tokens WHERE token_hash=$1 FOR UPDATE`, tokenHashValue))
 	if err != nil {
@@ -1620,21 +1674,43 @@ func (s *Store) UserSessions(userID string, now time.Time) ([]UserSession, error
 }
 
 func (s *Store) RevokeUserSession(userID, familyID string, now time.Time) error {
-	var exists bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM refresh_tokens WHERE user_id=$1 AND family_id=$2)`, userID, familyID).Scan(&exists); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if !exists {
+	defer tx.Rollback()
+
+	// Use a separate statement so UPDATE sees any just-committed successor.
+	var ignored any
+	err = tx.QueryRow(`SELECT pg_advisory_xact_lock(hashtextextended(family_id, 0))
+		FROM refresh_tokens WHERE user_id=$1 AND family_id=$2 LIMIT 1`, userID, familyID).Scan(&ignored)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	if _, err := s.db.Exec(`UPDATE refresh_tokens SET revoked_at=$3 WHERE user_id=$1 AND family_id=$2 AND revoked_at IS NULL`, userID, familyID, now); err != nil {
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE refresh_tokens SET revoked_at=$3 WHERE user_id=$1 AND family_id=$2 AND revoked_at IS NULL`, userID, familyID, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.revokeAccessTokensForSession(userID, familyID)
 }
 
+// Deletion must use its existing transaction, not borrow another pool connection.
+type revocationDB interface {
+	Query(string, ...any) (*sql.Rows, error)
+	Exec(string, ...any) (sql.Result, error)
+}
+
 func (s *Store) RevokeUserSessions(userID string, now time.Time) error {
-	rows, err := s.db.Query(`SELECT DISTINCT family_id, browser_session_id FROM refresh_tokens WHERE user_id=$1`, userID)
+	return s.revokeUserSessions(s.db, userID, now)
+}
+
+func (s *Store) revokeUserSessions(db revocationDB, userID string, now time.Time) error {
+	rows, err := db.Query(`SELECT DISTINCT family_id, browser_session_id FROM refresh_tokens WHERE user_id=$1`, userID)
 	if err != nil {
 		return err
 	}
@@ -1659,7 +1735,7 @@ func (s *Store) RevokeUserSessions(userID string, now time.Time) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`UPDATE refresh_tokens SET revoked_at=$2 WHERE user_id=$1 AND revoked_at IS NULL`, userID, now); err != nil {
+	if _, err := db.Exec(`UPDATE refresh_tokens SET revoked_at=$2 WHERE user_id=$1 AND revoked_at IS NULL`, userID, now); err != nil {
 		return err
 	}
 	for _, familyID := range familyIDs {

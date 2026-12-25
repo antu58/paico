@@ -24,8 +24,11 @@
 - [自动] `TestWorkingFolderGrantMCP` 与 `TestWorkingFoldersRevoke` 验证工作文件夹本机授权、拒绝父级/多根越权及撤销后拦截排队并停止关联进程。授权独立结项；授权回执新派的一次性作业另建任务，最终设备回执前保持进行中，成功后独立完成。
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
-- [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁。
+- [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁；心跳撤回工作文件夹时，桌面端须先收到当前连接的 `host.invalidate` 再收到心跳确认。
 - [人工必核] 在干净 Mac/Windows 隔离测试环境实核：设备零引擎可上线、不合成引擎或代理推理，撤销工作文件夹授权后在跑进程立即终止且原件无损。
 - [人工必核] 物理设备通过统一「＋」工具箱管理第三方工具与智能体；智能体卡无开关，用「…」菜单禁用、从「＋」重新启用，不重装或退出。移除托管 GitHub 后系统 PATH 中的 `gh` 登录保持，重新添加可用。
 - [人工必核] 下载期间逐帧核对按钮引用、禁用状态和样式，零闪烁、零重挂，未确认节点不可写；多盘按 `metrics.disks` 分盘显示已用与剩余两段，热插拔不重复计量。
 - [人工必核] 已确认空列表才显示单行「环境变量 ⓘ / ＋ 添加」，帮助独立可点；非空只留加号和原操作，删空恢复单行。短断流保布局不写；断网与设备离线分开，离线页只有必要状态和操作，无重复说明，撤权或切号清敏感数据。
+
+- [自动] `go test -race -count=1 ./node-runner -run '^TestSeat'` 换机排空可撤销，不触发更新，不接受新工作，旧代次不能撤销新排空；踢出通知停止重连。
+- [自动] `TestSeatTransfer` 浏览器作为文件发送端或手机作为接收端，传输期间不可推荐；排空阻止新传输，原任务结束自动交接。

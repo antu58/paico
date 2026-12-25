@@ -18,7 +18,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func refresh(_ state: AppState, refreshNodes: Bool, refreshTasks: Bool, refreshProfile: Bool, sessionIDs: Set<String>) async throws {
         let session = state.session
-        let account: Account = try await state.repository.get("/api/me")
+        guard let account = try await state.readIdentity() else { return }
         guard state.session == session else { return }
         let initialLoad = state.workspace.account?.user_id != account.user_id
         if let hosts = state.hosts, let session, hosts.account?.userID != account.user_id {

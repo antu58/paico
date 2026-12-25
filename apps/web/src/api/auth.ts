@@ -331,10 +331,11 @@ export async function clearDeletedAccount() {
   await desktop?.clearAuthSession?.();
 }
 export async function accountFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if(gate?.blocked)throw new DOMException("Pending login","AbortError");
   if(!path.startsWith("/api/")||path.includes(".."))throw Error("Invalid account endpoint");
   const identity=authIdentity();
   const current=await accountAuthToken();
-  const check=()=>{if(!identity||authIdentity()!==identity)throw new DOMException("Account changed","AbortError");};
+  const check=()=>{if(gate?.blocked||!identity||authIdentity()!==identity)throw new DOMException("Account changed","AbortError");};
   check();
   if(!current)throw Error("Account session expired");
   const send=(token:string)=>fetch((desktop?"":authBase)+"/identity-api"+path,{...init,redirect:"error",credentials:"omit",headers:{...Object.fromEntries(new Headers(init.headers)),Authorization:"Bearer "+token}});
@@ -355,10 +356,41 @@ export async function validAuth():Promise<AuthSession|null>{
  if((current.refreshToken||desktop?.refreshAuthSession)&&current.expiresAt<=Date.now()+advance){try{return await refreshAccessToken();}catch(e){if(current.expiresAt>Date.now())return current;throw e;}}
  return current;
 }
+// Distribution builds may register exact "METHOD /api/path" pairs here.
+const seatSubscriptionRequests: ReadonlySet<string> = new Set<string>();
+const seatRequests = new Set(["GET /api/me","GET /api/v1/seats","GET /api/v1/seats/stream",
+  "POST /api/v1/seats/swap","POST /api/v1/seats/cancel","POST /api/v1/seats/logout"]);
+export function seatRequestKey(url:string,method:string){
+  if(method!=="GET"&&method!=="POST")return "";
+  const prefix=new URL(authBase+"/",location.href).href.slice(0,-1);
+  const absolute=url.startsWith("/")?location.origin+url:url;
+  if(!absolute.startsWith(prefix+"/api/")||new URL(url,document.baseURI).href!==absolute)return "";
+  const route=absolute.slice(prefix.length);
+  return /^\/api(?:\/[a-zA-Z0-9_-]+)+$/.test(route)?method+" "+route:"";
+}
+type SeatGate = {readonly blocked:boolean;readonly subscriptionSignal?:AbortSignal;verify:()=>void};
+let gate:SeatGate|undefined;
+export function bindSeatGate(value:SeatGate){
+ gate=value;
+ return ()=>{if(gate===value)gate=undefined;};
+}
 export async function authorizedFetch(url:string,init:RequestInit={},allowRetry=true):Promise<Response>{
- const identity=authIdentity();
+ const identity=authIdentity(),epoch=generation;
+ const method=init.method??"GET";
+ const key=gate?seatRequestKey(url,method):"";
+ const subscription=gate?.blocked&&seatSubscriptionRequests.has(key)?gate.subscriptionSignal:undefined;
+ const business=!seatRequests.has(key)&&!subscription;
+ if(!business){
+   const signal=subscription&&init.signal?AbortSignal.any([subscription,init.signal]):subscription??init.signal;
+   init={...init,method,signal,cache:"no-store",redirect:"error"};
+ }
+ const check=()=>{
+   if(authIdentity()!==identity||generation!==epoch||business&&gate?.blocked||
+      subscription&&(subscription.aborted||subscription!==gate?.subscriptionSignal))
+     throw new DOMException("登录身份已切换","AbortError");
+ };
+ check();
  const current=await validAuth();if(!current)throw Error("登录已过期，请重新登录");
- const check=()=>{if(authIdentity()!==identity)throw new DOMException("登录身份已切换","AbortError");};
  check();
  const send=(token:string)=>{
    const headers=new Headers(init.headers);
@@ -369,6 +401,11 @@ export async function authorizedFetch(url:string,init:RequestInit={},allowRetry=
  };
  let response=await send(current.token);check();
  if(allowRetry&&response.status===401&&!init.signal?.aborted){const next=await refreshAccessToken(current.token);check();if(next)response=await send(next.token);check();}
+ if(business&&response.status===423&&gate){
+   const value=await response.clone().json().catch(()=>null);
+   check();
+   if(value?.code==="seat_pending"||value?.error==="seat_pending")gate?.verify();
+ }
  return response;
 }
 export function wasSignedOut() {

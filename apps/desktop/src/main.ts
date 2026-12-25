@@ -184,10 +184,11 @@ async function accountProfile() {
   const pending = lookup ??= Promise.resolve().then(async () => {
     const response = await desktopSession().fetch(gateway()+"/api/me", {
       credentials:"omit", redirect:"error", cache:"no-store",
-      headers:{Authorization:"Bearer "+auth.token}, signal:AbortSignal.timeout(4000),
+      headers:{Authorization:"Bearer "+auth.token,"X-Skiff-Client":"desktop"}, signal:AbortSignal.timeout(4000),
     });
     if (!response.ok) throw Error("Device identity unavailable");
-    const {user_id} = await response.json();
+    const {user_id,seat} = await response.json();
+    if (seat && seat.status !== "active") throw Error("Device not admitted");
     if (authStore.publicSession()?.token !== auth.token || lookup !== pending) throw Error("Login changed");
     const next = runnerProfile(app.getPath("userData"),gateway(),user_id);
     const {agents} = readDesktopSettings(next.path);
@@ -373,6 +374,11 @@ async function startRunner() {
     updateHealthy(true);
   }
   runner.lines.on("line",line=>{
+    if (line==="SKIFF_REVOKED" && runner===active && activeConfig===runnerConfig && authStore.publicSession()?.token===activeConfig.token) {
+      active.revoked=true;
+      authStore.clear();
+      return;
+    }
     if (line.startsWith("SKIFF_UPDATE ")) {
       if (runner?.socket === child && nodeUpdate.receive(line)) updateHealthy(true);
       return;

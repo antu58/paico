@@ -4,6 +4,7 @@ import NetworkBasePush
 
 enum AuthScreenState: String, CaseIterable {
     case loading = "loading"
+    case seats = "seats"
     case signedIn = "signed-in"
     case signedOut = "signed-out"
     case updateRequired = "update-required"
@@ -176,7 +177,20 @@ struct PaiCoApp: App {
                 switch state.authScreenState {
                 case .updateRequired:
                     UpdateGateView()
-                case .loading, .signedIn:
+                case .loading:
+                    VStack(spacing: 16) {
+                        if state.busy || state.loading { ProgressView() }
+                        else {
+                            Button(preferences.text("重试", "Retry")) { Task { await state.refresh() } }
+                            Button(preferences.text("退出登录", "Sign out")) { Task { await state.signOut() } }
+                        }
+                    }.accessibilityIdentifier(AuthScreenState.loading.identifier(isIsolated: state.storage.isIsolated))
+                case .seats:
+                    SeatLoginView(subscription: state.seatSubscription)
+                        .id(state.admission.epoch)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(AuthScreenState.seats.identifier(isIsolated: state.storage.isIsolated))
+                case .signedIn:
                     Workbench()
                         #if DEBUG
                         .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
@@ -212,7 +226,7 @@ struct PaiCoApp: App {
             .task {
                 guard !state.storage.isIsolated, !ProcessInfo.processInfo.arguments.contains("--preview") else { return }
                 while !Task.isCancelled {
-                    await state.checkUpdate()
+                    if !state.admission.blocked { await state.checkUpdate() }
                     try? await Task.sleep(for: .seconds(4 * 60 * 60))
                 }
             }

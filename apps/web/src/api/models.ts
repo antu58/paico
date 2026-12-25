@@ -450,6 +450,7 @@ export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: st
 export type RunnerStartup = "pending" | "ready" | "failed";
 
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
+  readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;

@@ -66,13 +66,15 @@ import kotlinx.coroutines.delay
 internal enum class AuthUiState(val tag: String) {
     Restoring("skiff-auth-state-restoring"),
     RestoreRequired("skiff-auth-state-restore-required"),
+    SeatPending("skiff-auth-state-seat-pending"),
     SignedIn("skiff-auth-state-signed-in"),
     SignedOut("skiff-auth-state-signed-out")
 }
 
-internal fun authUiState(loading: Boolean, signedIn: Boolean, retryRestore: Boolean = false) = when {
+internal fun authUiState(loading: Boolean, signedIn: Boolean, retryRestore: Boolean = false, seatPending: Boolean = false) = when {
     loading -> AuthUiState.Restoring
     signedIn -> AuthUiState.SignedIn
+    seatPending -> AuthUiState.SeatPending
     retryRestore -> AuthUiState.RestoreRequired
     else -> AuthUiState.SignedOut
 }
@@ -89,7 +91,7 @@ internal fun AuthStateContent(model: AppModel) {
         return
     }
     Box(
-        Modifier.fillMaxSize().dismissKeyboardOnBlankTap().testTag(authUiState(model.loading, model.signedIn, model.retryRestore).tag)
+        Modifier.fillMaxSize().dismissKeyboardOnBlankTap().testTag(authUiState(model.loading, model.signedIn, model.retryRestore, model.seatLogin != null).tag)
             .semantics { testTagsAsResourceId = true }
     ) {
         if (model.loading) Box(Modifier.fillMaxSize().background(linear.canvas), contentAlignment = Alignment.Center) {
@@ -100,6 +102,7 @@ internal fun AuthStateContent(model: AppModel) {
         }
         else if (model.signedIn && model.preview) AppShell(model)
         else if (model.signedIn) HostRoot(model, requireNotNull(model.hosts))
+        else if (model.seatLogin != null) SeatLoginScreen(model, requireNotNull(model.seatLogin))
         else LoginScreen(model)
     }
 }

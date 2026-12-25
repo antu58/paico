@@ -218,6 +218,7 @@ func TestAccountCenterTrustedPublicClient(t *testing.T) {
 			if _, err := Bootstrap(config); err != nil {
 				t.Fatal(err)
 			}
+			createBackupAdmin(t, a.store)
 			payload := map[string]string{"identifier": email, "confirmation": accountDeletionConfirmation}
 			call("POST", "/api/me/deletion/verification-codes", map[string]string{"identifier": email, "confirmation": "wrong"}, 400)
 			call("POST", "/api/me/deletion/verification-codes", payload, 200)

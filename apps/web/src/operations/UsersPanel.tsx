@@ -1,59 +1,161 @@
+import type { UserRowAction } from "../components/HostExtensions";
 import { currentLanguage } from "../preferences";
 import { useCopyText } from "../components/useCopyText";
-import { useCallback, useEffect, useState } from "react";
-import { Plus } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronDown, Plus, Search } from "lucide-react";
 import type { PersonalToken } from "../api/account";
-import { Modal } from "../components/overlays";
-import { resourcePath, t, writeJSON, type PanelProps, type Profile } from "./api";
+import { Modal, Popover } from "../components/overlays";
+import { AccountError, resourcePath, t, writeJSON, type PanelProps, type Profile } from "./api";
 import { Button, ConfirmDialog, Field, PageHeader, Refresh, ResponsiveTable, Status, EmptyList, formatDate } from "./ui";
 
 const path = "/admin/users";
 const limit = 20;
-export function UsersPanel({client, profile, onError, notify}: PanelProps & {profile: Profile}) {
+type Selection = {user: Profile; action: string; opener: HTMLButtonElement; scroll: number};
+type Change = {user: Profile; kind: "grant" | "revoke" | "disable"};
+const changeTitle = (kind: Change["kind"]) => ({
+  grant: t("设为管理员", "Make administrator"),
+  revoke: t("取消管理员", "Remove administrator"),
+  disable: t("禁用账号", "Disable account"),
+})[kind];
+
+function More({user, busy, lock, actions, select, change, tokens, enable}: {
+  user: Profile; busy: boolean; lock?: string; actions?: readonly UserRowAction[];
+  select: (selection: Selection) => void; change: (target: Change) => void; tokens: () => void; enable: () => void;
+}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const lang = currentLanguage();
+  const title = t(user.name + "的更多操作", "More actions for " + user.name);
+  const role = user.is_admin ? "revoke" : "grant";
+  const roleLock = lock || (user.disabled ? t("账号已禁用", "Account disabled") : undefined);
+  useLayoutEffect(() => {
+    if (open) menu.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({preventScroll:true});
+  }, [open, actions]);
+  function choose(run?: () => void) {
+    setOpen(false);
+    anchor.current?.focus({preventScroll:true});
+    run?.();
+  }
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Tab") return choose();
+    const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+    const i = options.indexOf(document.activeElement as HTMLButtonElement);
+    const next = {ArrowUp: i-1, ArrowDown: i+1, Home: 0, End: options.length-1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    options[(next + options.length) % options.length]?.focus();
+  }
+  return <>
+    <button type="button" className="secondary ghost" ref={anchor} disabled={busy} aria-label={title} aria-haspopup="menu" aria-expanded={open}
+      onKeyDown={event => { if (event.key === "ArrowDown") {event.preventDefault(); setOpen(true);} }}
+      onClick={() => setOpen(!open)}>{t("更多", "More")}<ChevronDown aria-hidden /></button>
+    {open && <Popover className="ops-user-menu" anchor={anchor} label={title} placement="below" autoFocus={false} close={() => setOpen(false)}>
+      <div ref={menu} role="menu" aria-label={title} className="agent-menu" onKeyDown={navigate}>
+        <button role="menuitem" disabled={!!roleLock} title={roleLock} onClick={() => choose(() => change({user, kind:role}))}>{changeTitle(role)}</button>
+        {actions?.map(a => <button role="menuitem" key={a.id} onClick={() => choose(() => select({action:a.id, user, opener:anchor.current!, scroll:anchor.current!.closest('main')?.scrollTop ?? 0}))}>{a.label[lang]}</button>)}
+        <hr />
+        {!user.disabled && <button role="menuitem" onClick={() => choose(tokens)}>{t("访问令牌", "Tokens")}</button>}
+        <button role="menuitem" disabled={!!lock} title={lock} className={user.disabled ? undefined : "danger"}
+          onClick={() => choose(user.disabled ? enable : () => change({user, kind:"disable"}))}>
+          {user.disabled ? t("启用账号", "Enable account") : changeTitle("disable")}
+        </button>
+      </div>
+    </Popover>}
+  </>;
+}
+
+export function UsersPanel({client, profile, onError, notify, rowActions}: PanelProps & {
+  profile: Profile; rowActions?: readonly UserRowAction[];
+}) {
   const [page, setPage] = useState({users: [] as Profile[], total: 0, offset: 0});
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [create, setCreate] = useState(false);
-  const [target, setTarget] = useState<Profile>();
+  const [selection, select] = useState<Selection>();
+  const action = rowActions?.find(a => a.id === selection?.action);
+  const closeAction = useCallback(() => {
+    select(undefined);
+    if (selection) requestAnimationFrame(() => {
+      const main = selection.opener.closest("main");
+      if (main) main.scrollTop = selection.scroll;
+      selection.opener.focus({preventScroll:true});
+    });
+  }, [selection]);
+  useLayoutEffect(() => {
+    if (selection && !action) closeAction();
+    else if (selection) {
+      const main = selection.opener.closest("main");
+      if (main) main.scrollTop = 0;
+    }
+  }, [selection, action, closeAction]);
+  const [target, setTarget] = useState<Change>();
   const [tokenUser, setTokenUser] = useState<Profile>();
   const load = useCallback(async (offset: number) => {
     setBusy(true);
-    try { setPage(await client.request<typeof page>(`${path}?limit=${limit}&offset=${offset}`)); }
-    catch (error) { onError(error); }
+    try {
+      setPage(await client.request<typeof page>(`${path}?limit=${limit}&offset=${offset}`));
+    } catch (error) { onError(error); }
     finally { setBusy(false); }
   }, [client, onError]);
   useEffect(() => { void load(0); }, [load]);
   async function save(id: string, data: object) {
+    if (busy) return;
     setBusy(true);
     try {
-      await writeJSON(client, path, id, data);
-      setCreate(false); setTarget(undefined);
+      const updated = await writeJSON<Profile>(client, path, id, data);
+      if (id && updated?.id === id) {
+        setPage(previous => ({...previous, users:previous.users.map(user => user.id === id ? updated : user)}));
+      }
+      setCreate(false);
       notify(id ? t("账号已更新", "Account updated") : t("账号已开通", "Account created"));
+      if (!id) setQuery("");
       await load(id ? page.offset : 0);
-    } catch (error) { onError(error); }
-    finally { setBusy(false); }
+    } catch (error) {
+      onError(error);
+      // Session revocation can fail after a write. Reconcile without guessing the role.
+      if (id && (!(error instanceof AccountError) || error.status === 409 || error.status >= 500)) await load(page.offset);
+    } finally { setTarget(undefined); setBusy(false); }
   }
   const add = t("开通账号", "Create account");
-  const disable = t("禁用", "Disable");
+  const search = t("搜索本页姓名或联系方式", "Search this page by name or contact");
   const headers = [t("用户", "User"), t("联系方式", "Contact"), t("角色", "Role"), t("状态", "Status"), t("操作", "Actions")];
-  return <>
+  // The API is paged. A single administrator on a partial page need not be the last one.
+  const soleAdmin = page.total === page.users.length && page.users.filter(u => u.is_admin && !u.disabled).length === 1;
+  const term = query.trim().toLowerCase();
+  const users = page.users.filter(user => !term || [user.name,user.email,user.phone].some(value => value?.toLowerCase().includes(term)));
+  const list = <>
     <PageHeader loading={busy} title={t("用户管理", "Users")} actions={<>
+      <label className="task-search"><Search aria-hidden /><input type="search" placeholder={search} aria-label={search}
+        value={query} onChange={event=>setQuery(event.target.value)} /></label>
       <Refresh disabled={busy} onClick={() => void load(page.offset)} />
-      <Button appearance="primary" icon={<Plus />} onClick={() => setCreate(true)}>{add}</Button>
+      <Button appearance="primary" icon={<Plus />} disabled={busy && !create} onClick={() => setCreate(true)}>{add}</Button>
     </>} />
-    {page.users.length ? <ResponsiveTable headers={headers}>{page.users.map(user => <tr key={user.id}>
-      <td data-label={headers[0]}>{user.name}</td><td data-label={headers[1]}>{user.email || user.phone}</td>
-      <td data-label={headers[2]}>{user.is_admin ? t("管理员", "Administrator") : t("用户", "User")}</td>
-      <td data-label={headers[3]}><Status active={!user.disabled}>{user.disabled ? t("已禁用", "Disabled") : t("正常", "Active")}</Status></td>
-      <td data-label={headers[4]} className="action-cell">
-        {!user.disabled && <Button appearance="quiet" disabled={busy} onClick={() => setTokenUser(user)}>{t("访问令牌", "Tokens")}</Button>}
-        <Button disabled={busy || user.id === profile.id} onClick={() => user.disabled ? void save(user.id, {disabled: false}) : setTarget(user)}>{user.disabled ? t("启用", "Enable") : disable}</Button>
-      </td>
-    </tr>)}</ResponsiveTable> : <EmptyList loading={busy} text={t("暂无用户", "No users")} />}
+    {users.length ? <ResponsiveTable headers={headers}>{users.map(user => {
+      const self = user.id === profile.id;
+      const lock = soleAdmin && user.is_admin && !user.disabled ? t("需保留一名启用的管理员", "Keep at least one active administrator") :
+        self ? t("不能更改自己的权限或禁用自己", "You cannot change your own role or disable your account") : undefined;
+      return <tr key={user.id}>
+        <td data-label={headers[0]}><div className="ops-user"><span aria-hidden>{Array.from(user.name || "")[0]}</span>
+          {user.name}{self && <small>{t("我", "You")}</small>}</div></td>
+        <td data-label={headers[1]}>{user.email || user.phone || "—"}</td>
+        <td data-label={headers[2]}>{user.is_admin ? t("管理员", "Administrator") : t("用户", "User")}</td>
+        <td data-label={headers[3]}><Status active={!user.disabled}>{user.disabled ? t("已禁用", "Disabled") : t("正常", "Active")}</Status></td>
+        <td data-label={headers[4]} className="action-cell">
+          <More key={user.sub} user={user} busy={busy && !target} lock={lock} actions={user.sub?.trim() ? rowActions : undefined}
+            select={select} change={setTarget} tokens={() => setTokenUser(user)} enable={() => void save(user.id, {disabled:false})} />
+        </td>
+      </tr>;
+    })}</ResponsiveTable> : <EmptyList loading={busy} text={term ? t("本页没有匹配的用户", "No matches on this page") : t("暂无用户", "No users")} />}
     {page.total > limit && <div className="ops-pages">
-      <Button disabled={!page.offset || busy} onClick={() => void load(page.offset - limit)}>{t("上一页", "Previous")}</Button>
+      <Button disabled={!page.offset || busy} onClick={() => {setQuery(""); void load(page.offset - limit);}}>{t("上一页", "Previous")}</Button>
       {1 + page.offset / limit} / {Math.ceil(page.total / limit)}
-      <Button disabled={page.offset + limit >= page.total || busy} onClick={() => void load(page.offset + limit)}>{t("下一页", "Next")}</Button>
+      <Button disabled={page.offset + limit >= page.total || busy} onClick={() => {setQuery(""); void load(page.offset + limit);}}>{t("下一页", "Next")}</Button>
     </div>}
+  </>;
+  return <>
+    <div hidden={!!action} style={action ? undefined : {display:"contents"}}>{list}</div>
+    {selection && action && <action.Dialog subject={selection.user.sub!} name={selection.user.name} email={selection.user.email} lang={currentLanguage()} close={closeAction} />}
     {create && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={add} close={() => setCreate(false)} dismissible={!busy}
       onSubmit={event => {
         event.preventDefault();
@@ -64,9 +166,13 @@ export function UsersPanel({client, profile, onError, notify}: PanelProps & {pro
       <Field label={t("邮箱", "Email")}><input required type="email" name="email" /></Field>
     </Modal>}
     {tokenUser && <UserTokens user={tokenUser} client={client} notify={notify} onError={onError} close={() => setTokenUser(undefined)} />}
-    <ConfirmDialog open={!!target} busy={busy} title={t("禁用账号", "Disable account")} confirmLabel={disable}
-      detail={t(`禁用后，${target?.name} 将无法登录。`, `${target?.name} will no longer be able to sign in.`)}
-      onCancel={() => setTarget(undefined)} onConfirm={() => target && void save(target.id, {disabled: true})} />
+    {target && <ConfirmDialog open busy={busy} title={changeTitle(target.kind)} confirmLabel={changeTitle(target.kind)}
+      danger={target.kind !== "grant"}
+      detail={target.kind === "disable" ? t(`禁用后，${target.user.name} 将无法登录。`, `${target.user.name} will no longer be able to sign in.`) :
+        target.kind === "grant" ? t(`确认将 ${target.user.name} 设为管理员？`, `Make ${target.user.name} an administrator?`) :
+        t(`取消 ${target.user.name} 的管理员权限？对方将立即下线。`, `Remove administrator access for ${target.user.name}? They will be signed out immediately.`)}
+      onCancel={() => setTarget(undefined)}
+      onConfirm={() => void save(target.user.id, target.kind === "disable" ? {disabled:true} : {is_admin:target.kind === "grant"})} />}
   </>;
 }
 

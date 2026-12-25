@@ -5,12 +5,19 @@
 	};
 	"objectVersion" = 56;
 	 "objects" = {
+        D88904000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatLoginTests.swift; sourceTree = "<group>"; };
+        D88905000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatAdmissionTests.swift; sourceTree = "<group>"; };
         D88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicsTests.swift; sourceTree = "<group>"; };
         D85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleTests.swift; sourceTree = "<group>"; };
         E50300000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceTests.swift; sourceTree = "<group>"; };
+        D88904000000000000000002 = { isa = PBXBuildFile; fileRef = D88904000000000000000001; };
+        D88905000000000000000002 = { isa = PBXBuildFile; fileRef = D88905000000000000000001; };
         D88000000000000000000002 = { isa = PBXBuildFile; fileRef = D88000000000000000000001; };
         D85800000000000000000002 = { isa = PBXBuildFile; fileRef = D85800000000000000000001; };
         E50300000000000000000002 = { isa = PBXBuildFile; fileRef = E50300000000000000000001; };
+        C88901000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatAdmission.swift; sourceTree = "<group>"; };
+        C88902000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatLogin.swift; sourceTree = "<group>"; };
+        C88903000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatLoginView.swift; sourceTree = "<group>"; };
         C88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Topics.swift; sourceTree = "<group>"; };
         B88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicViews.swift; sourceTree = "<group>"; };
         C85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleEditor.swift; sourceTree = "<group>"; };
@@ -20,6 +27,9 @@
         E50500000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
         E50600000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreCanvas.swift; sourceTree = "<group>"; };
         E50400000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceViewer.swift; sourceTree = "<group>"; };
+        C88901000000000000000002 = { isa = PBXBuildFile; fileRef = C88901000000000000000001; };
+        C88902000000000000000002 = { isa = PBXBuildFile; fileRef = C88902000000000000000001; };
+        C88903000000000000000002 = { isa = PBXBuildFile; fileRef = C88903000000000000000001; };
         C88000000000000000000002 = { isa = PBXBuildFile; fileRef = C88000000000000000000001; };
         B88000000000000000000002 = { isa = PBXBuildFile; fileRef = B88000000000000000000001; };
         C85800000000000000000002 = { isa = PBXBuildFile; fileRef = C85800000000000000000001; };
@@ -305,6 +315,9 @@
                 "BB0000000000000000000015",
                 "BB0000000000000000000017",
                 "BB0000000000000000000019",
+                C88901000000000000000001,
+                C88902000000000000000001,
+                C88903000000000000000001,
                 C88000000000000000000001,
                 B88000000000000000000001,
                 C85800000000000000000001,
@@ -361,6 +374,8 @@
 				DC7130000000000000000003,
 				DC7680000000000000000003,
                 DC7130000000000000000005,
+				D88904000000000000000001,
+				D88905000000000000000001,
 				D88000000000000000000001,
 				D85800000000000000000001,
 				E50300000000000000000001,
@@ -588,6 +603,9 @@
                 DC7130000000000000000008,
                 DB7130000000000000000002,
                 DB7550000000000000000002,
+                C88901000000000000000002,
+                C88902000000000000000002,
+                C88903000000000000000002,
                 C88000000000000000000002,
                 B88000000000000000000002,
                 C85800000000000000000002,
@@ -702,6 +720,8 @@
 				DC8140000000000000000004,
 				DC7130000000000000000004,
 				DC7680000000000000000004,
+				D88904000000000000000002,
+				D88905000000000000000002,
 				D88000000000000000000002,
 				D85800000000000000000002,
 				E50300000000000000000002,

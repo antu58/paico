@@ -1,5 +1,8 @@
+import {SeatGate} from "./components/SeatGate";
+import type {SeatView} from "./api/seats";
+import {WindowBar} from "./components/WindowControls";
 import {CreateHostedPai,PaiSetup} from "./components/PaiSetup";
-import {canSubmitChat,hostExtensions} from "./api/hostMode";
+import {canSubmitChat,hostExtensions,seatSubscription} from "./api/hostMode";
 import {ModelWriters,modelWriters} from "./components/ModelPicker";
 import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
@@ -92,7 +95,7 @@ import { Empty, IconButton } from "./components/ui";
 import { Drawer, Popover, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
-import { useLanguagePreference, useThemePreference, type Lang } from "./preferences";
+import { currentLanguage, useLanguagePreference, useThemePreference, type Lang } from "./preferences";
 import { useSystemFavicon } from "./app-icon";
 
 import {
@@ -146,6 +149,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const noticeError = (message: string) => showToast(message, {tone: "error"});
   const requestDeviceSync = useRef<((join?:boolean) => void) | undefined>(undefined);
   const [state, setState] = useState<Workspace | null>(null);
+  const [gate,setGate]=useState<SeatView>();
   const [readyAccount,setReadyAccount]=useState<string>();
   const workspaceRef=useRef(state);
   workspaceRef.current=state;
@@ -212,7 +216,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   const visibleChatRef = useRef<string|null>(null);
   useEffect(()=>{
-    if(api.mode!=="remote" || !state?.account || !authIdentity()) return;
+    if(api.mode!=="remote" || !state?.account || state.offline || !authIdentity()) return;
     const identity=authIdentity();
     const platform=desktop?"desktop":"web";
     let options;
@@ -252,7 +256,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       for(const name of ["blur","online"])window.removeEventListener(name,update);
       window.removeEventListener("pagehide",stop);window.removeEventListener("pageshow",resume);
     };
-  },[state?.account?.user_id,desktopAuthState.status]);
+  },[state?.account?.user_id,state?.offline,desktopAuthState.status]);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
@@ -419,7 +423,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=()=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);void load();};
+    const clear=(reload=true)=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);if(reload)void load();};
+    const unbind=api.seats?.listen({
+      changed:setGate,restrict:()=>clear(false),activate:()=>void load(),verify:()=>clear(),
+      evicted:afterDrain=>noticeError(currentLanguage()==="zh"
+        ? afterDrain?"当前任务已完成，这台设备已退出登录。":"你已从另一台设备退出了此处的登录。"
+        : afterDrain?"Task finished. This device has been signed out.":"You were signed out from another device."),
+    });
     let previousAuth=getDesktopAuthState(),recoveringSameAccount=false,sameAccount=false;
     const authChanged=()=>{
       const current=getDesktopAuthState();
@@ -438,6 +448,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     window.addEventListener("skiff:auth-state-changed",authChanged);
     authChanged();
     const cleared=()=>{
+      api.seats?.reset();
       if(desktop&&isDesktopAuthRestoring()&&sameAccount){
         authEpoch.current++;revision.current++;localTurns.abort();nodeApi.clear();updateLiveChats(new Map());
         setState(previous=>previous?.account?{...previous,offline:true}:previous);
@@ -446,6 +457,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     window.addEventListener("skiff:auth-cleared",cleared);
     const restored=()=>{
+      api.seats?.reset();
       if(desktop&&recoveringSameAccount){
         authEpoch.current++;revision.current++;
         void load();
@@ -453,7 +465,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
     window.addEventListener("skiff:auth-restored",restored);
     void load();
-    return () => {stop();window.removeEventListener("skiff:auth-state-changed",authChanged);window.removeEventListener("skiff:auth-cleared",cleared);window.removeEventListener("skiff:auth-restored",restored);localTurns.abort();};
+    return () => {stop();unbind?.();window.removeEventListener("skiff:auth-state-changed",authChanged);window.removeEventListener("skiff:auth-cleared",cleared);window.removeEventListener("skiff:auth-restored",restored);localTurns.abort();};
   }, []);
   async function retryAuth() {
     if(reconnectFlight.current)return;
@@ -778,6 +790,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       let data = await (recover?api.sync?.({domains:["nodes"]})??api.load():api.load(undefined,shell=>{
         if(epoch===authEpoch.current)setState(previous=>previous?.account ? previous : shell);
       }));
+      if(api.seats?.blocked)return;
       if (epoch === authEpoch.current && api.mode === "remote" && !afterLogin && !data.account && api.auth?.trySilentLogin) {
         if (await api.auth.trySilentLogin()) return;
       }
@@ -1704,6 +1717,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     </>
   );
+  if(gate&&api.seats){
+    const chrome=desktop?.windowChrome;
+    return <div data-auth-state="pending" style={chrome?.immersive?{"--titlebar-height":chrome.titleBarHeight+"px"} as CSSProperties:undefined}>
+      <WindowBar bridge={desktop} lang={lang}/>
+      <SeatGate key={gate.seat.attempt_id} lang={lang} {...gate}
+        subscription={seatSubscription}
+        swap={api.seats.swap} cancel={api.seats.cancel} refresh={api.seats.refresh}/>
+    </div>;
+  }
   if (!state)
     return (<>
       <div className="loading-screen">

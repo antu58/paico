@@ -65,6 +65,7 @@ type Kernel struct {
 	nightly          map[string]*upkeep
 	prefixes         map[string]memoryPrefix
 	draining         bool
+	seatDrain        bool
 }
 
 func nonce() string { var b [16]byte; _, _ = rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -91,6 +92,12 @@ func NewKernel(ctx context.Context, state, service, user, node, generation strin
 		}
 	})
 	return k, nil
+}
+
+func (k *Kernel) SeatDrain(active bool) {
+	k.mu.Lock()
+	k.seatDrain = active
+	k.mu.Unlock()
 }
 
 // Already accepted offers can still start. A turn remains active through
@@ -330,7 +337,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	case protocol.UpkeepResult:
 		k.applyNight(m, p)
 	case protocol.TurnOffer:
-		if k.draining {
+		if k.draining || k.seatDrain {
 			k.reply(m, protocol.TurnReady, protocol.TurnReadyPayload{Code: protocol.CodeHostInitializing})
 			return true
 		}

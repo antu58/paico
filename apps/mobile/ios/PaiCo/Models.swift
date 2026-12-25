@@ -5,6 +5,7 @@ struct Account: Codable, Equatable {
     var user_id: String
     var name: String? = nil
     var email: String? = nil
+    var seat: Seat? = nil
 }
 struct UserProfile: Codable, Equatable {
     var user_id: String
