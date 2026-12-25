@@ -71,10 +71,12 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 
 func TestWorkspaceWindow(t *testing.T) {
 	f := newCollaborationFixture(t)
+	var other string
 	for n := 0; n < 20; n++ {
 		s, count := f.origin, 64
 		if n > 0 {
 			s = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+			other = s
 			count = 4
 		}
 		exec(f.ctx, f.a.db, "UPDATE bot_sessions SET activated_at=now() WHERE id=$1", s)
@@ -134,6 +136,36 @@ func TestWorkspaceWindow(t *testing.T) {
 	deleted := call(f.a.workspaceDelta, base+"&message_limit=48")
 	if count(deleted) != 0 || !strings.Contains(string(mustJSON(deleted)), mid.(string)) {
 		t.Fatal("missing tombstone")
+	}
+
+	// A cold notification list needs the original card, not the rest of this chat.
+	pending := id()
+	tx(f.ctx, f.a.db, func(tr *sql.Tx) {
+		card := map[string]any{"kind": "workspace-action", "title": "Review"}
+		task := f.a.decisionTask(f.ctx, tr, f.a.calls[f.sender], "Review", card)
+		insertDecision(f.ctx, tr, f.p.UserID, f.origin, f.turn, task, pending, "Review", card, nil, nil)
+		card["expires_at"] = time.Now().Add(-time.Minute)
+		insertDecision(f.ctx, tr, f.p.UserID, f.origin, f.turn, task, id(), "Expired", card, nil, nil)
+	})
+	background := func() []any {
+		snapshot := call(f.a.workspaceSnapshot, "/workspace?message_limit=30&history_id="+other)
+		for _, raw := range snapshot["sessions"].([]any) {
+			row := raw.(map[string]any)
+			if row["id"] == f.origin && row["history_pending"] == true {
+				messages, _ := row["messages"].([]any)
+				return messages
+			}
+		}
+		t.Fatal("background history no longer deferred")
+		return nil
+	}
+	messages := background()
+	if len(messages) != 1 || messages[0].(map[string]any)["id"] != pending || messages[0].(map[string]any)["question_card"] == nil {
+		t.Fatal("expected only the outstanding decision in the background chat")
+	}
+	tx(f.ctx, f.a.db, func(tr *sql.Tx) { settleDecision(f.ctx, tr, f.p.UserID, f.origin, pending, "canceled", nil) })
+	if len(background()) != 0 {
+		t.Fatal("settled decision still present")
 	}
 }
 

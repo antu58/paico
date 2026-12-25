@@ -9,6 +9,7 @@
 - [自动] `tests/workspace/e2e/verify_events.py` 在隔离 Docker 栈验证 JetStream 业务事实事件初始化与幂等消费，重复运行无副作用。
 - [自动] `tests/workspace/api/verify_notifications.py` 与 `tests/workspace/api/verify_browser_presence.py` 验证独立 SSE 事件流、按 `notice_id` 去重及 Web/桌面 60 秒真人活跃看屏静默租约。
 - [自动] `tests/workspace/api/verify_push.py` 验证推送设备注册/心跳/注销、角色隔离（200/403/401）及禁用态合成密钥无明文回显。
+- [自动] `TestWorkspaceWindow` 冷启动指定其他会话时，未加载历史的会话仅附带本会话仍有效的待决原卡，保留 `history_pending`。原卡可从通知定位，处理后重读不再携带，不夹带普通历史或已失效卡。
 - [自动] `TestNoticeGroupingAndTwoMinuteFallback` 待处理原卡与主人可见派派消息同轮合并且卡优先，静默卡两分钟仍待决只向手机补推一次。
 - [自动] `TestVisibilityLeaseRejectsOldSceneAndIdleInput` 旧场景与超 60 秒未活跃租约被拒绝，不能静默真实待决提醒。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
