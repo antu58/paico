@@ -543,7 +543,7 @@ private fun PhoneChatHeader(model: AppModel, member: Bot, conversation: Conversa
             }
         },
         navigationIcon = { LinearIconAction("‹", model.t("返回列表", "Back to list"), onBack) },
-        actions = { LinearIconAction("ⓘ", model.t("详情", "Details"), Modifier.testTag("phone-member-details"), onClick = onDetails) }
+        actions = { LinearIconAction("⋯", model.t("详情", "Details"), Modifier.testTag("phone-member-details"), onClick = onDetails) }
     )
 }
 

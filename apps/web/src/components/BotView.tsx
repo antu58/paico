@@ -900,7 +900,7 @@ export function BotView({
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
               onClick={() => setPanel(!panel)}
             >
-              {panel ? (
+              {!desktop ? <MoreHorizontal size={21}/> : panel ? (
                 <PanelRightClose size={19} />
               ) : (
                 <PanelRightOpen size={19} />

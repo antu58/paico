@@ -1661,6 +1661,7 @@ struct SessionTabBar: View {
     var body: some View {
         let main = self.main
         let topics = tabs.wrappedValue.entries.filter { $0.botID == active.botID && $0 != main }
+        let phoneStrip = compact && UIDevice.current.userInterfaceIdiom == .phone && main != nil && !topics.isEmpty
         HStack(spacing: 3) {
             if let main, !compact || !topics.isEmpty {
                 tab(main, title: p.text("主会话", "Main"), fixed: true)
@@ -1687,6 +1688,11 @@ struct SessionTabBar: View {
                 .frame(height: 44)
             }
         }
+        .padding(.horizontal, compact ? 8 : 0)
+        .background(alignment: .bottom) {
+            if phoneStrip { LinearDivider() }
+        }
+        .padding(.bottom, phoneStrip ? 6 : 0)
         .onChange(of: active, initial: true) {
             if tabs.wrappedValue.active != active { tabs.wrappedValue.open(active) }
             seed()

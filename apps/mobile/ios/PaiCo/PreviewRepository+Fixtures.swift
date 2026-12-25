@@ -316,6 +316,10 @@ extension PreviewRepository {
             if let i = state.conversations.firstIndex(where: { $0.id == "pattern-read" }) {
                 state.conversations[i].title = state.preferences.text("同步本周各端品牌名称、入口调整和验收结论", "Review weekly branding updates and release acceptance notes")
             }
+            if let i = state.conversations.firstIndex(where: { $0.id == "pattern-unread" }) {
+                let item = state.preferences.text("评审记录", "Review notes")
+                state.conversations[i].messages = [.init(user: false, content: (1...60).map { "- \(item) \($0)" }.joined(separator: "\n"))]
+            }
             state.setDraftText("Draft", sessionID: "pattern-unread")
             state.setDraftText("Draft", sessionID: "pattern-manager-read")
         }

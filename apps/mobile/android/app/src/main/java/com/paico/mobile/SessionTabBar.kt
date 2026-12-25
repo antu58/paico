@@ -190,4 +190,5 @@ internal fun SessionTabStrip(model: AppModel, phone: Boolean, onSelect: (Selecti
             }
         }
     }
+    if (phone) HorizontalDivider(Modifier.padding(bottom = 6.dp), color = linear.hairline)
 }
