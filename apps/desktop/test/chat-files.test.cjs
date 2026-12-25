@@ -46,6 +46,12 @@ test('validates path scope, type, existence and node before reveal', t => {
   fs.writeFileSync(file, 'local');
   assert.equal(revealChatPath(file, device.node_id, device.node_id), file);
   assert.equal(revealChatPath(root, device.node_id, device.node_id), root);
+  assert.throws(() => revealChatPath(missing, device.node_id, device.node_id), /NOT_FOUND/);
+  if(process.platform!=="win32"){
+    const link=join(root,"link");
+    fs.symlinkSync(file,link);
+    assert.throws(() => revealChatPath(link, device.node_id, device.node_id), /ACCESS_REVOKED/);
+  }
   for (const path of ['relative', null, `${file}\0`, `${file}\n`, missing]) {
     assert.throws(() => revealChatPath(path, device.node_id, device.node_id));
   }

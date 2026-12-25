@@ -32,7 +32,7 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 				} else {
 					reply.Transfer = m.Transfer
 				}
-			case "inspect", "read", "remove":
+			case "inspect", "read", "remove", "reveal":
 				reply.Error = d.resourceSource(m, &reply)
 			default:
 				reply.Error = d.resourceTarget(m, &reply)
@@ -179,7 +179,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if stamp == "" {
 		return "ACCESS_REVOKED"
 	}
-	if size > protocol.MaxCloudUploadBytes {
+	if size > protocol.ResourceFileLimit(name) || r.Op == "remove" && size > protocol.MaxCloudUploadBytes {
 		return "TOO_LARGE"
 	}
 	if r.Op != "inspect" && r.Identity != stamp {
@@ -193,6 +193,12 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		}
 		out.Resource = &protocol.ResourceRPC{Identity: stamp, Chunks: chunks}
 		out.Transfer = &protocol.Transfer{FileName: name, FileSize: size, SHA256: sum}
+	case "reveal":
+		if c.shared != nil || c.folders == nil || !validID.MatchString(m.RequestID) {
+			return "ACCESS_REVOKED"
+		}
+		out.Resource = &protocol.ResourceRPC{Identity: stamp}
+	case "stat": // Local ticket redemption only; no content or new ticket.
 	case "read":
 		if r.Offset < 0 || r.Offset >= size || r.Offset%transferChunk != 0 {
 			return "FILE_CHANGED"
@@ -210,6 +216,8 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 			_ = c.shared.report(d.ctx, c, d.resourceToken)
 		}
 		return ""
+	default:
+		return "ACCESS_REVOKED"
 	}
 	if !allowed() {
 		out.Data = nil
@@ -220,6 +228,11 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if now, _ := resourceStamp(f); now != stamp {
 		out.Data = nil
 		return "FILE_CHANGED"
+	}
+	if r.Op == "reveal" {
+		c.folders.Lock()
+		c.folders.reveal = localReveal{m.RequestID, time.Now().Add(15 * time.Second), *r}
+		c.folders.Unlock()
 	}
 	return ""
 }

@@ -149,6 +149,55 @@ func TestResourceCloudPeer(t *testing.T) {
 	}
 }
 
+func TestResourceReveal(t *testing.T) {
+	base := testDir(t, t.TempDir())
+	d := &deviceOperations{config: config{StateDir: t.TempDir()}, ctx: t.Context()}
+	grantFixture(t, &d.config, base)
+	path := filepath.Join(base, "movie.mp4")
+	if err := os.WriteFile(path, []byte("movie"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, protocol.MaxCloudUploadBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	r := &protocol.ResourceRPC{Op: "inspect", Path: path, Root: base}
+	var reply protocol.Message
+	call := func(want string) {
+		t.Helper()
+		reply = protocol.Message{}
+		if got := d.resourceSource(protocol.Message{RequestID: strings.Repeat("a", 32), Resource: r}, &reply); got != want {
+			t.Fatalf("%s: %q, want %q", r.Op, got, want)
+		}
+	}
+	call("")
+	r.Op, r.Identity = "reveal", reply.Resource.Identity
+	call("")
+	if reply.Resource == nil || reply.Resource.Path != "" || len(reply.Data) > 0 {
+		t.Fatal("path or data over network")
+	}
+	ticket := strings.Repeat("a", 32)
+	if d.config.takeReveal("wrong") != "" || d.config.takeReveal(ticket) != path || d.config.takeReveal(ticket) != "" {
+		t.Fatal("reveal ticket binding or replay")
+	}
+	call("")
+	if err := d.config.changeFolders(nil, base); err != nil {
+		t.Fatal(err)
+	}
+	if d.config.takeReveal(ticket) != "" {
+		t.Fatal("revoked ticket")
+	}
+	grantFixture(t, &d.config, base)
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	call("NOT_FOUND")
+	if err := os.Symlink(path+".old", path); err == nil {
+		call("ACCESS_REVOKED")
+	}
+	r.Path = filepath.Join(filepath.Dir(base), "outside")
+	call("ACCESS_REVOKED")
+}
+
 func TestResourceSourceIdentity(t *testing.T) {
 	base := testDir(t, t.TempDir())
 	d := &deviceOperations{config: config{StateDir: t.TempDir()}, ctx: t.Context()}

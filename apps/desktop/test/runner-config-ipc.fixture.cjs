@@ -101,6 +101,11 @@ async function check(window){
   shell.showItemInFolder=path=>{revealed=path;};
   child.stdin.on("data",line=>{
     const r=JSON.parse(String(line)).folders;if(!r)return;
+    if(r.action==="reveal"){
+      const path=join(first,"notes.txt");
+      const ok=r.paths[0]==="d".repeat(32)&&selected.has(path);
+      return child.stdout.write("SKIFF_FOLDERS "+JSON.stringify({id:r.id,ok,paths:[path]})+"\n");
+    }
     if(r.action==="add") folders.push(...r.paths);
     if(r.action==="remove") folders.splice(folders.indexOf(r.paths[0]),1);
     if(r.action==="select")r.paths.forEach(path=>selected.add(path));
@@ -126,6 +131,17 @@ async function check(window){
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file,first]});
     await invoke("pickChatFiles");
     await invoke("revealLocalFile",file,status.node_id);
+    assert.equal(revealed,file);
+    revealed=undefined;
+    const reveal=(id="b".repeat(32),node=status.node_id)=>invoke("revealResourceFile","a".repeat(32),id,node);
+    await assert.rejects(reveal(undefined,"other"),/NOT_LOCAL/);
+    await assert.rejects(reveal("../notes.txt"),/ACCESS_REVOKED/);
+    await assert.rejects(reveal("c".repeat(32)),/NOT_FOUND/);
+    selected.clear();
+    await assert.rejects(reveal(),/ACCESS_REVOKED/);
+    assert.equal(revealed,undefined);
+    selected.add(file);
+    assert.equal(await reveal(),undefined);
     assert.equal(revealed,file);
     await assert.rejects(invoke("revealLocalFile",first,status.node_id));
   }

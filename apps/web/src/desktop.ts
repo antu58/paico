@@ -42,6 +42,7 @@ export interface DesktopBridge {
   pickChatFiles?(): Promise<ChatFileSelection>;
   inspectLocalPaths?(files: File[]): Promise<ChatFileSelection>;
   revealLocalFile?(path: string, nodeId: string): Promise<void>;
+  revealResourceFile?(cardId: string, fileId: string, nodeId: string): Promise<void>;
   readonly appVersion?: string;
   readonly appBuild?: number;
   readonly windowChrome?: { platform: string; immersive: boolean; titleBarHeight: number; controlsSide: "left" | "right" | "none"; customWindowControls?: boolean; insetLeft: number; insetRight: number };
