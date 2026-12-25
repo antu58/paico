@@ -106,7 +106,7 @@ func concurrentDesktopWorkers(t *testing.T, legacy bool) {
 	a.nodesMu.Lock()
 	n = a.nodes[nodeKey(p.UserID, "desk")]
 	a.nodesMu.Unlock()
-	if n == nil || n.host == nil {
+	if n == nil || n.host == nil || !n.nativeExecution {
 		t.Fatal("missing Host v1")
 	}
 	for _, count := range []int{2, 4, 2} {
@@ -117,7 +117,7 @@ func concurrentDesktopWorkers(t *testing.T, legacy bool) {
 		}
 		for _, w := range workers {
 			exec(ctx, a.db, `INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path) VALUES($1,$2,$3,'desk','codex','fixture',$4)`, p.UserID, w, bot, filepath.Join(root, w))
-			must(n.send(protocol.Message{Type: "dispatch", Job: &protocol.Job{ID: w, UserID: p.UserID, BotID: bot, NodeID: "desk", Engine: "codex", Path: filepath.Join(root, w), Task: "fixture"}}))
+			must(n.send(protocol.Message{Type: "dispatch", Job: &protocol.Job{NativeExecution: true, ID: w, UserID: p.UserID, BotID: bot, NodeID: "desk", Engine: "codex", Path: filepath.Join(root, w), Task: "fixture"}}))
 		}
 		for _, w := range workers {
 			queueEventually(t, func() bool {

@@ -88,7 +88,7 @@ case "$1" in
  *failure-empty*) echo '{"result":"  "}'; exit 0;;
  *failure-exit*) echo 'never-return' >&2; exit 7;;
  *memory_upkeep*friday*T-123*|*memory_upkeep*T-123*friday*)
- case "$input" in *'SOUL.md'*'MEMORY.md'*'"memory","memory.remember","memory.forget"'*) ;; *) exit 43;; esac
+ case "$input" in *'SOUL.md'*'MEMORY.md'*'"contracts":{"memory":'*'"memory.remember":'*'"memory.forget":'*) ;; *) exit 43;; esac
  case "$input" in
  *'"staged":true'*) echo '{"result":"done"}';;
  *) echo '{"result":"{\"tool\":\"memory.remember\",\"args\":{\"fact\":\"Friday digest\"}}"}';;
@@ -149,7 +149,7 @@ esac
 				t.Fatal("host negotiation")
 			}
 			gen, bot := strings.Repeat("b", 32), strings.Repeat("c", 32)
-			if err := ws.WriteJSON(protocol.Message{Type: "registered", ConnectionID: gen, UserID: c.UserID, NodeID: c.NodeID, HostProtocol: 1}); err != nil {
+			if err := ws.WriteJSON(protocol.Message{Type: "registered", ConnectionID: gen, UserID: c.UserID, NodeID: c.NodeID, NativeExecution: true, HostProtocol: 1}); err != nil {
 				t.Fatal(err)
 			}
 			m := read("heartbeat")

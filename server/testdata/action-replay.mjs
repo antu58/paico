@@ -14,8 +14,10 @@ const seen=new Set(),failures=[],missing="0".repeat(32);
 async function invoke(action,input={},expected=200){
   const res=await fetch(bridge.url,{method:"POST",headers:{Authorization:"Bearer "+grant},
     body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:catalog[action]?.direct?{name:action,arguments:input}:{name:"use_action",arguments:{action,input}}})});
-  const text=(await res.json()).result.content[0].text;
+  const {result}=await res.json();
+  const text=result.content[0].text;
   seen.add(action);
+  if(action.startsWith("remote.")){assert.equal(result.isError,true);return;}
   if(action.startsWith("memory")){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
   if(!text.startsWith("HTTP "+expected+":"))failures.push(action+" expected "+expected+" got "+text.slice(0,100));
   try{return JSON.parse(text.slice(10))}catch{return {}}
@@ -57,6 +59,9 @@ try {
   await invoke("skills.update",{skill_id,content:"new version"});
   await invoke("skills.mount",{skill_id});
   await invoke("skills.unmount",{skill_id});
+  // Only Host projects these aliases; this bridge exposes find_actions and version-independent mcp.* instead.
+  await invoke("remote.find",{query:"weather",offset:0});
+  await invoke("remote.call",{action:`mcp.mcp_${missing}.weather`,version:1,input:{}});
   await invoke("mcp_servers.list");
   await invoke("mcp_servers.create",{name:"Invalid",url:"https://127.0.0.1"},400);
   await invoke("mcp_servers.update",{id:"mcp_"+missing,enabled:false},404);

@@ -31,7 +31,7 @@ func main() {
 	}
 	ctx := context.Background()
 	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true, Managed: true, SupportsChat: true, Status: "ready", Version: "0.117.0"}}
-	conn, reply, err := host.Dial(ctx, os.Args[1], in.Text(), protocol.Message{NodeVersion: protocol.NodeVersion{ClientVersion: "1.0.2", BuildNumber: 1}, UserID: os.Args[2], NodeID: node, Name: "Test desktop", HostProtocol: protocol.HostProtocol, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}})
+	conn, reply, err := host.Dial(ctx, os.Args[1], in.Text(), protocol.Message{NodeVersion: protocol.NodeVersion{ClientVersion: "1.0.2", BuildNumber: 1}, UserID: os.Args[2], NodeID: node, Name: "Test desktop", HostProtocol: protocol.HostProtocol, NativeExecution: true, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}})
 	if err != nil {
 		log.Fatal("device registration failed")
 	}

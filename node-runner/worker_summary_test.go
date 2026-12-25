@@ -293,15 +293,24 @@ printf '%s\n' 'private tool transcript' '{"event":"init","conversation_id":"fixt
 			t.Fatal(err)
 		}
 	}
-	if m := read(); m.Type != "register" || !m.WorkerLiveProgressSupported || m.OSVersion == "" || m.OSVersion != cachedOSVersion() || m.AllowedRepos != nil || m.AgentProbes == nil || !slices.Contains(m.Engines, "agy") {
+	if m := read(); m.Type != "register" || !m.NativeExecution || !m.WorkerLiveProgressSupported || m.OSVersion == "" || m.OSVersion != cachedOSVersion() || m.AllowedRepos != nil || m.AgentProbes == nil || !slices.Contains(m.Engines, "agy") {
 		t.Fatalf("registration: %+v", m)
 	}
-	send(protocol.Message{Type: "registered", NodeID: job.NodeID, UserID: user})
+	send(protocol.Message{Type: "registered", NativeExecution: true, NodeID: job.NodeID, UserID: user})
 	// The initial asynchronous enrichment sends an immediate heartbeat
 	// before the regular liveness ticker.
 	if m := read(); m.Type != "heartbeat" || m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 0 {
 		t.Fatalf("unexpected initial enrichment frame: %+v", m)
 	}
+	legacy := job
+	legacy.ID, legacy.Path = strings.Repeat("9", 32), ""
+	for _, typ := range []string{"dispatch", protocol.WorkerResume} {
+		send(protocol.Message{Type: typ, WorkerID: legacy.ID, Job: &legacy})
+		if m := read(); m.Type != protocol.WorkerResult || m.WorkerID != legacy.ID || m.Failure == nil || m.Failure.Code != "device_update_required" {
+			t.Fatal("unmarked empty path reached execution", m.Type)
+		}
+	}
+	job.NativeExecution = true
 	send(protocol.Message{Type: "dispatch", Job: &job})
 	if m := read(); m.Type != protocol.WorkerRunning || m.WorkerID != worker || m.Log != "" {
 		t.Fatalf("unexpected running frame: %+v", m)

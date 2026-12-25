@@ -384,20 +384,26 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='远端执行完成（正式汇报）'", session)
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
 
+	original := t.TempDir()
+	must(os.WriteFile(original+"/report", []byte("unchanged"), 0600))
 	for _, option := range []string{"retry", "choose_task_directory", "cancel"} {
 		s, tr, w := dispatch("device")
 		read("dispatch")
 		if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
 			t.Fatal("planner")
 		}
+		exec(ctx, db, "UPDATE workers SET local_path=$2 WHERE id=$1", w, original)
 		q := question
 		q.Options = append(q.Options, protocol.WorkerOption{ID: "choose_task_directory", Label: "目录"})
 		exec(ctx, db, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type) SELECT user_id,task_id,task_epoch,id,'system','review.requested' FROM workers WHERE id=$1`, w)
 		must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w}, Question: &workerQuestionWire{WorkerQuestionPayload: q}}))
 		heartbeat()
-		decision(s, w, qidFor(w), option, "/tmp/fixture", 200)
-		if cmd := readCommand(protocol.WorkerCancel); cmd.WorkerID != w || cmd.Job != nil {
+		decision(s, w, qidFor(w), option, t.TempDir(), 200)
+		if cmd := readCommand(protocol.WorkerCancel); cmd.WorkerID != w || cmd.Path != original || cmd.Job != nil {
 			t.Fatal("legacy work could reach CLI")
+		}
+		if b, err := os.ReadFile(original + "/report"); err != nil || string(b) != "unchanged" {
+			t.Fatal("original changed", err)
 		}
 		if !exists(ctx, db, `SELECT FROM workers w JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled' AND NOT s.needs_you AND ($2='cancel' OR w.log_summary LIKE '%重新发起%') AND NOT EXISTS(SELECT FROM worker_commands WHERE worker_id=w.id AND command_type='worker_resume')`, w, option) {
 			t.Fatal(option)

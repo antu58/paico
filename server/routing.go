@@ -124,7 +124,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	for idx := range nodes {
-		if nodes[idx].Online && hardwareDevice(nodes[idx].DeviceType) {
+		if nodes[idx].Online && nodes[idx].DeviceType != "cloud" {
 			a.nodesMu.Lock()
 			n := a.nodes[nodeKey(p.UserID, nodes[idx].ID)]
 			a.nodesMu.Unlock()

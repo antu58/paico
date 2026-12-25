@@ -200,7 +200,7 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 	if m := read(); m.Type != "register" || !m.ProbeAgentsSupported || m.DetectedEngines == nil || slices.Contains(*m.DetectedEngines, "zcode") {
 		t.Fatalf("register: %+v", m)
 	}
-	write(protocol.Message{Type: "registered", NodeID: c.NodeID})
+	write(protocol.Message{Type: "registered", NativeExecution: true, NodeID: c.NodeID})
 	if m := read(); m.Type != "heartbeat" || slices.Contains(*m.DetectedEngines, "zcode") {
 		t.Fatalf("initial heartbeat: %+v", m)
 	}
@@ -218,6 +218,7 @@ fi
 	for id := range requests {
 		write(protocol.Message{Type: protocol.ProbeAgentsRequest, RequestID: id})
 	}
+	j.NativeExecution = true
 	write(protocol.Message{Type: "dispatch", Job: &j})
 	completed := false
 	remaining := len(requests)

@@ -368,6 +368,7 @@ func managedLoop(t *testing.T, independent bool) {
 			h.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
 		} else {
 			m.Capabilities.DeviceType = "desktop"
+			m.NativeExecution = true
 			m.Engines = []string{engine}
 			m.NodeVersion = currentTestNode
 			probe := protocol.AgentProbeStatus{Engine: engine, Found: true, Available: true, Runnable: true, Managed: true, SupportsChat: true, Status: "ready", Version: "2.1.1", Models: []protocol.AgentModelCapability{{ID: "sonnet", IsDefault: true}}}
