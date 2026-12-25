@@ -384,24 +384,29 @@ func managedLoop(t *testing.T, independent bool) {
 		must(c.Send(m))
 		r := readAgentProbeFrame(t, ws)
 		child, cancel := context.WithCancel(ctx)
-		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+		rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == engine }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 			if d.Origin == "pai_setup" {
 				if strings.Contains(string(d.Input), recommended) || len(d.AllowedTools) != 0 {
 					t.Error("setup exposed recommendations or tools")
 				}
-				return string(mustJSON(map[string]any{"soul": "profile", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{recommended}, "recommended_ids": []string{recommended}})), nil, nil
+				return string(mustJSON(map[string]any{"soul": "profile", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{recommended}, "recommended_ids": []string{recommended}})), nil
 			}
 			if independent && engine == "managed" && (d.Provider != "pool-a" || d.Model != "same" || d.Thinking != "medium" || d.Speed != "fast") {
-				return "", nil, errors.New("wrong managed model")
+				return "", errors.New("wrong managed model")
 			}
 			if d.Engine != engine {
-				return "", nil, errors.New("wrong turn engine")
+				return "", errors.New("wrong turn engine")
 			}
 			v, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: mustJSON(map[string]any{"node_id": target, "task": "check files", "need_callback": false})})
 			if err != nil || !v.OK {
-				return "", nil, errors.New("dispatch denied")
+				return "", errors.New("dispatch denied")
 			}
-			return "completed", []host.Change{{Body: "中文周报"}}, nil
+			if d.MemoryMode == "read_write" {
+				if out, e := tool(protocol.ToolCallPayload{Tool: "remember_fact", Args: json.RawMessage(`{"fact":"中文周报"}`)}); e != nil || !out.OK {
+					return "", errors.New("memory denied")
+				}
+			}
+			return "completed", nil
 		}}
 		k, err := host.NewKernel(child, t.TempDir(), srv.URL, p.UserID, node, r.ConnectionID, rt, c.Send)
 		must(err)

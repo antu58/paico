@@ -281,7 +281,7 @@ function scopeChat(body,endpoint){
     body.message=Buffer.from(body.message).subarray(body.handoff_context_bytes).toString("utf8");
     delete body.handoff_context_bytes;
   }
-  body[historyScope]=sha(JSON.stringify([endpoint,scope,body.audience_key,body.owner_worker_memory_save]));
+  body[historyScope]=sha(JSON.stringify([endpoint,scope,body.audience_key]));
 }
 function historyPath(userID,bot,key,body){
   const parts=[userID,"bots",bot,"rpc",key];

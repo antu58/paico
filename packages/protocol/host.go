@@ -227,7 +227,17 @@ type MemoryResultPayload struct {
 	Code           string        `json:"code,omitempty"`
 }
 
-type MemoryChangedPayload struct{}
+const MaxMemoryChanges = 16
+
+func IsMemoryTool(name string) bool {
+	return name == "read_memory_index" || name == "remember_fact" || name == "forget_fact"
+}
+
+type MemoryChangedPayload struct {
+	Added   int `json:"added"`
+	Edited  int `json:"edited"`
+	Removed int `json:"removed"`
+}
 
 type UpkeepContextPayload struct {
 	AfterMessage  string `json:"after_message"`

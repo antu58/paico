@@ -26,7 +26,7 @@ func TestLocallyRejectedSecretSource(t *testing.T) {
 			t.Fatal("unbound hint")
 		}
 	}
-	f.tool(f.sender, "save_memory", map[string]any{"note": value}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": value}, 403)
 	f.fact("SELECT WHERE to_regclass('user_secrets') IS NULL")
 }
 
@@ -57,7 +57,7 @@ func TestOwnerTurnSecondSecretAfterRedaction(t *testing.T) {
 			case "local-rejection":
 				f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), second)}, 200)
 			}
-			f.tool(f.sender, "save_memory", map[string]any{"note": second}, 403)
+			f.tool(f.sender, "remember_fact", map[string]any{"fact": second}, 403)
 			mask := f.a.sourceMask(f.ctx, f.a.db, f.p.UserID)
 			if mask.text(second) != "[redacted]" || mask.text(first) != "[redacted]" || mask.text(safe) != safe {
 				t.Fatal("incorrect source filtering")
@@ -130,16 +130,16 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	c := callContext{Actor: p, Bot: f.bots[0], Session: f.origin, SourceMessageID: mid, Turn: f.turn, RootOrigin: originOwner, WorkspaceWriteMode: "direct", Permission: "plain_chat", Until: p.Expires, sourceGuard: &sourceGuard{}}
 	a.calls[f.sender] = c
 	note := map[string]any{"note": "说明：" + value}
-	f.tool(f.sender, "save_memory", note, 403)
+	f.tool(f.sender, "remember_fact", note, 403)
 	save := map[string]any{"action": "secrets.save", "input": map[string]string{"name": "TEST_KEY", "value": value}}
 	f.tool(f.sender, "use_action", save, 201)
 	other := id()
 	save["input"].(map[string]string)["value"] = other
 	f.tool(f.sender, "use_action", save, 409)
-	f.tool(f.sender, "save_memory", map[string]any{"note": other}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": other}, 403)
 	api := foregroundTestAPI{t, a, p, c.Bot, f.origin}
 	api.call(a.memory, "POST", c.Bot, string(mustJSON(map[string]string{"content": value})), "", 405)
-	f.tool(f.sender, "save_memory", note, 403)
+	f.tool(f.sender, "remember_fact", note, 403)
 	f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'sensitive' AND content<>$2", mid, original)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND title<>$2 AND last_message_preview<>$3", f.origin, textPreview(original, 24), textPreview(original, 160))
 
@@ -153,7 +153,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	if a.handoffPrompt(ctx, a.db, c, "fresh", "", true) != "fresh" {
 		t.Fatal("sensitive exchange replayed")
 	}
-	f.tool(f.sender, "save_memory", note, 403)
+	f.tool(f.sender, "remember_fact", note, 403)
 	mask := a.sourceMask(ctx, a.db, p.UserID)
 	if mask.text(value) != "[redacted]" || mask.text(other) != "[redacted]" || mask.text("代号 fixture") != "代号 fixture" {
 		t.Fatal("cross-turn masking failed")
@@ -172,8 +172,8 @@ func TestTaskSourceAfterWrite(t *testing.T) {
 	say := func(s string) { exec(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, s) }
 	value := id() + "中文"
 	task := f.tool(f.sender, "create_task", map[string]any{"title": "春游计划 " + value, "description": "内容 " + value}, 201)
-	f.tool(f.sender, "save_memory", map[string]any{"note": "短行 " + value}, 403)
-	f.tool(f.sender, "save_memory", map[string]any{"note": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": "短行 " + value}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": strings.Repeat("记", 89) + value + strings.Repeat("记", 400)}, 403)
 	say("保存 " + value)
 	a.protectSecretSource(ctx, c, value, "", secretTag{})
 	f.send(f.sender, f.bots[1], map[string]any{"task_id": task["id"]}, 202)

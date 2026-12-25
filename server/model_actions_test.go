@@ -143,7 +143,7 @@ func TestModelActionUntrustedAndIdempotent(t *testing.T) {
 		call.Tools = &toolFacts{save: true}
 		f.a.calls[f.sender] = call
 		for action, data := range map[string]map[string]any{
-			"memory": {"op": "find"}, "memory.index": {}, "memory.save": {"note": "untrusted"},
+			"memory": {}, "memory.forget": {"entry_id": "untrusted"}, "memory.remember": {"fact": "untrusted"},
 			"cards.send": {"to": "pai:B", "description": "no"}, "collaborations.forward": {"target_task_id": key, "message": "no"},
 			"tasks.create": {"title": "hidden"}, "skills.mount": {"skill_id": id()}, "mcp_servers.list": {}, "mcp_servers.delete": {"id": "mcp_" + id()}, "devices.set_defaults": {"device": "desk", "default_engine": "codex"},
 		} {
@@ -239,7 +239,7 @@ func TestModelScheduleTaskCancelFencesOnlyItsTurn(t *testing.T) {
 		f.a.callsMu.Lock()
 		f.a.calls[token] = c
 		f.a.callsMu.Unlock()
-		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "find"}}, 403)
+		f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{}}, 403)
 		r := httptest.NewRequest("PATCH", "/api/v1/tasks/"+c.TaskID, strings.NewReader(`{"status":"canceled"}`))
 		r.SetPathValue("id", c.TaskID)
 		r = r.WithContext(context.WithValue(r.Context(), contextKey{}, p))

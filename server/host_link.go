@@ -185,7 +185,9 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			if !a.hostOwns(ctx, t, n, m) {
 				return
 			}
-			// The bots trigger invalidates the workspace. Never persist the frame.
+			if m.SessionID != "" && !recordMemoryUpdate(ctx, t, p.UserID, m) {
+				return
+			}
 			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
 			changed = true
 		})
@@ -201,6 +203,36 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 	}
 	return true
 }
+
+// The host acknowledges a successful batch using the committed reply ID.
+// JSON null satisfies the system-row constraint without projecting an engine switch.
+func recordMemoryUpdate(ctx context.Context, t *sql.Tx, user string, m protocol.Message) bool {
+	var net protocol.MemoryChangedPayload
+	if !validID.MatchString(m.SessionID) || !validID.MatchString(m.TurnID) || json.Unmarshal(m.Payload, &net) != nil ||
+		min(net.Added, net.Edited, net.Removed) < 0 || max(net.Added, net.Edited, net.Removed) > protocol.MaxMemoryChanges ||
+		net.Added+net.Edited+net.Removed > protocol.MaxMemoryChanges || net == (protocol.MemoryChangedPayload{}) {
+		return false
+	}
+	key := digest("memory:" + m.SessionID + ":" + m.TurnID)[:32]
+	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,created_at,engine_switch,queue_input)
+ SELECT $1,s.id,'system','',clock_timestamp(),'null',jsonb_build_object('memory_update',$2::jsonb)
+ FROM bot_sessions s JOIN session_messages r ON r.session_id=s.id AND r.id=$3
+ WHERE s.user_id=$4 AND s.bot_id=$5 AND s.id=$6 AND s.deleting_at IS NULL
+ AND r.role='assistant' AND r.status='sent' AND NOT r.interrupted AND (r.turn_id=$7 OR r.queue_input->>'activity_turn_id'=$7)
+ AND EXISTS (SELECT FROM session_messages WHERE session_id=s.id AND role='user' AND turn_id=$7 AND status='sent' AND NOT (queue_input ? 'sensitive'))
+ ON CONFLICT DO NOTHING`, key, mustJSON(net), m.RequestID, user, m.BotID, m.SessionID, m.TurnID)
+	must(err)
+	n, err := res.RowsAffected()
+	must(err)
+	if n == 0 {
+		return false
+	}
+	exec(ctx, t, `UPDATE event_outbox e SET payload=e.payload || jsonb_build_object('created_at',m.created_at,'memory_update',m.queue_input->'memory_update')
+ FROM session_messages m WHERE m.id=$1 AND e.user_id=$2 AND e.transaction_id=pg_current_xact_id()
+ AND e.type='message.created' AND e.resource_id=m.id`, key, user)
+	return true
+}
+
 func (a *app) hostOwns(ctx context.Context, q querier, n *nodeConn, m protocol.Message) bool {
 	l := n.host
 	return exists(ctx, q, `SELECT FROM bots b JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) JOIN users u ON u.id=b.user_id WHERE u.id=$1 AND u.subject=$2 AND u.deleted_at IS NULL AND b.id=$3 AND b.host_epoch=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND n.id=$5 AND n.connection_id=$6 AND n.online AND n.connection_expires_at>clock_timestamp()`, l.actor.UserID, l.actor.Subject, m.BotID, m.HostEpoch, l.node, n.generation)

@@ -11,7 +11,7 @@ func TestRejectSensitiveMemoryWrites(t *testing.T) {
 	f, dir, _ := personalFixture(t)
 	path := filepath.Join(dir, "MEMORY.md")
 	for _, text := range []string{"sk-" + strings.Repeat("x", 22), "-----BEGIN " + "RSA PRIVATE KEY-----", "~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + strings.Repeat("a", 24)} {
-		f.tool(f.sender, "save_memory", map[string]any{"note": text}, 403)
+		f.tool(f.sender, "remember_fact", map[string]any{"fact": text}, 403)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("rejected input reached disk")
@@ -30,7 +30,7 @@ func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
 		t.Fatal("ingress exceeded grant")
 	}
 	f.tool(key, "read_memory_index", nil, 403)
-	f.tool(key, "save_memory", map[string]any{"note": "越权写入"}, 403)
+	f.tool(key, "remember_fact", map[string]any{"fact": "越权写入"}, 403)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", job.Session)
 	f.tool(key, "read_memory_index", nil, 403)
 }

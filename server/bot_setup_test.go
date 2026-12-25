@@ -30,7 +30,7 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	late, workerOnly := id(), id()
 	exec(ctx, a.db, "INSERT INTO skills(user_id,id,name,scope) VALUES($1,$2,'Worker only','worker')", p.UserID, workerOnly)
 	var calls atomic.Int32
-	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+	rt := host.Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		if d.Origin != "pai_setup" || d.Engine != "claude" || d.Model != "sonnet" || d.Thinking != "medium" || page != "" || len(d.AllowedTools) != 0 || !strings.Contains(string(d.Input), "Translate") || !strings.Contains(string(d.Input), mcp) || strings.Contains(string(d.Input), recommended) || strings.Contains(string(d.Profile), "recommended_ids") || strings.Contains(string(d.Input), "example.invalid") {
 			t.Error("wrong setup scope")
 		}
@@ -41,12 +41,12 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 			t.Error("setup exposed non-personal skills", catalog)
 		}
 		if attempt == 1 {
-			return "invalid", nil, nil
+			return "invalid", nil
 		}
 		if attempt == 2 {
 			exec(ctx, a.db, "INSERT INTO skills(user_id,id,name) VALUES($1,$2,'Not offered')", p.UserID, late)
 		}
-		return string(mustJSON(map[string]any{"soul": "Translator", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{skill, builtin, recommended, late, workerOnly}, "recommended_ids": []string{recommended}, "mcp_server_ids": []string{mcp, "mcp_" + id()}})), nil, nil
+		return string(mustJSON(map[string]any{"soul": "Translator", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{skill, builtin, recommended, late, workerOnly}, "recommended_ids": []string{recommended}, "mcp_server_ids": []string{mcp, "mcp_" + id()}})), nil
 	}}
 	connect := func() func() {
 		ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws/node", f.headers(p.Subject, "nodeSocket"))

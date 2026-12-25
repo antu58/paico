@@ -6,7 +6,7 @@ Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间�
 
 ## MCP 工具契约
 
-常驻入口最多五个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory` 直接读写个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
+常驻入口最多七个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory`、`memory.remember`、`memory.forget` 维护个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
 
 工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
 
@@ -22,11 +22,11 @@ Core 按 `policyMatrix` 签发 `allowed_tools`；缺失或格式错误时不开�
 
 ## 个人记忆
 
-宿主按账号、节点、派派和代次核对轮次。`host.mjs` 只向内核请求本派派目录的 `read`、`find`、`write`、`edit`；原生 CLI 无任意路径、命令和外部工具权限。文件变更先暂存，主人轮次仅在 Core 确认提交并授权后落盘。
+宿主按账号、节点、派派和代次核对轮次。创建和同步时用[同一模板](actions/agents.txt)管理 `AGENTS.md`、`CLAUDE.md`。模型只能查看记忆目录；原生 CLI 无任意路径、命令和外部工具权限。文件变更先暂存，主人轮次仅在 Core 确认提交并授权后落盘。
 
-`save_memory` 支持 `add` 归纳事实、`update` 按 ID 更正、`forget` 显式撤回。热页每行一个带 ID 和日期的事实，最新在前，超过 32 KiB 自动归档。首轮、换模型或重连注入完整热页；同会话已提交版本不变时不发送热页，变化时只发送新增、更正及撤下的 ID。按需搜索冷归档、长笔记和月度流水。
+`read_memory_index` 查搜、`remember_fact` 归纳事实、`forget_fact` 按 `entry_id` 更正（传 `replacement`）或显式撤回。热页每行一个带 ID 和日期的事实，最新在前，超过 32 KiB 自动归档。首轮、换模型或重连注入完整热页；同会话已提交版本不变时不发送热页，变化时只发送新增、更正及撤下的 ID。按需搜索冷归档、长笔记和月度流水。
 
-主人工作台、可信协作和有效定时执行正常读写；设备回执仅限成功结果追加。外部原通道默认无个人记忆。独立入口轮次中，替我判断和一般审批使用 `read_only`；仅经确认的本人独占请求可读写。后台整理使用单独租约。
+主人工作台直发可读写；协作、设备回执和定时执行只读。外部原通道默认无个人记忆。独立入口轮次中，替我判断和一般审批使用 `read_only`；仅经确认的本人独占请求可读写。后台整理使用单独租约。
 
 `secrets.list` 只列[在线设备](../../docs/okf/services/密钥库与设备注入.md)可用的环境变量名和备注。仅主人工作台直发可用 `secrets.save` 在设备新建本派派专用变量；两者缺省使用派派宿主，也可传 `node_id`。设备派工只传 `secret_refs` 名称，启动时由目标设备本机注入。
 

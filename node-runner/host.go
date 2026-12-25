@@ -164,22 +164,22 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 	return false
 }
 
-func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
-		return "", nil, host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
+		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	e, release, ok := c.toolbox.acquire(d.Engine)
 	if !ok {
-		return "", nil, host.RuntimeFailure{Code: "CLI_NOT_FOUND", Stage: "setup"}
+		return "", host.RuntimeFailure{Code: "CLI_NOT_FOUND", Stage: "setup"}
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
 	if !e.supportsChat(ctx, managedVersion(ctx, e)) {
-		return "", nil, host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
+		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithCancel(ctx)
@@ -190,19 +190,19 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	configureProcess(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err = cmd.Start(); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	defer func() { in.Close(); cancel(); cmd.Wait() }()
 	enc := json.NewEncoder(in)
 	if err = enc.Encode(map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	scan := bufio.NewScanner(out)
 	scan.Buffer(nil, protocol.MaxHostFrameBytes)
@@ -211,7 +211,6 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 			protocol.ToolCallPayload
 			host.RuntimeFailure
 			Type, Text string
-			Changes    []host.Change
 		}
 		if json.Unmarshal(scan.Bytes(), &v) != nil {
 			break
@@ -222,20 +221,20 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		case "tool":
 			r, err := tool(v.ToolCallPayload)
 			if err != nil {
-				return "", nil, err
+				return "", err
 			}
 			if err = enc.Encode(r); err != nil {
-				return "", nil, err
+				return "", err
 			}
 		case "failure":
-			return "", nil, v.RuntimeFailure
+			return "", v.RuntimeFailure
 		case "finish":
-			return v.Text, v.Changes, nil
+			return v.Text, nil
 		default:
-			return "", nil, os.ErrInvalid
+			return "", os.ErrInvalid
 		}
 	}
-	return "", nil, host.RuntimeFailure{Code: "RUNTIME_FAILED", Stage: "runtime"}
+	return "", host.RuntimeFailure{Code: "RUNTIME_FAILED", Stage: "runtime"}
 }
 
 // Runs on the local controlling terminal only. Never forward login I/O over WS.

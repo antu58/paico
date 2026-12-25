@@ -81,22 +81,7 @@ func (h *Hub) remove(user string, client chan eventbus.Event) {
 }
 
 func (h *Hub) deliver(e eventbus.Event) {
-	switch e.Type {
-	case "memory.save.status":
-		var p eventbus.MemorySaveStatus
-		if json.Unmarshal(e.Payload, &p) != nil {
-			return
-		}
-		switch p.Status {
-		case "saving", "saved", "noop", "rejected", "idle":
-		default:
-			return
-		}
-		if p.Operation != "add" && p.Operation != "update" && p.Operation != "forget" {
-			p.Operation = ""
-		}
-		e.Payload, _ = json.Marshal(p)
-	case "bot.memory.changed":
+	if e.Type == "bot.memory.changed" {
 		e.Payload = json.RawMessage("{}")
 	}
 	h.Push.Enqueue(e)

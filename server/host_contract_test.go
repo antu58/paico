@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 	"github.com/antu58/paico/server/notification"
 )
@@ -85,6 +87,51 @@ func TestExactClientMessage(t *testing.T) {
 	f.fact(`SELECT 1 FROM session_messages WHERE session_id=$1 HAVING count(*)=2`, f.origin)
 }
 
+func TestMemoryUpdateHistory(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	db, ctx, user := f.a.db, f.ctx, f.p.UserID
+	frame := protocol.Message{RequestID: id(), BotID: f.bots[0], SessionID: f.origin, TurnID: f.turn}
+	publish := func(payload string) {
+		frame.Payload = json.RawMessage(payload)
+		tx(ctx, db, func(q *sql.Tx) { recordMemoryUpdate(ctx, q, user, frame) })
+	}
+	const payload = `{"added":1,"edited":1,"removed":2,"body":"private-marker","entry_id":"private-id"}`
+	publish(payload) // No committed reply.
+	exec(ctx, db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,created_at) VALUES($1,$2,$3,'assistant','reply',clock_timestamp())`, frame.RequestID, f.origin, f.turn)
+	for _, raw := range []string{`{}`, `{"added":-1}`, `{"edited":17}`, `{"added":"x"}`} {
+		publish(raw)
+	}
+	if exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND role='system'", f.origin) {
+		t.Fatal("invalid change")
+	}
+	get := hostRead(t, f.a)
+	var base struct{ Cursor string }
+	must(json.Unmarshal(get(f.p, "workspace?message_limit=2&history_id="+f.origin, 200), &base))
+	publish(payload)
+	publish(payload)
+	const net = `{"added":1,"edited":1,"removed":2}`
+	key := digest("memory:" + f.origin + ":" + f.turn)[:32]
+	raw := get(f.p, "sessions/"+f.origin+"/messages", 200)
+	var history struct{ Items []map[string]any }
+	must(json.Unmarshal(raw, &history))
+	if len(history.Items) != 3 || history.Items[1]["id"] != frame.RequestID {
+		t.Fatal("order or duplicate")
+	}
+	row := history.Items[2]
+	if row["id"] != key || row["role"] != "system" || row["engine_switch"] != nil || row["content"] != "" || string(mustJSON(row["memory_update"])) != net {
+		t.Fatal("wrong capsule")
+	}
+	for _, path := range []string{"sessions/" + f.origin + "/messages?message_limit=1", "workspace?message_limit=1&history_id=" + f.origin, "workspace/delta?domains=sessions&message_limit=1&since=" + url.QueryEscape(base.Cursor)} {
+		body := get(f.p, path, 200)
+		if !bytes.Contains(body, []byte(key)) || !bytes.Contains(body, []byte("memory_update")) || bytes.Contains(body, []byte("private-")) {
+			t.Fatal("unsafe or missing history", path)
+		}
+	}
+	f.fact(`SELECT FROM event_outbox WHERE user_id=$1 AND type='message.created' AND resource_id=$2
+ AND payload=jsonb_build_object('session_id',$3::text,'operation','insert','role','system','created_at',(SELECT created_at FROM session_messages WHERE id=$2),'memory_update',$4::jsonb)
+ HAVING count(*)=1`, user, key, f.origin, net)
+}
+
 func TestWorkspaceMemoryBoundary(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
@@ -115,7 +162,7 @@ func TestWorkspaceMemoryBoundary(t *testing.T) {
 	res, err := srv.Client().Do(req)
 	must(err)
 	defer res.Body.Close()
-	f.tool(f.sender, "save_memory", map[string]any{"note": marker}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": marker}, 403)
 	must(bus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: f.p.UserID, ResourceType: "bot", ResourceID: bot, OccurredAt: time.Now().UTC(), Payload: json.RawMessage("{}")}))
 	scan := bufio.NewScanner(res.Body)
 	seen := false

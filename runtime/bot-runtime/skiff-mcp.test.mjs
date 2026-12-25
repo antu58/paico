@@ -96,33 +96,32 @@ test("remote device update requires a grant and accepts only a device id",()=>{
 
 test("full reads only owner memory and never saves",()=>{
   const owner={permission:"full",workspace_write_mode:"none",root_origin:"owner_workbench",memory_mode:"read_only",
-    memory_audience:"owner_workbench",allowed_tools:["read_memory_index","save_memory"]};
-  const ops=extra=>allowedTools({...owner,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
-  assert.deepEqual(ops({}),["find"]);
+    memory_audience:"owner_workbench",allowed_tools:["read_memory_index","remember_fact","forget_fact"]};
+  const ops=extra=>allowedTools({...owner,...extra}).map(t=>t.name);
+  assert.deepEqual(ops({}),["memory"]);
   for(const scope of [{project_id:"bound"},{project:"bound"}])
     assert.deepEqual(allowedTools({...owner,...scope,allowed_tools:["list_tasks","lookup_bots","read_memory_index"]}),[]);
   const description=allowedTools(owner).find(t=>t.name==="memory").description;
-  assert.match(description,/explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights/);
-  assert.match(description,/find:.*index.*query.*id.*full/);
+  assert.match(description,/index.*query.*entry_id/);
   assert.doesNotMatch(description,/index\+projects/);
   assert.doesNotMatch(description,/add|update|forget/);
   for(const denied of [{project_id:"project"},{external:true},{background:true},{memory_mode:"direct"},{memory_audience:"external"}])
-    assert.equal(ops(denied),undefined);
+    assert.deepEqual(ops(denied),[]);
   assert.ok(!authorizeTool({allowed_tools:["lookup_nodes"]},"use_action",{action:"devices.list",input:{project_id:"project"}}));
 });
 
 test("ingress memory projection is read-only unless an exclusive personal source is verified",()=>{
   const scope={permission:"plain_chat",root_origin:"external_im",workspace_write_mode:"ingress",memory_audience:"owner_workbench",
-    allowed_tools:["read_memory_index","save_memory"]};
-  const ops=extra=>allowedTools({...scope,...extra}).find(t=>t.name==="memory")?.inputSchema.properties.op.enum;
-  assert.deepEqual(ops({ingress_mode:"bot_judged"}),["find"]);
-  assert.deepEqual(ops({ingress_mode:"require_approval"}),["find"]);
-  assert.deepEqual(ops({ingress_mode:"full_trust"}),["find","add","update","forget"]);
-  assert.deepEqual(ops({ingress_mode:"full_trust",memory_mode:"read_only"}),["find"]);
-  assert.equal(ops({ingress_mode:"unknown"}),undefined);
-  assert.equal(ops({ingress_mode:"bot_judged",external:true}),undefined);
+    allowed_tools:["read_memory_index","remember_fact","forget_fact"]};
+  const ops=extra=>allowedTools({...scope,...extra}).map(t=>t.name);
+  assert.deepEqual(ops({ingress_mode:"bot_judged"}),["memory"]);
+  assert.deepEqual(ops({ingress_mode:"require_approval"}),["memory"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust"}),["memory","memory.remember","memory.forget"]);
+  assert.deepEqual(ops({ingress_mode:"full_trust",memory_mode:"read_only"}),["memory"]);
+  assert.deepEqual(ops({ingress_mode:"unknown"}),[]);
+  assert.deepEqual(ops({ingress_mode:"bot_judged",external:true}),[]);
 });
-const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"dispatch_worker","send_to_bot","ask_task","save_memory"]};
+const complete={permission:"plain_chat",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:[...Object.values(catalog).map(op=>op.backend),"dispatch_worker","send_to_bot","ask_task"]};
 const use=(action,input={})=>({name:"use_action",arguments:{action,input}});
 test("Pi and Agy discover live account MCP actions without expanding tools/list or rewriting remote fields",async()=>{
   const action="mcp.mcp_"+"e".repeat(32)+".weather.read";
@@ -310,20 +309,15 @@ test("minimal default prompt and full id=1 MCP response fit audited budget",()=>
   assert.doesNotMatch(botKernel(),/\p{Script=Han}/u);
   assert.equal(botKernel().split("\n").length,3);
   assert.ok(Buffer.byteLength(botKernel())<=190);
-  assert.equal(prefix,botKernel()+'\nData: {"name":"艾拉"}\n\n');
-  assert.equal(botTurnRules({name:"艾拉",profile_notes:"",im_connector:true,external:true,background:true})+"\n\n",prefix);
-  // One memory scope sentence, at most 128 ASCII bytes (~35 tokens).
-  assert.ok(Buffer.byteLength(rpc)<=2020+128);
-  // Include field constraints and report pagination once. With access to secret
-  // handles the complete tool set gets one additional typed array.
-  const base=allowedTools({...complete,allowed_tools:complete.allowed_tools.filter(n=>n!=="list_secrets")});
-  const basePrompt=prefix+JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:base}});
-  assert.ok(Z/1.65+([...basePrompt].length-Z)/3.75<=570+35);
-  assert.ok(Z/1.65+(C-Z)/3.75<=585+35);
+  assert.match(prefix,/memory\.remember/);
+  assert.equal(botTurnRules({name:"艾拉",external:true}),botKernel()+'\nData: {"name":"艾拉"}');
+  // Three closed schemas and the six-line owner contract.
+  assert.ok(Buffer.byteLength(rpc)<=2400);
+  assert.ok(Z/1.65+(C-Z)/3.75<=800);
   assert.doesNotMatch(rpc,/\p{Script=Han}/u);
   for(const {label,...schema} of Object.values(catalog))
     assert.doesNotMatch(JSON.stringify(schema),/\p{Script=Han}/u);
-  assert.deepEqual(tools.map(t=>t.name),["tasks","send_card","memory","find_actions","use_action"]);
+  assert.deepEqual(tools.map(t=>t.name),["tasks","send_card","memory","memory.remember","memory.forget","find_actions","use_action"]);
   assert.deepEqual(tools[0].inputSchema.properties.status,catalog["tasks.list"].properties.status);
   assert.deepEqual(tools[0].inputSchema.required,["action"]);
   assert.deepEqual(tools[1].inputSchema.required,["to","description"]);
@@ -423,7 +417,7 @@ test("working folders: one owner card request, bounded batch, no write or approv
 });
 
 test("all registered actions are discoverable with one grant and closed input, without siblings",()=>{
-  assert.equal(Object.keys(catalog).length,43);
+  assert.equal(Object.keys(catalog).length,42);
   for(const [action,op] of Object.entries(catalog)){
     if(op.direct)continue;
     const grant={permission:op.upkeep?"memory_upkeep":"plain_chat",allowed_tools:[op.backend==="send_card"?"dispatch_worker":op.backend]};
@@ -446,8 +440,10 @@ test("all registered actions are discoverable with one grant and closed input, w
   }
   for(const [q,action] of [["cards.send","cards.send"],["提交结果","cards.finish"],["定时","schedules.create"]])
     assert.ok(findActions(complete,q).actions.some(r=>r.action===action),q);
-  assert.deepEqual(allowedTools(complete).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add","update","forget"]);
-  assert.deepEqual(allowedTools({...complete,owner_worker_receipt:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find","add"]);
+  const memory=extra=>allowedTools({...complete,...extra}).filter(t=>t.name.startsWith("memory")).map(t=>t.name);
+  assert.deepEqual(memory({}),["memory","memory.remember","memory.forget"]);
+  assert.deepEqual(memory({memory_mode:"none"}),[]);
+  assert.deepEqual(memory({workspace_write_mode:"continuation",background:true,memory_audience:"owner_workbench"}),["memory"]);
   assert.ok(!findActions(complete,"memory").actions);
   for(const extra of [{external:true},{im_connector:true},{project_id:"shared"},{webhook_permission:"analyze_only"},{memory_audience:"external"}]){
     const restricted={...complete,...extra};
@@ -464,8 +460,8 @@ test("all registered actions are discoverable with one grant and closed input, w
     ["skills.create",{scope:"worker",name:"x",content:"x"}],["skills.install_recommended",{slug:"x",recommended_skill_id:"x"}],
     ["tasks.create",{title:"x",status:"done"}],["schedules.create",{schedule_kind:"once",content:"x"}],["__proto__",{}],["/internal/tools/dispatch_worker",{}]])
     assert.equal(authorizeTool(complete,"use_action",{action,input}),false,action);
-  assert.deepEqual(allowedTools({...complete,memory_mode:"read_only",memory_audience:"owner_workbench",external:true}).find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
-  assert.ok(authorizeTool(complete,"memory",{op:"find",id:"entry"}));
+  assert.deepEqual(memory({memory_mode:"read_only",memory_audience:"owner_workbench",external:true}),["memory"]);
+  assert.ok(authorizeTool(complete,"memory",{entry_id:"entry"}));
   assert.ok(!authorizeTool(complete,"memory",{op:"update",id:"entry",text:"项目更新"}));
   assert.equal(authorizeTool({...complete,continuation:true},"use_action",{action:"memory.save",input:{note:"x",save_action:"forget"}}),false);
 });
@@ -598,11 +594,11 @@ test("internal task operations skip generic review; outbound always requires rev
   const mcp=await startSkiffMCP({callback:await listen(core),log(){}});
   try{
     for(const mode of ["prompt","full_auto"]){
-      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_tasks","update_task","send_connector_message","dispatch_worker","lookup_nodes","save_memory","ask_task"]}));
+      const grant=mcp.issueGrant(body(userA,tokenA,{allowed_tools:["list_tasks","update_task","send_connector_message","dispatch_worker","lookup_nodes","remember_fact","forget_fact","ask_task"]}));
       mcp.turnContext(grant).requireReviews({mode,seconds:3});
-      const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",action==="memory"?{name:action,arguments:args}:use(action,args))).body.result;
+      const run=async(action,args)=> (await rpc(mcp.url,grant,"tools/call",action.startsWith("memory.")?{name:action,arguments:args}:use(action,args))).body.result;
       assert.ok(!(await run("tasks.list",{})).isError);
-      for(const [key,data] of [["devices.list",{}],["cards.send",{to:"device",description:"inspect"}],["cards.send",{to:"owner",task_code:"T-001",description:"format?"}],["memory",{op:"add",text:"concise"}],["memory",{op:"forget",text:"concise"}]]){
+      for(const [key,data] of [["devices.list",{}],["cards.send",{to:"device",description:"inspect"}],["cards.send",{to:"owner",task_code:"T-001",description:"format?"}],["memory.remember",{fact:"concise"}],["memory.forget",{entry_id:"entry"}]]){
         assert.equal((await run(key,data)).isError,false,key);
       }
       assert.equal((await run("tasks.update",{task_code:"T-001",status:"done"})).isError,false);
@@ -692,7 +688,11 @@ test("private snapshots stay scoped across owner, continuation, IM and upkeep",a
       const snapshot=f=>readFile(join(dir,"bot-workspace",f),"utf8");
       assert.equal(await snapshot("MEMORY.md"),allowed?data.memory:"");
       assert.equal(botTurnRules(data).includes(data.memory),allowed);
-      assert.equal(await snapshot("AGENTS.md"),"");assert.equal(await snapshot("CLAUDE.md"),"");
+      const agents=await snapshot("AGENTS.md");
+      assert.equal(agents,await snapshot("CLAUDE.md"));
+      assert.equal(agents.trim().split("\n").length,6);
+      for(const word of ["SOUL.md","MEMORY.md","只读","主动","memory.remember","memory.forget","明文密钥"])assert.ok(agents.includes(word));
+      await rm(join(dir,"bot-workspace","AGENTS.md"));
       assert.match(await snapshot("SOUL.md"),/custom/);
     }
   }finally{await rm(dir,{recursive:true,force:true})}
@@ -839,19 +839,19 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
   const received=[];
   const callback=http.createServer(async(req,res)=>{
     const {action,input}=await readBody(req);received.push({tool:catalog[action].backend,args:input});
-    json(res,200,["memory","memory.index"].includes(action)?{content:engineering+" /private/runtime/data "+tokenA}:{changed:true});
+    json(res,200,action==="memory"?{content:engineering+" /private/runtime/data "+tokenA}:{changed:true});
   });
   const mcp=await startSkiffMCP({callback:await listen(callback),paths:["/private/runtime"]});
   try{
     const upkeep=mcp.issueGrant(body(userA,tokenA,{permission:"memory_upkeep",root_origin:"memory_upkeep",memory_audience:"memory_upkeep",workspace_write_mode:"none",background:true,allowed_tools:["remember_fact","forget_fact","read_memory_index"]}));
     const owner=mcp.issueGrant(body(userA,tokenA,{owner_memory_write:true,allowed_tools:["read_memory_index"]}));
     const external=mcp.issueGrant(body(userA,tokenA,{root_origin:"external_im",workspace_write_mode:"none",im_connector:true,external:true}));
-    const call=async (grant,action,args)=>(await rpc(mcp.url,grant,"tools/call",use("memory."+action,args))).body.result;
+    const call=async (grant,action,args)=>(await rpc(mcp.url,grant,"tools/call",{name:action==="index"?"memory":"memory."+action,arguments:args})).body.result;
     assert.equal((await call(upkeep,"remember",{fact:engineering})).isError,false);
     assert.equal((await call(upkeep,"remember",{fact:tokenA})).isError,true);
-    assert.equal((await call(upkeep,"forget",{fact:"old",replacement:engineering})).isError,false);
+    assert.equal((await call(upkeep,"forget",{entry_id:"old",replacement:engineering})).isError,false);
     for(const grant of [owner,upkeep]){
-      const result=grant===owner?(await rpc(mcp.url,owner,"tools/call",{name:"memory",arguments:{op:"find",query:"engineering"}})).body.result:await call(grant,"index",{query:"engineering"});
+      const result=grant===owner?(await rpc(mcp.url,owner,"tools/call",{name:"memory",arguments:{query:"engineering"}})).body.result:await call(grant,"index",{query:"engineering"});
       const content=JSON.parse(result.content[0].text.replace(/^HTTP 200: /,"")).content;
       assert.ok(content.includes(engineering));
       assert.ok(!content.includes("/private/runtime")&&!content.includes(tokenA));
@@ -859,7 +859,7 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
     for(const extra of [{root_origin:"schedule",workspace_write_mode:"continuation",background:true},
       {root_origin:"external_im",workspace_write_mode:"ingress",ingress_mode:"bot_judged",memory_mode:"read_only"}]){
       const grant=mcp.issueGrant(body(userA,tokenA,{...extra,memory_audience:"owner_workbench",allowed_tools:["read_memory_index"]}));
-      const result=(await rpc(mcp.url,grant,"tools/call",{name:"memory",arguments:{op:"find"}})).body.result;
+      const result=(await rpc(mcp.url,grant,"tools/call",{name:"memory",arguments:{}})).body.result;
       assert.ok(!result.isError&&result.content[0].text.includes("[redacted-path]"));
       assert.doesNotMatch(result.content[0].text,/alice|private\/runtime/);
     }
@@ -867,8 +867,7 @@ test("trusted memory tool read and upkeep writes preserve engineering notes, not
     const legacy="\n"+"甲".repeat(4500)+"\n";
     for(const args of [{op:"add"},{op:"update",id:"f".repeat(32),rev:2},{op:"forget"}]){
       const {result}=(await rpc(mcp.url,writer,"tools/call",{name:"memory",arguments:{...args,text:legacy}})).body;
-      assert.equal(result.isError,args.op==="add");
-      if(!result.isError)assert.equal(received.at(-1).args.text,legacy);
+      assert.equal(result.isError,true);
     }
     const externalResult=await call(external,"index",{query:"engineering"});
     assert.ok(!externalResult.content[0].text.includes("/Users/alice/work"));

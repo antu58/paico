@@ -10,7 +10,7 @@ import catalog from "./actions/catalog.json" with {type:"json"};
 const S={type:"string"}, B={type:"boolean"};
 const choice=(...values)=>({type:"string",enum:values});
 const object=(properties,required=[])=>({type:"object",properties,required,additionalProperties:false});
-const durableText=["save_memory","remember_fact","forget_fact","create_pai","create_skill","update_skill"];
+const durableText=["remember_fact","forget_fact","create_pai","create_skill","update_skill"];
 const taskActions=["list","create","update"];
 const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
@@ -24,13 +24,6 @@ const taskGuide={list:"no title",create:"title required,no task",update:"task re
 function grantedNames(grant){
   const {allowed_tools}=grant;
   return new Set(!invalidAudience(grant)&&Array.isArray(allowed_tools)&&allowed_tools.every(name=>typeof name==="string")?allowed_tools:[]);
-}
-function memoryOps(grant,names){
-  const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
-  if(scope.permission==="memory_upkeep"||!privateMemory(scope))return [];
-  const ops=names.has("read_memory_index")?["find"]:[];
-  if(names.has("save_memory")&&scope.memoryMode!=="read_only"&&(!scope.ingress||scope.ingress==="full_trust"))ops.push("add",...(scope.ownerReceipt?[]:["update","forget"]));
-  return ops;
 }
 function cardBackend(names,to){
   const target=to==="owner"?"ask_task":
@@ -74,8 +67,13 @@ export function allowedTools(grant){
     }
     add("send_card","to="+hints.join("|"),fields,["to","description"]);
   }
-  const ops=memoryOps(grant,names);
-  if(ops.length)add("memory","For explicit owner requests to save, edit or erase and stable cross-chat preferences; omit temporary progress, grant no rights. "+ops.map(op=>op+": "+catalog.memory.operations[op]).join(". "),{...catalog.memory.properties,op:choice(...ops)},["op"]);
+  const scope=grant.workspaceWriteMode===undefined?conversationScope(grant):grant;
+  if(privateMemory(scope))for(const name of ["memory","memory.remember","memory.forget"]){
+    const op=catalog[name];
+    if(!names.has(op.backend))continue;
+    if(name!=="memory"&&(scope.memoryMode==="read_only"||scope.ingress&&scope.ingress!=="full_trust"||scope.workspaceWriteMode==="continuation"))continue;
+    add(name,op.description,op.properties,op.required);
+  }
   if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
     add("find_actions",names.has("request_folder_grant")?"Find actions including "+vocabulary.request_folder_grant+" for device folders":"",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
@@ -239,20 +237,7 @@ function resolveCall(grant,name,args){
   const error=invalid(tool.inputSchema,args);
   if(error)return bad(error,error.match(/^(\w+):/)?.[1]);
   if(name==="find_actions")return {discovery:true};
-  if(name==="memory"){
-    const {op,text,id,rev,query,offset}=args;
-    if(id!==undefined&&!id.trim())return bad("Non-empty id","id");
-    if(op==="find"){
-      if(text!==undefined||rev!==undefined||id&&(query!==undefined||offset!==undefined))return bad("Use query + offset or id","id");
-    }else{
-      if(query!==undefined||offset!==undefined||op==="add"&&id||rev!==undefined&&!id||op==="update"&&(!id||!rev))
-        return bad("Update requires id + rev","rev");
-      if(!(op==="forget"&&id)&&!text?.trim()||op==="forget"&&id&&text!==undefined||op==="add"&&text&&[...text].length>4000)
-        return bad("Use text (add: 1–4000 characters) or forget by id","text");
-    }
-    const backend=op==="find"?"read_memory_index":"save_memory";
-    return grantedNames(grant).has(backend)?{name:backend,action:"memory",args}:deny;
-  }
+  if(catalog[name]?.direct)return {name:catalog[name].backend,action:name,args};
   let {action,input}=args;
   if(args.task!==undefined&&!args.task.trim())return bad("task: expected "+cardTask,"task");
   const task=args.task?{[/^T-/i.test(args.task)?"task_code":"task_id"]:args.task}:{};
@@ -525,8 +510,8 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const turn=admittedTurn;
     if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
     const rejectTool=(status,message,field)=>{
-      if(tool==="memory")message=JSON.stringify({reason_code:status===403?"memory_forbidden":"invalid_memory_arguments",
-        field:field??"op",expected:message,retryable:false});
+      if(catalog[tool]?.direct)message=JSON.stringify({reason_code:status===403?"memory_forbidden":"invalid_memory_arguments",
+        field:field??"input",expected:message,retryable:false});
       category=status===403?"tool_forbidden":"invalid_arguments";
       toolStatus=status;
       return respond(toolResult(message,true));
@@ -650,20 +635,6 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
           };
           turn.handoffTimer??=setTimeout(expire,handoffMs).unref();
         }
-      }
-      if(action==="memory"){
-        try{
-          const data=JSON.parse(result.content[0].text.replace(/^HTTP \d+: /,""));
-          if(!response.ok)result.content[0].text=JSON.stringify({status:response.status===409?"conflict":"rejected",
-            reason_code:data.reason_code??({400:"invalid_memory_arguments",403:"memory_forbidden",409:"memory_conflict"}[response.status]??"memory_unavailable"),
-            field:data.field??(response.status===409?"rev":"text"),expected:data.expected??data.error,retryable:response.status>=500,
-            error:data.error,rev:data.current_revision});
-          else if(name==="save_memory")result.content[0].text=JSON.stringify({status:data.status,id:data.id,rev:data.rev,reason:data.status==="rejected"?data.summary:undefined});
-          else {
-            const rows=data.entries;
-            result.content[0].text=JSON.stringify(rows?{entries:rows.map(r=>({id:r.entry_id,rev:r.revision,text:r.body,locked:r.owner_locked||undefined})),next_offset:data.next_offset}:data);
-          }
-        }catch{/* Preserve transport errors. */}
       }
       if(!active(grant,turn)){json(res,401,{error:"invalid MCP capability"});return}
       category=!response.ok?"callback_http_error":!result.isError?"ok":name==="call_mcp_tool"?"remote_error":"result_too_large";

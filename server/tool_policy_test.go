@@ -25,23 +25,23 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"save_memory", "create_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"remember_fact", "update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
+			[]string{"remember_fact", "forget_fact", "create_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
 		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
 		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
-			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "save_memory", "create_schedule", "trigger_update"}},
+			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "remember_fact", "forget_fact", "create_schedule", "trigger_update"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
-			nil, []string{"list_tasks", "lookup_bots", "create_pai", "save_memory", "update_task", "search_workspace", "mount_skill"}},
+			nil, []string{"list_tasks", "lookup_bots", "create_pai", "remember_fact", "forget_fact", "update_task", "search_workspace", "mount_skill"}},
 		{"unadmitted owner root", callContext{Permission: "plain_chat", RootOrigin: originOwner, Session: id(), Turn: id()},
-			nil, []string{"search_workspace", "save_memory", "read_memory_index", "dispatch_worker", "save_secret", "export_secret_card"}},
+			nil, []string{"search_workspace", "remember_fact", "forget_fact", "read_memory_index", "dispatch_worker", "save_secret", "export_secret_card"}},
 		{"unknown scope", callContext{Permission: "full", RootOrigin: originOwner, WorkspaceWriteMode: "restricted"},
 			nil, []string{"lookup_bots", "list_tasks", "read_memory_index", "dispatch_worker"}},
 		{"unknown restricted origin", callContext{Permission: "full", RootOrigin: "restricted", WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			nil, []string{"lookup_bots", "list_tasks", "read_memory_index", "save_memory", "save_secret", "export_secret_card", "dispatch_worker", "send_to_bot"}},
+			nil, []string{"lookup_bots", "list_tasks", "read_memory_index", "remember_fact", "forget_fact", "save_secret", "export_secret_card", "dispatch_worker", "send_to_bot"}},
 		{"webhook", callContext{Permission: "plain_chat", External: true, RootOrigin: originWebhook},
 			nil, []string{"dispatch_worker", "send_to_bot", "read_memory_index", "update_task", "trigger_update"}},
 		{"upkeep", callContext{Permission: "memory_upkeep", Turn: id()},
-			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "save_memory", "create_skill"}},
+			[]string{"remember_fact", "forget_fact"}, []string{"update_session_title", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := map[string]any{"has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}

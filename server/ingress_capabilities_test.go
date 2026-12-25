@@ -224,7 +224,7 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 	value := "松林" + id()[:12]
 	f, c := admittedIM(t, fullTrust, "保存 "+value)
 	f.tool(f.sender, "protect_secret_source", map[string]any{"tag": sourceTag([]byte(f.sender), value)}, 403)
-	f.tool(f.sender, "save_memory", map[string]any{"note": value}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": value}, 403)
 	f.tool(f.sender, "use_action", map[string]any{"action": "secrets.save", "input": map[string]string{"name": "CI_KEY", "value": value}}, 403)
 	if _, err := os.Stat(filepath.Join(f.a.root, f.p.UserID, "bots", c.Bot)); !os.IsNotExist(err) {
 		t.Fatal("Core persisted private files")
@@ -294,7 +294,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 				Tools []string
 			}{token, start.AllowedTools}
 			if job.hostJob.host.call.TrustMode != mode || len(start.History) != 0 || start.MemoryMode != map[bool]string{true: "read_write", false: "read_only"}[canWrite] ||
-				slices.Contains(in.Tools, "save_memory") != canWrite || slices.Contains(in.Tools, "list_secrets") || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
+				slices.Contains(in.Tools, "remember_fact") != canWrite || slices.Contains(in.Tools, "forget_fact") != canWrite || slices.Contains(in.Tools, "list_secrets") || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
 				t.Error("incorrect ingress projection")
 			}
 			if slices.Contains(in.Tools, "save_secret") || slices.Contains(in.Tools, "export_secret_card") {
@@ -307,7 +307,7 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			for _, action := range []string{"skills.list", "mcp_servers.list"} {
 				callback(in.Token, "use_action", map[string]any{"action": action, "input": map[string]any{}}, 403)
 			}
-			callback(in.Token, "save_memory", map[string]any{"note": "测试偏好为简明摘要"}, 403)
+			callback(in.Token, "remember_fact", map[string]any{"fact": "测试偏好为简明摘要"}, 403)
 			callback(in.Token, "use_action", map[string]any{"action": "secrets.list", "input": map[string]any{}}, 403)
 			if canExecute {
 				callback(in.Token, "use_action", dispatch, 403)

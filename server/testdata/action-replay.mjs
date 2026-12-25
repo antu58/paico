@@ -7,26 +7,27 @@ import { startSkiffMCP } from "../../runtime/bot-runtime/skiff-mcp.mjs";
 const {callback,token}=JSON.parse(readFileSync(0));
 const bridge=await startSkiffMCP({callback,log(){}});
 const grant=bridge.issueGrant({permission:"plain_chat",workspace_write_mode:"direct",root_origin:"owner_workbench",
-  token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"save_memory","send_to_bot","ask_task","dispatch_worker"]});
+  token,allowed_tools:[...Object.values(catalog).map(c=>c.backend),"send_to_bot","ask_task","dispatch_worker"]});
 bridge.turnContext(grant).requireReviews({mode:"full_auto",seconds:3});
 let seq=0;
 const seen=new Set(),failures=[],missing="0".repeat(32);
 async function invoke(action,input={},expected=200){
   const res=await fetch(bridge.url,{method:"POST",headers:{Authorization:"Bearer "+grant},
-    body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:action==="memory"?{name:"memory",arguments:input}:{name:"use_action",arguments:{action,input}}})});
+    body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:catalog[action]?.direct?{name:action,arguments:input}:{name:"use_action",arguments:{action,input}}})});
   const text=(await res.json()).result.content[0].text;
   seen.add(action);
-  if(action==="memory"){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
+  if(catalog[action]?.direct){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
   if(!text.startsWith("HTTP "+expected+":"))failures.push(action+" expected "+expected+" got "+text.slice(0,100));
   try{return JSON.parse(text.slice(10))}catch{return {}}
 }
 try {
-  await invoke("memory",{op:"add",text:"fixture memory"});
-  await invoke("memory",{op:"find",query:"fixture memory"});
-  await invoke("memory.index",{},403);
-  // Upkeep-only actions, unavailable on an ordinary owner turn.
-  await invoke("memory.remember",{fact:"hello"},403);
-  await invoke("memory.forget",{fact:"hello"},403);
+  await invoke("memory",{query:"fixture memory"});
+  await invoke("memory.remember",{fact:"hello"});
+  await invoke("memory.forget",{entry_id:"fixture"});
+  await invoke("executions.list");
+  await invoke("executions.inspect",{activity:missing},403);
+  await invoke("executions.cancel",{activity:missing},403);
+  await invoke("executions.steer",{activity:missing,guidance:"fixture"},403);
   await invoke("devices.list");
   const folders=await invoke("working_folders.request_grant",{paths:["/src/a","/src/b"],reason:"Build"},202);
   assert.equal(folders.status,"needs-you");

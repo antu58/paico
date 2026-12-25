@@ -20,6 +20,7 @@ import (
 
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/runtime/bot-runtime/actions"
 	"github.com/gofrs/flock"
 	"golang.org/x/text/unicode/norm"
 )
@@ -47,6 +48,7 @@ type primary struct {
 }
 
 type metadata struct {
+	net     protocol.MemoryChangedPayload
 	Bot     string                        `json:"bot"`
 	Epoch   int64                         `json:"epoch"`
 	Last    string                        `json:"last_upkeep_date"`
@@ -119,8 +121,23 @@ func openPrimary(root, bot string, epoch int64, prepare bool) (*primary, error) 
 			return nil, err
 		}
 	}
+	if err = p.syncAgents(); err != nil {
+		return nil, err
+	}
 	success = true
 	return p, nil
+}
+
+func (p *primary) syncAgents() error {
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if body, err := p.load(name); err == nil && body == actions.Agents {
+			continue
+		}
+		if err := p.atomic(name, actions.Agents); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *primary) initSoul(role string) error {
@@ -394,14 +411,9 @@ func (p *primary) read(entry string) (out protocol.MemoryResultPayload, err erro
 }
 
 type Change struct {
-	Entry    string `json:"entry_id"`
-	Body     string `json:"body"`
-	Revision int    `json:"revision"`
-	Forget   bool   `json:"forget"`
-	Locked   bool   `json:"owner_locked"`
-	Evidence string `json:"-"`
-	Path     string `json:"path"`
-	Hash     string `json:"hash"`
+	Entry, Body, Hash, Evidence string
+	Revision                    int
+	Forget, Locked, Journal     bool
 }
 type checkpoint struct {
 	day  string
@@ -416,39 +428,40 @@ func safeEvidence(s string) bool {
 func (p *primary) safe(s string) bool { return safeEvidence(s) && (p.unsafe == nil || !p.unsafe(s)) }
 
 var errConflict = errors.New("memory changed; read again before editing")
-var errGuard = errors.New("bulk removal refused; use incremental edits or explicit forget")
 var errForgotten = errors.New("forgotten memory")
 
-func (p *primary) commit(ctx context.Context, operation string, changes []Change, night *checkpoint) (bool, error) {
+func (p *primary) commit(ctx context.Context, operation string, changes []Change, night *checkpoint) (*protocol.MemoryChangedPayload, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return nil, err
 	}
 	files, m, err := p.plan(operation, changes, night)
 	if err != nil {
-		return false, err
-	}
-	changed := len(files) > 0
-	if !changed && night == nil {
-		return false, nil
+		return nil, err
 	}
 	if _, ok := files[hot]; ok || files[tomb] != "" {
 		before, e := p.load(hot)
 		if e != nil {
-			return false, e
+			return nil, e
 		}
 		if e = p.snapshot(before, files[tomb]); e != nil {
-			return false, e
+			return nil, e
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return false, err
+		return nil, err
+	}
+	if len(files) == 0 {
+		if night == nil {
+			return nil, nil
+		}
+		return nil, p.save(files, m)
 	}
 	if err = p.save(files, m); err != nil {
-		return false, err
+		return nil, err
 	}
-	return changed, nil
+	return &m.net, nil
 }
 
 func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[string]string, metadata, error) {
@@ -484,12 +497,12 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		return nil, m, err
 	}
 	files := map[string]string{}
-	seen := map[string]bool{}
+	before := map[string]string{}
 	for _, f := range facts {
-		if seen[f.id] {
+		if _, ok := before[f.id]; ok {
 			return nil, m, os.ErrInvalid
 		}
-		seen[f.id] = true
+		before[f.id] = f.body
 		v := m.Entries[f.id]
 		if v.Revision == 0 {
 			v.Revision = 1
@@ -501,66 +514,31 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		if !workerID.MatchString(c.Evidence) || !p.safe(c.Body) {
 			return nil, m, os.ErrPermission
 		}
-		if c.Path != "" {
-			if !memoryPath(c.Path) || len(c.Body) > 128<<10 {
-				return nil, m, os.ErrPermission
+		if c.Journal {
+			if night == nil || !strings.HasPrefix(c.Body, day[:7]) || len(c.Body) > 2048 || strings.ContainsAny(c.Body, "\r\n") {
+				return nil, m, os.ErrInvalid
 			}
-			before, ok := files[c.Path]
+			name := "memory/journal/" + day[:7] + ".md"
+			body, ok := files[name]
 			if !ok {
-				before, err = p.load(c.Path)
+				body, err = p.load(name)
 				if err != nil && !os.IsNotExist(err) {
 					return nil, m, err
 				}
 			}
-			if checksum(before) != c.Hash {
-				return nil, m, errConflict
+			parts := strings.SplitN(c.Body, " | ", 3)
+			if len(parts) != 3 || parts[1] == "" || parts[2] == "" || len(body)+len(c.Body) >= 128<<10 {
+				return nil, m, os.ErrInvalid
 			}
-			if c.Path != hot {
-				if err = validateFile(c, deleted, night, before); err != nil {
-					return nil, m, err
-				}
-				if c.Body != before {
-					files[c.Path] = c.Body
-				}
-				continue
+			if _, err := time.Parse(time.DateOnly, parts[0]); err != nil {
+				return nil, m, err
 			}
-			// File edits may add or change lines. Omitted facts are archived, never forgotten.
-			updated, e := parseFacts(c.Body)
-			if e != nil {
-				return nil, m, e
+			if strings.Contains(deleted, fingerprint(parts[2])) {
+				return nil, m, errForgotten
 			}
-			original, _ := parseFacts(page)
-			if i != 0 {
-				return nil, m, errConflict
+			if !strings.Contains(body, c.Body+"\n") {
+				files[name] = body + c.Body + "\n"
 			}
-			prior := map[string]fact{}
-			for _, f := range original {
-				prior[f.id] = f
-			}
-			ids := map[string]bool{}
-			removed := len(original)
-			for _, f := range updated {
-				if ids[f.id] || seen[f.id] && prior[f.id].id == "" || len(f.body) > 2048 {
-					return nil, m, os.ErrInvalid
-				}
-				ids[f.id] = true
-				if old := prior[f.id]; old == f {
-					removed--
-					continue
-				}
-				if err = remember(m, f, deleted, night); err != nil {
-					return nil, m, err
-				}
-			}
-			if removed > 0 && (len(updated) == 0 || removed == len(original) && len(original) > 1 || removed >= 3 && removed*2 >= len(original)) {
-				return nil, m, errGuard
-			}
-			for _, f := range original {
-				if !ids[f.id] {
-					updated = append(updated, f)
-				}
-			}
-			facts = append(updated, facts[len(original):]...)
 			continue
 		}
 		if !c.Forget && (strings.TrimSpace(c.Body) == "" || len(c.Body) > 2048 || strings.ContainsAny(c.Body, "\r\n")) {
@@ -580,6 +558,9 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 			idx := slices.IndexFunc(facts, func(f fact) bool { return f.id == c.Entry })
 			if idx < 0 || c.Revision < 1 || v.Revision != c.Revision || c.Hash != "" && c.Hash != checksum(facts[idx].line()) {
 				return nil, m, errConflict
+			}
+			if !c.Forget && facts[idx].body == c.Body {
+				continue
 			}
 			if c.Forget {
 				if night != nil {
@@ -611,6 +592,18 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 			m.Entries[c.Entry] = v
 		}
 		facts = append([]fact{f}, facts...)
+	}
+	for _, f := range facts {
+		if prior, ok := before[f.id]; !ok {
+			m.net.Added++
+		} else if prior != f.body {
+			m.net.Edited++
+		}
+		delete(before, f.id)
+	}
+	m.net.Removed = len(before)
+	if night == nil && len(files) == 0 && m.net == (protocol.MemoryChangedPayload{}) {
+		return files, m, nil
 	}
 	current, rest := pages(facts)
 	if current != page {

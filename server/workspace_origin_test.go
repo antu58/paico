@@ -37,7 +37,7 @@ func TestWorkbenchPassRequiresCurrentOwnerInput(t *testing.T) {
 	}
 	exec(ctx, a.db, "UPDATE bot_sessions SET connector_kind=NULL,active_turn_expires_at=now()-interval '1 second' WHERE id=$1", f.origin)
 	admit(base, false)
-	f.tool(f.sender, "save_memory", map[string]any{"note": "late"}, 403)
+	f.tool(f.sender, "remember_fact", map[string]any{"fact": "late"}, 403)
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_expires_at=NULL WHERE id=$1", f.origin)
 	exec(ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||'{"source":{"kind":"forward","root_origin":"owner_workbench"}}' WHERE session_id=$1 AND turn_id=$2`, f.origin, f.turn)
 	admit(base, false)
@@ -71,7 +71,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 		t.Fatal("wrong collaboration authority")
 	}
 	f.tool(token, "collaboration_turn_valid", nil, 204)
-	f.tool(token, "save_memory", map[string]any{"note": "not owner evidence"}, 403)
+	f.tool(token, "remember_fact", map[string]any{"fact": "not owner evidence"}, 403)
 	if explicit {
 		f.tool(token, "use_action", map[string]any{"action": "cards.finish", "input": map[string]string{"card_id": job.ID, "summary": "done", "status": "done"}}, 200)
 	}
@@ -95,7 +95,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 		if start.MemoryMode != "read_write" || start.Origin != originOwner || slices.Contains(start.AllowedTools, "export_secret_card") {
 			t.Fatal("owner follow-up lost authority")
 		}
-		for _, tool := range []string{"save_memory", "read_memory_index", "search_workspace", "create_task", "send_to_bot", "dispatch_worker", "save_secret", "list_secrets"} {
+		for _, tool := range []string{"remember_fact", "read_memory_index", "search_workspace", "create_task", "send_to_bot", "dispatch_worker", "save_secret", "list_secrets"} {
 			if !slices.Contains(start.AllowedTools, tool) {
 				t.Errorf("direct turn missing %s", tool)
 			}

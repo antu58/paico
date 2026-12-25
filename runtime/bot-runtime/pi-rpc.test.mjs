@@ -403,7 +403,7 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
   });
   const model="exact-model",key="synthetic-pi-canary";
   async function run(ref){
-    const mcpToken=mcp.issueGrant({engine:"pi",permission:"plain_chat",turn_id:"turn",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:["lookup_nodes","read_memory_index","save_memory"]});
+    const mcpToken=mcp.issueGrant({engine:"pi",permission:"plain_chat",turn_id:"turn",root_origin:"owner_workbench",workspace_write_mode:"direct",allowed_tools:["lookup_nodes","read_memory_index","remember_fact","forget_fact"]});
     const ctx={...mcp.turnContext(mcpToken),mcpURL:mcp.url,mcpToken,timeout:12000};
     const controller=new AbortController();
     try{
@@ -413,8 +413,8 @@ test("real Pi RPC: isolated direct MCP subset, exact resume, no credentials in h
       const request=requests.at(-1);
       assert.equal(request.url,"/internal/v1/cloud-proxy/chat/completions");
       assert.equal(request.body.model,model);
-      assert.match(request.body.tools.find(t=>t.function.name==="mcp__skiff__memory").function.description,/stable cross-chat preferences; omit temporary progress, grant no rights/);
-      assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n),"web_search","fetch_content","get_search_content"].sort());
+      for(const tool of ["memory","memory_remember","memory_forget"])assert.ok(request.body.tools.some(t=>t.function.name==="mcp__skiff__"+tool));
+      assert.deepEqual(request.body.tools.map(t=>t.function.name).sort(),[...ctx.mcpToolNames.map(n=>"mcp__skiff__"+n.replaceAll(".","_")),"web_search","fetch_content","get_search_content"].sort());
       const data=await readFile(await piHistory(home,reply.ref),"utf8");
       assert.ok(!data.includes(mcpToken)&&!data.includes(key));
       return reply.ref;

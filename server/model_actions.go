@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/runtime/bot-runtime/actions"
 )
 
@@ -112,9 +113,8 @@ func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (c
 		return ctx, "call_mcp_tool", i
 	}
 	op, ok := actionCatalog[action]
-	require(ok && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
-	// Only these two actions need validated input to select the actual grant.
-	dynamic := action == "cards.send" || action == "memory"
+	require(ok && !protocol.IsMemoryTool(op.Backend) && op.Upkeep == (call.Permission == "memory_upkeep"), 403, "action unavailable")
+	dynamic := action == "cards.send"
 	if !dynamic {
 		ctx = a.authorizeTool(ctx, call, op.Backend)
 	}
@@ -165,9 +165,6 @@ func (op actionContract) actionInput(i input) (string, input) {
 	if op.Backend == "create_pai" {
 		require(data.str("name") != "" && data.str("summary") != "" && data.str("persona") != "", 400, "incomplete Pai profile")
 		require(!strings.EqualFold(data.str("role_type"), "secretary"), 400, "reserved role")
-	}
-	if i.raw("action") == "memory" {
-		return memoryActionInput(data)
 	}
 	if i.raw("action") == "cards.send" {
 		target, body := data.str("to"), data.str("description")
@@ -225,28 +222,6 @@ func (op actionContract) actionInput(i input) (string, input) {
 	}
 
 	return op.Backend, data
-}
-
-// Resolve the direct memory tool to an existing Core operation. Check the
-// selected operation's own grant, not just the find permission on the union.
-func memoryActionInput(in input) (string, input) {
-	op := in.str("op")
-	delete(in, "op")
-	if op == "find" {
-		scheduleFields(in, "id", "query", "offset")
-		return "read_memory_index", in
-	}
-	scheduleFields(in, "text", "id", "rev")
-	data := input{}
-	if op != "add" {
-		data["action"] = mustJSON(op)
-	}
-	for k, v := range map[string]string{"text": "note", "id": "entry_id", "rev": "expected_revision"} {
-		if in[k] != nil {
-			data[v] = in[k]
-		}
-	}
-	return "save_memory", data
 }
 
 // Apply only to serialized event metadata, never rewrite authored documents.

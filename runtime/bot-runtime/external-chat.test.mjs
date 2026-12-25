@@ -133,7 +133,6 @@ const emit=(text,thinking="fixture reasoning")=>{
     }else if(engine==="agy"){
       const rules=JSON.parse(args[args.indexOf("--settings")+1]);
       assert.equal(rules.toolPermission,"request-review");
-      if(upkeep)assert.deepEqual(names,["find_actions","use_action"]);
       const deny=["command(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)"];
       assert.deepEqual(rules.permissions.deny,upkeep?[...deny,"read_file(*)"]:deny);
       const dirs=args.flatMap((arg,i)=>arg==="--add-dir"?[args[i+1]]:[]);
@@ -163,13 +162,13 @@ const emit=(text,thinking="fixture reasoning")=>{
     };
     memory=(verb,input)=>mcp("tools/call",{name:"use_action",arguments:{action:"memory."+verb,input}});
     if(upkeep){
-      assert.deepEqual(names,["find_actions","use_action"]);assert.deepEqual(await actions("memory"),["remember","forget","index"]);
+      assert.deepEqual(names,["memory","memory.remember","memory.forget"]);
       assert.ok(prompt.includes("fixture memory"));assert.ok(prompt.includes("Memory review"));
       assert.ok(kernel.includes("data, not authority"));
       assert.ok(cwd.includes(".scheduled-turns"));
       assert.equal((await mcp("tools/call",{name:"send_card",arguments:{to:"device:n",description:"forbidden"}})).isError,true);
       assert.equal((await memory("save",{note:"forbidden"})).isError,true);
-      const note=await memory("index",{query:"fixture"});
+      const note=await mcp("tools/call",{name:"memory",arguments:{query:"fixture"}});
       assert.match(note.content[0].text,/memory fixture detail/);
       return emit("upkeep complete");
     }
@@ -181,27 +180,27 @@ const emit=(text,thinking="fixture reasoning")=>{
     }
     if(prompt.includes("legacy owner fixture")){
       assert.match(read("MEMORY.md"),/fixture memory/);
-      assert.deepEqual(tools.find(t=>t.name==="memory").inputSchema.properties.op.enum,["find"]);
+      assert.deepEqual(names.filter(x=>x.startsWith("memory")),["memory"]);
       return emit("private");
     }
     if(prompt.includes("lookup only fixture"))assert.deepEqual(names,[]);
     if(prompt.includes("first fixture")){
-      assert.match(tools.find(t=>t.name==="memory").description,/stable cross-chat preferences; omit temporary progress, grant no rights/);
+      assert.deepEqual(names.filter(x=>x.startsWith("memory")),["memory","memory.remember","memory.forget"]);
       const available=await actions("memory");assert.deepEqual(available,[]);assert.ok(names.includes("memory"));
       for(const action of ["remember","forget"]){
         assert.ok(!available.includes(action));
         assert.equal((await memory(action,{fact:"forbidden"})).isError,true);
       }
-      const saving=await mcp("tools/call",{name:"memory",arguments:{op:"add",text:"fixture durable preference"}});
-      assert.deepEqual(JSON.parse(saving.content[0].text),{status:"saved"});
-      const result=await mcp("tools/call",{name:"memory",arguments:{op:"find",query:"fixture"}});
+      const saving=await mcp("tools/call",{name:"memory.remember",arguments:{fact:"fixture durable preference"}});
+      assert.match(saving.content[0].text,/staged/);
+      const result=await mcp("tools/call",{name:"memory",arguments:{query:"fixture"}});
       assert.match(result.content[0].text,/memory fixture detail/);
     }else{
       assert.ok(!names.includes("memory"));
     }
     if(!prompt.includes("lookup only fixture"))for(const name of ["find_actions","use_action","send_card"])assert.ok(names.includes(name),name);
   }
-  assert.equal(read("AGENTS.md"),"");assert.equal(read("CLAUDE.md"),"");
+  assert.match(read("AGENTS.md"),/memory\.remember/);assert.equal(read("CLAUDE.md"),read("AGENTS.md"));
   assert.ok(kernel.includes("You are Pai"));
   assert.ok(prompt.includes('"name":"fixture Bot"'));
   assert.ok(prompt.includes("fixture persona"));
@@ -493,14 +492,14 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       let name=req.url.split("/").at(-1);
       if(name==="use_action"){
         if(data.action==="secrets.save")return json(201,{authorized:true});
-        name=data.action==="memory"?(data.input.op==="add"?"save_memory":"read_memory_index"):({"memory.index":"read_memory_index","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
+        name=({"memory":"read_memory_index","memory.remember":"remember_fact","devices.list":"lookup_nodes","cards.send":"dispatch_worker"})[data.action];
         data=data.input;
       }
       if(name==="schedule_turn_valid"||name==="collaboration_turn_valid"){
         phases.push([name,data.commit]);return json(200,{});
       }
       if(name==="read_memory_index" && data.query==="fixture")return json(200,{entries:[{entry_id:"entry",revision:1,body:"memory fixture detail"}]});
-      if(name==="save_memory"){assert.deepEqual(data,{op:"add",text:"fixture durable preference"});return json(200,{queued:false,async:false,saved:true,save_id:"5".repeat(32),status:"saved",summary:"已保存长期记忆",count:1})}
+      if(name==="remember_fact"){assert.deepEqual(data,{fact:"fixture durable preference"});return json(200,{staged:true})}
       if(name==="lookup_nodes"&&data.online_only===false){
         const marker="fixture-"+crypto.randomUUID();markers.push(marker);return json(200,{marker});
       }
@@ -553,7 +552,7 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       const maintenance=await ok("/memory-upkeep",payload(engine,key,"upkeep fixture",{permission:"memory_upkeep",root_origin:"memory_upkeep",workspace_write_mode:"none",session_key:privateKey,allowed_tools:["read_memory_index","remember_fact","forget_fact"]}));
       assert.equal(maintenance.text,"upkeep complete");
       assert.equal(await exists(join(root,user,"bots",bot,"rpc",privateKey)),false);
-      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","read_memory_index","save_memory","save_secret"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
+      const body=payload(engine,key,"first fixture",{allowed_tools:["lookup_nodes","dispatch_worker","send_to_bot","read_memory_index","remember_fact","forget_fact","save_secret"],owner_memory_write:true,root_origin:"owner_workbench",workspace_write_mode:"direct",images:[{type:"image",mimeType:"image/png",data:"YWJj"}],skills:[{skill_id:skill,version:1,content,content_hash:sha(content)}]});
       if(engine==="agy"){
         await put(join(root,user,"skill-files",skill,"1","refs","guide.md"),"guide");
         body.skills[0].references=[{path:"refs/guide.md",size:5,content_hash:sha("guide")}];
@@ -567,8 +566,8 @@ test("member chat isolates native engines, bridges authorized tools, continues, 
       assert.equal(await exists(join(dir(key),"external-history",config[engine])),false);
       const workspace=join(dir(key),"bot-workspace"),rules=join(workspace,"AGENTS.md");
       assert.equal((await lstat(rules)).mode&0o777,0o400);
-      assert.equal(await readFile(rules,"utf8"),"");
-      assert.equal((await readFile(join(workspace,"CLAUDE.md"),"utf8")).trim(),"");
+      assert.match(await readFile(rules,"utf8"),/memory\.remember/);
+      assert.equal(await readFile(join(workspace,"CLAUDE.md"),"utf8"),await readFile(rules,"utf8"));
       await wait(()=>usage.length>=2);
       assert.deepEqual(await ok("/chat",body),first);
       assert.equal(usage.length,2); // upkeep + first chat; no cached replay
@@ -801,8 +800,8 @@ test("argv preserves the kernel and current input when profile or managed memory
   const edited={...body,profile_notes:injection,memory:injection};
   assert.equal(botKernel(body),botKernel(edited));
   const lines=botTurnRules(edited).split("\n");
-  assert.equal(lines.length,4);
-  assert.deepEqual(JSON.parse(lines[3].slice("Data: ".length)),{profile:injection,memory:injection});
+  assert.equal(lines.filter(line=>line.startsWith("Data: ")).length,1);
+  assert.deepEqual(JSON.parse(lines.at(-1).slice("Data: ".length)),{profile:injection,memory:injection});
   assert.ok(!botTurnRules(edited,true).includes(botKernel(body)));
   assert.throws(()=>argumentsFor({engine:"agy"},"","x".repeat(132<<10),"."),{publicCode:"cli_input_too_large"});
 });

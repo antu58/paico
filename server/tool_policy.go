@@ -15,20 +15,12 @@ type toolRule struct {
 	names                   []string
 }
 
-func isMemoryTool(tool string) bool {
-	switch tool {
-	case "save_memory", "remember_fact", "forget_fact", "read_memory_index":
-		return true
-	}
-	return false
-}
-
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
 	return []toolRule{
 		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
-		{f.save && (p.internal || p.original), false, []string{"save_memory"}},
+		{p.upkeep || f.save && p.original, false, []string{"remember_fact", "forget_fact"}},
 		{p.direct, false, []string{"save_secret"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
@@ -44,14 +36,13 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.direct, true, []string{"create_pai", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "cancel_worker", "steer_worker", "search_workspace", "propose_transfer", "trigger_update", "request_folder_grant"}},
 		{p.direct || p.internal && c.AllowOwnerWorkerMemorySave && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact"}},
-		{p.upkeep, false, []string{"remember_fact", "forget_fact"}},
 		{p.upkeep && len(c.MemoryTitleSessions) > 0, false, []string{"update_session_title"}},
 	}
 }
 
 func (c *callContext) issueTools(payload map[string]any) {
 	c.Tools = &toolFacts{connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
-		save: payload["owner_memory_write"] == true || payload["owner_worker_memory_save"] == true}
+		save: payload["owner_memory_write"] == true}
 	names := []string{}
 	for _, rule := range policyMatrix(*c, *c.Tools) {
 		if rule.allowed {

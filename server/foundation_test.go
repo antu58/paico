@@ -120,12 +120,12 @@ func TestFoundationAdmissionAndAgyRouting(t *testing.T) {
 	f.fact(`SELECT FROM workers w JOIN task_cards c ON c.id=w.id JOIN decisions d ON d.result_ref=c.grant_ref WHERE w.task_id=$1 AND w.node_id='local-agy' AND w.engine='agy' AND w.root_origin='external_im' AND d.status='accepted'`, task)
 	f.fact(`SELECT FROM decisions WHERE task_id=$1 HAVING count(*)=1`, task)
 	f.tool(token, "list_tasks", nil, 403)
-	f.tool(token, "use_action", map[string]any{"action": "memory", "input": map[string]any{"op": "add", "text": "已核对公开资料"}}, 403)
+	f.tool(token, "use_action", map[string]any{"action": "memory.remember", "input": map[string]any{"fact": "已核对公开资料"}}, 403)
 	exec(ctx, a.db, "UPDATE admissions SET revoked_at=now() WHERE id=$1", call.IngressID)
 	f.tool(token, "dispatch_worker", map[string]any{"task": "new"}, 403)
-	f.tool(token, "save_memory", map[string]any{"action": "forget", "note": "已核对公开资料"}, 403)
+	f.tool(token, "forget_fact", map[string]any{"entry_id": "fixture"}, 403)
 	f.tool(token, "read_memory_index", nil, 403)
-	f.tool(token, "save_memory", map[string]any{"note": "stale"}, 403)
+	f.tool(token, "remember_fact", map[string]any{"fact": "stale"}, 403)
 }
 
 func TestFoundationDirectForm(t *testing.T) {

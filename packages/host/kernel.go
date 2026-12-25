@@ -33,7 +33,7 @@ func (f RuntimeFailure) Error() string { return f.Code }
 type Runtime struct {
 	ContainsSecret func(string) bool
 	Ready          func(protocol.TurnEngine) bool
-	Run            func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error)
+	Run            func(context.Context, protocol.TurnStartPayload, string, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
 }
 type reservation struct {
 	frame protocol.Message
@@ -51,7 +51,6 @@ type localTurn struct {
 	frame      protocol.Message
 	cancel     context.CancelFunc
 	tool       chan protocol.ToolResultPayload
-	changes    []Change
 	finished   bool
 }
 type Kernel struct {
@@ -155,7 +154,7 @@ func (k *Kernel) sync(m protocol.Message) {
 				p.unsafe = k.runtime.ContainsSecret
 			}
 			p.mu.Unlock()
-			if p.initSoul(b.Soul) == nil {
+			if p.syncAgents() == nil && p.initSoul(b.Soul) == nil {
 				next[b.ID] = p
 				status = "ready"
 			} else if k.stores[b.ID] == nil {
@@ -331,10 +330,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 			if json.Unmarshal(data.Input, &in) != nil || in.Canvas != nil || !p.safe(in.Message) {
 				data.MemoryMode = "read_only"
-				data.AllowedTools = slices.DeleteFunc(data.AllowedTools, func(s string) bool { return s == "save_memory" })
 			}
-			memoryTools(&data)
 		}
+		memoryTools(&data)
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()
@@ -366,9 +364,10 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if v.Status == "succeeded" && t.projection != nil {
 				k.sessions[m.BotID+m.SessionID] = *t.projection
 			}
-			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && len(t.changes) > 0 {
-				if changed, _ := p.commit(t.ctx, m.TurnID, t.changes, nil); changed {
-					k.changed(m)
+			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && t.memory != nil && len(t.memory.changes) > 0 {
+				if net, _ := p.commit(t.ctx, m.TurnID, t.memory.changes, nil); net != nil && *net != (protocol.MemoryChangedPayload{}) {
+					m.RequestID = v.MessageID
+					k.reply(m, protocol.MemoryChanged, *net)
 				}
 			}
 			t.cancel()
@@ -420,13 +419,6 @@ func (k *Kernel) recordFailure(turn string, end protocol.TurnFinishPayload) {
 	}
 }
 
-func (k *Kernel) changed(m protocol.Message) {
-	m.RequestID = nonce()
-	m.SessionID = ""
-	m.TurnID = ""
-	k.reply(m, protocol.MemoryChanged, struct{}{})
-}
-
 // Validate Core's optional reference independently of the execution grant.
 func validCanvasInput(d protocol.TurnStartPayload) bool {
 	var input struct {
@@ -473,14 +465,11 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
-		if localMemory(v.Tool) {
-			if t.memory == nil || filter != nil || (v.Tool == "save_memory" || v.Tool == "edit" || v.Tool == "write") && d.MemoryMode != "read_write" {
+		if protocol.IsMemoryTool(v.Tool) {
+			if t.memory == nil || filter != nil {
 				return out, os.ErrPermission
 			}
 			return t.memory.tool(v), nil
-		}
-		if strings.Contains(v.Tool, "memory") {
-			return out, os.ErrPermission
 		}
 		if t.memory != nil || filter != nil {
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
@@ -535,12 +524,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 	}
 	started := time.Now()
-	text, changes, err := k.runtime.Run(ctx, d, page, stream, tool)
-	if t.memory != nil {
-		changes = append(t.memory.changes, changes...)
-	}
+	text, err := k.runtime.Run(ctx, d, page, stream, tool)
 	if filter != nil {
-		changes = nil
+		t.memory = nil
 		text = filter.Redact(text)
 	}
 	k.mu.Lock()
@@ -552,13 +538,8 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	end := protocol.TurnFinishPayload{Seq: seq + 1, Status: "failed", Code: "RUNTIME_FAILED"}
 	if err == nil && ctx.Err() == nil && strings.TrimSpace(text) != "" && len(text) < 128<<10 {
 		end = protocol.TurnFinishPayload{Seq: seq + 1, Status: "succeeded", Text: &text}
-		if d.MemoryMode == "read_write" && slices.Contains(d.AllowedTools, "save_memory") {
-			for i := range changes {
-				changes[i].Evidence = d.MessageID
-			}
-			t.changes = changes
-		}
 	} else {
+		t.memory = nil
 		var f RuntimeFailure
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):

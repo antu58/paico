@@ -104,7 +104,7 @@ export async function piRPC({home,ref,archive,model,prompt,fitPrompt,images,acco
     readOnly.push(hook);
     args.push("-e",hook);
   }
-  const tools=ctx.connectionTest?[]:ctx.mcpToolNames.map(name=>"mcp__skiff__"+name);
+  const tools=ctx.connectionTest?[]:ctx.mcpToolNames.map(name=>"mcp__skiff__"+name.replaceAll(".","_"));
   if(tools.length){
     if(ctx.webAllowed){
       await mkdir(join(dir,"web","cache"),{recursive:true,mode:0o700});

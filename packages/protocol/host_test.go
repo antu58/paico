@@ -193,7 +193,7 @@ func TestHostV1SSE(t *testing.T) {
 			t.Fatal("nonempty invalidation")
 		}
 	}
-	for _, event := range strings.Fields("node.registered node.updated node.deleted node.agent.updated bot.created bot.updated bot.deleted bot.memory.changed profile.updated chat.stream.start chat.stream.delta chat.stream.snapshot chat.stream.end memory.save.status") {
+	for _, event := range strings.Fields("node.registered node.updated node.deleted node.agent.updated bot.created bot.updated bot.deleted bot.memory.changed profile.updated chat.stream.start chat.stream.delta chat.stream.snapshot chat.stream.end message.created") {
 		if !seen[event] {
 			t.Fatal(event)
 		}

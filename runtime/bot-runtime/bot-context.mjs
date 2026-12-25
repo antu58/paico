@@ -1,6 +1,9 @@
 import { lstat, rename, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+
+const agents=readFileSync(new URL("./actions/agents.txt",import.meta.url),"utf8");
 
 export function withoutCapability(body,value){
   let text=typeof value==="string"?value:"";
@@ -17,10 +20,11 @@ export function conversationScope(body){
     ingress:body.ingress_mode,permission:body.permission,
     webhookPermission:body.webhook_permission,external:body.external===true,im:body.im_connector===true,
     background:body.background===true,rootOrigin:body.root_origin,workspaceWriteMode:body.workspace_write_mode,
-    memoryAudience:body.memory_audience,memoryMode:body.memory_mode??body.memoryMode,ownerReceipt:body.owner_worker_receipt===true,
+    memoryAudience:body.memory_audience,memoryMode:body.memory_mode,
   };
 }
 export function privateMemory(g){
+  if(g.memoryMode==="none")return false;
   if(g.memoryMode==="read_only"&&g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench")return true;
   if(g.external||g.im||g.webhookPermission)return false;
   if(g.workspaceWriteMode==="ingress")return g.permission==="plain_chat"&&g.memoryAudience==="owner_workbench"&&
@@ -62,12 +66,12 @@ export function botTurnRules(body,trustedChannel=false,projection={mode:"full"})
   let quoted=Object.keys(data).length?quote(data):"";
   if(body.engine!=="pi"&&Buffer.byteLength(quoted)>48<<10){
     const snapshots=[data.profile&&"SOUL.md",data.memory&&"MEMORY.md"].filter(Boolean);
-    quoted=quote({name:data.name,memory:data.memory,memory_delta:data.memory_delta,"read_only":snapshots.filter(s=>s!=="MEMORY.md")});
+    quoted=quote({name:data.name,memory:data.memory,memory_delta:data.memory_delta,"read_only":snapshots});
     if(!body.memory_sync&&Buffer.byteLength(quoted)>48<<10)quoted=quote({name:data.name,"read_only":snapshots});
   }
   const context=quoted&&"Data: "+quoted;
   const schedule=body.root_origin==="schedule"&&"Closing the scheduled task ends tool access. Final text in that turn can notify the owner; an empty reply stays silent.";
-  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:",schedule,context].filter(Boolean).join("\n");
+  return [!trustedChannel&&botKernel(body),body.permission==="memory_upkeep"&&"Memory review:",personal&&agents,schedule,context].filter(Boolean).join("\n");
 }
 
 // Rename a fresh, quota-accounted file rather than editing an existing
@@ -77,7 +81,7 @@ export async function syncBotContext(body,{dir,ensureDescendant,checkedWrite}){
   const workspace=await ensureDescendant(dir,"bot-workspace");
   const personal=privateMemory(conversationScope(body));
   for(const [name,value] of [
-    ["AGENTS.md",""],["CLAUDE.md",""],
+    ["AGENTS.md",agents],["CLAUDE.md",agents],
     ["SOUL.md",withoutCapability(body,body.soul??("# "+(body.name??"")+"\n\n"+(body.persona??"")))],
     ["MEMORY.md",personal?withoutCapability(body,body.memory):""],
   ]){

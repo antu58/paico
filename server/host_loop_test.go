@@ -131,33 +131,38 @@ func hostLoop(t *testing.T, drop bool) {
 	var timeout, noRead atomic.Bool
 	var h1 *host.Connection
 	canceled := make(chan string, 4)
-	rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+	rt := host.Runtime{Ready: func(e protocol.TurnEngine) bool { return e.Engine == "" || e.Engine == "claude" }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		starts.Add(1)
 		stream("partial")
 		if strings.Contains(string(d.Input), "hold") {
 			<-ctx.Done()
 			canceled <- d.MessageID
-			return "", nil, ctx.Err()
+			return "", ctx.Err()
 		}
 		if strings.Contains(string(d.Input), "create on E2") {
 			for _, name := range []string{"list_skills", "list_mcp_servers"} {
 				v, e := tool(protocol.ToolCallPayload{Tool: name, OperationID: digest(name + d.MessageID), Args: json.RawMessage(`{}`)})
 				if e != nil || !v.OK || !strings.Contains(string(v.Result), "items") {
-					return "", nil, errors.New("missing owner tools")
+					return "", errors.New("missing owner tools")
 				}
 			}
 			v, e := tool(protocol.ToolCallPayload{Tool: "create_pai", OperationID: digest(d.MessageID), Args: json.RawMessage(`{"name":"小乔","summary":"翻译","persona":"双语","host_node_id":"E2"}`)})
 			if e != nil || !v.OK {
-				return "", nil, errors.New("creation denied")
+				return "", errors.New("creation denied")
 			}
 		}
 		if strings.Contains(string(d.Input), "dispatch") {
 			v, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: json.RawMessage(`{"node_id":"E2","task":"check files"}`)})
 			if e != nil || !v.OK {
-				return "", nil, errors.New("dispatch failed")
+				return "", errors.New("dispatch failed")
 			}
 		}
-		return "completed", []host.Change{{Body: "中文周报"}}, nil
+		if d.MemoryMode == "read_write" {
+			if out, e := tool(protocol.ToolCallPayload{Tool: "remember_fact", Args: json.RawMessage(`{"fact":"中文周报"}`)}); e != nil || !out.OK {
+				return "", errors.New("memory denied")
+			}
+		}
+		return "completed", nil
 	}}
 	connect := func(node string) func() {
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", f.headers(p.Subject, "nodeSocket"))
@@ -374,6 +379,9 @@ func hostLoop(t *testing.T, drop bool) {
 	if exists(ctx, a.db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('memory_revisions','bot_memory_events','bot_memory_save_requests')") {
 		t.Fatal("memory copied")
 	}
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND role='system' AND queue_input->'memory_update'='{"added":1,"edited":0,"removed":0}'`, session)
+	})
 	seen := map[string]bool{}
 	for events.Scan() {
 		line := events.Text()

@@ -251,7 +251,7 @@ func TestChatStreamOptInAndSlowClients(t *testing.T) {
 	cancel() // close HTTP SSE connections before httptest server cleanup
 }
 
-func TestMemorySaveStatusSSEOnly(t *testing.T) {
+func TestMemoryUpdateSSEOnly(t *testing.T) {
 	run := func(t *testing.T, bus eventbus.Bus) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -328,20 +328,12 @@ func TestMemorySaveStatusSSEOnly(t *testing.T) {
 				t.Fatalf("unexpected SSE envelope: %+v, want %+v, err %v", got, want, err)
 			}
 		}
-		for n, payload := range []string{
-			`{"bot_id":"bot","session_id":"session","status":"saving","changed":false,"count":0}`,
-			`{"bot_id":"bot","session_id":"session","status":"saved","changed":true,"count":2,"operation":"update"}`,
-			`{"bot_id":"bot","session_id":"session","status":"idle","changed":false,"count":0}`,
-		} {
-			e := eventbus.Event{ID: fmt.Sprint(n + 1), UserID: "a", Type: "memory.save.status", ResourceType: "session", ResourceID: "session", Payload: json.RawMessage(payload)}
-			legacyEvent := e
-			legacyEvent.Payload = json.RawMessage(strings.TrimSuffix(payload, "}") + `,"summary":"private-` + e.ID + `","memory":"private-body"}`)
-			if err := bus.Publish(ctx, legacyEvent); err != nil {
-				t.Fatal(err)
-			}
-			next(legacy, e)
-			next(optIn, e)
+		e := eventbus.Event{ID: "1", UserID: "a", Type: "message.created", ResourceType: "message", ResourceID: "event", Payload: json.RawMessage(`{"session_id":"session","role":"system","operation":"insert","memory_update":{"added":0,"edited":1,"removed":0}}`)}
+		if err := bus.Publish(ctx, e); err != nil {
+			t.Fatal(err)
 		}
+		next(legacy, e)
+		next(optIn, e)
 		// A subsequent event to b acts as an ordering barrier. Its first
 		// business frame must be its own event, never account a's save state.
 		barrier := eventbus.Event{ID: "4", UserID: "b", Type: "message.created", ResourceType: "message", ResourceID: "message", Payload: json.RawMessage(`{"operation":"insert","role":"assistant"}`)}

@@ -12,14 +12,14 @@ import (
 func readOnlyContinuation(f *collaborationFixture, j *collaborationJob) {
 	f.t.Helper()
 	data, token, _ := f.a.startTestCard(f.t, j)
-	if data.MemoryMode != "read_only" || slices.Contains(data.AllowedTools, "save_memory") {
+	if data.MemoryMode != "read_only" || slices.Contains(data.AllowedTools, "remember_fact") || slices.Contains(data.AllowedTools, "forget_fact") {
 		f.t.Fatal("receipt gained memory writes")
 	}
 	f.sender = token
 }
 func rejectReceiptMemory(f *collaborationFixture, note string) {
 	f.t.Helper()
-	f.tool(f.sender, "use_action", map[string]any{"action": "memory", "input": map[string]string{"op": "add", "text": note}}, 403)
+	f.tool(f.sender, "use_action", map[string]any{"action": "memory.remember", "input": map[string]string{"fact": note}}, 403)
 }
 func TestReceiptConsumesSiblingDevice(t *testing.T) {
 	for _, observe := range []string{"list", "inspect", "unobserved"} {

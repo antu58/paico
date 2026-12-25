@@ -58,18 +58,18 @@ func main() {
 	}})
 }
 
-func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []host.Change, error) {
+func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	var in struct{ Message string }
 	if err := json.Unmarshal(d.Input, &in); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	switch in.Message {
 	case "SKIFF_QUEUE_TEST_DISPATCH":
 		r, err := tool(protocol.ToolCallPayload{OperationID: fmt.Sprintf("%x", sha256.Sum256([]byte(d.MessageID))), Tool: "dispatch_worker", Args: json.RawMessage(`{"task":"SKIFF_QUEUE_BACKGROUND_TASK","node_id":"queue-test-device","engine":"codex"}`)})
 		if err != nil || !r.OK {
-			return "", nil, errors.New("dispatch rejected")
+			return "", errors.New("dispatch rejected")
 		}
-		return "Dispatched", nil, nil
+		return "Dispatched", nil
 	case "SKIFF_QUEUE_LONG_ALPHA", "SKIFF_QUEUE_LONG_ALPHA again", "SKIFF_QUEUE_LONG_BRAVO":
 		word := "Alpha"
 		if strings.HasSuffix(in.Message, "BRAVO") {
@@ -77,27 +77,27 @@ func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, stream fu
 		}
 		stream(word + " partial reply")
 		<-ctx.Done()
-		return "", nil, ctx.Err()
+		return "", ctx.Err()
 	case "SKIFF_QUEUE_SHORT", "SKIFF_QUEUE_SHORT_AFTER_STOP":
-		return "Short reply completed.", nil, nil
+		return "Short reply completed.", nil
 	case "test model failure":
-		return "", nil, errors.New("fixture failure")
+		return "", errors.New("fixture failure")
 	case "ATTACHMENT_FOLLOWUP":
 		for _, row := range d.History {
 			if strings.Contains(string(row), "note.txt") && strings.Contains(string(row), "pixel.png") {
-				return "history-ok", nil, nil
+				return "history-ok", nil
 			}
 		}
-		return "", nil, errors.New("missing previous attachment metadata")
+		return "", errors.New("missing previous attachment metadata")
 	}
 	if len(d.Resources) > 0 {
 		data, err := json.Marshal(d.Resources)
-		return string(data), nil, err
+		return string(data), err
 	}
 	select {
 	case <-ctx.Done():
-		return "", nil, ctx.Err()
+		return "", ctx.Err()
 	case <-time.After(2 * time.Second):
-		return "普通聊天测试回复：" + in.Message, nil, nil
+		return "普通聊天测试回复：" + in.Message, nil
 	}
 }

@@ -28,6 +28,22 @@ func TestHostMemoryFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		body, e := p.load(name)
+		if e != nil || strings.Count(body, "\n") != 6 || !strings.Contains(body, "memory.remember") {
+			t.Fatal("template missing", name)
+		}
+		if err := p.atomic(name, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.syncAgents(); err != nil {
+		t.Fatal(err)
+	}
+	rules, _ := p.load("AGENTS.md")
+	if other, _ := p.load("CLAUDE.md"); rules == "" || other != rules {
+		t.Fatal("template not restored")
+	}
 	if st, e := os.Stat(p.dir); e != nil || st.Mode().Perm()&0077 != 0 {
 		t.Fatal("private primary", e)
 	}
@@ -58,7 +74,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	commit := func(a *memoryTurn) {
 		t.Helper()
-		if ok, e := p.commit(t.Context(), a.operation, a.changes, nil); !ok || e != nil {
+		if ok, e := p.commit(t.Context(), a.operation, a.changes, nil); ok == nil || e != nil {
 			t.Fatal("commit", e)
 		}
 	}
@@ -72,18 +88,19 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	a := local()
 	for _, s := range []string{literal, "sk-" + nonce(), "Bearer " + nonce(), "password=" + nonce(), "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "bad\n- injection"} {
-		call(a, "save_memory", map[string]string{"body": s}, false)
+		call(a, "remember_fact", map[string]string{"fact": s}, false)
 	}
 	for _, s := range []string{"记住：密钥放设备本地", "token 和 secret 只保存代号", "密码由本人保管"} {
-		call(a, "save_memory", map[string]string{"body": s}, true)
+		call(a, "remember_fact", map[string]string{"fact": s}, true)
 	}
-	call(a, "write", map[string]string{"path": "memory/背景.md", "body": "周报包含部署变更"}, true)
-	call(a, "edit", map[string]string{"path": "memory/背景.md", "hash": checksum("周报包含部署变更"), "old": "周报", "new": "报告"}, true)
-	if !strings.Contains(call(a, "read", map[string]string{"path": "memory/背景.md"}, true), "报告包含部署变更") {
-		t.Fatal("staged edit not visible")
+	for _, name := range []string{"write", "edit"} {
+		call(a, name, map[string]string{"path": hot, "body": "overwrite"}, false)
 	}
 	commit(a)
-	if !strings.Contains(call(local(), "find", map[string]string{"query": "部署"}, true), "背景.md") {
+	if err := p.atomic("memory/背景.md", "报告包含部署变更"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call(local(), "read_memory_index", map[string]string{"query": "部署"}, true), "背景.md") {
 		t.Fatal("note search")
 	}
 	if !strings.Contains(call(local(), "read_memory_index", map[string]string{"path": soul}, true), "派派负责周报") {
@@ -101,24 +118,22 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	for _, name := range []string{"../outside.md", outside, "memory/../../outside.md", "memory/link.md", "memory/hard.md", tomb, stateFile, ".snapshots/x.md", "memory\\..\\outside.md", "memory/ARCHIVE.md"} {
 		call(a, "read_memory_index", map[string]string{"path": name}, false)
-		call(a, "save_memory", map[string]string{"op": "write", "path": name, "body": "overwritten", "hash": checksum("private")}, false)
 	}
 	if data, e := os.ReadFile(outside); e != nil || string(data) != "private" {
 		t.Fatal("sandbox escape")
 	}
 	before, _ := p.load(hot)
 	a = local()
-	if _, e := a.apply(protocol.ToolCallPayload{Tool: "save_memory", Args: marshal(map[string]string{"op": "write", "path": hot, "hash": checksum(before), "body": ""})}); e != errGuard {
-		t.Fatal("bulk erase", e)
-	}
+	call(a, "remember_fact", map[string]string{"path": hot, "fact": "overwrite"}, false)
 	facts, _ := parseFacts(before)
 	id := facts[0].id
-	update := map[string]string{"op": "update", "entry_id": id, "body": "密码存设备本地"}
+	update := map[string]string{"entry_id": id, "replacement": "密码存设备本地"}
 	b := local()
-	call(a, "save_memory", update, true)
-	call(b, "save_memory", update, true)
+	call(a, "forget_fact", map[string]any{"entry_id": id, "replacement": nil}, false)
+	call(a, "forget_fact", update, true)
+	call(b, "forget_fact", update, true)
 	commit(a)
-	if ok, e := p.commit(t.Context(), b.operation, b.changes, nil); ok || e != errConflict {
+	if ok, e := p.commit(t.Context(), b.operation, b.changes, nil); ok != nil || e != errConflict {
 		t.Fatal("stale edit", e)
 	}
 	snaps, e := os.ReadDir(filepath.Join(p.dir, ".snapshots"))
@@ -129,9 +144,8 @@ func TestHostMemoryFiles(t *testing.T) {
 	if e != nil || restored != before {
 		t.Fatal("missing preimage")
 	}
-	after, _ := p.load(hot)
 	a = local()
-	call(a, "save_memory", map[string]string{"op": "write", "path": hot, "body": restored, "hash": checksum(after)}, true)
+	call(a, "forget_fact", map[string]string{"entry_id": id, "replacement": facts[0].body}, true)
 	commit(a)
 	if got, _ := p.load(hot); got != before {
 		t.Fatal("snapshot restore")
@@ -156,7 +170,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	if !strings.Contains(call(a, "read_memory_index", map[string]string{"entry_id": id}, true), cold) {
 		t.Fatal("cold lookup")
 	}
-	call(a, "save_memory", map[string]string{"op": "forget", "entry_id": id}, true)
+	call(a, "forget_fact", map[string]string{"entry_id": id}, true)
 	commit(a)
 	for _, name := range []string{hot, cold, tomb} {
 		data, _ := p.load(name)
@@ -164,7 +178,7 @@ func TestHostMemoryFiles(t *testing.T) {
 			t.Fatal("withdrawal", name)
 		}
 	}
-	call(local(), "save_memory", map[string]string{"body": facts[0].body}, false)
+	call(local(), "remember_fact", map[string]string{"fact": facts[0].body}, false)
 	p.close()
 	if e = RemovePrimary(state, "service", "user", "node", bot, 2); e == nil {
 		t.Fatal("epoch")
@@ -175,6 +189,58 @@ func TestHostMemoryFiles(t *testing.T) {
 	if _, e = os.Stat(p.dir); !os.IsNotExist(e) {
 		t.Fatal("cleanup")
 	}
+}
+
+func TestHostMemoryTools(t *testing.T) {
+	for mode, n := range map[string]int{"none": 0, "read_only": 1, "read_write": 3} {
+		d := protocol.TurnStartPayload{MemoryMode: mode, AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}}
+		memoryTools(&d)
+		if len(d.AllowedTools) != n || (n > 0) != strings.Contains(d.MemoryRules, "SOUL.md") {
+			t.Fatal(mode, d.AllowedTools)
+		}
+	}
+}
+
+func TestHostMemoryNet(t *testing.T) {
+	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	run := func(want protocol.MemoryChangedPayload, fn func(func(string, map[string]string), []fact)) {
+		t.Helper()
+		page, _ := p.load(hot)
+		facts, _ := parseFacts(page)
+		turn := newMemoryTurn(p, nonce(), nonce(), page, nil)
+		fn(func(tool string, args map[string]string) {
+			t.Helper()
+			if _, err := turn.apply(protocol.ToolCallPayload{Tool: tool, Args: marshal(args)}); err != nil {
+				t.Fatal(err)
+			}
+		}, facts)
+		got, err := p.commit(t.Context(), turn.operation, turn.changes, nil)
+		if err != nil || got == nil && want != (protocol.MemoryChangedPayload{}) || got != nil && *got != want {
+			t.Fatal(got, want, err)
+		}
+	}
+	run(protocol.MemoryChangedPayload{Added: 2}, func(call func(string, map[string]string), _ []fact) {
+		for _, s := range []string{"weekly", "weekly", "English"} {
+			call("remember_fact", map[string]string{"fact": s})
+		}
+	})
+	run(protocol.MemoryChangedPayload{Added: 1, Edited: 1, Removed: 1}, func(call func(string, map[string]string), facts []fact) {
+		for _, s := range []string{"French", "Chinese", "Chinese"} {
+			call("forget_fact", map[string]string{"entry_id": facts[0].id, "replacement": s})
+		}
+		call("forget_fact", map[string]string{"entry_id": facts[1].id})
+		call("remember_fact", map[string]string{"fact": "daily"})
+	})
+	run(protocol.MemoryChangedPayload{}, func(call func(string, map[string]string), facts []fact) {
+		for _, s := range []string{"monthly", "Chinese"} {
+			call("forget_fact", map[string]string{"entry_id": facts[1].id, "replacement": s})
+		}
+		call("remember_fact", map[string]string{"fact": "daily"})
+	})
 }
 
 func TestHostLegacyMemory(t *testing.T) {
@@ -235,17 +301,20 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	gen, bot, session := nonce(), nonce(), nonce()
 	frames := make(chan protocol.Message, 8)
 	pages := make(chan string, 1)
-	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, []Change, error) {
+	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		pages <- page
 		var input map[string]string
 		json.Unmarshal(d.Input, &input)
 		if input["op"] != "" {
-			r, e := tool(protocol.ToolCallPayload{Tool: "save_memory", Args: d.Input})
+			name := input["op"]
+			delete(input, "op")
+			delete(input, "message")
+			r, e := tool(protocol.ToolCallPayload{Tool: name, Args: marshal(input)})
 			if e != nil || !r.OK {
 				t.Error("local action", r.Code, e)
 			}
 		}
-		return "done", nil, nil
+		return "done", nil
 	}}
 	k, err := NewKernel(t.Context(), t.TempDir(), "service", "user", "node", gen, rt, func(m protocol.Message) error { frames <- m; return nil })
 	if err != nil {
@@ -272,7 +341,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 			args = map[string]string{}
 		}
 		args["message"] = "周五想看中文总结"
-		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", AllowedTools: []string{"read_memory_index", "save_memory"}, MemoryMode: "read_write", Input: marshal(args), ExpiresAt: time.Now().Add(time.Minute)})
+		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}, MemoryMode: "read_write", Input: marshal(args), ExpiresAt: time.Now().Add(time.Minute)})
 		k.Handle(m)
 		if f := <-frames; f.Type != protocol.TurnFinish {
 			t.Fatal("local tool escaped", f.Type)
@@ -283,8 +352,14 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		if args["op"] != "" {
 			select {
 			case f := <-frames:
-				if f.Type != protocol.MemoryChanged {
-					t.Fatal(f.Type)
+				want := protocol.MemoryChangedPayload{Added: 1}
+				if args["replacement"] != "" {
+					want = protocol.MemoryChangedPayload{Edited: 1}
+				} else if args["entry_id"] != "" {
+					want = protocol.MemoryChangedPayload{Removed: 1}
+				}
+				if f.Type != protocol.MemoryChanged || f.TurnID != m.TurnID || f.SessionID != session || f.RequestID != e.MessageID || string(f.Payload) != string(marshal(want)) {
+					t.Fatal("unsafe or incorrect memory delta")
 				}
 			case <-time.After(time.Second):
 				t.Fatal("missing memory change")
@@ -295,7 +370,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	if first := run("one", nil); !strings.Contains(first, "existing") || run("one", nil) != "" {
 		t.Fatal("full then zero")
 	}
-	if run("one", map[string]string{"op": "add", "body": "每周中文周报"}) != "" {
+	if run("one", map[string]string{"op": "remember_fact", "fact": "每周中文周报"}) != "" {
 		t.Fatal("duplicate page")
 	}
 	diff := run("one", nil)
@@ -304,7 +379,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		t.Fatal("not incremental")
 	}
 	id := rows[0].id
-	run("one", map[string]string{"op": "update", "entry_id": id, "body": "双周中文周报"})
+	run("one", map[string]string{"op": "forget_fact", "entry_id": id, "replacement": "双周中文周报"})
 	if d := run("one", nil); !strings.Contains(d, "双周") || strings.Contains(d, "existing") {
 		t.Fatal("update delta")
 	}
@@ -313,7 +388,7 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	}
 	old := session
 	session = nonce()
-	if d := run("two", map[string]string{"op": "forget", "entry_id": id}); !strings.Contains(d, "双周") {
+	if d := run("two", map[string]string{"op": "forget_fact", "entry_id": id}); !strings.Contains(d, "双周") {
 		t.Fatal("new session")
 	}
 	session = old

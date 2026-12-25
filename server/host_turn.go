@@ -365,7 +365,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 				// dispatch card, never a fictitious reply, for staged memory.
 				_ = a.db.QueryRowContext(ctx, "SELECT card.id"+dispatchCard+" ORDER BY card.created_at LIMIT 1", m.SessionID, m.TurnID).Scan(&result.MessageID)
 			}
-			if result.MessageID != "" && slices.Contains(x.grant, "save_memory") {
+			if result.MessageID != "" && slices.Contains(x.grant, "remember_fact") {
 				// A later tool can mark the input sensitive after the host staged a copy.
 				var body string
 				err := a.db.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status='sent' AND NOT (queue_input ? 'sensitive')`, x.call.SourceMessageID, m.SessionID, m.TurnID).Scan(&body)
@@ -409,7 +409,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	ctx, cancel := context.WithDeadline(context.Background(), x.call.Until)
 	defer cancel()
 	var args input
-	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || isMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
+	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || protocol.IsMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
 		return
 	}
 	r, _ := http.NewRequestWithContext(ctx, "POST", "/", nil)

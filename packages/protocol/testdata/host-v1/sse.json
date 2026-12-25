@@ -143,21 +143,20 @@
     },
     {
       "id": "129",
-      "event": "memory.save.status",
+      "event": "message.created",
       "data": {
         "event_id": "129",
-        "type": "memory.save.status",
+        "type": "message.created",
         "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "resource_type": "session",
-        "resource_id": "cccccccccccccccccccccccccccccccc",
+        "resource_type": "message",
+        "resource_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
         "occurred_at": "2026-12-22T03:00:00Z",
         "payload": {
-          "bot_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
           "session_id": "cccccccccccccccccccccccccccccccc",
-          "status": "saved",
-          "changed": true,
-          "count": 1,
-          "operation": "add"
+          "role": "system",
+          "created_at": "2026-12-22T03:00:00Z",
+          "operation": "insert",
+          "memory_update": {"added": 1, "edited": 0, "removed": 2}
         }
       }
     },

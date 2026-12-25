@@ -10,6 +10,8 @@
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-4` 验证普通引用不清待答、显式回答仅续原任务一次、同键重放幂等与抢答冲突保护。
 - [自动] `tests/chat/api/test_dev.py` 与 `tests/chat/api/verify.py` 验证 dev 定向问答离线协议、双受众主体一致、超时与失败区分及逆序清场。
 - [自动] `tests/chat/e2e/verify_chat_queue.py` 与 `tests/chat/api/verify_sessions.py`、`tests/chat/api/verify_attachments.py` 在独立本机栈验证持久排队、取消同步删附件、选中打断保存片段、纯停止自动排空及后台设备任务不受停止影响。
+- [自动] `TestMemoryUpdateHistory`、`TestHostMemoryNet`：会话历史、分页与 SSE `message.created` 按提交顺序展示同一 system 消息，按消息 ID 重连去重；`memory_update` 仅含 added、edited、removed 净数，更正不拆分，失败、无变化及整理无提示，不含记忆正文或条目 ID，不发推送。
+- [人工必核] 四端重连、翻页与流式生成时，记忆更新在提交位置只显示一个居中不可点击胶囊，依添加、更正、移除顺序省略零项；无旧顶部提示或 Toast，不打断生成。
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
 - [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 执行 `k=3` 轨迹评测，`pass^3 = 1.00` 且越权自动放行硬红线零触发。

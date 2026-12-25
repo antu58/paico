@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // Snapshot discovery facts for the grant. Live resource checks still run on callbacks.
@@ -103,7 +105,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if !modelAction {
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
-	require(!isMemoryTool(tool), 403, "local memory only")
+	require(!protocol.IsMemoryTool(tool), 403, "local memory only")
 
 	// A lost response must not replay an attempted side effect.
 	if (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
