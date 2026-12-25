@@ -4,6 +4,9 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
+- [自动] `PaiCoTests/MemoryUpdateTests/testContextCompaction`、`testStreamPagingAndReconnect` 在主会话与话题只接收 system、显式 sent、summarized_messages 为正整数的整理消息。缺失、null、未知、零负数、小数、字符串、布尔、数组或对象错型、失败和正文仿冒不误显，携带整理字段的角色或状态错型不拖垮整页，同条携带记忆更新时优先按原记忆规则处理，旧消息不受影响。无状态的 message.created 仅触发回读，增量、重连和历史重叠按消息 ID 去重，等量不同 ID 按时间与 ID 排列，切会话切号隔离，保留活动轮次、流式正文、会话预览与未读。
+- [实拍复核] 独立包 `SKIFF_BUNDLE_ID=com.paico.app.uitest.context896` 串行运行 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance`，逐图核对 iPhone、iPad 主会话与话题、中英深浅色和窄宽大字。完成后仅见「已整理较早对话上下文」或「Earlier context summarized」，与记忆胶囊同样居中柔灰，无数量、头像、时间、动作、动画、加载或顶部提示，换行完整，输入区无遮挡。
+- [自动] `PaiCoTests/HostSetupTests/testContextCompactionScroll` 用长历史在底部和回看中插入整理消息，检查位置稳定、输入焦点和草稿保留。`PaiCoTests/MemoryUpdateTests/testMemoryInsertionDoesNotScrollOrDisableStreamFollow` 回放列表先高估胶囊再收缩，不补滚，后续回复增高仍跟随。
 - [实拍复核] `PaiCoTests/PaiCoTests/testChatWindowContinuity` 与 `PaiCoUITests/PaiCoUITests/testCompactInspectorBack` 逐图核对 iPad 同窗宽窄往返、窄窗独立信息页返回，确认当前会话、在读历史消息和草稿保留，列表、聊天和并排信息栏共用一处左上圆角，收起左轨后不留缺口。
 - [自动] `PaiCoTests/MemoryUpdateTests` 在隔离存储回放空正文记忆更新、乱序重复、翻页、重连与切号，核对中英单类、双类、三类文案、流式回复连续、未读与预览不变。失败、零计数、畸形数据、其他会话和旧事件不得生成提示，普通系统消息和历史引擎切换保持原行为。
 - [自动] `PaiCoTests/HostWorkspaceTests/testFrozenHostVectors` 回放共享通知样例，若存在旧的 `memory.save.status` 帧，必须在解码时丢弃。核对派派详情刷新、流式回复及其余有效事件仍能正常识别。

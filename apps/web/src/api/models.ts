@@ -167,6 +167,7 @@ export type Message = {
   client_message_id?: string;
   awaiting_claim?: boolean;
   role: "user" | "assistant" | "system";
+  context_compaction?: {summarized_messages:number};
   memory_update?: {added:number; edited:number; removed:number};
   engine_switch?: {from_engine:string;to_engine:string;to_model:string} | null;
   source?: {

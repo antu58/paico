@@ -538,7 +538,7 @@ extension HostSetupTests {
         }
     }
 
-    @MainActor func testMemoryUpdateAppearance() async throws {
+    @MainActor private func noticeFixture() async throws -> (AppState, Bot) {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
@@ -548,7 +548,19 @@ extension HostSetupTests {
         hosts.reset(HostExample.account)
         _ = hosts.receive(.ready, from: HostExample.account)
         app.workspace = try await HostExample.install(HostExample.page(), on: hosts)
-        let bot = try XCTUnwrap(app.workspace.bots.first)
+        return (app, try XCTUnwrap(app.workspace.bots.first))
+    }
+
+    private func compaction(_ id: String) throws -> ChatMessage {
+        try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+            "id": id, "session_id": "s", "role": "system", "status": "sent", "content": "",
+            "created_at": "2026-12-25T03:00:00Z", "context_compaction": ["summarized_messages": 18]
+        ]))
+    }
+
+    @MainActor func testMemoryUpdateAppearance() async throws {
+        let (app, bot) = try await noticeFixture()
+        let p = app.preferences
         let scene = try await activeScene()
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
@@ -557,6 +569,7 @@ extension HostSetupTests {
         for (language, dark, large) in [(Language.zh, false, false), (.en, true, false), (.zh, true, true), (.en, false, true)] {
             p.language = language
             var chat = Conversation(id: "s", botID: bot.id, title: p.text("本周安排", "Weekly plan"))
+            chat.is_main = !large
             chat.next_before_cursor = ""
             let once = language == .zh && !large
             let counts = ["added": 1, "edited": language == .zh && large ? 1 : 0, "removed": once ? 0 : 2]
@@ -566,7 +579,7 @@ extension HostSetupTests {
             ]))
             var reply = ChatMessage(user: false, content: p.text("安排好了。", "All set."))
             reply.created_at = "2026-12-25T03:00:01Z"
-            chat.messages = [.init(user: true, content: p.text("请更新本周安排。", "Update this week’s plan.")), notice, reply]
+            chat.messages = [.init(user: true, content: p.text("请更新本周安排。", "Update this week’s plan.")), notice, try compaction("n"), reply]
             app.conversations = [chat]
             var tabs = SessionTabs()
             tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
@@ -583,6 +596,52 @@ extension HostSetupTests {
             if pad { window.frame = CGRect(x: 0, y: 0, width: large ? 840 : 1210, height: 834) }
             try await screenshot(window, "memory-\(pad ? "pad" : "phone")-\(language.rawValue)-\(dark ? "dark" : "light")")
             XCTAssertEqual(app.activeConversation, "s")
+        }
+    }
+
+    @MainActor func testContextCompactionScroll() async throws {
+        let (app, bot) = try await noticeFixture()
+        var chat = Conversation(id: "s", botID: bot.id)
+        chat.next_before_cursor = ""
+        chat.messages = (0..<48).map { ChatMessage(id: "old-\($0)", user: false, content: "Note \($0)") }
+        app.conversations = [chat]
+        app.setDraftText("draft", sessionID: chat.id)
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let root = NavigationStack { BotChat(bot: bot, requestedSession: chat.id) }
+            .environmentObject(app.preferences).environmentObject(app).environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        func find(_ view: UIView, matching predicate: (UIView) -> Bool) -> UIView? {
+            if predicate(view) { return view }
+            for child in view.subviews {
+                if let target = find(child, matching: predicate) { return target }
+            }
+            return nil
+        }
+        try await Task.sleep(for: .milliseconds(750))
+        window.layoutIfNeeded()
+        XCTAssertEqual(app.activeConversation, chat.id)
+        let editor = try XCTUnwrap(find(window) { $0.accessibilityIdentifier == "skiff-chat-composer" && $0 is UITextView })
+        XCTAssertTrue(editor.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(700))
+        let list = try XCTUnwrap(find(window) { ($0 as? UIScrollView)?.contentSize.height ?? 0 > window.bounds.height * 2 } as? UIScrollView)
+        XCTAssertGreaterThan(list.contentOffset.y + list.bounds.height, list.contentSize.height - 5)
+        for id in ["bottom", "history"] {
+            if id == "history" {
+                app.searchMessageJump = .init(sessionID: chat.id, messageID: "old-23")
+                try await Task.sleep(for: .milliseconds(650))
+                XCTAssertLessThan(list.contentOffset.y, list.contentSize.height * 0.7)
+            }
+            let position = list.contentOffset.y
+            app.conversations[0].messages.append(try compaction(id))
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(app.conversations[0].messages.last?.id, id)
+            XCTAssertEqual(list.contentOffset.y, position, accuracy: 1)
+            XCTAssertTrue(editor.isFirstResponder)
+            XCTAssertEqual(app.draftText(for: chat.id), "draft")
         }
     }
 

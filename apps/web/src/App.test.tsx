@@ -3622,7 +3622,9 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   const bubbles=()=>host.querySelectorAll(".assistant-message[data-live-stream=true]");
   const elapsed=()=>host.querySelector(".message-author .thinking-time")?.textContent || "";
   const tick=(ms:number)=>act(async()=>vi.advanceTimersByTimeAsync(ms));
-  it("shows thinking time only after three active seconds and keeps it across sessions and reconnect",async()=>{
+  const compaction=()=>({message_id:"m1",role:"system",status:"sent",content:"",created_at:at(),
+    context_compaction:{summarized_messages:18}} as const);
+  it("shows thinking time only after three active seconds and keeps it across sessions, reconnect and context compaction",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();
     f.revise({status:"running",messages:[{...user,status:"queued"}]});
@@ -3646,11 +3648,13 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.disconnect();
     await tick(65000);
     expect(elapsed()).toBe("");
+    f.revise({messages:[user,compaction()]});
     f.activeStreams.mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:0,text:""}]);
     await f.sendEvent(undefined);
     expect(elapsed()).toBe("");
     await tick(150);
     expect(elapsed()).toBe("已思考 4 秒");
+    expect(host.querySelector('[role="note"]')?.textContent).toBe("已整理较早对话上下文");
     await click(member("开发派派"));
     expect(elapsed()).toBe("");
     await tick(56000);
@@ -3675,7 +3679,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(undefined,4000);
     expect(elapsed()).toBe("");
   });
-  it("memory update refreshes only the original session and preserves live text, focus and reading position",async()=>{
+  it("memory update and context compaction refresh only the original session and preserve live text, focus and reading position",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();
     f.revise({status:"running",active_turn_id:turn,messages:[user]});
@@ -3700,6 +3704,18 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(pills()[0].getAttribute("aria-label")).toBe("记忆已更新 · 已添加 1 项、已更正 1 项、已移除 2 项");
     expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(input);
+    const summary=compaction();
+    const insert={...change,event_id:"42",resource_id:"m1",payload:{session_id:streamID,operation:"insert",
+      role:"system",created_at:summary.created_at,context_compaction:summary.context_compaction}};
+    await f.sendEvent(insert,150);
+    expect(pills()).toHaveLength(1); // SSE alone cannot commit a summary.
+    f.revise({messages:[user,memory,summary]});
+    await f.sendEvent({...insert,event_id:"43"},150);
+    const note=host.querySelector('[data-message-id="m1"] [role="note"]');
+    expect(note?.textContent).toBe("已整理较早对话上下文");
+    expect(note?.getAttribute("aria-label")).toBe(note?.textContent);
+    expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(input);
     await f.sendEvent({...change,event_id:"another-cursor"},150);
     await f.sendEvent(event("delta",2,{delta:"第二段"}));
     expect(bubbles()[0]).toBe(bubble);
@@ -3710,7 +3726,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(undefined,150);
     await act(async()=>{window.dispatchEvent(new Event("focus"));await vi.advanceTimersByTimeAsync(150);});
     await click(findSession("开发派派",streamID));
-    expect(pills()).toHaveLength(1);
+    expect(pills()).toHaveLength(2);
   });
   it("syncs node and session events without a full load, keeps the selected draft, and renders a remote prefix on opening its session",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派","Dev recent"));

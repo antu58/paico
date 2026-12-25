@@ -64,13 +64,13 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers, sessionDisplayTitle } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
 import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
 import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
-import { MemoryUpdate } from "./MemoryUpdate";
+import { SystemNote } from "./MemoryUpdate";
 import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
@@ -558,7 +558,7 @@ export function BotView({
     const parent = session?.messages.find(m=>m.role==="user" && m.turn_id===activeTurn);
     return {message_id:"live:"+activeTurn,role:"assistant",turn_id:activeTurn,reply_to_message_id:parent?.message_id,content:"",created_at:""};
   }, [session?.messages, activeTurn]);
-  const {rows,queued,pending,answers,memoryCount} = useMemo(() => {
+  const {rows,queued,pending,answers,noteCount} = useMemo(() => {
     const history = chatMessages(session?.messages ?? [],liveRow);
     const queued = history.filter(m => m.role === "user" && m.status === "queued" && !m.awaiting_claim);
     // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
@@ -568,7 +568,7 @@ export function BotView({
     const pending = history.filter(m=>isQuestion(m) && !m.card_status);
     const answers = new Map(rows.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
       ? [[m.quote.message_id,m.message_id] as const] : []));
-    return {rows,queued,pending,answers,memoryCount:rows.filter(m=>m.memory_update).length};
+    return {rows,queued,pending,answers,noteCount:rows.filter(isSystemNote).length};
   },[session?.messages,liveRow]);
   const timeline = outbox.length ? [...rows] : rows;
   const localRows = new Map<string,LocalTurn>();
@@ -609,7 +609,7 @@ export function BotView({
       prepend.current=null;
     }
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,session?.next_before_cursor,timeline.length-memoryCount,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
+  }, [session?.session_id,session?.next_before_cursor,timeline.length-noteCount,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -943,8 +943,8 @@ export function BotView({
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
-              if (m.role === "system" && m.memory_update)
-                return <MemoryUpdate key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
+              if (isSystemNote(m))
+                return <SystemNote key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
               const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
               const approval = !workspace && m.question_card?.kind === "agent-approval";

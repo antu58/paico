@@ -1642,6 +1642,32 @@ struct MemoryUpdate: Codable, Equatable {
     }
 }
 
+struct ContextCompaction: Codable, Equatable {
+    let summarized_messages: Int
+}
+
+private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: ContextCompaction.Type, forKey key: Key) -> ContextCompaction? {
+        guard let value = try? decode(type, forKey: key), value.summarized_messages > 0 else { return nil }
+        return value
+    }
+}
+
+// Drop broken notice rows (e.g. a non-string role) without relaxing ordinary message decoding.
+struct TranscriptRow: Decodable {
+    private enum Keys: CodingKey { case context_compaction }
+    let message: ChatMessage?
+
+    init(from decoder: Decoder) throws {
+        do { message = try ChatMessage(from: decoder) }
+        catch {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            guard (try? fields.decodeNil(forKey: .context_compaction)) == false else { throw error }
+            message = nil
+        }
+    }
+}
+
 struct ChatMessage: Codable, Identifiable, Equatable {
     var topic_split: TopicSplit?
     var topic_context: TopicContext?
@@ -1667,7 +1693,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var engine_switch: EngineSwitch? = nil
     var session_id: String?
     var memory_update: MemoryUpdate?
-    var isMemoryUpdate: Bool { system && engine_switch == nil && memory_update != nil }
+    var context_compaction: ContextCompaction?
+    var isSystemNotice: Bool { system && engine_switch == nil && (memory_update != nil || context_compaction != nil) }
     var content: String
     var created_at: String? = nil
     var turn_id: String? = nil
@@ -1762,22 +1789,24 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
 }
 extension Array where Element == ChatMessage {
-    fileprivate func validatingMemory(in sessionID: String) -> [ChatMessage] {
-        guard contains(where: { $0.system && ($0.memory_update != nil || $0.content.isEmpty) }) else { return self }
+    fileprivate func validatingNotices(in sessionID: String) -> [ChatMessage] {
+        guard contains(where: { $0.isSystemNotice || ($0.system && $0.content.isEmpty) }) else { return self }
         var seen = Set<String>()
         return compactMap { row in
             guard row.system, row.engine_switch == nil else { return row }
-            guard let update = row.memory_update else { return row.content.isEmpty ? nil : row }
-            guard update.valid, row.session_id == sessionID, row.status == "sent", row.content.isEmpty,
+            guard row.isSystemNotice else { return row.content.isEmpty ? nil : row }
+            if let memory = row.memory_update, !memory.valid || !row.content.isEmpty { return nil }
+            guard row.session_id == sessionID, row.status == "sent",
                   !row.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, row.timelineMicros != 0,
                   seen.insert(row.id).inserted else { return nil }
-            // A memory update cannot contribute content, cards or turn metadata.
+            // A system notice cannot contribute content, cards or turn metadata.
             var notice = ChatMessage(id: row.id, user: false, content: "")
             notice.role = "system"
             notice.session_id = sessionID
             notice.status = "sent"
             notice.created_at = row.created_at
-            notice.memory_update = update
+            notice.memory_update = row.memory_update
+            if row.memory_update == nil { notice.context_compaction = row.context_compaction }
             return notice
         }
     }
@@ -1865,7 +1894,7 @@ final class ChatHistory: Equatable {
             return true
         }.map { row in
             let micros = row.timelineMicros
-            if row.isMemoryUpdate { updateTimes.insert(micros) }
+            if row.isSystemNotice { updateTimes.insert(micros) }
             return (row, micros)
         }
         return rows.sorted {
@@ -1956,7 +1985,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var messages: [ChatMessage] = [] {
         didSet {
             if messages != oldValue {
-                messages = messages.validatingMemory(in: id)
+                messages = messages.validatingNotices(in: id)
                 history = ChatHistory(messages)
             }
         }
@@ -2072,7 +2101,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at)
-        messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages)?.validatingMemory(in: id) ?? []
+        messages = try c.decodeIfPresent([TranscriptRow].self, forKey: .messages)?.compactMap(\.message).validatingNotices(in: id) ?? []
         history = ChatHistory(messages)
         next_before_cursor = try c.decodeIfPresent(String.self, forKey: .next_before_cursor)
         changed_message_ids = try c.decodeIfPresent([String].self, forKey: .changed_message_ids)

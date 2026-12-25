@@ -27,15 +27,15 @@ struct MainSessionLoader: View {
     }
 }
 
-private struct MemoryUpdatePill: View {
-    let update: MemoryUpdate
+private struct SystemNoticePill: View {
+    let update: MemoryUpdate?
     let chinese: Bool
 
     var body: some View {
-        let detail = update.label(chinese: chinese)
-        let summary = update.summary(chinese: chinese)
+        let detail = update?.label(chinese: chinese) ?? (chinese ? "已整理较早对话上下文" : "Earlier context summarized")
+        let summary = update?.summary(chinese: chinese) ?? detail
         ViewThatFits(in: .horizontal) {
-            Text(update.allKinds ? summary : detail).fixedSize()
+            Text(update?.allKinds == true ? summary : detail).fixedSize()
             Text(summary).fixedSize(horizontal: false, vertical: true)
         }
         .font(.caption.monospacedDigit())
@@ -73,6 +73,7 @@ struct ChatTimelineFollow {
     private(set) var follows = true
     private(set) var layout: ChatTimelineLayout?
     private var interaction: Interaction = .idle
+    private var settlingNotice = false
 
     private enum Interaction { case idle, dragging, legacyMomentum }
 
@@ -83,14 +84,16 @@ struct ChatTimelineFollow {
         guard newLayout.viewportHeight > 0 else { return false }
         let sizeChanged = layout.map { !newLayout.sameSize(as: $0) } ?? true
         let moved = layout.map { abs(newLayout.bottomY - $0.bottomY) >= 0.5 } ?? false
-        let memoryOnly = layout.map {
-            $0.updates != newLayout.updates && $0.rows == newLayout.rows && $0.viewportHeight == newLayout.viewportHeight
+        // LazyVStack first estimates a notice at normal row height, then shrinks it.
+        settlingNotice = layout.map {
+            $0.rows == newLayout.rows && $0.viewportHeight == newLayout.viewportHeight &&
+                ($0.updates != newLayout.updates || (settlingNotice && newLayout.contentHeight <= $0.contentHeight))
         } ?? false
         layout = newLayout
         if interaction == .dragging || (interaction == .legacyMomentum && !sizeChanged && moved) {
             follows = newLayout.isNearBottom
         }
-        return !memoryOnly && sizeChanged && shouldScroll
+        return !settlingNotice && sizeChanged && shouldScroll
     }
 
     mutating func beginUserScroll() { interaction = .dragging }
@@ -315,7 +318,7 @@ struct BotChat: View {
         VStack(spacing: 0) {
             Group {
                 if let current {
-                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isMemoryUpdate }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
                         CenteredPanel {
@@ -677,7 +680,7 @@ struct BotChat: View {
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { !handedOff.contains($0.id) }
-        let updates = messages.reduce(0) { $0 + ($1.isMemoryUpdate ? 1 : 0) }
+        let updates = messages.reduce(0) { $0 + ($1.isSystemNotice ? 1 : 0) }
         let rows = messages.count - updates + standalone.count
         let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
@@ -694,8 +697,8 @@ struct BotChat: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: spacing) {
                     ForEach(messages, id: \.timelineKey) { message in
-                        if message.system, let update = message.memory_update {
-                            MemoryUpdatePill(update: update, chinese: p.chinese)
+                        if message.isSystemNotice {
+                            SystemNoticePill(update: message.memory_update, chinese: p.chinese)
                                 .id(message.id)
                         } else if message.system {
                             HStack(spacing: 10) {

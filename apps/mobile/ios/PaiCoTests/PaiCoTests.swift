@@ -11674,6 +11674,66 @@ final class MemoryUpdateTests: XCTestCase {
          "created_at": "2026-12-25T03:00:00Z", "engine_switch": NSNull(), "memory_update": counts]
     }
 
+    private func compaction(_ id: String) -> [String: Any] {
+        var value = row(id, NSNull())
+        value["context_compaction"] = ["summarized_messages": 18]
+        return value
+    }
+
+    func testContextCompaction() throws {
+        let invalid: [Any] = [NSNull(), [:], ["unknown": 18], [], "bad", 18, true]
+        let counts: [Any] = [NSNull(), 0, -1, 0.5, "18", true, [:], [18]]
+        var rows = (invalid + counts.map { ["summarized_messages": $0] }).enumerated().map { index, value in
+            var data = compaction("invalid-\(index)")
+            data["context_compaction"] = value
+            return data
+        }
+        for status: Any? in [nil, NSNull(), "queued", "failed", "unknown", "Sent"] {
+            var data = compaction("status-\(rows.count)")
+            data["status"] = status
+            rows.append(data)
+        }
+        var badRole = compaction("bad-role")
+        var ordinary = row("ordinary", NSNull())
+        ordinary["role"] = nil
+        XCTAssertThrowsError(try JSONDecoder().decode(Conversation.self, from: MockProtocol.json([
+            "id": "s", "bot_id": "b", "messages": [ordinary]
+        ])))
+        badRole["role"] = nil
+        var badStatus = compaction("bad-status")
+        badStatus["status"] = false
+        var badMemory = compaction("bad-memory")
+        badMemory["memory_update"] = [:]
+        rows += [badRole, badStatus, badMemory]
+        var other = compaction("other")
+        other["session_id"] = "elsewhere"
+        var legacy = row("legacy", NSNull())
+        legacy["content"] = "Earlier context summarized"
+        legacy["context_compaction"] = ["summarized_messages": "18"]
+        var assistant = compaction("assistant")
+        assistant["role"] = "assistant"
+        assistant["content"] = "OK"
+        var user = compaction("user")
+        user["role"] = "user"
+        user["content"] = "已整理较早对话上下文"
+        var valid = compaction("first")
+        valid["turn_id"] = "discard"
+        valid["error"] = "discard"
+        valid["content"] = "discard"
+        rows += [assistant, other, row("empty", NSNull()), user, legacy, compaction("second"), valid, valid]
+        for main in [true, false] {
+            let chat = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json([
+                "id": "s", "bot_id": "b", "is_main": main, "messages": rows
+            ]))
+            let messages = chat.messagesWithLiveReply(nil)
+            XCTAssertEqual(messages.map(\.id), ["assistant", "first", "legacy", "second", "user"])
+            XCTAssertEqual(messages.filter { $0.system && $0.content.isEmpty }.map(\.id), ["first", "second"])
+            XCTAssertEqual(messages.first { $0.id == "legacy" }?.content, "Earlier context summarized")
+            XCTAssertEqual(chat.realMessages.map(\.content), ["OK", "已整理较早对话上下文"])
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(chat), as: UTF8.self).contains("discard"))
+        }
+    }
+
     func testSummariesAndMalformedRows() throws {
         let counts = ["added": 1, "edited": 0, "removed": 2]
         let invalid: [Any] = [NSNull(), "bad", [:], ["added": 1], ["added": 0, "edited": 0, "removed": 0],
@@ -11681,6 +11741,7 @@ final class MemoryUpdateTests: XCTestCase {
                               ["added": 1, "edited": "1", "removed": 2] as [String: Any]]
         var rows = invalid.enumerated().map { row("invalid-\($0.offset)", $0.element) }
         var extra = row("d", counts)
+        extra["context_compaction"] = ["summarized_messages": 18]
         extra["turn_id"] = "private"
         extra["error"] = "private"
         extra["question_card"] = ["kind": "item-decision", "title": "private"]
@@ -11709,6 +11770,7 @@ final class MemoryUpdateTests: XCTestCase {
     func testMemoryInsertionDoesNotScrollOrDisableStreamFollow() {
         var follow = ChatTimelineFollow()
         XCTAssertFalse(follow.update(.init(viewportHeight: 600, contentHeight: 900, bottomY: 600, rows: 8)))
+        XCTAssertFalse(follow.update(.init(viewportHeight: 600, contentHeight: 995, bottomY: 695, rows: 8, updates: 1)))
         XCTAssertFalse(follow.update(.init(viewportHeight: 600, contentHeight: 940, bottomY: 640, rows: 8, updates: 1)))
         XCTAssertTrue(follow.update(.init(viewportHeight: 600, contentHeight: 980, bottomY: 680, rows: 8, updates: 1)))
         XCTAssertTrue(follow.update(.init(viewportHeight: 600, contentHeight: 1100, bottomY: 800, rows: 9, updates: 2)))
@@ -11731,25 +11793,31 @@ final class MemoryUpdateTests: XCTestCase {
         app.conversations = [chat, Conversation(id: "other", botID: "b")]
         app.activeConversation = "other"
         let counts = ["added": 1, "edited": 0, "removed": 2]
-        let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
-            "event_id": "217", "type": "message.created", "user_id": "account", "resource_type": "message",
-            "resource_id": "m", "occurred_at": Conversation.now(),
-            "payload": ["operation": "insert", "session_id": "s", "role": "system", "created_at": "2026-12-25T03:00:00Z", "memory_update": counts] as [String: Any]
-        ]))
-        await app.receiveWorkspaceEvent(event)
+        func event(_ id: String, message: String, field: String, value: [String: Int]) throws -> WorkspaceEvent {
+            try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "event_id": id, "type": "message.created", "user_id": "account", "resource_type": "message",
+                "resource_id": message, "occurred_at": Conversation.now(),
+                "payload": ["operation": "insert", "session_id": "s", "role": "system",
+                            "created_at": "2026-12-25T03:00:00Z", field: value] as [String: Any]
+            ]))
+        }
+        await app.receiveWorkspaceEvent(try event("216", message: "b", field: "memory_update", value: counts))
+        await app.receiveWorkspaceEvent(try event("217", message: "m", field: "context_compaction", value: ["summarized_messages": 18]))
         XCTAssertEqual(app.pendingSessions, ["s"])
         XCTAssertEqual(app.lastNotificationEventID, "217")
         XCTAssertEqual(app.chatConversation("s")?.messages, chat.messages)
         await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "Hel"))
         let signal = try XCTUnwrap(app.liveChatStreams.entries["s"]?.signal)
         let update: [String: Any] = ["id": "s", "bot_id": "b", "active_turn_id": "turn", "last_message_preview": "Hello",
-                                    "changed_message_ids": ["m"], "messages": [row("m", counts)]]
+                                    "changed_message_ids": ["m", "b"], "messages": [compaction("m"), row("b", counts)]]
         let delta = try JSONDecoder().decode(Repository.Snapshot.self, from: MockProtocol.json(["cursor": "c", "sessions": [update], "session_ids": ["s"]]))
         try await app.applySnapshot(delta.applying(to: app.syncBase), checkedTurns: ["s": "turn"])
         XCTAssertEqual(app.activeConversation, "other")
         XCTAssertTrue(app.chatConversation("other")?.messages.isEmpty == true)
         await app.activateConversation("s")
-        let page = MockProtocol.json(["items": [row("m", counts), row("a", counts), row("a", counts)]])
+        var malformed = compaction("bad")
+        malformed["role"] = []
+        let page = MockProtocol.json(["items": [malformed, compaction("m"), row("b", counts), compaction("a"), compaction("a")]])
         MockProtocol.respond = { request in
             XCTAssertEqual(request.url?.path, "/api/v1/sessions/s/messages")
             XCTAssertTrue(request.url?.query?.contains("before_cursor=older") == true)
@@ -11759,14 +11827,15 @@ final class MemoryUpdateTests: XCTestCase {
         try await app.loadHistory("s", before: "older")
         await app.handleNotificationSignal(.disconnected, session: session)
         await app.handleNotificationSignal(.ready, session: session)
-        await app.receiveWorkspaceEvent(event)
+        await app.receiveWorkspaceEvent(try event("218", message: "m", field: "context_compaction", value: ["summarized_messages": 18]))
         try await app.applySnapshot(delta.applying(to: app.syncBase), checkedTurns: ["s": "turn"])
         await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "lo"))
         let current = try XCTUnwrap(app.chatConversation("s"))
         let messages = current.messagesWithLiveReply(app.liveChatStreams.message(for: "s"))
-        XCTAssertEqual(messages.map(\.id), ["user", "a", "m", "stream-turn"])
+        XCTAssertEqual(messages.map(\.id), ["user", "a", "b", "m", "stream-turn"])
         XCTAssertEqual(messages.last?.content, "Hello")
         XCTAssertTrue(app.liveChatStreams.entries["s"]?.signal === signal)
+        XCTAssertEqual(current.active_turn_id, "turn")
         XCTAssertFalse(current.unread || current.needs_you)
         XCTAssertEqual(current.last_message_preview, "Hello")
         XCTAssertTrue(app.pendingNotifications.isEmpty)

@@ -18,14 +18,15 @@ export function memoryLabels({added,edited,removed}: Counts, lang: Lang) {
   };
 }
 
-export function MemoryUpdate({counts,lang,id}: {counts:Counts; lang:Lang; id:string}) {
-  const {full,short} = memoryLabels(counts,lang);
-  const summarize = !!(counts.added && counts.edited && counts.removed);
+export function SystemNote({counts,lang,id}: {counts?:Counts; lang:Lang; id:string}) {
+  const labels = counts && memoryLabels(counts,lang);
+  const full = labels?.full ?? (lang === "zh" ? "已整理较早对话上下文" : "Earlier context summarized");
+  const measureWidth = counts && !(counts.added && counts.edited && counts.removed);
   const row = useRef<HTMLDivElement>(null);
   const [narrow,setNarrow] = useState(false);
   useLayoutEffect(() => {
     const column = row.current;
-    if (!column || summarize) return;
+    if (!column || !measureWidth) return;
     const measure = column.firstElementChild!;
     const fit = () => setNarrow(measure.getBoundingClientRect().width > column.clientWidth);
     fit();
@@ -33,11 +34,11 @@ export function MemoryUpdate({counts,lang,id}: {counts:Counts; lang:Lang; id:str
     observer.observe(column);
     observer.observe(measure);
     return () => observer.disconnect();
-  }, [full,summarize]);
+  }, [full,measureWidth]);
   return <div ref={row} className="memory-update-row" data-message-id={id}>
-    {!summarize && <span aria-hidden="true" data-label={full}/>}
+    {measureWidth && <span aria-hidden="true" data-label={full}/>}
     <div className="memory-update" role="note" aria-label={full}>
-      <span aria-hidden="true">{summarize || narrow ? short : full}</span>
+      <span aria-hidden="true">{labels && (!measureWidth || narrow) ? labels.short : full}</span>
     </div>
   </div>;
 }

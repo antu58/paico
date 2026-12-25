@@ -93,12 +93,13 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
-// Memory events have no message body, cards or invocation metadata. Retain
-// only the committed counts, even if a peer sends additional fields.
+// Keep only committed system counts. Never copy body, cards or invocation metadata into a note.
 function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Message[] {
   const messages: Message[] = [];
   for (const row of rows) {
-    if (row.role !== "system" || row.engine_switch || (row.memory_update == null && row.content)) {
+    const summarized_messages = row.context_compaction?.summarized_messages;
+    const compacted = Number.isSafeInteger(summarized_messages) && summarized_messages > 0;
+    if (row.role !== "system" || row.engine_switch || (row.memory_update == null && !compacted && row.content)) {
       const message=mapMessage(row);
       if(message.topic_split){
         if(row.session_id && row.session_id!==session)delete message.topic_split;
@@ -111,15 +112,21 @@ function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Me
       continue;
     }
     const {id, created_at, memory_update} = row;
-    if (!memory_update || !session || row.session_id !== session || row.status !== "sent" || row.content !== "" ||
+    if (!session || row.session_id !== session || row.status !== "sent" ||
         typeof id !== "string" || !id.trim() || seen.has(id) ||
         typeof created_at !== "string" || !Number.isFinite(Date.parse(created_at))) continue;
-    const {added,edited,removed} = memory_update;
-    if (![added,edited,removed].every(n=>Number.isSafeInteger(n) && n>=0)) continue;
-    const total = added + edited + removed;
-    if (!total || !Number.isSafeInteger(total)) continue;
+    const note: Message = {message_id:id,created_at,role:"system",status:"sent",content:""};
+    if (memory_update != null) {
+      const {added,edited,removed} = memory_update;
+      if (row.content !== "" || ![added,edited,removed].every(n=>Number.isSafeInteger(n) && n>=0)) continue;
+      const total = added + edited + removed;
+      if (!total || !Number.isSafeInteger(total)) continue;
+      note.memory_update = {added,edited,removed};
+    } else if (compacted) {
+      note.context_compaction = {summarized_messages};
+    } else continue;
     seen.add(id);
-    messages.push({message_id:id,created_at,role:"system",status:"sent",content:"",memory_update:{added,edited,removed}});
+    messages.push(note);
   }
   return messages;
 }
