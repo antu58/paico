@@ -1643,6 +1643,9 @@ struct MemoryUpdate: Codable, Equatable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var topic_split: TopicSplit?
+    var topic_context: TopicContext?
+    var topic_message: TopicMessage?
     var reply_kind: String?
     var quote: MessageQuote?
     var replyQuestion: Bool { reply_kind == "question" && role == "assistant" && question_card?.workspaceRequest != true }
@@ -1728,7 +1731,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
     var workerDecision: WorkerDecision? { question_card?.kind == "worker-decision" ? question_card?.worker_decision : nil }
     func completes(_ turn: String?, owner: String? = nil, messageID: String? = nil) -> Bool {
-        guard role == "assistant", task_card == nil, !isApproval, question_card?.kind != "bot-collaboration",
+        guard role == "assistant", topic_split == nil, topic_context == nil, topic_message == nil, task_card == nil, !isApproval, question_card?.kind != "bot-collaboration",
               question_card?.kind != "workspace-action",
               (activity_turn_id ?? "").isEmpty else { return false }
         return (turn != nil && turn_id == turn) || (owner != nil && reply_to_message_id == owner) || id == messageID
@@ -1922,6 +1925,8 @@ final class ChatHistory: Equatable {
 }
 
 struct Conversation: Codable, Identifiable, Equatable {
+    var is_main: Bool?
+    var topic_status: String?
     var user_id: String?
     var id = UUID().uuidString
     var bot_id: String
@@ -2017,7 +2022,9 @@ struct Conversation: Codable, Identifiable, Equatable {
         !realMessages.isEmpty || !(last_message_preview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
     func displayTitle(chinese: Bool) -> String {
-        title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
+        if is_main == true { return chinese ? "主会话" : "Main" }
+        if topic_status != nil { return title }
+        return title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
     }
     var unread: Bool { unread_count > 0 }
     var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
@@ -2033,7 +2040,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
+        case is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -2041,6 +2048,8 @@ struct Conversation: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         bot_id = try c.decode(String.self, forKey: .bot_id)
+        is_main = try? c.decodeIfPresent(Bool.self, forKey: .is_main)
+        topic_status = try? c.decodeIfPresent(String.self, forKey: .topic_status)
         user_id = try c.decodeIfPresent(String.self, forKey: .user_id)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "idle"

@@ -546,7 +546,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val localFiles: List<DeviceFileRef> = emptyList(), val createdAt: String = "", val activityTurnId: String? = null, val retryable: Boolean? = null, val task_card: HandoffCard? = null,
                    val resource: MessageResource? = null,
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
-                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null) {
+                   val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
+                   val topicCard: TopicCard? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
@@ -609,7 +610,15 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "execution_route" to execution_route, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
         "attachment_count" to attachment_count,
-        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles)
+        "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
+            when (val card = topicCard) {
+                is TopicCard.Context -> add("topic_context", json("source_session_id" to card.source, "proposal_id" to card.proposal, "context_summary" to card.summary))
+                is TopicCard.Split -> add("topic_split", json("proposal_id" to card.proposal, "status" to card.status, "title" to card.title,
+                    "context_summary" to card.summary, "session_id" to card.sessionId))
+                is TopicCard.Directed -> add("topic_message", json("source_session_id" to card.source, "source_bot_id" to card.bot, "ask" to card.ask, "conclusion" to card.conclusion))
+                null -> Unit
+            }
+        }
     companion object {
         fun from(row: JsonObject) = Message(row.str("role"), row.str("content"), row.str("id"),
             row.obj("question_card")?.let(QuestionCard::from), row.obj("execution_route")?.decode<ExecutionRoute>(),
@@ -624,7 +633,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null }, it.str("answered") == "true")
             }, row.str("awaiting_claim").toBooleanStrictOrNull(),
             row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
-            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row))
+            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row), topicCard = TopicCard.from(row))
     }
 }
 
@@ -741,7 +750,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
                         val runtimeActivity: RuntimeActivity? = null,
-                        val beforeCursor: String? = null, val userId: String = "") {
+                        val beforeCursor: String? = null, val userId: String = "",
+                        val isMain: Boolean? = null, val topicStatus: String? = null) {
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -753,6 +763,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
+        "user_id" to userId, "is_main" to isMain, "topic_status" to topicStatus,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
             message.wire().apply { if (message.memoryUpdate != null) addProperty("session_id", id) }
@@ -763,6 +774,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     companion object {
         fun from(row: JsonObject) = Conversation(
             id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), userId = row.str("user_id"),
+            isMain = row["is_main"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean,
+            topicStatus = row.str("topic_status").ifBlank { null },
             beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.sessionMessages("messages", row.str("id")).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
@@ -1273,13 +1286,14 @@ class Repository(
     suspend fun retryMessage(sessionId: String, messageId: String) =
         objectAt("/sessions/${enc(sessionId)}/retry", "POST", json("message_id" to messageId))
     suspend fun markRead(id: String) { request("/sessions/${enc(id)}/read", "POST", json()) }
-    private val titleEndpoint = (endpoint as? AuthClient)?.titleEndpoint() ?: endpoint
+    internal val topicBots = (endpoint as? AuthClient)?.topicBots() ?: endpoint
+    internal val sessionEndpoint = (endpoint as? AuthClient)?.titleEndpoint() ?: endpoint
     internal suspend fun generateChatSessionTitle(id: String): String =
-        titleEndpoint.request("/api/v1/sessions/${enc(id)}/title/generate", "POST", json()).asJsonObject.getAsJsonPrimitive("title")
+        sessionEndpoint.request("/api/v1/sessions/${enc(id)}/title/generate", "POST", json()).asJsonObject.getAsJsonPrimitive("title")
             .also { require(it.isString) }.asString
 
     internal suspend fun updateChatSession(id: String, title: String) =
-        Conversation.from(titleEndpoint.request("/api/v1/sessions/${enc(id)}/state", "PATCH", json("title" to title)).asJsonObject)
+        Conversation.from(sessionEndpoint.request("/api/v1/sessions/${enc(id)}/state", "PATCH", json("title" to title)).asJsonObject)
 
     suspend fun resetConversationState(id: String, status: String? = null, needsYou: Boolean? = null) {
         val payload = JsonObject().apply {

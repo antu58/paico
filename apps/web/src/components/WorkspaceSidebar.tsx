@@ -1,3 +1,5 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import { useTopics } from "../api/topics";
 import { PaiStatus } from "./PaiPresence";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
@@ -81,6 +83,23 @@ function SidebarStatus({status, lang, observe}: {
   </span>;
 }
 
+function PaiGroup({id, children}: {id?: string; children: ReactNode}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const {watch} = useTopics();
+  useEffect(() => {
+    if (!id) return;
+    if (typeof IntersectionObserver === "undefined") return watch(id);
+    let release: (()=>void) | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) release ??= watch(id);
+      else { release?.(); release = undefined; }
+    });
+    observer.observe(ref.current!);
+    return () => { observer.disconnect(); release?.(); };
+  }, [id, watch]);
+  return <div className="sidebar-pai" ref={ref}>{children}</div>;
+}
+
 export function WorkspaceSidebar({
   configuring,
   observeRunning,
@@ -97,7 +116,7 @@ export function WorkspaceSidebar({
   select,
   draftPreviews,
   selectSession,
-  newSession,
+  openMain,
   setCreation,
   closeList,
   mergedHeader=false,
@@ -119,7 +138,7 @@ export function WorkspaceSidebar({
   select: (page: Page, id: string) => void;
   draftPreviews: DraftPreviews;
   selectSession: (id: string) => void;
-  newSession: (bot: Bot) => Promise<void>;
+  openMain: (bot: Bot) => void;
   setCreation: (type: Creation) => void;
   closeList: () => void;
   mergedHeader?:boolean;
@@ -131,12 +150,12 @@ export function WorkspaceSidebar({
   const skills = state.skills.filter(s=>s.builtin!==true);
   const renderBot = (b: Bot) => {
     const ownSidebarSessions = sidebar.filter(s => s.bot_id === b.bot_id);
-    const empty = ownSidebarSessions.length === 0;
-    const first = ownSidebarSessions.find(s => !s.deleting_at);
+    const main = ownSidebarSessions.find(s => s.is_main);
+    const current = !!main && main.session_id === session?.session_id;
+    const topics = ownSidebarSessions.filter(s => s.topic_status === "active" && !s.is_main);
     const name = memberDisplayName(b, lang);
     const zh = lang === "zh";
     const setup=b.setup_status && b.setup_status!=="ready";
-    const composeLabel = zh ? `与${name}开启新会话` : `New chat with ${name}`;
     const title = b.summary ? `${name} — ${b.summary}` : name;
     const identity = <>
       <span className="av-wrap"><Avatar bot={b} size={19}/></span>
@@ -147,55 +166,31 @@ export function WorkspaceSidebar({
       {b.deleting_at && <span className="member-deleting-label">{zh ? "删除中…" : "Deleting…"}</span>}
     </>;
     return (
-      <div className="sidebar-pai" key={b.bot_id}>
-        <div className={"sidebar-member-row" + (empty ? " sidebar-empty" : "")}>
+      <PaiGroup key={b.bot_id} id={setup || b.deleting_at ? undefined : b.bot_id}>
+        <div className="sidebar-member-row">
           <button
             type="button"
-            className="sidebar-pai-main"
-            aria-description={setup ? undefined : empty ? (zh ? "新建会话" : "New chat") : (zh ? "打开首个会话" : "Open first conversation")}
+            className={"sidebar-pai-main" + (current ? " selected" : "")}
+            aria-current={current || undefined}
+            aria-description={setup ? undefined : zh ? "主会话" : "Main"}
             title={title}
             onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              if (setup || !first) return void newSession(b);
-              if (first.session_id === session?.session_id) closeList();
-              else selectSession(first.session_id);
-            }}
-            disabled={Boolean(b.deleting_at) || (!first && !empty)}
-          >{identity}</button>
-          {!setup && <button
-            type="button"
-            className="sidebar-compose"
-            aria-label={composeLabel}
-            title={composeLabel}
+            onClick={() => openMain(b)}
             disabled={Boolean(b.deleting_at)}
-            onMouseDown={e => e.preventDefault()}
-            onClick={e => {e.stopPropagation(); void newSession(b);}}
           >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M9.5 2.5H4a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V6.5" />
-              <path d="M12.2 2.3a1.3 1.3 0 0 1 1.8 1.8L8.2 9.9l-2.4.6.6-2.4 5.8-5.8Z" />
-            </svg>
-            {empty && <span className="sidebar-compose-hint">{zh ? "新会话" : "New chat"}</span>}
-          </button>}
+            {identity}
+            {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} lang={lang} observe={current ? observeRunning : undefined}/>}
+          </button>
         </div>
-        {!setup && !empty && (
+        {!setup && topics.length > 0 && (
           <div className="session-list sidebar-shortcuts">
-            {ownSidebarSessions.map(s => {
+            {topics.map(s => {
               const status = sidebarSessionStatus(s);
               const preview = draftPreviews.get(s.session_id);
               return <div key={s.session_id} className="sidebar-session-entry">
               <button
                 className={"session-row sidebar-session-row " + (s.session_id === session?.session_id ? "selected " : "") + (status !== "complete-read" ? "highlighted" : "")}
+                aria-current={s.session_id === session?.session_id || undefined}
                 onClick={() => selectSession(s.session_id)}
                 disabled={Boolean(b.deleting_at)}
                 title={sessionDisplayTitle(s,lang)}
@@ -212,7 +207,7 @@ export function WorkspaceSidebar({
             })}
           </div>
         )}
-      </div>
+      </PaiGroup>
     );
   };
   const add =

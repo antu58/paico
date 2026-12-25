@@ -12,7 +12,7 @@ export function cleanClientError(error: unknown, lang: Lang): string {
   const code = (error as {code?:string}|null)?.code || (error instanceof Error ? error.message : undefined);
   for(const [key,zh,en,message=zh] of cliErrors)if(code===key||error===message)return lang==="zh"?zh:en;
   if(code==="APPROVAL_EXPIRED" || error==="审批已超时，请重新发起。") return lang==="zh"?"审批已超时，请重新发起。":"Approval timed out. Please request again.";
-  if(code==="SESSION_CLOSED") return lang==="zh"?"当前会话已关闭，请新建或选择其他会话。":"This chat is closed. Start a new chat or select another.";
+  if(code==="SESSION_CLOSED") return lang==="zh"?"当前会话已关闭，请选择其他话题。":"This chat is closed. Choose another topic.";
   if(code==="SESSION_ENGINE_UNAVAILABLE" || code==="HOST_AGENT_UNAVAILABLE") return lang==="zh"?"设备上的对话智能体暂不可用，请检查登录状态。":"The chat agent is unavailable. Check sign-in on the device.";
   let message = (error instanceof Error ? error.message : typeof error === "string" ? error : "").trim();
   let previous: string;

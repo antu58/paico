@@ -7,8 +7,8 @@ import kotlinx.coroutines.*
 import java.time.Instant
 
 internal fun Conversation.hasTitleTarget(owner: String?) = !owner.isNullOrBlank() && (userId.isEmpty() || userId == owner) &&
-    id.isNotBlank() && deletingAt.isBlank() &&
-    (lastMessageAt.isNotBlank() || preview.isNotBlank() || messages.any { it.role != "system" })
+    id.isNotBlank() && deletingAt.isBlank() && isMain != true && topicStatus != "archived" &&
+    (topicStatus == "active" || lastMessageAt.isNotBlank() || preview.isNotBlank() || messages.any { it.role != "system" })
 
 internal enum class TitleFailure(val zh: String, val en: String) {
     Empty("请输入标题", "Enter a title"),
@@ -46,8 +46,8 @@ internal enum class TitleFailure(val zh: String, val en: String) {
     }
 }
 
-private fun String.titleTrim() = trim { it.isWhitespace() || it == '\u0085' }
-private fun String.titleLength() = codePointCount(0, length)
+internal fun String.titleTrim() = trim { it.isWhitespace() || it == '\u0085' }
+internal fun String.titleLength() = codePointCount(0, length)
 private val lineBreaks = Regex("\\r\\n|[\\r\\n\\u0085\\u2028\\u2029]")
 
 /** One editor owns its request. Selection and conversation drafts are never mutated here. */

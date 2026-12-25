@@ -105,6 +105,8 @@ export type RuntimeActivity = {
   queued_messages: number;
 };
 export type Session = ChatDefaults & {
+  is_main?: boolean;
+  topic_status?: "active" | "archived" | null;
   user_id?: string;
   runtime_activity?: RuntimeActivity;
   connector_id?: string | null;
@@ -145,7 +147,16 @@ export type HandoffCard = {
 };
 export type Quote = {message_id:string; answered?:boolean; role?:"user"|"assistant"; content?:string};
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
+export type TopicSplit = {
+  proposal_id: string; status: "pending" | "accepted" | "declined";
+  title: string; context_summary: string; session_id?: string | null;
+};
+export type TopicContext = {source_session_id:string; proposal_id:string; context_summary:string};
+export type TopicMessage = {source_session_id:string; source_bot_id:string; ask:boolean; conclusion?:string | null};
 export type Message = {
+  topic_split?: TopicSplit | null;
+  topic_context?: TopicContext | null;
+  topic_message?: TopicMessage | null;
   canvas_ack?: unknown;
   attachment_count?: number;
   reply_kind?: ReplyTarget["kind"] | null;
@@ -438,6 +449,7 @@ export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: st
 export type RunnerStartup = "pending" | "ready" | "failed";
 
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
+  topics?: import("./topics").TopicClient;
   readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;

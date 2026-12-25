@@ -897,7 +897,9 @@ extension HostWorkspaceTests {
                             bots[0]["effective_chat"] = NSNull()
                             result["bots"] = bots
                         }
-                        let chat = Conversation(id: sid, botID: Sample.bot)
+                        var chat = Conversation(id: sid, botID: Sample.bot)
+                        chat.is_main = true
+                        chat.user_id = uid
                         result["sessions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([chat]))
                     }
                     return (200, MockProtocol.json(result))

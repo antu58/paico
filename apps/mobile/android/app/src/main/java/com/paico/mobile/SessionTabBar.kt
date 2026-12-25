@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier: Modifier = Modifier) {
     val state = sessionRingState(session.status, session.needsYou, session.unread)
-    val color = state.color(linear)
+    val color = if (state == SessionRingState.CompletedUnread) linear.unreadDot else state.color(linear)
     val label = state.label(model.display.english())
     val angle = if (state == SessionRingState.Running) {
         val transition = rememberInfiniteTransition(label = "session ring")
@@ -64,7 +64,7 @@ internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier:
 internal fun SidebarStatusGlyph(
     model: AppModel, state: SessionRingState, modifier: Modifier = Modifier
 ) {
-    val color = state.color(linear)
+    val color = if (state == SessionRingState.CompletedUnread) linear.unreadDot else state.color(linear)
     val label = state.label(model.display.english())
     val angle = if (state == SessionRingState.Running) {
         val transition = rememberInfiniteTransition(label = "sidebar running")
@@ -112,7 +112,7 @@ internal fun ConversationListToggle(model: AppModel, expanded: Boolean, toggle: 
 @Composable
 internal fun SessionTabBar(
     model: AppModel, details: Boolean, visibleRing: String?, expand: (() -> Unit)?,
-    onSelect: (Selection) -> Unit, onClose: (Selection) -> Unit, onDetails: () -> Unit
+    onSelect: (Selection) -> Unit, onDetails: () -> Unit
 ) {
     val tabs = model.sessionTabs
     val sessions = model.book.sessions.associateBy { it.id }
@@ -134,12 +134,6 @@ internal fun SessionTabBar(
         navigationIcon = { if (expand != null) ConversationListToggle(model, false, expand) },
         actions = {
             NotificationBell(model)
-            LinearIconAction(
-                glyph = "+",
-                description = model.t("新建会话", "New conversation"),
-                onClick = model::addConversation,
-                modifier = Modifier.testTag("tablet-new-chat")
-            )
             LinearIconAction(
                 glyph = "ⓘ",
                 description = if (details) model.t("收起派派详情", "Hide Pai Details")
@@ -182,8 +176,6 @@ internal fun SessionTabBar(
                         }
                         val selection = linear.chatSelection
                         val title = sessionTitle(model, session)
-                        val close = model.t("关闭会话：", "Close conversation: ") + title
-                        var menu by remember { mutableStateOf(false) }
                         Row(
                             Modifier.widthIn(max = tabLimit).height(48.dp).drawBehind {
                                 if (active) drawRoundRect(
@@ -201,11 +193,8 @@ internal fun SessionTabBar(
                                             selected = active
                                             if (read) stateDescription = readLabel
                                         }
-                                        .combinedClickable(
-                                            role = Role.Tab, onClick = { onSelect(tab) },
-                                            onLongClickLabel = model.t("会话操作", "Conversation actions"), onLongClick = { menu = true }
-                                        )
-                                        .padding(start = 10.dp, end = if (active) 0.dp else 10.dp),
+                                        .clickable(role = Role.Tab) { onSelect(tab) }
+                                        .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
@@ -227,19 +216,7 @@ internal fun SessionTabBar(
                                             color = linear.weak, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                // Closing an unread background tab must not mark it read first.
-                                LinearDropdownMenu(menu, { menu = false }) {
-                                    EditTitleItem(model, session) { menu = false }
-                                    DropdownMenuItem(
-                                        text = { Text(model.t("关闭会话", "Close conversation")) },
-                                        modifier = Modifier.testTag("tab-menu-close"),
-                                        onClick = { menu = false; onClose(tab) }
-                                    )
-                                }
                             }
-                            if (active) LinearIconAction("×", close,
-                                modifier = Modifier.testTag("session-tab-close-${session.id}"),
-                                onClick = { onClose(tab) })
                         }
                     }
                 }

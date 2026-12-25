@@ -1,26 +1,89 @@
 import { DialogActions, Popover } from "./overlays";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DraftText, DraftPreviews } from "../api/chatDrafts";
-import { MoreHorizontal, Trash2 } from "lucide-react";
+import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { SessionSource } from "./CollaborationCard";
 import { type Bot, type Session } from "../api/models";
-import { needsDeleteConfirmation, recentSessions, sessionAttentionLabels, sessionDisplayTitle } from "../api/sessions";
+import { needsDeleteConfirmation, sessionAttentionLabels, sessionDisplayTitle } from "../api/sessions";
 import { CompactTime, Modal } from "./ui";
 import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
-import { EditTitleAction } from "./SessionTitle";
+import { EditTitleAction, SessionTitleEditor } from "./SessionTitle";
+import { TopicStatusAction, useTopicAction } from "./TopicStatusAction";
+import { useTopics } from "../api/topics";
 
 export function DraftPreview({text, lang}: {text: DraftText; lang: "zh" | "en"}) {
   const preview = useSyncExternalStore(text.subscribe, text.read).trim().replace(/\s+/g, " ");
   return <span className="draft-preview"><span className="draft-prefix">{lang === "zh" ? "[草稿]" : "[Draft]"}</span> {preview}</span>;
 }
 
+type SessionListProps = {
+  draftPreviews?: DraftPreviews;
+  sessions: Session[];
+  bots?: Bot[];
+  selected?: string;
+  mutate: Mutate;
+  draftSessionIds?: string[];
+  lang?: "zh" | "en";
+};
+
+export function TopicPanel({botId,offline, ...props}: SessionListProps & {botId:string;offline?:boolean}) {
+  const lang = props.lang ?? "zh", zh = lang === "zh";
+  const {page,version,create,open} = useTopics();
+  const [archived,setArchived] = useState(false);
+  const [offset,setOffset] = useState(0);
+  const [creating,setCreating] = useState(false);
+  const [retry,setRetry] = useState(0);
+  const [rows,setRows] = useState<{items:Session[];has_more:boolean}>();
+  const [failed,setFailed] = useState(false);
+  const {run,feedback} = useTopicAction(lang);
+  useEffect(()=>{
+    let current=true;
+    setFailed(false);
+    page(botId,archived ? "archived" : "active",offset).then(result=>{
+      if(!current)return;
+      if(offset && !result.items.length) setOffset(0);
+      else setRows(result);
+    }).catch(()=>{if(current)setFailed(true);});
+    return ()=>{current=false;};
+  },[botId,page,version,archived,offset,retry]);
+  function show(next:boolean,start:number) {
+    if(archived===next && offset===start)return;
+    setRows(undefined);
+    setArchived(next);
+    setOffset(start);
+  }
+  const topics = rows?.items.map(row=>{
+    const detail=props.sessions.find(s=>s.session_id===row.session_id && s.bot_id===botId);
+    return detail?.topic_status ? detail : row;
+  }).filter(row=>row.topic_status===(archived ? "archived" : "active"));
+  return <>
+    <div className="topic-filters">
+      <button aria-pressed={!archived} onClick={()=>show(false,0)}>{zh?"进行中":"Active"}</button>
+      <button aria-pressed={archived} onClick={()=>show(true,0)}>{zh?"已归档":"Archived"}</button>
+      <button type="button" className="icon-button new-topic" disabled={offline} title={zh?"新建话题":"New topic"} aria-label={zh?"新建话题":"New topic"} onClick={()=>setCreating(true)}>
+        <Plus size={17}/>
+      </button>
+    </div>
+    {feedback}
+    {failed ? <div className="sessions-empty muted" role="alert">
+      {zh?"话题加载失败。":"Couldn’t load topics."} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>{zh?"重试":"Retry"}</button>
+    </div> : !topics ? <p className="sessions-empty muted" role="status">{zh?"加载中…":"Loading…"}</p> :
+      !topics.length ? <p className="sessions-empty muted">{archived ? (zh?"暂无已归档话题":"No archived topics") : (zh?"暂无进行中的话题":"No active topics")}</p> :
+      <AllSessions {...props} sessions={topics} select={id=>run(()=>open(botId,id))}/>}
+    {!failed && rows && (offset>0 || rows.has_more) && <div className="topic-pages">
+      {offset>0 && <button className="text-button" onClick={()=>show(archived,offset-30)}>{zh?"上一页":"Previous"}</button>}
+      {rows.has_more && <button className="text-button" onClick={()=>show(archived,offset+30)}>{zh?"下一页":"Next"}</button>}
+    </div>}
+    {creating && <SessionTitleEditor lang={lang} initial="" offline={offline}
+      close={()=>setCreating(false)} confirm={async title=>{await create(botId,title);show(false,0);}}/>}
+  </>;
+}
+
 export function AllSessions({
-  phone = false,
   draftPreviews,
-  localRows = [],
   sessions,
   bots = [],
   selected,
@@ -28,32 +91,23 @@ export function AllSessions({
   mutate,
   draftSessionIds = [],
   lang = "zh",
-}: {
-  phone?: boolean;
-  draftPreviews?: DraftPreviews;
-  localRows?: Session[];
-  sessions: Session[];
-  bots?: Bot[];
-  selected?: string;
-  select: (id: string) => void;
-  mutate: Mutate;
-  draftSessionIds?: string[];
-  lang?: "zh" | "en";
-}) {
+}: SessionListProps & {select:(id:string)=>void}) {
   const zh = lang === "zh";
   const [menuId, setMenuId] = useState<string>();
   const anchor = useRef<HTMLButtonElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { current.current?.scrollIntoView?.({block: "nearest"}); }, [selected]);
   const menu = sessions.find(s=>s.session_id===menuId);
-  const actions = zh ? "会话操作" : "Chat actions";
-  const deleteLabel = zh ? "删除会话" : "Delete chat";
+  const actions = zh ? "话题操作" : "Topic actions";
+  const deleteLabel = zh ? "删除话题" : "Delete topic";
   const [pendingId, setPendingId] = useState<string>();
-  const pending=sessions.find(s=>s.session_id===pendingId);
+  const pending=sessions.find(s=>s.session_id===pendingId && s.topic_status==="active");
   const labels = pending ? sessionAttentionLabels(pending, lang) : [];
   const [busy, setBusy] = useState(false);
-  const localIds = new Set(localRows.map(row => row.session_id));
-  const all = [...localRows, ...recentSessions(sessions.filter(row => !localIds.has(row.session_id)))];
+  function closeMenu() {
+    anchor.current?.focus({preventScroll:true});
+    setMenuId(undefined);
+  }
   const hasAttachments = (session: Session) => Boolean(session.draft_attachments?.length) || session.messages.some(m => m.attachments?.length);
   function preview(session: Session) {
     const text = draftPreviews?.get(session.session_id);
@@ -81,8 +135,7 @@ export function AllSessions({
   return (
     <>
       <div className="all-sessions">
-        {all.length === 0 && <p className="sessions-empty muted small">{lang === "zh" ? "暂无会话" : "No conversations"}</p>}
-        {all.map((s) => (
+        {sessions.map((s) => (
           <div className="all-session-entry" key={s.session_id}>
             <div className={"all-session-row" + (s.session_id === selected ? " selected" : "")}>
               <button
@@ -93,37 +146,35 @@ export function AllSessions({
                 onClick={() => select(s.session_id)}
                 ref={s.session_id === selected ? current : undefined}
                 aria-current={s.session_id === selected || undefined}
-                aria-label={`${lang === "zh" ? "打开会话" : "Open chat"} ${sessionDisplayTitle(s,lang)}`}
+                aria-label={`${lang === "zh" ? "打开话题" : "Open topic"} ${sessionDisplayTitle(s,lang)}`}
               >
                 <SessionStatusRing session={s} lang={lang} />
                 <span className="all-session-text">
                   <span className="history-title">
                     <strong>{sessionDisplayTitle(s,lang)}</strong>
                     <SessionChannel session={s} lang={lang}/>
-                    {!localIds.has(s.session_id) && <CompactTime value={s.last_message_at} lang={lang}/>}
+                    <CompactTime value={s.last_message_at} lang={lang}/>
                   </span>
                   {preview(s)}
                 </span>
               </button>
-              {!phone && !localIds.has(s.session_id) && <EditTitleAction session={s} lang={lang}/>}
-              {!localIds.has(s.session_id) && <button
+              <button
                 type="button"
-                className="icon-button session-delete"
-                aria-label={`${phone ? actions : deleteLabel} ${sessionDisplayTitle(s,lang)}`}
-                aria-expanded={phone ? menuId === s.session_id : undefined}
-                title={phone ? actions : deleteLabel}
+                className="icon-button topic-more"
+                aria-label={`${actions} ${sessionDisplayTitle(s,lang)}`}
+                aria-expanded={menuId === s.session_id}
+                title={actions}
                 disabled={busy}
                 onClick={event => {
                   event.stopPropagation();
-                  if (!phone) return void remove(s);
                   anchor.current = event.currentTarget;
                   setMenuId(menuId === s.session_id ? undefined : s.session_id);
                 }}
               >
-                {phone ? <MoreHorizontal size={18} aria-hidden/> : <Trash2 size={16} strokeWidth={1.6} aria-hidden/>}
-              </button>}
+                <MoreHorizontal size={18} aria-hidden/>
+              </button>
             </div>
-            {(s.unread_count > 0 || s.needs_you) && (
+            {s.topic_status !== "archived" && (s.unread_count > 0 || s.needs_you) && (
               <div className="session-recovery-actions">
                 {s.unread_count > 0 && (
                   <button
@@ -158,20 +209,18 @@ export function AllSessions({
           </div>
         ))}
       </div>
-      {phone && menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
-        <EditTitleAction session={menu} lang={lang} beforeEdit={()=>{
-          anchor.current?.focus({preventScroll:true});
-          setMenuId(undefined);
-        }}/>
-        <button className="danger" disabled={busy} onClick={()=>{
-          anchor.current?.focus({preventScroll:true});
-          setMenuId(undefined);
+      {menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
+        <EditTitleAction session={menu} lang={lang} beforeEdit={closeMenu}/>
+        <TopicStatusAction key={menu.session_id} session={menu} lang={lang} done={closeMenu}/>
+        {menu.topic_status === "active" && <button className="danger" disabled={busy} onClick={event=>{
+          event.stopPropagation();
+          closeMenu();
           void remove(menu);
-        }}>{deleteLabel}</button>
+        }}><Trash2 size={15} aria-hidden/>{deleteLabel}</button>}
       </Popover>}
       {pending && (
         <Modal
-          title={zh ? "确认删除会话" : "Delete chat?"}
+          title={zh ? "确认删除话题" : "Delete topic?"}
           closeLabel={zh ? "关闭" : "Close"}
           dismissible={!busy}
           close={() => {

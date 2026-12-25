@@ -7,19 +7,14 @@ struct Destination: Hashable {
     var setupCompleted = false
 
     func initialSession(in sessions: @autoclosure () -> [Conversation]) -> String? {
-        if startNewSession { return nil }
-        return conversation ?? Conversation.defaultConversation(sessions())?.id
+        conversation ?? sessions().first { $0.botID == id && $0.is_main == true }?.id
     }
 
     @MainActor func creatingSessionIfNeeded(in state: AppState) async -> Self? {
         resolvingDraft(in: state)
     }
     @MainActor func resolvingDraft(in state: AppState) -> Self? {
-        guard startNewSession else {
-            return Destination(id: id, conversation: conversation ?? state.initialChat(for: id))
-        }
-        guard let id = state.newChat(self.id) else { return nil }
-        return Destination(id: self.id, conversation: id)
+        Destination(id: id, conversation: conversation ?? state.initialChat(for: id))
     }
 }
 
@@ -181,7 +176,7 @@ struct SidebarSessionStatusMark: View {
                     Circle().fill(SkiffTheme.statusAttention).frame(width: 8, height: 8)
                 }
             case .completedUnread:
-                Circle().fill(SkiffTheme.statusComplete).frame(width: 8, height: 8)
+                Circle().fill(SkiffTheme.statusAttention).frame(width: 8, height: 8)
             case .completedRead:
                 Color.clear
             }
@@ -415,64 +410,42 @@ struct WorkspaceList: View {
     }
 
     private func memberSection(_ bot: Bot) -> some View {
-        let short = state.conversationRows(for: bot.id, sidebar: true)
-        let first = short.first { $0.deleting_at == nil }
+        let main = state.mainSession(bot.id)
+        let short = state.recentTopics(bot.id)
         let deleting = state.deletingBotIDs.contains(bot.id)
-        let destination = Destination(id: bot.id, conversation: nil, startNewSession: true)
+        let selected = main != nil && selectedSession == main?.id
         let name = bot.displayName(chinese: p.chinese)
-        let heading = HStack(spacing: SidebarGeometry.gap) {
-            MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-            Text(name)
-                .font(.subheadline)
-                .foregroundStyle(SkiffTheme.paiHeading)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: SidebarGeometry.controlWidth)
-        .contentShape(Rectangle())
-
+        let status = main.map { SidebarSessionStatus.resolve($0, collaborations: w.collaborations) }
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 0) {
-                Group {
-                    if let first {
-                        target(bot.id, conversation: first.id) { heading }
-                    } else {
-                        Button { open(destination) } label: { heading }
+            target(bot.id, conversation: main?.id) {
+                HStack(spacing: SidebarGeometry.gap) {
+                    MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
+                    Text(name)
+                        .font(.subheadline.weight(selected || main?.unread == true ? .medium : .regular))
+                        .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.paiHeading)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let status {
+                        SidebarSessionStatusMark(status: status)
+                            .frame(width: SidebarGeometry.controlWidth, height: SidebarGeometry.controlWidth)
                     }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityValue([state.paiStatusLabel(bot), first?.displayTitle(chinese: p.chinese) ?? p.text("新建会话", "New conversation")]
-                    .filter { !$0.isEmpty }.joined(separator: ", "))
-                .accessibilityIdentifier("skiff-member-row-" + bot.id)
-                .disabled(deleting || (first == nil && (!short.isEmpty || state.loading || state.busy)))
-
-                Button { open(destination) } label: {
-                    Group {
-                        if deleting {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(SkiffTheme.muted)
-                        }
-                    }
-                    .frame(width: SidebarGeometry.controlWidth, height: SidebarGeometry.controlWidth)
-                    .contentShape(Rectangle())
-                    .hoverEffect(.highlight)
-                }
-                .buttonStyle(.plain)
-                .disabled(deleting)
-                .accessibilityLabel(p.text("与" + name + "新建会话", "New conversation with " + name))
-                .accessibilityIdentifier("skiff-compose-" + bot.id)
+                .frame(minHeight: SidebarGeometry.controlWidth)
+                .background(selected ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? [.isSelected, .isHeader] : .isHeader)
+            .accessibilityValue([state.paiStatusLabel(bot), status?.accessibilityLabel(p)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityIdentifier("skiff-member-row-" + bot.id)
+            .disabled(deleting)
 
             ForEach(short) { c in
                 let isSelected = selectedSession == c.id
                 let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
                 target(bot.id, conversation: c.id) {
                     SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
-                        .background(isSelected ? SkiffTheme.chatSelection : Color.clear,
+                        .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -484,11 +457,14 @@ struct WorkspaceList: View {
                 .disabled(deleting)
             }
         }
+        .task(id: state.topics.changes[bot.id, default: 0]) {
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            await state.loadRecentTopics(bot.id)
+        }
     }
 
     private func open(_ destination: Destination) {
         if let concrete = destination.resolvingDraft(in: state) {
-            if destination.startNewSession, let id = concrete.conversation { state.requestDraftFocus(id) }
             navigate(concrete)
         }
     }
@@ -1349,7 +1325,6 @@ private struct ConversationPreview: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let conversation: Conversation
-    var history = false
 
     var body: some View {
         if let input = state.draftInput(for: conversation.id), state.hasDraftText(input.value) {
@@ -1359,15 +1334,8 @@ private struct ConversationPreview: View {
                     .foregroundStyle(SkiffTheme.muted)
                     .lineLimit(1)
             }
-        } else if history {
-            if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
-                Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
-            } else if let preview = conversation.last_message_preview?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !preview.isEmpty, preview != conversation.displayTitle(chinese: p.chinese) {
-                Text(preview)
-            }
-        } else {
-            Text(conversation.displayTitle(chinese: p.chinese))
+        } else if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
+            Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
         }
     }
 }
@@ -1388,8 +1356,8 @@ struct SidebarSessionLabel: View {
         let highlighted = selected || status != .completedRead
         HStack(spacing: 0) {
             HStack(spacing: 5) {
-                ConversationPreview(conversation: conversation)
-                    .font(.subheadline.weight(selected ? .medium : .regular))
+                Text(conversation.displayTitle(chinese: p.chinese))
+                    .font(.subheadline.weight(selected || conversation.unread ? .medium : .regular))
                     .foregroundStyle(highlighted ? SkiffTheme.ink : SkiffTheme.inkMuted)
                     .lineLimit(1)
                 if let channel = conversation.channelLabel(p) {
@@ -1404,7 +1372,7 @@ struct SidebarSessionLabel: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 8)
+            .padding(.leading, SidebarGeometry.avatarSize + SidebarGeometry.gap)
             SidebarSessionStatusMark(status: status)
                 .frame(width: SidebarGeometry.controlWidth, height: 44)
                 .onGeometryChange(for: Bool.self) { proxy in
@@ -1429,8 +1397,10 @@ struct SessionLabel: View {
         let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if status != .completedRead { SessionStatusRing(status: status) }
+                if status != .completedRead { SidebarSessionStatusMark(status: status).frame(width: 14, height: 14) }
                 Text(title)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.subheadline.weight(conversation.unread || selected ? .semibold : .medium))
                     .foregroundStyle(SkiffTheme.ink)
                 if let channel = conversation.channelLabel(p) {
@@ -1443,7 +1413,7 @@ struct SessionLabel: View {
                         .layoutPriority(1)
                 }
             }
-            ConversationPreview(conversation: conversation, history: true)
+            ConversationPreview(conversation: conversation)
                 .font(.footnote).foregroundStyle(SkiffTheme.muted)
         }
         .lineLimit(1)

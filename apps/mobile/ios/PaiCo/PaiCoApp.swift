@@ -754,9 +754,9 @@ struct Workbench: View {
         return visibleTabs(for: id)
     }
     private func visibleTabs(for id: String) -> [SessionTab] {
-        var visible = state.sidebarConversations(for: id).map { SessionTab(botID: id, sessionID: $0.id) }
-        if let draft = state.pendingNewChat(id), !visible.contains(where: { $0.sessionID == draft }) {
-            visible.append(SessionTab(botID: id, sessionID: draft))
+        var visible = state.mainSession(id).map { [SessionTab(botID: id, sessionID: $0.id)] } ?? []
+        if let active = tabs.active, active.botID == id, !visible.contains(active), state.chatConversation(active.sessionID) != nil {
+            visible.append(active)
         }
         return visible
     }
@@ -829,17 +829,8 @@ struct Workbench: View {
         }
         .onChange(of: defaultTabs, initial: true) { _, visible in
             guard let botID = currentBotID else { return }
-            // Stopping a reply or resolving a card can drop the current chat
-            // from the shortlist. Keep it open until the reader switches away.
-            let retained = tabs.active.flatMap { tab -> SessionTab? in
-                if state.newChatDraft(for: tab.sessionID) != nil { return tab }
-                guard let chat = state.conversations.first(where: { $0.id == tab.sessionID }),
-                      chat.deleting_at == nil, state.collapsedConversations[tab.sessionID] == nil,
-                      chat.closed_at == nil || state.revealedClosedConversations.contains(tab.sessionID)
-                else { return nil }
-                return tab
-            }
-            tabs.select(botID: botID, visible: visible, activeDraft: retained)
+            tabs.select(botID: botID, visible: visible)
+            if tabs.active == nil, let main = visible.first { tabs.open(main) }
         }
         .onChange(of: validTabs) { _, valid in
             tabs.retain(valid)
@@ -1125,7 +1116,7 @@ struct Workbench: View {
     private func details(for bot: Bot, inline: Bool) -> some View {
         BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
             openTab(bot.id, id)
-            memberInspector = false
+            if !inline { memberInspector = false }
         })
         .environment(\.inlinePaiDetails, inline)
         .id(bot.id)
@@ -1140,12 +1131,6 @@ struct Workbench: View {
 
                 HStack(spacing: 0) {
                     NotificationBell(placement: .header)
-                    TabletBarButton(symbol: "plus", label: p.text("新建会话", "New conversation")) {
-                        if let bot = activeBot { createTabletSession(for: bot.id) }
-                    }
-                    .disabled(activeBot == nil || settingUp || state.busy)
-                    .accessibilityIdentifier("skiff-chat-new-conversation")
-
                     if !settingUp, let id = tabs.active?.sessionID {
                         SessionTitleAction(id: id, placement: .header)
                     }
@@ -1293,10 +1278,6 @@ struct Workbench: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func createTabletSession(for botID: String) {
-        if let id = state.newChat(botID, focus: true) { openTab(botID, id) }
     }
 
     // MARK: - iPhone Minimal Shell
@@ -1566,21 +1547,22 @@ struct TabletChatWorkspace: View {
             } else if let active = tabs.active, let bot = activeBot {
                 // Keep task details inside the active conversation pane.
                 NavigationStack {
-                    BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false)
+                    BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false, openTopic: { id in
+                        guard tabs.active == active else { return }
+                        tabs.open(SessionTab(botID: bot.id, sessionID: id))
+                    })
                 }
                 .id(active)
             } else {
-                ChatEmptyGuide(bot: activeBot, canCreate: activeBot != nil && !state.busy) {
-                    if let bot = activeBot { create(for: bot.id) }
+                if let bot = activeBot {
+                    MainSessionLoader(bot: bot.id) { id in
+                        if tabs.active == nil { tabs.open(SessionTab(botID: bot.id, sessionID: id)) }
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SkiffTheme.canvas)
-    }
-
-    private func create(for botID: String) {
-        if let id = state.newChat(botID, focus: true) { tabs.open(SessionTab(botID: botID, sessionID: id), temporary: state.newChatDraft(for: id) != nil) }
     }
 }
 
@@ -1589,18 +1571,6 @@ struct SessionTabBar: View {
     @EnvironmentObject private var state: AppState
     @Binding var tabs: SessionTabs
     var visibleRunningSession: String?
-    @State private var closing: Conversation?
-    private func requestClose(_ tab: SessionTab, _ conversation: Conversation) {
-        if state.newChatDraft(for: tab.sessionID) != nil { tabs.close(tab, in: state) }
-        else if conversation.requiresCloseConfirmation { closing = conversation }
-        else { close(conversation) }
-    }
-    private func close(_ conversation: Conversation) {
-        Task {
-            guard await state.closeConnectorConversation(conversation) else { return }
-            tabs.close(SessionTab(botID: conversation.botID, sessionID: conversation.id), in: state, confirmed: true)
-        }
-    }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -1625,32 +1595,14 @@ struct SessionTabBar: View {
                                             .frame(maxWidth: 140, alignment: .leading)
                                     }
                                     .padding(.leading, 10)
-                                    .padding(.trailing, active ? 0 : 10)
+                                    .padding(.trailing, 10)
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                                 }
                                 .accessibilityAddTraits(active ? .isSelected : [])
                                 .accessibilityValue(temporary ? "" : status.accessibilityLabel(p))
                                 .accessibilityIdentifier("skiff-tablet-tab-" + tab.sessionID)
-                                .contextMenu {
-                                    SessionTitleAction(id: tab.sessionID)
-                                    if !active {
-                                        Button(p.text("关闭会话", "Close conversation"), systemImage: "xmark") {
-                                            requestClose(tab, conversation)
-                                        }
-                                    }
-                                }
-                                if active {
-                                    Button { requestClose(tab, conversation) } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(SkiffTheme.muted)
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .accessibilityLabel(p.text("关闭会话", "Close conversation") + " · " + conversation.displayTitle(chinese: p.chinese))
-                                    .accessibilityIdentifier("skiff-close-session-" + tab.sessionID)
-                                }
+                                .contextMenu { SessionTitleAction(id: tab.sessionID) }
                             }
                             .buttonStyle(.plain)
                             .background {
@@ -1678,16 +1630,6 @@ struct SessionTabBar: View {
             .onChange(of: tabs.active) { _, active in
                 if let active { proxy.scrollTo(active) }
             }
-        }
-        .alert(p.text("关闭会话？", "Close conversation?"), isPresented: Binding(
-            get: { closing != nil }, set: { if !$0 { closing = nil } }
-        ), presenting: closing) { conversation in
-            Button(p.text("关闭", "Close")) {
-                close(conversation)
-            }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { conversation in
-            Text(state.closeConfirmationMessage(conversation))
         }
     }
 }

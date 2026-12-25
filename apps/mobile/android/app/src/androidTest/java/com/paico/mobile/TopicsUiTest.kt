@@ -1,0 +1,220 @@
+package com.paico.mobile
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.ViewModelProvider
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class TopicsUiTest {
+    @get:Rule(order = 0) val storage = TemporaryStorageRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun mainAndTopics() {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        val fixture = PreviewEndpoint(false)
+        var dark by mutableStateOf(false)
+        var scale by mutableFloatStateOf(1f)
+        var split = "pending"
+        var proposalId = "p"
+        var title = "客户回访计划"
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        var offline = false
+        val topics = (1..5).map { Conversation("t$it", "bot-1", if (it < 3) "采购清单" else "本周进度 $it",
+            userId = "preview", isMain = false, topicStatus = "active", unreadCount = if (it == 2) 1 else 0, beforeCursor = "") }.toMutableList()
+        val summary = "整理需回访的客户和下次联系时间。"
+        fun proposal() = json("proposal_id" to proposalId, "status" to split, "title" to title, "context_summary" to summary,
+            "session_id" to "new".takeIf { split == "accepted" })
+        fun main(bot: String) = Conversation("main-$bot", bot, userId = "preview", isMain = true, beforeCursor = "").wire().apply {
+            if (bot == "bot-1") add("messages", gson.toJsonTree(listOf(
+                Message("user", "这周联系哪些客户？", "ask", source = MessageSource("forward", "feishu")).wire(),
+                Message("assistant", "我会先汇总上周的反馈。", "reply").wire(),
+                json("id" to proposalId, "role" to "assistant", "content" to "compatibility", "topic_split" to proposal())
+            )))
+        }
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.contains("/topics?")) {
+                    val bot = path.split('/')[4]
+                    val status = path.substringAfter("status=").substringBefore('&')
+                    val limit = path.substringAfter("limit=").substringBefore('&').toInt()
+                    val offset = path.substringAfter("offset=").toInt()
+                    val items = topics.filter { it.botId == bot && it.topicStatus == status }
+                    return json("main_session" to main(bot), "items" to items.drop(offset).take(limit).map { it.wire() },
+                        "has_more" to (offset + limit < items.size))
+                }
+                if (path.endsWith("/topic-split")) {
+                    calls++
+                    val request = checkNotNull(body)
+                    if (proposalId == "p3") {
+                        split = "accepted"
+                        throw ApiFailure(409, json("code" to "TOPIC_SPLIT_RESOLVED"))
+                    }
+                    if (proposalId == "p4") throw java.net.SocketTimeoutException()
+                    if (request.str("decision") == "decline") {
+                        assertFalse(request.has("title"))
+                        split = "declined"
+                        return json("topic_split" to proposal())
+                    }
+                    if (calls == 1) throw ApiFailure(400, json("code" to "INVALID_SESSION_TITLE"))
+                    title = request.str("title")
+                    val created = topics.first().copy(id = "new", title = title, messages = listOf(Message.from(
+                        json("id" to "context", "role" to "assistant", "content" to "compatibility", "topic_context" to
+                            json("source_session_id" to "main-bot-1", "proposal_id" to "p", "context_summary" to summary)))))
+                    topics.add(0, created)
+                    split = "accepted"
+                    gate.await()
+                    return json("topic_split" to proposal(), "session_id" to "new", "session" to created.wire())
+                }
+                if (path.endsWith("/topic")) {
+                    val id = path.split('/')[4]
+                    val index = topics.indexOfFirst { it.id == id }
+                    topics[index] = topics[index].copy(topicStatus = checkNotNull(body).str("status"))
+                    return topics[index].wire()
+                }
+                if (path.endsWith("/topics")) {
+                    val created = topics.first().copy(id = "manual", title = checkNotNull(body).str("title"), messages = emptyList())
+                    topics.add(0, created)
+                    return created.wire()
+                }
+                if (path.startsWith("/api/v1/sessions/main-bot-1/messages?")) {
+                    if (offline) throw ApiFailure(403)
+                    // Only the explicit read resolves this timeout. A concurrent workspace
+                    // refresh must not consume the fixture before the user checks status.
+                    if (proposalId == "p4") split = "declined"
+                    return json("items" to main("bot-1").rows("messages"))
+                }
+                if (path.endsWith("/read")) return json()
+                return fixture.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace") it.asJsonObject.apply {
+                        add("sessions", gson.toJsonTree(topics.map { row -> row.wire() } + (1..3).map { n -> main("bot-$n") }))
+                    }
+                }
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                SideEffect {
+                    val window = compose.activity.window
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+                }
+                LinearTheme(dark) { NotificationToastHost(compose.activity, model) { AuthStateContent(model) } }
+            }
+        }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        fun exists(id: String) = compose.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty()
+        fun await(id: String) = compose.waitUntil(10_000) { exists(id) }
+        fun shot(id: String) {
+            compose.waitForIdle()
+            // System UI animates icon contrast independently after dialogs and theme changes.
+            android.os.SystemClock.sleep(650)
+            captureUxScreenshot("topics-$id")
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        if (!exists("member-list")) tag("conversation-list-toggle").performClick()
+        await("conversation-row-t4")
+        tag("conversation-row-t5").assertDoesNotExist()
+        tag("compose-bot-1").assertDoesNotExist()
+        tag("tablet-new-chat").assertDoesNotExist()
+        shot("list")
+        tag("member-row-bot-1").performClick()
+        await("topic-accept")
+        compose.onNodeWithText("compatibility").assertDoesNotExist()
+        shot("pending")
+        compose.runOnIdle { model.updateComposerText(model.selection, "原草稿") }
+        tag("topic-tweak").performClick()
+        tag("topic-title").performTextReplacement("😀".repeat(61))
+        tag("topic-confirm").assertIsNotEnabled()
+        tag("topic-title").performTextReplacement("  续约计划  ")
+        tag("topic-confirm").performClick()
+        tag("topic-accept").performClick()
+        await("topic-error")
+        compose.onNodeWithText("续约计划").assertIsDisplayed()
+        tag("topic-accept").performClick()
+        compose.waitUntil(10_000) { calls == 2 }
+        compose.runOnIdle {
+            model.topics.receive(WorkspaceEvent("one", "message.created", proposalId,
+                json("operation" to "update", "session_id" to "main-bot-1", "role" to "assistant"), "message"))
+        }
+        await("topic-jump")
+        assertEquals("main-bot-1", model.selection.conversation)
+        gate.complete(Unit)
+        await("topic-source")
+        assertEquals("new", model.selection.conversation)
+        assertEquals(2, calls)
+        compose.onNodeWithText("compatibility").assertDoesNotExist()
+        shot("context")
+        tag("topic-source").performClick()
+        await("topic-jump")
+        tag("composer-input").assertTextContains("原草稿")
+        shot("accepted")
+        tag("topic-jump").performClick()
+        await("topic-source")
+        compose.openChatHistory("详情")
+        await("session-actions-new")
+        compose.onNodeWithText("compatibility").assertDoesNotExist()
+        compose.onNode(hasText(summary) and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
+        shot("details")
+        tag("topic-more").performClick()
+        compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t5" }
+        tag("session-actions-new").performClick()
+        tag("topic-archive-new").performClick()
+        compose.waitUntil(10_000) { model.book.sessions.first { it.id == "new" }.topicStatus == "archived" }
+        compose.onNode(hasText("已归档") and hasAnyAncestor(hasTestTag("member-details"))).performClick()
+        compose.waitUntil(10_000) { model.topics.list("bot-1", archived = true)?.ids == listOf("new") }
+        tag("session-actions-new").assertIsDisplayed()
+        compose.closeChatMemberDetails("收起")
+        await("topic-reactivate")
+        tag("composer-input").assertDoesNotExist()
+        shot("archived")
+        tag("topic-reactivate").performClick()
+        await("composer-input")
+        compose.openChatHistory("详情")
+        tag("topic-add").performClick()
+        tag("topic-title").performTextReplacement("  手动话题  ")
+        tag("topic-confirm").performClick()
+        compose.waitUntil(10_000) { model.selection.conversation == "manual" }
+        assertEquals("手动话题", topics.first().title)
+        compose.runOnIdle {
+            dark = true
+            scale = 1.35f
+            model.changeLanguage(Language.en)
+            proposalId = "p2"
+            split = "pending"
+            model.refresh()
+            model.openChat("bot-1")
+        }
+        await("topic-decline")
+        shot("dark-large")
+        tag("topic-decline").performClick()
+        compose.onNodeWithText("Kept in Main").assertIsDisplayed()
+        shot("declined")
+        assertEquals(3, calls)
+        assertEquals("main-bot-1", model.selection.conversation)
+        compose.runOnIdle { proposalId = "p3"; split = "pending"; model.refresh() }
+        await("topic-accept")
+        tag("topic-accept").performClick()
+        await("topic-jump")
+        assertEquals("main-bot-1", model.selection.conversation)
+        compose.runOnIdle { proposalId = "p4"; split = "pending"; offline = true; model.refresh() }
+        await("topic-accept")
+        tag("topic-accept").performClick()
+        await("topic-error")
+        tag("topic-accept").assertDoesNotExist()
+        compose.runOnIdle { offline = false }
+        compose.onNodeWithText("Check status").performClick()
+        compose.onNodeWithText("Kept in Main").assertIsDisplayed()
+        assertEquals(5, calls)
+        assertEquals("main-bot-1", model.selection.conversation)
+    }
+}

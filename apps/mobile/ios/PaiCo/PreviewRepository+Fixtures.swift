@@ -42,21 +42,37 @@ extension AppState {
         }
     }
 
+    func previewMain(_ bot: String) -> Conversation {
+        if let main = mainSession(bot) { return main }
+        var main = Conversation(id: "preview-main-" + bot, botID: bot)
+        main.user_id = workspace.account?.user_id
+        main.is_main = true
+        return main
+    }
+
+    func previewTopicPage(_ bot: String, status: String, offset: Int, limit: Int) -> TopicPage {
+        var rows = conversations.filter {
+            $0.botID == bot && $0.is_main != true && $0.connector_id == nil && $0.closed_at == nil &&
+            ($0.topic_status ?? "active") == status
+        }.sorted { $0.lastMessageDate > $1.lastMessageDate }
+        for i in rows.indices {
+            rows[i].is_main = false
+            rows[i].user_id = workspace.account?.user_id
+            rows[i].topic_status = status
+        }
+        return TopicPage(main_session: previewMain(bot), items: Array(rows.dropFirst(offset).prefix(limit)), has_more: rows.count > offset + limit)
+    }
+
     func receivePreviewIM(botID: String, connectorID: String, externalChat: String, senderID: String, text: String) -> String? {
         guard preview, !externalChat.isEmpty, !text.isEmpty,
               let row = memberConnectors(botID).first(where: { $0.id == connectorID && $0.enabled && $0.configured && $0.kind != .webhook })
         else { return nil }
         let allowed = row.config.allowed_senders ?? []
         guard allowed.isEmpty || allowed.contains(senderID) else { return nil }
-        let active = conversations.lastIndex {
-            $0.botID == botID && $0.connector_id == connectorID && $0.external_chat_id == externalChat &&
-                $0.closed_at == nil && Date.now.timeIntervalSince($0.lastMessageDate) < 12 * 3600
-        }
-        var chat = active.map { conversations[$0] } ?? Conversation(botID: botID, title: String(text.prefix(60)))
-        chat.connector_kind = row.kind
-        chat.connector_id = connectorID
-        chat.external_chat_id = externalChat
-        chat.messages.append(.init(user: true, content: text))
+        var chat = previewMain(botID)
+        var incoming = ChatMessage(user: true, content: text)
+        incoming.source = .init(kind: "forward", channel: row.kind.rawValue)
+        chat.messages.append(incoming)
         chat.last_message_at = Conversation.now()
         chat.last_message_preview = text
         chat.unread_count = activeConversation != chat.id ? chat.unread_count + 1 : 0
@@ -269,11 +285,12 @@ extension PreviewRepository {
         }
         if ProcessInfo.processInfo.arguments.contains("--preview-sidebar-b2-sparse") {
             let t = state.preferences.text
+            let stamp = Conversation.now()
             state.workspace.bots = Array(state.workspace.bots.prefix(3))
             state.conversations = [
-                .init(id: "pattern-hello", botID: "preview-bot", title: t("你好", "Hello")),
-                .init(id: "pattern-review", botID: "preview-bot", title: t("确认交付方案", "Confirm delivery plan"), needsYou: true),
-                .init(id: "pattern-progress", botID: "preview-bot", title: t("整理本周工作进度", "Weekly update"), status: "running"),
+                .init(id: "pattern-hello", botID: "preview-bot", title: t("你好", "Hello"), lastMessageAt: stamp),
+                .init(id: "pattern-review", botID: "preview-bot", title: t("确认交付方案", "Confirm delivery plan"), needsYou: true, lastMessageAt: stamp),
+                .init(id: "pattern-progress", botID: "preview-bot", title: t("整理本周工作进度", "Weekly update"), status: "running", lastMessageAt: stamp),
                 .init(id: "pattern-intro", botID: "preview-member", title: t("介绍一下你自己", "Introduce yourself"))
             ]
         }

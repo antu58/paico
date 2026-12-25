@@ -4,6 +4,7 @@ extension AppState {
     func editableSession(_ id: String) -> Conversation? {
         guard signedIn, let account = workspace.account, !id.isEmpty, newChatDraft(for: id) == nil,
               let row = conversations.first(where: { $0.id == id }), row.deleting_at == nil,
+              row.is_main == false, row.topic_status == "active",
               row.user_id == nil || row.user_id == account.user_id,
               attachmentShellByBot[row.botID] != id, !deletingBotIDs.contains(row.botID),
               workspace.bots.contains(where: { $0.id == row.botID && $0.deleting_at == nil }) else { return nil }
@@ -169,7 +170,7 @@ struct SessionTitleAction: View {
 
     var body: some View {
         if state.editableSession(id) != nil {
-            let edit = Button(p.text("编辑会话标题", "Edit chat title"), systemImage: "pencil") {
+            let edit = Button(p.text("编辑话题标题", "Edit topic title"), systemImage: "pencil") {
                 state.editSessionTitle(id)
             }
             if placement == .item {
@@ -205,7 +206,9 @@ struct SessionTitleEditor: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    TitleField(edit: edit, placeholder: p.text("输入会话标题", "Enter a chat title"))
+                    TitleField(text: Binding(get: { edit.draft }, set: edit.input),
+                               composing: Binding(get: { edit.composing }, set: { edit.composing = $0 }),
+                               disabled: edit.saving, placeholder: p.text("输入话题标题", "Enter a topic title"))
                         .frame(minHeight: 48)
                     Text("\(edit.count)/60")
                         .font(.caption.monospacedDigit())
@@ -239,7 +242,7 @@ struct SessionTitleEditor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
-        .navigationTitle(p.text("编辑会话标题", "Edit chat title"))
+        .navigationTitle(p.text("编辑话题标题", "Edit topic title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -301,8 +304,10 @@ struct SessionTitleEditor: View {
 }
 
 // UITextField exposes marked text and selection on iOS 17 as well as later releases.
-private struct TitleField: UIViewRepresentable {
-    let edit: SessionTitleEdit
+struct TitleField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var composing: Bool
+    let disabled: Bool
     let placeholder: String
 
     func makeUIView(context: Context) -> Field {
@@ -314,18 +319,18 @@ private struct TitleField: UIViewRepresentable {
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.addAction(UIAction { [weak field] _ in
             guard let field else { return }
-            edit.composing = field.markedTextRange != nil
-            edit.input(field.text ?? "")
+            composing = field.markedTextRange != nil
+            text = field.text ?? ""
         }, for: .editingChanged)
         return field
     }
 
     func updateUIView(_ field: Field, context: Context) {
-        field.isEnabled = !edit.saving
+        field.isEnabled = !disabled
         field.placeholder = placeholder
         field.accessibilityLabel = placeholder
-        if field.markedTextRange == nil && field.text != edit.draft {
-            field.text = edit.draft
+        if field.markedTextRange == nil && field.text != text {
+            field.text = text
         }
     }
 

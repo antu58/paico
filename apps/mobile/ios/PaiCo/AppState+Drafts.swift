@@ -50,7 +50,7 @@ extension AppState {
         hasDraftText(draftText(for: id)) || !drafts(for: id).isEmpty || localSends.contains { $0.sessionID == id }
     }
     func initialChat(for botID: String) -> String? {
-        resumableChat(botID) ?? sidebarConversations(for: botID).first?.id ?? newChat(botID)
+        mainSession(botID)?.id
     }
     func resumableChat(_ botID: String) -> String? {
         if let draft = pendingNewChat(botID) { return draft }
@@ -151,6 +151,7 @@ extension AppState {
         flushDrafts()
         draftFocusRequest = nil
         draftGeneration = UUID()
+        topics = TopicIndex()
         attachmentShellByBot.removeAll()
         lastEditedHistory.removeAll()
         for draft in newChatDrafts.values {

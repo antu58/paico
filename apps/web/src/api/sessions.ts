@@ -39,7 +39,8 @@ export const emptySession = (
   };
 };
 
-export function sessionDisplayTitle(s:Pick<Session,"title"|"messages"|"connector_kind">,lang:"zh"|"en") {
+export function sessionDisplayTitle(s:Pick<Session,"title"|"messages"|"connector_kind"|"is_main">,lang:"zh"|"en") {
+  if(s.is_main)return lang==="zh"?"主会话":"Main";
   return lang==="en"&&!s.connector_kind&&!s.messages.length&&s.title==="新会话"?"New chat":s.title;
 }
 

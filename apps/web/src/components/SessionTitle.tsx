@@ -1,14 +1,16 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal, Pencil, Sparkles } from "lucide-react";
 import type { Session, SkiffApi, Workspace } from "../api/models";
+import { validTopicTitle } from "../api/topics";
+import { TopicStatusAction } from "./TopicStatusAction";
 import { sessionDisplayTitle } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 import "./SessionTitle.css";
 
 type Language = "zh" | "en";
 type TitleApi = Pick<SkiffApi, "generateChatSessionTitle" | "updateChatSession">;
-const editLabel = (lang: Language) => lang === "zh" ? "编辑会话标题" : "Edit chat title";
-const actions = (lang: Language) => lang === "zh" ? "会话操作" : "Chat actions";
+const editLabel = (lang: Language) => lang === "zh" ? "编辑话题标题" : "Edit topic title";
+const actions = (lang: Language) => lang === "zh" ? "话题操作" : "Topic actions";
 const TitleActions = createContext<{
   canEdit: (session: Session) => boolean;
   open: (session: Session, anchor?: HTMLElement) => void;
@@ -22,6 +24,7 @@ export function SessionTitles({state, temporary, lang, api, saved, children}: {
   const [target,setTarget] = useState<{id:string; bot:string; owner:string; anchor?:HTMLElement}>();
   const bots = new Set(state.bots.filter(b=>!b.deleting_at && (!b.setup_status || b.setup_status==="ready")).map(b=>b.bot_id));
   const sessions = new Map(state.sessions.filter(s=>s.session_id && !s.deleting_at && bots.has(s.bot_id) &&
+    s.is_main === false && s.topic_status === "active" &&
     (!s.user_id || s.user_id===state.account?.user_id) &&
     !temporary(s.session_id)).map(s=>[s.session_id,s]));
   const current = target && target.owner===state.account?.user_id && sessions.get(target.id)?.bot_id===target.bot
@@ -40,6 +43,7 @@ export function SessionTitles({state, temporary, lang, api, saved, children}: {
     {target && current && (target.anchor ?
       <Popover key={target.id} anchor={anchor} placement="below" close={close} label={actions(lang)} className="agent-menu">
         <EditTitleAction session={current} lang={lang} beforeEdit={()=>target.anchor?.focus({preventScroll:true})}/>
+        <TopicStatusAction session={current} lang={lang} done={close}/>
       </Popover> :
       <SessionTitleEditor key={target.id} session={current} api={api} lang={lang} close={close} saved={saved} offline={state.offline}/>)}
   </TitleActions.Provider>;
@@ -78,9 +82,9 @@ export function titleError(error:unknown, zh:boolean, saving:boolean) {
   const {code,status}=(error ?? {}) as {code?:string;status?:number};
   if(status===401)return zh?"登录已过期，请重新登录。":"Your session expired. Sign in again.";
   if(status===402 || status===429)return zh?"暂时无法完成操作，请稍后重试。":"Try again later.";
-  if(status===403 || code==="SESSION_ACCESS_DENIED")return zh?"你无权编辑此会话。":"You don’t have permission to edit this chat.";
+  if(status===403 || code==="SESSION_ACCESS_DENIED")return zh?"你无权编辑此话题。":"You don’t have permission to edit this topic.";
   switch(code) {
-    case "INVALID_SESSION_TITLE": return zh?"请输入有效的会话标题。":"Enter a valid chat title.";
+    case "INVALID_SESSION_TITLE": return zh?"请输入有效的话题标题。":"Enter a valid topic title.";
     case "INSUFFICIENT_CONTEXT": return zh?"对话内容还不够，可以先手动命名。":"Not enough conversation yet. Enter a title instead.";
     case "PAI_HOST_OFFLINE": return zh?"派派已离线，可以先手动命名。":"Pai is offline. Enter a title instead.";
     case "HOST_MODEL_UNAVAILABLE":
@@ -92,26 +96,31 @@ export function titleError(error:unknown, zh:boolean, saving:boolean) {
 }
 
 const singleLine = (text:string) => text.replace(/\r\n|[\r\n\u0085\u2028\u2029]/g," ");
-export function SessionTitleEditor({api,session,lang,close,saved,offline}: {
-  api: TitleApi; session: Session; lang: Language; close: ()=>void; offline?:boolean;
-  saved: (original:Session, updated:Session)=>void;
-}) {
+export function SessionTitleEditor(props: {lang: Language; close: ()=>void; offline?:boolean} & ({
+  api: TitleApi; session: Session; saved: (original:Session, updated:Session)=>void;
+} | {
+  initial: string; confirm: (title:string)=>Promise<void> | void;
+})) {
+  const {lang,close,offline}=props;
   const zh=lang==="zh";
-  const original=useRef(session.title);
+  const current="session" in props ? props.session.title : props.initial;
+  const creating="initial" in props && !current;
+  const label=creating ? (zh?"新建话题":"New topic") : editLabel(lang);
+  const original=useRef(current);
   const input=useRef<HTMLInputElement>(null);
   const pending=useRef<AbortController | null>(null);
-  const [draft,setDraft]=useState(()=>singleLine(session.title));
+  const [draft,setDraft]=useState(()=>singleLine(current));
   const [undo,setUndo]=useState<string>();
   const [busy,setBusy]=useState<"generate"|"save">();
   const [error,setError]=useState<{message:string; denied:boolean; attemptedTitle?:string}>();
   const saving=busy==="save", generating=busy==="generate";
   const title=draft.trim(), length=Array.from(title).length;
-  const problem=!length ? (zh?"请输入标题":"Enter a title") : length>60 ?
+  const problem=!length && !creating ? (zh?"请输入标题":"Enter a title") : length>60 ?
     (zh?"标题不能超过 60 个字符":"Use 60 characters or fewer") : "";
-  const conflict=session.title!==original.current;
-  const feedback=problem || (error?.attemptedTitle && error.attemptedTitle!==session.title ? "" : error?.message);
+  const conflict=current!==original.current;
+  const feedback=problem || (error?.attemptedTitle && error.attemptedTitle!==current ? "" : error?.message);
   const blocked=offline || error?.denied;
-  const disabled=!!busy || blocked || !!problem || title===session.title.trim();
+  const disabled=!!busy || blocked || !!problem || !length || title===current.trim();
   useLayoutEffect(()=>{
     input.current?.focus({preventScroll:true});
     input.current?.select();
@@ -151,22 +160,24 @@ export function SessionTitleEditor({api,session,lang,close,saved,offline}: {
     setBusy(action);
     setError(undefined);
     try {
-      if(action==="generate"){
-        const suggestion=(await api.generateChatSessionTitle(session,controller.signal)).trim();
+      if(action==="generate" && "session" in props){
+        const suggestion=(await props.api.generateChatSessionTitle(props.session,controller.signal)).trim();
         if(controller.signal.aborted)return;
-        if(!suggestion || Array.from(suggestion).length>60 || singleLine(suggestion)!==suggestion)throw Error("Invalid title");
+        if(!validTopicTitle(suggestion) || singleLine(suggestion)!==suggestion)throw Error("Invalid title");
         setUndo(draft);
         setDraft(suggestion);
       } else {
-        const result=await api.updateChatSession(session,title,controller.signal);
-        if(controller.signal.aborted)return;
-        saved(session,result);
-        close();
+        if("session" in props){
+          const result=await props.api.updateChatSession(props.session,title,controller.signal);
+          if(controller.signal.aborted)return;
+          props.saved(props.session,result);
+        } else await props.confirm(title);
+        if(!controller.signal.aborted)close();
       }
     } catch(e) {
       const denied=(e as {status?:number})?.status===403;
       if(!controller.signal.aborted)setError({message:titleError(e,zh,action==="save"),denied,
-        attemptedTitle:action==="save" && !denied ? session.title : undefined});
+        attemptedTitle:action==="save" && !denied ? current : undefined});
     } finally {
       if(!controller.signal.aborted){
         pending.current=null;
@@ -174,12 +185,12 @@ export function SessionTitleEditor({api,session,lang,close,saved,offline}: {
       }
     }
   }
-  return <DialogSurface className="modal session-title-editor" label={editLabel(lang)} close={close}
+  return <DialogSurface className="modal session-title-editor" label={label} close={close}
     dismissible={!saving} cancel={()=>{if(generating)stop();else if(!saving)close();}}>
-    <h2>{editLabel(lang)}</h2>
+    <h2>{label}</h2>
     <div className="title-field">
-      <input ref={input} aria-label={editLabel(lang)} aria-invalid={!!problem} aria-describedby="title-feedback"
-        value={draft} readOnly={saving} autoComplete="off" placeholder={zh?"输入会话标题":"Enter a chat title"}
+      <input ref={input} aria-label={label} aria-invalid={!!problem} aria-describedby="title-feedback"
+        value={draft} readOnly={saving} autoComplete="off" placeholder={zh?"输入话题标题":"Enter a topic title"}
         onChange={e=>edit(e.target.value)} onCompositionStart={()=>{if(generating)stop();}}
         onPaste={event=>{
           const pasted=event.clipboardData.getData("text/plain");
@@ -195,7 +206,7 @@ export function SessionTitleEditor({api,session,lang,close,saved,offline}: {
         }}/>
       <output>{length}/60</output>
     </div>
-    <div className="title-helper" aria-live="polite">
+    {"session" in props && <div className="title-helper" aria-live="polite">
       {generating ? <>
         <span><i aria-hidden/>{zh?"正在生成…":"Generating…"}</span>
         <button onClick={stop}>{zh?"取消生成":"Stop"}</button>
@@ -205,15 +216,15 @@ export function SessionTitleEditor({api,session,lang,close,saved,offline}: {
         </button>
         {undo!==undefined && <button disabled={saving} onClick={()=>{edit(undo);setUndo(undefined);input.current?.focus();}}>{zh?"撤销生成":"Undo"}</button>}
       </>}
-    </div>
+    </div>}
     <div role="status" id="title-feedback">
       {feedback && <div className="title-error">{feedback}</div>}
-      {conflict && (!saving || title!==session.title) && <div>{zh?"标题已在其他设备更改":"The title changed on another device"}<br/><strong>{session.title}</strong></div>}
+      {conflict && (!saving || title!==current) && <div>{zh?"标题已在其他设备更改":"The title changed on another device"}<br/><strong>{current}</strong></div>}
     </div>
     <div className="actions justify-end">
       <button className="secondary ghost" disabled={saving} onClick={close}>{zh?"取消":"Cancel"}</button>
       <button className="primary" disabled={disabled} onClick={()=>submit("save")}>
-        {saving ? (zh?"保存中…":"Saving…") : conflict ? (zh?"覆盖":"Overwrite") : (zh?"保存":"Save")}
+        {saving ? (zh?"保存中…":"Saving…") : conflict ? (zh?"覆盖":"Overwrite") : creating ? (zh?"新建":"Create") : "initial" in props ? (zh?"完成":"Done") : (zh?"保存":"Save")}
       </button>
     </div>
   </DialogSurface>;

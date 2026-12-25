@@ -233,7 +233,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
-                nodeSecrets || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
+                nodeSecrets || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
                     method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
@@ -652,6 +652,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
 
     internal fun mcpEndpoint() = boundEndpoint("/api/v1/mcp-servers")
+    internal fun topicBots() = boundEndpoint("/api/v1/bots/")
     internal fun titleEndpoint() = boundEndpoint("/api/v1/sessions/")
 
     private fun boundEndpoint(prefix: String): Endpoint = object : Endpoint {
@@ -695,6 +696,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             headers.putAll(extra)
             if (sensitive) headers["Cache-Control"] = "no-store"
             val reply = http.send(path, method, body?.toString(), headers)
+            if (path.substringBefore('?').endsWith("/topics")) check(reply.status == if (method == "POST") 201 else 200)
+            if (path.endsWith("/topic-split") || path.endsWith("/topic")) check(reply.status == 200)
             if (path.endsWith("/title/generate") || path.endsWith("/state") && body?.has("title") == true) check(reply.status == 200)
             if (path.endsWith("/chat") && body?.has("canvas_states") == true) check(reply.status == 202)
             reply.value

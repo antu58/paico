@@ -255,7 +255,6 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
     var adapter by remember { mutableStateOf(config.str("adapter", "standard")) }
     var trust by remember { mutableStateOf(initial?.trust_mode ?: "require_approval") }
     var bindingCode by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(config.str("session_mode", "reuse")) }
     var rate by remember { mutableStateOf(config.str("rate_limit_per_hour", "60")) }
     var target by remember { mutableStateOf(config.str("target_url")) }
     var method by remember { mutableStateOf(config.str("http_method", "POST")) }
@@ -285,7 +284,6 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 values.addProperty("reply_callback", inbound && outbound && reply)
                 if (inbound) {
                     values.addProperty("adapter", adapter)
-                    values.addProperty("session_mode", mode)
                     values.addProperty("rate_limit_per_hour", rate.toInt())
                 }
                 if (outbound) {
@@ -345,11 +343,6 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
                 Choice(model.t("来源", "Source"), adapter, WebhookAdapter.entries.map {
                     it.wire to if (it == WebhookAdapter.Standard) model.t("通用", "Generic") else it.label
                 }, { adapter = it })
-                Choice(
-                    model.t("会话模式", "Conversation"), mode,
-                    listOf("reuse" to model.t("复用", "Reuse"), "new_each" to model.t("每次新建", "New each time")),
-                    { mode = it }
-                )
                 Field(rate, { rate = it }, model.t("每小时次数（1–300）", "Calls per hour (1–300)"), keyboard = KeyboardType.Number)
                 config.str("inbound_url").takeIf(String::isNotBlank)?.let { CopyField(model, model.t("接收 URL", "Inbound URL"), it) }
                 config.str("inbound_secret_hint").takeIf(String::isNotBlank)?.let {

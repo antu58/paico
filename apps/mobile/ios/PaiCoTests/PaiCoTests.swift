@@ -1852,6 +1852,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let history = try XCTUnwrap(app.conversations.first)
+        app.conversations[0].is_main = true
         let bot = history.botID
         let entry = Destination(id: bot, conversation: nil)
         let empty = try XCTUnwrap(app.newChat(bot, focus: true))
@@ -1892,19 +1893,22 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(app.newChatDraft(for: id))
     }
 
-    @MainActor func testMemberReturnPrefersOwnedDraftWithoutReplacingExplicitHistory() async throws {
+    @MainActor func testMemberReturnKeepsDraftWithoutReplacingMainOrExplicitHistory() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let history = try XCTUnwrap(app.conversations.first)
         let other = try XCTUnwrap(app.workspace.bots.first { $0.id != history.botID })
         let entry = Destination(id: history.botID, conversation: nil)
+        let main = try await app.fetchTopics(history.botID).main_session
+        XCTAssertNotEqual(main.id, history.id)
         app.setDraftText("  history\ntext  ", sessionID: history.id)
         let draft = try XCTUnwrap(app.newChat(history.botID))
         app.setDraftText("  new\ntext  ", sessionID: draft)
         let second = try XCTUnwrap(app.newChat(other.id))
         XCTAssertNotEqual(second, draft)
-        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, draft)
+        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, main.id)
+        XCTAssertEqual(app.resumableChat(history.botID), draft)
         XCTAssertEqual(Destination(id: history.botID, conversation: history.id).resolvingDraft(in: app)?.conversation, history.id)
         let historyTab = SessionTab(botID: history.botID, sessionID: history.id)
         let draftTab = SessionTab(botID: history.botID, sessionID: draft)
@@ -1920,7 +1924,8 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(app.draftText(for: history.id), "  history\ntext  ")
         app.discardNewChat(draft)
         XCTAssertNil(app.pendingNewChat(history.botID))
-        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, history.id)
+        XCTAssertEqual(entry.resolvingDraft(in: app)?.conversation, main.id)
+        XCTAssertEqual(app.resumableChat(history.botID), history.id)
         XCTAssertNil(app.pendingNewChat(other.id))
         app.setDraftText("x", sessionID: second)
         XCTAssertEqual(app.pendingNewChat(other.id), second)
@@ -2619,14 +2624,16 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertEqual(try receive("Follow up"), first)
                 app.revealConversation(first)
                 let previous = try XCTUnwrap(app.conversations.first { $0.id == first })
+                XCTAssertEqual(previous.is_main, true)
                 let closed = await app.closeConnectorConversation(previous)
-                XCTAssertTrue(closed)
-                XCTAssertFalse(app.sidebarConversations(for: owner.id).contains { $0.id == first })
+                XCTAssertFalse(closed)
+                XCTAssertFalse(app.recentTopics(owner.id).contains { $0.id == first })
                 let next = try receive("New window")
-                XCTAssertNotEqual(next, first)
-                XCTAssertEqual(app.conversations.first { $0.id == first }?.messages.map(\.content), ["Start", "Follow up"])
-                XCTAssertNotNil(app.conversations.first { $0.id == first }?.closed_at)
-                XCTAssertNil(app.conversations.first { $0.id == next }?.closed_at)
+                XCTAssertEqual(next, first)
+                let chat = try XCTUnwrap(app.chatConversation(first))
+                XCTAssertEqual(chat.messages.suffix(3).map(\.content), ["Start", "Follow up", "New window"])
+                XCTAssertEqual(chat.messages.last?.source?.channel, kind.rawValue)
+                XCTAssertNil(chat.closed_at)
                 XCTAssertTrue(ConnectorDraft(kind, source: row).fields(from: row).isEmpty)
                 var renamed = ConnectorDraft(kind, source: row)
                 renamed.name = "New name"
@@ -3749,11 +3756,11 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(tokenExchanges, 1)
     }
 
-    @MainActor func testMemberOpensFreshChatWithoutReplacingHistory() async throws {
+    @MainActor func testMemberOpensMainWithoutReplacingHistory() async throws {
         let history = Conversation(id: "historic", botID: "three", lastMessageAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-25 * 3600)))
         let short = Conversation.shortlist([history])
         XCTAssertEqual(short.map(\.id), ["historic"])
-        XCTAssertEqual(Destination(id: "three").initialSession(in: short), history.id)
+        XCTAssertNil(Destination(id: "three").initialSession(in: short))
         XCTAssertNil(Destination(id: "three", startNewSession: true).initialSession(in: short))
         XCTAssertEqual(Destination(id: "three", conversation: history.id).initialSession(in: [history]), history.id)
 
@@ -3761,14 +3768,15 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, store: MemoryStore())
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
+        _ = try await app.fetchTopics(bot.id)
         let previous = app.conversations(for: bot.id)
         let newChat = Destination(id: bot.id, conversation: nil, startNewSession: true)
         let created = await newChat.creatingSessionIfNeeded(in: app)
         let result = try XCTUnwrap(created)
         let sessionID = try XCTUnwrap(result.conversation)
-        XCTAssertNotEqual(sessionID, previous.first?.id)
-        XCTAssertEqual(app.conversations(for: bot.id).count, previous.count)
-        XCTAssertEqual(app.newChat(bot.id), sessionID)
+        XCTAssertEqual(sessionID, previous.first { $0.is_main == true }?.id)
+        XCTAssertEqual(app.conversations(for: bot.id), previous)
+        XCTAssertTrue(app.newChatDrafts.isEmpty)
         XCTAssertEqual(result.initialSession(in: app.conversations(for: bot.id)), sessionID)
         XCTAssertFalse(result.startNewSession)
     }
@@ -6745,8 +6753,9 @@ final class PaiCoTests: XCTestCase {
             app.navigationRequest = fresh
             try await Task.sleep(for: .milliseconds(650))
             XCTAssertNotEqual(freshID, old.id)
-            XCTAssertEqual(app.activeConversation, freshID, "A fresh chat must activate its newly created session")
-            capture("Fresh chat - \(mode)")
+            XCTAssertEqual(freshID, app.mainSession(bot.id)?.id)
+            XCTAssertEqual(app.activeConversation, freshID)
+            capture("Main - \(mode)")
         }
     }
     @MainActor func testStageThreeNativeScreens() async throws {

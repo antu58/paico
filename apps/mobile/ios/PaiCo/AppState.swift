@@ -173,6 +173,8 @@ final class AppState: ObservableObject {
     @Published var draftFocusRequest: DraftFocusRequest?
     var draftFocusRequestToken: UInt = 0
     var draftGeneration = UUID()
+    @Published var topics = TopicIndex()
+    var chatVisit = UUID()
     struct ShellRequest {
         let token = UUID()
         let task: Task<Conversation, Error>
@@ -202,6 +204,7 @@ final class AppState: ObservableObject {
     @Published var attachmentBatch: UUID?
     @Published var activeConversation: String? {
         didSet {
+            if activeConversation != oldValue { chatVisit = UUID() }
             if let oldValue, oldValue != activeConversation { flushDrafts() }
             reconcileCanvas()
             renewViewLease()

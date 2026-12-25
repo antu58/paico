@@ -276,7 +276,12 @@ extension HostSetupTests {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
-        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), transport: MockProtocol.session(), storage: storage)
+        let store = storage.makeSessionStore()
+        try store.write(.init(token: "fixture", email: "", expiresAt: .distantFuture, origin: Gateway.local))
+        let app = AppState(preferences: p, gateway: try Gateway(Gateway.local), store: store,
+                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        defer { MockProtocol.respond = nil }
         app.loading = false
         let hosts = try XCTUnwrap(app.hosts)
         let scene = try await activeScene()
@@ -348,6 +353,15 @@ extension HostSetupTests {
             chat.last_message_at = "2026-05-10T09:00:00Z"
             chat.last_message_preview = draft.purpose
             app.conversations = [chat, Conversation(id: "ideas", botID: bot.id, title: p.text("选题", "Ideas"))]
+            let main: [String: Any] = ["id": "main", "bot_id": bot.id, "user_id": "owner", "is_main": true]
+            let topics: [[String: Any]] = app.conversations.map {
+                ["id": $0.id, "title": $0.title, "bot_id": bot.id, "user_id": "owner", "is_main": false, "topic_status": "active"]
+            }
+            let pageData = MockProtocol.json(["main_session": main, "items": topics, "has_more": false])
+            MockProtocol.respond = { request in
+                guard request.url?.lastPathComponent == "topics" else { return (200, MockProtocol.json([])) }
+                return (200, pageData)
+            }
             for width in tablet ? [window.bounds.width, 336] : [window.bounds.width] {
                 for information in [true, false] {
                     let panel = NavigationStack {
@@ -357,12 +371,13 @@ extension HostSetupTests {
                             .navigationBarTitleDisplayMode(.inline)
                             .background(ProfileStyle.canvas.ignoresSafeArea())
                     }
-                    let name = (information ? "info" : "history") + "-\(Int(width))"
+                    let name = (information ? "info" : "topics") + "-\(Int(width))"
                     let image = try await render(name, HStack(spacing: 0) {
                         if width < window.bounds.width { NavigationStack { WorkspaceList(area: .bots) } }
                         panel.frame(width: width)
                     })
-                    try checkCardInsets(image, width: width, top: window.safeAreaInsets.top, label: name)
+                    // The extra Active/Archived control occupies 44 pt plus 4 pt spacing.
+                    try checkCardInsets(image, width: width, top: window.safeAreaInsets.top + (information ? 0 : 48), label: name)
                 }
             }
 

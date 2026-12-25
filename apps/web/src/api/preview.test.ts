@@ -166,21 +166,20 @@ it("restores old preview channels to their members and keeps prior inbound deliv
   expect(next.sessions.find(s=>s.session_id==="session-architecture")).toMatchObject({connector_id:"old-in",connector_kind:"webhook"});
   expect(await api.listBotConnectors("bot-orange")).toHaveLength(2);
 });
-it("preserves the connector conversation history and its original close time", async () => {
+it("keeps new inbound messages on Main without overwriting historical connector chats", async () => {
   const storage = new Map<string,string>();
   const api = createPreviewApi({getItem:k=>storage.get(k)||null, setItem:(k,v)=>{storage.set(k,v);}}, 0);
   const message = {botId:"bot-orange",connectorId:"connector-feishu",externalChatId:"one-group",senderId:"alice",text:"Hello"};
-  const session = api.receivePreviewIM(message);
-  const reply = api.receivePreviewIM({...message,text:"Before close"});
-  expect(reply.session_id).toBe(session.session_id);
-  const close = async () => (await api.mutate({type:"session.close",session_id:session.session_id})).sessions.find(s=>s.session_id===session.session_id)!;
-  const closed = await close();
-  expect(closed.closed_at).toBeTruthy();
-  expect(await close()).toMatchObject({closed_at:closed.closed_at, connector_kind:"feishu", messages:reply.messages});
-  const next = api.receivePreviewIM({...message,text:"After close"});
-  expect(next.session_id).not.toBe(closed.session_id);
-  expect(next.messages).toHaveLength(1);
-  expect((await api.load()).sessions.find(s=>s.session_id===closed.session_id)).toEqual(closed);
+  const old=(await api.load()).sessions.find(s=>s.session_id==="session-launch")!;
+  const session=api.receivePreviewIM(message);
+  expect(session.is_main).toBe(true);
+  expect(session.messages.at(-1)?.source?.channel).toBe("feishu");
+  await expect(api.mutate({type:"session.close",session_id:session.session_id})).rejects.toThrow();
+  expect(api.receivePreviewIM({...message,text:"Next"}).session_id).toBe(session.session_id);
+  expect((await api.load()).sessions.find(s=>s.session_id===old.session_id)).toEqual(old);
+  const page=await api.topics!.list("bot-orange","active",4,0);
+  expect(page.main_session.session_id).toBe(session.session_id);
+  expect(page.items.some(s=>s.connector_kind||s.is_main)).toBe(false);
 });
 
 it("separates the six recommendations from the personal library and migrates old cached internal skill IDs", async () => {

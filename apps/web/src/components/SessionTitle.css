@@ -59,6 +59,8 @@
 .session-title-editor .actions button { min-height: 34px; min-width: 66px; padding: 6px 13px; }
 .session-title-editor .secondary { color: var(--muted); }
 @media (max-width: 767px), (any-pointer: coarse) {
+  .sidebar-session-entry .session-more { display: none; }
+  .chat-sidebar .sidebar-session-entry:has(.session-more) .sidebar-session-row { padding-right: var(--sidebar-row-end); }
   .modal.session-title-editor { padding: 16px; overflow: auto; }
   .modal.session-title-editor .title-field input { font-size: 16px; }
   .session-title-editor .actions button, .title-helper button, .agent-menu button.edit-title-action { min-width: 44px; min-height: 44px; }

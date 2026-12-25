@@ -1,0 +1,205 @@
+package com.paico.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+internal fun ObserveTopics(model: AppModel, bot: String, archived: Boolean = false) {
+    val topics = model.topics
+    LaunchedEffect(topics, bot, archived, topics.revision(bot)) { topics.load(bot, archived) }
+}
+
+@Composable
+internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
+    val topics = model.topics
+    val key = topics.key(bot, archived)
+    val list = topics.list(bot, archived)
+    when {
+        key in topics.pending -> ActivitySpinner()
+        key in topics.failures -> LinearTextButton({ topics.load(bot, archived, retry = true) }) {
+            Text(model.t("加载失败，重试", "Couldn’t load. Retry"))
+        }
+        list?.more == true -> LinearTextButton({ topics.load(bot, archived, next = true) }, Modifier.testTag("topic-more")) {
+            Text(model.t("加载更多", "Load more"))
+        }
+        list?.ids?.isEmpty() == true -> Text(
+            if (archived) model.t("暂无已归档话题", "No archived topics") else model.t("暂无进行中的话题", "No active topics"),
+            color = linear.muted, style = MaterialTheme.typography.bodyMedium
+        )
+    }
+}
+
+@Composable
+internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (String) -> Unit) {
+    var archived by rememberSaveable(bot) { mutableStateOf(false) }
+    val topics = model.topics
+    ObserveTopics(model, bot, archived)
+    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f)) {
+            for (history in listOf(false, true)) {
+                val active = archived == history
+                LinearTextButton({ archived = history }, Modifier.heightIn(min = 48.dp).semantics { selected = active }
+                    .background(if (active) linear.selectionBg else Color.Transparent, LinearTokens.md)) {
+                    Text(if (history) model.t("已归档", "Archived") else model.t("进行中", "Active"),
+                        color = if (active) linear.ink else linear.muted)
+                }
+            }
+        }
+        LinearIconAction("+", model.t("新建话题", "New topic"), Modifier.testTag("topic-add")) {
+            topics.failures.remove("create")
+            topics.editor = TopicEditor(bot)
+        }
+    }
+    key(bot, archived) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(10.dp)) {
+            items(topics.rows(bot, archived), key = { it.id }) { session ->
+                ConversationRow(model, session, model.selection.conversation == session.id) { select(session.id) }
+                TopicError(model, session.id)
+            }
+            item { Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                TopicPageStatus(model, bot, archived)
+            } }
+        }
+    }
+}
+
+@Composable
+private fun TopicError(model: AppModel, key: String) {
+    if (key in model.topics.failures) Text(model.t("操作未完成，请重试。", "Couldn’t complete this action. Try again."),
+        Modifier.testTag("topic-error").semantics { liveRegion = LiveRegionMode.Polite },
+        color = linear.danger, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun ArchivedTopicFooter(model: AppModel, row: Conversation) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(model.t("已归档", "Archived"), Modifier.padding(vertical = 12.dp), color = linear.muted)
+            LinearSecondaryButton({ model.topics.archive(row) }, Modifier.heightIn(min = 48.dp).testTag("topic-reactivate"),
+                enabled = row.id !in model.topics.pending) { Text(model.t("重新激活", "Reactivate")) }
+        }
+        TopicError(model, row.id)
+    }
+}
+
+@Composable
+internal fun TopicEditorDialog(model: AppModel, edit: TopicEditor) {
+    val topics = model.topics
+    val card = edit.split
+    val creating = card == null
+    val busy = creating && "create" in topics.pending
+    val label = if (creating) model.t("新建话题", "New topic") else model.t("微调话题标题", "Edit topic title")
+    var input by rememberSaveable(edit, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(card?.let { topics.edits[it.proposal] ?: it.title }.orEmpty()))
+    }
+    val title = input.text.titleTrim()
+    val count = title.titleLength()
+    fun close() { if (!busy) topics.editor = null }
+    LinearDialog(onDismissRequest = ::close, title = { Text(label) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth().testTag("topic-title")
+                .semantics { contentDescription = label }, singleLine = true, readOnly = busy,
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = linear.strongBorder, unfocusedBorderColor = linear.border),
+                isError = count > 60, supportingText = { Text(if (count > 60)
+                    model.t("标题不能超过 60 个字符", "Use 60 characters or fewer") else "$count/60") })
+            if (creating) TopicError(model, "create")
+        }
+    }, confirmButton = {
+        LinearPrimaryButton({
+            if (card != null) {
+                topics.edits[card.proposal] = title
+                close()
+            } else topics.create(edit, title)
+        }, Modifier.heightIn(min = 48.dp).testTag("topic-confirm"), enabled = !busy && input.composition == null && count in 1..60) {
+            if (busy) ActivitySpinner()
+            else Text(if (creating) model.t("创建", "Create") else model.t("保存", "Save"))
+        }
+    }, dismissButton = {
+        LinearTextButton(::close, Modifier.heightIn(min = 48.dp), enabled = !busy) { Text(model.t("取消", "Cancel")) }
+    })
+}
+
+@Composable
+internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCard) {
+    val topics = model.topics
+    val surface = Modifier.fillMaxWidth().background(linear.userBubble, RoundedCornerShape(16.dp)).padding(16.dp)
+    val action = Modifier.heightIn(min = 48.dp)
+    when (card) {
+        is TopicCard.Context -> Column(surface, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(model.t("来自主会话 · 背景摘要", "From Main · Context"), style = MaterialTheme.typography.labelMedium, color = linear.muted)
+            Text(card.summary, style = MaterialTheme.typography.bodyMedium, color = linear.ink)
+            if (topics.main(row.botId)?.id == card.source) {
+                LinearTextButton({
+                    model.openChat(row.botId, card.source)
+                    model.locateMessage(card.proposal)
+                }, action.testTag("topic-source")) { Text(model.t("回看原对话", "View original messages")) }
+            }
+        }
+        is TopicCard.Directed -> Column(surface, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val source = model.workspaceBots.singleOrNull { it.id == card.bot }?.let(model::memberName) ?: model.t("其他派派", "Another Pai")
+            Text(if (card.ask) model.t("来自 $source 的提问", "Question from $source")
+                else model.t("来自 $source 的结论", "Conclusion from $source"), style = MaterialTheme.typography.labelMedium, color = linear.muted)
+            card.conclusion?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = linear.ink) }
+            if (model.book.sessions.any { it.id == card.source && it.botId == card.bot && it.deletingAt.isEmpty() })
+                LinearTextButton({ model.openSourceConversation(card.bot, card.source) }, action) { Text(model.t("查看来源", "View source")) }
+        }
+        is TopicCard.Split -> {
+            val id = card.proposal
+            val enabled = id !in topics.pending
+            if (card.status == "declined") {
+                Text(model.t("已留在主会话", "Kept in Main"), style = MaterialTheme.typography.bodySmall, color = linear.muted)
+            } else if (card.sessionId != null) {
+                val title = model.book.sessions.find { it.id == card.sessionId && it.botId == row.botId && it.isMain == false }
+                    ?.title?.takeIf { it.isNotBlank() } ?: card.title
+                val key = "link:${card.sessionId}"
+                Column {
+                    LinearTextButton({ topics.openTopic(row.botId, card.sessionId) }, action.testTag("topic-jump"),
+                        enabled = key !in topics.pending) {
+                        Text(model.t("已拆分为话题：$title →", "Topic created: $title →"))
+                    }
+                    TopicError(model, key)
+                }
+            } else Column(surface, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(model.t("要拆成一个独立话题吗？", "Start a separate topic?"), style = MaterialTheme.typography.labelLarge, color = linear.secondary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(topics.edits[id] ?: card.title, Modifier.weight(1f, fill = false), color = linear.ink,
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    LinearIconAction("✎", model.t("微调话题标题", "Edit topic title"), Modifier.testTag("topic-tweak"),
+                        enabled = enabled) { topics.editor = TopicEditor(row.botId, card) }
+                }
+                Text(card.summary, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                TopicError(model, id)
+                if (id in topics.uncertain) {
+                    LinearSecondaryButton({ topics.checkDecision(row, id) }, action, enabled) {
+                        Text(model.t("重新确认状态", "Check status"))
+                    }
+                } else FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearPrimaryButton({ topics.decide(row, card, true) }, action.testTag("topic-accept"), enabled) {
+                        if (!enabled) ActivitySpinner() else Text(model.t("拆为话题", "Create topic"))
+                    }
+                    LinearSecondaryButton({ topics.decide(row, card, false) }, action.testTag("topic-decline"), enabled) {
+                        Text(model.t("留在主会话", "Keep in Main"))
+                    }
+                }
+            }
+        }
+    }
+}

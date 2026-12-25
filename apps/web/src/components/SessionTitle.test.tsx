@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRemoteApi, RemoteRequestError } from "../api/remote";
 import { emptySession } from "../api/sessions";
 import { SessionTitleEditor, titleError, SessionTitles, EditTitleAction } from "./SessionTitle";
+import { TopicsContext, type TopicActions } from "../api/topics";
+import { TopicPanel } from "./SessionList";
+import { TopicCard } from "./TopicCard";
 import { previewSeed } from "../api/seed";
 
 const session = emptySession("id", "pai", "Original");
@@ -34,11 +37,12 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
-it("hides actions for temporary, deleted and other owners’ chats, aborting a removed target",async()=>{
+it("only edits active topics owned by the signed-in user, aborting a removed target",async()=>{
   const state=previewSeed();
-  const row={...session,bot_id:state.bots[0].bot_id};
+  const row={...session,bot_id:state.bots[0].bot_id,is_main:false,topic_status:"active" as const};
   const rows=[row,{...row,session_id:"temp"},{...row,session_id:"other",user_id:"other"},
-    {...row,session_id:"removed",deleting_at:"now"}];
+    {...row,session_id:"removed",deleting_at:"now"}, {...row,session_id:"main",is_main:true},
+    {...row,session_id:"legacy",topic_status:undefined}, {...row,session_id:"old",topic_status:"archived" as const}];
   const show=(sessions:typeof state.sessions)=>act(async()=>root.render(
     <SessionTitles state={{...state,sessions}} temporary={id=>id==="temp"} lang="en" api={api} saved={saved}>
       {rows.map(s=><EditTitleAction session={s} lang="en" key={s.session_id}/>)}
@@ -52,6 +56,61 @@ it("hides actions for temporary, deleted and other owners’ chats, aborting a r
   await show(rows.slice(1));
   expect(signal.aborted).toBe(true);
   expect(field()).toBeNull();
+});
+
+const topics: TopicActions = {watch:vi.fn(),page:vi.fn(),version:0,create:vi.fn(),change:vi.fn(),decide:vi.fn(),open:vi.fn(),find:vi.fn()};
+
+it("isolates archived pages from delayed active results and opens a duplicate title by ID", async () => {
+  vi.stubGlobal("ResizeObserver",class {observe() {} disconnect() {}});
+  const archived = {...session,session_id:"old",is_main:false,topic_status:"archived" as const};
+  const active = {...session,is_main:false,topic_status:"active" as const};
+  let finish!: (page:{items:typeof active[];has_more:boolean})=>void;
+  const page = vi.mocked(topics.page)
+    .mockResolvedValueOnce({items:[active],has_more:true})
+    .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}))
+    .mockResolvedValueOnce({items:[archived],has_more:false});
+  await act(async()=>root.render(<TopicsContext.Provider value={topics}>
+    <TopicPanel botId="pai" sessions={[]} lang="en" mutate={vi.fn()}/>
+  </TopicsContext.Provider>));
+  await click("Next");
+  expect(page).toHaveBeenLastCalledWith("pai","active",30);
+  await click("Archived");
+  expect(page).toHaveBeenLastCalledWith("pai","archived",0);
+  await act(async()=>finish({items:[active],has_more:true}));
+  expect(document.querySelector(".topic-pages")).toBeNull();
+  await act(async()=>document.querySelector<HTMLButtonElement>(".session-row")!.click());
+  expect(topics.open).toHaveBeenCalledWith("pai","old");
+  await act(async()=>document.querySelector<HTMLButtonElement>(".topic-more")!.click());
+  expect(button("Reactivate")).toBeTruthy();
+  expect(button("Delete topic")).toBeUndefined();
+});
+
+it("preserves an adjusted split title through failure and ignores duplicate decisions", async () => {
+  const main = {...session,is_main:true};
+  const split = {proposal_id:"request",status:"pending" as const,title:"Draft",context_summary:"Context"};
+  const message = {message_id:"request",role:"assistant" as const,content:"fallback",created_at:"",topic_split:split};
+  let fail!: ()=>void;
+  vi.mocked(topics.decide).mockImplementationOnce(()=>new Promise((_,reject)=>{fail=()=>reject(new Error("private"));}));
+  await act(async()=>root.render(<TopicsContext.Provider value={topics}>
+    <TopicCard session={main} message={message} bots={[]} lang="en"/>
+  </TopicsContext.Provider>));
+  await act(async()=>document.querySelector<HTMLButtonElement>(".topic-edit")!.click());
+  await type("😀".repeat(61));
+  expect(button("Done").disabled).toBe(true);
+  const adjusted = "😀".repeat(60);
+  await type("  "+adjusted+"  ");
+  await click("Done");
+  expect(topics.decide).not.toHaveBeenCalled();
+  await act(async()=>{button("Create topic").click();button("Keep in Main").click();});
+  expect(topics.decide).toHaveBeenCalledTimes(1);
+  expect(topics.decide).toHaveBeenCalledWith(main,"request","accept",adjusted);
+  expect(button("Keep in Main").disabled).toBe(true);
+  await act(async()=>fail());
+  expect(document.querySelector(".topic-error")?.textContent).toContain("Try again");
+  expect(document.querySelector(".topic-suggestion strong")?.textContent).toBe(adjusted);
+  await click("Keep in Main");
+  expect(topics.decide).toHaveBeenLastCalledWith(main,"request","decline");
+  expect(topics.open).not.toHaveBeenCalled();
 });
 
 it("selects the title and validates trimmed code points without truncating or submitting IME", async () => {

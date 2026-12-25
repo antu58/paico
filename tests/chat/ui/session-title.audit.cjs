@@ -25,11 +25,12 @@ async function check(platform, width, theme, lang, chrome) {
   const sessions = [first, second].map((title, i) => {
     const date = new Date(Date.now() - i * 3600000).toISOString();
     return {id:i ? "d".repeat(32) : workspace.onboarding.first_session_id, bot_id:workspace.bots[0].id,
-      title, status:"idle", updated_at:date, last_message_at:date, unread_count:0,
+      title, user_id:"fixture", is_main:false, topic_status:"active", status:"idle", updated_at:date, last_message_at:date, unread_count:0,
       messages:(i ? [title] : topics).map((content, j) => ({id:"m-"+i+"-"+j, role:"user",
         content:(j+1)+". "+content, created_at:date}))};
   });
   const [active, other] = sessions;
+  const main = {...active,id:"main",is_main:true,topic_status:null,title:"Main",messages:[]};
   const clients = new Set(), unexpected = [];
   const server = createServer(async (req, res) => {
     const {pathname:path, searchParams} = new URL(req.url, "http://localhost");
@@ -44,11 +45,12 @@ async function check(platform, width, theme, lang, chrome) {
       res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
       return;
     }
+    if (path === "/api/v1/bots/"+main.bot_id+"/topics")return send({main_session:main,items:sessions,has_more:false});
     if (path === "/api/v1/workspace/streams") return send({streams:[]});
     if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
       if (searchParams.get("session_ids") === other.id)
         return send({host_schema_version:1, cursor:"next", session_ids:[other.id], sessions:[{...other, messages:[], changed_message_ids:[]}]});
-      return send({...workspace, sessions, tasks:[], skills:[], workers:[], schedules:[], connectors:[], notifications:[]});
+      return send({...workspace, sessions:[main,...sessions], tasks:[], skills:[], workers:[], schedules:[], connectors:[], notifications:[]});
     }
     if (req.method !== "GET" && /^\/api\/v1\/(sessions\/|bots\/.*\/chat)/.test(path) && !path.endsWith("/read")) {
       if (!server.emit("action", req, res, send)) unexpected.push(path);
@@ -92,7 +94,7 @@ async function check(platform, width, theme, lang, chrome) {
     const loc = selector => page.locator(selector);
     const button = (scope, label) => scope.getByRole("button", {name:label,exact:true});
     const dialog = loc("dialog.session-title-editor[open]");
-    const edit = t("编辑会话标题","Edit chat title"), input = dialog.getByRole("textbox",{name:edit});
+    const edit = t("编辑话题标题","Edit topic title"), input = dialog.getByRole("textbox",{name:edit});
     const save = button(dialog,t("保存","Save")), generate = button(dialog,t("AI 生成标题","Generate with AI"));
     const stop = button(dialog,t("取消生成","Stop")), undo = button(dialog,t("撤销生成","Undo"));
     const row = title => loc('.sidebar-session-row[title="'+title+'"]');
@@ -135,8 +137,8 @@ async function check(platform, width, theme, lang, chrome) {
     await loc('[data-auth-state="signed-in"]').waitFor();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,!!window.skiffDesktop?.isDesktop]),[width,theme,app]);
     if (mobile) {
-      await row(first).or(loc("#message-m-0-0")).first().waitFor();
-      if (await row(first).isVisible()) await row(first).click();
+      if (!await loc(".sidebar-pai-main").first().isVisible()) await loc(".mobile-list-button").click();
+      await row(first).click();
     } else {
       await row(second).click();
       await row(first).click();
@@ -194,7 +196,7 @@ async function check(platform, width, theme, lang, chrome) {
     assert.equal(await input.inputValue(),planned);
     assert(!(await dialog.innerText()).includes("private-diagnostic"));
     if (lang==="zh") await shot("error");
-    if (!mobile) assert.deepEqual(await tabs.allTextContents(),[first,second]);
+    if (!mobile) assert.deepEqual(await tabs.allTextContents(),[t("主会话","Main"),first]);
     await input.fill("  "+planned+"  ");
     (await request(()=>save.click(),active,planned)).send({code:"SESSION_ACCESS_DENIED",error:"private-diagnostic"},403);
     await dialog.getByText(/无权编辑|permission to edit/).waitFor();
@@ -216,30 +218,35 @@ async function check(platform, width, theme, lang, chrome) {
     if (mobile) await loc(".mobile-list-button").click();
     else {
       await tabs.filter({hasText:planned}).waitFor();
-      await tabs.filter({hasText:second}).click({button:"right"});
+      await tabs.filter({hasText:planned}).click({button:"right"});
       await button(page,edit).click();
-      assert.equal(await input.inputValue(),second);
+      assert.equal(await input.inputValue(),planned);
       await page.keyboard.press("Escape");
     }
-    await row(second).hover();
-    await open(loc(".sidebar-session-entry").filter({has:row(second)}).locator(".session-more"),second, lang==="en" ? "menu" : null);
-    await page.keyboard.press("Escape");
-    if (mobile) await row(planned).click();
+    const rowMenu=loc(".sidebar-session-entry").filter({has:row(second)}).locator(".session-more");
+    if (mobile) {
+      await row(second).waitFor();
+      assert(!await rowMenu.isVisible());
+      await row(planned).click();
+    } else {
+      await row(second).hover();
+      await open(rowMenu,second,lang==="en" ? "menu" : null);
+      await page.keyboard.press("Escape");
+    }
     assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),active.id);
     const details = loc(".bot-panel:visible");
     if (!await details.count()) await button(page,t(mobile?"展开 派派详情":"展开派派详情","Expand Pai Details")).click();
-    await button(details,t("会话记录","Chat history")).click();
+    await button(details,t("话题","Topics")).click();
     const history = details.locator(".all-session-row").filter({hasText:second});
     await history.hover();
-    if (mobile) await open(history.locator(".session-delete"),second);
-    else await button(history,edit+" "+second).click();
+    await open(history.locator(".topic-more"),second,mobile && lang==="en" ? "menu" : null);
     await input.fill(candidate);
     const stale = await request(()=>save.click(),other,candidate);
     const receipt = {...other,title:candidate,updated_at:new Date().toISOString()};
     const changed = t("异地更新的标题","Changed elsewhere");
     other.title=changed;
     other.updated_at=new Date().toISOString();
-    const event={type:"session.updated",event_id:"2",resource_type:"session",resource_id:other.id,user_id:"fixture",payload:{}};
+    const event={type:"session.updated",event_id:"2",resource_type:"session",resource_id:other.id,user_id:"fixture",payload:{operation:"update",bot_id:other.bot_id}};
     const delta=page.waitForRequest(r=>r.url().includes("/workspace/delta?") && new URL(r.url()).searchParams.get("session_ids")===other.id);
     assert(clients.size);
     for (const client of clients) client.write("event: session.updated\ndata: "+JSON.stringify(event)+"\n\n");
@@ -260,16 +267,18 @@ async function check(platform, width, theme, lang, chrome) {
     assert.deepEqual(await details.locator(".history-title strong").allTextContents(),[planned,candidate]);
     assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),active.id);
     if (!mobile) {
-      assert.deepEqual(await tabs.allTextContents(),[planned,candidate]);
+      assert.deepEqual(await tabs.allTextContents(),[t("主会话","Main"),planned]);
       await row(candidate).waitFor();
     }
     if (await details.locator(".panel-close").isVisible()) await details.locator(".panel-close").click();
     assert.equal(await composer.inputValue(),draft);
-    await button(heading,t("新建会话","New chat")).click();
-    await loc(".temporary-chat-heading,.session-tab.active[data-temporary]").waitFor();
+    assert.equal(await button(heading,t("新建会话","New chat")).count(),0);
+    if (mobile) await loc(".mobile-list-button").click();
+    await loc(".sidebar-pai-main").first().click();
+    await loc('.bot-workspace[data-session-id="main"]').waitFor();
     assert.equal(await current.count(),0);
-    if (mobile) await heading.locator("select").selectOption(active.id);
-    else await tabs.filter({hasText:planned}).click();
+    if (mobile) await loc(".mobile-list-button").click();
+    await row(planned).click();
     await heading.hover();
     await open(current,planned);
     await abort(()=>page.evaluate(async ()=>{

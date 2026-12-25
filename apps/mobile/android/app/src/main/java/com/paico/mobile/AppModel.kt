@@ -569,14 +569,48 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         realTextDrafts.filterValues { it.isNotBlank() }.keys +
             newSessionDrafts.entries.values.filter { it.text.isNotBlank() }.map { it.draftSessionId }
     }
-    private val activeShortcuts by derivedStateOf { shortcuts(selection.bot, selection) }
-    internal val sessionTabs get() = activeShortcuts.asTabs(selection)
-        .withActiveDraft(draftRow(selection), selection).includingPending(pendingNewChat(selection.bot))
+    internal var topics by mutableStateOf(TopicDirectory(this))
+        private set
+    internal val sessionTabs get() = listOfNotNull(topics.main(selection.bot), book.sessions.find {
+        it.botId == selection.bot && it.id == selection.conversation && it.isMain != true
+    }).asTabs(selection).withActiveDraft(draftRow(selection), selection)
+
+    internal fun mergeTopics(rows: List<Conversation>, mutation: Boolean = false) {
+        val changes = rows.associateBy { it.id }.toMutableMap()
+        if (mutation) actionRevision++
+        val updated = book.sessions.map { row ->
+            val incoming = changes.remove(row.id)?.takeIf { it.botId == row.botId } ?: return@map row
+            row.copy(isMain = incoming.isMain, topicStatus = incoming.topicStatus,
+                userId = incoming.userId, title = incoming.title, closedAt = incoming.closedAt)
+        } + changes.values
+        book = book.copy(sessions = updated)
+        if (selection.conversation.isBlank()) topics.main(selection.bot)?.let { updateSelection(Selection(it.botId, it.id)) }
+        titleEditor?.let { if (it.current() == null) closeTitleEditor() }
+    }
+
+    internal fun settleProposal(main: Conversation, result: TopicCard.Split): Boolean {
+        val current = book.sessions.singleOrNull { it.id == main.id && it.botId == main.botId && it.isMain == true } ?: return false
+        val card = current.messages.singleOrNull { it.id == result.proposal }?.topicCard as? TopicCard.Split ?: return false
+        if (card.status != "pending") return card.status == result.status && card.sessionId == result.sessionId
+        actionRevision++
+        book = book.messages(current.id, current.messages.map {
+            if (it.id == result.proposal) it.copy(topicCard = result) else it
+        })
+        return true
+    }
+
+    internal suspend fun readProposal(repo: Repository, main: Conversation, id: String) {
+        requestWorkspaceSync(sessionIds = setOf(main.id))
+        val page = repo.conversationHistory(main.id, through = id)
+        if (repo !== repository) return
+        val card = page.messages.singleOrNull { it.id == id }?.topicCard as? TopicCard.Split ?: throw ApiFailure(404)
+        if (card.status != "pending") settleProposal(main, card)
+    }
 
     internal var titleEditor by mutableStateOf<SessionTitleEditor?>(null)
         private set
 
-    internal fun canEditTitle(row: Conversation) = signedIn && row.hasTitleTarget(workspaceAccount?.user_id) &&
+    internal fun canEditTitle(row: Conversation) = signedIn && row.isMain == false && row.topicStatus == "active" && row.hasTitleTarget(workspaceAccount?.user_id) &&
         workspaceBots.any { it.id == row.botId && it.deletingAt.isBlank() }
 
     internal fun editTitle(row: Conversation) {
@@ -594,6 +628,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             actionRevision++ // Discard any background snapshot that started before this receipt.
             book = book.copy(sessions = rename(book.sessions))
             workspace = workspace.copy(sessions = rename(workspace.sessions))
+            topics.invalidate(saved.botId)
             titleEditor = null
         }
     }
@@ -627,16 +662,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         updateSessionShelf(sessionShelf.reopen(session))
     }
     internal fun memberListCandidates() = sessionShelf.listCandidates(book.sessions)
-    private fun shortcuts(bot: String, current: Selection?) = sessionShelf.visible(
-        book.sessions, bot, textDraftIds + attachmentDrafts.keys, if (localDraft(bot) == null) 0 else 1, current
-    )
-    internal fun memberShortcuts(bot: String, keepTabs: Boolean = true) =
-        if (keepTabs && selection.bot == bot) activeShortcuts else shortcuts(bot, null)
-    internal fun conversationRows(bot: String, sidebar: Boolean = false, wide: Boolean = false): List<Conversation> {
-        val rows = if (sidebar) memberShortcuts(bot, keepTabs = wide) else book.sessions.filter { it.botId == bot }.sortedWith(conversationOrder)
-        val local = localDraft(bot)?.takeIf { it.id in textDraftIds || outbox.has(it.id) } ?: return rows
-        return if (rows.any { it.id == local.id }) rows else listOf(local) + rows
-    }
+    internal fun memberShortcuts(bot: String) = topics.rows(bot, limit = 4)
     private fun updateSessionShelf(next: SessionShelf) { sessionShelf = next }
     private var pendingConversationView = false
     var viewedConversation by mutableStateOf("")
@@ -826,6 +852,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         get() = activePage
         set(value) {
             if (value != activePage) {
+                topics.navigation++
+                topics.editor = null
                 hosts?.sync?.cancelAcquisition()
                 hosts?.waitingFor = null
                 searchConversation = null
@@ -1229,6 +1257,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             fixture.enableLiveChat(viewModelScope) { event ->
                 if (repository === repo) {
                     receiveRuntimeActivity(event)
+                    topics.receive(event)
                     when {
                         event.type.startsWith("chat.stream.") -> receiveLiveStream(event)
                         else -> requestWorkspaceSync(
@@ -1286,6 +1315,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resetWorkspace()
     }
     private fun resetWorkspace() {
+        topics = TopicDirectory(this)
         closeTitleEditor()
         hosts?.sync?.close()
         hosts = null
@@ -1425,6 +1455,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
                         event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)
+                        topics.receive(event)
                         when {
                             event?.type?.startsWith("chat.stream.") == true -> receiveLiveStream(event)
                             event.invalidatesWorkspace() -> requestWorkspaceSync(
@@ -1574,7 +1605,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 .filter { session -> next.bots.any { it.id == session.botId } }
                 .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
         } ?: next.sessions
-        val projectedSessions = incoming.map { it.mergeResources(known[it.id]) }.filterNot { row ->
+        val projectedSessions = incoming.map { it.mergeTopicState(known[it.id]).mergeResources(known[it.id]) }.filterNot { row ->
             sameAccount && outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
         }
         val removedSessions = book.sessions.map { it.id }.toSet() - projectedSessions.map { it.id }.toSet()
@@ -1582,7 +1613,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         // Keep owned composers (including background Pais) without navigating away.
         val hiddenComposers = book.sessions.filter {
             sameAccount && it.id in removedSessions && it.id !in sessionShelf.hidden &&
-                (attachmentShellByBot[it.botId] == it.id || it.id == selection.conversation && it.botId == selection.bot) &&
+                it.isMain == null && (attachmentShellByBot[it.botId] == it.id || it.id == selection.conversation && it.botId == selection.bot) &&
                 it.realMessages.isEmpty() && it.preview.isBlank() && it.connectorKind.isBlank() && it.draft_attachments.isNotEmpty()
         }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
         newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
@@ -1591,6 +1622,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
         if (previousUserId != null && !sameAccount) {
+            topics = TopicDirectory(this)
             cancelResourceJobs()
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
@@ -1695,7 +1727,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val (messages, drafts, before) = repo.conversationHistory(id)
             if (repository !== repo) return
             book = book.copy(sessions = book.sessions.map { row ->
-                if (row.id == id) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeResources(row) else row
+                if (row.id == id) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeTopicState(row).mergeResources(row) else row
             })
             reconcileDrafts(book.sessions)
         }
@@ -1832,6 +1864,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (searchMessageTarget?.sessionId != next.conversation) searchMessageTarget = null
         if (composerFocusRequest?.target != next) composerFocusRequest = null
         if (next != selection) {
+            topics.navigation++
+            topics.editor = null
             closeTitleEditor()
             searchConversation = null
             leaveComposer()
@@ -1842,22 +1876,24 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     private fun reconcileSelection() {
         if (activeSessionDraft != null && workspace.bots.any { it.id == selection.bot }) return
-        updateSelection(selection.reconcile(workspace, SessionBook(memberListCandidates())))
+        if (book.sessions.any { it.id == selection.conversation && it.botId == selection.bot && it.deletingAt.isEmpty() }) return
+        val bot = selection.bot.takeIf { id -> workspace.bots.any { it.id == id } }
+            ?: workspace.secretary?.id ?: workspace.bots.firstOrNull()?.id.orEmpty()
+        selectBot(bot)
     }
 
     fun selectBot(id: String) {
-        val target = resumableChat(id) ?: memberShortcuts(id).firstOrNull()?.let { Selection(id, it.id) }
-            ?: beginDraft(id)?.selection ?: return
-        selectSession(id, target.conversation)
+        updateSelection(Selection(id, topics.main(id)?.id.orEmpty()))
     }
 
     fun selectSession(botId: String, sessionId: String) {
         val target = Selection(botId, sessionId)
         if (sessionDraft(target) != null) { updateSelection(target); return }
-        book.sessions.find { it.id == sessionId && it.botId == botId }?.let {
+        if (sessionId.isBlank()) return selectBot(botId)
+        book.sessions.find { it.id == sessionId && it.botId == botId && it.deletingAt.isEmpty() }?.let {
             updateSessionShelf(sessionShelf.reopen(it))
+            updateSelection(target)
         }
-        updateSelection(Selection(botId, sessionId).reconcile(workspace, SessionBook(memberListCandidates())))
     }
 
     internal fun closeSessionTab(tab: Selection) {
@@ -1867,7 +1903,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (selection == tab) updateSelection(tabs.close(tab).active ?: Selection(tab.bot))
             return
         }
-        val session = book.sessions.find { it.id == tab.conversation && it.botId == tab.bot } ?: return
+        val session = book.sessions.find { it.id == tab.conversation && it.botId == tab.bot && it.isMain != true } ?: return
         fun hide() {
             if (attachmentShellByBot[tab.bot] == tab.conversation) attachmentShellByBot.remove(tab.bot)
             val tabs = sessionTabs
@@ -1892,6 +1928,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun viewConversation(id: String) {
         if (id != viewedConversation && viewedConversation.isNotEmpty()) {
+            topics.navigation++
             invalidateChatUpload()
         }
         if (foreground && id.isEmpty()) canvasWindow = null
@@ -1968,6 +2005,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun resetConversation(id: String, idle: Boolean = false, clearNeeds: Boolean = false) =
         mutate { resetConversationState(id, if (idle) "idle" else null, if (clearNeeds) false else null) }
     fun deleteConversation(id: String) = launchAction {
+        if (book.sessions.any { it.id == id && it.isMain == true }) return@launchAction
         repository?.let { repo ->
             try { repo.deleteConversation(id) }
             catch (e: CancellationException) { throw e }
@@ -1981,19 +2019,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             syncWorkspace(repo)
         }
     }
-    private fun focusNewChat(bot: String): Boolean {
-        val target = pendingNewChat(bot) ?: beginDraft(bot)?.selection ?: return false
-        selectSession(bot, target.conversation)
-        composerFocusRequest = ComposerFocusRequest(target, ++focusToken)
-        return true
-    }
-    fun addConversation() { focusNewChat(selection.bot) }
-    fun openNewConversation(botId: String) {
-        if (!focusNewChat(botId)) return
-        hosts?.waitingFor = null
-        page = Page.Bots
-        chatNavigation++
-    }
+    fun addConversation() = selectBot(selection.bot)
+    fun openNewConversation(botId: String) = openChat(botId)
     fun openChat(botId: String, session: String = "") {
         hosts?.waitingFor = null
         taskDetail = null
@@ -2611,7 +2638,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val context = getApplication<Application>()
         fun current() = repository === repo && picked.account == workspace.account?.user_id &&
             picked.epoch == uploadEpoch && selection == target &&
-            (sessionDraft(target) != null || book.sessions.any { it.id == session && it.botId == target.bot && it.closedAt.isEmpty() })
+            (sessionDraft(target) != null || book.sessions.any { it.id == session && it.botId == target.bot && it.topicStatus != "archived" && it.closedAt.isEmpty() })
         fun fail(message: String) { if (current()) uploadErrors = uploadErrors + (session to message) }
         try {
             if (uris.isEmpty() || !current() || sessionDraft(target) != null && outbox.has(target.conversation)) return@launchAction
@@ -2953,7 +2980,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         outbox = outbox.discard(key)
     }
 
-    internal fun canSubmitChat(bot: String) = preview || hosts?.sync?.current?.canChat(bot) == true
+    internal fun canSubmitChat(bot: String) = (preview || hosts?.sync?.current?.canChat(bot) == true) &&
+        book.sessions.none { it.id == selection.conversation && it.topicStatus == "archived" }
 
     internal fun retrySend(key: String) {
         val (next, turn) = outbox.retry(key) ?: return
@@ -3118,7 +3146,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
             }
             book = book.copy(sessions = book.sessions.map {
-                if (it.id == id) summary.copy(messages = messages, beforeCursor = it.beforeCursor).mergeResources(it) else it
+                if (it.id == id) summary.copy(messages = messages, beforeCursor = it.beforeCursor).mergeTopicState(it).mergeResources(it) else it
             })
         }
 
@@ -3144,7 +3172,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatControl(sessionId, messageId) { repo -> repo.interruptQueuedMessage(sessionId, messageId) }
 
     fun retryMessage(sessionId: String, messageId: String) = chatControl(sessionId, messageId) { repo ->
-        if (book.sessions.find { it.id == sessionId }?.messages?.any { it.id == messageId && it.allowsRetry } == true)
+        if (book.sessions.find { it.id == sessionId && it.topicStatus != "archived" }?.messages?.any { it.id == messageId && it.allowsRetry } == true)
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {
