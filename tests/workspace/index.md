@@ -2,7 +2,7 @@
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 
-覆盖个人工作台快照与增量同步、首派创建与引导教学、派派详情/软头像与成员抽屉、全局搜索、独立 `skiff-notification` SSE 长连接、在屏静默与两分钟补推、JetStream 业务事实事件总线及三端品牌图标资源。同步或事件契约变更须联动回归 `chat/`、`tasks/`、`devices/`。
+覆盖个人工作台快照与增量同步、首派创建与引导教学、派派详情与软头像、全局搜索、独立 `skiff-notification` SSE 长连接、在屏静默与两分钟补推、JetStream 业务事实事件总线及三端品牌图标资源。同步或事件契约变更须联动回归 `chat/`、`tasks/`、`devices/`。
 
 ## 各端清单
 
@@ -31,7 +31,7 @@
 | 实时通知与推送 API | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/api/verify_notifications.py`、`tests/workspace/api/verify_browser_presence.py`、`tests/workspace/api/verify_push.py` | 校验 SSE 推送、60 秒真人活跃静默租约与设备注册 |
 | 通知浏览器实测 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/ui/verify_notifications_browser.py` | 真实浏览器验证多标签在屏状态与通知到达 |
 | 品牌与图标资源 | `node packages/flat-avatars/verify-assets.mjs`、`python3 tests/run.py tests/workspace/ui/verify-icon-pack.py "$ICON_PACK"`、`tests/workspace/ui/brand-browser.audit.cjs`、`tests/workspace/ui/desktop-app-icon-browser.audit.cjs` | 核对 27 款静态水母头像、三只水母彩稿、单色轮廓及桌面 Dock/菜单栏 |
-| 派派创建与成员界面 | `tests/workspace/ui/pai-creation-browser.audit.cjs`、`tests/workspace/ui/soft-avatars-browser.audit.cjs`、`tests/workspace/ui/rail-and-member-panel.audit.js`、`tests/workspace/ui/web-member-drawer.audit.js` | 核对首派静态预览、拍照重拍取消、成员抽屉与侧轨切换 |
+| 派派创建与成员界面 | `tests/workspace/ui/pai-creation-browser.audit.cjs`、`tests/workspace/ui/soft-avatars-browser.audit.cjs`、`tests/workspace/ui/rail-and-member-panel.audit.js`、`tests/workspace/ui/web-member-panel.audit.js` | 核对首派静态预览、拍照重拍取消、详情分栏与侧轨切换 |
 | 工作台核心与布局 UI | `tests/workspace/ui/workspace-live-browser.audit.cjs`、`tests/workspace/ui/sidebar-pattern-b-browser.audit.cjs`、`tests/workspace/ui/sidebar-b2-scenes-browser.audit.cjs`、`tests/workspace/ui/global-search-browser.audit.cjs`、`tests/workspace/ui/empty-center-browser.audit.cjs`、`tests/workspace/ui/mobile-touch-browser.audit.cjs` | 覆盖实时增量同步、侧栏分组、历史编号全局搜索、空态与手机触区 |
 | 窗口、浮层与润色 UI | `tests/workspace/ui/desktop-boot-browser.audit.cjs`、`tests/workspace/ui/desktop-window-audit.cjs`、`tests/workspace/ui/workspace-titlebar.audit.js`、`tests/workspace/ui/browser-rail-polish.audit.js`、`tests/workspace/ui/layout-hierarchy-browser.audit.cjs`、`tests/workspace/ui/verify_decoupled_layout.cjs`、`tests/workspace/ui/overlay-browser.audit.js`、`tests/workspace/ui/remote-surfaces.audit.js`、`tests/workspace/ui/forms-feedback-browser.audit.cjs`、`tests/workspace/ui/core-audit-browser.audit.cjs`、`tests/workspace/ui/milestone-browser.audit.cjs`、`tests/workspace/ui/stage1-closure.audit.js` | 覆盖桌面冷启、拖窗与标题栏、浮层边界、表单反馈与核心工作台闭环 |
 | 服务端通知与同步单测 | `go test -race -count=1 ./server ./server/notification -run '^Test(NoticeGroupingAndTwoMinuteFallback\|PushDispatchPostgresMapping\|VisibilityLeaseRejectsOldSceneAndIdleInput\|WorkspaceWindow\|WorkspaceDelta.*\|AvatarSeedAssetsAndPermissions\|AttachmentFileAuthorization)$'` | 校验提醒合并、两分钟仅补推手机一次、窗口增量与头像文件鉴权 |

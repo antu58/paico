@@ -270,7 +270,7 @@ async function run() {
         await c.setOffline(true);
         await takePhoto(page,"chrome-"+theme);
         await c.setOffline(false);
-        await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
+        await page.locator(".workspace-titlebar").getByRole("button",{name:"收起派派详情",exact:true}).click();
         const saved = await page.locator(".assistant-message > .avatar img").getAttribute("src");
         assert.match(saved,/^data:image\/png;base64,/);
         assert.equal(await secretary.locator("img").getAttribute("src"),saved);
@@ -291,7 +291,7 @@ async function run() {
         await editor.locator("#capture").waitFor();
         await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
-        await page.locator("dialog.web-member-drawer[open]").getByRole("button",{name:"折叠派派详情",exact:true}).click();
+        await page.locator(".workspace-titlebar").getByRole("button",{name:"收起派派详情",exact:true}).click();
         if (!process.argv.includes("--editor-only")) {
           await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
           await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);

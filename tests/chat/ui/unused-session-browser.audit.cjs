@@ -80,7 +80,9 @@ async function verify(page,width,theme,lang){
  assert.deepEqual(await previews.allTextContents(),[t("[草稿] 未发送的草稿","[Draft] Unsent draft"),t("[草稿] History unsent","[Draft] History unsent")]);
  assert.equal(await loc(".all-session-row").first().locator(".session-delete").count(),0);
  assert.equal(await loc(".bot-panel").getByText(/重置为空闲|Reset to idle/i).count(),0);
- await shot("history-local-previews");await page.keyboard.press("Escape");await loc(".bot-panel").waitFor({state:"detached"});
+ await shot("history-local-previews");
+ await (mobile?loc(".phone-pai").getByRole("button",{name:t("返回","Back"),exact:true}):btn(t("收起派派详情","Collapse Pai Details"))).click();
+ await loc(".bot-panel").waitFor({state:"detached"});
  // Switch same member then another member with no history.
  await openHistory();
  assert.equal(await input().inputValue(),"History unsent");

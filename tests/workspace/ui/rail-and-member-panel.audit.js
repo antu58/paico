@@ -8,7 +8,7 @@ module.exports = async (page) => {
   const output = process.env.SKIFF_QA_DIR;
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const rail = () => page.locator(".rail");
-  const panel = () => page.locator(".bot-panel");
+  const panel = () => page.locator(".bot-workspace > .bot-panel");
   const header = () => page.locator(".workspace-titlebar");
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   async function verifyRail(sidebarWidth) {
@@ -93,10 +93,9 @@ module.exports = async (page) => {
     const brand = await rail().locator(".rail-brand .app-icon").boundingBox();
     assert(brand.width === 26 && brand.height === 26 && brand.x === 11 && brand.y === 8, "Brand icon not centered in the 48×42px region");
     await button(header(), "展开派派详情").click();
-    await page.locator(".web-member-drawer").evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
     await button(panel(), "会话记录").click();
     assert(await panel().locator(".panel-title, .bot-identity, .avatar").count() === 0, "Redundant panel header");
-    assert(await panel().locator(".panel-close svg.lucide-x").count() === 1, "Missing drawer close");
+    assert(!await panel().locator(".panel-close").count() && !await page.locator("dialog[open]").count(), "Unexpected modal details");
     assert(await panel().evaluate(el => el.firstElementChild.classList.contains("tabs")), "Tabs must be first");
     await page.mouse.move(1000, 60);
     await page.screenshot({ path: output + "/" + theme + "-1440-sessions.png" });
@@ -106,13 +105,13 @@ module.exports = async (page) => {
     await button(panel(), "信息").click();
     assert(await panel().locator(".member-avatar-field .avatar").count() === 1, "Avatar missing");
     assert(await button(panel().locator(".member-avatar-field"), "更换头像").count() === 1, "Avatar action not aligned");
-    assert(await panel().locator("input").inputValue() === "艾拉" && (await panel().locator("textarea").inputValue()).length > 0, "Name or summary missing");
+    assert(await panel().locator(".member-profile-heading strong").innerText() === "艾拉" && await panel().locator(".member-profile-text p").count(), "Name or summary missing");
     const protectedSkill = panel().locator(".compact-row").filter({ hasText: "device-onboarding" });
     assert(await protectedSkill.count() === 0, "Protected removal exposed");
     assert(await button(panel(), "移除").count() === 1, "Ordinary skill removal missing");
     assert(await button(panel(), "保存").count() === 0 && await button(panel(), "删除派派").count() === 0, "Incorrect secretary actions");
     await page.screenshot({ path: output + "/" + theme + "-1440-info.png" });
-    await button(panel(), "折叠派派详情").click();
+    await button(header(), "收起派派详情").click();
     await panel().waitFor({state:"detached"});
 
     // Other Pais still have their own profile and delete entry.
@@ -120,11 +119,13 @@ module.exports = async (page) => {
     await page.locator('.bot-workspace[aria-label="开发派派"]').waitFor();
     await button(header(), "展开派派详情").click();
     await button(panel(), "信息").click();
-    assert(await panel().locator("input").inputValue() === "开发派派", "Wrong member profile");
-    assert(await button(panel(), "删除派派").count() === 1, "Ordinary member delete entry missing");
+    assert(await panel().locator(".member-profile-heading strong").innerText() === "开发派派", "Wrong member profile");
+    await button(panel(), "派派更多操作").click();
+    assert(await button(page.locator(".agent-menu"), "删除").count() === 1, "Ordinary member delete entry missing");
+    await page.keyboard.press("Escape");
     await page.locator(".toast").waitFor({ state: "detached" });
     await page.screenshot({ path: output + "/" + theme + "-1440-member-info.png" });
-    await button(panel(), "折叠派派详情").click();
+    await button(header(), "收起派派详情").click();
     await panel().waitFor({state:"detached"});
     await page.locator('.session-list .session-row[title="项目计划"]').click();
 
@@ -146,20 +147,20 @@ module.exports = async (page) => {
     await button(rail(), "对话").click();
     for (const [width, sidebarWidth] of [[1240, 228], [1024, 208], [768, 208]]) {
       await page.setViewportSize({ width, height: 900 });
-      if (await panel().locator(".panel-close").isVisible()) await button(panel(), "折叠派派详情").click();
+      if (await panel().isVisible()) await button(header(), "收起派派详情").click();
       await verifyRail(sidebarWidth);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileDetail = page.locator(".topbar-actions [aria-label$='派派详情']");
     await mobileDetail.waitFor({ state: "attached" });
     if (await mobileDetail.getAttribute("aria-label") === "展开 派派详情") await mobileDetail.click();
-    await panel().locator(".tabs .panel-close").waitFor();
-    await page.locator(".web-member-drawer").evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
-    assert(await panel().locator(".panel-close svg.lucide-x").count() === 1, "Drawer close is not X");
-    const drawer = await page.locator(".drawer-right[open]").boundingBox();
-    assert(drawer.x >= 0 && drawer.y >= 0 && drawer.x + drawer.width <= 390 && drawer.y + drawer.height <= 844, "Drawer outside mobile viewport");
-    await page.screenshot({ path: output + "/" + theme + "-390-drawer.png" });
-    await button(panel(), "折叠派派详情").click();
+    const back = button(panel(), "返回");
+    await back.waitFor();
+    const bounds = await panel().boundingBox();
+    assert(bounds.x === 0 && bounds.width === 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844, "Detail outside mobile viewport");
+    assert(!await page.locator(".chat-area").isVisible(), "Chat visible behind details");
+    await page.screenshot({ path: output + "/" + theme + "-390-detail.png" });
+    await back.click();
     await panel().waitFor({ state: "detached" });
     assert(padding.join("/") === "8/8/8", "Rail padding mismatch");
   }

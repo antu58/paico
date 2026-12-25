@@ -4,10 +4,13 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，须分别覆盖 iPhone 竖屏窄布局与 iPad 分栏宽布局，不可互相替代。
 
+- [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 逐图核对 iPad 常规高度下 1000pt 起可显示三栏，720–999pt 先收列表，低于 720pt 走单页，暂收不覆盖手动偏好。
+- [实拍复核] `PaiCoTests/HostSetupTests/testChatIdentity`、`PaiCoUITests/PaiCoUITests/testInlineInspector`、`testCompactInspectorBack`：iPad 1210pt 右栏 304pt，聊天 874→570pt，顶栏、消息和输入区一起让位，无压暗；逐图核对转屏、大字、窄窗单页返回。
+- [实拍复核] iPhone 跑 `PaiCoUITests/PaiCoUITests/testPhonePaiInformation` 与 `testPaiDetailsHistoryNavigation`，逐图确认信息和记录独占一页，原生分段控件上下边缘（距中心约 22pt）均可切换，原生返回或选会话后输入区可用。
 - [自动] `PaiCoTests/PaiCoTests/testInitialSnapshotRecoveryAndSessionBoundary` 验证冷启身份/快照短断后保持工作台可见、自动补拉接续 SSE、换号取消旧请求。
 - [自动] `PaiCoTests/HostWorkspaceTests/testForegroundResumeCache` 与 `testStableDisplayDuringReconnect` 验证前后台往返与三轮断连期间缓存零闪烁且不复用撤权态。
 - [自动] `PaiCoTests/MobileExperienceTests/testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy` 验证通知点击抢先回前台 SSE ready 后仍准确定位原会话。
 - [自动] `PaiCoTests/PaiCoTests/testAppIconAssetsAndBundleMetadata` 与 `testBrandIconFollowsColorScheme` 验证应用图标元数据与主题切换。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 在 iPhone 与 iPad 采集深浅截图，确认头像边缘、44pt 按钮热区及空绑定触区符合 DESIGN.md。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 在 iPhone 与 iPad 采集深浅截图，确认头像边缘、44pt 按钮热区及空绑定触区符合 DESIGN.md（技能和连接器入口右对齐，中心距 iPhone 55pt、iPad 并排栏 44pt，按整点量取允许 1pt 分隔误差）。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。

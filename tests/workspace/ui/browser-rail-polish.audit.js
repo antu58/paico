@@ -128,13 +128,13 @@ module.exports = async (page) => {
           await p.setViewportSize({width,height:900});
           const expand=button(p.locator(".workspace-titlebar"),"展开派派详情");
           if (await expand.count()) await expand.click();
-          const drawer=p.locator("dialog.drawer-right[open]");
-          await drawer.waitFor();
-          const bounds=await drawer.boundingBox();
-          assert(bounds.x>=0&&bounds.x+bounds.width<=width&&bounds.y>=0&&bounds.y+bounds.height<=900,"Member drawer overflow");
-          await capture("chat-"+width+"-drawer",true);
-          await button(drawer,"折叠派派详情").click();
-          await drawer.waitFor({state:"detached"});
+          const panel=p.locator(".bot-workspace > .bot-panel");
+          await panel.waitFor();
+          const bounds=await panel.boundingBox();
+          assert(bounds.x>=0&&bounds.x+bounds.width===width&&bounds.y>=0&&bounds.y+bounds.height<=900,"Member panel overflow");
+          await capture("chat-"+width+"-inline",width>=960);
+          await button(p.locator(".workspace-titlebar"),"收起派派详情").click();
+          await panel.waitFor({state:"detached"});
           await capture("chat-"+width,true);
         }
         await button(p.locator(".rail"),"用户菜单").click();

@@ -259,51 +259,6 @@ export function Drawer({
   );
 }
 
-// Keep the web member drawer in the native top layer until its exit
-// animation finishes. Other drawers retain their existing behavior.
-export function WebMemberDrawer({ open, label, close, children }: {
-  open: boolean;
-  label: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [present, setPresent] = useState(open);
-  useLayoutEffect(() => {
-    if (open) {
-      setPresent(true);
-      return;
-    }
-    if (!present) return;
-    // Finish blur-based profile edits before removing the focused field
-    // (especially when Escape closes the drawer from an input).
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && ref.current?.contains(focused)) focused.blur();
-    const animations = ref.current?.getAnimations?.() ?? [];
-    if (!animations.length) {
-      setPresent(false);
-      return;
-    }
-    let current = true;
-    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
-      if (current) setPresent(false);
-    });
-    return () => { current = false; };
-  }, [open, present]);
-  if (!present) return null;
-  return (
-    <DialogSurface
-      surfaceRef={ref}
-      className={"drawer drawer-right web-member-drawer" + (open ? "" : " closing")}
-      label={label}
-      close={close}
-      dismissible={open}
-    >
-      {children}
-    </DialogSurface>
-  );
-}
-
 export function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(
     () => window.matchMedia(query).matches,

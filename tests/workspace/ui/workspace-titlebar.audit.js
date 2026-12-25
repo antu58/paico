@@ -76,10 +76,10 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
     assert(hover.fontSize === "12px" && active.fontSize === "12px" && active.closeSize === "20px 20px",
       name+": wrong compact tab text or close button dimensions");
     const palette = theme === "light"
-      ? {hover:"rgb(238, 240, 243)", selected:"rgb(223, 227, 236)", rail:"rgb(226, 229, 238)", railInk:"rgb(94, 106, 210)", send:"rgb(94, 106, 210)", sendHover:"rgb(81, 93, 196)",
+      ? {hover:"rgb(238, 240, 243)", selected:"rgb(223, 227, 236)", rail:"rgb(226, 229, 238)", railInk:"rgb(94, 106, 210)",
         disabled:"rgb(230, 232, 236)", disabledInk:"rgb(154, 160, 170)", surface:"rgb(255, 255, 255)",
         line:"rgb(228, 230, 235)", strongLine:"rgb(200, 205, 214)"}
-      : {hover:"rgb(24, 26, 29)", selected:"rgb(36, 38, 48)", rail:"rgb(34, 36, 45)", railInk:"rgb(164, 170, 255)", send:"rgb(99, 111, 224)", sendHover:"rgb(113, 124, 240)",
+      : {hover:"rgb(24, 26, 29)", selected:"rgb(36, 38, 48)", rail:"rgb(34, 36, 45)", railInk:"rgb(164, 170, 255)",
         disabled:"rgb(35, 37, 42)", disabledInk:"rgb(98, 102, 109)", surface:"rgb(17, 18, 21)",
         line:"rgb(35, 37, 42)", strongLine:"rgb(57, 60, 68)"};
     assert(hover.fill === palette.hover && active.fill === palette.selected,
@@ -126,22 +126,21 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
     const restingComposer = await readComposer();
     assert(restingComposer.disabled && restingComposer.send === palette.disabled && restingComposer.ink === palette.disabledInk &&
       restingComposer.sendShadow === "none" && restingComposer.surface === palette.surface &&
-      restingComposer.borderWidth === "1px" && restingComposer.line === palette.line && restingComposer.shadow !== "none",
+      restingComposer.borderWidth === "1px" && restingComposer.line === palette.line && restingComposer.shadow === "none",
     name+": wrong empty composer style "+JSON.stringify(restingComposer));
     await p.screenshot({path:`${output}/${name}-empty.png`});
 
     await input.fill("我会整理今天的进度，补上需要确认的事项。");
     await p.waitForFunction(color => getComputedStyle(document.querySelector(".composer")).borderTopColor === color, palette.strongLine);
-    await send.hover();
-    assert((await readComposer()).send === palette.sendHover, name+": wrong send hover color");
+    // Preview has no chat-capable host. HostWorkspace --inspector checks enabled and hover styles.
     await tabs.nth(2).hover();
     await waitForHoveredClose();
     assert(dividerPattern(await read()) === "false,true,false,false", name+": divider didn't follow the pointer");
     const focusedComposer = await readComposer();
-    assert(focusedComposer.focused && !focusedComposer.disabled && focusedComposer.send === palette.send &&
-      focusedComposer.ink === "rgb(255, 255, 255)" && focusedComposer.sendShadow !== "none" &&
+    assert(focusedComposer.focused && focusedComposer.disabled && focusedComposer.send === palette.disabled &&
+      focusedComposer.ink === palette.disabledInk && focusedComposer.sendShadow === "none" &&
       focusedComposer.line === palette.strongLine && focusedComposer.shadow === restingComposer.shadow,
-    name+": focused composer needs a neutral edge and branded send button "+JSON.stringify(focusedComposer));
+    name+": focused preview needs a neutral edge and disabled send button "+JSON.stringify(focusedComposer));
     await p.screenshot({path:`${output}/${name}-workspace.png`});
     await input.fill("");
     await input.blur();
@@ -173,7 +172,8 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
         sharedTabs:[...document.querySelectorAll(".session-tab .session-status-ring:not(.complete-read)")].every(e=>getComputedStyle(e).width==="15px"&&getComputedStyle(e).height==="15px"),
         tabs:[...document.querySelectorAll(".session-tab")].map(rect),
         chatActions:[...document.querySelectorAll(".workspace-titlebar-actions > button")].map(rect),
-        panel:get(".bot-workspace > .bot-panel")?"inline":get("dialog.web-member-drawer[open]")?"web-drawer":get("dialog.drawer-right[open] .bot-panel")?"drawer":"none",
+        inline:rect(get(".bot-workspace > .bot-panel")),
+        panel:get(".bot-workspace > .bot-panel")?"inline":get("dialog.drawer-right[open] .bot-panel")?"drawer":"none",
         actions:[...document.querySelectorAll(".workspace-titlebar-actions button")].map(b=>b.getAttribute("aria-label")),
         regions:all.map(rect), overflow:document.documentElement.scrollWidth>innerWidth+1,
         histSpacing,
@@ -191,7 +191,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       assert(!g.sidebar&&!g.add,name+": sidebar still visible");
     }
     if(g.brand)assert(g.brand.x>=(side==="left"?80:0)&&g.toggle.x>=g.brand.right,name+": native controls overlap");
-    assert(near(g.center.right,g.w),name+": center controls must stay right-aligned");
+    assert(near(g.center.right,side==="none"&&g.inline?g.inline.x:g.w),name+": center controls must align with chat");
     assert(g.panel===panelMode,name+": wrong detail surface "+g.panel);
     if(g.histSpacing)assert(near(g.histSpacing.left,10)&&near(g.histSpacing.right,10),name+": asymmetric history ring spacing "+JSON.stringify(g.histSpacing));
     assert(g.actions.slice(0,2).join()===`新建会话,${panelMode==="none"?"展开":"收起"}派派详情`,name+": center tab actions changed");
@@ -257,11 +257,12 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       await shot(p,prefix+"-1440");
       if(side==="none"){
         await button(header(p),"展开派派详情").click();
-        await p.locator("dialog.web-member-drawer[open]").waitFor();
-        await geometry(p,prefix+"-drawer",side,{panelMode:"web-drawer"});
-        await shot(p,prefix+"-drawer");
-        await panel(p).locator(".panel-close").click();await panel(p).waitFor({state:"detached"});
-      }else await button(header(p),"收起派派详情").click();
+        await p.locator(".bot-workspace > .bot-panel").waitFor();
+        await geometry(p,prefix+"-inline",side,{panelMode:"inline"});
+        await shot(p,prefix+"-inline");
+      }
+      await button(header(p),"收起派派详情").click();
+      await panel(p).waitFor({state:"detached"});
       await geometry(p,prefix+"-right-collapsed",side);await shot(p,prefix+"-right-collapsed");
       await button(header(p),"收起左侧栏").click();
       await geometry(p,prefix+"-left-collapsed",side,{left:false});await shot(p,prefix+"-left-collapsed");
@@ -270,8 +271,10 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
       await geometry(p,prefix+"-1199",side);await shot(p,prefix+"-1199");
       await button(header(p),"展开派派详情").click();
       await panel(p).waitFor();
-      await geometry(p,prefix+"-1199-drawer",side,{panelMode:side==="none"?"web-drawer":"drawer"});
-      await panel(p).locator(".panel-close").click();await panel(p).waitFor({state:"detached"});
+      await geometry(p,prefix+"-1199-open",side,{panelMode:side==="none"?"inline":"drawer"});
+      if(side==="none")await button(header(p),"收起派派详情").click();
+      else await panel(p).locator(".panel-close").click();
+      await panel(p).waitFor({state:"detached"});
       // Close a running chat with confirmation, reopen via its preserved history.
       await button(header(p),"关闭会话 接口联调").click();
       const confirm=p.getByRole("dialog",{name:"确认关闭会话"});
@@ -309,8 +312,7 @@ module.exports = async (page, {output=process.env.SKIFF_QA_DIR, native=false}={}
           else await button(p.locator(".rail"),route).click();
           await p.locator(".content-shell").waitFor();
           await checkAxis(p,prefix+"-"+route);
-          if(route==="MCP 服务"){await p.getByRole("dialog",{name:route}).waitFor();await p.keyboard.press("Escape");continue;}
-          const owner=["技能","设备"].includes(route)?".context-sidebar":".main-area";
+          const owner=["技能","MCP 服务","设备"].includes(route)?".context-sidebar":".main-area";
           const heading=p.locator(owner+" .workspace-page-title");
           assert(await heading.innerText()===route && (await heading.boundingBox()).y>=42,"Wrong page heading placement: "+route);
           assert(!await header(p).locator(".workspace-page-header, h1, h2").count(),"Page title leaked into window controls");

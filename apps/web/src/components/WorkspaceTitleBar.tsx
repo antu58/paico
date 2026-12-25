@@ -51,7 +51,7 @@ export function WorkspaceTitleBar({ lang, bridge, theme, openChats, tabs, bots, 
     observer.observe(tab);
     return () => observer.disconnect();
   }, [activeSessionId, tabs.length]);
-  const panelToggle = <IconButton label={panelOpen ? (zh ? "收起派派详情" : "Collapse Pai Details") : (zh ? "展开派派详情" : "Expand Pai Details")} onClick={togglePanel}>{panelOpen ? <PanelRightClose size={18} strokeWidth={1.6} /> : <PanelRightOpen size={18} strokeWidth={1.6} />}</IconButton>;
+  const panelToggle = <IconButton keepFocus={!bridge} label={panelOpen ? (zh ? "收起派派详情" : "Collapse Pai Details") : (zh ? "展开派派详情" : "Expand Pai Details")} onClick={togglePanel}>{panelOpen ? <PanelRightClose size={18} strokeWidth={1.6} /> : <PanelRightOpen size={18} strokeWidth={1.6} />}</IconButton>;
   return (
     <header className="workspace-titlebar" data-controls-side={controls} style={style}>
       <div className="workspace-titlebar-leading">

@@ -60,13 +60,14 @@ async function audit(page, width, lang, theme) {
   await member.locator("xpath=../..").locator(".session-row").filter({has:loc(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().tap();
   await loc('.bot-workspace[data-session-id="session-launch"]').waitFor();
   await loc(".topbar-actions button").last().tap();
-  const panel = loc(".bot-panel:visible");
+  const panel = loc(".bot-workspace > .phone-pai");
+  const back = button(panel,t("返回","Back"));
   await button(panel,t("信息","Info")).tap();
   await panel.locator(".member-connector").first().waitFor();
   const panelBounds = ".bot-panel,.bot-panel .tabs,.bot-panel .panel-scroll,.member-connector-heading";
   await shot("pai",panelBounds);
-  await check("pai.tabs",panel.locator(".tabs button:not(.panel-close)"));
-  await check("pai.close",panel.locator(".panel-close"));
+  await check("pai.tabs",panel.locator(".tabs button"));
+  await check("pai.back",back);
   await check("pai.avatar",panel.locator(".member-avatar-button"));
   await check("pai.more",panel.locator(".member-profile-heading button"));
   await panel.locator(".member-profile-heading button").tap();
@@ -85,7 +86,7 @@ async function audit(page, width, lang, theme) {
   await panel.locator(".member-connector .connector-menu-wrap button").last().tap();
   await check("pai.actions",panel.locator(".connector-kind-menu button"));
   await page.keyboard.press("Escape");
-  await panel.locator(".panel-close").tap();
+  await back.tap();
   await panel.waitFor({state:"hidden"});
 
   await nav(t("我的","Me"));

@@ -95,7 +95,8 @@ async function verify(page, platform, width, theme, lang) {
       await btn(details,t("信息","Info")).click();
     };
     const closeInfo = async () => {
-      if (await details.locator(".panel-close").count()) await details.locator(".panel-close").click();
+      if (mobile) await btn(details,t("返回","Back")).click();
+      else if (platform==="electron" && width<1200) await details.locator(".panel-close").click();
       else await btn(page,t("收起派派详情","Collapse Pai Details")).click();
     };
     await showInfo();

@@ -151,6 +151,7 @@ struct MemberConnectorManagement: ViewModifier {
 }
 
 struct MemberConnectorSection: View {
+    @Environment(\.inlinePaiDetails) private var inspector
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @ObservedObject var presentation: MemberConnectorPresentation
@@ -208,7 +209,7 @@ struct MemberConnectorSection: View {
             if !inline { EmptySectionText(p.text("暂无连接器", "No connectors")) }
         } else {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                if inline { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
+                if inline && !inspector { ProfileSeparator(inset: 50) } else if index > 0 { SkiffHairlineDivider() }
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name)
@@ -268,9 +269,9 @@ struct MemberConnectorSection: View {
                     .accessibilityLabel(p.text("管理", "Manage") + " · " + row.name)
                     .accessibilityIdentifier("skiff-connector-actions-" + row.id)
                 }
-                .padding(.leading, inline ? 50 : 14)
+                .padding(.leading, inline && !inspector ? 50 : 14)
                 .padding(.trailing, inline ? 6 : 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, inspector ? 2 : 10)
                 .disabled(state.busy)
             }
         }

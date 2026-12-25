@@ -138,8 +138,9 @@ async function run() {
             assert.ok(Math.abs(center(row).x-center(text).x)<=2 && Math.abs(center(row).y-center(text).y)<=2);
           }
           await shot("member-info");
-          // The mobile and browser panel uses a drawer; close it before clicking the guide.
-          if(await loc(".bot-panel .panel-close:visible").count()) await loc(".bot-panel .panel-close").click();
+          if(mobile) await loc(".phone-pai").getByRole("button",{name:t("返回","Back"),exact:true}).click();
+          else if(platform==="web") await loc(".workspace-titlebar").getByRole("button",{name:t("收起派派详情","Collapse Pai Details"),exact:true}).click();
+          else if(width<1200) await loc("dialog.drawer-right .panel-close").click();
           // Extremely short windows must keep all guide content reachable.
           if(width===1440) {
             await page.setViewportSize({width,height:160});

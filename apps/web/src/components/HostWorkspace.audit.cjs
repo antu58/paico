@@ -1,5 +1,5 @@
 // From apps/web: npx vite build --outDir "$SKIFF_QA_DIR/site"
-// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--guide|--toolbox|--setup|--agent-login|--storage|--notice|--resume [--managed]]
+// Then with Playwright on NODE_PATH: node src/components/HostWorkspace.audit.cjs [--inspector|--guide|--toolbox|--setup|--agent-login|--storage|--notice|--resume [--managed]]
 const {chromium,_electron}=require("playwright");
 const assert=require("node:assert/strict");
 const {join,sep,extname}=require("node:path");
@@ -22,6 +22,8 @@ const agentLogin=process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
 const resume=process.argv.includes("--resume");
 const storage=process.argv.includes("--storage");
+const inspector=process.argv.includes("--inspector");
+const touch=inspector && process.argv.includes("--touch");
 const notice=process.argv.includes("--notice");
 let noticeTarget, heldRead, space;
 const guideOnly=process.argv.includes("--guide");
@@ -190,14 +192,14 @@ async function audit(origin,electron) {
   if(electron)fs.writeFileSync(entry,`
     const {app,BrowserWindow}=require("electron");
     app.setPath("userData",__dirname);
-    ${notice?'global.NativePushNotices=require('+JSON.stringify(require.resolve("../../../desktop/dist/push-notifications.js"))+').NativePushNotices;':''}
+    ${notice||inspector?'global.NativePushNotices=require('+JSON.stringify(require.resolve("../../../desktop/dist/push-notifications.js"))+').NativePushNotices;':''}
     app.whenReady().then(()=>{global.win=new BrowserWindow({width:1024,height:760,frame:false,enableLargerThanScreen:true,
-      webPreferences:{preload:${notice?JSON.stringify(require.resolve("../../../desktop/dist/preload.js")):"undefined"}}});global.win.loadURL("about:blank");});
+      webPreferences:{preload:${notice||inspector?JSON.stringify(require.resolve("../../../desktop/dist/preload.js")):"undefined"}}});global.win.loadURL("about:blank");});
   `);
   const app=electron?await _electron.launch({executablePath:require("../../../desktop/node_modules/electron"),
-    args:["--user-data-dir="+profile,entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block"});
+    args:["--user-data-dir="+profile,entry]}):await chromium.launchPersistentContext(profile,{channel:"chrome",serviceWorkers:"block",hasTouch:touch,isMobile:touch});
   const page=electron?await app.firstWindow({timeout:10000}):app.pages()[0];
-  if(notice && electron)await app.evaluate(({ipcMain,Notification}, origin)=>{
+  if((notice || inspector) && electron)await app.evaluate(({ipcMain,Notification}, origin)=>{
     const notices=new global.NativePushNotices(({title,body})=>{
       const native=new Notification({title,body});
       // Exercise native click delivery without publishing a real system alert.
@@ -654,6 +656,126 @@ async function audit(origin,electron) {
     assert.deepEqual(errors,[]);
   };
   posts=[];patches=[];reads=0;
+  if(inspector){
+    try {
+      const size=async(width,height)=>{
+        if(electron)await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows()[0].setContentSize(...bounds),[width,height]);
+        else await page.setViewportSize({width,height});
+        await page.waitForFunction(w=>innerWidth===w,width);
+      };
+      for(const en of [false,true]){
+        await size(1210,834);
+        switchTo("complete");
+        const chat=state.sessions[0],node=state.nodes[0],pai=state.bots[0];
+        node.name="Home Studio";
+        const model={provider:"openai",engine:"codex",model:"gpt-6.3-astra",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"device"};
+        Object.assign(node,{model_catalog:[{...model,model_label:"GPT-6.3 Astra",supports_chat:true,thinking_levels:["high"],speed_levels:["fast"]}],effective_chat_model:model});
+        Object.assign(pai,{name:en?"Exhibition planning and museum education research assistant":"展览策划",kind:"member",
+          summary:en?"Collect regional exhibition schedules and organize them by date.":"收集各地展览资料，按举办时间归纳。",effective_chat_model:model});
+        chat.title=en?"Spring exhibition":"春季展览";
+        chat.messages=Array.from({length:30},(_,i)=>({id:(i+1).toString(16).padStart(32,"0"),role:i%2?"assistant":"user",
+          content:i===29?(en?"It opens on March 8 at 10 am.":"3 月 8 日上午 10 点开幕。"):i===28?(en?"When does the spring exhibition open?":"春季展览哪天开幕？"):
+            (i+1)+" · "+(en?"Check opening hours, accessibility and availability for the guided tours.":"请核对场馆的开放时间、无障碍设施和各个导览时段的剩余名额。").repeat(2),
+          created_at:new Date(Date.now()-(30-i)*60000).toISOString()}));
+        await go(en);
+        await visible(".assistant-message");
+        const input=page.locator(".chat-area textarea").last(), panel=page.locator(".bot-panel");
+        const draft=en?"Save the opening time":"把开幕时间记下来";
+        const toggle=page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/});
+        const open=()=>touch?toggle.tap():toggle.click();
+        await input.fill(draft);
+        if(!await panel.isVisible())await open();
+        await visible(".host-profile .model-row");
+        if(electron)assert(await page.locator(".bot-workspace > .bot-panel").isVisible());
+        const prefix=(electron?"electron":touch?"touch":"chrome")+(en?"-en-dark":"-zh-light");
+        await shot(prefix+"-wide");
+        if(!touch){
+          const send=page.locator(".chat-area .send-button:enabled");
+          const style=()=>send.evaluate(el=>{
+            const css=getComputedStyle(el);
+            return [css.backgroundColor,css.color,css.boxShadow!=="none"];
+          });
+          assert.deepEqual(await style(),[en?"rgb(99, 111, 224)":"rgb(94, 106, 210)","rgb(255, 255, 255)",true]);
+          await send.hover();
+          assert.equal((await style())[0],en?"rgb(113, 124, 240)":"rgb(81, 93, 196)");
+          await page.mouse.move(0,0);
+        }
+        if(electron){
+          await size(1199,834);
+          await visible("dialog.drawer-right[open] .bot-panel");
+          await shot(prefix+"-drawer");
+          await page.keyboard.press("Escape");
+          await panel.waitFor({state:"detached"});
+          await size(1200,834);
+          await open();
+          await visible(".bot-workspace > .bot-panel");
+          assert.equal(await input.inputValue(),draft);
+          continue;
+        }
+        assert.equal(await page.locator("dialog[open]").count(),0);
+        const check=async(list)=>{
+          await visible(".bot-workspace > .bot-panel:not(.phone-pai)");
+          await page.locator(".context-sidebar").waitFor({state:list?"visible":"hidden"});
+          const chat=await page.locator(".chat-area").boundingBox(), info=await panel.boundingBox();
+          assert.equal(chat.x+chat.width,info.x);
+          assert.equal(await page.locator(".context-sidebar").isVisible(),list);
+          const actions=await page.locator(".workspace-titlebar-actions").boundingBox();
+          assert(actions.x+actions.width<=info.x);
+          assert.equal(await input.inputValue(),draft);
+          assert(await input.evaluate(el=>el===document.activeElement));
+        };
+        await check(true);
+        const view=page.locator(".chat-scroll");
+        await view.evaluate(el=>new Promise(done=>{
+          el.addEventListener("scroll",()=>done(),{once:true});
+          el.scrollTop=el.scrollHeight/2;
+        }));
+        const anchor=await view.evaluate(el=>[...el.querySelectorAll("[data-message-id]")].find(m=>m.getBoundingClientRect().top>=el.getBoundingClientRect().top).dataset.messageId);
+        await size(834,1210);
+        await check(false);
+        await shot(prefix+"-portrait");
+        await size(768,720);
+        await check(false);
+        await size(touch?390:510,720);
+        await visible(".phone-pai");
+        assert(!await input.isVisible());
+        await shot(prefix+"-single");
+        await panel.locator(".panel-close").click();
+        await visible(".chat-area");
+        assert.equal(await input.inputValue(),draft);
+        await open();
+        await size(1210,834);
+        await check(true);
+        const message=page.locator('[data-message-id="'+anchor+'"]');
+        const box=await message.boundingBox(),viewport=await view.boundingBox();
+        assert(box.y+box.height>=viewport.y && box.y<viewport.y+viewport.height);
+        await input.click();
+        await page.keyboard.type("!");
+        assert.equal(await input.inputValue(),draft+"!");
+        await page.keyboard.press("Backspace");
+        assert(await panel.isVisible());
+        await panel.locator(".model-row").click();
+        await visible("dialog[open] .model-fields");
+        await page.keyboard.press("Escape");
+        await page.locator("dialog[open]").waitFor({state:"detached"});
+        await panel.getByText(en?"Chat history":"会话记录",{exact:true}).click();
+        await shot(prefix+"-history");
+        await panel.getByText(chat.title,{exact:true}).first().click();
+        await panel.waitFor({state:"detached"});
+        assert.equal(await input.inputValue(),draft);
+        await size(1000,695);
+        await open();
+        Object.assign(node,{online:false,host_ready:false});
+        state.onboarding.ready_host_node_ids=[];
+        Object.assign(pai,{online:false,host_online:false,availability:"host_offline",effective_chat:null});
+        await afterSync(()=>emit("node.updated"));
+        await visible(".member-profile-heading .pai-offline");
+        assert.equal(await panel.locator(".member-avatar-button img").evaluate(img=>getComputedStyle(img).filter),"grayscale(1)");
+        await shot(prefix+"-offline");
+      }
+    } finally {await close();}
+    return;
+  }
   if(notice){
     try {
       for(const [i,start] of ["other","draft","devices","session","center"].entries()){
@@ -1737,7 +1859,8 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    for(const electron of notice?[true,false]:[false,true])await audit(origin,electron);
+    const platforms=touch?[false]:notice||inspector?[true,false]:[false,true];
+    for(const electron of platforms)await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}
 });

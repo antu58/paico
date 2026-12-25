@@ -23,7 +23,7 @@ import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp, Sparkles,
+  ArrowUp, ChevronLeft, Sparkles,
   MoreHorizontal,
   Square,
   PanelLeftOpen,
@@ -78,7 +78,7 @@ import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel, sessionChannelLabel } from "./SessionChannel";
 import { AllSessions } from "./SessionList";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
-import { Drawer, WebMemberDrawer, useMediaQuery } from "./overlays";
+import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
@@ -287,7 +287,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
         syncVersion={connectorSyncVersion} unavailable={unavailable} openSession={openConnectorSession}/>;
   return <aside className={phone?"bot-panel phone-pai":"bot-panel"} aria-label={zh?"派派详情":"Pai Details"}>
     {phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
-      <IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={19}/></IconButton>
+      <IconButton className="panel-close" label={zh?"返回":"Back"} onClick={close}><ChevronLeft size={21}/></IconButton>
     </header>}
     <div className="tabs">
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
@@ -471,7 +471,7 @@ export function BotView({
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
   panel: boolean;
-  panelLayout: "inline" | "drawer" | "web-drawer";
+  panelLayout: "inline" | "drawer";
   requestDeleteMember: (bot: Bot) => void;
   notificationEntry?: React.ReactNode;
   setPanel: (v: boolean) => void;
@@ -585,15 +585,30 @@ export function BotView({
     const view = scroll.current;
     if (!view) return;
     let height = view.clientHeight, width = view.clientWidth;
+    let reading: {row:Element; offset:number} | undefined;
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       height = view.clientHeight;
       width = view.clientWidth;
+      if (!width || !height) return;
       if (pinned.current) view.scrollTop = view.scrollHeight;
+      else if (reading?.row.isConnected) {
+        view.scrollTop += reading.row.getBoundingClientRect().top - view.getBoundingClientRect().top - reading.offset;
+      }
     });
     const onScroll = () => {
       // A queued scroll event can arrive after layout but before the observer.
-      if (resize && height > 0 && width > 0 && (height !== view.clientHeight || width !== view.clientWidth)) return;
+      if (resize && (!width || !height || height !== view.clientHeight || width !== view.clientWidth)) return;
       pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 96;
+      if (!resize || pinned.current) return;
+      // Find the first visible turn without walking the entire transcript.
+      const rows = view.firstElementChild!.children, top = view.getBoundingClientRect().top;
+      let lo = 0, hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+        else hi = mid;
+      }
+      if (rows[lo]) reading = {row:rows[lo], offset:rows[lo].getBoundingClientRect().top - top};
     };
     resize?.observe(view);
     view.addEventListener("scroll", onScroll);
@@ -677,6 +692,16 @@ export function BotView({
   }
   const bridge=window.skiffDesktop;
   const desktop=Boolean(bridge?.isDesktop);
+  const singleDetail = !desktop && mobile && panel;
+  const returnFocus = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (singleDetail) {
+      if (document.activeElement === composerInput.current) returnFocus.current = session?.session_id;
+    } else {
+      if (returnFocus.current && returnFocus.current === session?.session_id) composerInput.current?.focus({preventScroll:true});
+      returnFocus.current = undefined;
+    }
+  }, [singleDetail, session?.session_id]);
   const appleKeys=composerPlatform(navigator);
   const queueKey=appleKeys?"⌥⏎":"Ctrl+Enter";
   const breakKey=appleKeys?"⇧⏎":"Shift+Enter";
@@ -815,7 +840,7 @@ export function BotView({
   );
   return (
     <div className="bot-workspace" aria-label={memberDisplayName(bot,lang)} data-session-id={session?.session_id || ""}>
-      <div className="chat-area">
+      <div className="chat-area" hidden={singleDetail}>
         {mobile && <header className={"topbar compact-chat-heading" + (session?.connector_kind ? " connector-chat-heading" : composerDraft?.temporary ? " temporary-chat-heading" : "")}>
           <div className="topbar-actions chat-navigation">
             <button
@@ -853,6 +878,7 @@ export function BotView({
               <IconButton label={lang==="zh"?"关闭会话":"Close chat"} onClick={() => closeSession(session.session_id)}><X size={17}/></IconButton>}
             {notificationEntry}
             <IconButton
+              keepFocus={!desktop}
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
               onClick={() => setPanel(!panel)}
             >
@@ -1119,11 +1145,7 @@ export function BotView({
           </>}
         </Composer>}
       </div>
-      {panelLayout === "web-drawer" ? (
-        <WebMemberDrawer open={panel} label={lang==="zh"?"派派详情":"Pai Details"} close={() => setPanel(false)}>
-          {botPanel}
-        </WebMemberDrawer>
-      ) : panel &&
+      {panel &&
         (panelLayout === "drawer" ? (
           <Drawer label={lang==="zh" ? "派派详情" : "Pai Details"} side="right" close={() => setPanel(false)}>
             {botPanel}

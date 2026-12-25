@@ -51,7 +51,7 @@ fs.mkdirSync(screenshots, { recursive: true });
       assert.equal(await panel.locator('.pai-projects,.member-project-chips').count(),0);
       assert.doesNotMatch(await panel.innerText(),/MEMORY\.md|SOUL\.md|Worker|思考强度|挂载 Skills/);
       await shot('member-info');
-      await panel.locator('.panel-close:visible').click();
+      await (width<768?button('返回',panel):button('收起派派详情')).click();
       await button('任务',page.locator(width<768?'.mobile-nav':'.rail')).click();
       const title='核对交付内容';
       await button('新建任务',page.locator('.tasks-top')).click();

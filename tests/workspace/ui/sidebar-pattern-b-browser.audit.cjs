@@ -338,7 +338,8 @@ async function verify(page, surface, theme, lang, touch, mobile) {
   assert.equal(await loc(".pai-avatar-modal .tabs").count(),0);
   await shot("editor");
   await page.keyboard.press("Escape");
-  if(mobile || await loc("dialog.web-member-drawer[open]").count()) await page.keyboard.press("Escape");
+  if(mobile) await loc(".phone-pai").getByRole("button",{name:t("返回","Back"),exact:true}).click();
+  else if(surface!=="electron") await loc(".workspace-titlebar").getByRole("button",{name:t("收起派派详情","Collapse Pai Details"),exact:true}).click();
   await openList();
   await row(titles[3][0]).click();
   assert.equal(await selected(),"pattern-read");

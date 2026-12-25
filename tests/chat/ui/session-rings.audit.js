@@ -14,8 +14,8 @@ module.exports = async (page) => {
     ["架构梳理", "complete-read"],
   ];
   const colors = {
-    dark: ["rgb(232, 162, 92)", "rgb(236, 119, 124)", "rgb(82, 191, 120)", "rgb(138, 143, 152)"],
-    light: ["rgb(196, 107, 30)", "rgb(212, 71, 80)", "rgb(38, 139, 73)", "rgb(113, 119, 130)"],
+    dark: ["rgb(255, 191, 55)", "rgb(236, 119, 124)", "rgb(82, 191, 120)", "rgb(138, 143, 152)"],
+    light: ["rgb(255, 160, 0)", "rgb(212, 71, 80)", "rgb(38, 139, 73)", "rgb(113, 119, 130)"],
   };
   const sidebar = () => page.locator(".context-sidebar");
   const header = () => page.locator(".workspace-titlebar");
@@ -43,7 +43,7 @@ module.exports = async (page) => {
     await mark.waitFor({state:"visible"});
     assert(await mark.getAttribute("data-status") === state, "sidebar state mismatch: " + state);
     assert(await mark.evaluate(el => getComputedStyle(el).color) === color, "sidebar color mismatch: " + state);
-    const size = {running:13, attention:8, "complete-unread":8}[state];
+    const size = (state === "running" ? 12 : 7) + Number(page.viewportSize().width < 768);
     assert(await mark.evaluate((el,size)=>getComputedStyle(el).width === size+"px" && getComputedStyle(el).height === size+"px",size), "unexpected compact sidebar mark size");
     assert(await entry.locator(".session-status-ring").count()===0, "shared ring leaked into sidebar");
   };
@@ -101,12 +101,11 @@ module.exports = async (page) => {
       await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
     }
     await screenshot(theme + "-1440-all-surfaces");
-    await button(panel(), "折叠派派详情").click();
+    await button(header(), "收起派派详情").click();
     await panel().waitFor({state:"detached"});
 
     // Only attention, running and unread states have a sidebar mark in mobile drawers too.
     await page.setViewportSize({ width: 390, height: 844 });
-    if (await panel().isVisible()) await button(panel(), "折叠派派详情").click();
     await page.locator(".mobile-list-button").click();
     for (const [i, [title, state]] of states.entries()) await verifyShortcut(row(title), state, colors[theme][i]);
     await screenshot(theme + "-390-sidebar");
@@ -115,7 +114,7 @@ module.exports = async (page) => {
     await button(panel(), "会话记录").click();
     for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开会话 " + title), state, colors[theme][i]);
     await screenshot(theme + "-390-details");
-    await page.keyboard.press("Escape");
+    await button(panel(), "返回").click();
   }
-  return "PASS: three compact sidebar marks and read leave blank and preserved 15px history/tab rings in desktop and mobile drawers, both themes; " + await page.evaluate(() => navigator.userAgent);
+  return "PASS: three compact sidebar marks and read leave blank and preserved 15px history/tab rings in desktop and mobile details, both themes; " + await page.evaluate(() => navigator.userAgent);
 }

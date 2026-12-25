@@ -47,7 +47,7 @@ async function run() {
           assert.equal(await dialog.getByText("/Volumes/WorkDisk",{exact:true}).count(),0);await dialog.getByText("/Users/demo/Downloads",{exact:true}).waitFor();await screenshot("03-device");
           await dialog.getByRole("button",{name:t("关于","About"),exact:true}).click();await dialog.getByText("0.1.0",{exact:true}).waitFor();await screenshot("04-about");
           await dialog.getByRole("button",{name:t("隐私政策","Privacy Policy"),exact:true}).click();await page.getByRole("dialog",{name:t("隐私政策","Privacy Policy")}).waitFor();await page.keyboard.press("Escape");await page.keyboard.press("Escape");
-          await page.locator(".workspace-titlebar").getByRole("button",{name:t("展开派派详情","Expand Pai Details"),exact:true}).click();await page.locator("dialog[open] .bot-panel").waitFor();await screenshot("05-chat-drawer");await page.keyboard.press("Escape");
+          await page.locator(".workspace-titlebar").getByRole("button",{name:t("展开派派详情","Expand Pai Details"),exact:true}).click();await page.locator("dialog.drawer-right[open] .bot-panel").waitFor();await screenshot("05-chat-drawer");await page.keyboard.press("Escape");
         }
         const metrics=[];
         for(const [key,label] of [["tasks",t("任务","Tasks")],["skills",t("技能","Skills")],["nodes",t("设备","Devices")],["schedules",t("定时任务","Schedules")]]){
