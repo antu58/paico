@@ -13,6 +13,7 @@ func (a *App) InternalRoutes() http.Handler {
 	mux := http.NewServeMux()
 	// Go's GET pattern also accepts HEAD.
 	mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)
+	mux.HandleFunc("POST /internal/sessions/revoke", a.handleTrustedSessionRevocation)
 	return mux
 }
 

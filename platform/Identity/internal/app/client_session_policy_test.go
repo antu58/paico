@@ -21,9 +21,14 @@ type policyTokenPayload struct {
 
 func policyGrant(t *testing.T, a *App, clientID string, source SSOSession) policyTokenPayload {
 	t.Helper()
+	return policyGrantForAudience(t, a, clientID, source, clientID)
+}
+
+func policyGrantForAudience(t *testing.T, a *App, clientID string, source SSOSession, audience string) policyTokenPayload {
+	t.Helper()
 	code := AuthCode{Code: randomToken(32), ClientID: clientID, UserID: source.UserID,
 		BrowserSessionID: source.BrowserSessionID, RedirectURI: testClientRedirectURI,
-		Scope: []string{"openid", "profile"}, Audience: clientID, AuthTime: time.Now(),
+		Scope: []string{"openid", "profile"}, Audience: audience, AuthTime: time.Now(),
 		ExpiresAt: time.Now().Add(time.Minute), CodeChallenge: pkceS256Challenge(testCodeVerifier), CodeChallengeMethod: "S256"}
 	if err := a.store.SaveAuthCode(code); err != nil {
 		t.Fatal(err)

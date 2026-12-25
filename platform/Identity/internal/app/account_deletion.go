@@ -104,18 +104,6 @@ func (a *App) handleDeleteMyAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	if err := a.store.RevokeUserSessions(user.ID, now); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke user sessions"})
-		return
-	}
-	if err := a.store.RevokeSSOSessionsByUser(user.ID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke SSO sessions"})
-		return
-	}
-	if err := a.store.RevokePersonalAccessTokensByUser(user.ID, now); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not revoke personal access tokens"})
-		return
-	}
 	_, err = a.store.DeleteUserWithAudit(user.ID, AdminAuditLog{
 		ID:           "audit_" + randomToken(16),
 		Action:       "user.self_delete",
@@ -126,11 +114,7 @@ func (a *App) handleDeleteMyAccount(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:    now,
 	})
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not delete user"})
+		writeUserMutationError(w, err, http.StatusInternalServerError, "could not delete user")
 		return
 	}
 	if err := a.store.DeleteUserEphemeralState(user.ID); err != nil {

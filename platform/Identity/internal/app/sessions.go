@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -44,6 +46,52 @@ func (a *App) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.revokeSession(w, user.ID, r.PathValue("family_id"))
+}
+
+func (a *App) handleTrustedSessionRevocation(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	p, err := a.authenticateAccessTokenPrincipal(bearerToken(r.Header.Get("Authorization")), time.Now())
+	audience := a.config.Issuer + "/internal/sessions"
+	if err != nil || !p.HasWorkload || p.Token.Audience != audience || !slices.Contains(p.Client.AllowedResources, audience) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "session_revocation_denied"})
+		return
+	}
+	var request struct {
+		Subject  string `json:"subject"`
+		ClientID string `json:"client_id"`
+		Resource string `json:"resource"`
+		FamilyID string `json:"family_id"`
+	}
+	if decodeJSONRequest(w, r, &request) != nil || strings.TrimSpace(request.Subject) == "" ||
+		validateClientID(request.ClientID) != nil || strings.TrimSpace(request.Resource) == "" || strings.TrimSpace(request.FamilyID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+	// A single scope binds the exact pair, not a cross product of two lists.
+	scope := "identity.sessions.revoke:" + request.ClientID + ":" + request.Resource
+	if !slices.Contains(p.Token.Scope, scope) || !slices.Contains(p.Client.AllowedScopes, scope) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "session_revocation_denied"})
+		return
+	}
+	if !a.allowRateLimit(w, "session-revoke:"+p.Client.ID, a.config.AdminRateLimit) {
+		return
+	}
+	// The original grant (not a refreshed access token's audience) is
+	// immutable across rotations. Resolve the public subject inside Identity.
+	var userID string
+	err = a.store.db.QueryRowContext(r.Context(), `SELECT u.id FROM users u
+		JOIN refresh_tokens t ON t.user_id=u.id
+		WHERE u.subject=$1 AND t.client_id=$2 AND t.audience=$3 AND t.family_id=$4 LIMIT 1`,
+		request.Subject, request.ClientID, request.Resource, request.FamilyID).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "session service unavailable"})
+		return
+	}
+	a.revokeSession(w, userID, request.FamilyID)
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {

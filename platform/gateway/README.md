@@ -45,7 +45,8 @@ runtime_contract:
 Gateway 专注于**南北向外部用户流量**（TLS 终止后路由、OpenAPI Operation 用户鉴权、Web BFF 会话、防滥用保护与可信用户上下文注入），不再承担东西向服务间（Workload）认证与权限转发：
 
 - OpenAPI Operation 鉴权拒绝非 `"user"` 主体令牌（例如 `principal_type: "workload"`），直接返回 `403 workload_principal_not_supported`，不再注入 `X-Workload-Subject`。
-- 反向代理入口统一剥离客户端伪造的 `X-User-*`、`X-Gateway-*`、`X-Workload-*`、`X-Internal-*`、`X-Organization-Internal-*`、`X-Example-Internal-*` 与 `X-Service-Proof` 请求头（正常业务头如 `X-Example-Component-Session` 保持透传）。
+- 通过内省的 Operation 从 `credential_type` 注入单值 `X-Identity-Credential-Type`（`interactive` 或 `pat`），仅交互凭据从 `sid` 注入 `X-Identity-Session-ID`。不转发原始令牌，不以缺失的会话头推断 PAT。下游只应信任来自 Gateway 的请求。
+- 反向代理入口统一剥离客户端伪造的 `X-User-*`、`X-Gateway-*`、`X-Identity-*`、`X-Workload-*`、`X-Internal-*`、`X-Organization-Internal-*`、`X-Example-Internal-*` 与 `X-Service-Proof` 请求头（正常业务头如 `X-Example-Component-Session` 保持透传）。
 - 业务下游信任网关注入的明文用户头，以及集群内东西向服务间鉴权，统一通过 Kubernetes `NetworkPolicy` 边界隔离与 Projected ServiceAccount Token（`TokenReview` / OIDC JWKS + 权限中心默认拒绝授权）补全。
 
 

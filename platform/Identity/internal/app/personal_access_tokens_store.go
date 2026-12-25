@@ -106,7 +106,11 @@ func (s *Store) RevokePersonalAccessToken(userID, tokenID string, now time.Time)
 }
 
 func (s *Store) RevokePersonalAccessTokensByUser(userID string, now time.Time) error {
-	rows, err := s.db.Query(`UPDATE personal_access_tokens SET revoked_at=$2
+	return s.revokePersonalAccessTokensByUser(s.db, userID, now)
+}
+
+func (s *Store) revokePersonalAccessTokensByUser(db revocationDB, userID string, now time.Time) error {
+	rows, err := db.Query(`UPDATE personal_access_tokens SET revoked_at=$2
 		WHERE user_id=$1 AND revoked_at IS NULL RETURNING id`, userID, now)
 	if err != nil {
 		return err

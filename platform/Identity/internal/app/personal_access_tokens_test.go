@@ -53,6 +53,12 @@ func TestPersonalAccessTokenLifecycleAndExchange(t *testing.T) {
 		accessState.CredentialID != created.ID || accessState.SessionFamilyID != "" {
 		t.Fatalf("exchanged access token state = %#v", accessState)
 	}
+	rs := Client{ID: "rs-" + randomDigits(8), IntrospectionResources: []string{testClientID}}
+	plain := registerMachineClient(t, identity, rs)
+	info := introspectTestToken(t, server.URL, rs.ID, plain, exchanged.AccessToken)
+	if info["active"] != true || info["credential_type"] != "pat" || info["sid"] != nil || info["browser_session_id"] != nil {
+		t.Error("PAT introspection must identify the credential without a session")
+	}
 	userinfo := userJSON(t, http.MethodGet, server.URL+"/oauth2/userinfo", exchanged.AccessToken, nil, http.StatusOK)
 	var claims map[string]any
 	if err := json.Unmarshal(userinfo, &claims); err != nil || claims["sub"] != user.Subject || claims["name"] != user.Name {
@@ -96,6 +102,7 @@ func TestPersonalAccessTokenAdminAutomationIsDynamic(t *testing.T) {
 		"email": "pat-created-" + randomDigits(8) + "@example.com",
 	}, http.StatusCreated)
 
+	createBackupAdmin(t, identity.store)
 	if _, err := identity.store.UpdateUser(admin.ID, func(user User) (User, error) {
 		user.IsAdmin = false
 		return user, nil
