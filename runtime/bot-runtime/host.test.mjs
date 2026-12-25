@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import catalog from './actions/catalog.json' with {type:'json'};
 
 const adapter = fileURLToPath(new URL('host.mjs', import.meta.url));
 const skip = process.platform === 'win32' || !process.version.startsWith('v24.');
@@ -105,7 +106,7 @@ console.log(JSON.stringify({result:require('fs').readFileSync(0,'utf8')}));`,{mo
   assert.equal(run(0),run(1));
 });
 
-test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
+function hostProbe(t) {
   const cwd = mkdtempSync(join(tmpdir(),'paico-bridge-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
   const executable=join(cwd,'managed');
@@ -114,13 +115,40 @@ const {tools,contracts,results}=JSON.parse(require('fs').readFileSync(0,'utf8').
 const call=JSON.parse(require('fs').readFileSync('call'));
 console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(call):JSON.stringify({tools,contracts})}));
 `,{mode:0o700});
-  function run(allowed_tools,tool,args){
+  return function run(allowed_tools,tool,args){
     writeFileSync(join(cwd,'call'),JSON.stringify({tool,args}));
     const turn={engine:'claude',input:{},allowed_tools};
     const result=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',env:{},timeout:5000,
       input:JSON.stringify({turn,executable,memory:''})+'\n{"ok":true}\n'});
     return JSON.parse(result.stdout.split('\n')[0]);
+  };
+}
+
+test('resource grants project together and dispatch to their own backends', {skip}, t=>{
+  const run=hostProbe(t);
+  const file={title:'Report',device:'desk',paths:['/work/report.txt']};
+  const transfer={...file,target:'cloud',operation:'copy'};
+  const calls={
+    'resources.files':['reference_files',file],
+    'resources.transfer':['propose_transfer',transfer],
+    'resources.artifact':['publish_artifact',{title:'Report',name:'report.txt',content:'ok',mime_type:'text/plain'}],
+  };
+  const grants=Object.values(calls).map(([backend])=>backend);
+  assert.deepEqual(Object.keys(JSON.parse(run(grants).text).contracts).sort(),Object.keys(calls).sort());
+  for(const [name,[backend,args]] of Object.entries(calls)){
+    const frame=run(grants,name,args);
+    assert.equal(frame.tool,backend);
+    assert.deepEqual(frame.args,args);
   }
+  const receipt=['reference_files','publish_artifact'];
+  assert.ok(!JSON.parse(run(receipt).text).contracts['resources.transfer']);
+  assert.equal(run(receipt,'resources.transfer',transfer).code,'CLI_INVALID_TOOL');
+});
+
+test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
+  const run=hostProbe(t);
+  const grants=Object.values(catalog).flatMap(op=>op.targets?Object.values(op.targets).map(r=>r.backend):op.backend);
+  assert.deepEqual(Object.keys(JSON.parse(run(grants).text).contracts).sort(),Object.keys(catalog).sort());
   assert.deepEqual(JSON.parse(run([]).text),{});
   for(const [name,backend] of [['tasks.wait_once','wait_once'],['context.read','read_context']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);

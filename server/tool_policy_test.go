@@ -13,6 +13,47 @@ func testOwnerToolTurn(ctx context.Context, a *app, p actor, bot string) callCon
 	return callContext{Actor: p, Bot: bot, Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: session, Turn: turn, Until: p.Expires}
 }
 
+func TestToolPolicyHostProjection(t *testing.T) {
+	// Include conditional grants even when their facts are false in this turn.
+	grants := map[string]bool{}
+	for _, rule := range policyMatrix(callContext{}, toolFacts{}) {
+		for _, backend := range rule.names {
+			grants[backend] = true
+		}
+	}
+	// Collaboration history is a Core query, not a public card action.
+	delete(grants, "list_collaborations")
+	projected := map[string]bool{}
+	check := func(name, backend string) {
+		projected[backend] = true
+		if !grants[backend] {
+			t.Errorf("%s has no policy grant for %s", name, backend)
+		}
+		switch backend {
+		case "read_memory_index", "remember_fact", "forget_fact", "list_mcp_actions", "call_mcp_tool",
+			"lookup_nodes", "lookup_bots", "list_tasks", "create_pai":
+			// Native routes do not use the generic action envelope.
+		default:
+			if hostActions[backend] != name && bridgeActions[backend] != name {
+				t.Errorf("%s: no Host callback mapping for %s", name, backend)
+			}
+		}
+	}
+	for name, op := range actionCatalog {
+		if len(op.Targets) == 0 {
+			check(name, op.Backend)
+		}
+		for _, target := range op.Targets {
+			check(name, target.Backend)
+		}
+	}
+	for backend := range grants {
+		if !projected[backend] {
+			t.Errorf("no catalog action for %s", backend)
+		}
+	}
+}
+
 func TestToolGrantCeiling(t *testing.T) {
 	unknown := callContext{Permission: "plain_chat", RootOrigin: "restricted", Session: id(), Turn: id()}
 	admitWorkspaceOrigin(t.Context(), nil, &unknown)
@@ -25,7 +66,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"list_topics", "read_topic", "send_topic", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
+			[]string{"list_topics", "read_topic", "send_topic", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "propose_transfer", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
 		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
 		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},

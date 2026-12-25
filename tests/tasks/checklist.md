@@ -17,6 +17,7 @@
 - [自动] `TestDeviceHandoffPendingDecision`：设备派发后先弹确认卡，再收到原轮进度或超时；原卡仍待答、会话需主人处理，流式预览清空，不追加进度或兜底消息。关联的任务提问同样接管；正常执行或无关任务待答不吞进度。
 - [自动] `TestHostReceiptTask`：同伴唯一回执和同话题主人续聊可见关联任务 task_id、task_code、status、version；回执及口头结论不自动关单，凭上下文 ID 与版本显式 tasks.update 才落 done，版本递增。
 - [自动] `TestAudit866HostHandoff`：真实 host.mjs stdio → Kernel → Core 完成任务创建/更新、原卡提问、定向委派、显式回复及定时规则增查改删；重放不重复委派，终态只回原会话一次，不关闭父任务。
+- [自动] `TestToolPolicyHostProjection`、`node --test runtime/bot-runtime/host.test.mjs`：逐项核对策略授权、公开动作目录与实际 Host 投影，含同后端多动作及卡片分目标；目录漏标不能静默吞掉已授权的动作。
 - [自动] `TestAudit866HostToolParity`、`node --test runtime/bot-runtime/host.test.mjs`：按签发动作与目标裁剪闭合目录；受限入站、只读协作、回执轮不可见未授权动作，伪造回调、跨账号、错目标与过期授权无副作用；仅透传安全错误码。
 - [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、查/停/引导仅限主人原会话且跨号跨派派拒绝。
 - [自动] `TestDeviceHandoffReceiptHistory`、`TestOwnerDeviceBranches` 与 `Test671FailureReceipt` 验证嵌套回执仅末支给一次最终结论、速败不追加过时等待文字、权限错误不降级。
