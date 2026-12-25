@@ -4,6 +4,8 @@
 
 本清单覆盖 Host v1 协议、设备密钥安全、工作文件夹授权与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 
+- [自动] `TestCloudWorkspaceErrorFrame` 云电脑准备工作区失败时仅记录 preflight 阶段、invalid_directory 类别、执行 ID 和耗时，不泄露路径与任务正文，不生成授权卡。
+
 - [自动] `npm --prefix apps/web test -- App.test.tsx HostSetup.test.tsx -t 'granted third choice|connection notice|remote working folders|renames personal devices'` 核对有缓存断流时保留入口但不沿用授权、撤权清除、无缓存断网仅提示一次，设备菜单保留操作和改名。
 - [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-1` 与 `--case S-2` 验证 API 建密钥、对话只传代号、直贴保存隐藏来源与长期记忆仅记代号。
 - [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-3` 与 `--case S-4` 验证同名替换、删除不回显及删后派工返回 202 但设备以缺失代号拒绝执行。
