@@ -202,7 +202,12 @@ func (a *app) taskList(ctx context.Context, user, bot, session, status string, i
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
 	pass := call.pass()
 	require(pass.workspace, 403, "task read access denied")
-	scheduleFields(i, "bot_id", "status", "session_id", "current_session_only", "task_id", "task_code")
+	overview := scheduleBool(i, "overview", false)
+	if overview {
+		scheduleFields(i, "overview", "cursor", "limit", "bot_id", "session_id", "current_session_only")
+	} else {
+		scheduleFields(i, "bot_id", "status", "session_id", "current_session_only", "task_id", "task_code", "overview")
+	}
 	var bot, status, session string
 	scheduleString(i, "bot_id", &bot)
 	scheduleString(i, "status", &status)
@@ -215,6 +220,9 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 	if call.Collaboration {
 		require(bot == "" || bot == call.Bot, 403, "collaboration can only read this Pai's tasks")
 		bot = call.Bot
+	}
+	if overview {
+		return a.taskOverview(ctx, call.Actor.UserID, bot, session, i)
 	}
 	result := a.taskList(ctx, call.Actor.UserID, bot, session, status, i)
 	var tasks []map[string]any

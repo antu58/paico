@@ -50,6 +50,7 @@ type nodeConn struct {
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
+	reviewSupported       bool
 	steerSupported        bool
 	disconnected          bool
 	engines               map[string]bool
@@ -173,6 +174,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n := &nodeConn{
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
+		reviewSupported:       m.ReviewSupported,
 		steerSupported:        m.WorkerSteerSupported,
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
@@ -389,7 +391,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
-		case protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
+		case protocol.ReviewResult, protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult, protocol.GrantFoldersResult:
 			m.DecisionID = wire.DecisionID
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
@@ -512,6 +514,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				if count > 0 && terminal {
 					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
 					if status == "succeeded" {
+						recordReview(ctx, t, p.UserID, m)
 						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
 						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
 					}
@@ -788,6 +791,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
+	scheduleString(i, "delivery_mode", &job.DeliveryMode)
+	require(i["delivery_mode"] == nil || job.DeliveryMode == protocol.ReviewOnly, 400, "invalid delivery mode")
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
@@ -831,6 +836,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		a.nodesMu.Unlock()
 		require(node != nil, 409, "device offline")
 		job.Path = executionDirectory(ctx, t, p, node, job, i.str("local_path"), !issued || pass.direct)
+		if job.DeliveryMode != "" {
+			require(node.reviewSupported && !node.TrustedCloud && job.Path != "", 409, "isolated review unavailable")
+		}
 		if job.TaskID == "" {
 			job.TaskID = a.insertTask(ctx, t, p.UserID, bot, sourceSession, "doing", input{"title": mustJSON(title), "description": mustJSON(description)})
 		}
@@ -877,6 +885,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true),set_config('paico.attachments',$4,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)), attachments)
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed)
+		if job.DeliveryMode == protocol.ReviewOnly {
+			must(t.QueryRowContext(ctx, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
+ SELECT user_id,task_id,task_epoch,id,'device','review.requested' FROM workers WHERE user_id=$1 AND id=$2 RETURNING epoch`, p.UserID, job.ID).Scan(&job.TaskEpoch))
+		}
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorker(ctx, t, p.UserID, job.ID)
 		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
@@ -945,7 +957,7 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	a.requireOwner(r)
 	i := readInput(w, r)
-	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
+	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs", "delivery_mode")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
 	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed})
 }

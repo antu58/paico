@@ -288,6 +288,8 @@ test("parallel dispatch shares a single closing deadline; observation never wait
     const repeat=await call("use_action",{action:"tasks.list",input:{task_code:"T-001"}});
     assert.match(repeat.content[0].text,/accepted/);
     assert.equal(reads,1);
+    for(const cursor of ["","next"])await call("use_action",{action:"tasks.list",input:{overview:true,cursor,limit:10}});
+    assert.equal(reads,3);
     assert.equal((await call("tasks",{action:"read_report",task:"T-001",report_id:"attachment",offset:4,query:"abc"})).isError,false);
     assert.equal((await call("tasks",{action:"update",task:"T-001",status:"doing"})).isError,false);
     const invalid=await call("memory",{op:"add",topic:"../invalid",text:"fixture"});
@@ -496,6 +498,10 @@ test("MCP routes only public contracts, masks internals and never sends a discov
     }
     assert.equal(calls[1].input.task_code,"T-064");
     assert.equal(calls[2].input.description,"核对手册");
+    const review={to:"device:Mac",description:"review",local_path:"/work",delivery_mode:"review_only"};
+    assert.equal((await call(use("cards.send",review))).isError,false);
+    assert.deepEqual(calls.at(-1).input,review);
+    assert.equal((await call(use("cards.send",{...review,to:"owner"}))).isError,true);
     assert.equal(calls[2].input.task_code,"T-064");
     assert.equal(calls[3].input.need_callback,false);
     for(const status of ["planned","todo","doing","needs-you","done","canceled","blocked","active","in_progress","all"]){

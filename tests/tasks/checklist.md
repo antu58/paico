@@ -21,3 +21,6 @@
 - [自动] `TestWorkspacePlan`、`TestWorkspaceDirectSerial`：跨卷 `EXDEV` 或大目录仅在满足沙箱边界时互斥直连，权限错误不得降级；断线重连后清副本不删原件。
 - [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [实拍复核] `tests/chat/ui/reply.audit.cjs` 的 `grant` / `decline`、`WorkingFolderGrantTests`、`FolderGrantUiTest`：逐张核对流式期工作文件夹授权原卡立即可点，双击或跨端抢答只成功一次，另一端回读；离线与失效不可提交。
+- [自动] `TestAudit866ReviewOnly`：同授权根两子任务以屏障证实副本并行（APFS CoW / Linux OverlayFS）；原树含未跟踪、索引与 refs 摘要不变，独立封存基线、增改删、模式与内容摘要，重连可按需只读查看脱敏差异；不混入外部 lower 变化（含待决后续跑）。不能隔离拒绝而非直连，失败、取消无就绪包。
+- [自动] `TestAudit866ApplyCAS`：审核指定版本后按序合入不相交包各一次；同路径冲突保留证据，换根、撤权、损坏、过期、重复、旧 epoch 与 `.git` 元数据均不覆盖；丢弃或到期回收；丢回执重连只对账，不重做。
+- [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID、未处置包 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/skiff-mcp.test.mjs` 验设备卡参数、概览游标不被派发回执替代。

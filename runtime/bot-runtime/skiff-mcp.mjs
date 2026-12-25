@@ -16,7 +16,7 @@ const cardTask="T-123/32hex;omit new;not title";
 const cardTargets={
   owner:["task_id","task_code","expected_version","options","need_callback"],
   pai:["task_id","task_code","title","target_task_id","target_activity","target_session_id","depends_on_id","need_callback","attachments"],
-  device:["task_id","task_code","title","local_path","attachments","need_callback","secret_refs"],
+  device:["task_id","task_code","title","local_path","delivery_mode","attachments","need_callback","secret_refs"],
 };
 const taskGuide={list:"no title",create:"title required,no task",update:"task required"};
 
@@ -575,7 +575,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
 
       // A grant may outlive a turn. Never throttle another turn or older work.
       const fresh=turn.dispatched;
-      if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"){
+      if(fresh&&["list_workers","inspect_worker_progress","list_tasks"].includes(name)&&action!=="tasks.read_report"&&!args.overview){
         const target=args.activity??args.task_id??args.task_code;
         const match=target?fresh.find(d=>d.refs.includes(target)):fresh.at(-1);
         if(match&&match.queries++>0){

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 )
 
+func directoryIdentity(os.FileInfo) [2]uint64 { return [2]uint64{} }
+
 func differentVolume(src, dst os.FileInfo) bool { return false }
 
 const nonBlock = 0

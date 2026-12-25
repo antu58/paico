@@ -23,6 +23,9 @@ type tree map[string]fingerprint
 type suspendedWorkspace struct {
 	Binding, Mode string
 	Base          tree
+	Lower         tree `json:",omitempty"`
+	Identity      [2]uint64
+	ReviewEpoch   int64
 }
 
 // Copy through descriptors, never through a symlink supplied by a project.
@@ -168,7 +171,9 @@ func scanWorkspace(ctx context.Context, src, dst string) (tree, string, error) {
 
 type taskWorkspace struct {
 	dir, source, mode string
-	base              tree
+	reviewEpoch       int64
+	redact            func(string) string
+	base, lower       tree
 	original          fs.FileInfo
 	unmount           func() error
 }
@@ -195,7 +200,10 @@ func openTaskWorkspace(ctx context.Context, c config, id, source, binding string
 			if json.Unmarshal(b, &saved) != nil || saved.Binding != binding || saved.Base == nil || existingProjectDir(w.dir) != w.dir {
 				return nil, grantRequired
 			}
-			w.base, w.mode = saved.Base, saved.Mode
+			if saved.ReviewEpoch > 0 && saved.Identity != directoryIdentity(w.original) {
+				return nil, grantRequired
+			}
+			w.base, w.mode, w.lower, w.reviewEpoch = saved.Base, saved.Mode, saved.Lower, saved.ReviewEpoch
 			return w, nil
 		}
 		if !os.IsNotExist(e) {
@@ -246,9 +254,17 @@ func (w *taskWorkspace) suspend(ctx context.Context, c config, binding string) e
 		if err := os.Mkdir(next, 0700); err != nil {
 			return err
 		}
-		_, mode, err := scanWorkspace(ctx, w.dir, next)
+		snapshot, mode, err := scanWorkspace(ctx, w.dir, next)
 		if err != nil {
 			return err
+		}
+		if w.reviewEpoch > 0 {
+			w.lower = tree{}
+			for _, p := range workspaceDiff(w.base, snapshot) {
+				if w.lowerOnly(p, snapshot) {
+					w.lower[p] = snapshot[p]
+				}
+			}
 		}
 		if err = w.unmount(); err != nil {
 			return err
@@ -262,7 +278,7 @@ func (w *taskWorkspace) suspend(ctx context.Context, c config, binding string) e
 		}
 		w.mode = mode
 	}
-	b, err := json.Marshal(suspendedWorkspace{binding, w.mode, w.base})
+	b, err := json.Marshal(suspendedWorkspace{Binding: binding, Mode: w.mode, Base: w.base, Lower: w.lower, Identity: directoryIdentity(w.original), ReviewEpoch: w.reviewEpoch})
 	if err != nil {
 		return err
 	}

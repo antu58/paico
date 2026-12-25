@@ -193,7 +193,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 			op.Backend = "send_to_bot"
 		case target == "device" || strings.HasPrefix(target, "device:"):
 			require(len(body) <= 32768, 400, "description: expected at most 32768 UTF-8 bytes")
-			scheduleFields(data, "task_id", "task_code", "title", "local_path", "attachments", "need_callback", "secret_refs")
+			scheduleFields(data, "task_id", "task_code", "title", "local_path", "delivery_mode", "attachments", "need_callback", "secret_refs")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
 			}

@@ -16,5 +16,5 @@
 - [实拍复核] `tests/operations/ui/verify_quota_browser.py` 与 `tests/operations/ui/quota-group-browser.audit.cjs` 核对账号准入提示、配额分组、窗口与浮层边界。
 - [自动] `scripts/test_sync_platform_base.py` 与 `runtime/bot-runtime/test-linux.sh` 验证平台基础同步逻辑与 Linux 沙箱隔离。
 - [人工必核] 每次 Core 或单基线升级前，按[单基线手册](../../ops/runbooks/database.md#恢复演练)完成受控逻辑备份、隔离恢复演练与回退负责人确认，且候选站点禁用缓存核对真实浏览器 PNG 解码与编辑回读。
-- [人工必核] 切换前后及回退后按[合同实检](../../ops/runbooks/deploy.md#合同实检)核对 Core ↔ Gateway 实际挂载与获批操作集（当前 138/138，含 `manageDeviceTool`），方法、路径与授权 100% 匹配，反向排除未声明路由；只查源码、镜像或条目总数不得放行。
+- [人工必核] 切换前后及回退后按[合同实检](../../ops/runbooks/deploy.md#合同实检)核对 Core ↔ Gateway 实际挂载与获批操作集（候选 140/140，含 `manageDeviceTool` 与 `workerReview`），方法、路径与授权 100% 匹配，反向排除未声明路由；只查源码、镜像或条目总数不得放行。
 - [人工必核] 核 `server/migrations/` 只含基线 `001_initial.sql`，禁止 `002+` 迁移；实际挂载、发布物与登记校验和零漂移。禁止为通过核验改库、补写校验和或修改 SQL。
