@@ -19,7 +19,8 @@
 | 平台接口套件 `P-1/8/9/10` | `python3 tests/run.py api-read --case P-1 --dry-run` 与 `api --case P-8 --dry-run`（定义见 `tests/operations/api/cases.py`） | 校验匿名运维台 404、无效节点更新拒绝、合成桌面受理与桌面重登记 |
 | Redis 认证参数 | `python3 -B tests/operations/api/test_redis_auth.py` | 离线扫描当前检出，含集成测试及发行版覆盖层，只报命中文件与数量 |
 | 网关与部署契约离线校验 | `python3 -m unittest discover -s deploy -p test_contract_checks.py`（实容器核验见 `deploy/verify_gateway_contract.py`） | 核对新增操作无遗漏、路径/方法/授权一致，移除 `manageDeviceTool` 反例必败 |
-| 运维页授权与路由 | `cd apps/web && npm test -- IdentityPage.test.tsx HostExtensions.test.tsx` | 三页独立运行、扩展页与用户行操作授权及撤销、hash 直达 |
+| 运维页授权与路由 | `cd apps/web && npm test -- src/operations HostExtensions.test.tsx` | 三页独立运行、扩展页与用户行操作授权及撤销、hash 直达 |
+| 用户管理和同级扩展实拍 | `VITE_BASE_PATH=/skiff/ npm --prefix apps/web run build` 后设置 NODE_PATH 指向 Playwright，执行 `python3 tests/run.py tests/operations/ui/operations-users-browser.audit.cjs` | 隔离 Chrome 拦截所有请求，公共构建及仅测试时装配的两页合成扩展，核对行菜单、角色切换、撤权与焦点 |
 | Web 镜像与 Nginx 边缘校验 | `python3 tests/operations/api/verify-nginx.py`（共享镜像工具 `tests/operations/api/web_image.py`） | 离线校验 local 与自托管边缘 200、首建 PNG 可解码、编辑器可用与未知路径 404 |
 | 单基线升级与回滚演练 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/e2e/verify_upgrade.py` | 无网络内存盘容器验旧表移除、合成数据保留、事务回滚与 `pg_dump`/`pg_restore` |
 | 账号准入与云空间配额 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/api/verify_quota_registration.py`、`tests/operations/ui/verify_quota_browser.py`、`tests/operations/ui/quota-group-browser.audit.cjs` | 验证管理员开户、云空间配额限制、配额分组与提示浮层 |

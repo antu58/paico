@@ -121,7 +121,10 @@ function IdentityContent({login, extensions, languagePreference}: {login: boolea
   const notify = useCallback((text: string, intent?: "warning") => {
     show(text, {tone:intent ? "error" : "success"});
   }, [show]);
-  const onError = useCallback((cause: unknown) => notify(message(cause), "warning"), [notify]);
+  const onError = useCallback((cause: unknown) => {
+    if (cause instanceof AccountError && (cause.status === 401 || cause.status === 403)) return;
+    notify(message(cause), "warning");
+  }, [notify]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
@@ -164,7 +167,7 @@ function IdentityContent({login, extensions, languagePreference}: {login: boolea
     </aside>
     <main key={panel.id} id={panel.id} className={extension && "ops-extension"}>
       {extension ? <extension.Panel lang={lang} />
-        : <builtin.Panel {...session} notify={notify} onError={onError} StatusExtra={slots?.["operations.userStatus"]}
+        : <builtin.Panel {...session} notify={notify} onError={onError}
             rowActions={slots?.["operations.userRowActions"]} />}
     </main>
     {pending && <Verify client={session.client} pending={pending} close={() => setPending(undefined)} />}

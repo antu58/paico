@@ -94,8 +94,8 @@ export class AccountClient {
 }
 
 export const resourcePath = (base: string, id: string) => `${base}/${encodeURIComponent(id)}`;
-export function writeJSON(client: AccountClient, base: string, id: string, payload: object) {
-  return client.request(id ? resourcePath(base, id) : base, {
+export function writeJSON<T = unknown>(client: AccountClient, base: string, id: string, payload: object) {
+  return client.request<T>(id ? resourcePath(base, id) : base, {
     method: id ? "PATCH" : "POST", body: JSON.stringify(payload)
   });
 }

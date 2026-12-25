@@ -74,7 +74,8 @@ async function audit(browser,width,height,theme,lang){
   const modal=loc("dialog.ops-modal[open]:visible");
   try {
     await page.goto(origin+"/skiff/operations/?code=sample&state=sample");
-    await button(page,t("禁用","Disable")).click();
+    await loc("tbody [aria-haspopup=menu]").click();
+    await page.getByRole("menuitem",{name:t("禁用账号","Disable account")}).click();
     await modal.locator("button.danger").click();
     const verify=loc(".ops-verify");
     await verify.waitFor();

@@ -51,12 +51,12 @@ export function PaginatedList<T>({items, label, emptyText, loading, children, he
     </div>}
   </section>;
 }
-export function ConfirmDialog({open, title, detail, onCancel, onConfirm, busy, confirmLabel}: {
-  open: boolean; title: string; detail: string; onCancel: () => void; onConfirm: () => void; busy: boolean; confirmLabel: string;
+export function ConfirmDialog({open, title, detail, onCancel, onConfirm, busy, confirmLabel, danger = true}: {
+  open: boolean; title: string; detail: string; onCancel: () => void; onConfirm: () => void; busy: boolean; confirmLabel: string; danger?: boolean;
 }) {
   return open && <Modal closeLabel={t("关闭", "Close")} className="ops-modal" title={title} close={onCancel} dismissible={!busy} footer={<>
     <Button disabled={busy} onClick={onCancel}>{t("取消", "Cancel")}</Button>
-    <Button appearance="danger" disabled={busy} onClick={onConfirm}>{confirmLabel}</Button></>}>{detail}</Modal>;
+    <Button appearance={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>{confirmLabel}</Button></>}>{detail}</Modal>;
 }
 export function formatDate(value?: string) {
   return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "-";

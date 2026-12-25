@@ -41,7 +41,7 @@ it.each(["login_required", "access_denied", "ordinary", "disabled", "403"])("sho
   }
 });
 
-it("gates user status and row actions by grant and Identity subject", async () => {
+it("keeps the public menu and gates only row extensions by grant and Identity subject", async () => {
   vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({matches:false, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
@@ -61,18 +61,28 @@ it("gates user status and row actions by grant and Identity subject", async () =
   try {
     await act(async () => root.render(<IdentityPage login={false} extensions={extensions}/>));
     expect(container.querySelector("mark")).toBeNull();
-    expect(container.querySelector('[aria-haspopup]')).toBeNull();
+    const more=container.querySelectorAll<HTMLButtonElement>("td button[aria-haspopup]");
+    expect(more).toHaveLength(2);
+    const view = () => [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find(b=>/查看|View/.test(b.textContent!));
+    act(()=>more[0].click());
+    expect(view()).toBeUndefined();
+    act(()=>more[0].click());
     const batch = sync.begin();
     act(() => batch.publish(batch.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false)));
-    expect([...container.querySelectorAll("td mark")].map(el => el.textContent)).toEqual(["account-sub"]);
-    const more=container.querySelectorAll<HTMLButtonElement>("td button[aria-haspopup]");
-    expect(more).toHaveLength(1);
+    expect(container.querySelector("mark")).toBeNull();
+    act(()=>more[1].click());
+    expect(view()).toBeUndefined();
+    act(()=>more[1].click());
     act(()=>more[0].click());
-    const action=[...document.querySelectorAll<HTMLButtonElement>(".popover button")].find(b=>/查看|View/.test(b.textContent!));
-    act(()=>action!.click());
-    expect(container.querySelector('[role=dialog]')?.textContent).toBe("account-sub");
+    act(()=>view()!.click());
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(container.querySelector('main > [role=dialog]')?.textContent).toBe("account-sub");
     act(() => sync.connection(false));
-    expect(container.querySelector("mark, [role=dialog], td [aria-haspopup]")).toBeNull();
+    expect(container.querySelector("[role=dialog]")).toBeNull();
+    sync.connection(true);
+    const next = sync.begin();
+    act(()=>next.publish(next.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false)));
+    expect(container.querySelector("[role=dialog]")).toBeNull();
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -90,12 +100,12 @@ it("opens an authorized static page from the login hash and unmounts it on revoc
   const batch = sync.begin();
   batch.publish(batch.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false));
   const extra = {id:"extra-panel",label:{zh:"扩展",en:"Extra"}, icon:Box, Panel:() => <h1>Fixture</h1>};
-  const extensions = {sync, registered:{"operations.panels":[extra, extra, {...extra,id:"users-panel"}, {...extra,id:"https://invalid.test"}]}};
+  const extensions = {sync, registered:{"operations.panels":[extra, {...extra,id:"other-panel"}, extra, {...extra,id:"users-panel"}, {...extra,id:"https://invalid.test"}]}};
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
     await act(async () => root.render(<IdentityPage login={false} extensions={extensions}/>));
-    expect(container.querySelectorAll("nav a")).toHaveLength(4);
+    expect([...container.querySelectorAll<HTMLAnchorElement>("nav a")].map(a=>a.hash)).toEqual(["#users-panel","#skiff-skills-panel","#push-panel","#extra-panel","#other-panel"]);
     expect(container.querySelector("nav a[aria-current]")?.getAttribute("href")).toBe("#extra-panel");
     expect(container.querySelector("main#extra-panel h1")?.textContent).toBe("Fixture");
     act(() => sync.connection(false));
