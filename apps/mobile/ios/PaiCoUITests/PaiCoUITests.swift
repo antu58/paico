@@ -533,8 +533,7 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
-    @MainActor func testNativeDeviceToolbar() throws {
-        continueAfterFailure = false
+    @MainActor func testNativeDeviceToolbar() {
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let previous = XCUIDevice.shared.orientation
@@ -542,6 +541,8 @@ final class PaiCoUITests: XCTestCase {
         defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = previous } }
         for theme in ["light", "dark"] {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            let pending = phone && theme == "dark"
+            if pending { app.launchArguments.append("--preview-notifications") }
             app.launch()
             let nodes = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
             XCTAssertTrue(nodes.waitForExistence(timeout: 10))
@@ -557,35 +558,33 @@ final class PaiCoUITests: XCTestCase {
             if phone {
                 let bar = app.navigationBars.firstMatch
                 let title = bar.staticTexts["设备"].firstMatch
-                let bell = bar.buttons["skiff-notification-bell"].firstMatch
-                XCTAssertTrue(bell.isHittable)
+                let addDevice = bar.buttons["skiff-add-device"]
+                XCTAssertFalse(bar.buttons["skiff-notification-bell"].exists)
                 XCTAssertEqual(bar.buttons.count, 1)
                 XCTAssertEqual(title.frame.midX, app.frame.midX, accuracy: 1)
                 XCTAssertGreaterThan(title.frame.width, 30)
-                XCTAssertLessThan(title.frame.maxX, bell.frame.minX)
-                // XCTest reports the glyph hit region. Compare to the native Me button below.
-                XCTAssertLessThanOrEqual(bell.frame.width, 44)
-                func bellAppearance() throws -> Data {
-                    let image = XCUIScreen.main.screenshot().image
-                    let frame = bell.frame
-                    let bounds = CGRect(x: frame.midX - 26, y: frame.midY - 26, width: 52, height: 52)
-                    let pixels = bounds.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
-                    let crop = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
-                    return try XCTUnwrap(UIImage(cgImage: crop).pngData())
-                }
-                let size = bell.frame.size
-                let appearance = try bellAppearance()
+                XCTAssertLessThan(title.frame.maxX, addDevice.frame.minX)
                 screenshot("iphone-devices-" + theme)
+                addDevice.tap()
+                XCTAssertTrue(app.buttons["skiff-guide-computer"].waitForExistence(timeout: 5))
+                screenshot("iphone-add-device-" + theme)
+                app.buttons["skiff-guide-skip"].tap()
+                XCTAssertTrue(addDevice.waitForExistence(timeout: 5))
                 showTasks(app)
                 XCTAssertTrue(app.buttons["skiff-new-task"].waitForExistence(timeout: 5))
                 screenshot("iphone-tasks-" + theme)
                 app.navigationBars.buttons.firstMatch.tap()
                 XCTAssertTrue(app.navigationBars.staticTexts["我的"].firstMatch.waitForExistence(timeout: 5))
-                XCTAssertEqual(bell.frame.size, size)
-                if #available(iOS 26, *) {
-                    XCTAssertEqual(try bellAppearance(), appearance, "Device and Me must share the native glass circle")
-                }
+                XCTAssertFalse(bar.buttons["skiff-notification-bell"].exists)
+                XCTAssertEqual(bar.buttons.count, 0)
+                XCTAssertEqual(bar.staticTexts["我的"].frame.midX, app.frame.midX, accuracy: 1)
                 screenshot("iphone-me-" + theme)
+                let notifications = app.buttons["skiff-phone-tab-notifications"]
+                notifications.tap()
+                let content = pending ? "skiff-notification-dismiss-preview-failure" : "skiff-notifications-empty"
+                XCTAssertTrue(app.descendants(matching: .any)[content].firstMatch.waitForExistence(timeout: 5))
+                XCTAssertTrue(notifications.isSelected)
+                screenshot("iphone-notifications-" + theme)
             } else {
                 screenshot("ipad-devices-" + theme)
             }
@@ -2672,17 +2671,18 @@ final class PaiCoUITests: XCTestCase {
 
     @MainActor func testNotificationDismissClearsBadgeWithoutDeletingMember() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications"]
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-notifications", "--preview-en"]
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-        let bell = app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-phone-tab-notifications" : "skiff-notification-bell"].firstMatch
+        let bell = phone ? app.tabBars.buttons["Notifications"] : app.buttons["skiff-notification-bell"]
         XCTAssertTrue(bell.waitForExistence(timeout: 8))
         screenshot("Notification-entry")
         bell.tap()
         let ignore = app.buttons["skiff-notification-dismiss-preview-failure"]
         XCTAssertTrue(ignore.waitForExistence(timeout: 8))
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        if phone {
             XCTAssertTrue(app.tabBars.firstMatch.exists)
             XCTAssertTrue(bell.isSelected)
             XCTAssertFalse(app.buttons["skiff-notification-close"].exists)
@@ -2690,7 +2690,7 @@ final class PaiCoUITests: XCTestCase {
         screenshot("Notification-pending")
         ignore.tap()
         XCTAssertTrue(app.descendants(matching: .any)["skiff-notifications-empty"].waitForExistence(timeout: 8))
-        app.buttons[UIDevice.current.userInterfaceIdiom == .phone ? "skiff-phone-tab-bots" : "skiff-notification-close"].tap()
+        (phone ? app.tabBars.buttons["Chats"] : app.buttons["skiff-notification-close"]).tap()
         screenshot("Notification-resolved")
         XCTAssertNotEqual(bell.value as? String, "Pending notifications")
         let member = app.buttons["skiff-member-row-preview-member"]

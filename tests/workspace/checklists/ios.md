@@ -16,6 +16,7 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 在 iPhone 与 iPad 采集深浅截图，确认头像边缘、44pt 按钮热区及空绑定触区符合 DESIGN.md（技能和连接器入口右对齐，中心距 iPhone 55pt、iPad 并排栏 44pt，按整点量取允许 1pt 分隔误差）。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeDeviceToolbar` 在 iPhone 浅色无提醒、深色有提醒时逐图核对设备和我的标题居中，两页顶栏均无通知。已有设备时仅原生＋可打开添加设备并关闭返回，我的右上无占位或读屏按钮。底栏第三项可进入通知，打开不清除绿点，无待处理时不显示绿点。`PaiCoUITests/PaiCoUITests/testNotificationDismissClearsBadgeWithoutDeletingMember` 核对忽略后回到对话，绿点消失、派派仍在。
 - [人工必核] iPhone 对话首页右上依次为搜索、新建派派。搜索自动聚焦，打开结果后返回保留筛选和位置。底栏仅对话、设备、通知、我的四项，聊天时隐藏。通知页沿用真实待处理列表，绿点随处理结果更新，打开页面不替用户做决定。iPad 左轨铃铛在头像上方，旋转和分栏不混淆搜索与通知。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskTabs` 逐图检查手机「我的」账号和用量后首行可进任务，待处理标记与列表一致，无任务时入口仍在。打开筛选、详情，返回保留列表位置和筛选，再返回我的。`PaiCoTests/HostSetupTests/testTaskWindowChanges` 逐图检查分栏、窄窗切换保留任务页和详情，任务移出活动列表后只弹回一层，原筛选和搜索仍在。窗口高度缩至 360 pt 后，将侧栏滚到底，通知和头像中心仍可触达。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 在已断开硬件键盘的平板上设置 `TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1`，待软键盘完全展开后逐图检查平板横竖屏任务筛选、输入值保持；左轨可滚动，通知和头像触区在键盘上方，不能只依赖可点击断言。

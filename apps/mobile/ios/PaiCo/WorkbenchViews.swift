@@ -295,16 +295,12 @@ struct WorkspaceList: View {
                 }
             }
         }
-        if isRoot && select == nil && !tabletRoot {
-            if area == .bots {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(p.text("全局搜索", "Search workspace"), systemImage: "magnifyingglass") {
-                        state.showsGlobalSearch = true
-                    }
-                    .accessibilityIdentifier("skiff-global-search")
+        if area == .bots && isRoot && select == nil && !tabletRoot {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(p.text("全局搜索", "Search workspace"), systemImage: "magnifyingglass") {
+                    state.showsGlobalSearch = true
                 }
-            } else if area == .nodes {
-                ToolbarItem(placement: .topBarTrailing) { NotificationBell() }
+                .accessibilityIdentifier("skiff-global-search")
             }
         }
         if area == .bots, !state.isHydratingWorkspace {

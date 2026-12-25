@@ -1814,10 +1814,8 @@ struct ProfileView: View {
         .navigationTitle(p.text("我的", "Me"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if secondaryNavigation {
-                    NotificationBell()
-                } else {
+            if !secondaryNavigation {
+                ToolbarItem(placement: .topBarTrailing) {
                     SkiffSheetButton(.close) { dismiss() }
                 }
             }
