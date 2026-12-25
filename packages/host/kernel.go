@@ -305,7 +305,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
 		data.MemoryRules, data.Soul = "", ""
-		if data.Origin == protocol.SessionTitleOrigin {
+		if isolatedQuestion(data.Origin) {
 			data.MemoryMode, data.AllowedTools = "", []string{}
 			for _, raw := range data.History {
 				var msg struct{ Content string }
@@ -448,6 +448,10 @@ func validCanvasInput(d protocol.TurnStartPayload) bool {
 	return true
 }
 
+func isolatedQuestion(origin string) bool {
+	return origin == protocol.SessionTitleOrigin || origin == protocol.TopicQuestionOrigin
+}
+
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
 	m := t.frame
 	var seq int64
@@ -461,7 +465,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}()
 	stream := func(s string) {
 		// Partial output can split a pasted value. Only publish the filtered final answer.
-		if d.Origin != protocol.SessionTitleOrigin && len(saved) == 0 && ctx.Err() == nil {
+		if !isolatedQuestion(d.Origin) && len(saved) == 0 && ctx.Err() == nil {
 			seq++
 			k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, Text: &s})
 		}
@@ -531,7 +535,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	started := time.Now()
 	text, err := k.runtime.Run(ctx, d, page, stream, tool)
-	if d.Origin == protocol.SessionTitleOrigin && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
+	if isolatedQuestion(d.Origin) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
 		text = ""
 	}
 	if filter != nil {

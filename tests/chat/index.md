@@ -27,6 +27,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 主会话、话题及离线评测 | `go test -race -count=1 -v ./server -run '^TestTopic'`、`node --test runtime/bot-runtime/skiff-mcp.test.mjs` | 隔离 PostgreSQL；`TestTopicTrajectory` 固定离线脚本 v1、无采样、每例三次重置库与宿主，按动作、拒绝码、回传和持久化结果整例判分，pass^3 须 100%，非在线模型测试。 |
 | 会话标题编辑与 AI 候选（Web / Electron） | `npm --prefix apps/web test -- SessionTitle.test.tsx`，构建两端后 `python3 tests/run.py tests/chat/ui/session-title.audit.cjs` | 隔离本机模拟生成、保存、断连和跨端变更，核验输入、错误和实拍 |
 | 会话标题编辑与 AI 候选（原生） | iOS `-only-testing:PaiCoTests/SessionTitleTests`、`-only-testing:PaiCoUITests/PaiCoUITests/testSessionTitle`，Android `:app:testUiTestUnitTest --tests com.paico.mobile.SessionTitleTest`、`SessionTitleUiTest#lightChinese` 和 `#darkEnglish` | 按分端清单核对原生导航、取消、权限和回执竞态 |
 | 编号问答 `Q-1`–`Q-4` | `python3 tests/run.py api --suite chat --dry-run`（定义见 `tests/chat/api/cases.py`，单条如 `--case Q-2`） | 核对指定模型独立执行、同键幂等、独立搜索源与引用待答续轮 |

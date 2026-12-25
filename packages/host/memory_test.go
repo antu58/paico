@@ -30,7 +30,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 		body, e := p.load(name)
-		if e != nil || strings.Count(body, "\n") != 6 || !strings.Contains(body, "memory.remember") {
+		if e != nil || strings.Count(body, "\n") != 7 || !strings.Contains(body, "suggest_topic_split") || !strings.Contains(body, "memory.remember") {
 			t.Fatal("template missing", name)
 		}
 		if err := p.atomic(name, ""); err != nil {

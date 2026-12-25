@@ -84,6 +84,10 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
     assert.equal(run([backend],name,{}).tool,backend);
     assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
   }
+  for(const [name,backend] of Object.entries({suggest_topic_split:'suggest_topic_split','topics.list':'list_topics','topics.read':'read_topic','topics.send':'send_topic'})){
+    assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
+    assert.equal(run([backend],name,{}).tool,backend);
+  }
   for(const [backend,to] of [['ask_task','owner'],['send_to_bot','pai:visual'],['dispatch_worker','device:desk']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
     assert.ok(tools.includes('cards.send'));

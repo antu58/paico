@@ -7,7 +7,7 @@ import (
 
 // Snapshot volatile facts at issue time. A callback can lose, not gain, tools.
 type toolFacts struct {
-	connectors, received, milestone, save bool
+	connectors, received, milestone, save, topics, main bool
 }
 
 type toolRule struct {
@@ -28,6 +28,8 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.audience != externalMemoryAudience, false, []string{"read_memory_index"}},
 		{p.upkeep || f.save && p.original, false, []string{"remember_fact", "forget_fact"}},
 		{p.direct, false, []string{"save_secret"}},
+		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic"}},
+		{p.direct && f.main, false, []string{"suggest_topic_split"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
 		{p.internal && c.RootOrigin == originOwner, true, []string{"resource_lease", "wait_once"}},
@@ -49,7 +51,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 
 func (c *callContext) issueTools(payload map[string]any) {
 	c.Tools = &toolFacts{connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
-		milestone: payload["can_publish_milestone"] == true, save: payload["owner_memory_write"] == true}
+		milestone: payload["can_publish_milestone"] == true, save: payload["owner_memory_write"] == true, topics: payload["internal_chat"] == true, main: payload["is_main"] == true}
 	names := []string{}
 	for _, rule := range policyMatrix(*c, *c.Tools) {
 		if rule.allowed {
@@ -79,7 +81,7 @@ func (a *app) authorizeTool(ctx context.Context, c callContext, name string) con
 	if f == nil {
 		p := map[string]any{}
 		runtimeToolHints(ctx, a.db, p, c.Actor.UserID, c.Bot, c.Session, c.Turn)
-		f = &toolFacts{connectors: p["has_connectors"] == true, received: p["has_received_collaborations"] == true, milestone: p["can_publish_milestone"] == true, save: true}
+		f = &toolFacts{connectors: p["has_connectors"] == true, received: p["has_received_collaborations"] == true, milestone: p["can_publish_milestone"] == true, save: true, topics: p["internal_chat"] == true, main: p["is_main"] == true}
 	}
 	for _, rule := range policyMatrix(c, *f) {
 		if rule.allowed && slices.Contains(rule.names, name) {

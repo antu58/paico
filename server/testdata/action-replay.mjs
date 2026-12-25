@@ -16,7 +16,7 @@ async function invoke(action,input={},expected=200){
     body:JSON.stringify({jsonrpc:"2.0",id:++seq,method:"tools/call",params:catalog[action]?.direct?{name:action,arguments:input}:{name:"use_action",arguments:{action,input}}})});
   const text=(await res.json()).result.content[0].text;
   seen.add(action);
-  if(catalog[action]?.direct){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
+  if(action.startsWith("memory")){assert.match(text,/403|denied|forbidden|unavailable|无权/i);return;}
   if(!text.startsWith("HTTP "+expected+":"))failures.push(action+" expected "+expected+" got "+text.slice(0,100));
   try{return JSON.parse(text.slice(10))}catch{return {}}
 }
@@ -86,6 +86,10 @@ try {
   await invoke("connectors.list",{},403);
   await invoke("connectors.send",{connector_id:missing,text:"no"},403);
   await invoke("search.workspace",{query:"Bridge"});
+  await invoke("suggest_topic_split",{title:"Roadmap",context_summary:"Outline next quarter"});
+  await invoke("topics.list");
+  await invoke("topics.read",{session_id:missing},403);
+  await invoke("topics.send",{session_id:missing,message:"hello"},403);
   await invoke("cards.send",{to:"owner",task_code:task.code,description:"Continue?",options:["Yes","No"],recommended:0});
   assert.deepEqual([...seen].sort(),Object.keys(catalog).sort());
   assert.deepEqual(failures,[]);

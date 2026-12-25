@@ -473,6 +473,10 @@ func (a *app) routes() []route {
 
 	add("GET", "/api/v1/collaborations", "listCollaborations", a.listCollaborations)
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
+	add("GET", "/api/v1/bots/{id}/topics", "listTopics", a.topics)
+	add("POST", "/api/v1/bots/{id}/topics", "createTopic", a.topics)
+	add("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic", a.updateTopic)
+	add("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit", a.decideTopicSplit)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)
 	add("POST", "/api/v1/bots/{id}/sessions", "createChatSession", a.chatSessions)
 	const resource = "/api/v1/message-resources/{id}"

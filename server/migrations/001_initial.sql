@@ -233,6 +233,7 @@ CREATE TABLE bot_skills (
 CREATE INDEX bots_host ON bots(user_id,host_node_id);
 
 CREATE TABLE bot_sessions (
+    is_main boolean NOT NULL DEFAULT false,
     active_host_connection_id text,
     id text NOT NULL,
     user_id text NOT NULL,
@@ -1098,6 +1099,7 @@ CREATE INDEX bot_webhook_callback_queue ON bot_webhook_deliveries USING btree (c
 CREATE UNIQUE INDEX bot_webhook_delivery_dedup ON bot_webhook_deliveries USING btree (webhook_id, delivery_id) WHERE (delivery_id <> ''::text);
 CREATE INDEX bot_webhook_delivery_recent ON bot_webhook_deliveries USING btree (webhook_id, created_at DESC);
 CREATE UNIQUE INDEX one_secretary_per_user ON bots USING btree (user_id) WHERE (kind = 'secretary'::text);
+CREATE UNIQUE INDEX bot_main_session ON bot_sessions(user_id,bot_id) WHERE is_main;
 CREATE INDEX personal_chat_recent ON bot_sessions USING btree (user_id, bot_id, last_message_at DESC, id);
 CREATE INDEX scheduled_tasks_due_idx ON scheduled_tasks USING btree (status, enabled, next_run_at);
 CREATE INDEX scheduled_tasks_executor_idx ON scheduled_tasks USING btree (user_id, executor_bot_id);

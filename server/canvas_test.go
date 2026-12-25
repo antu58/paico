@@ -31,6 +31,7 @@ func canvasArgs(body, mode string, assets ...string) map[string]any {
 func TestCanvasAdmission(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, p := f.a, f.p
+	exec(f.ctx, a.db, `INSERT INTO bot_sessions(id,user_id,bot_id,is_main) VALUES($1,$2,$3,true)`, id(), p.UserID, f.bots[0])
 	a.gatewayIP = "127.0.0.1"
 	c := a.calls[f.sender]
 	c.SourceMessageID = id()

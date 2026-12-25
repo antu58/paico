@@ -45,7 +45,7 @@ export function allowedTools(grant){
     if(only!=="create")fields.task=S;
     if(only!=="list")fields.title=S;
     fields.status=choice(...new Set(actions.flatMap(statuses)));
-    add("tasks",[guide,reports?"read_report: source task+report_id,offset=0/next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
+    add("tasks",[guide,reports?"source task+report_id,next_offset":""].filter(Boolean).join(" "),fields,["action",...(only==="create"?["title"]:only==="update"?["task"]:[])]);
   }
   if(availableAction(grant,names,catalog["cards.send"])){
     const fields={to:S,description:S,task:{...S,description:cardTask},need_callback:B};
@@ -69,8 +69,12 @@ export function allowedTools(grant){
     if(name!=="memory"&&(scope.memoryMode==="read_only"||scope.ingress&&scope.ingress!=="full_trust"||scope.workspaceWriteMode==="continuation"))continue;
     add(name,op.description,op.properties,op.required);
   }
+  if(names.has("suggest_topic_split")){
+    const op=catalog.suggest_topic_split;
+    add(op.backend,op.description,op.properties,op.required);
+  }
   if(names.has("call_mcp_tool")||Object.values(catalog).some(op=>availableAction(grant,names,op))){
-    add("find_actions",names.has("request_folder_grant")?"Find actions including "+vocabulary.request_folder_grant+" for device folders":"",{query:S},["query"]);
+    add("find_actions",names.has("request_folder_grant")?vocabulary.request_folder_grant:"",{query:S},["query"]);
     add("use_action","",{action:S,input:{type:"object"}},["action","input"]);
   }
   return tools;
@@ -83,7 +87,7 @@ const domains={
   memory:"记忆 笔记 长期 偏好 memory facts notes",tasks:"任务 计划 task plan",admissions:"外部 请求 准入 批准 审批 external approval",
   secrets:"密钥 密码 代号 凭据 环境变量 secret password credential environment",devices:"设备 电脑 引擎 device agent engine",pais:"派派 成员 pai",
   cards:"协作 委托 回复 设备 提问 主人 collaboration reply decision device",schedules:"定时 日程 提醒 schedule timer reminder cron",
-  sessions:"会话 聊天 session chat",resources:"文件 作品 传输 附件 预览 下载 file artifact transfer preview download",
+  topics:"话题 主会话 topic",sessions:"会话 聊天 session chat",resources:"文件 作品 传输 附件 预览 下载 file artifact transfer preview download",
   connectors:"连接器 渠道 飞书 企微 connector channel",search:"搜索 检索 历史 search history",
 };
 const aliases={
@@ -506,7 +510,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
     const turn=admittedTurn;
     if(!active(grant,turn)){json(res,401,{error:"inactive MCP turn"});return}
     const rejectTool=(status,message,field)=>{
-      if(catalog[tool]?.direct)message=JSON.stringify({reason_code:status===403?"memory_forbidden":"invalid_memory_arguments",
+      if(catalog[tool]?.direct&&tool.startsWith("memory"))message=JSON.stringify({reason_code:status===403?"memory_forbidden":"invalid_memory_arguments",
         field:field??"input",expected:message,retryable:false});
       category=status===403?"tool_forbidden":"invalid_arguments";
       toolStatus=status;
@@ -600,7 +604,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
         headers["X-Skiff-Approval"]=proof.approval_id;
         headers["X-Skiff-Item"]=proof.item_digest;
       }
-      if(["resource_lease","wait_once","steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
+      if(["resource_lease","wait_once","send_topic","steer_worker","send_to_bot","dispatch_worker","create_task","ask_task","create_pai","create_skill","create_mcp_server","reference_files","propose_transfer","publish_artifact","trigger_update","request_folder_grant"].includes(name)){
         // Core scopes this typed RPC identity to its trusted source message.
         if(!(typeof id==="string"&&id.length>0&&id.length<=256)&&!Number.isSafeInteger(id))
           return rejectTool(400,"HTTP 400: Missing tool operation ID");
@@ -608,7 +612,7 @@ export async function startSkiffMCP({handoffMs=35000,callback=process.env.SKIFF_
       }
       const response=await fetch(callback+"/internal/tools/use_action",{
         method:"POST",redirect:"error",headers,
-        body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(name==="call_mcp_tool"?65000:30000)])
+        body:JSON.stringify({action,input:args}),signal:AbortSignal.any([turn.controller.signal,AbortSignal.timeout(name==="call_mcp_tool"||name==="send_topic"?65000:30000)])
       });
       callbackStatus=response.status;
       const workbench=response.ok&&preserveOwnerProjectPaths(scope);

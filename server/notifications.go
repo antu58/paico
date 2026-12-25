@@ -240,6 +240,7 @@ func (a *app) claimDeletion(ctx context.Context, t *sql.Tx, p actor, kind, key s
 			FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
 			WHERE s.user_id=$1 AND s.id=$2 AND b.deleted_at IS NULL FOR UPDATE OF s`, p.UserID, key).Scan(&name, &deleting))
 		require(!deleting, 409, deletionInProgress)
+		requireNotMain(ctx, t, p.UserID, key)
 		must(t.QueryRowContext(ctx, `UPDATE bot_sessions SET deleting_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING deleting_at`, p.UserID, key).Scan(&deletingAt))
 	default:
 		fail(400, "unsupported retry action")

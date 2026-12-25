@@ -6,7 +6,7 @@ Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间�
 
 ## MCP 工具契约
 
-常驻入口最多七个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory`、`memory.remember`、`memory.forget` 维护个人记忆，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。
+常驻入口最多八个：`tasks` 管理任务，`send_card` 向主人、派派或设备交接，`memory`、`memory.remember`、`memory.forget` 维护个人记忆，`suggest_topic_split` 仅在主人主会话提议拆分，`find_actions` 按中英文意图或动作键查找授权 Schema，`use_action` 提交 `{action,input}`。发现不调用模型或 CLI。个人记忆不依赖先发现动作。同主人内部会话的 `topics.list`、`topics.read`、`topics.send` 见[话题契约](../../server/README.md#主会话与话题)。
 
 工具返回超过 2 MiB 时，桥返回完整的 `result_too_large` 错误和 `isError:true`，不返回截断的文档。启动前若单个 CLI 参数超过 96 KiB，Runtime 返回 HTTP 422 `cli_input_too_large`。Core 以 `CLI_INPUT_TOO_LARGE` 提示分段发送，不截断新消息。
 

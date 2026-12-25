@@ -143,6 +143,7 @@ func (a *app) closeChatSession(w http.ResponseWriter, r *http.Request) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
+		requireNotMain(ctx, t, p.UserID, session)
 		closeSessionTx(ctx, t, p.UserID, session)
 	})
 	jsonOut(w, http.StatusOK, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session))

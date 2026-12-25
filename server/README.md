@@ -284,6 +284,23 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 协作者查找：caller 为路径中的 `bot_id`（派派 ID）；query 按名称、role 按名称/人设匹配。按账号查找，派派名称非全局唯一。当前派派连接器的会话权限见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
 
+## 主会话与话题
+
+以下路径以 `/api/v1` 为前缀，Gateway 要求 `skiff.access`。主会话按派派惰性认领最近的主人会话，无则创建；外部线程、入站审批、空草稿不参与。所有 Session 增加 `is_main`；下表的 Session 另有 `topic_status`（主会话 null、话题 active/archived），原 `status` 仍为 idle/running。标题去首尾空白后 1–60 码点。
+
+| 方法与路径 | 请求、回执 |
+| --- | --- |
+| GET /bots/{id}/topics | `status=active\|archived`（默认 active），`limit` 默认 4、1–100，`offset` 默认 0。200 `{main_session,items,has_more}`，items 按最近消息倒序，同时间以 id 升序，空时为 [] |
+| POST /bots/{id}/topics | `{title}` → 201 Session |
+| PATCH /sessions/{id}/topic | `{status:"active"\|"archived"}` → 200 Session；归档沿用 closed_at |
+| POST /sessions/{id}/topic-split | `{proposal_id,decision:"accept"\|"decline",title?}`。仅接受时可改标题；接受 → 200 `{topic_split,session_id,session}`，拒绝 → 200 `{topic_split}` |
+
+消息仍为 assistant，旧端显示 content。主会话原卡 `topic_split:{proposal_id,status,title,context_summary,session_id?}` 的 proposal_id 等于消息 id。pending 原地变 accepted（带目标 session_id）或 declined。接受不移动原消息，目标首条 `topic_context:{proposal_id,source_session_id,context_summary}` 进入开场历史。仅发起端在 200 accepted 后用 session 直达。其他端按 `/notifications/stream` 原 `session.updated`、`message.created` 回读；更新卡片也是 message.created（payload.operation=update，payload.session_id 定位会话，resource_id 为原消息 id）。重连补同步，不随事件跳转。
+
+错误：400 INVALID_SESSION_TITLE / INVALID_TOPIC_STATUS / INVALID_TOPIC_PAGE / INVALID_TOPIC_DECISION，403 TOPIC_ACCESS_DENIED，404 TOPIC_SPLIT_NOT_FOUND，409 MAIN_SESSION_FIXED / TOPIC_BUSY / TOPIC_SPLIT_RESOLVED。失败不跳转，重复裁决重读原卡。
+
+仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点，ask 可选）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id,ask,conclusion?}`；提问使用无工具、无记忆的单跳宿主轮次，仅回传最多 240 码点结论。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+
 ## 对话、提问卡片与执行路由
 
 | 方法/路径 | 请求和响应 |

@@ -25,7 +25,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"remember_fact", "forget_fact", "create_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
+			[]string{"list_topics", "read_topic", "send_topic", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
 		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
 		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
@@ -44,7 +44,7 @@ func TestToolGrantCeiling(t *testing.T) {
 			[]string{"remember_fact", "forget_fact"}, []string{"save_memory", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := map[string]any{"has_connectors": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
+			payload := map[string]any{"has_connectors": true, "is_main": true, "internal_chat": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
 			c := tc.call
 			c.issueTools(payload)
 			names := payload["allowed_tools"].([]string)

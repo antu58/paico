@@ -2,6 +2,8 @@
 
 [模块索引与前置](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestTopicsIsolation`：连接器、Webhook、外部准入会话不进入话题，外部来源和跨主人不得提议、互读或投递，内部非主会话不得提议。
+
 本清单覆盖外部连接器入站守门红线、审批隔离、防重放与连接器配置界面。
 
 - [自动] `tests/ingress/api/cases.py` 经 `python3 tests/run.py api --case I-1` 与 `--case I-6`（需 `ingress_counts` 独立观测证据）验证 `require_approval` 同签名重投只产唯一原卡，拒绝前后模型/工具/记忆写/设备/外发五项计数全为零。
