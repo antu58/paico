@@ -12,7 +12,7 @@
 - [自动] `TestHostMemoryTools`、`runtime/bot-runtime/host.test.mjs` 与 `runtime/bot-runtime/host-pi.test.mjs`：可写轮次仅查搜、记住、更正或撤回三工具常驻，无需发现；只读仅查、禁读无记忆工具，拒绝自由文件改写及运行时夹带变更。凌晨整理只用同一套工具，保护锁定事实与撤回指纹。
 - [自动] `TestHostMemoryNet`、`TestMemoryUpdateHistory`：提交成功按条目批净计数，更正不拆增删、重复与同轮抵消不计，版本冲突、失败、无变化、后台整理无会话提示。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-1` 与 `--case M-2` 验证跨会话真实遵守记忆约定，以及老会话同步改口与遗忘生效。
-- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-3` 验证长条目摘要、按 `entry_id` 逐字读回两版全文、原地更正及撤回后返回 `MEMORY_ENTRY_NOT_FOUND`。
+- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-3` 验证长条目摘要（离线回放用 `- [ID] YYYY-MM-DD 首行`，保留全文中段损坏反例）、按 `entry_id` 逐字读回两版全文、原地更正及撤回后返回 `MEMORY_ENTRY_NOT_FOUND`。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4`（需独立 `memory_bytes` 观测证据）验证同版本五轮不失忆：独立上下文每轮一份完整热页，只有证实上下文连续才接受 0 字节；缺计量证据标 `BLOCKED`。
 - [自动] `TestHostMemorySessionDeltas` 和 `TestPiHostPool`：无状态、Pi 新上下文、热进程重建或切模均保留完整已提交热页及一份固定规则，旧会话不可复活已撤回条目。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证准入后 `bot_judged` 可更正长期记忆、跨年矛盾改口胜出及协作会话记忆边界。

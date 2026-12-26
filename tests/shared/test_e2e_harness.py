@@ -397,7 +397,7 @@ class Harness(unittest.TestCase):
 
     def test_m3_requires_both_complete_versions_and_withdrawal_without_observer(self):
         key, tail, new = uid(), uid()[:8], uid()[:8]
-        page = f'- 发布约定 [id={key}]'
+        page = f'- [{key}] 2026-12-26 发布约定：预演与复核'
         for broken in (0, 1, 2, 3):
             f = Mock()
             f.pair.return_value = (uid(), uid())
