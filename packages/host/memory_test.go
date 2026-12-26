@@ -1,10 +1,12 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,11 +69,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 	p.unsafe = store.ContainsValue
 	local := func() *memoryTurn {
-		page, err := p.read("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return newMemoryTurn(p, nonce(), nonce(), *page.Content, nil)
+		return testMemoryTurn(t, p)
 	}
 	commit := func(a *memoryTurn) {
 		t.Helper()
@@ -88,7 +86,7 @@ func TestHostMemoryFiles(t *testing.T) {
 		return string(r.Result)
 	}
 	a := local()
-	for _, s := range []string{literal, "sk-" + nonce(), "Bearer " + nonce(), "password=" + nonce(), "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "bad\n- injection"} {
+	for _, s := range []string{literal, "sk-" + nonce(), "Bearer " + nonce(), "password=" + nonce(), "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "bad\x00text"} {
 		call(a, "remember_fact", map[string]string{"fact": s}, false)
 	}
 	for _, s := range []string{"记住：密钥放设备本地", "token 和 secret 只保存代号", "密码由本人保管"} {
@@ -192,7 +190,134 @@ func TestHostMemoryFiles(t *testing.T) {
 	}
 }
 
+func testMemoryTurn(t *testing.T, p *primary) *memoryTurn {
+	t.Helper()
+	a, _, err := p.beginMemory(nonce(), nonce(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestHostMemoryMultiline(t *testing.T) {
+	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	body := "项目架构\n- 数据流\n\n- [m_abcdef] 2026-01-01 嵌套条目\n  - 尾码"
+	body += strings.Repeat("x", 8192-len(body))
+	a := testMemoryTurn(t, p)
+	call := func(tool string, args map[string]string) json.RawMessage {
+		t.Helper()
+		v := a.tool(protocol.ToolCallPayload{Tool: tool, Args: marshal(args)})
+		if !v.OK {
+			t.Fatal(tool, v.Code)
+		}
+		return v.Result
+	}
+	commit := func() string {
+		t.Helper()
+		if _, err := p.commit(t.Context(), a.operation, a.changes, nil); err != nil {
+			t.Fatal(err)
+		}
+		page, err := p.read("")
+		if err != nil || strings.Count(*page.Content, "\n") != 1 || !strings.HasSuffix(*page.Content, " 项目架构\n") {
+			t.Fatal("bad summary")
+		}
+		a = testMemoryTurn(t, p)
+		return factPattern.FindStringSubmatch(strings.TrimSpace(*page.Content))[1]
+	}
+	call("remember_fact", map[string]string{"fact": " \r\n" + strings.ReplaceAll(body, "\n", "\r\n") + " \t"})
+	id := commit()
+	for _, args := range []map[string]string{{"entry_id": id}, {"query": "尾码"}} {
+		var hits []struct{ Text string }
+		if json.Unmarshal(call("read_memory_index", args), &hits) != nil || len(hits) != 1 || !strings.Contains(hits[0].Text, body) {
+			t.Fatal("incomplete lookup")
+		}
+	}
+	if strings.Contains(string(call("read_memory_index", map[string]string{})), "尾码") {
+		t.Fatal("leaked body in index")
+	}
+	stale := testMemoryTurn(t, p)
+	call("forget_fact", map[string]string{"entry_id": id, "replacement": "项目架构\n- 二版"})
+	if commit() != id {
+		t.Fatal("changed id")
+	}
+	row, err := p.read(id)
+	if err != nil || len(row.Entries) != 1 || row.Entries[0].Revision != 2 || row.Entries[0].Body != "项目架构\n- 二版" {
+		t.Fatal("lost edit")
+	}
+	if r := stale.tool(protocol.ToolCallPayload{Tool: "forget_fact", Args: marshal(map[string]string{"entry_id": id})}); r.Code != "MEMORY_CONFLICT" {
+		t.Fatal("same summary masked changed body", r.Code)
+	}
+	call("forget_fact", map[string]string{"entry_id": id})
+	if _, err = p.commit(t.Context(), a.operation, a.changes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = p.read(id); row.Code != protocol.CodeMemoryEntryNotFound {
+		t.Fatal("withdrawal")
+	}
+}
+
+func TestHostMemoryErrors(t *testing.T) {
+	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	a := testMemoryTurn(t, p)
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	for _, tc := range []struct {
+		tool         string
+		args         any
+		code, reason string
+	}{
+		{"remember_fact", map[string]any{"fact": " \n "}, "INVALID_ARGUMENT", "non-empty"},
+		{"remember_fact", map[string]any{"fact": strings.Repeat("界", 2731)}, "INVALID_ARGUMENT", "8192"},
+		{"remember_fact", map[string]any{"fact": "private-marker", "extra": true}, "INVALID_ARGUMENT", "unknown"},
+		{"remember_fact", map[string]any{"fact": 42}, "INVALID_ARGUMENT", "string"},
+		{"remember_fact", map[string]any{"fact": "private-marker", "query": ""}, "INVALID_ARGUMENT", "unknown"},
+		{"forget_fact", map[string]any{"entry_id": "bad"}, "INVALID_ARGUMENT", "entry_id"},
+		{"forget_fact", map[string]any{"entry_id": "m_abcdef", "replacement": " "}, "INVALID_ARGUMENT", "non-empty"},
+		{"forget_fact", map[string]any{"entry_id": "m_abcdef"}, protocol.CodeMemoryEntryNotFound, "not found"},
+		{"remember_fact", map[string]any{"fact": "private-marker\ntoken=" + nonce()}, "MEMORY_DENIED", "credential"},
+		{"remember_fact", map[string]any{"fact": "private-marker"}, protocol.CodeHostStorageUnavailable, "storage"},
+	} {
+		if tc.code == protocol.CodeHostStorageUnavailable {
+			if err = p.atomic(stateFile, "broken"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logs.Reset()
+		arg := marshal(tc.args)
+		r := a.tool(protocol.ToolCallPayload{Tool: tc.tool, Args: arg})
+		if r.Code != tc.code || !strings.Contains(string(r.Result), tc.reason) {
+			t.Errorf("want %s (%s), got %s", tc.code, tc.reason, r.Code)
+		}
+		if s := logs.String(); strings.Count(s, "\n") != 1 || !strings.Contains(s, "code="+tc.code) || !strings.Contains(s, "class=") || !strings.Contains(s, fmt.Sprintf("bytes=%d", len(arg))) || strings.Contains(s, "private-marker") || strings.Contains(s, "token=") {
+			t.Error("missing or unsafe diagnostic")
+		}
+	}
+	if len(a.changes) != 0 {
+		t.Fatal("rejected facts staged")
+	}
+}
+
 func TestHostMemoryTools(t *testing.T) {
+	var catalog map[string]struct{ Description string }
+	if err := json.Unmarshal(actions.Catalog, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"memory.remember", "memory.forget"} {
+		for _, rule := range []string{fmt.Sprintf("%d UTF-8 bytes", factLimit), "non-empty", "NUL", "credentials", "redactions", "private paths"} {
+			if !strings.Contains(catalog[name].Description, rule) {
+				t.Errorf("%s missing %s", name, rule)
+			}
+		}
+	}
 	for mode, n := range map[string]int{"none": 0, "read_only": 1, "read_write": 3} {
 		d := protocol.TurnStartPayload{MemoryMode: mode, AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}}
 		memoryTools(&d)
@@ -212,7 +337,7 @@ func TestHostMemoryNet(t *testing.T) {
 		t.Helper()
 		page, _ := p.load(hot)
 		facts, _ := parseFacts(page)
-		turn := newMemoryTurn(p, nonce(), nonce(), page, nil)
+		turn := testMemoryTurn(t, p)
 		fn(func(tool string, args map[string]string) {
 			t.Helper()
 			if _, err := turn.apply(protocol.ToolCallPayload{Tool: tool, Args: marshal(args)}); err != nil {

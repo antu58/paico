@@ -137,9 +137,8 @@ func (a *app) checkSourceText(ctx context.Context, q querier, user string, texts
 func (a *app) protectSecretSource(ctx context.Context, c callContext, value, token string, hint secretTag) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
-		evidence, ok := ownerMemoryEvidence(ctx, t, c)
-		require(ok, 409, "source message unavailable")
-		original := evidence.OwnerExcerpt
+		mid, original := c.directInput(ctx, t)
+		require(mid != "", 409, "source message unavailable")
 		// Redacting the first credential hides every later one in this message.
 		if g := c.sourceGuard; g != nil {
 			g.mu.Lock()

@@ -173,7 +173,7 @@ func approveAndFinish(t *testing.T, a *app, ctx context.Context, source string) 
 	}
 	data, _, finish := a.startTestCard(t, j)
 	c := j.hostJob.host.call
-	if c.WorkspaceWriteMode != "ingress" || c.SourceTaskID != task || data.MemoryMode != "read_only" || len(data.History) != 0 {
+	if c.WorkspaceWriteMode != "ingress" || c.SourceTaskID != task || data.MemoryMode != "read_write" || len(data.History) != 0 {
 		t.Fatal("unbound model invocation")
 	}
 	finish("private result")
@@ -260,7 +260,7 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 				t.Fatal("missing autonomous turn")
 			}
 			data, token, _ := f.a.startTestCard(t, j)
-			if j.hostJob.host.call.TrustMode != botJudged || data.MemoryMode != "read_only" || len(data.History) != 0 {
+			if j.hostJob.host.call.TrustMode != botJudged || data.MemoryMode != "read_write" || len(data.History) != 0 {
 				t.Fatal("unsafe read projection")
 			}
 			cf := collaborationFixture{a: f.a, ctx: f.ctx, p: f.p, t: t}

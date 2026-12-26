@@ -14,13 +14,12 @@ func recheckWorkspaceTurn(ctx context.Context, t *sql.Tx) {
 }
 
 const (
-	externalMemoryAudience = "external"
-	originOwner            = "owner_workbench"
-	originIM               = "external_im"
-	originWebhook          = "external_webhook"
-	originSchedule         = "schedule"
-	originMemory           = "memory_upkeep"
-	originBusinessEvent    = "business_event"
+	originOwner         = "owner_workbench"
+	originIM            = "external_im"
+	originWebhook       = "external_webhook"
+	originSchedule      = "schedule"
+	originMemory        = "memory_upkeep"
+	originBusinessEvent = "business_event"
 )
 
 func validRootOrigin(origin string) bool {
@@ -54,13 +53,12 @@ func (c callContext) origin() string {
 // is not a principal. In particular neither a blank mode nor an owner-looking
 // root on a forwarded message is a grant.
 type turnPass struct {
-	mode, audience                                 string
-	direct, internal, workspace, execute, original bool
-	bound, upkeep, readOnly                        bool
+	mode                                                string
+	direct, internal, workspace, execute, bound, upkeep bool
 }
 
 func (c callContext) pass() turnPass {
-	p := turnPass{mode: "none", audience: externalMemoryAudience}
+	p := turnPass{mode: "none"}
 	if c.External || c.IM || c.RootOrigin != "" && !validRootOrigin(c.RootOrigin) {
 		return p
 	}
@@ -69,23 +67,21 @@ func (c callContext) pass() turnPass {
 	switch {
 	case c.IngressID != "":
 		if p.bound && c.WorkspaceWriteMode == "ingress" {
-			p.mode, p.audience = "ingress", originOwner
+			p.mode = "ingress"
 			p.execute = c.TrustMode == requireApproval || c.TrustMode == fullTrust
-			p.original = c.TrustMode == fullTrust && c.SourceMessageID == c.IngressID
-			p.readOnly = !p.original
 		}
 	case c.Permission == "memory_upkeep" && c.origin() == originMemory && !background && c.Turn != "":
-		p.upkeep, p.audience = true, originMemory
+		p.upkeep = true
 	case c.Permission == "full" && c.origin() == originOwner && !background && (c.WorkspaceWriteMode == "" || c.WorkspaceWriteMode == "none"):
-		p.workspace, p.readOnly, p.audience = true, true, originOwner
+		p.workspace = true
 	case p.bound && c.WorkspaceWriteMode == "wait_once" && c.Collaboration && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.Kind == c.WorkspaceWriteMode:
 		p.mode, p.internal, p.execute = c.WorkspaceWriteMode, true, true
 	case p.bound:
 		p.direct = !background && c.RootOrigin == originOwner && c.WorkspaceWriteMode == "direct"
 		if p.direct || c.WorkspaceWriteMode == "continuation" &&
 			(c.Collaboration && c.RootOrigin == originOwner || c.Scheduled && c.RootOrigin == originSchedule) {
-			p.mode, p.audience = c.WorkspaceWriteMode, originOwner
-			p.internal, p.workspace, p.execute, p.original = true, true, true, p.direct
+			p.mode = c.WorkspaceWriteMode
+			p.internal, p.workspace, p.execute = true, true, true
 		}
 	}
 	return p
@@ -175,7 +171,7 @@ func (c callContext) workspaceLive(ctx context.Context, q querier) bool {
              WHERE w.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND w.activity_id=$6 AND w.event_type='wait.claimed' AND i.status IN `+taskActive+")", append(c.liveArgs(), c.host.card.Collaboration)...)
 	case "continuation":
 		origin, kind, _ := continuationSource(ctx, q, c)
-		return origin == c.RootOrigin && (kind == "device_result") == c.AllowOwnerWorkerMemorySave
+		return origin == c.RootOrigin && (kind == "device_result") == c.DeviceReceipt
 	case "direct":
 		return exists(ctx, q, "SELECT"+activeSession+" AND "+workbenchSession, c.liveArgs()...)
 	}
@@ -190,7 +186,7 @@ func requireWorkspaceTurn(ctx context.Context, q querier, c callContext) {
 }
 
 func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
-	call.AllowOwnerWorkerMemorySave = false
+	call.DeviceReceipt = false
 	call.RootOrigin, call.WorkspaceWriteMode = call.origin(), "none"
 	if !call.pass().bound || bindIngress(ctx, t, call) {
 		return
@@ -207,7 +203,7 @@ func admitWorkspaceOrigin(ctx context.Context, t *sql.Tx, call *callContext) {
 		}
 		call.RootOrigin, call.WorkspaceWriteMode = origin, "continuation"
 		if call.pass().internal {
-			call.AllowOwnerWorkerMemorySave = kind == "device_result"
+			call.DeviceReceipt = kind == "device_result"
 			call.TaskID, call.SourceTaskID = task, task
 		}
 		return

@@ -105,21 +105,20 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 		k.stopNight(m.BotID)
 		return
 	}
-	page, e := p.read("")
-	if e != nil || !p.safe(*page.Content) {
+	night := &checkpoint{pending.day, out.Next}
+	a, page, e := p.beginMemory(m.RequestID, m.RequestID, night)
+	if e != nil {
 		k.stopNight(m.BotID)
 		return
 	}
 	pending.deadline = time.Now().Add(10 * time.Minute)
 	ctx, cancel := context.WithDeadline(k.ctx, pending.deadline)
 	pending.cancel = cancel
-	night := &checkpoint{pending.day, out.Next}
-	a := newMemoryTurn(p, m.RequestID, m.RequestID, *page.Content, night)
 	d := protocol.TurnStartPayload{TurnEngine: *out.Chat, Origin: "memory_upkeep", MemoryMode: "read_write", AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}, ExpiresAt: pending.deadline, Input: marshal(map[string]any{"date": pending.day, "messages": messages, "closures": closures})}
 	memoryTools(&d)
 	d.MemoryRules += nightRules
 	k.wg.Go(func() {
-		text, err := k.runtime.Run(ctx, d, *page.Content, nil, func(string) {}, func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
+		text, err := k.runtime.Run(ctx, d, page, nil, func(string) {}, func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
 			if ctx.Err() != nil || !protocol.IsMemoryTool(v.Tool) {
 				return protocol.ToolResultPayload{}, os.ErrPermission
 			}
@@ -134,7 +133,9 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 		if err != nil || ctx.Err() != nil || !k.idle(m.BotID) || strings.TrimSpace(text) == "" {
 			return
 		}
-		if changed, _ := p.commit(ctx, m.RequestID, a.changes, night); changed != nil {
+		if changed, err := p.commit(ctx, m.RequestID, a.changes, night); err != nil {
+			a.failed(err)
+		} else if changed != nil {
 			k.reply(m, protocol.MemoryChanged, struct{}{})
 		}
 	})

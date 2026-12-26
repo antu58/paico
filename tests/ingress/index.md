@@ -2,7 +2,7 @@
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
 
-覆盖派派名下的飞书、企业微信与双向 Webhook 外部连接器配置、签名入站、信任模式边界（`require_approval` / `bot_judged` / `full_trust`）、同投递防重放、原卡竞答审批、密钥与长期记忆隔离以及仅在真终态向原目标回发安全结论。
+覆盖派派名下的飞书、企业微信与双向 Webhook 外部连接器配置、签名入站、信任模式边界（`require_approval` / `bot_judged` / `full_trust`）、同投递防重放、原卡竞答审批、密钥隔离与准入后记忆读写以及仅在真终态向原目标回发安全结论。
 
 ## 专属前置
 

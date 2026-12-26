@@ -85,7 +85,7 @@ func TestToolGrantCeiling(t *testing.T) {
 			[]string{"remember_fact", "forget_fact"}, []string{"save_memory", "create_skill"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := map[string]any{"has_connectors": true, "is_main": true, "internal_chat": true, "memory_audience": originOwner, "owner_memory_write": true, "search_restricted": false}
+			payload := map[string]any{"has_connectors": true, "is_main": true, "internal_chat": true, "search_restricted": false}
 			c := tc.call
 			c.issueTools(payload)
 			names := payload["allowed_tools"].([]string)

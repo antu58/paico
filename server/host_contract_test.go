@@ -91,13 +91,15 @@ func TestMemoryUpdateHistory(t *testing.T) {
 	f, _, _ := personalFixture(t)
 	db, ctx, user := f.a.db, f.ctx, f.p.UserID
 	frame := protocol.Message{RequestID: id(), BotID: f.bots[0], SessionID: f.origin, TurnID: f.turn}
+	var l hostLink
 	publish := func(payload string) {
 		frame.Payload = json.RawMessage(payload)
-		tx(ctx, db, func(q *sql.Tx) { recordMemoryUpdate(ctx, q, user, frame) })
+		tx(ctx, db, func(q *sql.Tx) { l.recordMemoryUpdate(ctx, q, user, frame) })
 	}
 	const payload = `{"added":1,"edited":1,"removed":2,"body":"private-marker","entry_id":"private-id"}`
 	publish(payload) // No committed reply.
 	exec(ctx, db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,created_at) VALUES($1,$2,$3,'assistant','reply',clock_timestamp())`, frame.RequestID, f.origin, f.turn)
+	l.memoryCommits.Store(memoryReceipt{frame.BotID, frame.SessionID, frame.TurnID, frame.RequestID, frame.HostEpoch}, struct{}{})
 	for _, raw := range []string{`{}`, `{"added":-1}`, `{"edited":17}`, `{"added":"x"}`} {
 		publish(raw)
 	}

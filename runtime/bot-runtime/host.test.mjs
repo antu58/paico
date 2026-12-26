@@ -7,6 +7,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import catalog from './actions/catalog.json' with {type:'json'};
 
+test('memory write contracts describe the host limits', () => {
+  for(const name of ['memory.remember','memory.forget']){
+    const contract = JSON.stringify(catalog[name]);
+    for(const rule of [/8192/,/bytes/i,/multi.line|multiline/i,/credential/i,/non-empty/i])assert.match(contract,rule);
+  }
+});
+
 const adapter = fileURLToPath(new URL('host.mjs', import.meta.url));
 const skip = process.platform === 'win32' || !process.version.startsWith('v24.');
 
@@ -42,12 +49,15 @@ const call={tool:tool==='mount_skill'?'skills.mount':'mcp_servers.create',args};
     assert.equal(result.status,0);
     assert.equal(JSON.parse(result.stdout.split('\n')[0]).tool,tool);
   }
-  const save = {tool:'memory.remember',args:{fact:'Weekly digest in Chinese'}};
+  const save = {tool:'memory.remember',args:{fact:'Weekly digest\n- in Chinese'}};
   const ok = run(save,{},'{"ok":true,"result":{"staged":true}}\n');
   assert.equal(ok.status, 0);
   const [local,...frames]=ok.stdout.trim().split('\n').map(JSON.parse);
   assert.equal(local.tool,'remember_fact');
   assert.deepEqual(local.args,save.args);
+  const invalid = run({...save,args:null},{},'{"ok":false,"code":"INVALID_ARGUMENT","result":{"message":"expected object"}}\n');
+  assert.equal(invalid.status,0);
+  assert.equal(JSON.parse(invalid.stdout.split('\n')[0]).args,null);
   assert.deepEqual(frames, [
     {type:'stream',text:'do'}, {type:'stream',text:'done'}, {type:'finish',text:'done'},
   ]);

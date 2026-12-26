@@ -65,7 +65,7 @@ func TestDispatchTask(t *testing.T) {
 				j, _ := f.claim()
 				switch mode {
 				case "continue", "keep":
-					readOnlyContinuation(f, j)
+					startContinuation(f, j)
 					if mode == "keep" {
 						f.action(f.sender, "tasks.update", map[string]any{"task_id": task, "status": "doing"}, 200)
 					} else {

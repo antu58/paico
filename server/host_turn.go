@@ -183,7 +183,7 @@ func (a *app) startHost(j *foregroundJob) {
 		started = true
 		return
 	}
-	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "read_only", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "none", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	x.call.Until = data.ExpiresAt
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -197,24 +197,33 @@ func (a *app) startHost(j *foregroundJob) {
 		data.Origin = x.call.origin()
 		mask := a.sourceMask(ctx, t, p.UserID)
 		message := a.searchRedact(mask.text(j.message))
-		if pass.original && message == j.message {
+		if pass.direct {
 			x.call.sourceGuard = &sourceGuard{}
-			data.MemoryMode = "read_write"
-		} else if pass.audience == externalMemoryAudience {
-			data.MemoryMode = "none"
 		}
-		hints := map[string]any{"owner_memory_write": data.MemoryMode == "read_write"}
+		hints := map[string]any{}
 		runtimeToolHints(ctx, t, hints, p.UserID, j.bot, j.session, j.turn)
 		if pass.direct && hints["internal_chat"] == true && hints["is_main"] != true {
 			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
 		}
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
+		if slices.Contains(data.AllowedTools, "remember_fact") {
+			data.MemoryMode = "read_write"
+			if message != j.message {
+				data.MemoryMode = "read_only"
+				data.AllowedTools = slices.DeleteFunc(data.AllowedTools, func(s string) bool { return s == "remember_fact" || s == "forget_fact" })
+			}
+		}
 		x.grant = data.AllowedTools
-		if x.call.AllowOwnerWorkerMemorySave && x.call.RootOrigin == originOwner {
+		if x.call.DeviceReceipt && x.call.RootOrigin == originOwner {
 			// Pin a device receipt to its own owner exchange, not the newest chat.
-			if evidence, ok := ownerMemoryEvidence(ctx, t, x.call); ok && evidence.dispatchTurn != "" && evidence.SourceMessageID == j.messageID {
-				message = a.handoffPrompt(ctx, t, x.call, message, evidence.dispatchTurn, true)
+			var dispatch string
+			err := t.QueryRowContext(ctx, `SELECT m.queue_input->>'activity_turn_id'
+ FROM workers w JOIN session_messages m ON (m.id,m.session_id)=(w.message_id,w.session_id)
+ WHERE w.user_id=$1 AND w.session_id=$2 AND w.id=$3 AND w.bot_id=$4 AND m.queue_input ? 'activity_turn_id'`, p.UserID, j.session, x.card.WorkerID, j.bot).Scan(&dispatch)
+			mustUnlessNoRows(err)
+			if dispatch != "" {
+				message = a.handoffPrompt(ctx, t, x.call, message, dispatch, true)
 			}
 		}
 		payload := map[string]any{"message": message}
@@ -369,8 +378,9 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 				l.mu.Unlock()
 				if ok {
 					result.MessageID = message
+					result.MemoryWrite = message != "" && slices.Contains(x.grant, "remember_fact")
 				}
-				n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+				n.commitTurn(m, result)
 			}
 			return
 		}
@@ -399,7 +409,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 				result.MemoryWrite = err == nil && a.sourceMask(ctx, a.db, p.UserID).text(body) == body
 			}
 		}
-		n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+		n.commitTurn(m, result)
 	}
 }
 

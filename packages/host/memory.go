@@ -26,12 +26,14 @@ import (
 )
 
 const (
-	hot       = "MEMORY.md"
-	cold      = "memory/archive.md"
-	soul      = "SOUL.md"
-	stateFile = ".state.json"
-	tomb      = ".tombstones"
-	hotLimit  = 32 << 10
+	hot          = "MEMORY.md"
+	cold         = "memory/archive.md"
+	soul         = "SOUL.md"
+	stateFile    = ".state.json"
+	tomb         = ".tombstones"
+	hotLimit     = 32 << 10
+	factLimit    = 8192
+	entryPattern = `m_[a-f0-9]{6,16}|[a-f0-9]{32}`
 )
 
 // The lifetime flock fences other host processes. mu serializes local turns,
@@ -340,21 +342,53 @@ func (p *primary) snapshot(body, deleted string) error {
 
 type fact struct{ id, date, body string }
 
-func (f fact) line() string { return "- [" + f.id + "] " + f.date + " " + f.body + "\n" }
+// Indent every continuation, including blank lines and apparent entry headers.
+func (f fact) line() string {
+	return "- [" + f.id + "] " + f.date + " " + strings.ReplaceAll(f.body, "\n", "\n  ") + "\n"
+}
 
-var factPattern = regexp.MustCompile(`^- \[(m_[a-f0-9]{6,16}|[a-f0-9]{32})\] (\d{4}-\d\d-\d\d) (.+)$`)
+var factPattern = regexp.MustCompile(`^- \[(` + entryPattern + `)\] (\d{4}-\d\d-\d\d) (.+)$`)
+var entryID = regexp.MustCompile(`^(` + entryPattern + `)$`)
+
+func factIndex(facts []fact) string {
+	var page strings.Builder
+	for _, f := range facts {
+		f.body, _, _ = strings.Cut(f.body, "\n")
+		if r := []rune(f.body); len(r) > 256 {
+			f.body = string(r[:256]) + "…"
+		}
+		page.WriteString(f.line())
+	}
+	return page.String()
+}
 
 func parseFacts(page string) ([]fact, error) {
 	var facts []fact
-	for line := range strings.Lines(page) {
-		parts := factPattern.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+	if page == "" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(page, "- ") {
+		return nil, os.ErrInvalid
+	}
+	for block := range strings.SplitSeq(strings.TrimSuffix(page[2:], "\n"), "\n- ") {
+		line, tail, _ := strings.Cut("- "+block, "\n")
+		parts := factPattern.FindStringSubmatch(line)
 		if parts == nil {
 			return nil, os.ErrInvalid
 		}
 		if _, err := time.Parse(time.DateOnly, parts[2]); err != nil {
 			return nil, err
 		}
-		facts = append(facts, fact{parts[1], parts[2], parts[3]})
+		body := parts[3]
+		if tail != "" {
+			for continuation := range strings.Lines(tail) {
+				if !strings.HasPrefix(continuation, "  ") {
+					return nil, os.ErrInvalid
+				}
+			}
+			body += "\n" + strings.ReplaceAll(tail[2:], "\n  ", "\n")
+		}
+		facts = append(facts, fact{parts[1], parts[2], body})
 	}
 	return facts, nil
 }
@@ -394,6 +428,7 @@ func (p *primary) read(entry string) (out protocol.MemoryResultPayload, err erro
 			return out, e
 		}
 		if entry == "" {
+			body = factIndex(facts)
 			out.Content = &body
 			out.ContentHash = checksum(body)
 			return out, nil
@@ -426,6 +461,8 @@ func safeEvidence(s string) bool {
 	return utf8.ValidString(s) && !strings.ContainsRune(s, 0) && !credential.MatchString(s)
 }
 func (p *primary) safe(s string) bool { return safeEvidence(s) && (p.unsafe == nil || !p.unsafe(s)) }
+
+var normalizeLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 var errConflict = errors.New("memory changed; read again before editing")
 var errForgotten = errors.New("forgotten memory")
@@ -466,7 +503,10 @@ func (p *primary) commit(ctx context.Context, operation string, changes []Change
 
 func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[string]string, metadata, error) {
 	m, err := p.meta()
-	if err != nil || !p.available() {
+	if err != nil {
+		return nil, m, err
+	}
+	if !p.available() {
 		return nil, m, os.ErrNotExist
 	}
 	now := time.Now()
@@ -511,12 +551,23 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		}
 	}
 	for i, c := range changes {
-		if !workerID.MatchString(c.Evidence) || !p.safe(c.Body) {
-			return nil, m, os.ErrPermission
+		if !workerID.MatchString(c.Evidence) {
+			return nil, m, memoryDenied("missing active memory evidence")
+		}
+		if !c.Forget {
+			c.Body = strings.TrimSpace(normalizeLF.Replace(c.Body))
+			switch {
+			case c.Body == "" || !utf8.ValidString(c.Body) || strings.ContainsRune(c.Body, 0):
+				return nil, m, invalidMemory("fact or replacement must be non-empty UTF-8 text without NUL")
+			case len(c.Body) > factLimit:
+				return nil, m, invalidMemory(fmt.Sprintf("fact or replacement exceeds %d UTF-8 bytes", factLimit))
+			case !p.safe(c.Body):
+				return nil, m, errSensitiveMemory
+			}
 		}
 		if c.Journal {
-			if night == nil || !strings.HasPrefix(c.Body, day[:7]) || len(c.Body) > 2048 || strings.ContainsAny(c.Body, "\r\n") {
-				return nil, m, os.ErrInvalid
+			if night == nil || c.Locked || !strings.HasPrefix(c.Body, day[:7]) || strings.Contains(c.Body, "\n") {
+				return nil, m, invalidMemory("journal requires upkeep, an unlocked single line and the current month")
 			}
 			name := "memory/journal/" + day[:7] + ".md"
 			body, ok := files[name]
@@ -527,11 +578,11 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 				}
 			}
 			parts := strings.SplitN(c.Body, " | ", 3)
-			if len(parts) != 3 || parts[1] == "" || parts[2] == "" || len(body)+len(c.Body) >= 128<<10 {
-				return nil, m, os.ErrInvalid
+			if _, err := time.Parse(time.DateOnly, parts[0]); err != nil || len(parts) != 3 || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
+				return nil, m, invalidMemory("journal requires YYYY-MM-DD | event | outcome")
 			}
-			if _, err := time.Parse(time.DateOnly, parts[0]); err != nil {
-				return nil, m, err
+			if len(body)+len(c.Body) >= 128<<10 {
+				return nil, m, memoryDenied("monthly journal exceeds 128 KiB")
 			}
 			if h := fingerprint(parts[2]); strings.Contains(deleted, h) || m.superseded(h, "") {
 				return nil, m, errForgotten
@@ -540,9 +591,6 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 				files[name] = body + c.Body + "\n"
 			}
 			continue
-		}
-		if !c.Forget && (strings.TrimSpace(c.Body) == "" || len(c.Body) > 2048 || strings.ContainsAny(c.Body, "\r\n")) {
-			return nil, m, os.ErrInvalid
 		}
 		if c.Entry == "" {
 			if c.Revision != 0 || c.Forget {
@@ -564,7 +612,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 			}
 			if c.Forget {
 				if night != nil {
-					return nil, m, os.ErrPermission
+					return nil, m, memoryDenied("upkeep cannot withdraw facts")
 				}
 				for _, h := range append(v.Hashes, fingerprint(facts[idx].body)) {
 					if !strings.Contains(deleted, h) {
@@ -580,7 +628,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 			}
 		}
 		if night != nil && c.Locked {
-			return nil, m, os.ErrPermission
+			return nil, m, memoryDenied("upkeep cannot lock facts")
 		}
 		f := fact{c.Entry, day, c.Body}
 		if err = remember(m, f, deleted, night); err != nil {
@@ -623,7 +671,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 func (m metadata) superseded(hash, restore string) bool {
 	for key, v := range m.Entries {
 		// Legacy imports list revisions newest first, native writes append.
-        if key != restore && len(v.Hashes) > 1 && slices.Contains(v.Hashes, hash) {
+		if key != restore && len(v.Hashes) > 1 && slices.Contains(v.Hashes, hash) {
 			return true
 		}
 	}
@@ -633,7 +681,7 @@ func (m metadata) superseded(hash, restore string) bool {
 func remember(m metadata, f fact, deleted string, night *checkpoint) error {
 	v := m.Entries[f.id]
 	if night != nil && v.Locked {
-		return os.ErrPermission
+		return memoryDenied("upkeep cannot change locked facts")
 	}
 	h := fingerprint(f.body)
 	restore := ""

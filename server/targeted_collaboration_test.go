@@ -15,7 +15,7 @@ func TestTaskHandoff(t *testing.T) {
 	if j.Bot != bot || !strings.Contains(j.Prompt, "版本交接") || !strings.Contains(j.Prompt, j.Task) {
 		t.Fatal(j.Prompt)
 	}
-	readOnlyContinuation(f, j)
+	startContinuation(f, j)
 	task := f.tool(f.sender, "create_task", map[string]any{"title": "交接验证"}, 201)
 	f.tool(f.sender, "update_task", map[string]any{"task_id": task["id"], "summary": "开始核对"}, 200)
 	f.send(f.sender, f.bots[2], map[string]any{"task_id": task["id"]}, 202)

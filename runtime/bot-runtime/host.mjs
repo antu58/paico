@@ -314,6 +314,7 @@ async function run({executable,script,turn,memory,codex}){
     if(!(op.targets?routes.length:turn.allowed_tools.includes(op.backend)))continue;
     const {description,required,anyOf,oneOf}=op;
     const properties={...op.properties};
+    if(name==='memory.remember'&&turn.origin!=='memory_upkeep')delete properties.journal;
     if(op.targets){
       const fields=new Set(['to','description',...routes.flatMap(r=>r.fields)]);
       if(!turn.allowed_tools.includes('list_secrets'))fields.delete('secret_refs');
@@ -379,8 +380,9 @@ async function run({executable,script,turn,memory,codex}){
       if(!tools.includes(call.tool)||call.tool==='use_action'||call.tool==='find_actions')throw new Failure('CLI_INVALID_TOOL');
     }
     if(call.tool==='remote.call'&&!/^mcp\.mcp_[a-f0-9]{32}\.[A-Za-z0-9_.-]{1,128}$/.test(call.args?.action))throw new Failure('CLI_INVALID_TOOL');
-    if(!call.args||typeof call.args!=='object'||Array.isArray(call.args))throw new Failure('CLI_INVALID_TOOL');
     const op=catalog[call.tool];
+    if(!['read_memory_index','remember_fact','forget_fact'].includes(op?.backend)&&
+       (!call.args||typeof call.args!=='object'||Array.isArray(call.args)))throw new Failure('CLI_INVALID_TOOL');
     if(op){
       call.tool=op.targets?routes.find(r=>typeof call.args.to==='string'&&new RegExp('^'+r.pattern+'$').test(call.args.to))?.backend:op.backend;
       if(!call.tool)throw new Failure('CLI_INVALID_TOOL');

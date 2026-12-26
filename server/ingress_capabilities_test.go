@@ -56,7 +56,7 @@ func admittedIM(t *testing.T, mode, goal string) (*collaborationFixture, callCon
 	if c.TrustMode != mode {
 		t.Fatal("wrong admission")
 	}
-	c.issueTools(map[string]any{"owner_memory_write": c.pass().original})
+	c.issueTools(map[string]any{})
 	c.sourceGuard = &sourceGuard{}
 	f := &collaborationFixture{a: a, p: im.p, t: t, ctx: ctx, origin: j.Session, turn: j.Turn, sender: digest(id())}
 	a.calls[f.sender] = c
@@ -102,6 +102,10 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 			j, child := f.claim()
 			if j.ID != key {
 				t.Fatal("wrong derived turn")
+			}
+			start, _, _ := f.a.startTestCard(t, j)
+			if start.MemoryMode != "read_write" || !slices.Contains(start.AllowedTools, "remember_fact") || slices.Contains(start.AllowedTools, "save_secret") {
+				t.Fatal("wrong derived memory grant")
 			}
 			derived := f.a.calls[child]
 			derived.Collaboration, derived.Scheduled, derived.SourceMessageID = true, true, j.ID
@@ -231,8 +235,7 @@ func TestPrivateIMSecretGuard(t *testing.T) {
 	}
 }
 
-// Exercise the actual callback issued to a foreground turn. A private read,
-// a memory edit, and a credential-bearing dispatch are three distinct grants.
+// Admitted turns share host-local memory; dispatch and secrets remain separately scoped.
 func TestIngressMemoryAndSecretGrants(t *testing.T) {
 	for _, mode := range []string{requireApproval, botJudged, fullTrust} {
 		t.Run(mode, func(t *testing.T) {
@@ -287,14 +290,14 @@ func TestIngressMemoryAndSecretGrants(t *testing.T) {
 			if job == nil || job.Session != session {
 				t.Fatal("missing admitted job")
 			}
-			canWrite, canExecute := mode == fullTrust, mode != botJudged
+			canExecute := mode != botJudged
 			start, token, finish := a.startTestCard(t, job)
 			in := struct {
 				Token string
 				Tools []string
 			}{token, start.AllowedTools}
-			if job.hostJob.host.call.TrustMode != mode || len(start.History) != 0 || start.MemoryMode != map[bool]string{true: "read_write", false: "read_only"}[canWrite] ||
-				slices.Contains(in.Tools, "remember_fact") != canWrite || slices.Contains(in.Tools, "forget_fact") != canWrite || slices.Contains(in.Tools, "list_secrets") || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
+			if job.hostJob.host.call.TrustMode != mode || len(start.History) != 0 || start.MemoryMode != "read_write" ||
+				!slices.Contains(in.Tools, "remember_fact") || !slices.Contains(in.Tools, "forget_fact") || slices.Contains(in.Tools, "list_secrets") || slices.Contains(in.Tools, "dispatch_worker") != canExecute {
 				t.Error("incorrect ingress projection")
 			}
 			if slices.Contains(in.Tools, "save_secret") || slices.Contains(in.Tools, "export_secret_card") {

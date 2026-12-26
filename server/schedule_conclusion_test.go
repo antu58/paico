@@ -10,7 +10,7 @@ import (
 func claimScheduleTurn(f *collaborationFixture) (*collaborationJob, string) {
 	f.t.Helper()
 	j, _ := f.claim()
-	readOnlyContinuation(f, j)
+	startContinuation(f, j)
 	probe := "schedule_turn_valid"
 	if j.Schedule == "" {
 		probe = "collaboration_turn_valid"

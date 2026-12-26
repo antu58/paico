@@ -302,6 +302,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				reply = chatModelReply{}
 			}
 			ok, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, true)
+			committed = replyID
 			if ok {
 				streamStatus = "completed"
 			}
@@ -331,6 +332,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			reply = chatModelReply{}
 		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
+		success := runErr == nil && (state == "running" || state == "done")
 		if state != "running" || blocked {
 			runErr = nil
 		}
@@ -366,6 +368,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		} else {
 			streamStatus = "failed"
 		}
+		if stored && success {
+			committed = firstConfigured(replyID, j.ID)
+		}
 		if state != "running" {
 			return
 		}
@@ -386,7 +391,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 	d.app.foregroundDispatcher().signal()
 	d.app.scheduler().signal()
 	d.signal()
-	return true, replyID
+	return true, committed
 }
 
 // Mirror settleCard's exact waiting chain. A receipt can publish only when

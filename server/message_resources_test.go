@@ -329,7 +329,7 @@ func TestMessageResourcePolicy(t *testing.T) {
 		case "device":
 			c.WorkspaceWriteMode = "continuation"
 			c.Collaboration = true
-			c.AllowOwnerWorkerMemorySave = true
+			c.DeviceReceipt = true
 		case "external":
 			c.External = true
 		case "ingress":

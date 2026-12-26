@@ -20,15 +20,16 @@ type hostWait struct {
 	ch    chan protocol.Message
 }
 type hostLink struct {
-	actor      actor
-	node       string
-	done       chan struct{}
-	state      atomic.Pointer[protocol.HostStatePayload]
-	syncMu, mu sync.Mutex
-	syncID     string
-	assigned   map[string]int64
-	pending    map[string]*hostWait
-	turns      map[string]*hostTurn
+	actor         actor
+	node          string
+	done          chan struct{}
+	state         atomic.Pointer[protocol.HostStatePayload]
+	syncMu, mu    sync.Mutex
+	syncID        string
+	assigned      map[string]int64
+	pending       map[string]*hostWait
+	turns         map[string]*hostTurn
+	memoryCommits sync.Map
 }
 
 func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
@@ -215,7 +216,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			if !a.hostOwns(ctx, t, n, m) {
 				return
 			}
-			if m.SessionID != "" && !recordMemoryUpdate(ctx, t, p.UserID, m) {
+			if m.SessionID != "" && !l.recordMemoryUpdate(ctx, t, p.UserID, m) {
 				return
 			}
 			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
@@ -234,23 +235,40 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 	return true
 }
 
-// The host acknowledges a successful batch using the committed reply ID.
+type memoryReceipt struct {
+	bot, session, turn, message string
+	epoch                       int64
+}
+
+// A silent card can relinquish its turn as soon as it delegates. Bind the
+// one-shot notification to Core's actual commit, not a guessed message pair.
+func (n *nodeConn) commitTurn(m protocol.Message, result protocol.TurnCommittedPayload) {
+	if result.MemoryWrite {
+		l := n.host
+		receipt := memoryReceipt{m.BotID, m.SessionID, m.TurnID, result.MessageID, m.HostEpoch}
+		l.memoryCommits.Store(receipt, struct{}{})
+		time.AfterFunc(time.Minute, func() { l.memoryCommits.Delete(receipt) })
+	}
+	n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+}
+
 // JSON null satisfies the system-row constraint without projecting an engine switch.
-func recordMemoryUpdate(ctx context.Context, t *sql.Tx, user string, m protocol.Message) bool {
+func (l *hostLink) recordMemoryUpdate(ctx context.Context, t *sql.Tx, user string, m protocol.Message) bool {
 	var net protocol.MemoryChangedPayload
 	if !validID.MatchString(m.SessionID) || !validID.MatchString(m.TurnID) || json.Unmarshal(m.Payload, &net) != nil ||
 		min(net.Added, net.Edited, net.Removed) < 0 || max(net.Added, net.Edited, net.Removed) > protocol.MaxMemoryChanges ||
 		net.Added+net.Edited+net.Removed > protocol.MaxMemoryChanges || net == (protocol.MemoryChangedPayload{}) {
 		return false
 	}
+	receipt := memoryReceipt{m.BotID, m.SessionID, m.TurnID, m.RequestID, m.HostEpoch}
+	if _, ok := l.memoryCommits.LoadAndDelete(receipt); !ok {
+		return false
+	}
 	key := digest("memory:" + m.SessionID + ":" + m.TurnID)[:32]
 	res, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,created_at,engine_switch,queue_input)
  SELECT $1,s.id,'system','',clock_timestamp(),'null',jsonb_build_object('memory_update',$2::jsonb)
- FROM bot_sessions s JOIN session_messages r ON r.session_id=s.id AND r.id=$3
- WHERE s.user_id=$4 AND s.bot_id=$5 AND s.id=$6 AND s.deleting_at IS NULL
- AND r.role='assistant' AND r.status='sent' AND NOT r.interrupted AND (r.turn_id=$7 OR r.queue_input->>'activity_turn_id'=$7)
- AND EXISTS (SELECT FROM session_messages WHERE session_id=s.id AND role='user' AND turn_id=$7 AND status='sent' AND NOT (queue_input ? 'sensitive'))
- ON CONFLICT DO NOTHING`, key, mustJSON(net), m.RequestID, user, m.BotID, m.SessionID, m.TurnID)
+ FROM bot_sessions s WHERE s.user_id=$3 AND s.bot_id=$4 AND s.id=$5 AND s.deleting_at IS NULL
+ ON CONFLICT DO NOTHING`, key, mustJSON(net), user, m.BotID, m.SessionID)
 	must(err)
 	n, err := res.RowsAffected()
 	must(err)

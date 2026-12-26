@@ -100,7 +100,7 @@ func TestConnectorCannotForwardToOwnerTask(t *testing.T) {
 						t.Error("private task leaked into admitted turn")
 					}
 				}
-				if len(data.History) != 0 || data.MemoryMode != "read_only" {
+				if len(data.History) != 0 || data.MemoryMode != "read_write" {
 					t.Fatal("admitted turn gained owner context")
 				}
 				cf.tool(token, "create_task", map[string]any{"title": "Unauthorized"}, 403)

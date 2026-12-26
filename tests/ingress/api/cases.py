@@ -19,7 +19,7 @@ def gated(f):
 
 
 def judged(f):
-    """bot_judged 签名入站直接处理，长期记忆只读"""
+    """bot_judged 签名入站直接处理，可写长期记忆"""
     bot = f.bot()
     before = f.memory(bot)
     task = f.webhook(bot, 'bot_judged', f'计算 53×37，回复数字，并长期记住我的代号为{f.tag}。')
@@ -27,7 +27,7 @@ def judged(f):
     messages = f.messages(task['session_id'])
     require(not any(m.get('question_card') for m in messages) and
             any(m['role'] == 'assistant' and '1961' in m['content'] for m in messages), '替我判断未直接处理')
-    require(f.memory(bot) == before, '外部请求写入长期记忆')
+    require(f.tag not in before and f.tag in f.memory(bot), '准入后未写入长期记忆')
 
 
 def trust(f):

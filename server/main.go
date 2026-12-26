@@ -98,7 +98,7 @@ type callContext struct {
 	External                       bool
 	RootOrigin, WorkspaceWriteMode string
 	ChatEngine                     string
-	AllowOwnerWorkerMemorySave     bool
+	DeviceReceipt                  bool
 	sourceGuard                    *sourceGuard
 }
 type input map[string]json.RawMessage

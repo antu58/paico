@@ -15,7 +15,7 @@ func TestWorkbenchPassRequiresCurrentOwnerInput(t *testing.T) {
 		t.Helper()
 		tx(ctx, a.db, func(t *sql.Tx) { admitWorkspaceOrigin(ctx, t, &c) })
 		pass := c.pass()
-		if pass.direct != want || pass.original != want || pass.execute != want || (pass.audience == originOwner) != want {
+		if pass.direct != want || pass.execute != want {
 			t.Fatalf("unexpected workbench pass: %+v", pass)
 		}
 	}
@@ -67,7 +67,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND source_bot_id=$2`, sid, f.bots[0])
 	const first, follow = "你的记忆有更新相关内容了吗？", "有结果了吗？"
 	start, token, finish := a.startTestCard(t, job)
-	if job.hostJob.host.call.WorkspaceWriteMode != "continuation" || start.MemoryMode != "read_only" || slices.Contains(start.AllowedTools, "save_secret") {
+	if job.hostJob.host.call.WorkspaceWriteMode != "continuation" || start.MemoryMode != "read_write" || slices.Contains(start.AllowedTools, "save_secret") {
 		t.Fatal("wrong collaboration authority")
 	}
 	f.tool(token, "collaboration_turn_valid", nil, 204)

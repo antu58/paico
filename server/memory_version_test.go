@@ -18,7 +18,7 @@ func TestRejectSensitiveMemoryWrites(t *testing.T) {
 	}
 }
 
-func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
+func TestMemoryIngressBoundToActiveTurn(t *testing.T) {
 	im := newIMFixture(t)
 	f := collaborationFixture{t: t, ctx: im.ctx, a: im.a, p: im.p}
 	event := im.external("feishu", "group")
@@ -26,7 +26,7 @@ func TestMemoryReadOnlyIngressBoundToActiveTurn(t *testing.T) {
 	im.submit(event, "查阅")
 	job, _ := f.claim()
 	data, key, _ := f.a.startTestCard(t, job)
-	if data.MemoryMode != "read_only" || len(data.History) > 0 || strings.Contains(string(data.Input), "project_notes") {
+	if data.MemoryMode != "read_write" || len(data.History) > 0 || strings.Contains(string(data.Input), "project_notes") {
 		t.Fatal("ingress exceeded grant")
 	}
 	f.tool(key, "read_memory_index", nil, 403)

@@ -389,16 +389,13 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 				}
 			}
 		} else if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
-			page, err := p.read("")
-			if err != nil || !p.safe(*page.Content) {
+			var err error
+			t.memory, content, err = p.beginMemory(m.TurnID, data.MessageID, nil)
+			if err != nil {
 				cancel()
 				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
 				return true
 			}
-			// A committed turn is not proof of model context continuity. Even
-			// a warm Pi process starts a fresh in-memory session per prompt.
-			content = *page.Content
-			t.memory = newMemoryTurn(p, m.TurnID, data.MessageID, content, nil)
 			if role, e := p.load(soul); e == nil && p.safe(role) {
 				data.Soul = role
 				t.memory.observe(role)
@@ -445,8 +442,12 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if v.Status != "succeeded" {
 				k.invalidate(m.BotID, m.SessionID)
 			}
-			if v.Status == "succeeded" && v.MemoryWrite && workerID.MatchString(v.MessageID) && t.memory != nil && len(t.memory.changes) > 0 {
-				if net, _ := p.commit(t.ctx, m.TurnID, t.memory.changes, nil); net != nil && *net != (protocol.MemoryChangedPayload{}) {
+			if a := t.memory; a != nil && len(a.changes) > 0 {
+				if v.Status != "succeeded" || !v.MemoryWrite || !workerID.MatchString(v.MessageID) {
+					a.failed(memoryDenied("memory commit not authorized"))
+				} else if net, err := p.commit(t.ctx, m.TurnID, a.changes, nil); err != nil {
+					a.failed(err)
+				} else if net != nil && *net != (protocol.MemoryChangedPayload{}) {
 					m.RequestID = v.MessageID
 					k.reply(m, protocol.MemoryChanged, *net)
 				}
@@ -553,7 +554,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 		if protocol.IsMemoryTool(v.Tool) {
 			if t.memory == nil || filter != nil {
-				return out, os.ErrPermission
+				return memoryFailure(memoryDenied("memory unavailable during credential handling"), len(v.Args), v.Tool != "read_memory_index"), nil
 			}
 			return t.memory.tool(v), nil
 		}

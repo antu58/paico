@@ -85,7 +85,7 @@ func TestDeviceReceiptTaskAttachment(t *testing.T) {
 			exec(ctx, db, "UPDATE workers SET status='succeeded',log_summary='核对完成' WHERE id=$1", worker)
 			exec(ctx, db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			j, _ := f.claim()
-			readOnlyContinuation(f, j)
+			startContinuation(f, j)
 			if c := f.a.calls[f.sender]; j.WorkerID != worker || c.SourceTaskID != j.Task || j.Task == "" || c.IngressID != "" {
 				t.Fatal("missing owner receipt task")
 			}

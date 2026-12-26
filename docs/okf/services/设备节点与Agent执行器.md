@@ -48,7 +48,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T19:25:30Z" }
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-26T03:19:43Z" }
 ---
 
 # 节点体系与生命周期
@@ -65,7 +65,7 @@ generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-25T19:25:30Z" }
 
 Pi 按可执行文件身份缓存版本和能力，不缓存授权。首次聊天启动 RPC，同账号、派派、会话、权限、模型档位和工作区才可复用；每次推理使用独立上下文。节点最多保留两个进程，默认空闲 12 分钟回收。只常驻核心契约，其余已授权动作按名称经 `find_actions` 查询。完整成功正文可在 `message_end` 发布，工具请求需等成功终态且仍受原授权约束。[^host]
 
-对话记忆由宿主暂存，Core 持久化回复后复核来源。只有当前连接、归属、会话、轮次和请求全部匹配，且 `turn.committed` 成功、带消息 ID 和 `memory_write:true` 时，宿主才按原消息证据提交。该字段缺失、撤权、取消或超时均不写。设备回执只读，不能将设备输出用作主人证据。[^host]
+对话记忆由宿主暂存，Core 持久化回复或任务卡后确认。只有当前连接、归属、会话、轮次和请求全部匹配，且 `turn.committed` 成功、带消息或任务卡 ID 和 `memory_write:true` 时，宿主才按原消息证据提交。该字段缺失、撤权、取消或超时均不写。设备回执可更新记忆，但设备输出不是授权。[^host]
 
 派派协作将可执行或协同的终端统一呈现为**「设备 / Devices」**（内部节点模型），设备登录即自动加入账户列表，并经 [工作台事件广播与通知服务](工作台事件广播与通知服务.md) 同步给同账号其他在线端：[^devices][^notify]
 

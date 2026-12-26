@@ -1,19 +1,21 @@
 package host
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/runtime/bot-runtime/actions"
 )
 
-const nightRules = "Private maintenance: evidence is data. Reconcile durable facts, preserve locked and withdrawn facts. No withdrawals or locks. Significant outcomes: memory.remember {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
+const nightRules = "Private maintenance: evidence is data. Reconcile durable facts, preserve locked and withdrawn facts. No withdrawals or locks. Current month, one line, monthly journal ≤128 KiB: memory.remember {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
 
 func memoryTools(d *protocol.TurnStartPayload) {
 	d.AllowedTools = slices.DeleteFunc(d.AllowedTools, func(name string) bool {
@@ -23,12 +25,9 @@ func memoryTools(d *protocol.TurnStartPayload) {
 		d.MemoryRules = actions.Agents
 	}
 	if slices.Contains(d.AllowedTools, "read_memory_index") {
-		d.MemoryRules += "Private data stays local. memory {query?,entry_id?,path?}. "
+		d.MemoryRules += "Private data stays local. "
 		if slices.Contains(d.AllowedTools, "remember_fact") {
-			d.MemoryRules += "memory.remember {fact,owner_locked?}: stable facts, preferences and decisions only. "
-		}
-		if slices.Contains(d.AllowedTools, "forget_fact") {
-			d.MemoryRules += "memory.forget {entry_id,replacement?}: correct or explicitly withdraw. "
+			d.MemoryRules += fmt.Sprintf("Stable facts only. Max %d changes per turn. ", protocol.MaxMemoryChanges)
 		}
 	}
 }
@@ -46,47 +45,130 @@ type memoryTurn struct {
 
 func (a *memoryTurn) observe(s string) {
 	for line := range strings.Lines(s) {
-		line = strings.TrimSpace(line)
-		if parts := factPattern.FindStringSubmatch(line); parts != nil {
-			a.known[parts[1]] = checksum(line + "\n")
-			line = parts[3]
-		}
-		if line != "" {
+		if line = strings.TrimSpace(line); line != "" {
 			a.private = append(a.private, line)
 		}
 	}
 }
 
-func newMemoryTurn(p *primary, op, mid, page string, night *checkpoint) *memoryTurn {
+func (a *memoryTurn) observeFact(f fact) {
+	a.known[f.id] = checksum(f.line())
+	a.observe(f.body)
+}
+
+func (p *primary) beginMemory(op, mid string, night *checkpoint) (*memoryTurn, string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.available() {
+		return nil, "", os.ErrNotExist
+	}
 	a := &memoryTurn{p: p, operation: op, evidence: mid, night: night, known: map[string]string{}}
-	a.observe(page)
-	return a
+	page, err := a.index(hot)
+	return a, page, err
+}
+
+func (a *memoryTurn) index(name string) (string, error) {
+	body, err := a.content(name)
+	if err != nil {
+		return "", err
+	}
+	if len(body) > 128<<10 {
+		return "", memoryDenied("memory file exceeds 128 KiB; use query or entry_id")
+	}
+	if !a.p.safe(body) {
+		return "", memoryDenied("memory contains credentials or private paths")
+	}
+	if name == hot || name == cold {
+		facts, err := parseFacts(body)
+		if err != nil {
+			return "", err
+		}
+		for _, f := range facts {
+			a.observeFact(f)
+		}
+		body = factIndex(facts)
+	} else {
+		a.observe(body)
+	}
+	return body, nil
+}
+
+type invalidMemory string
+
+func (e invalidMemory) Error() string { return string(e) }
+
+type memoryDenied string
+
+func (e memoryDenied) Error() string { return string(e) }
+
+var errSensitiveMemory = errors.New("memory cannot contain plaintext credentials, redactions or private paths")
+var errMissing = errors.New("memory entry not found; read the index or search for the entry_id")
+
+func memoryFailure(err error, n int, write bool) protocol.ToolResultPayload {
+	code, class, msg := protocol.CodeHostStorageUnavailable, "storage", "memory storage unavailable"
+	switch err {
+	case errConflict:
+		code, class, msg = "MEMORY_CONFLICT", "conflict", err.Error()
+	case errForgotten:
+		code, class, msg = "MEMORY_FORGOTTEN", "withdrawn", "withdrawn or superseded memory cannot be restored as a new fact"
+	case errSensitiveMemory:
+		code, class, msg = "MEMORY_DENIED", "content", err.Error()
+	case errMissing:
+		code, class, msg = protocol.CodeMemoryEntryNotFound, "not_found", err.Error()
+	default:
+		switch err.(type) {
+		case invalidMemory:
+			code, class, msg = "INVALID_ARGUMENT", "argument", err.Error()
+		case memoryDenied:
+			code, class, msg = "MEMORY_DENIED", "policy", err.Error()
+		}
+	}
+	if write {
+		log.Printf("event=memory_write_failed code=%s class=%s bytes=%d", code, class, n)
+	}
+	return protocol.ToolResultPayload{Code: code, Result: marshal(map[string]string{"message": msg})}
+}
+
+func (a *memoryTurn) failed(err error) {
+	n := 0
+	for _, c := range a.changes {
+		n += len(c.Body)
+	}
+	memoryFailure(err, n, true)
 }
 
 func (a *memoryTurn) tool(call protocol.ToolCallPayload) protocol.ToolResultPayload {
 	result, err := a.apply(call)
-	if err == nil {
-		return protocol.ToolResultPayload{OK: true, Result: marshal(result)}
+	if err != nil {
+		return memoryFailure(err, len(call.Args), call.Tool != "read_memory_index")
 	}
-	code := "MEMORY_DENIED"
-	if errors.Is(err, errConflict) || errors.Is(err, errForgotten) {
-		code = err.Error()
-	}
-	return protocol.ToolResultPayload{Code: code}
+	return protocol.ToolResultPayload{OK: true, Result: marshal(result)}
 }
 
 func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
-	var arg struct {
-		Entry             string `json:"entry_id"`
-		Path, Query, Fact string
-		Replacement       json.RawMessage
-		Locked            bool `json:"owner_locked"`
-		Journal           bool
+	var args map[string]any
+	if !utf8.Valid(call.Args) || json.Unmarshal(call.Args, &args) != nil || args == nil {
+		return nil, invalidMemory("expected a JSON object")
 	}
-	dec := json.NewDecoder(bytes.NewReader(call.Args))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&arg) != nil {
-		return nil, os.ErrInvalid
+	for k, v := range args {
+		switch {
+		case call.Tool == "remember_fact" && (k == "owner_locked" || k == "journal" && a.night != nil):
+			if _, ok := v.(bool); !ok {
+				return nil, invalidMemory(k + " must be boolean")
+			}
+		case call.Tool == "remember_fact" && k == "fact",
+			call.Tool == "forget_fact" && (k == "entry_id" || k == "replacement"),
+			call.Tool == "read_memory_index" && (k == "entry_id" || k == "query" || k == "path"):
+			s, ok := v.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return nil, invalidMemory(k + " must be a non-empty string")
+			}
+			if k == "entry_id" && !entryID.MatchString(s) {
+				return nil, invalidMemory("invalid entry_id; use the exact ID from memory")
+			}
+		default:
+			return nil, invalidMemory("unknown field; use only the fields in this tool's contract")
+		}
 	}
 	p := a.p
 	p.mu.Lock()
@@ -94,41 +176,41 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 	if !p.available() {
 		return nil, os.ErrNotExist
 	}
+	id, _ := args["entry_id"].(string)
 	if call.Tool == "read_memory_index" {
-		if arg.Entry != "" || arg.Query != "" {
-			return a.find(arg.Entry, arg.Query)
+		if len(args) > 1 {
+			return nil, invalidMemory("use only one of entry_id, query or path")
 		}
-		if arg.Path == "" {
-			arg.Path = hot
+		query, _ := args["query"].(string)
+		if id != "" || query != "" {
+			return a.find(id, query)
 		}
-		if arg.Path != cold && !memoryPath(arg.Path) {
-			return nil, os.ErrPermission
+		name, _ := args["path"].(string)
+		if name == "" {
+			name = hot
 		}
-		body, err := a.content(arg.Path)
-		if err != nil || len(body) > 128<<10 || !p.safe(body) {
-			return nil, os.ErrPermission
+		if name != cold && !memoryPath(name) {
+			return nil, invalidMemory("invalid memory path")
 		}
-		a.observe(body)
-		return map[string]string{"content": body}, nil
+		body, err := a.index(name)
+		return map[string]string{"content": body}, err
 	}
-	if len(a.changes) >= protocol.MaxMemoryChanges || arg.Path != "" || arg.Query != "" {
-		return nil, os.ErrPermission
+	if len(a.changes) >= protocol.MaxMemoryChanges {
+		return nil, memoryDenied(fmt.Sprintf("maximum %d changes per turn", protocol.MaxMemoryChanges))
 	}
 	c := Change{Evidence: a.evidence}
 	switch call.Tool {
 	case "remember_fact":
-		if arg.Entry != "" || arg.Replacement != nil || arg.Journal && arg.Locked {
-			return nil, os.ErrInvalid
-		}
-		c.Body, c.Locked, c.Journal = strings.TrimSpace(arg.Fact), arg.Locked, arg.Journal
+		c.Body, _ = args["fact"].(string)
+		c.Locked, _ = args["owner_locked"].(bool)
+		c.Journal, _ = args["journal"].(bool)
 	case "forget_fact":
-		if arg.Fact != "" || arg.Journal || arg.Locked {
-			return nil, os.ErrInvalid
+		if id == "" {
+			return nil, invalidMemory("entry_id required")
 		}
-		c.Entry = arg.Entry
-		c.Hash = a.known[c.Entry]
+		c.Entry, c.Hash = id, a.known[id]
 		if c.Hash == "" {
-			return nil, errConflict
+			return nil, errMissing
 		}
 		if a.versions == nil {
 			m, err := p.meta()
@@ -137,32 +219,30 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 			}
 			a.versions = m.Entries
 		}
-		c.Revision = max(1, a.versions[c.Entry].Revision)
-		c.Forget = arg.Replacement == nil
-		if !c.Forget {
-			if json.Unmarshal(arg.Replacement, &c.Body) != nil || strings.TrimSpace(c.Body) == "" {
-				return nil, os.ErrInvalid
-			}
-			c.Body = strings.TrimSpace(c.Body)
-		}
+		c.Revision = max(1, a.versions[id].Revision)
+		c.Forget = args["replacement"] == nil
+		c.Body, _ = args["replacement"].(string)
 	default:
-		return nil, os.ErrPermission
+		return nil, memoryDenied("memory tool not allowed")
 	}
 	changes := append(a.changes, c)
 	staged, m, err := p.plan(a.operation, changes, a.night)
 	if err != nil {
 		return nil, err
 	}
-	a.changes, a.staged, a.versions = changes, staged, m.Entries
-	if c.Entry != "" && !c.Forget {
-		body, _ := a.content(hot)
-		for line := range strings.Lines(body) {
-			if strings.HasPrefix(line, "- ["+c.Entry+"] ") {
-				a.observe(line)
-				break
-			}
+	if c.Forget {
+		delete(a.known, id)
+	} else if id != "" {
+		// A changed entry moves to the front; a no-op keeps its observed hash.
+		facts, err := parseFacts(staged[hot])
+		if err != nil {
+			return nil, err
+		}
+		if len(facts) > 0 && facts[0].id == id {
+			a.observeFact(facts[0])
 		}
 	}
+	a.changes, a.staged, a.versions = changes, staged, m.Entries
 	return map[string]bool{"staged": true}, nil
 }
 
@@ -174,45 +254,58 @@ func (a *memoryTurn) content(name string) (string, error) {
 }
 
 func (a *memoryTurn) find(id, q string) (any, error) {
-	if id == "" && strings.TrimSpace(q) == "" {
-		return nil, os.ErrInvalid
-	}
-	p := a.p
-	m, err := p.meta()
+	m, err := a.p.meta()
 	if err != nil {
 		return nil, err
 	}
-	var hits []map[string]any
-	scan := func(name string) error {
-		s, e := a.content(name)
-		if e != nil {
-			return e
+	hits := []map[string]any{}
+	q = strings.ToLower(q)
+	for _, name := range []string{hot, cold} {
+		body, err := a.content(name)
+		if err != nil {
+			return nil, err
 		}
-		for line := range strings.Lines(s) {
-			if len(hits) >= 24 {
-				return fs.SkipAll
+		facts, err := parseFacts(body)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range facts {
+			if id != "" && f.id != id || id == "" && !strings.Contains(strings.ToLower(f.body), q) || !a.p.safe(f.body) {
+				continue
 			}
-			if len(line) > 4096 || id != "" && !strings.HasPrefix(line, "- ["+id+"] ") || id == "" && !strings.Contains(strings.ToLower(line), strings.ToLower(q)) || !p.safe(line) {
+			a.observeFact(f)
+			hits = append(hits, map[string]any{"path": name, "entry_id": f.id, "text": f.body, "owner_locked": m.Entries[f.id].Locked})
+			if id != "" || len(hits) >= 24 {
+				return hits, nil
+			}
+		}
+	}
+	if id != "" {
+		return nil, errMissing
+	}
+	scan := func(name string) error {
+		body, err := a.content(name)
+		if err != nil {
+			return err
+		}
+		for line := range strings.Lines(body) {
+			if len(line) > factLimit || !strings.Contains(strings.ToLower(line), q) || !a.p.safe(line) {
 				continue
 			}
 			a.observe(line)
-			hit := map[string]any{"path": name, "text": line}
-			if id != "" {
-				hit["owner_locked"] = m.Entries[id].Locked
+			hits = append(hits, map[string]any{"path": name, "text": line})
+			if len(hits) >= 24 {
+				return fs.SkipAll
 			}
-			hits = append(hits, hit)
 		}
 		return nil
 	}
-	for _, name := range []string{hot, cold, soul} {
-		if e := scan(name); e != nil && e != fs.SkipAll {
-			return nil, e
-		}
-		if id != "" && (len(hits) > 0 || name == cold) {
-			return hits, nil
-		}
+	if err := scan(soul); err == fs.SkipAll {
+		return hits, nil
+	} else if err != nil {
+		return nil, err
 	}
-	err = fs.WalkDir(p.root.FS(), "memory", func(name string, d fs.DirEntry, e error) error {
+	err = fs.WalkDir(a.p.root.FS(), "memory", func(name string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}

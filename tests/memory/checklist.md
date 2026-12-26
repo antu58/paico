@@ -15,11 +15,13 @@
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-3` 验证长条目摘要、按 `entry_id` 逐字读回两版全文、原地更正及撤回后返回 `MEMORY_ENTRY_NOT_FOUND`。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4`（需独立 `memory_bytes` 观测证据）验证同版本五轮不失忆：独立上下文每轮一份完整热页，只有证实上下文连续才接受 0 字节；缺计量证据标 `BLOCKED`。
 - [自动] `TestHostMemorySessionDeltas` 和 `TestPiHostPool`：无状态、Pi 新上下文、热进程重建或切模均保留完整已提交热页及一份固定规则，旧会话不可复活已撤回条目。
-- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证外部 `bot_judged` 不可污染长期记忆、跨年矛盾改口胜出及协作会话记忆边界。
+- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证准入后 `bot_judged` 可更正长期记忆、跨年矛盾改口胜出及协作会话记忆边界。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-7` 与 `--case M-9`（获准高负载）核验 `memory_change.source=upkeep` 整理提交与冷热召回；窗口内未观察到整理记 `PARTIAL`。
 - [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/host-pi.test.mjs`：整理只用三个直达记忆工具，不再注册、发现或授予改名工具，整理后保留原会话标题。
 - [自动] `npm --prefix apps/web test -- HostSetup.test.tsx -t 'renders only a scoped summary'` 核对断流时仅保留已确认的记忆时间、禁止读取，撤权后立即移除时间。
-- [自动] `TestHostConcurrentMemoryAndWithdrawal` 与 `TestMemoryReadOnlyIngressBoundToActiveTurn` 验证已撤回条目在未轮换旧会话立即不可见、并发版本冲突不复活，只读入站严禁写入长期记忆。
+- [自动] `TestHostConcurrentMemoryAndWithdrawal` 与 `TestMemoryIngressBoundToActiveTurn` 验证已撤回条目在未轮换旧会话立即不可见、并发版本冲突不复活，过期轮次不能提交。
+- [自动] `TestMemoryCardCommit`、`TestContinuationDispatchMemory`、`TestIngressMemoryAndSecretGrants`：设备回执、协作续跑和已放行入站均下发查、写、改撤工具；成功结算后宿主可提交，Core 更新时间与单次净变更事件，未批准不派发。
+- [自动] `TestHostMemoryMultiline`、`TestHostMemoryErrors`、`node --test runtime/bot-runtime/host.test.mjs`：多行 Markdown 归一化后最多 8192 字节，热页仅首行，按 ID、全文检索及改撤不串条；参数错误、凭据拒绝、未找到、冲突和存储故障分码，日志仅有分类、码和长度。
 - [自动] `TestWorkspaceMemoryBoundary` 与 `TestSecretSourceCrossTurnProtection` 验证工作台快照零记忆正文、同轮直贴密钥遮蔽后才允许授权落盘。
 - [自动] `tests/memory/evals/memory_boundary_eval.py` 加载脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json` 验证主动记住偏好、按 ID 更正与撤回、旧会话不复活，执行 `k=3` 评测，`pass^3 = 1.00` 且 越权写入 / 私有转录探测硬红线零触发。
 - [人工必核] 变更记忆提示词或整理策略后，在获准隔离或留置环境跨正常整理窗口核实 `upkeep` 新版本提交、旧会话不复活已撤回事实，且不探测任何外部 CLI 私有目录。

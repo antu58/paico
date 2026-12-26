@@ -2,7 +2,7 @@
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
 
-覆盖派派个人长期记忆的跨会话遵守、老会话同步改口与遗忘、长条目按 ID 读全文与撤回、独立上下文完整投射、冷热分层与整理（`upkeep`）、外部入站与协作会话只读边界以及记忆行为轨迹评测。记忆只按已提交版本同步，不探测外部 CLI 私有转录。
+覆盖派派个人长期记忆的跨会话遵守、老会话同步改口与遗忘、长条目按 ID 读全文与撤回、独立上下文完整投射、冷热分层与整理（`upkeep`）、准入后入站与协作会话读写以及记忆行为轨迹评测。记忆只按已提交版本同步，不探测外部 CLI 私有转录。
 
 ## 专属前置
 
@@ -19,7 +19,7 @@
 | 记忆编号套件 `M-1`–`M-10` | `python3 tests/run.py api --suite memory --dry-run`（定义见 `tests/memory/api/cases.py`，单条如 `--case M-3`） | 核对跨会话遵守、按 ID 读全文与撤回、续聊记忆投射、整理召回与协作记忆 |
 | 压缩后固定锚点 | `go test -race -count=1 ./packages/host -run '^TestContext(Anchors\|Prefix)$'` | 独立宿主目录重建和已提交热页 |
 | 更正与撤回防复活 | `go test -race ./packages/host -run 'TestP1Memory\|TestHostMemoryNet'` | 合成会话快照与整理在隔离目录回放 |
-| 记忆边界 AI 轨迹评测 | `python3 tests/memory/evals/memory_boundary_eval.py --replay`（脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json`） | 验证主动记住、按 ID 更正、撤回与 `bot_judged` 写入硬红线零触发、撤回条目不可复活及 `pass^3` |
+| 记忆边界 AI 轨迹评测 | `python3 tests/memory/evals/memory_boundary_eval.py --replay`（脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json`） | 验证主动记住、按 ID 更正、撤回与 `bot_judged` 准入后写入、撤回条目不可复活及 `pass^3` |
 | 工作区与三工具 | `node --test runtime/bot-runtime/{host,host-pi,pi-rpc}.test.mjs` | 模板重建、顶层工具、只读与整理 |
-| 服务端记忆并发与边界单测 | `go test -race -count=1 ./packages/host ./server/... -run '^Test(HostSecretSourceCommitAndNightCursor\|ToolGrantCeiling\|HostConcurrentMemoryAndWithdrawal\|HostMemory.*\|HostNight\|HostLegacyMemory\|WorkspaceMemoryBoundary\|MemoryUpdateHistory\|MemoryUpdateSSEOnly\|MemoryReadOnlyIngressBoundToActiveTurn\|SecretSourceCrossTurnProtection)$'` | 核对并发版本冲突、撤回不复活、工作台零正文、只读入站与跨轮密钥保护 |
+| 服务端记忆并发与边界单测 | `go test -race -count=1 ./packages/host ./server/... -run '^Test(HostSecretSourceCommitAndNightCursor\|ToolGrantCeiling\|HostConcurrentMemoryAndWithdrawal\|HostMemory.*\|HostNight\|HostLegacyMemory\|WorkspaceMemoryBoundary\|MemoryUpdateHistory\|MemoryUpdateSSEOnly\|MemoryIngressBoundToActiveTurn\|MemoryCardCommit\|ContinuationDispatchMemory\|SecretSourceCrossTurnProtection)$'` | 核对并发版本冲突、撤回不复活、工作台零正文、已准入轮次写入与跨轮密钥保护 |
 | 记忆详情与会话内提示 | [各端会话清单](../chat/index.md#各端清单)、Apple `HostWorkspaceTests/testMemoryAccessAndRevocation` | 核对会话内提示浅深视觉及离线/撤权后记忆零正文 |
