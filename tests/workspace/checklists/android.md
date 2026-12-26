@@ -7,6 +7,7 @@
 - [自动] `WorkspaceLayoutTest` 覆盖手机与折叠外屏横放、平展内屏、599/600 dp 分屏、短窗和竖向/横向铰链。只有可用空间足够的平板或内屏显示左轨，分隔处不跨栏，手机对话、设备、通知、我的四项底栏随详情显隐。核验浅深色外壳和选中态令牌。
 - [实拍复核] `SessionTabsUiTest#tabletResizeKeepsConversationAndDraft` 逐图核对宽窄往返、双屏和桌面姿态下输入区与列表不跨铰链，选中会话和草稿不变。
 - [人工必核] 折叠真机在对话、任务、设备和搜索页展开再合拢，核验外屏横竖均为手机路由、底栏随详情显隐，内屏菜单可切页，铰链不盖住操作，草稿与阅读位置、返回路径不变，切换尺寸不重复请求。横屏切到系统三键导航，右侧导航栏不挤窄左轨热区。
+- [自动] `HostFlowUiTest#paiLifecycle` 重试初始化后断流，实时快照失效，保留已确认的初始化状态和「正在配置派派…」，无操作入口。重连确认就绪后进入该派派的主会话，核对英文深色模型摘要，再验证删除流程。
 - [自动] `HostSyncTest.foregroundResumeCache` 与 `HostSyncTest.stableDisplayDuringReconnect` 验证回前台与重连期间缓存原位更新、不闪烁、撤权即清。
 - [自动] `PushIntegrationTest` 验证通知点击后在 SSE ready 竞态下准确路由回原 `session_id` 并拉取最新回复。
 - [自动] `GatewayIntegrationTest` 在独立本机栈结合 `tests/fixtures/chat/chat-queue-device-fixture.go` 验证新账号 Host v1 绑定、首派创建与同意图重放。

@@ -1093,7 +1093,7 @@ class HostFlowUiTest {
                         add("effective_chat_model", json("provider" to "Example", "model" to "Orbit 1",
                             "reasoning_effort" to "high", "speed" to "fast", "inherited" to true, "inherited_from" to "device"))
                     }
-                    val sessions = if (setup == "ready") listOf(Conversation(session, bot, title = "Planning",
+                    val sessions = if (setup == "ready") listOf(Conversation(session, bot, isMain = true,
                         messages = listOf(Message("assistant", "Welcome", id = "welcome"))).wire()) else emptyList()
                     add("sessions", gson.toJsonTree(sessions))
                 }
@@ -1144,7 +1144,9 @@ class HostFlowUiTest {
         ready { retries == 1 && model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "initializing" }
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        text("正在确认配置状态…").assertIsDisplayed()
+        assertEquals("initializing", model.hosts!!.sync.deviceDisplay?.bots?.get(bot)?.setupStatus)
+        text("正在配置派派…").assertIsDisplayed()
+        text("正在确认配置状态…").assertDoesNotExist()
         setupShot("checking")
         setup = "ready"
         connect()
