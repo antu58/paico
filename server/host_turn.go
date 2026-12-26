@@ -443,10 +443,56 @@ type toolResponse struct {
 
 func (w *toolResponse) Header() http.Header { return w.headers }
 func (w *toolResponse) WriteHeader(s int)   { w.status = s }
+
+func (w *toolResponse) validationMessage() string {
+	var body map[string]string
+	if w.Len() > 1024 || json.Unmarshal(w.Bytes(), &body) != nil || len(body) != 1 {
+		return ""
+	}
+	return body["error"]
+}
+
+// Only reproduce server-owned text. Neither arbitrary API messages nor field names are safe.
+func hostValidation(out *protocol.ToolResultPayload, e apiError) string {
+	if e.status != 400 && e.status != 422 {
+		return ""
+	}
+	reason, message := "invalid_input", "Check the arguments against the tool schema."
+	switch e.message {
+	case "input: expected only declared action fields":
+		reason, message = "unknown_field", "Use only fields declared by this action."
+	case "expected input object", "expected MCP input object", "invalid JSON object":
+		reason, message = "invalid_object", "Input must be a JSON object."
+	case "invalid action parameter combination":
+		reason, message = "invalid_combination", "Check the required combination of action fields."
+	case "invalid canvas reference":
+		reason, message = "invalid_reference", "Check the canvas reference and version."
+	case "invalid target", "invalid task status", "description: expected work or question", "need_callback: owner requires true", "required field missing or too long":
+		reason, message = "invalid_field", e.message
+	default:
+		if len(e.message) <= 160 {
+			for _, op := range actionCatalog {
+				for key, f := range op.Properties {
+					if e.message == "missing "+key {
+						reason, message = "missing_field", "Missing required field: "+key
+					}
+					if e.message == "invalid "+key+": expected "+f.Type {
+						reason, message = "invalid_field", e.message
+					}
+				}
+			}
+		}
+	}
+	out.Code = "invalid_arguments"
+	out.Result = mustJSON(map[string]string{"reason": reason, "message": message})
+	return reason
+}
+
 func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	l := x.n.host
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	var explicitDevice bool
+	var validation string
 	defer func() {
 		var conflictLog string
 		switch e := recover().(type) {
@@ -483,8 +529,6 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			switch {
 			case e.message == executionApprovalRequired || e.message == "approval required" || e.message == "owner approval required to use secrets":
 				out.Code = "approval_required"
-			case e.status == 400 || e.status == 422:
-				out.Code = "invalid_arguments"
 			case e.status == 401 || e.status == 403 || e.status == 404:
 				out.Code = "permission_denied"
 			case e.status == 409:
@@ -499,9 +543,13 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 				out.Code = "rate_limited"
 			case e.status >= 500:
 				out.Code = "server_error"
+			default:
+				validation = hostValidation(&out, e)
 			}
 		}
-		if v.Tool == "dispatch_worker" && !out.OK {
+		if validation != "" {
+			log.Printf("event=host_tool code=invalid_arguments reason=%s", validation)
+		} else if v.Tool == "dispatch_worker" && !out.OK {
 			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s%s", x.frame.TurnID, explicitDevice, out.Code, conflictLog)
 		}
 		l.mu.Lock()
@@ -575,14 +623,18 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	a.handleTool(w, r, x.call, token, args, tool)
 	if w.status >= 200 && w.status < 300 && json.Valid(w.Bytes()) {
 		out = protocol.ToolResultPayload{OK: true, Result: w.Bytes()}
-	} else if v.Tool == "dispatch_worker" {
-		var failure protocol.WorkerFailure
-		if json.Unmarshal(w.Bytes(), &failure) == nil {
-			safe := protocol.ExecutionFailure(failure.Code, 0, false)
-			if safe.Code == failure.Code {
-				out = protocol.ToolResultPayload{Code: safe.Code, Result: mustJSON(safe)}
+	} else {
+		if v.Tool == "dispatch_worker" {
+			var failure protocol.WorkerFailure
+			if json.Unmarshal(w.Bytes(), &failure) == nil {
+				safe := protocol.ExecutionFailure(failure.Code, 0, false)
+				if safe.Code == failure.Code {
+					out = protocol.ToolResultPayload{Code: safe.Code, Result: mustJSON(safe)}
+					return
+				}
 			}
 		}
+		validation = hostValidation(&out, apiError{w.status, w.validationMessage()})
 	}
 }
 func (a *app) loseHost(ctx context.Context, t *sql.Tx, p actor, n *nodeConn) {

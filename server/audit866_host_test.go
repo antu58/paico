@@ -200,10 +200,52 @@ func TestAudit866HostToolParity(t *testing.T) {
 		t.Fatal("cross-target callback accepted")
 	}
 	auditHost(t, m, next, fmt.Sprintf(`
+ if(results.length===4 && (results[3].code!=="invalid_arguments" || results[3].result?.reason!=="unknown_field" || !results[3].result.message)) throw Error("validation missing");
  return [call("cards.send",{to:"device:desk",description:"offline"}),
  call("cards.send",{to:"pai:%s",target_task_id:"%s",description:"synthetic-private"}),
  call("cards.send",{to:"pai:%s",description:"loop"}),
  call("tasks.create",{title:"invalid",unexpected:"synthetic-private"})][results.length]`, f.bots[1], foreign, f.bots[0]), "device_offline", "permission_denied", "conflict", "invalid_arguments")
 	f.tool(f.sender, "use_action", map[string]any{"action": "tasks.create", "input": map[string]any{"title": "expired"}}, 403)
 	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_cards) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1) AND NOT EXISTS(SELECT FROM scheduled_tasks)", f.p.UserID)
+}
+
+func TestHostValidation(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		raw, reason string
+	}{
+		{400, "missing title", "missing_field"},
+		{400, "invalid title: expected string", "invalid_field"},
+		{422, "invalid canvas reference", "invalid_reference"},
+		{400, "", "invalid_input"},
+		{422, "missing synthetic-private", "invalid_input"},
+		{400, "missing title\n/private/example", "invalid_input"},
+		{422, strings.Repeat("x", 4096), "invalid_input"},
+		{403, "missing title", ""},
+		{429, "missing title", ""},
+	} {
+		var out protocol.ToolResultPayload
+		class := hostValidation(&out, apiError{tc.status, tc.raw})
+		if class != tc.reason {
+			t.Fatalf("classification %q", class)
+		}
+		if class == "" {
+			if out.Code != "" || out.Result != nil {
+				t.Fatal("unrelated status")
+			}
+			continue
+		}
+		var result struct{ Reason, Message string }
+		if out.Code != "invalid_arguments" || json.Unmarshal(out.Result, &result) != nil || result.Reason != class || len(result.Message) == 0 || len(result.Message) > 160 || strings.ContainsAny(result.Message, "/\n") || strings.Contains(result.Message, "synthetic-private") {
+			t.Fatal("unsafe validation result")
+		}
+	}
+	for _, body := range []string{"", "{", `{"error":"missing title","private":true}`, `{"error":"missing title"}`} {
+		var w toolResponse
+		w.WriteString(body)
+		got := w.validationMessage()
+		if (got == "missing title") != (body == `{"error":"missing title"}`) {
+			t.Fatal("response decoding")
+		}
+	}
 }
