@@ -8,6 +8,20 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestHostTurnVersionConflict(t *testing.T) {
+	f := newCollaborationFixture(t)
+	task := id()
+	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'owner task',$3,$4,'doing')`, f.p.UserID, task, f.bots[0], f.origin)
+	m, next := f.startOwnerTurn("update task")
+	args := map[string]any{"task_id": task, "expected_version": 2, "title": "changed"}
+	must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "update_task", OperationID: digest(id()), Args: mustJSON(args)})))
+	var out protocol.ToolResultPayload
+	must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+	if out.OK || out.Code != "VERSION_CONFLICT" || !strings.Contains(string(out.Result), `"current_version":1`) {
+		t.Fatal(out.Code, string(out.Result))
+	}
+}
+
 func TestHostDispatchRoute(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, ctx, user := f.a, f.ctx, f.p.UserID

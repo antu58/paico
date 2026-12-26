@@ -428,25 +428,51 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	var explicitDevice bool
 	defer func() {
 		switch e := recover().(type) {
+		case hostError:
+			out.Code = e.code
+			message := map[string]string{
+				protocol.CodeHostNotFound:           "No matching host device.",
+				protocol.CodePaiHostOffline:         "The host device is offline.",
+				protocol.CodeHostAgentUnavailable:   "No chat agent is ready on the host device.",
+				protocol.CodeHostUnsupported:        "This device cannot host a Pai.",
+				protocol.CodeHostStorageUnavailable: "Host storage is unavailable.",
+				protocol.CodeHostTimeout:            "The host device did not respond in time.",
+			}[e.code]
+			if message != "" {
+				out.Result = mustJSON(map[string]string{"message": message})
+			}
+		case versionConflict:
+			out.Code = protocol.CodeVersionConflict
+			out.Result = mustJSON(map[string]int64{"current_" + e.field: e.current})
 		case executionRouteError:
+			out.Code = e.route.Status
 			if e.route.Status == "select_node" {
 				candidates := make([]map[string]string, 0, len(e.route.Options))
 				for _, n := range e.route.Options {
 					candidates = append(candidates, map[string]string{"node_id": n.ID, "name": n.Name})
 				}
-				out.Code = e.route.Status
-				out.Result = mustJSON(map[string]any{"candidates": candidates, "suggested_action": "Use device:<node_id> or ask the owner."})
+				action := "Use device:<node_id> or ask the owner."
+				if v.Tool == "create_pai" {
+					action = "Multiple hosts match. Set host_node_id to a candidate node_id or ask the owner."
+				}
+				out.Result = mustJSON(map[string]any{"candidates": candidates, "suggested_action": action})
 			}
 		case apiError:
 			switch {
 			case e.message == executionApprovalRequired || e.message == "approval required" || e.message == "owner approval required to use secrets":
 				out.Code = "approval_required"
-			case e.status == 400:
+			case e.status == 400 || e.status == 422:
 				out.Code = "invalid_arguments"
 			case e.status == 401 || e.status == 403 || e.status == 404:
 				out.Code = "permission_denied"
 			case e.status == 409:
 				out.Code = "conflict"
+			case e.status == 413:
+				out.Code = "TOOL_INPUT_TOO_LARGE"
+			case e.status == 429:
+				out.Code = "rate_limited"
+			case e.status >= 500:
+				out.Code = "server_error"
 			}
 		}
 		if v.Tool == "dispatch_worker" && !out.OK {
@@ -497,11 +523,15 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		args, tool = input{"action": jsonString(action), "input": v.Args}, "use_action"
 	}
 	if v.Tool == "create_pai" {
-		if args["host_node_id"] == nil {
-			args["host_node_id"] = jsonString(l.node)
-		}
-		envelope := input{"action": jsonString("pais.create"), "input": mustJSON(args)}
+		envelope := input{"action": jsonString("pais.create"), "input": v.Args}
 		a.authorizeAction(ctx, x.call, envelope)
+		// Bind the preview, approval digest and eventual insert to the same ID.
+		node := l.node
+		if args["host_node_id"] != nil {
+			node = resolveDeviceTarget(ctx, a.db, x.call.Actor, required(args.str("host_node_id")), true)
+		}
+		args["host_node_id"] = jsonString(node)
+		envelope["input"] = mustJSON(args)
 		var normalized any
 		must(json.Unmarshal(envelope["input"], &normalized))
 		hash := digest(string(mustJSON(map[string]any{"action": "pais.create", "input": normalized})))

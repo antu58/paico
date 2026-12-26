@@ -75,6 +75,11 @@ func (a *app) testOwner(t *testing.T, sub string) string {
 // outcome of each claimed job; the peer never makes model or provider calls.
 func (a *app) connectTestHost(t *testing.T, p actor) {
 	t.Helper()
+	a.connectTestHostID(t, p, "fixture-host")
+}
+
+func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
+	t.Helper()
 	if a.nodes == nil {
 		a.nodes = map[string]*nodeConn{}
 	}
@@ -90,9 +95,9 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
 	probes[0].Models = []protocol.AgentModelCapability{{ID: "sonnet", IsDefault: true}}
 	probes[0].PopulateModels()
-	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, "fixture-host")
+	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, node)
 	must(err)
-	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: "fixture-host", Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}
@@ -161,7 +166,7 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 			}
 		}
 	}()
-	queueEventually(t, func() bool { h := a.hosts(t.Context(), a.db, p)["fixture-host"]; return h != nil && h.project().Ready })
+	queueEventually(t, func() bool { h := a.hosts(t.Context(), a.db, p)[node]; return h != nil && h.project().Ready })
 }
 
 // Capture the actual Host v1 grant. Expose it only to test-only callback

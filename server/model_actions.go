@@ -295,23 +295,32 @@ func resolveActionTarget(ctx context.Context, q *sql.DB, c callContext, i input)
 			continue
 		}
 		value := required(i.str(key))
-		query := `SELECT id FROM agent_nodes WHERE user_id=$1 AND (id=$2 OR lower(name)=lower($2) OR lower(alias)=lower($2))`
 		if key == "to_bot_id" {
 			i[key] = mustJSON(resolvePaiTarget(ctx, q, c.Actor.UserID, value))
-			continue
+		} else {
+			i[key] = mustJSON(resolveDeviceTarget(ctx, q, c.Actor, value, false))
 		}
-		rows, err := q.QueryContext(ctx, query+" ORDER BY (id=$2) DESC,id LIMIT 2", c.Actor.UserID, value)
-		must(err)
-		defer rows.Close()
-		var ids []string
-		for rows.Next() {
-			var key string
-			must(rows.Scan(&key))
-			ids = append(ids, key)
-		}
-		must(rows.Err())
-		require(len(ids) > 0, 404, "target not found")
-		require(len(ids) == 1 || ids[0] == value, 409, "ambiguous name; select a device by id")
-		i[key] = mustJSON(ids[0])
 	}
+}
+
+func resolveDeviceTarget(ctx context.Context, q querier, p actor, value string, host bool) string {
+	// Keep exact IDs even for unsupported devices: prepareTarget owns readiness errors.
+	var nodes []executionNode
+	must(json.Unmarshal(many(ctx, q, `SELECT id,coalesce(nullif(alias,''),name) AS name FROM agent_nodes
+		WHERE user_id=$1 AND (id=$2 OR lower(btrim(name))=lower($2) OR lower(btrim(alias))=lower($2))
+		AND (NOT $3 OR (owner_subject=$4 AND (id=$2 OR host_protocol=1)))
+		ORDER BY (id=$2) DESC,id`, p.UserID, value, host, p.Subject), &nodes))
+	if len(nodes) == 0 {
+		if host {
+			panic(hostError{protocol.CodeHostNotFound, value, false})
+		}
+		fail(404, "target not found")
+	}
+	if len(nodes) > 1 && nodes[0].ID != value {
+		if host {
+			panic(executionRouteError{route: executionRoute{Status: "select_node", Options: nodes}})
+		}
+		fail(409, "ambiguous name; select a device by id")
+	}
+	return nodes[0].ID
 }

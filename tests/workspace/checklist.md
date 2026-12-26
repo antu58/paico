@@ -6,6 +6,7 @@
 
 - [自动] `tests/workspace/api/check_contract.py` 离线校验事件主题、版本与契约声明一致，无漂移。
 - [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、秘书删除保护及账号隔离。
+- [自动] `TestPaisCreateHost`：主人直发建派缺省沿用当前宿主，精确 ID 优先，账号内唯一名称或别名忽略大小写和首尾空白；原卡和批准落库绑定同一真实 ID。重名只列匹配候选，未知、离线、不支持或引擎不可用分码且不出卡。
 - [自动] `tests/workspace/e2e/verify_events.py` 在隔离 Docker 栈验证 JetStream 业务事实事件初始化与幂等消费，重复运行无副作用。
 - [自动] `tests/workspace/api/verify_notifications.py` 与 `tests/workspace/api/verify_browser_presence.py` 验证独立 SSE 事件流、按 `notice_id` 去重及 Web/桌面 60 秒真人活跃看屏静默租约。
 - [自动] `tests/workspace/api/verify_push.py` 验证推送设备注册/心跳/注销、角色隔离（200/403/401）及禁用态合成密钥无明文回显。

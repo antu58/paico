@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
 	"github.com/antu58/paico/server/notification"
 )
@@ -117,6 +118,80 @@ func (f *collaborationFixture) paiReview(args map[string]any, choice, operation 
 func (f *collaborationFixture) createPai(args map[string]any, code int) map[string]any {
 	f.t.Helper()
 	return f.paiReview(args, "allow", digest(id()))(args, code)
+}
+
+func TestPaisCreateHost(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, ctx, user := f.a, f.ctx, f.p.UserID
+	a.avatars = newAvatarStore()
+	a.avatars.catalog = testAvatarCatalog(t)
+	const target = "12345678-1234-4321-8123-123456789abc"
+	a.connectTestHostID(t, f.p, target)
+	exec(ctx, a.db, `UPDATE agent_nodes SET name='Design Mac',alias='MacBookPro' WHERE user_id=$1 AND id=$2`, user, target)
+	exec(ctx, a.db, `UPDATE agent_nodes SET name='Shared',alias=$2 WHERE user_id=$1 AND id='fixture-host'`, user, target)
+	other := a.initUser(ctx, id())
+	seedTestHost(ctx, a.db, other)
+	exec(ctx, a.db, `UPDATE agent_nodes SET name='Private',alias='MacBookPro' WHERE user_id=$1`, other)
+	m, next := f.startOwnerTurn("创建视觉派派")
+	invoke := func(node string) string {
+		args := createPaiArgs()
+		if node != "" {
+			args["host_node_id"] = node
+		}
+		item := digest(id())
+		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "create_pai", OperationID: item, Args: mustJSON(args)})))
+		return item
+	}
+	result := func() (out protocol.ToolResultPayload) {
+		must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+		return out
+	}
+	exec(ctx, a.db, `UPDATE agent_nodes SET host_protocol=1,alias='Shared' WHERE user_id=$1 AND id='desk'`, user)
+	exec(ctx, a.db, `UPDATE node_agents SET enabled=false WHERE user_id=$1 AND node_id=$2`, user, target)
+	for node, want := range map[string]string{
+		"Private": "HOST_NOT_FOUND", "Design": "HOST_NOT_FOUND", "desk": "PAI_HOST_OFFLINE",
+		"worker": "HOST_UNSUPPORTED", target: "HOST_AGENT_UNAVAILABLE", "shared": "select_node",
+	} {
+		invoke(node)
+		out := result()
+		if out.OK || out.Code != want || len(out.Result) == 0 {
+			t.Errorf("%s: got %q, want %q with details", node, out.Code, want)
+		}
+		if out.Code == "select_node" {
+			var choice struct {
+				Candidates []map[string]string
+				Action     string `json:"suggested_action"`
+			}
+			must(json.Unmarshal(out.Result, &choice))
+			if len(choice.Candidates) != 2 || choice.Candidates[0]["node_id"] != "desk" || choice.Candidates[1]["node_id"] != "fixture-host" || !strings.Contains(choice.Action, "host_node_id") {
+				t.Fatal(choice)
+			}
+		}
+	}
+	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM decisions WHERE session_id=$1)", f.origin)
+	exec(ctx, a.db, `UPDATE node_agents SET enabled=true WHERE user_id=$1 AND node_id=$2`, user, target)
+	for _, tc := range []struct{ input, want string }{{"", "fixture-host"}, {target, target}, {"  dESIGN mac ", target}, {"MacBookPro", target}} {
+		item := invoke(tc.input)
+		const pending = `FROM decisions d JOIN session_messages m USING(session_id,id) WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND d.status='pending' AND d.payload_json#>>'{card,action_key}'='pais.create'`
+		reauditWait(t, a, "SELECT "+pending, f.origin, item)
+		var approval, task, activity, description string
+		must(a.db.QueryRow("SELECT d.target_id,d.task_id,d.id,d.payload_json#>>'{card,description}' "+pending, f.origin, item).Scan(&approval, &task, &activity, &description))
+		if !strings.HasSuffix(description, " → "+tc.want) {
+			t.Fatalf("%q: wrong host preview %s", tc.input, description)
+		}
+		approve := tc.input == "MacBookPro"
+		if approve {
+			exec(ctx, a.db, `UPDATE agent_nodes SET alias='' WHERE user_id=$1 AND id=$2`, user, target)
+			f.answerReview(approval, task, activity, "allow")
+		} else {
+			f.answerReview(approval, task, activity, "deny")
+		}
+		if out := result(); out.OK != approve || !approve && out.Code != "approval_denied" {
+			t.Fatal(tc.input, out.Code)
+		}
+	}
+	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='小澄' AND host_node_id=$2", user, target)
+	f.fact("SELECT FROM decisions WHERE session_id=$1 HAVING count(*)=4", f.origin)
 }
 
 func TestCreatePaiApprovalBindsTurnAndProfile(t *testing.T) {
