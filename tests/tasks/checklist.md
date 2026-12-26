@@ -4,6 +4,7 @@
 
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
 
+- [自动] `TestDispatchProgress`、`TestAsyncDeviceReport`、`TestDeviceHandoffPendingDecision`、`TestDeviceHandoffReceiptHistory`：派工后快速启动或仍在排队均不把瞬时排队当成实时结论，状态未知仅确认提交，待决卡与快速终态保留。
 - [自动] `TestHostWorkerNative/blocked`、`TestDispatchTask/blocked`、`TestFailureConclusionPreservesEvidence`、`TestNativeReadReplay`、`Test671FailureReceipt`：设备显式受阻即使进程正常退出也按失败结算，安全短原因经脱敏进入任务与回执，无原因仍兼容；回执后自动建单落 blocked，无完成事件。正文引述受阻协议不误判。
 - [自动] `TestHostDispatchConflict`：派派在自己的受阻任务上重新派工，无活跃执行且无待决卡时原代恢复进行中，版本和状态事件各更新一次；拒绝重复执行、计划中或已关闭任务，模型得到可操作原因和结项后新建提示，日志只记脱敏分类。
 - [自动] `TestDispatchTask`：回放普通聊天自动建单、设备成功或失败、派派只回复的链路；最后回执前不结项，成功发一次完成事件，失败显示真实摘要且不伪装取消，不发新确认卡。无回执、取消和异常中断也按同一规则收口。
