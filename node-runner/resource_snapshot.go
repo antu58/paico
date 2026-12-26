@@ -20,7 +20,7 @@ func allowedResourceName(name string) bool {
 		return false
 	}
 	switch n {
-	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk", "id_ecdsa_sk", "credentials", "credentials.json", "skiff.local.json":
+	case "git-credentials", "npmrc", "pypirc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk", "id_ecdsa_sk", "credentials", "credentials.json", "skiff.local.json":
 		return false
 	}
 	switch filepath.Ext(n) {

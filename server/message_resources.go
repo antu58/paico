@@ -195,7 +195,9 @@ func (s *resourceSource) authorize(ctx context.Context, q querier, p actor, sess
 	}
 	if s.Activity != "" {
 		var base string
-		err := q.QueryRowContext(ctx, `SELECT local_path FROM workers WHERE user_id=$1 AND session_id=$2 AND id=$3 AND node_id=$4 AND root_origin='owner_workbench' AND status='succeeded'`, p.UserID, session, s.Activity, node).Scan(&base)
+		err := q.QueryRowContext(ctx, `SELECT CASE WHEN local_path='' AND engine='managed' AND EXISTS
+ (SELECT FROM agent_nodes WHERE user_id=$1 AND id=$4 AND device_type='cloud')
+ THEN '/jobs/'||id ELSE local_path END FROM workers WHERE user_id=$1 AND session_id=$2 AND id=$3 AND node_id=$4 AND root_origin='owner_workbench' AND status='succeeded'`, p.UserID, session, s.Activity, node).Scan(&base)
 		mustUnlessNoRows(err)
 		prefix := strings.TrimSuffix(strings.ReplaceAll(base, "\\", "/"), "/") + "/"
 		require(err == nil && base != "" && strings.HasPrefix(strings.ReplaceAll(s.Path, "\\", "/"), prefix) && (s.Root == "" || base == s.Root), 403, "ACCESS_REVOKED: activity scope")

@@ -49,7 +49,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "codex/gpt-6", at: "2026-12-26T14:23:39Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-26T14:44:53Z" }
 ---
 
 # 节点体系与生命周期
@@ -221,7 +221,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 ## 文件传输协议
 
-消息资源卡通过已认证的设备连接分块读取。设备须声明文件传输与 `message_resources` 能力。Core 校验原会话、主人选择或成功活动的实际目录、设备代次和文件身份。涉及受信云设备的传输仅接受复制，主人在原卡确认后才写入目标。接收回执不授予读取权限，预览和下载仍核验来源。资源名检查拒绝常见私钥、密钥库和凭据文件名，无法识别任意改名的敏感内容。[^copies]
+消息资源卡通过已认证的设备连接分块读取。设备须声明文件传输与 `message_resources` 能力。Core 校验原会话、主人选择或成功活动的实际目录、设备代次和文件身份。未指定路径的托管云活动仅映射到 `/jobs/<活动编号>`。涉及受信云设备的传输仅接受复制，主人在原卡确认后才写入目标。接收回执不授予读取权限，预览和下载仍核验来源。资源名检查拒绝常见私钥、密钥库、Git 和包管理器凭据文件名，无法识别任意改名的敏感内容。[^copies]
 
 - 发送方通过 `POST /api/v1/transfers` 创建会话（file_name、file_size、sha256、target_node_id、可选 source_node_id；Web 来源为空且显示 Web），目标须有在线节点 WS 且声明 supports_file_transfer。
 - 创建、查询活跃会话与接收端 WS offer 的传输记录携带 `ice_servers: [{urls, username?, credential?}]`。各端保留 host、srflx 和 relay 候选，由 ICE 优先选择直连；显式空数组仅使用本机候选，旧服务端缺省该字段时才使用客户端原有 STUN。凭据不进入 SSE、持久化通知或终态记录。[^transfer-ice]

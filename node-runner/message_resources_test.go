@@ -243,7 +243,7 @@ func TestResourceSourceIdentity(t *testing.T) {
 }
 
 func TestResourcePrivateNames(t *testing.T) {
-	for _, name := range []string{"id_ecdsa", "ID_DSA", "bundle.PFX", "credentials.json", "private.key.", "keystore.jks", "id_ed25519_sk", "id_ecdsa_sk"} {
+	for _, name := range []string{"git-credentials", "NPMRC", "pypirc", "id_ecdsa", "ID_DSA", "bundle.PFX", "credentials.json", "private.key.", "keystore.jks", "id_ed25519_sk", "id_ecdsa_sk"} {
 		if allowedResourceName(name) {
 			t.Errorf("accepted %s", name)
 		}

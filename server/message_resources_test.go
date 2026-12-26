@@ -446,6 +446,12 @@ func TestCloudResourceScope(t *testing.T) {
 	exec(ctx, a.db, "UPDATE workers SET local_path='/project',root_origin='owner_workbench' WHERE id=$1", activity)
 	src := resourceSource{Activity: activity, Path: "/project/example.txt"}
 	src.authorize(ctx, a.db, p, c.Session, "cloud")
+	exec(ctx, a.db, "UPDATE workers SET local_path='' WHERE id=$1", activity)
+	output := resourceSource{Activity: activity, Path: "/jobs/" + activity + "/result.txt"}
+	output.authorize(ctx, a.db, p, c.Session, "cloud")
+	if output.Root != "/jobs/"+activity {
+		t.Fatal("missing activity directory")
+	}
 	if src.Root != "/project" {
 		t.Fatalf("activity root widened to %q", src.Root)
 	}
