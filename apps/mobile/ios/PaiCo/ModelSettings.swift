@@ -341,17 +341,17 @@ private func agentName(_ id: String) -> String {
 }
 
 extension ModelSelection {
-    @MainActor func summary(_ option: ModelOption?, _ p: Preferences, showAgent: Bool = false) -> String {
-        ModelSummary(self, option, p, showAgent: showAgent).text
+    @MainActor func summary(_ option: ModelOption?, _ p: Preferences, showAgent: Bool = false, showSource: Bool = true) -> String {
+        ModelSummary(self, option, p, showAgent: showAgent, showSource: showSource).text
     }
 }
 
 private struct ModelSummary {
-    let agent: String?
-    let provider, model, thinking, speed: String
+    let agent, provider: String?
+    let model, thinking, speed: String
     var text: String { [agent, provider, model, thinking, speed].compactMap { $0 }.joined(separator: " · ") }
 
-    @MainActor init(_ value: ModelSelection, _ option: ModelOption?, _ p: Preferences, showAgent: Bool, legacyTitle: String? = nil, effective: EffectiveModel? = nil) {
+    @MainActor init(_ value: ModelSelection, _ option: ModelOption?, _ p: Preferences, showAgent: Bool, showSource: Bool = true, legacyTitle: String? = nil, effective: EffectiveModel? = nil) {
         let unknown = p.text("未知", "Unknown")
         func level(_ key: String?, _ choices: [String]?, _ inactive: String) -> String {
             if choices?.isEmpty == true { return levelLabel(inactive, p) }
@@ -359,12 +359,12 @@ private struct ModelSummary {
             if choices?.contains(key) == false { return p.text("不可用", "Unavailable") }
             return levelLabel(key, p)
         }
-        agent = showAgent ? value.engine.map(agentName) ?? unknown : nil
+        agent = showSource && showAgent ? value.engine.map(agentName) ?? unknown : nil
         func label(_ value: String?) -> String? {
             let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return trimmed.isEmpty ? nil : trimmed
         }
-        provider = label(effective?.provider_label) ?? option?.providerName ?? label(value.provider) ?? unknown
+        provider = showSource ? (label(effective?.provider_label) ?? option?.providerName ?? label(value.provider) ?? unknown) : nil
         let name = label(effective?.model_label) ?? legacyTitle ?? option?.name ?? value.model
         model = name.isEmpty ? unknown : name
         thinking = level(value.thinking, option?.thinking_levels, "off")
@@ -377,22 +377,23 @@ struct CompactModelValue: View {
     let value: ModelSelection?
     var option: ModelOption?
     var showAgent = false
+    var showSource = true
     var agentTitle: String?
     var effective: EffectiveModel?
     let fallback: String
 
     var body: some View {
         if let value {
-            let row = ModelSummary(value, option, p, showAgent: showAgent, legacyTitle: agentTitle, effective: effective)
+            let row = ModelSummary(value, option, p, showAgent: showAgent, showSource: showSource, legacyTitle: agentTitle, effective: effective)
             let model = Text(row.model).foregroundStyle(SkiffTheme.ink)
             let bolt = value.showsFastIcon(in: option?.speed_levels) ?
                 Text("\(Image(systemName: "bolt.fill")) ").font(.footnote).foregroundStyle(ServiceMark.gold) : Text("")
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                if showAgent, let engine = value.engine {
+                if row.agent != nil, let engine = value.engine {
                     ServiceMark.agent(engine).resizable().scaledToFit().frame(width: 16, height: 16)
                         .alignmentGuide(.firstTextBaseline) { $0.height - 3 }
                 }
-                Text("\(row.provider) · \(model) · \(row.thinking) · \(bolt)\(row.speed)")
+                Text("\(row.provider.map { $0 + " · " } ?? "")\(model) · \(row.thinking) · \(bolt)\(row.speed)")
                     .foregroundStyle(SkiffTheme.muted).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(row.text)
@@ -440,7 +441,7 @@ struct ModelSettingRow: View {
         if let hosts = state.hosts, let context = hosts.modelContext(host.node_id, target, display: true) {
             Button { editor = context } label: {
                 ModelSummaryRow(title: target.title(p), value: CompactModelValue(value: context.initial,
-                    option: context.option(context.initial), showAgent: context.showAgent, effective: context.labels, fallback: fallback(context)))
+                    option: context.option(context.initial), showAgent: context.showAgent, showSource: !target.canInherit, effective: context.labels, fallback: fallback(context)))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(target.canInherit ? "host-chat-model" : target == .worker ? "default-worker" : "default-chat")

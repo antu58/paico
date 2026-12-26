@@ -1060,11 +1060,11 @@ async function audit(origin,electron) {
         if(width===390)await page.locator(".sidebar-pai-main").first().click();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
-        const fields=[...(managed?[]:["Codex"]),"OpenAI",option.model_label,en?"Medium":"中",en?"Standard":"标准"];
+        const fields=[option.model_label,en?"Medium":"中",en?"Standard":"标准"];
         const check=async()=>{
           await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
           await row.click();
-          assert.deepEqual(await selects.evaluateAll(items=>items.map(el=>el.selectedOptions[0].text)),managed ? fields : fields.slice(1));
+          assert.deepEqual(await selects.evaluateAll(items=>items.map(el=>el.selectedOptions[0].text)),["OpenAI",...fields]);
           assert.doesNotMatch(await selects.first().innerText(),/跟随|default/i);
           if(managed){
             assert.doesNotMatch(await row.evaluate(el=>el.outerHTML),/codex|agent|智能体/i);
@@ -1075,15 +1075,15 @@ async function audit(origin,electron) {
         await page.getByTitle(fields.join(" · "),{exact:true}).waitFor();
         const measure=async(fast,long=false)=>{
           assert.equal(await row.locator(".model-fast").count(),Number(fast));
-          assert.equal(await row.locator(".service-mark").count(),managed?0:1);
-          if(!managed)assert.match(await row.locator('[data-mark="codex"]').evaluate(el=>getComputedStyle(el).backgroundImage),/^url\(/);
+          assert.equal(await row.locator(".service-mark,.model-source").count(),0);
+          await row.locator(".lucide-chevron-right").waitFor();
           assert.equal(await row.locator(".lucide-box").count(),0);
           const result=await row.evaluate(el=>{
             const r=el.getBoundingClientRect(),value=el.querySelector(".model-value");
             const levels=value.querySelector(".model-levels"),pane=el.closest(".bot-panel");
             const inside=[...el.querySelectorAll("span,svg,i")].every(n=>[...n.getClientRects()].every(b=>
               b.left>=r.left-1 && b.right<=r.right+1 && b.top>=r.top-1 && b.bottom<=r.bottom+1));
-            return {pane:pane.offsetWidth,inside,inline:levels.offsetHeight<=parseFloat(getComputedStyle(levels).fontSize)*2,levels:levels.textContent,full:value.textContent===el.title.replace(/^Codex · /,"") &&
+            return {pane:pane.offsetWidth,inside,inline:levels.offsetHeight<=parseFloat(getComputedStyle(levels).fontSize)*2,levels:levels.textContent,full:value.textContent===el.title &&
               el.getAttribute("aria-label").endsWith(el.title) && levels.scrollWidth<=levels.clientWidth};
           });
           console.log(prefix,result);
@@ -1965,7 +1965,7 @@ async function audit(origin,electron) {
     if(!await page.locator(".host-profile").count())await page.locator('button[aria-label*="派派详情"]').first().click();
     Object.assign(state.bots[0],{effective_chat_model:{provider:"Example",model:"Long model name for narrow panels",reasoning_effort:"high",speed:"fast",inherited:true,inherited_from:"platform"}});
     emit("bot.updated");
-    await page.locator(".host-profile").getByTitle(/Example · Long model name for narrow panels/).waitFor();
+    await page.locator(".host-profile").getByTitle(/Long model name for narrow panels/).waitFor();
     await shot("web-effective");
     await button("会话记录").click();await shot("web-history");
     await button("信息").click();await button("派派更多操作").click();await button("删除").click();

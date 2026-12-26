@@ -323,7 +323,7 @@ extension HostSetupTests {
             let context = try XCTUnwrap(hosts.modelContext("desk", target))
             let value = try XCTUnwrap(context.initial)
             XCTAssertEqual(value, model)
-            XCTAssertEqual(value.summary(context.option(value), p, showAgent: context.showAgent), "Codex · OpenAI · gpt-6.3-astra · " + p.text("中 · 标准", "Medium · Standard"))
+            XCTAssertEqual(value.summary(context.option(value), p, showSource: false), "gpt-6.3-astra · " + p.text("中 · 标准", "Medium · Standard"))
             var writes = [ModelSelection?]()
             hosts.modelWriter = { _ in { writes.append($0) } }
             func render(_ editing: Bool, _ name: String) async throws {

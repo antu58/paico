@@ -81,7 +81,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
         enabled = client.sync.deviceDisplay?.bots?.get(pai.id) == pai) {
         val legacy = host.probes.find { it.engine == selected?.engine }?.models?.find { it.id == selected?.model }
         ModelValue(model.t("对话模型", "Chat model"), selected?.presentation(emptyList(), en, host.deviceType, pai.effectiveChatModel,
-            legacy.takeIf { pai.effectiveChatModel == null }),
+            legacy.takeIf { pai.effectiveChatModel == null }, showSource = false),
             if (active == null || effective == null) model.t("重新选择", "Choose again") else effective.summary(host, en))
     }
     ProfileDivider()

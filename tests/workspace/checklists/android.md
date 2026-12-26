@@ -24,4 +24,4 @@
 - [实拍复核] `HostFlowUiTest#settingsRevokeExtensionsWithoutRedirectingFiles` 检查无用量卡与收回账号扩展后任务行仍在；`HostFlowUiTest#restoredTaskDoesNotCoverHomeLink` 冷启恢复后从任务详情接收首页深链，不残留遮挡。前台重连保留任务筛选，退出并切号后无旧账号任务状态。
 - [实拍复核] `GlobalSearchUiTest#shortRailWithKeyboard` 横屏短窗弹出软键盘，铃铛和头像固定在键盘上方并完整可点，上方六项可滚动访问，无重叠、遮挡。
 - [实拍复核] `GlobalSearchUiTest#rotateTaskDetail` 在手机任务详情横竖旋转，核对同一详情、列表滚动位置及「我的」选中；转横后不能误显左轨。
-- [实拍复核] `HostFlowUiTest#concreteChatModel` 逐图核对派派信息页继承、改选及设备回退后的渠道、模型、强度与速度。头像灰阶不影响渠道标，读屏保留完整摘要，窄屏允许换行。建派仅选设备，不增加模型设置。
+- [实拍复核] `HostFlowUiTest#concreteChatModel` 逐图核对派派信息页继承、改选及设备回退后的模型、强度与速度。显示和读屏均无渠道、图标占位或前置分隔符，窄屏允许换行。建派仅选设备，不增加模型设置。
