@@ -15,6 +15,7 @@
 - [自动] `TestWorkspaceWindow` 冷启动指定其他会话时，未加载历史的会话仅附带本会话仍有效的待决原卡，保留 `history_pending`。原卡可从通知定位，处理后重读不再携带，不夹带普通历史或已失效卡。
 - [自动] `TestNoticeGroupingAndTwoMinuteFallback` 待处理原卡与主人可见派派消息同轮合并且卡优先，静默卡两分钟仍待决只向手机补推一次。
 - [自动] `TestVisibilityLeaseRejectsOldSceneAndIdleInput` 旧场景与超 60 秒未活跃租约被拒绝，不能静默真实待决提醒。
+- [自动] `TestBotAvatarWritesAndSequentialAllocation`、`TestEllaCreatePaiInOwnerTurn`、`TestOrdinaryPaiCreatesAfterApproval`、`TestPaiBootstrapAndCleanup`：首派、手建与 `pais.create` 省略头像持久化立体成片，保留顺序、历史别名、删除复用及显式头像，初始化失败重试后成片不变。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
 - [自动] `packages/flat-avatars/verify-assets.mjs` 验证全套水母头像静态资源完整性与文件规范。
 - [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。

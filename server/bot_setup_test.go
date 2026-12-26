@@ -124,6 +124,10 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	call("POST", "/bots", "create_bots", strings.Replace(body, "Translate\"", " \"", 1), 400)
 	result := call("POST", "/bots", "create_bots", body, 201)
 	bot := result["id"].(string)
+	photo, _ := result["avatar"].(string)
+	if !validJellyAvatar(photo, false) {
+		t.Fatal("missing default photo during setup")
+	}
 	if result["setup_status"] != "initializing" {
 		t.Fatal("setup skipped")
 	}
@@ -139,6 +143,9 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	}
 	call("POST", "/bots/"+bot+"/retry-setup", "retryBotSetup", "{}", 202)
 	queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='ready'", bot) })
+	if !exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND avatar=$2", bot, photo) {
+		t.Fatal("default photo changed on retry")
+	}
 	if !exists(ctx, a.db, "SELECT FROM users WHERE id=$1 AND onboarding_complete", p.UserID) {
 		t.Fatal("successful retry did not complete tutorial")
 	}

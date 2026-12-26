@@ -417,17 +417,25 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 		}
 	}
 	bots := platformArray(t, callPlatform(t, a, "GET", "/api/v1/bots", "list_bots", "", false, 200))
-	assertAsset(bots[0], ellaAvatarID)
+	ella, _ := bots[0]["avatar"].(string)
+	if !validJellyAvatar(ella, true) || !strings.HasPrefix(ella, "jelly:1:6068DE:") {
+		t.Fatal("missing default photo for Ella")
+	}
 	ellaPath := "/api/v1/bots/" + bots[0]["id"].(string)
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:cat"}`, false, 200)), "mascot:cat")
 	assertAsset(platformObject(t, callPlatform(t, a, "PATCH", ellaPath, "update_bots", `{"avatar":"mascot:ella"}`, false, 200)), ellaAvatarID)
+	seen := map[string]bool{}
 	for i := 1; i < 29; i++ {
 		row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", fmt.Sprintf(`{"host_node_id":"fixture-host","name":"Member %d","purpose":"Help","idempotency_key":"%[1]d"}`, i), false, 201))
 		index := i - 1
 		if index >= len(ordinaryAvatarIDs) {
 			index = i % len(ordinaryAvatarIDs)
 		}
-		assertAsset(row, ordinaryAvatarIDs[index])
+		photo, _ := row["avatar"].(string)
+		if !validJellyAvatar(photo, false) || photo != defaultPhotos[ordinaryAvatarIDs[index]] || (i <= len(ordinaryAvatarIDs) && seen[photo]) {
+			t.Fatalf("wrong default photo at %d", i)
+		}
+		seen[photo] = true
 	}
 	// A deleted member does not prevent reuse; a legacy alias still counts as
 	// its canonical ID on a pre-backfill account.
@@ -437,8 +445,8 @@ func TestBotAvatarWritesAndSequentialAllocation(t *testing.T) {
 	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'old','mascot:A1','','')", newUser, id())
 	seedTestHost(ctx, a.db, newUser)
 	exec(ctx, a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar,avatar_file_id,avatar_filename,deleted_at) VALUES('fixture-host',$1,$2,'deleted','mascot:D1','','',now())", newUser, id())
-	if got := a.memberAvatar(ctx, a.db, newUser, ""); got != "mascot:product" {
-		t.Fatalf("alias and deleted allocation: %s", got)
+	if got := a.memberAvatar(ctx, a.db, newUser, ""); !strings.HasPrefix(got, "jelly:1:F5B537:") {
+		t.Fatal("alias and deleted allocation")
 	}
 	row := platformObject(t, callPlatform(t, a, "POST", "/api/v1/bots", "create_bots", `{"host_node_id":"fixture-host","name":"Alias","idempotency_key":"alias","purpose":"Help","avatar":"mascot:H1"}`, false, 201))
 	assertAsset(row, "mascot:cat")

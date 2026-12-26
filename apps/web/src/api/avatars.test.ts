@@ -115,3 +115,11 @@ it("only accepts bounded 128px jelly snapshots with valid camera and reserved co
   }
   expect(unusedAvatar([...mascotAvatars.filter(id=>id!=="mascot:cloudlet"),value])).toBe("mascot:cloudlet");
 });
+
+it("renders the server default photos in preset order and reserves Ella", () => {
+  const photos = JSON.parse(readFileSync(new URL("../../../../server/assets/default-photos.json", import.meta.url), "utf8"));
+  expect(Object.keys(photos)).toEqual([...mascotAvatars, "mascot:ella"]);
+  for (const id of mascotAvatars) expect(jellyImage(photos[id])).toBeDefined();
+  expect(jellyImage(photos["mascot:ella"])).toBeUndefined();
+  expect(jellyImage(photos["mascot:ella"], true)).toBeDefined();
+});

@@ -300,7 +300,11 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	if !ok || !validID.MatchString(key) || len(created) != 3 || created["name"] != args["name"] || created["summary"] != args["summary"] {
 		t.Fatal("unexpected Pai receipt", created)
 	}
-	asset := a.avatars.catalog[ordinaryAvatarIDs[0]]
+	asset := a.avatars.catalog[defaultBotAvatarID]
+	asset.ID = defaultPhotos[ordinaryAvatarIDs[0]]
+	if !validJellyAvatar(asset.ID, false) || !strings.HasPrefix(asset.ID, "jelly:1:F5B537:") {
+		t.Fatal("missing default photo for pais.create")
+	}
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar=$2 AND avatar_file_id=$3 AND avatar_filename=$4", key, asset.ID, asset.FileID, asset.Filename)
 	f.fact("SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND name=$3 AND summary=$4 AND persona=$5 AND role_type='design' AND kind='member'", f.p.UserID, key, args["name"], args["summary"], args["persona"])
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_skills WHERE user_id=$1 AND bot_id=$2)", f.p.UserID, key)
@@ -337,6 +341,9 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal("missing bot.created SSE", scan.Err())
 	}
 	delta := read("/api/v1/workspace/delta?since="+url.QueryEscape(cursor), a.workspaceDelta)
+	if !strings.Contains(string(delta["bots"]), asset.ID) || !strings.Contains(string(read("/api/v1/workspace", a.workspaceSnapshot)["bots"]), asset.ID) {
+		t.Fatal("missing default photo in delta or fresh workspace")
+	}
 	if string(delta["resync_required"]) != "false" || !strings.Contains(string(delta["bots"]), key) || delta["tasks"] == nil || delta["projects"] != nil {
 		t.Fatal("missing created Pai in delta", delta)
 	}

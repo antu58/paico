@@ -49,7 +49,7 @@ func (a *app) firstPai(w http.ResponseWriter, r *http.Request) {
 	ctx, p := r.Context(), who(r)
 	name, node := i.str("name"), i.raw("host_node_id")
 	identity := []string{name, node}
-	firstAvatar := ellaAvatarID
+	firstAvatar := defaultPhotos[ellaAvatarID]
 	if _, ok := i["avatar"]; ok {
 		firstAvatar = selectableAvatar(i.str("avatar"), true)
 		identity = append(identity, firstAvatar)

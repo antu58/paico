@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -9,6 +10,19 @@ import (
 	flatavatars "github.com/antu58/paico/packages/flat-avatars"
 	softavatars "github.com/antu58/paico/packages/soft-avatars"
 )
+
+//go:embed assets/default-photos.json
+var photoCatalog []byte
+
+var defaultPhotos, photoIDs = func() (map[string]string, map[string]string) {
+	var photos map[string]string
+	must(json.Unmarshal(photoCatalog, &photos))
+	ids := make(map[string]string, len(photos))
+	for id, photo := range photos {
+		ids[photo] = id
+	}
+	return photos, ids
+}()
 
 const avatarPrefix = "mascot:"
 const ellaAvatarID = "mascot:ella"
@@ -81,17 +95,25 @@ func (a *app) memberAvatar(ctx context.Context, q querier, user, requested strin
 		return validateAvatarChoice(requested, false)
 	}
 	var encoded []byte
-	must(q.QueryRowContext(ctx, "SELECT COALESCE(json_agg(avatar),'[]'::json) FROM bots WHERE user_id=$1 AND deleted_at IS NULL AND avatar NOT LIKE 'jelly:%'", user).Scan(&encoded))
+	must(q.QueryRowContext(ctx, "SELECT COALESCE(json_agg(avatar),'[]'::json) FROM bots WHERE user_id=$1 AND deleted_at IS NULL", user).Scan(&encoded))
 	var rawIDs []string
 	must(json.Unmarshal(encoded, &rawIDs))
 	used := make(map[string]bool)
+	count := 0
 	for _, raw := range rawIDs {
+		if strings.HasPrefix(raw, "jelly:") {
+			raw = photoIDs[raw]
+			if raw == "" {
+				continue
+			}
+		}
+		count++
 		used[ResolveBotAvatarID(raw)] = true
 	}
 	for _, id := range ordinaryAvatarIDs {
 		if !used[id] {
-			return id
+			return defaultPhotos[id]
 		}
 	}
-	return ordinaryAvatarIDs[len(rawIDs)%len(ordinaryAvatarIDs)]
+	return defaultPhotos[ordinaryAvatarIDs[count%len(ordinaryAvatarIDs)]]
 }
