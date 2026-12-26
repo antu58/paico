@@ -5093,3 +5093,6 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .phone-pai .pai-config .section-heading h3 { color: var(--text); font-size: 16px; font-weight: 450; }
 .phone-pai .pai-config .section-heading .icon-button { display: inline-flex; justify-content: flex-end; width: auto; gap: 4px; font-size: 14px; color: var(--rail-active-fg); }
 .phone-pai .pai-config .compact-row span { overflow-wrap: anywhere; }
+
+.paste-preview { margin: auto; width: min(680px, 92vw); padding: 0; color: inherit; background: var(--surface); border: none; border-radius: 12px; }
+.paste-preview pre { max-height: 70dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin: 0; }

@@ -4,6 +4,7 @@ import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
 import { imageMimeTypes } from "../api/attachments";
+import { DialogSurface } from "./overlays";
 import { ImagePreview } from "./PreviewSurface";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
@@ -73,15 +74,41 @@ export function MessageAttachments({attachments,api,onError}:{attachments?:Attac
     : <AttachmentFile key={attachment.id} attachment={attachment} api={api} onError={onError}/>)}</div>;
 }
 
+export function TextDraftIcon({name,zh,file,api,id}:{name:string;zh:boolean;file?:File;api?:ContentApi;id?:string}) {
+  const [open,setOpen]=useState(false);
+  const [text,setText]=useState<string>();
+  useEffect(()=>{
+    if(!open)return;
+    const controller=new AbortController();
+    const read=async()=>{
+      const blob=file??await api!.attachmentContent(id!,controller.signal);
+      const value=await blob.text();
+      if(!controller.signal.aborted)setText(value);
+    };
+    void read().catch(()=>{if(!controller.signal.aborted)setText(zh?"读取失败，请关闭后重试。":"Could not read file. Close and retry.");});
+    return ()=>controller.abort();
+  },[open,file,api,id,zh]);
+  const close=()=>{setOpen(false);setText(undefined);};
+  return <>
+    <button type="button" className="draft-file-icon" aria-label={(zh?"预览 ":"Preview ")+name} onClick={()=>setOpen(true)}><FileText size={20}/></button>
+    {open&&<DialogSurface className="paste-preview" label={name} close={close}>
+      <div className="preview-toolbar"><bdi>{name}</bdi><button type="button" aria-label={zh?"关闭预览":"Close preview"} onClick={close}><X size={16}/></button></div>
+      <pre dir="auto">{text??(zh?"读取中…":"Loading…")}</pre>
+    </DialogSurface>}
+  </>;
+}
+
 export function DraftAttachments({drafts,api,disabled,remove,lang="zh",children}:{drafts:AttachmentDraft[];api:ContentApi;disabled?:boolean;remove:(draft:AttachmentDraft)=>void;lang?:"zh"|"en";children?:ReactNode}) {
   const zh=lang==="zh";
   if (!drafts.length&&!children) return null;
   return <div className="draft-attachments" aria-label={zh?"待发送附件":"Attachments to send"}>{drafts.map(draft=>{
     const image=!draft.attachment?.deleting&&(draft.attachment?.kind==="image"||(!draft.attachment&&draft.file&&imageMimeTypes.has(draft.file.type)));
-    const pending=!draft.attachment||draft.removing;
+    const pending=(!draft.attachment&&!draft.retry)||draft.removing;
     return <div className="draft-attachment" key={draft.key}>
-      {image?<AttachmentImage attachment={draft.attachment} file={draft.file} api={api} compact/>:<span className="draft-file-icon"><FileText size={20}/></span>}
-      <span className="attachment-file-details"><strong title={draft.filename}>{draft.filename}</strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>
+      {image?<AttachmentImage attachment={draft.attachment} file={draft.file} api={api} compact/>:draft.filename.endsWith(".txt")&&(draft.file||draft.attachment)?
+        <TextDraftIcon file={draft.file} api={api} id={draft.attachment?.id} name={draft.filename} zh={zh}/>:<span className="draft-file-icon"><FileText size={20}/></span>}
+      <span className="attachment-file-details"><strong title={draft.filename}>{draft.filename}</strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.retry&&(zh?"失败 · ":"Failed · ")}{draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>
+      {draft.retry&&<button type="button" className="icon-button" disabled={disabled} aria-label={(zh?"重试上传 ":"Retry upload ")+draft.filename} onClick={()=>void draft.retry?.()}><RefreshCw size={16}/></button>}
       <button type="button" className="icon-button draft-attachment-remove" title={zh?"移除附件":"Remove attachment"} aria-label={`${zh?"移除附件":"Remove attachment"} ${draft.filename}`} disabled={disabled||draft.removing} onClick={()=>remove(draft)}><X size={15}/></button>
     </div>;
   })}{children}</div>;

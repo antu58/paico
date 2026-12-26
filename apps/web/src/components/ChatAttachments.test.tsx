@@ -9,7 +9,7 @@ import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { TopicsContext, useTopics } from "../api/topics";
 import { BotView } from "./BotView";
 import { useChatDrafts, type LocalFileDraft } from "../api/chatDrafts";
-import { useAttachmentDrafts } from "../api/attachmentDrafts";
+import { PastedText, useAttachmentDrafts } from "../api/attachmentDrafts";
 import { createPreviewApi } from "../api/preview";
 import { quotaErrorMessage, quotaExceededCode } from "../api/storage";
 import { previewSeed } from "../api/seed";
@@ -60,6 +60,23 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
     return <TopicsContext.Provider value={topics}><BotView state={state} bot={seed.bots[0]} session={session} composerDraft={useChatDrafts(scope.user_id).composer(scope.session_id)} sessions={state.sessions.filter(s=>s.bot_id===scope.bot_id)} selectSession={()=>{}} cancelWorker={async()=>true} cancelCollaboration={async()=>true} mutate={async action=>{setState(await api.mutate(action));return true;}} send={send} outbox={[]} retryLocal={()=>{}} chatOperation={async action=>{setState(await api.mutate(action));return true;}} attachmentApi={api} attachmentDrafts={drafts.forScope(scope)} draftSessionIds={drafts.drafts.map(d=>d.session_id)} uploadFiles={files=>drafts.add(files,scope)} removeAttachment={draft=>void drafts.remove(draft)} attachmentError={notify} openList={()=>{}} openNode={()=>{}} panel panelLayout="inline" requestDeleteMember={()=>{}} setPanel={()=>{}}/></TopicsContext.Provider>;
   }
   await act(async()=>root.render(<Harness/>));
+  const input=host.querySelector("textarea")!;
+  for(const count of [1999,2000,2001,2002]){
+    const text="😀".repeat(count-4)+"中\r\n ";
+    const event=new Event("paste",{bubbles:true,cancelable:true});
+    Object.defineProperty(event,"clipboardData",{value:{files:[],getData:()=>text}});
+    await act(async()=>{input.dispatchEvent(event);});
+    expect(event.defaultPrevented).toBe(count>2000);
+    expect(input.value).toBe("");
+    if(count>2000){
+      const attachments=(await api.load()).sessions.find(s=>s.session_id===scope.session_id)!.draft_attachments!;
+      expect(attachments).toHaveLength(count-2000);
+      const file=await api.attachmentContent(attachments.at(-1)!.id);
+      expect(file.size).toBe(new TextEncoder().encode(text).length);
+      expect(await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsText(file);})).toBe(text);
+    }
+  }
+  for(const remove of host.querySelectorAll<HTMLButtonElement>(".draft-attachment-remove"))await act(async()=>remove.click());
   const fileInput=host.querySelector<HTMLInputElement>('input[type="file"]')!;
   expect(fileInput.multiple).toBe(true);
   const picker=vi.spyOn(fileInput,"click");act(()=>button("添加附件").click());expect(picker).toHaveBeenCalledOnce();
@@ -202,4 +219,20 @@ it("validates files and reserves pending attachment slots before preparing an in
  await act(async()=>{release();await pending;});
  expect(upload).toHaveBeenCalledOnce();expect(host.textContent).toBe("1");
  expect((await api.load()).sessions.find(s=>s.session_id===draftScope.session_id)?.draft_attachments).toHaveLength(1);
+});
+
+it("retains failed pasted text and retries with the same upload identity",async()=>{
+  const api=createPreviewApi({getItem:()=>null,setItem:()=>{}},0);
+  const upload=vi.spyOn(api,"uploadAttachment").mockRejectedValueOnce(Error("offline"));
+  const seed=previewSeed();
+  seed.bots.find(b=>b.bot_id===scope.bot_id)!.host_node_id=scope.target_node_id;
+  const file=new PastedText("界".repeat(2001));
+  let drafts!:ReturnType<typeof useAttachmentDrafts>;
+  function Harness(){drafts=useAttachmentDrafts(api,seed,()=>{},()=>{});return null;}
+  await act(async()=>root.render(<Harness/>));
+  await act(async()=>drafts.add([file],scope));
+  expect(drafts.drafts[0]?.file).toBe(file);
+  await act(async()=>drafts.drafts[0].retry!());
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload.mock.calls[0][1]?.client_upload_id).toBe(upload.mock.calls[1][1]?.client_upload_id);
 });

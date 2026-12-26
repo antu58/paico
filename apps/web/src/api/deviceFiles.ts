@@ -22,6 +22,7 @@ export function previewUploadName(name:string, exists:(candidate:string)=>boolea
 }
 
 type Upload = {
+  signal?: AbortSignal;
   state: Workspace;
   bot_id: string;
   session_id: string;
@@ -30,7 +31,7 @@ type Upload = {
   transfers: Pick<ReturnType<typeof createNodeCapabilitiesApi>, "send">;
 };
 
-export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,session_id,prepare}:Upload): Promise<LocalFileRef> {
+export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,session_id,prepare,signal}:Upload): Promise<LocalFileRef> {
   const zh=lang==="zh";
   const target=state.bots.find(bot=>bot.bot_id===bot_id)?.host_node_id;
   if(!file.size)throw Error(zh?"无法上传空文件。":"Cannot upload an empty file.");
@@ -42,7 +43,7 @@ export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,
   if(!node.online)throw Error(zh?`${device_name} 已离线，无法上传文件。`:`${device_name} is offline. Could not upload the file.`);
   await prepare?.();
   try {
-    const receipt=await transfers.send(file,target,undefined,new AbortController().signal,()=>{},{bot_id,session_id});
+    const receipt=await transfers.send(file,target,undefined,signal??new AbortController().signal,()=>{},{bot_id,session_id});
     const path=receipt.saved_path;
     if(receipt.status!=="completed" || receipt.target_node_id!==target || receipt.file_size!==file.size ||
        !/^(?:\/|[a-z]:[\\/])/i.test(path) || /\p{Cc}/u.test(path) || [...path].length>2048)

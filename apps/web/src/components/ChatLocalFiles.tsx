@@ -1,3 +1,5 @@
+import { devicePreviews } from "../api/attachmentDrafts";
+import { TextDraftIcon } from "./ChatAttachments";
 import { File, Folder, FolderOpen, X } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import type { LocalFileRef } from "../api/models";
@@ -28,7 +30,7 @@ export function DraftLocalFiles({draft, lang, disabled, localNodeId}: {draft: Lo
     const local=localNodeId&&file.node_id===localNodeId;
     const remove=local?(zh?"移除本机文件":"Remove local file"):(zh?"移除文件":"Remove file");
     return <div className="draft-attachment draft-local-file" key={file.node_id+":"+file.path} title={file.path}>
-      <span className="draft-file-icon"><Icon size={17} aria-hidden="true"/></span>
+      {devicePreviews.has(file)?<TextDraftIcon file={devicePreviews.get(file)} name={file.name} zh={zh}/>:<span className="draft-file-icon"><Icon size={17} aria-hidden="true"/></span>}
       <span className="attachment-file-details">
         <strong title={file.name}><bdi>{file.name}</bdi></strong>
         <small>{sizeLabel(file,lang)}{local&&<span className="local-file-badge">{zh?"本机":"Local"}</span>}

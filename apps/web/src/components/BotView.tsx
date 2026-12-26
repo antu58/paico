@@ -81,9 +81,9 @@ import { TopicStatusAction } from "./TopicStatusAction";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
-import type { AttachmentDraft } from "../api/attachmentDrafts";
+import { PastedText, type AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
-import { attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
+import { maxAttachmentBytes, attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { CanvasResource } from "./CanvasResource";
 import { MessageResource } from "./MessageResource";
@@ -702,6 +702,7 @@ export function BotView({
   const archived=session?.topic_status==="archived";
   const readOnly=topicReadOnly(session);
   const disabled=Boolean(sending || generating || readOnly);
+  const composing=useRef(false);
   const composerDisabled=Boolean(readOnly||state.offline||composerDraft?.submitting);
   const disconnected=useSyncExternalStore(watchNetwork,()=>navigator.onLine===false,()=>false);
   const [chatPending,setChatPending]=useState<ReadonlySet<string>>(new Set());
@@ -1127,6 +1128,8 @@ export function BotView({
                 mentions.track(e.currentTarget);
               }}
               rows={2}
+              onCompositionStart={()=>{composing.current=true;}}
+              onCompositionEnd={()=>{composing.current=false;}}
               onPaste={e=>{
                 // A file selection can also advertise text and a preview image.
                 const files=Array.from(e.clipboardData.files??[]);
@@ -1136,7 +1139,18 @@ export function BotView({
                     if(file)files.push(file);
                   }
                 }
-                if(files.length){e.preventDefault();attachFiles(files);}
+                if(files.length){e.preventDefault();attachFiles(files);return;}
+                if(!session||composerDisabled||composing.current||answering||e.currentTarget.matches(":read-only"))return;
+                const text=e.clipboardData.getData?.("text/plain");
+                if(!text || text.length<=2000 || Array.from(text.slice(0,4001)).length<=2000)return;
+                e.preventDefault();
+                const file=new PastedText(text);
+                if(file.size>maxAttachmentBytes){
+                  attachmentError(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
+                  return;
+                }
+                // A generated file has no native path, even in same-host Electron.
+                void runSelection(()=>uploadFiles([file]));
               }}
               onKeyDown={(e) => {
                 if (mentions.handleKey(e)) return;
