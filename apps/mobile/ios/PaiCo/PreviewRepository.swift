@@ -903,10 +903,12 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[i].messages[m].status = "sending"
         refreshRuntime(state, sessionID)
         #if DEBUG
-        if sessionID == "preview-stream-resize" && state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-stream-resize") {
+        if state.storage.isIsolated, ProcessInfo.processInfo.arguments.contains("--preview-stream-resize"),
+           sessionID == "preview-stream-resize" || (ProcessInfo.processInfo.arguments.contains("--preview-resize-main") && state.conversations[i].is_main == true) {
             let task = previewGrowingReply(state, sessionID: sessionID, botID: state.conversations[i].botID, turn: turn)
             previewChatTasks[sessionID] = task
-            return task
+            // Acknowledge the send while the isolated preview keeps streaming.
+            return nil
         }
         #endif
         let request = String(state.conversations[i].messages[m].content.prefix(40))

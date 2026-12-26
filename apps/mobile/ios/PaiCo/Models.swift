@@ -560,7 +560,7 @@ extension NodeAgent {
         auth_status = try wire.decodeIfPresent(String.self, forKey: .auth_status) ?? auth_status
         ready = try wire.decodeIfPresent(Bool.self, forKey: .ready) ?? ready
         reason = try wire.decodeIfPresent(String.self, forKey: .reason)
-        quota = try wire.decodeIfPresent(AgentQuota.self, forKey: .quota)
+        quota = try? wire.decode(AgentQuota.self, forKey: .quota)
         model = try wire.decodeIfPresent(String.self, forKey: .model)
         thinking = try wire.decodeIfPresent(String.self, forKey: .thinking)
     }

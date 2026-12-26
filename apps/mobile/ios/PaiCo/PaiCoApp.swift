@@ -1166,6 +1166,7 @@ struct Workbench: View {
                 } else { Spacer(minLength: 0) }
                 if !settingUp {
                     TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
+                        if !memberInspector { tabletChat.willOpenInspector() }
                         memberInspector.toggle()
                     }
                     .accessibilityAddTraits(memberInspector ? .isSelected : [])

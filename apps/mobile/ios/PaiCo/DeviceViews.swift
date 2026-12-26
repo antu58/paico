@@ -418,7 +418,7 @@ struct QuotaLines: View {
             VStack(alignment: .leading, spacing: 11) {
                 if sharedQuota {
                     Text(p.text("共享额度", "Shared quota"))
-                        .font(.system(size: 11.5))
+                        .font(.caption2)
                         .foregroundStyle(SkiffTheme.muted)
                         .accessibilityIdentifier("skiff-agent-shared-quota-" + id)
                 }
@@ -426,10 +426,9 @@ struct QuotaLines: View {
                     VStack(alignment: .leading, spacing: 5) {
                         if let title = group.title {
                             Text(title)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(SkiffTheme.muted)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("skiff-agent-quota-group-\(id)-\(groupIndex)")
                         }
                         ForEach(Array(group.windows.enumerated()), id: \.offset) { index, window in
@@ -449,6 +448,7 @@ private struct NodeQuotaRow: View {
     @EnvironmentObject private var p: Preferences
     @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 28
     @ScaledMetric(relativeTo: .caption) private var percentageWidth: CGFloat = 42
+    @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 16
     @State private var showingDetails = false
     let window: RemainingQuotaWindow
     let groups: [RemainingQuotaGroup]
@@ -461,10 +461,10 @@ private struct NodeQuotaRow: View {
                 Text(window.label).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Text(window.label).lineLimit(1).truncationMode(.tail)
             }
-            .font(.system(size: 12))
+            .font(.caption)
             .monospacedDigit()
             .foregroundStyle(SkiffTheme.muted)
-            .frame(width: labelWidth, height: 16, alignment: .leading)
+            .frame(width: labelWidth, height: rowHeight, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 2) {
                 GeometryReader { geometry in
@@ -475,25 +475,24 @@ private struct NodeQuotaRow: View {
                     }
                 }
                 .frame(height: 5)
-                .frame(height: 16)
+                .frame(height: rowHeight)
                 .accessibilityHidden(true)
                 if let reset = window.resetText(chinese: p.chinese) {
                     Text(reset)
-                        .font(.system(size: 11))
+                        .font(.caption2)
                         .foregroundStyle(SkiffTheme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(window.percentage)
-                .font(.system(size: 12, weight: .medium))
+                .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(window.warning ? SkiffTheme.amber : SkiffTheme.ink)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(width: percentageWidth, height: 16, alignment: .trailing)
+                .frame(width: percentageWidth, height: rowHeight, alignment: .trailing)
                 .accessibilityLabel(p.text("剩余 " + window.percentage, window.percentage + " left"))
                 .accessibilityIdentifier(identifier + "-percentage")
         }
@@ -535,11 +534,12 @@ private struct NodeQuotaRow: View {
 }
 
 struct DeviceAddIcon: View {
+    var alignment: Alignment = .center
     var body: some View {
         Image(systemName: "plus")
             .font(.system(size: 16, weight: .medium))
             .foregroundStyle(SkiffTheme.accentText)
-            .frame(width: 44, height: 44)
+            .frame(width: 44, height: 44, alignment: alignment)
             .contentShape(Rectangle())
     }
 }
@@ -736,11 +736,12 @@ struct NodeDetail: View {
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
-                                        DeviceAddIcon()
+                                        DeviceAddIcon(alignment: .trailing)
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(p.text("管理智能体", "Manage agents"))
                                     .accessibilityIdentifier("skiff-manage-agents")
+                                    .padding(.trailing, 12)
                                 }
                             }
                             .padding(.horizontal, 2)

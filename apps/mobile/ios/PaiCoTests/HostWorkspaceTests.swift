@@ -738,6 +738,37 @@ extension HostWorkspaceTests {
         XCTAssertEqual(bannerCalls, 2)
     }
 
+    func testHostAgentQuotaProjection() throws {
+        var root = HostExample.page()
+        var nodes = try XCTUnwrap(root["nodes"] as? [[String: Any]])
+        var agents = try XCTUnwrap(nodes[0]["agents"] as? [[String: Any]])
+        var other = agents[0]
+        other["id"] = String(repeating: "d", count: 32)
+        other["engine"] = "agy"
+        other["quota"] = ["windows": [["name": "Gemini · 7d", "used_percent": 11]]]
+        agents.append(other)
+        var workspace = Workspace()
+        let cases: [(Any?, AgentQuota?)] = [
+            (["scope": "shared", "windows": [["name": "5h", "used_percent": 38]]] as [String: Any],
+             AgentQuota(scope: "shared", windows: [QuotaWindow(name: "5h", used_percent: 38)])),
+            (["summary": "available"], AgentQuota(summary: "available")),
+            (["windows": "unknown"], nil), (NSNull(), nil), (nil, nil)
+        ]
+        for (payload, expected) in cases {
+            agents[0]["quota"] = payload
+            nodes[0]["agents"] = agents
+            root["nodes"] = nodes
+            let data = MockProtocol.json(root)
+            let page = try JSONDecoder().decode(HostPage.self, from: data)
+            XCTAssertEqual(page.snapshot?.nodes["desk"]?.agents?.first?.quota, expected)
+            workspace = try page.projection(data).applying(to: workspace)
+            XCTAssertEqual(workspace.nodes.first?.agents?.first?.quota, expected)
+            let window = try XCTUnwrap(workspace.nodes.first?.agents?.last?.remainingQuotaWindows().first)
+            XCTAssertEqual(window.group, "Gemini")
+            XCTAssertEqual(window.percentage, "89%")
+        }
+    }
+
     func testBrowserPresenceDoesNotRequireHostFields() throws {
         var row = Sample.first
         row["nodes"] = [["device_type": "browser", "name": "Browser", "online": true,

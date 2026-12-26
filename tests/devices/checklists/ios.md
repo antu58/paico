@@ -17,4 +17,5 @@
 - [自动] `PaiCoTests/PaiCoTests/testExecutionCandidateSelectionAndConflictRefresh` 验证起始目录随原卡提交，冲突后仅新卡可确认，不沿用旧智能体信息。
 - [自动] `PaiCoTests/GlobalSearchTests/testStage2WorkspaceActionRemoteEndpointsAnd409Handling` 在当前会话提交禁用确认，忙碌时保留原卡，配置冲突后显示已失效。
 
-- [人工] 设备信息卡在 iPad 横竖屏、窄屏与辅助字号下核对 CPU 靠左、内存与系统版本和原名称右边缘齐平。同排共用文字基线，宽度不足分行，GPU 和单项指标均可读。
+- [人工必核] 设备信息卡在 iPad 横竖屏、窄屏与辅助字号下核对 CPU 靠左、内存与系统版本和原名称右边缘齐平。同排共用文字基线，宽度不足分行，GPU 和单项指标均可读。
+- [人工必核] Host v1 工作台刷新后保留各智能体独立和共享额度，缺失或异常额度不影响其他智能体。窄屏及平板横竖屏、深浅主题和大字号下百分比对齐，重置时间可读。

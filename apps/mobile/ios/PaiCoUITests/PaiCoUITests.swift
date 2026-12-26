@@ -29,6 +29,63 @@ import UIKit
 }
 
 final class PaiCoUITests: XCTestCase {
+    @MainActor func testMessageViewportAfterInformation() { checkInformationReturn(main: false) }
+    @MainActor func testMainViewportAfterInformation() { checkInformationReturn(main: true) }
+
+    @MainActor private func checkInformationReturn(main: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); if pad { XCUIDevice.shared.orientation = original } }
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stream-resize", "--preview-en", "--preview-light"]
+        if main { app.launchArguments.append("--preview-resize-main") }
+        app.launch()
+        let row = app.buttons[main ? "skiff-member-row-preview-bot" : "skiff-sidebar-session-preview-stream-resize"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        func roundTrip() {
+            let details = app.buttons["skiff-chat-member-details"].firstMatch
+            details.tap()
+            let information = app.scrollViews["skiff-member-info-scroll"].firstMatch
+            XCTAssertTrue(information.waitForExistence(timeout: 5))
+            if pad { details.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
+            XCTAssertTrue(information.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(list.exists)
+        }
+        list.swipeDown(velocity: .slow)
+        let message = list.descendants(matching: .any)["skiff-chat-message-resize-history-24"].firstMatch
+        XCTAssertTrue(message.frame.intersects(list.frame))
+        let y = message.frame.minY
+        for index in 1...3 {
+            roundTrip()
+            XCTAssertTrue(message.frame.intersects(list.frame))
+            XCTAssertEqual(message.frame.minY, y, accuracy: 3)
+            screenshot("History-return-\(index)")
+        }
+        let editor = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+        editor.tap()
+        editor.typeText("Check the release")
+        app.buttons["skiff-send-message"].tap()
+        let tail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Stream tail ")).firstMatch
+        XCTAssertTrue(tail.waitForExistence(timeout: 8))
+        // Read the reply and viewport from one layout pass. Streaming replaces
+        // the tail text between independent accessibility queries.
+        func visibleTail(_ node: XCUIElementSnapshot, in viewport: CGRect) -> Bool {
+            if node.label.hasPrefix("Stream tail "), node.frame.intersects(viewport) { return true }
+            return node.children.contains { visibleTail($0, in: viewport) }
+        }
+        for index in 1...3 {
+            roundTrip()
+            guard let snapshot = try? list.snapshot() else { return XCTFail("Missing message list") }
+            XCTAssertTrue(visibleTail(snapshot, in: snapshot.frame))
+            screenshot("Stream-return-\(index)")
+        }
+    }
+
     @MainActor func testTopicNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -4068,6 +4125,34 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.buttons["skiff-manage-agents"].isHittable)
             screenshot(zh ? "667-detail-zh" : "667-detail-en")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testLargeQuotaLayout() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); if pad { XCUIDevice.shared.orientation = original } }
+        for theme in ["light", "dark"] {
+            if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme,
+                                   "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+            app.launch()
+            app.buttons[pad ? "skiff-rail-nodes" : "skiff-phone-tab-nodes"].firstMatch.tap()
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            let first = app.staticTexts["skiff-agent-quota-preview-codex-0-percentage"]
+            let last = app.staticTexts["skiff-agent-quota-preview-codex-1-percentage"]
+            for orientation: UIDeviceOrientation in pad ? [.landscapeLeft, .portrait] : [.portrait] {
+                if pad { XCUIDevice.shared.orientation = orientation }
+                if !last.isHittable { app.swipeUp(velocity: .slow) }
+                XCTAssertTrue(last.isHittable)
+                XCTAssertEqual(first.label, "剩余 62%")
+                XCTAssertEqual(last.label, "剩余 11%")
+                XCTAssertEqual(first.frame.maxX, last.frame.maxX, accuracy: 1)
+                screenshot("Quota-XXXL-\(theme)-\(orientation.rawValue)")
+            }
             app.terminate()
         }
     }

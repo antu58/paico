@@ -82,10 +82,25 @@ struct HostDevice: Decodable, Equatable {
         var register_models: Bool?
         fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat: Bool?
     }
-    struct Agent: Decodable, Equatable {
+    struct Agent: Codable, Equatable {
         let id, engine, name, auth_status: String
         let enabled, ready: Bool
         fileprivate(set) var model, thinking: String?
+        let quota: AgentQuota?
+
+        init(from decoder: Decoder) throws {
+            let wire = try decoder.container(keyedBy: CodingKeys.self)
+            id = try wire.decode(String.self, forKey: .id)
+            engine = try wire.decode(String.self, forKey: .engine)
+            name = try wire.decode(String.self, forKey: .name)
+            auth_status = try wire.decode(String.self, forKey: .auth_status)
+            enabled = try wire.decode(Bool.self, forKey: .enabled)
+            ready = try wire.decode(Bool.self, forKey: .ready)
+            model = try wire.decodeIfPresent(String.self, forKey: .model)
+            thinking = try wire.decodeIfPresent(String.self, forKey: .thinking)
+            // Quota is optional provider telemetry, independent of host validity.
+            quota = try? wire.decode(AgentQuota.self, forKey: .quota)
+        }
     }
 
     let node_id, device_type: String

@@ -59,6 +59,10 @@ struct ChatTimelineLayout: Equatable, Sendable {
     var rows = 0
     var updates = 0
 
+    var outsideViewport: Bool {
+        viewportHeight > 0 && contentHeight > 0 && (bottomY <= 0 || bottomY - contentHeight >= viewportHeight)
+    }
+
     var distanceToBottom: CGFloat { max(0, bottomY - viewportHeight) }
     var isNearBottom: Bool { distanceToBottom <= 64 }
     var canScrollToBottom: Bool { contentHeight > viewportHeight + 1 && distanceToBottom > 1 }
@@ -122,6 +126,8 @@ final class TabletChatWindow {
     private weak var active: ChatBottomScroll?
     private var handoff: (session: String, row: String)?
 
+    func willOpenInspector() { active?.saveInspectorPosition() }
+
     func resize(_ session: String?) {
         guard let session, let active, active.readingHistory, let row = active.readingAnchor else { return }
         handoff = (session, row)
@@ -144,7 +150,15 @@ extension EnvironmentValues {
 private final class ChatBottomScroll {
     var readingAnchor: String?
     var restoreRow: String?
-    private var sessionID: String?
+    private(set) var sessionID: String?
+    var readingPoint = UnitPoint.center
+    private var inspectorPosition: (row: String, point: UnitPoint, width: CGFloat)?
+    private var viewportWidth: CGFloat = 0
+
+    func saveInspectorPosition() {
+        guard readingHistory, let readingAnchor else { return }
+        inspectorPosition = (readingAnchor, readingPoint, viewportWidth)
+    }
     private var follow = ChatTimelineFollow()
     private var task: Task<Void, Never>?
 
@@ -160,7 +174,14 @@ private final class ChatBottomScroll {
         cancel()
         sessionID = nil
         readingAnchor = nil
+        inspectorPosition = nil
         follow = ChatTimelineFollow()
+    }
+
+    func suspend(_ id: String) {
+        guard sessionID == id else { return }
+        cancel()
+        follow.endUserScroll()
     }
 
     private func cancel() {
@@ -171,6 +192,7 @@ private final class ChatBottomScroll {
     func beginUserScroll(_ id: String) {
         guard sessionID == id else { return }
         cancel()
+        inspectorPosition = nil
         follow.beginUserScroll()
     }
 
@@ -187,10 +209,35 @@ private final class ChatBottomScroll {
 
     func resume(_ id: String) {
         guard sessionID == id else { return }
+        inspectorPosition = nil
         follow.resume()
     }
 
     var readingHistory: Bool { !follow.follows }
+
+    func resized(_ id: String, width: CGFloat, restore: @escaping (String, UnitPoint) -> Void,
+                 scroll: @escaping () -> Void) {
+        let previous = viewportWidth
+        viewportWidth = width
+        guard previous > 0, previous != width, sessionID == id else { return }
+        if follow.mayFollow {
+            scroll()
+            request(id, replacing: true, scroll: scroll)
+            return
+        }
+        guard let saved = inspectorPosition, abs(saved.width - width) < 1 else { return }
+        cancel()
+        restore(saved.row, saved.point)
+        // The lazy stack may revise its height after the width transaction.
+        task = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            guard let self, self.sessionID == id, self.viewportWidth == width,
+                  self.inspectorPosition != nil else { return }
+            self.task = nil
+            self.inspectorPosition = nil
+            restore(saved.row, saved.point)
+        }
+    }
 
     func update(_ layout: ChatTimelineLayout, session id: String, scroll: @escaping () -> Void) {
         guard sessionID == id, follow.update(layout) else { return }
@@ -548,7 +595,7 @@ struct BotChat: View {
         selected = id
         if let id {
             state.revealConversation(id)
-            if state.searchMessageJump?.sessionID != id, let row = state.topics.reading[id] {
+            if bottomScroll.sessionID != id, state.searchMessageJump?.sessionID != id, let row = state.topics.reading[id] {
                 bottomScroll.open(id, followLatest: false)
                 bottomScroll.restoreRow = row
             } else { bottomScroll.restoreRow = nil }
@@ -705,6 +752,8 @@ struct BotChat: View {
         let messages = session.messagesWithLiveReply(live ?? waiting).filter {
             !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
         } + local.map(\.message)
+        let growing = messages.last.flatMap { $0.id == live?.id || $0.id == waiting?.id ? $0 : nil }
+        let history = messages.dropLast(growing == nil ? 0 : 1)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { !handedOff.contains($0.id) }
@@ -714,189 +763,204 @@ struct BotChat: View {
         let jumpReady = jump?.sessionID == session.id && (messages.contains(where: { $0.id == jump?.messageID }) ||
             standalone.contains { "run-" + $0.id == jump?.messageID })
         let spacing: CGFloat = 18
+        @ViewBuilder func row(_ message: ChatMessage, proxy: ScrollViewProxy) -> some View {
+            if message.isSystemNotice {
+                SystemNoticePill(update: message.memory_update, chinese: p.chinese)
+                    .id(message.id)
+            } else if message.system {
+                HStack(spacing: 10) {
+                    Rectangle().fill(SkiffTheme.line).frame(height: 1)
+                    Text(message.content)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .layoutPriority(1)
+                    Rectangle().fill(SkiffTheme.line).frame(height: 1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("skiff-system-message")
+                .id(message.id)
+            } else {
+                let local = outbox.first { $0.message.id == message.id }
+                let topic = message.topicCard(in: session)
+                let text = topic == nil ? message.transcriptText : nil
+                HStack(alignment: .top, spacing: message.user ? 10 : 8) {
+                    if message.user { Spacer(minLength: 28) }
+                    else if topic != nil { Color.clear.frame(width: 36, height: 1) }
+                    else { MemberAvatar(bot: bot, size: 36, variant: .message) }
+                    VStack(alignment: .leading, spacing: 7) {
+                        if topic == nil && (!message.user || message.source?.label(p) != nil || message.interrupted == true) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                if message.user, let source = message.source?.label(p) {
+                                    Text(source)
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                        .accessibilityIdentifier("skiff-message-source-" + message.id)
+                                } else if !message.user {
+                                    Text(bot.displayName(chinese: p.chinese))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                        .lineLimit(message.id == waiting?.id || message.id == live?.id ? 1 : nil)
+                                    if message.id == waiting?.id, phase == .active, let entry,
+                                       entry.stream.turn_id == session.active_turn_id, entry.stream.bot_id == bot.id,
+                                       !state.stoppingTurns.contains(entry.stream.turn_id), !state.stoppingSessions.contains(session.id),
+                                       state.paiPresence(bot)?.offline != true, case .running(let start) = entry.thinking {
+                                        ThinkingTime(start: start, chinese: p.chinese)
+                                    }
+                                }
+                                questionBadge(message, in: session)
+                                if message.interrupted == true {
+                                    Label(p.text("已停止", "Stopped"), systemImage: "stop.circle")
+                                        .font(.caption)
+                                        .foregroundStyle(SkiffTheme.muted)
+                                        .accessibilityIdentifier("skiff-stopped-" + message.id)
+                                }
+                            }
+                            .padding(.top, message.user ? 0 : 4)
+                        }
+                        if let quote = message.quote {
+                            quoteLine(quote, session: session)
+                        } else if let reply = local?.reply {
+                            quoteLine(reply.quote(in: session), session: session)
+                        }
+                        if message.id == waiting?.id {
+                            ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
+                        } else if message.id == live?.id, let entry {
+                            StreamText(signal: entry.signal, state: state, sessionID: session.id)
+                                .id(ObjectIdentifier(entry.signal))
+                        } else if let topic {
+                            TopicCardView(card: topic, session: session) { target in
+                                if let openTopic { openTopic(target) } else { choose(target) }
+                            }
+                        } else if let text {
+                            MarkdownText(content: text)
+                                .font(.callout)
+                                .foregroundStyle(SkiffTheme.ink)
+                        }
+                        ForEach(message.attachments ?? []) { attachment in
+                            AttachmentRow(attachment: attachment) { image in
+                                guard selected == session.id, visible else { return }
+                                photoZoom = PreviewZoom()
+                                photo = Photo(id: attachment.id, title: attachment.filename, image: image)
+                            }
+                        }
+                        ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
+                        if let card = message.resource {
+                            MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
+                                bottomScroll.pause(session.id)
+                            }
+                            .id([state.draftGeneration.uuidString, session.id, card.id, session.topic_status ?? ""])
+                        }
+                        if let card = message.task_card {
+                            HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in
+                                withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
+                            }
+                        } else if let embedded = message.question_card?.collaboration {
+                            CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
+                        } else if message.isApproval, let card = message.question_card {
+                            ApprovalCard(sessionID: session.id, message: message, card: card)
+                        } else if let action = message.workspaceAction, let card = message.question_card {
+                            WorkspaceActionCard(
+                                sessionID: session.id,
+                                messageID: message.id,
+                                card: card,
+                                action: action,
+                                status: message.settledCardStatus,
+                                disabled: state.busy || session.foregroundBusy
+                            )
+                            .id(action.proposal_id)
+                        } else if message.question_card?.workspaceRequest == true {
+                            Text(p.text("无法处理此申请。", "This request is unavailable."))
+                                .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                        } else if !message.replyQuestion, let decision = message.workerDecision {
+                            WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
+                        } else if !message.replyQuestion, let card = message.question_card, card.kind == "item-decision" {
+                            PendingTaskCard(card: card, message: message, source: bot.displayName(chinese: p.chinese))
+                        } else if !message.replyQuestion, message.question_card != nil || message.execution_route != nil {
+                            if message.pendingCard, let route = message.execution_route {
+                                ExecutionRouteView(sessionID: session.id, route: route, disabled: state.busy, messageID: message.id)
+                            } else {
+                                Label(p.status(message.settledCardStatus ?? "expired"),
+                                      systemImage: message.card_status == "confirmed" ? "checkmark.circle" : message.card_status == "canceled" ? "xmark.circle" : "clock")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(SkiffTheme.muted)
+                            }
+                        }
+                        if message.replyFailed && !session.archived {
+                            FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
+                        }
+                    }
+                    .padding(.horizontal, message.user ? 14 : 0)
+                    .padding(.top, message.user ? 11 : 0)
+                    .padding(.bottom, message.user ? 11 : 0)
+                    .background(message.user ? SkiffTheme.userBubble : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay {
+                        if message.user {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(SkiffTheme.line, lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
+                        if searchHighlight?.messageID == message.id {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
+                                .padding(message.user ? 0 : -4)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .modifier(SendFailureIndicator(send: local))
+                    .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
+                        canCopy: text != nil && local == nil &&
+                        message.id != live?.id && message.id != waiting?.id && message.isSettled,
+                        canReply: topic == nil && Self.showsComposer(for: session) && message.replyTarget != nil,
+                        reply: { selectReply(message, in: session) }))
+                    .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
+                    if message.user {
+                        let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
+                        UserAvatarView(size: 28, fallbackInitial: name.isEmpty ? p.text("我", "Me") : String(name.prefix(1)).uppercased(),
+                                       identifierPrefix: "skiff-chat-avatar")
+                    } else { Spacer(minLength: 0) }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("skiff-chat-message-" + message.id)
+                .id(message.timelineKey)
+                .onGeometryChange(for: CGFloat?.self) { geometry in
+                    guard let height = geometry.bounds(of: .scrollView)?.height, height > 0 else { return nil }
+                    let frame = geometry.frame(in: .scrollView)
+                    guard frame.minY <= height / 2, frame.maxY + spacing > height / 2 else { return nil }
+                    // scrollTo aligns the same fraction of the row and viewport.
+                    let span = height - frame.height
+                    return abs(span) < 1 ? 0.5 : min(1, max(0, frame.minY / span))
+                } action: { fraction in
+                    guard let fraction, !detailsSheet, selected == session.id else { return }
+                    bottomScroll.readingAnchor = message.timelineKey
+                    bottomScroll.readingPoint = UnitPoint(x: 0.5, y: fraction)
+                }
+            }
+        }
+
         return ScrollViewReader { proxy in
             let scroll = {
-                guard selected == session.id, state.searchMessageJump?.sessionID != session.id,
+                guard !detailsSheet, selected == session.id, state.searchMessageJump?.sessionID != session.id,
                       searchHighlight?.sessionID != session.id else { return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { proxy.scrollTo("timeline-bottom", anchor: .bottom) }
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: spacing) {
-                    ForEach(messages, id: \.timelineKey) { message in
-                        if message.isSystemNotice {
-                            SystemNoticePill(update: message.memory_update, chinese: p.chinese)
-                                .id(message.id)
-                        } else if message.system {
-                            HStack(spacing: 10) {
-                                Rectangle().fill(SkiffTheme.line).frame(height: 1)
-                                Text(message.content)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(SkiffTheme.muted)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .layoutPriority(1)
-                                Rectangle().fill(SkiffTheme.line).frame(height: 1)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("skiff-system-message")
-                            .id(message.id)
-                        } else {
-                            let local = outbox.first { $0.message.id == message.id }
-                            let topic = message.topicCard(in: session)
-                            let text = topic == nil ? message.transcriptText : nil
-                            HStack(alignment: .top, spacing: message.user ? 10 : 8) {
-                                if message.user { Spacer(minLength: 28) }
-                                else if topic != nil { Color.clear.frame(width: 36, height: 1) }
-                                else { MemberAvatar(bot: bot, size: 36, variant: .message) }
-                                VStack(alignment: .leading, spacing: 7) {
-                                    if topic == nil && (!message.user || message.source?.label(p) != nil || message.interrupted == true) {
-                                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                            if message.user, let source = message.source?.label(p) {
-                                                Text(source)
-                                                    .font(.footnote.weight(.medium))
-                                                    .foregroundStyle(SkiffTheme.muted)
-                                                    .accessibilityIdentifier("skiff-message-source-" + message.id)
-                                            } else if !message.user {
-                                                Text(bot.displayName(chinese: p.chinese))
-                                                    .font(.caption.weight(.medium))
-                                                    .foregroundStyle(SkiffTheme.muted)
-                                                    .lineLimit(message.id == waiting?.id || message.id == live?.id ? 1 : nil)
-                                                if message.id == waiting?.id, phase == .active, let entry,
-                                                   entry.stream.turn_id == session.active_turn_id, entry.stream.bot_id == bot.id,
-                                                   !state.stoppingTurns.contains(entry.stream.turn_id), !state.stoppingSessions.contains(session.id),
-                                                   state.paiPresence(bot)?.offline != true, case .running(let start) = entry.thinking {
-                                                    ThinkingTime(start: start, chinese: p.chinese)
-                                                }
-                                            }
-                                            questionBadge(message, in: session)
-                                            if message.interrupted == true {
-                                                Label(p.text("已停止", "Stopped"), systemImage: "stop.circle")
-                                                    .font(.caption)
-                                                    .foregroundStyle(SkiffTheme.muted)
-                                                    .accessibilityIdentifier("skiff-stopped-" + message.id)
-                                            }
-                                        }
-                                        .padding(.top, message.user ? 0 : 4)
-                                    }
-                                    if let quote = message.quote {
-                                        quoteLine(quote, session: session)
-                                    } else if let reply = local?.reply {
-                                        quoteLine(reply.quote(in: session), session: session)
-                                    }
-                                    if message.id == waiting?.id {
-                                        ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
-                                    } else if message.id == live?.id, let entry {
-                                        StreamText(signal: entry.signal, state: state, sessionID: session.id)
-                                            .id(ObjectIdentifier(entry.signal))
-                                    } else if let topic {
-                                        TopicCardView(card: topic, session: session) { target in
-                                            if let openTopic { openTopic(target) } else { choose(target) }
-                                        }
-                                    } else if let text {
-                                        MarkdownText(content: text)
-                                            .font(.callout)
-                                            .foregroundStyle(SkiffTheme.ink)
-                                    }
-                                    ForEach(message.attachments ?? []) { attachment in
-                                        AttachmentRow(attachment: attachment) { image in
-                                            guard selected == session.id, visible else { return }
-                                            photoZoom = PreviewZoom()
-                                            photo = Photo(id: attachment.id, title: attachment.filename, image: image)
-                                        }
-                                    }
-                                    ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
-                                    if let card = message.resource {
-                                        MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
-                                            bottomScroll.pause(session.id)
-                                        }
-                                        .id([state.draftGeneration.uuidString, session.id, card.id, session.topic_status ?? ""])
-                                    }
-                                    if let card = message.task_card {
-                                        HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in
-                                            withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
-                                        }
-                                    } else if let embedded = message.question_card?.collaboration {
-                                        CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
-                                    } else if message.isApproval, let card = message.question_card {
-                                        ApprovalCard(sessionID: session.id, message: message, card: card)
-                                    } else if let action = message.workspaceAction, let card = message.question_card {
-                                        WorkspaceActionCard(
-                                            sessionID: session.id,
-                                            messageID: message.id,
-                                            card: card,
-                                            action: action,
-                                            status: message.settledCardStatus,
-                                            disabled: state.busy || session.foregroundBusy
-                                        )
-                                        .id(action.proposal_id)
-                                    } else if message.question_card?.workspaceRequest == true {
-                                        Text(p.text("无法处理此申请。", "This request is unavailable."))
-                                            .font(.footnote).foregroundStyle(SkiffTheme.muted)
-                                    } else if !message.replyQuestion, let decision = message.workerDecision {
-                                        WorkerDecisionCard(sessionID: session.id, messageID: message.id, decision: decision, status: message.settledCardStatus)
-                                    } else if !message.replyQuestion, let card = message.question_card, card.kind == "item-decision" {
-                                        PendingTaskCard(card: card, message: message, source: bot.displayName(chinese: p.chinese))
-                                    } else if !message.replyQuestion, message.question_card != nil || message.execution_route != nil {
-                                        if message.pendingCard, let route = message.execution_route {
-                                            ExecutionRouteView(sessionID: session.id, route: route, disabled: state.busy, messageID: message.id)
-                                        } else {
-                                            Label(p.status(message.settledCardStatus ?? "expired"),
-                                                  systemImage: message.card_status == "confirmed" ? "checkmark.circle" : message.card_status == "canceled" ? "xmark.circle" : "clock")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(SkiffTheme.muted)
-                                        }
-                                    }
-                                    if message.replyFailed && !session.archived {
-                                        FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
-                                    }
-                                }
-                                .padding(.horizontal, message.user ? 14 : 0)
-                                .padding(.top, message.user ? 11 : 0)
-                                .padding(.bottom, message.user ? 11 : 0)
-                                .background(message.user ? SkiffTheme.userBubble : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                .overlay {
-                                    if message.user {
-                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                            .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
-                                .overlay {
-                                    if searchHighlight?.messageID == message.id {
-                                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                            .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
-                                            .padding(message.user ? 0 : -4)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
-                                .modifier(SendFailureIndicator(send: local))
-                                .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
-                                    canCopy: text != nil && local == nil &&
-                                    message.id != live?.id && message.id != waiting?.id && message.isSettled,
-                                    canReply: topic == nil && Self.showsComposer(for: session) && message.replyTarget != nil,
-                                    reply: { selectReply(message, in: session) }))
-                                .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
-                                if message.user {
-                                    let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
-                                    UserAvatarView(size: 28, fallbackInitial: name.isEmpty ? p.text("我", "Me") : String(name.prefix(1)).uppercased(),
-                                                   identifierPrefix: "skiff-chat-avatar")
-                                } else { Spacer(minLength: 0) }
-                            }
-                            .accessibilityElement(children: .contain)
-                            .accessibilityIdentifier("skiff-chat-message-" + message.id)
-                            .id(message.timelineKey)
-                            .onGeometryChange(for: Bool.self) { geometry in
-                                guard let height = geometry.bounds(of: .scrollView)?.height else { return false }
-                                let frame = geometry.frame(in: .scrollView)
-                                return frame.minY <= height / 2 && frame.maxY + spacing > height / 2
-                            } action: { centered in
-                                if centered { bottomScroll.readingAnchor = message.timelineKey }
-                            }
+                VStack(alignment: .leading, spacing: spacing) {
+                    // Keep the growing reply and scroll target measurable even when
+                    // the lazy history is estimating heights after a navigation change.
+                    if !history.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: spacing) {
+                            ForEach(history, id: \.timelineKey) { row($0, proxy: proxy) }
                         }
+                        .scrollTargetLayout()
                     }
+                    if let growing { row(growing, proxy: proxy) }
                     ForEach(standalone) { worker in
                         HStack(alignment: .top, spacing: 8) {
                             MemberAvatar(bot: bot, size: 36, variant: .message)
@@ -912,7 +976,6 @@ struct BotChat: View {
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
-                .scrollTargetLayout()
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
@@ -922,7 +985,13 @@ struct BotChat: View {
                                        contentHeight: geometry.size.height,
                                        bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
                 } action: { layout in
-                    guard selected == session.id else { return }
+                    guard !detailsSheet, selected == session.id, layout.viewportHeight > 0 else { return }
+                    if layout.outsideViewport, visible, state.searchMessageJump == nil {
+                        if bottomScroll.readingHistory, let row = bottomScroll.readingAnchor {
+                            proxy.scrollTo(row, anchor: bottomScroll.readingPoint)
+                        } else { scroll() }
+                        return
+                    }
                     bottomScroll.open(session.id, followLatest: state.searchMessageJump?.sessionID != session.id)
                     bottomScroll.update(layout, session: session.id, scroll: scroll)
                     if bottomScroll.readingHistory, layout.contentHeight - layout.bottomY < 60,
@@ -943,7 +1012,21 @@ struct BotChat: View {
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
             .accessibilityIdentifier("skiff-chat-message-list")
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                guard selected == session.id, width > 0 else { return }
+                bottomScroll.resized(session.id, width: width, restore: { row, point in
+                    proxy.scrollTo(row, anchor: point)
+                }, scroll: scroll)
+            }
+            .onAppear {
+                if bottomScroll.sessionID == session.id, !bottomScroll.readingHistory { scroll() }
+            }
             .onDisappear {
+                // A detail push keeps this ScrollView and its intra-row offset alive.
+                if detailsSheet, selected == session.id {
+                    bottomScroll.suspend(session.id)
+                    return
+                }
                 if selected == session.id { saveReading(session.id) }
                 bottomScroll.close(session.id)
             }

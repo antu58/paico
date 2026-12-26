@@ -890,7 +890,8 @@ extension PreviewRepository {
     #if DEBUG
     private func seedPreviewStreamResize(_ state: AppState) {
         guard let bot = state.workspace.bots.first else { return }
-        var session = Conversation(id: "preview-stream-resize", botID: bot.id, title: "Release review")
+        let main = ProcessInfo.processInfo.arguments.contains("--preview-resize-main")
+        var session = main ? state.previewMain(bot.id) : Conversation(id: "preview-stream-resize", botID: bot.id, title: "Release review")
         for index in 1...24 {
             session.messages.append(.init(id: "request-\(index)", user: true, content: "Review the next milestone."))
             let content = """
@@ -914,7 +915,7 @@ extension PreviewRepository {
             let sections = Array(repeating: content, count: 1 + index % 5)
             session.messages.append(.init(id: "resize-history-\(index)", user: false, content: sections.joined(separator: "\n\n")))
         }
-        state.conversations.append(session)
+        state.conversations.upsert(session)
     }
     #endif
 }

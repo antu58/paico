@@ -1174,6 +1174,17 @@ final class ChatReplyTests: XCTestCase {
 }
 
 final class ChatTimelineFollowTests: XCTestCase {
+    func testOffscreenContentAfterNavigation() {
+        func outside(_ bottom: CGFloat, height: CGFloat = 1200) -> Bool {
+            ChatTimelineLayout(viewportHeight: 500, contentHeight: height, bottomY: bottom).outsideViewport
+        }
+        XCTAssertTrue(outside(-10))
+        XCTAssertTrue(outside(1700))
+        XCTAssertFalse(outside(500))
+        XCTAssertFalse(outside(1200))
+        XCTAssertFalse(outside(0, height: 0))
+    }
+
     func testKeyboardResizeAndStreamingGrowWithoutUnpinningBottom() {
         var follow = ChatTimelineFollow()
         XCTAssertFalse(follow.update(layout(viewport: 680, height: 160, bottom: 160)), "Short history stays at the top")
