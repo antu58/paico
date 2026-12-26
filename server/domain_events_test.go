@@ -64,6 +64,7 @@ func TestWorkerDomainFactAndReceipt(t *testing.T) {
 			if !d.saveOutcome(j, chatModelReply{Text: "派派的答复"}, failure) {
 				t.Fatal("outcome not committed")
 			}
+			d.releaseOutputs(ctx, time.Now().Add(time.Second))
 			// Replayed outcome and transport delivery after queue acknowledgement.
 			d.saveOutcome(j, chatModelReply{Text: "late"}, failure)
 			tx(ctx, a.db, func(t *sql.Tx) { DomainEventRouter{a, time.Minute}.Route(ctx, t, e, time.Now()) })

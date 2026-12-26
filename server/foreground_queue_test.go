@@ -436,13 +436,15 @@ func TestForegroundStopFencesCardAndDescendants(t *testing.T) {
 	rt.hold(job.Prompt)
 	f.a.collaborationDispatcher().runJob(f.ctx, job)
 	rt.next(strings.Split(job.Prompt, "\n")[0])
-	api.waitPartial(job.Turn, "partial "+job.Prompt)
+	if f.a.chatStreams.get(f.p.UserID, job.Session, job.Turn) != nil {
+		t.Fatal("internal collaboration streamed")
+	}
 	work := f.worker(job.Session, job.Bot, "desk", "running")
 	api.call(f.a.stopChatSession, "POST", job.Session, "{}", "", 200)
 	rt.aborted(chatQueueRuntimeRequest{Turn: job.Turn, Session: job.Session})
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled'", collab)
 	f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", work)
-	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND interrupted AND content LIKE 'partial %'", job.Turn)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND content<>'' HAVING count(*)=0", job.Turn)
 	if f.a.collaborationDispatcher().saveOutcome(job, chatModelReply{Text: "late"}, nil) {
 		t.Fatal("late result accepted")
 	}

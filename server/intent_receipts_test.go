@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestForegroundAdmissionFact(t *testing.T) {
@@ -194,6 +195,7 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 		_, _, finish := f.a.startTestCard(t, j)
 		finish("fixture reply")
 	}
+	d.releaseOutputs(f.ctx, time.Now().Add(time.Second))
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='')=2", f.origin)
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=0 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", target)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", f.origin, turn)

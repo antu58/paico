@@ -476,7 +476,9 @@ func TestBotCollaborationBackgroundPoolAndScopedWake(t *testing.T) {
 		f.tool(token, "list_collaborations", map[string]any{"direction": "sent"}, 200)
 		finish("已读回执，继续处理")
 	}
-	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='已读回执，继续处理')=2`, f.origin)
+	f.fact("SELECT FROM pending_outputs WHERE session_id=$1 HAVING count(*)=2", f.origin)
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content=$2 HAVING count(*)=1", f.origin, "已读回执，继续处理\n\n已读回执，继续处理")
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND unread_count>0`, f.origin)
 }
 

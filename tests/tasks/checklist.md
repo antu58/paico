@@ -4,6 +4,7 @@
 
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
 
+- [自动] `TestWorkerDomainFactAndReceipt`、`TestToolIntentReclaimAndIndependentCalls`、`TestReferenceReceiptProjection`、`TestBotCollaborationBackgroundPoolAndScopedWake` 验证重复投递不增回执，完整原件保留，普通结论在窗口结束后按序一次发布。
 - [自动] `Test653ScheduleConclusion` 定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。
 - [自动] `TestOutputImportance` 核验同文案下任务进度、普通失败、有验收条件的进行中或受阻任务失败与结项，`TestOutputScheduleBlock` 核对一次性定时执行受阻的实际消息数、任务状态和提醒数。
 - [自动] `TestDeviceHandoffReceiptHistory` 核对 Host 真实续轮输入，普通回执在释放前无消息，释放后原轮只有一条正文。

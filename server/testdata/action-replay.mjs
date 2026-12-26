@@ -65,6 +65,7 @@ async function invoke(action,input={},expected=200){
   await invoke("skills.mount",{skill_id});
   await invoke("skills.unmount",{skill_id});
   // Only Host projects these aliases; direct Core calls must fail closed.
+  await invoke("remote.read",{report_id:missing},404);
   await invoke("remote.find",{query:"weather",offset:0},403);
   await invoke("remote.call",{action:`mcp.mcp_${missing}.weather`,version:1,input:{}},403);
   await invoke("mcp_servers.list");

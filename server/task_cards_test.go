@@ -167,6 +167,7 @@ func TestReferenceReceiptProjection(t *testing.T) {
 				t.Fatal("wrong activity detail")
 			}
 			d.saveOutcome(wake, chatModelReply{Text: "My conclusion."}, nil)
+			d.releaseOutputs(f.ctx, time.Now().Add(time.Second))
 			read()
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='My conclusion.' HAVING count(*)=1", f.origin)
 		})
