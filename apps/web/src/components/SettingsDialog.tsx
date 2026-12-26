@@ -1,3 +1,4 @@
+import {available,enabled,consent} from "../api/health";
 import { useState } from "react";
 import { ArrowDownCircle, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
@@ -117,5 +118,9 @@ function PrivacyPolicy({lang,close}:{lang:Lang;close:()=>void}) {
     [t("你的选择","Your choices"),t("你可以编辑或删除记录、停用连接器、管理设备及更改系统权限。退出登录清除本地登录凭据，不删除服务端账号。","You can edit or delete records, disconnect connectors, manage devices and change system permissions. Signing out clears local sign-in credentials without deleting your account.")],
     [t("联系与数据请求","Contact and data requests"),t("如需查询个人数据、申请更正或删除账号，或了解服务端数据保留与处理规则，请联系服务运营方或管理员。","To access personal data, request correction or deletion, or learn about retention and processing, contact your service operator or administrator.")],
   ];
-  return <Modal title={t("隐私政策","Privacy Policy")} closeLabel={t("关闭","Close")} close={close}><div className="settings-privacy-policy">{policy.map(([heading,body])=><section key={heading}><strong>{heading}</strong><p>{body}</p></section>)}</div></Modal>;
+  const [on,setOn]=useState(enabled);
+  return <Modal title={t("隐私政策","Privacy Policy")} closeLabel={t("关闭","Close")} close={close}><div className="settings-privacy-policy">
+    {available && <section><label><input type="checkbox" checked={on} onChange={e=>{consent(e.target.checked);setOn(enabled());}}/> {t("匿名性能与异常统计","Anonymous performance and errors")}</label>
+      <p>{t("用于改善稳定性，仅统计本机耗时分布和异常次数，不含内容或身份标识。汇总保留 30 天，关闭即停止并取消待发请求。","Help improve reliability with timing buckets and error counts. No content or identifiers. Totals are kept for 30 days. Turning off stops collection and cancels pending reports.")}</p></section>}
+    {policy.map(([heading,body])=><section key={heading}><strong>{heading}</strong><p>{body}</p></section>)}</div></Modal>;
 }

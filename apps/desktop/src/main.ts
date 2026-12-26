@@ -426,6 +426,7 @@ async function startRunner() {
   });
   return status();
 }
+let healthEnabled=false, crashed=false;
 const ipcChannels: string[] = [];
 function installIpc() {
   const handle = (
@@ -454,6 +455,12 @@ function installIpc() {
         : fn(...args);
     });
   };
+  handle("skiff:health-consent", (enabled:unknown)=>{
+    healthEnabled=enabled===true;
+    const sample=healthEnabled && crashed;
+    crashed=false;
+    return sample;
+  },false,true);
   handle("skiff:set-titlebar-theme", (theme: unknown) => {
     if (theme !== "light" && theme !== "dark") throw Error("Invalid title bar theme");
     rendererTitleBarTheme = theme;
@@ -852,7 +859,10 @@ async function createWindow() {
   created.webContents.on("did-start-navigation", details => {
     if (details.isMainFrame && !details.isSameDocument) unavailable();
   });
-  created.webContents.on("render-process-gone", unavailable);
+  created.webContents.on("render-process-gone", (_event,details)=>{
+    if(healthEnabled && !quitting && window===created && details.reason==="crashed")crashed=true;
+    unavailable();
+  });
   created.on("unresponsive", unavailable);
   created.once("closed", () => {
     stopWatching();

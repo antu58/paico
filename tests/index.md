@@ -16,7 +16,7 @@
 | `devices/` | 托管文本分段读取、Host v1 接入与重注册、托管 CLI 工具箱（安装/登录/启停/升级）、实体机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs`）、存储遥测与手动更新 | [清单](devices/checklist.md) | [索引](devices/index.md) |
 | `ingress/` | 飞书/企业微信/双向 Webhook 外部连接器、入站策略（`require_approval` / `bot_judged` / `full_trust`）、签名校验、防重放与密钥/提权隔离 | [清单](ingress/checklist.md) | [索引](ingress/index.md) |
 | `extensions/` | 三层技能资产、派派技能挂载与热换版、节点只读缓存、账号级远程 MCP 服务注册/刷新/停用/删除、结果容量与独立账本反证 | [清单](extensions/checklist.md) | [索引](extensions/index.md) |
-| `operations/` | `/operations/` 运维后台匿名 404 与管理表单、账号准入与云空间配额、Nginx 边缘路由与 Web 镜像静态资产、单基线数据库升级与恢复演练、平台接口契约（`P-1` / `P-8` / `P-9` / `P-10`） | [清单](operations/checklist.md) | [索引](operations/index.md) |
+| `operations/` | `/operations/` 匿名健康协议与运维后台匿名 404 与管理表单、账号准入与云空间配额、Nginx 边缘路由与 Web 镜像静态资产、单基线数据库升级与恢复演练、平台接口契约（`P-1` / `P-8` / `P-9` / `P-10`） | [清单](operations/checklist.md) | [索引](operations/index.md) |
 
 ## 环境准出清单
 

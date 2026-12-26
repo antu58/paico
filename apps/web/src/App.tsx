@@ -1,3 +1,4 @@
+import {report,observe,enabled as healthEnabled} from "./api/health";
 import {SeatGate} from "./components/SeatGate";
 import type {SeatView} from "./api/seats";
 import {WindowBar} from "./components/WindowControls";
@@ -347,6 +348,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [,bumpStreams]=useState(0);
   const liveChats=liveChatsRef.current;
   function updateLiveChats(next:LiveChats) {
+    const previous=liveChatsRef.current;
+    if(previous!==next && healthEnabled()){
+      for(const [id,old] of previous){
+        const row=next.get(id);
+        if(old.thinking)observe(old.thinking,row?.thinking,!!row?.firstDeltaAt && !!row.showedBody && row.turn_id===old.turn_id && !row.gap);
+      }
+      for(const [id,row] of next){
+        if(row.thinking && previous.get(id)?.turn_id!==row.turn_id)observe(undefined,row.thinking);
+      }
+    }
     if(liveChatsRef.update(next))bumpStreams(v=>v+1);
   }
   const mutationLock = useRef(false);
@@ -560,6 +571,25 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           !mutationLock.current
         ) {
           applied=true;
+          const prior=workspaceRef.current;
+          if(prior && !next.offline && healthEnabled()){
+            if(requestedDomains.includes("workers")){
+              for(const worker of next.workers){
+                if(worker.status==="failed" && prior.workers.some(old=>old.worker_id===worker.worker_id && old.status==="queued" &&
+                  Date.parse(worker.updated_at??"")-Date.parse(old.updated_at??"")>=45000))report("dispatch");
+              }
+            }
+            for(const id of requestedSessions){
+              const rows=next.sessions.find(s=>s.session_id===id)?.messages;
+              if(!rows)continue;
+              const last=rows.at(-1);
+              if(!last?.context_compaction)continue;
+              const old=prior.sessions.find(s=>s.session_id===id)?.messages.at(-1);
+              if(!old || Date.parse(old.created_at)>=Date.parse(last.created_at))continue;
+              const recent=rows.slice(-20).filter(m=>m.context_compaction && Date.parse(last.created_at)-Date.parse(m.created_at)<=60000);
+              if(recent.length===3)report("compression");
+            }
+          }
           setState((prev) => {
             return reconcileWorkspace(prev,next,!!api.hosts?.device);
           });
@@ -680,6 +710,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const previous=liveChatsRef.current,next=applyStreamEvent(previous,event,tracking());
         updateLiveChats(next);
         const current=next.get(parsed.session_id);
+        const prior=previous.get(parsed.session_id);
+        if(current?.ended && !prior?.ended && current.endStatus==="failed")report("failure");
         if(current?.gap||(current&&current.turn_id!==parsed.turn_id&&!current.retired?.includes(parsed.turn_id)&&!parsed.ended))restoreStreams();
         if(event.type==="chat.stream.end"||(next!==previous&&(event.type==="chat.stream.start"||previous.get(parsed.session_id)?.turn_id!==parsed.turn_id))){
           sessionIds.add(parsed.session_id);schedule();
@@ -887,6 +919,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
+      if(e instanceof RemoteRequestError && e.status===409)report("conflict");
       if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
         // A skill batch can commit a prefix. Read it back before allowing a retry.
         const options=action.type.startsWith("task.")?{domains:["tasks"]}:action.type==="bot.save"?{domains:["bots","skills","tasks"]}
@@ -1543,9 +1576,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         attachmentDrafts.consume(attachments);return true;
       }
       if(!rejected){
+        report("silent");
         localTurns.fail(turn);
         return true; // The outbox now owns the text and all references.
       }
+      report(e.status===409?"conflict":"failure");
       restore();
       const {code}=e;
       const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);

@@ -1,3 +1,4 @@
+import {report} from "./health";
 import type { UserNotification, NotificationToast, Workspace } from "./models";
 import { authorizedFetch, getAuth, validAuth } from "./auth";
 import {viewStream} from "./visibility";
@@ -144,6 +145,7 @@ export async function subscribeWorkspace(
       onChange();
       return;
     }
+    let readySample=false;
     const view=viewStream(base);
     const attempt = new AbortController();
     const stop = () => attempt.abort();
@@ -184,6 +186,7 @@ export async function subscribeWorkspace(
             if (type === "ready") {
               delay = 250;
               view.ready();
+              if(!readySample){report("connected");readySample=true;}
               let hostReady = false;
               try {
                 const ready = JSON.parse(data);
@@ -224,7 +227,7 @@ export async function subscribeWorkspace(
       clearTimeout(watchdog!);
       signal.removeEventListener("abort", stop);
       attempt.abort();
-      if (!signal.aborted) onDisconnect?.();
+      if (!signal.aborted){if(readySample)report("disconnect");onDisconnect?.();}
     }
     if(signal.aborted)return;
     await pause(delay + Math.random() * delay * .2, signal);

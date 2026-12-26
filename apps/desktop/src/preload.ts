@@ -18,6 +18,7 @@ const windowChrome: WindowChrome | undefined = chromeArgument
 // Context-isolated narrow IPC surface: no filesystem or generic command execution.
 contextBridge.exposeInMainWorld("skiffDesktop", {
   isDesktop: true,
+  healthConsent:(enabled:boolean)=>ipcRenderer.invoke("skiff:health-consent",enabled),
   pickChatFiles: (): Promise<ChatFileSelection> => ipcRenderer.invoke("skiff:pick-chat-files"),
   inspectLocalPaths: (files: File[]): Promise<ChatFileSelection> => {
     if (!Array.isArray(files)) throw Error("Invalid file selection");
