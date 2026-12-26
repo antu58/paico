@@ -493,12 +493,15 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	metadata["bot_id"], metadata["session_id"] = id(), session
 	call("POST", "", metadata, 404, &rejected)
 	metadata["bot_id"] = bot
+	binaryPayload := payload
+	payload = []byte("HEAD\r\n" + strings.Repeat("界😀", 32000) + "MID" + strings.Repeat("文\n", 32000) + "TAIL ")
+	metadata["file_name"], metadata["file_size"], metadata["sha256"] = "Paste-test.txt", len(payload), digest(string(payload))
 	copy := send(false)
-	if copy.SavedPath != filepath.Join(received, "PaiCo", user, session, copy.ID, "fixture.bin") {
+	if copy.SavedPath != filepath.Join(received, "PaiCo", user, session, copy.ID, "Paste-test.txt") {
 		t.Fatal("unscoped chat file")
 	}
-	if data, e := os.ReadFile(copy.SavedPath); e != nil || !bytes.Equal(data, payload) {
-		t.Fatal("missing chat copy")
+	if data, e := os.ReadFile(copy.SavedPath); e != nil || !bytes.Equal(data, payload) || copy.SHA256 != digest(string(data)) || copy.TargetNodeID != "receiver" {
+		t.Fatal("invalid chat copy")
 	}
 	ref := localFileRef{NodeID: "receiver", Name: first.FileName, Path: first.SavedPath, SizeBytes: first.FileSize, Source: "reference"}
 	execDB(`INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','',$3)`, id(), session, string(mustJSON(map[string]any{"local_files": []localFileRef{ref}})))
@@ -506,6 +509,8 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	if _, e := os.Stat(copy.SavedPath); !os.IsNotExist(e) || exists(ctx, db, "SELECT FROM chat_uploads WHERE id=$1", copy.ID) {
 		t.Fatalf("managed copy not retired: %v", e)
 	}
+	payload = binaryPayload
+	metadata["file_name"], metadata["file_size"], metadata["sha256"] = "fixture.bin", len(payload), digest(string(payload))
 	if data, e := os.ReadFile(first.SavedPath); e != nil || !bytes.Equal(data, payload) {
 		t.Fatal("reference deleted")
 	}
