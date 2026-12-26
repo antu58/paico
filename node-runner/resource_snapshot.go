@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -15,7 +16,18 @@ func hash(b []byte) string { d := sha256.Sum256(b); return hex.EncodeToString(d[
 
 func allowedResourceName(name string) bool {
 	n := strings.ToLower(name)
-	return protocol.ValidUploadName(name) && !strings.HasPrefix(n, ".") && !strings.Contains(n, ":") && !strings.HasSuffix(n, ".pem") && !strings.HasSuffix(n, ".key") && !strings.HasSuffix(n, ".p12") && n != "id_rsa" && n != "id_ed25519" && n != "credentials" && n != "skiff.local.json"
+	if !protocol.ValidUploadName(name) || strings.HasPrefix(n, ".") || strings.Contains(n, ":") || strings.HasSuffix(n, ".") {
+		return false
+	}
+	switch n {
+	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk", "id_ecdsa_sk", "credentials", "credentials.json", "skiff.local.json":
+		return false
+	}
+	switch filepath.Ext(n) {
+	case ".pem", ".key", ".p12", ".pfx", ".jks":
+		return false
+	}
+	return true
 }
 
 func resourceStamp(f *os.File) (string, int64) {
