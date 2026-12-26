@@ -156,3 +156,27 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 		t.Fatalf("unexpected history or retry calls: %v, %d", history, calls.Load())
 	}
 }
+
+func TestHostTextUpload(t *testing.T) {
+	f := newCollaborationFixture(t)
+	next := f.observeHost()
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
+	key := id()
+	name := "Paste-00000000-0000-4000-a000-000000000000.txt"
+	text := strings.Repeat("界", 5000) + "TAIL"
+	file := localFileRef{NodeID: "fixture-host", Name: name, Path: "/received/" + key + "/" + name, SizeBytes: int64(len(text))}
+	exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,session_id,node_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, key, f.p.UserID, f.origin, file.NodeID, file.Name, file.SizeBytes, digest(text), file.Path)
+	api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(map[string]any{"session_id": f.origin, "client_message_id": id(), "delivery": "queue", "local_files": []localFileRef{file}})), "", 202)
+	m := next(protocol.TurnStart)
+	var start protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &start))
+	if !strings.Contains(string(start.Input), "upload-"+key) || strings.Contains(string(start.Input), "TAIL") {
+		t.Fatal("missing scoped text handle")
+	}
+	auditHost(t, m, next, `
+ const ref=input.text_uploads[0];
+ if (!results.length) return call("context.read",{message_id:ref.message_id,offset:5000});
+ if (results.length===1) return call("context.read",{message_id:"upload-"+"0".repeat(32)});
+ `, "", "permission_denied")
+}

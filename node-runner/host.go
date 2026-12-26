@@ -234,6 +234,9 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 			if err != nil {
 				return "", err
 			}
+			if v.Tool == "read_context" && r.OK {
+				r = c.chatTextPage(d.SessionID, r.Result)
+			}
 			if err = enc.Encode(r); err != nil {
 				return "", err
 			}

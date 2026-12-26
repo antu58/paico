@@ -46,3 +46,4 @@
 - [自动] `TestMacComputerName`、`apps/desktop/test/os-version.test.cjs`、`TestDeviceAliasLifecycle` 核对 macOS 首次上报和重连优先使用 ComputerName，排除 bogon、localhost，重新注册更新原名称并保留用户别名。
 - [自动] `go test -race ./server ./node-runner -run 'Test(ModelSpeed|ModelCatalogArguments)'` 校验双向新旧能力、重连、显式快速覆盖和缺省标准，拒绝不支持的快速和非法值，核验命令行参数。`TestHostModelSelection`、`TestHostManagedModelSelection` 核验旧库的 `priority` 在设备执行、实体与托管对话中读回为 `fast`，缺省对话为标准。同一模型的思考档位失效或速度非法时，不得静默继承快速默认值。
 - [人工必核] Web、桌面、iOS、Android 的设备对话与执行、派派覆盖与登记，以及管理后台两类默认模型，分别在浅深色与窄屏切换模型，检查标准默认、快速前后额度提示、保存回读及无能力时隐藏快速。跨宿主迁移后抓取隔离上游请求确认档位。
+- [自动] `TestChatTextPage` 从真实接收目录按码点读取当前轮托管文本，核验末尾、篡改和跨会话拒绝。

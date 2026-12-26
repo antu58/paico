@@ -142,3 +142,47 @@ func TestChatUploadCleanup(t *testing.T) {
 		t.Fatal("original modified")
 	}
 }
+
+func TestChatTextPage(t *testing.T) {
+	c := config{UserID: strings.Repeat("a", 32), NodeID: "desk", ReceivedDir: t.TempDir(), StateDir: t.TempDir()}
+	session := strings.Repeat("b", 32)
+	data := []byte(strings.Repeat("😀", 4095) + "界" + "TAIL")
+	tr := protocol.Transfer{ID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, ChatSessionID: session, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(data)), SHA256: hash(data)}
+	receiver, err := c.receiveFile(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.close()
+	if err = receiver.write(data); err != nil {
+		t.Fatal(err)
+	}
+	path, err := receiver.finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(scope string, offset int) protocol.ToolResultPayload {
+		receipt, _ := json.Marshal(map[string]any{"text_upload": tr.ID, "filename": tr.FileName, "sha256": tr.SHA256, "offset": offset})
+		return c.chatTextPage(scope, receipt)
+	}
+	var page struct {
+		Content string
+		Next    int `json:"next_offset"`
+	}
+	first := read(session, 0)
+	if !first.OK || json.Unmarshal(first.Result, &page) != nil || page.Next != 4096 {
+		t.Fatal("bad page")
+	}
+	last := read(session, page.Next)
+	if !last.OK || json.Unmarshal(last.Result, &page) != nil || page.Content != "TAIL" {
+		t.Fatal("tail lost")
+	}
+	if read(strings.Repeat("e", 32), 0).OK || read(session, 4101).OK {
+		t.Fatal("invalid read")
+	}
+	if err = os.WriteFile(path, append(data[:len(data)-1], 'X'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if read(session, 0).OK {
+		t.Fatal("accepted changed file")
+	}
+}

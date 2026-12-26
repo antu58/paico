@@ -75,12 +75,28 @@ func (a *app) contextText(mask sourceMask, text string) string {
 	return redactContextPaths(a.searchRedact(mask.text(text)))
 }
 
+var pasteFilename = regexp.MustCompile(`(?i)^Paste-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$`)
+
 func (a *app) readContext(ctx context.Context, c callContext, i input) map[string]any {
 	result := map[string]any{}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
 		source, _ := c.directInput(ctx, t)
 		require(c.pass().direct && source != "", 403, "context unavailable")
+		// Only grant this message's managed copies. The host opens its pinned
+		// session directory; neither the model nor the receipt supplies a path.
+		if key, ok := strings.CutPrefix(i.str("message_id"), "upload-"); ok {
+			require(c.host != nil && slices.Contains(c.host.textUploads, key) && c.host.live(ctx, t), 403, "context unavailable")
+			offset := intField(i, "offset", 0)
+			require(offset >= 0 && i["query"] == nil, 400, "invalid offset")
+			var name, hash string
+			err := t.QueryRowContext(ctx, `SELECT filename,sha256 FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND node_id=$3 AND id=$4 AND NOT deleting`,
+				c.Actor.UserID, c.Session, c.host.n.host.node, key).Scan(&name, &hash)
+			mustUnlessNoRows(err)
+			require(err == nil && pasteFilename.MatchString(name), 403, "context unavailable")
+			result = map[string]any{"text_upload": key, "filename": name, "sha256": hash, "offset": offset, "code": "HOST_UPDATE_REQUIRED"}
+			return
+		}
 		args := []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID}
 		mask := a.sourceMask(ctx, t, c.Actor.UserID)
 		if i["query"] != nil {

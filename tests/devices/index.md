@@ -1,5 +1,7 @@
 # 设备节点、托管智能体、原生执行与本机密钥（devices）
 
+托管粘贴文本的分段读取见[共通清单](checklist.md)。
+
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 
 覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。

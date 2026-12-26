@@ -82,6 +82,8 @@ case "$1" in
  case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
  input=$(/bin/cat)
  case "$input" in
+ *read-pasted-document*TAIL*) echo '{"result":"headless reply"}'; exit 0;;
+ *read-pasted-document*) echo '{"result":"{\"tool\":\"context.read\",\"args\":{\"message_id\":\"upload-22222222222222222222222222222222\",\"offset\":5000}}"}'; exit 0;;
  *failure-auth*) echo '401 Unauthorized /private/never-return' >&2; exit 1;;
  *failure-timeout*) echo 'request timed out /private/never-return' >&2; exit 1;;
  *failure-native*) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"never-return"}]}}'; exit 0;;
@@ -114,7 +116,7 @@ esac
 				<-ctx.Done()
 			}))
 			defer srv.Close()
-			c := config{Server: srv.URL, UserID: strings.Repeat("a", 32), NodeID: "local", DeviceType: kind, StateDir: t.TempDir(), HostNode: node, HostModule: module, toolbox: b}
+			c := config{Server: srv.URL, UserID: strings.Repeat("a", 32), NodeID: "local", DeviceType: kind, ReceivedDir: t.TempDir(), StateDir: t.TempDir(), HostNode: node, HostModule: module, toolbox: b}
 			done := make(chan error, 1)
 			go func() {
 				done <- connectWithTokens(ctx, c, newTokenSource("fixture"), &nodeTelemetry{}, idleLoad)
@@ -206,7 +208,32 @@ esac
 			if title {
 				start.Origin = protocol.SessionTitleOrigin
 			}
-			send(protocol.TurnStart, start)
+			if !interrupt && kind == "server" {
+				body := []byte(strings.Repeat("😀", 5000) + "TAIL")
+				tr := protocol.Transfer{ID: strings.Repeat("2", 32), TargetNodeID: c.NodeID, ChatSessionID: frame.SessionID, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(body)), SHA256: hash(body)}
+				receiver, err := c.receiveFile(tr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer receiver.close()
+				if err = receiver.write(body); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = receiver.finish(); err != nil {
+					t.Fatal(err)
+				}
+				start.AllowedTools = []string{"read_context"}
+				start.Input = json.RawMessage(`{"message":"read-pasted-document"}`)
+				send(protocol.TurnStart, start)
+				var call protocol.ToolCallPayload
+				if json.Unmarshal(read(protocol.HostToolCall).Payload, &call) != nil || call.Tool != "read_context" {
+					t.Fatal("missing context grant")
+				}
+				receipt, _ := json.Marshal(map[string]any{"text_upload": tr.ID, "filename": tr.FileName, "sha256": tr.SHA256, "offset": 5000})
+				send(protocol.HostToolResult, protocol.ToolResultPayload{OK: true, Result: receipt})
+			} else {
+				send(protocol.TurnStart, start)
+			}
 			if interrupt {
 				var pid string
 				for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {

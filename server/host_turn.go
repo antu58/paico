@@ -24,6 +24,7 @@ const ownerHistory = `(` + ownerInput + ` AND origin.status='sent' AND origin.hi
  AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
 
 type hostTurn struct {
+	textUploads    []string
 	imageIDs       []string
 	delivery       sync.Mutex
 	card           *collaborationJob
@@ -269,8 +270,22 @@ func (a *app) startHost(j *foregroundJob) {
 		if files := j.options["local_files"]; files != nil {
 			var refs []localFileRef
 			must(json.Unmarshal(files, &refs))
+			var documents []map[string]string
 			for _, ref := range refs {
 				require(ref.NodeID == l.node && !x.n.TrustedCloud, 409, "HOST_CHANGED")
+				if !pass.direct || ref.Source != "transferred" || !pasteFilename.MatchString(ref.Name) {
+					continue
+				}
+				var upload string
+				err := t.QueryRowContext(ctx, `SELECT id FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND node_id=$3 AND saved_path=$4
+                    AND filename=$5 AND size_bytes=$6 AND NOT deleting`, p.UserID, j.session, l.node, ref.Path, ref.Name, ref.SizeBytes).Scan(&upload)
+				mustUnlessNoRows(err)
+				require(err == nil, 409, "attachment unavailable")
+				x.textUploads = append(x.textUploads, upload)
+				documents = append(documents, map[string]string{"filename": ref.Name, "message_id": "upload-" + upload, "read_action": "context.read"})
+			}
+			if len(documents) > 0 {
+				payload["text_uploads"] = documents
 			}
 			payload["local_files"] = files
 		}

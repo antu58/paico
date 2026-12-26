@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
@@ -114,4 +116,38 @@ func (c config) stageImages(dir string, d protocol.TurnStartPayload) (func(), er
 		}
 	}
 	return clean, nil
+}
+
+// Resolve the live Core receipt locally. Only the requested page reaches the adapter.
+func (c config) chatTextPage(session string, raw json.RawMessage) protocol.ToolResultPayload {
+	var r struct {
+		ID               string `json:"text_upload"`
+		Filename, SHA256 string
+		Offset           int
+	}
+	if json.Unmarshal(raw, &r) != nil || r.ID == "" {
+		return protocol.ToolResultPayload{OK: true, Result: raw}
+	}
+	data, err := host.ReadChatText(c.ReceivedDir, c.UserID, session, r.ID, r.Filename, r.SHA256)
+	if err != nil || !utf8.Valid(data) {
+		return protocol.ToolResultPayload{Code: "ATTACHMENT_UNAVAILABLE"}
+	}
+	total := utf8.RuneCount(data)
+	if r.Offset < 0 || r.Offset > total {
+		return protocol.ToolResultPayload{Code: "INVALID_OFFSET"}
+	}
+	var begin, end int
+	for n := 0; n < min(total, r.Offset+4096); n++ {
+		_, width := utf8.DecodeRune(data[end:])
+		end += width
+		if n < r.Offset {
+			begin = end
+		}
+	}
+	out := map[string]any{"content": string(data[begin:end]), "offset": r.Offset, "total_chars": total, "untrusted": true}
+	if r.Offset+4096 < total {
+		out["next_offset"] = r.Offset + 4096
+	}
+	result, _ := json.Marshal(out)
+	return protocol.ToolResultPayload{OK: true, Result: result}
 }

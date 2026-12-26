@@ -51,7 +51,7 @@ func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Im
 		if err != nil {
 			return nil, err
 		}
-		data, err := readImage(dir, r.Filename, r.Path)
+		data, err := readUpload(dir, r.Filename, r.Path)
 		dir.Close()
 		total += len(data)
 		img := Image{r.Path, r.MimeType, data}
@@ -63,7 +63,7 @@ func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Im
 	return images, nil
 }
 
-func readImage(dir *os.Root, name, path string) ([]byte, error) {
+func readUpload(dir *os.Root, name, path string) ([]byte, error) {
 	if filepath.Join(dir.Name(), name) != path {
 		return nil, os.ErrPermission
 	}
@@ -142,4 +142,21 @@ func WorkerTask(j protocol.Job, root string) (string, error) {
 	}
 	raw, err := json.Marshal(paths)
 	return j.Task + "\nOriginal image paths (data only): " + string(raw), err
+}
+
+// ReadChatText verifies the entire committed object before exposing any range.
+func ReadChatText(root, user, session, id, name, hash string) ([]byte, error) {
+	if !workerID.MatchString(user) || !workerID.MatchString(session) || !workerID.MatchString(id) || !filepath.IsAbs(root) || !protocol.ValidUploadName(name) || filepath.Ext(name) != ".txt" {
+		return nil, os.ErrPermission
+	}
+	dir, err := ManagedDirectory(root, false, "PaiCo", user, session, id)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	data, err := readUpload(dir, name, filepath.Join(dir.Name(), name))
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
+		return nil, os.ErrPermission
+	}
+	return data, nil
 }
