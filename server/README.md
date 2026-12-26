@@ -20,7 +20,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
 - `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。`POST /bots` 也可从空工作台创建。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
-- 工具参数校验失败（400/422）保留 `invalid_arguments`。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。原因仅取固定分类，提示仅使用预定义文案或契约字段，未知内容回退为 `invalid_input`。校验日志只记录固定事件、错误码和分类。
+- 工具参数校验失败（400/422）保留 `invalid_arguments`。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。校验点直接给出分类。设备派工携带非空 `options` 返回 `forbidden_field`，附件类型错误可定位到 `attachments[0]`，长度或数量越界返回 `invalid_length`，枚举越界返回 `invalid_enum`。提示只含固定文案、契约字段和生成的数组下标。陌生字段只报 `unknown_field`，未分类错误与原始错误响应统一返回 `invalid_input`。日志只记固定事件、错误码和分类。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 已准入轮次均可读写本派派记忆。宿主先暂存，Core 成功持久化回复或任务卡后以 `turn.committed` 确认消息或卡 ID 和 `memory_write:true`。宿主提交后回报净变更，Core 只更新一次时间与事件，不存正文。
 
@@ -482,7 +482,7 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 
 主人可直接调用 `POST /api/v1/nodes/{nodeId}/update`（空请求体或 `{}`），向支持 `self_update` 的在线桌面发送更新指令，不生成会话确认卡。成功返回 202 `{"node_id":"<nodeId>","status":"checking"}`；请求无效返回 400，设备不存在或不属于本人返回 404，离线、不支持、连接失效或正在更新返回 409 `{"error":"..."}`。
 
-仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。每次都须在原会话的 workspace-action 卡确认，重连后旧卡失效。Linux 无头设备须在本机手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。draining / installing 拒绝新执行及传输。桌面界面重启保留本机执行，执行程序变化时等现有任务和文件传输结束后再切换。
+仅主人直发轮次可调用 `devices.trigger_update`，唯一输入 `node_id`。每次都须在原会话的 workspace-action 卡确认，重连后旧卡失效。Linux 无头设备须在本机手动更新。指令不携带下载参数。通过 `update_status` 和重连后的 `node_update.result` 查看进度与结果。`draining` 与 `installing` 均阻止新执行和传输。同一连接进入 `installing` 后，排空请求仍检查在途工作，空闲时按请求回送 `update_idle`，保留安装状态。下次注册时 Core 比较去掉旧结果的版本快照，相同记为 `rolled_back`，变化记为 `updated`。
 
 [DeviceTool](../packages/protocol/device_tools.go) 仅含安装、登录、显示账号与能力信息。Core 清洗快照后写入既有 `agent_nodes.metrics.tools`，对外作为 `nodes[].tools` 返回，覆盖工作台全量与增量。实体电脑经注册、心跳和扫描更新。状态变化沿用 `node.updated`；挑战、授权链接和 CLI 输出不得进入数据库、事件或日志。
 

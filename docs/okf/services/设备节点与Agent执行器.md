@@ -1,7 +1,7 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "Host v1 接入、受信托管宿主、账号隔离工具箱、本机原生执行、云端工作区隔离与执行回执。"
+description: "Host v1 接入、受信托管宿主、更新排空与重连结算、账号隔离工具箱、本机原生执行、云端工作区隔离与执行回执。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
@@ -16,7 +16,7 @@ sources:
     resource: "本仓库 packages/host、packages/protocol/host.go、packages/protocol/testdata/host-v1、server/host_state.go、server/host_link.go、server/host_turn.go、server/host_projection.go、server/host_api.go、node-runner/host.go、node-runner/host_pi.go、runtime/bot-runtime/host.mjs、node-runner/host_chat_test.go、tests/fixtures/chat/restricted-cli.mjs"
     title: "节点连接、宿主协议样本与独立判定"
   - id: maintenance
-    resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/host.mjs、server/device_paths.go、server/sessions.go、server/session_pending.go、node-runner/native_test.go、node-runner/toolbox.go、node-runner/local_files.go、server/message_resources.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
+    resource: "本仓库 runtime/bot-runtime/actions/catalog.json、runtime/bot-runtime/host.mjs、server/device_paths.go、server/sessions.go、server/session_pending.go、node-runner/native_test.go、node-runner/toolbox.go、node-runner/local_files.go、server/message_resources.go、server/workers.go、server/node_lookup.go、server/tool_policy.go、server/bot_collaboration_queue.go、server/migrations/001_initial.sql、node-runner/project_root.go、node-runner/main.go、node-runner/codex_reset_credits.go、server/node_update.go、server/node_update_test.go、node-runner/desktop_control.go、server/workspace_config.go、server/devices.go、server/telemetry.go、apps/desktop/src/node-update.ts、packages/protocol/worker_failure.go"
     title: "本机托管、执行目录、额度、更新与失败协议"
   - id: foundation
     resource: "本仓库 node-runner/agy_profile.go"
@@ -48,7 +48,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-26T03:19:43Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-26T08:30:18Z" }
 ---
 
 # 节点体系与生命周期
@@ -100,6 +100,8 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 主人在任一端的设备详情点「··· → 客户端更新 → 检查并更新」，直接调用 `POST /api/v1/nodes/{nodeId}/update`，请求体为空或 `{}`，不接收 URL、版本或强制参数。Core 核对本人归属、在线连接代次和桌面自更新能力，受理返回 202 `{node_id,status:"checking"}`，不代表安装成功。非法请求 400、非主人 403、找不到本人设备 404、离线、不支持或正在更新 409。客户端按设备事件回读进展和重连后的更新或回滚结果。[^maintenance]
 
 派派调用 `devices.trigger_update` 时，主人须在原会话逐次确认，即使电脑空闲也不例外。确认后复核连接代次，和手动入口一样只向当前连接下发 `trigger_update`。旧客户端的 `PATCH` 仍接受布尔值 `auto_update`，不保存；电脑节点始终返回 `false`，历史值不授权更新。[^maintenance]
+
+`draining` 与 `installing` 均阻止新执行和传输。同一连接进入 `installing` 后，排空请求仍检查在途工作，空闲时按请求回送 `update_idle`，保留安装状态。下次注册时 Core 比较去掉旧结果的版本快照，相同记为 `rolled_back`，变化记为 `updated`。设备收到同代空闲回执后还须核对本地空闲，才能退出。安装助手另按[桌面健康窗口](多端客户端形态.md#登录前更新)决定是否保留新版。[^maintenance]
 
 ## 设备别名
 

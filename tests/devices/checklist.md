@@ -27,7 +27,7 @@
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
 - [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁；心跳不再传目录表。
-- [自动] `TestNodeUpdateOrdering` 验证安装与排空双向乱序、空闲回执、升级及回滚。桌面 `test/app-updater.test.cjs` 覆盖同版和异版排空、非目标版本或构建、未注册、重连及健康窗口超时保留回退能力。`test/skill-cache.test.cjs` 用 Electron 重连有在途会话的同版实例，macOS 直属实例保持排空，独立实例继续接单。
+- [自动] `TestNodeUpdateOrdering` 验证安装与排空双向乱序、空闲回执、升级及回滚。桌面 `apps/desktop/test/app-updater.test.cjs` 覆盖同版和异版排空、非目标版本或构建、未注册、重连及健康窗口超时保留回退能力。`apps/desktop/test/skill-cache.test.cjs` 用 Electron 重连有在途会话的同版实例，macOS 直属实例保持排空，独立实例继续接单。
 - [人工必核] 零引擎可上线；隔离测试设备核六款受管引擎原生参数，已装版本核首轮、续跑、跨目录搜索、原地写与停止；macOS 启动零批量探测，未检查不显示拒绝。
 - [人工必核] 物理设备通过统一「＋」工具箱管理第三方工具与智能体；智能体卡无开关，用「…」菜单禁用、从「＋」重新启用，不重装或退出。移除托管 GitHub 后系统 PATH 中的 `gh` 登录保持，重新添加可用。
 - [人工必核] 下载期间逐帧核对按钮引用、禁用状态和样式，零闪烁、零重挂，未确认节点不可写；多盘按 `metrics.disks` 分盘显示已用与剩余两段，热插拔不重复计量。
