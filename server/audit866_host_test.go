@@ -201,7 +201,7 @@ func TestAudit866HostToolParity(t *testing.T) {
 		t.Fatal("cross-target callback accepted")
 	}
 	auditHost(t, m, next, fmt.Sprintf(`
- if(results.length===4 && (results[3].code!=="invalid_arguments" || results[3].result?.reason!=="unknown_field" || !results[3].result.message)) throw Error("validation missing");
+ if(results.length===4 && (results[3].code!=="invalid_arguments" || results[3].result?.reason!=="unknown_field" || results[3].result.message!=="Allowed fields: description, done_means, status, summary, title")) throw Error("validation missing");
  return [call("cards.send",{to:"device:desk",description:"offline"}),
  call("cards.send",{to:"pai:%s",target_task_id:"%s",description:"synthetic-private"}),
  call("cards.send",{to:"pai:%s",description:"loop"}),
@@ -255,14 +255,22 @@ func TestHostValidationRoutes(t *testing.T) {
 	f := newCollaborationFixture(t)
 	m, next := f.startOwnerTurn("validation")
 	const marker = "synthetic-private"
+	const device = "Allowed fields: to, description, task_id, task_code, title, local_path, need_callback, secret_refs, attachments"
+	const owner = "Allowed fields: to, description, task_id, task_code, expected_version, options, need_callback, recommended"
+	const pai = "Allowed fields: to, description, task_id, task_code, title, target_task_id, need_callback, attachments"
 	for _, tc := range []struct{ tool, args, reason, field string }{
-		{"dispatch_worker", `{"to":"device:desk","description":"test","options":["synthetic-private"]}`, "forbidden_field", "options"},
+		{"ask_task", `{"to":"owner","description":"test","secret_refs":["SYNTHETIC_PRIVATE"]}`, "forbidden_field", owner},
+		{"ask_task", `{"to":"owner","description":"test","synthetic-private":null}`, "unknown_field", owner},
+		{"send_to_bot", `{"to":"pai:desk","description":"test","options":["synthetic-private"]}`, "forbidden_field", pai},
+		{"send_to_bot", `{"to":"pai:desk","description":"test","synthetic-private":{}}`, "unknown_field", pai},
+		{"dispatch_worker", `{"to":"device","description":"test","options":[],"\n` + strings.Repeat(marker, 200) + `":true}`, "unknown_field", device},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","options":["synthetic-private"]}`, "forbidden_field", device},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","attachments":[{"path":"/synthetic-private"}]}`, "invalid_field", "attachments[0]"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","title":"` + strings.Repeat(marker, 10) + `"}`, "invalid_length", "title"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","attachments":` + string(mustJSON(make([]string, 33))) + `}`, "invalid_length", "attachments"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","secret_refs":["/synthetic-private"]}`, "invalid_field", "secret_refs[0]"},
 		{"update_task", `{"task_code":"T-1","status":"synthetic-private"}`, "invalid_enum", "status"},
-		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", ""},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", device},
 		{"dispatch_worker", `{"to":"device:desk"}`, "missing_field", "description"},
 		{"create_skill", `{"name":"test","source_ref":"https://127.0.0.1/synthetic-private"}`, "invalid_input", ""},
 	} {
@@ -276,12 +284,79 @@ func TestHostValidationRoutes(t *testing.T) {
 			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
 			log.SetOutput(old)
 			var result struct{ Reason, Message string }
-			if strings.Contains(logs.String()+string(out.Result), marker) {
+			captured := logs.String() + string(out.Result)
+			if strings.Contains(captured, marker) || strings.Contains(captured, "SYNTHETIC_PRIVATE") || strings.Contains(logs.String(), "Allowed fields:") {
 				t.Fatal("private data leaked")
 			}
-			if out.Code != "invalid_arguments" || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(result.Message, tc.field) || !strings.Contains(logs.String(), "event=host_tool code=invalid_arguments reason="+tc.reason+"\n") {
+			if out.Code != "invalid_arguments" || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(logs.String(), "event=host_tool code=invalid_arguments reason="+tc.reason+"\n") {
 				t.Errorf("got reason %q code %q", result.Reason, out.Code)
 			}
+			if tc.reason == "forbidden_field" && tc.tool == "dispatch_worker" && !strings.Contains(result.Message, "options") {
+				t.Error("missing options removal hint")
+			}
+			if tc.reason == "unknown_field" || tc.reason == "forbidden_field" {
+				if !strings.HasSuffix(result.Message, tc.field) {
+					t.Error("wrong route field list")
+				}
+			} else if !strings.Contains(result.Message, tc.field) {
+				t.Error("missing field hint")
+			}
 		})
+	}
+}
+
+func TestHostCardCorrection(t *testing.T) {
+	f := newCollaborationFixture(t)
+	// A real wait_once wake has dispatch_worker but no list_secrets.
+	source, target := f.doing(f.sender), f.doing(f.sender)
+	f.action(f.sender, "tasks.wait_once", map[string]any{"task_id": source, "event": "task.done", "target_task_id": target, "deadline": time.Now().Add(time.Hour)}, 200)
+	f.action(f.sender, "tasks.update", map[string]any{"task_id": target, "status": "done"}, 200)
+	f.idle()
+	next := f.observeHost()
+	j, _ := f.claim()
+	f.a.collaborationDispatcher().runJob(f.ctx, j)
+	m := next(protocol.TurnStart)
+	var d protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &d))
+	if !slices.Contains(d.AllowedTools, "dispatch_worker") || slices.Contains(d.AllowedTools, "list_secrets") {
+		t.Fatal("expected restricted dispatch grant")
+	}
+	// The last callback proves that the executable consumed both corrections.
+	auditHost(t, m, next, `
+ const fields="to, description, task_id, task_code, title, local_path, need_callback, attachments";
+ const last=results.at(-1);
+ if(results.length===3)return;
+ if(contracts["cards.send"].properties.secret_refs || last && (last.code!=="invalid_arguments" ||
+    last.result.reason!==["forbidden_field","unknown_field"][results.length-1] ||
+    !last.result.message.endsWith("Allowed fields: "+fields) ||
+    /secret_refs|synthetic-private|options/.test(last.result.message)))throw Error("correction");
+ const extra=[{options:["synthetic-private"]},{"synthetic-private":"synthetic-private"},{}][results.length];
+ return call("cards.send",{to:"device:desk",description:"fixture",...extra});`, "invalid_arguments", "invalid_arguments", "device_offline")
+}
+
+func TestCardCorrectionGrant(t *testing.T) {
+	for _, reason := range []argumentReason{argForbiddenField, argUnknownField} {
+		e := apiError{status: 400, reason: reason, message: "synthetic-private"}
+		for _, tc := range []struct {
+			kind  string
+			grant []string
+			want  string
+		}{
+			{"device", []string{"dispatch_worker"}, "to, description, task_id, task_code, title, local_path, need_callback, attachments"},
+			{"device", []string{"list_secrets"}, ""},
+			{"owner", []string{"dispatch_worker"}, ""},
+			{"synthetic-private", nil, ""},
+		} {
+			got := cardCorrection(e, tc.kind, tc.grant)
+			if tc.want == "" {
+				if got != e {
+					t.Fatal("unexpected hint without an authorized route")
+				}
+				continue
+			}
+			if got.reason != reason || got.status != 400 || !strings.HasSuffix(got.message, "Allowed fields: "+tc.want) || strings.Contains(got.message, "synthetic-private") || strings.Contains(got.message, "secret_refs") {
+				t.Fatal("incorrect grant projection")
+			}
+		}
 	}
 }

@@ -141,9 +141,10 @@ func readInputLimit(w http.ResponseWriter, r *http.Request, limit int64) input {
 }
 
 type apiError struct {
-	status  int
-	message string
-	reason  argumentReason
+	status         int
+	message        string
+	reason         argumentReason
+	forbiddenField string // Validated contract name only.
 }
 
 type argumentReason string

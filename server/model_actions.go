@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,14 +79,20 @@ var bridgeActions = func() map[string]string {
 	return m
 }()
 
-func validateFields(data input, fields map[string]actionField, required []string) {
+func validateFields(data input, fields map[string]actionField, required []string, routed bool) {
 	argument(data != nil, 400, argInvalidObject, "expected input object")
 	for _, k := range required {
 		argument(data[k] != nil, 400, argMissingField, "missing "+k)
 	}
 	for k, v := range data {
 		field, ok := fields[k]
-		argument(ok, 400, argUnknownField, "input: expected only declared action fields")
+		if !ok {
+			hint := "Use only declared fields."
+			if !routed {
+				hint = "Allowed fields: " + strings.Join(slices.Sorted(maps.Keys(fields)), ", ")
+			}
+			argument(false, 400, argUnknownField, hint)
+		}
 		field.validate(k, v)
 	}
 }
@@ -115,7 +122,7 @@ func (f actionField) validate(key string, v json.RawMessage) {
 				f.AdditionalProperties.validate(key, value)
 			}
 		} else {
-			validateFields(obj, f.Properties, f.Required)
+			validateFields(obj, f.Properties, f.Required, false)
 		}
 	case "array":
 		var items []json.RawMessage
@@ -161,7 +168,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 			}
 		}
 	}
-	validateFields(data, op.Properties, op.Required)
+	validateFields(data, op.Properties, op.Required, op.Targets != nil)
 	for _, group := range [][][]string{op.AnyOf, op.OneOf} {
 		if group == nil {
 			continue
@@ -198,7 +205,9 @@ func (op actionContract) actionInput(i input) (string, input) {
 		kind, _, _ := strings.Cut(target, ":")
 		route := op.Targets[kind]
 		for key := range data {
-			argument(slices.Contains(route.Fields, key), 400, argForbiddenField, "Remove "+key+" for this target.")
+			if !slices.Contains(route.Fields, key) {
+				panic(apiError{status: 400, reason: argForbiddenField, forbiddenField: key, message: "Remove " + key + " for this target."})
+			}
 		}
 		op.Backend = route.Backend
 		switch kind {

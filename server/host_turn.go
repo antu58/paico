@@ -444,6 +444,38 @@ type toolResponse struct {
 func (w *toolResponse) Header() http.Header { return w.headers }
 func (w *toolResponse) WriteHeader(s int)   { w.status = s }
 
+// Use the matched callback route, never the union exposed by cards.send.
+func cardCorrection(e apiError, kind string, grant []string) apiError {
+	if e.reason != argUnknownField && e.reason != argForbiddenField {
+		return e
+	}
+	op := actionCatalog["cards.send"]
+	route, ok := op.Targets[kind]
+	if !ok || !slices.Contains(grant, route.Backend) {
+		return e
+	}
+	visible := func(k string) bool { return k != "secret_refs" || slices.Contains(grant, "list_secrets") }
+	fields := slices.Clone(op.Required)
+	for _, k := range route.Fields {
+		if !visible(k) {
+			continue
+		}
+		fields = append(fields, k)
+	}
+	e.message = "Use only declared fields. "
+	if e.reason == argForbiddenField {
+		e.message = "Remove fields unavailable for this target. "
+		for _, other := range op.Targets {
+			if slices.Contains(grant, other.Backend) && slices.Contains(other.Fields, e.forbiddenField) && visible(e.forbiddenField) {
+				e.message = "Remove " + e.forbiddenField + " for this target. "
+				break
+			}
+		}
+	}
+	e.message += "Allowed fields: " + strings.Join(fields, ", ")
+	return e
+}
+
 func hostValidation(out *protocol.ToolResultPayload, e apiError) string {
 	if e.status != 400 && e.status != 422 {
 		return ""
@@ -461,7 +493,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	l := x.n.host
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	var explicitDevice bool
-	var validation string
+	var validation, cardTarget string
 	defer func() {
 		var conflictLog string
 		switch e := recover().(type) {
@@ -513,7 +545,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			case e.status >= 500:
 				out.Code = "server_error"
 			default:
-				validation = hostValidation(&out, e)
+				validation = hostValidation(&out, cardCorrection(e, cardTarget, x.grant))
 			}
 		}
 		if validation != "" {
@@ -546,7 +578,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	}
 	if tool == "list_mcp_actions" {
 		op := actionCatalog["remote.find"]
-		validateFields(args, op.Properties, op.Required)
+		validateFields(args, op.Properties, op.Required, false)
 	}
 	if tool == "call_mcp_tool" {
 		// The granted operation may only become a versioned MCP invocation.
@@ -562,6 +594,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 		if routes := actionCatalog[action].Targets; routes != nil {
 			kind, _, _ := strings.Cut(args.str("to"), ":")
 			require(routes[kind].Backend == tool, 403, "tool target mismatch")
+			cardTarget = kind
 		}
 		args, tool = input{"action": jsonString(action), "input": v.Args}, "use_action"
 	}
