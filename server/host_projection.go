@@ -280,7 +280,9 @@ func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
 	selected, s := h.choose(c)
 	if s == "model_unavailable" && c.Provider != "" {
 		neutral := c.ModelSelection
-		neutral.Speed = "standard"
+		// Only fall back when the model itself is gone. An unsupported
+		// setting on a present model must not activate a faster default.
+		neutral.Thinking, neutral.Speed = "", "standard"
 		if h.ManagedModels || h.supports(neutral, true) {
 			return selected, s
 		}

@@ -178,6 +178,16 @@ func TestHostModelSelection(t *testing.T) {
 	check("pi-agent", "standard", "high")
 	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
 	check("codex", "fast", "")
+	// Replay pre-upgrade rows without passing through the current write API.
+	exec(ctx, a.db, `UPDATE agent_nodes SET default_worker_model=jsonb_set(default_worker_model,'{speed}','"priority"') WHERE user_id=$1 AND id='desk'`, p.UserID)
+	for _, old := range []string{"priority", "", "default", "normal", "standard"} {
+		exec(ctx, a.db, "UPDATE bots SET chat_speed=$2 WHERE id=$1", bot, old)
+		want := "standard"
+		if old == "priority" {
+			want = "fast"
+		}
+		check("codex", want, "")
+	}
 	f.patchSelection("desk", bot, `{"chat_model":null}`, 200)
 	check("pi-agent", "standard", "high")
 	patch(`{"default_chat_model":null,"default_worker_model":null}`, 200)
@@ -247,6 +257,16 @@ func TestModelSpeedMigration(t *testing.T) {
 			}
 			choice = got.ModelSelection
 		}
+		// A failed override must not silently switch to a faster device default.
+		local.DefaultChatModel.Speed = "fast"
+		for _, speed := range []string{"", "standard", "priority", "turbo"} {
+			invalid := choice
+			invalid.Speed, invalid.Thinking = speed, "high"
+			if _, status := local.effective(hostChat{ModelSelection: invalid}); status != "model_unavailable" {
+				t.Errorf("invalid thinking with speed %q inherited device default", speed)
+			}
+		}
+		local.DefaultChatModel.Speed = "standard"
 		p.Models[0].SpeedLevels = nil
 		if _, status := local.effective(hostChat{ModelSelection: choice}); status != "model_unavailable" {
 			t.Fatal("unsupported override silently inherited", status)

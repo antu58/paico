@@ -528,12 +528,13 @@ func managedLoop(t *testing.T, independent bool) {
 			t.Fatal("managed override not canonical")
 		}
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
+		exec(ctx, a.db, "UPDATE bots SET chat_speed='priority' WHERE id=$1", bot)
 		for range 8 {
 			exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, strings.Repeat("字", 1000))
 		}
 		row := call("GET", "/nodes/pool", "getNode", "", 200)
 		b := a.hostBot(ctx, a.db, p, bot)
-		if row["managed_models"] != true || b["chat_model"] == nil || b["chat"] != nil || b["effective_chat"] != nil {
+		if row["managed_models"] != true || b["chat_model"] == nil || b["chat_speed"] != "fast" || b["chat"] != nil || b["effective_chat"] != nil {
 			t.Fatal("managed selection must not populate legacy CLI fields")
 		}
 	}
