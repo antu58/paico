@@ -219,7 +219,12 @@ func (a *app) callTool(ctx context.Context, endpoint string, headers mcpHeaders,
 		out["text"] = textPreview(text, 4096)
 	}
 	if utf8.RuneCountInString(text) > 4096 || len(result.StructuredContent) > 16<<10 {
+		// The remote invocation may already have changed state. The preview
+		// cannot attest success, and replaying a write is unsafe.
 		out["truncated"] = true
+		out["isError"] = true
+		out["code"] = "TOOL_RESULT_TOO_LARGE"
+		out["message"] = "Incomplete MCP result. The operation may have completed. Check the source before retrying."
 	}
 	if len(result.StructuredContent) > 0 && len(result.StructuredContent) <= 16<<10 {
 		out["structuredContent"] = result.StructuredContent

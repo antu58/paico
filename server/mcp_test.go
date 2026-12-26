@@ -399,3 +399,45 @@ func TestMCPResourceAndActions(t *testing.T) {
 		t.Fatal("unexpected remote call count")
 	}
 }
+
+func TestMCPResultBudget(t *testing.T) {
+	a := &app{}
+	var calls atomic.Int32
+	fixtureMCP(t, a, func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Method string }
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			t.Error("invalid request")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}`)
+		case "notifications/initialized":
+			w.WriteHeader(202)
+		case "tools/call":
+			calls.Add(1)
+			text, field := strings.Repeat("界", 4096), strings.Repeat("a", (16<<10)-len(`{"x":""}`))
+			switch r.URL.Path {
+			case "/text":
+				text += "😀"
+			case "/structured":
+				field += "x"
+			}
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":%q}],"structuredContent":{"x":%q}}}`, text, field)
+		}
+	})
+	for _, path := range []string{"/short", "/text", "/structured"} {
+		out := a.callTool(t.Context(), mcpTestURL+path, nil, "read", json.RawMessage("{}"), func() {})
+		if path == "/short" {
+			if out["isError"] != false || out["truncated"] != nil || out["structuredContent"] == nil || out["text"] != strings.Repeat("界", 4096) {
+				t.Fatal("short result changed")
+			}
+		} else if out["isError"] != true || out["truncated"] != true || out["code"] != "TOOL_RESULT_TOO_LARGE" {
+			t.Fatal("partial tool output reported success")
+		}
+	}
+	if calls.Load() != 3 {
+		t.Fatal("unexpected replay")
+	}
+}
