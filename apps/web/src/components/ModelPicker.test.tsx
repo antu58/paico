@@ -13,8 +13,8 @@ import {levelLabel} from "../api/agentModels";
 vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn(),registerModel:vi.fn()}}}));
 it("localizes every model level, including future unknowns",()=>{
   const keys="off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ");
-  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 标准 快速 标准 标准 标准 弹性 批量 极速 其他".split(" "));
-  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Standard,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other");
+  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 其他".split(" "));
+  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other");
 });
 const base={provider:"one",engine:"codex",model:"a"};
 const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["fast"],
@@ -184,14 +184,14 @@ it("preselects the concrete default, saves only changed fields and follows the n
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","A","高","快速"]);
   expect(fields()[0].textContent).not.toMatch(/跟随/);
-  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["标准","快速","标准","弹性","标准","标准","批量","极速"]);
+  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["标准","快速"]);
   expect(save().disabled).toBe(true);
   pick(3,1);
   await click(save());
-  const changed={...props.default_chat_model,speed:"priority"};
+  const changed={...props.default_chat_model,speed:"standard"};
   expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
   draw(props.default_chat_model,[{...model,speed_levels:["priority"]}]);
-  expect(rows()[0].querySelector(".model-fast")).toBeNull();
+  expect(rows()[0].querySelector(".model-fast")).not.toBeNull();
   draw(changed,[model,options[2]]);
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);

@@ -439,7 +439,7 @@ func managedLoop(t *testing.T, independent bool) {
 					return k.Handle(m)
 				}
 				m.Type = protocol.ModelResolved
-				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "fast", "context_window": 16384})
+				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "priority", "context_window": 16384})
 				return c.Send(m) == nil
 			}, Dispatch: func(j protocol.Job) {
 				jobs <- j
@@ -521,7 +521,7 @@ func managedLoop(t *testing.T, independent bool) {
 			t.Fatal("managed directory created a CLI")
 		}
 		f.patchSelection("pool", bot, `{"chat_model":{"engine":"codex","model":"same","provider":"pool-a"}}`, 400)
-		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"warp"}}`, 409)
+		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"warp"}}`, 400)
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
 		for range 8 {
 			exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, strings.Repeat("字", 1000))

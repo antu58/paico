@@ -75,7 +75,7 @@ func TestHostModelChannel(t *testing.T) {
 	}
 	for _, key := range []string{"effective_chat_model", "effective_worker_model"} {
 		v := r[key].(map[string]any)
-		if v["provider"] != "channel-7" || v["model_label"] != "Sol" || v["provider_label"] != "飞天橙子" || v["speed"] != "default" {
+		if v["provider"] != "channel-7" || v["model_label"] != "Sol" || v["provider_label"] != "飞天橙子" || v["speed"] != "standard" {
 			t.Fatal(key, v)
 		}
 	}
@@ -175,11 +175,11 @@ func TestHostModelSelection(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	check("pi-agent", "", "high")
+	check("pi-agent", "standard", "high")
 	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
 	check("codex", "fast", "")
 	f.patchSelection("desk", bot, `{"chat_model":null}`, 200)
-	check("pi-agent", "", "high")
+	check("pi-agent", "standard", "high")
 	patch(`{"default_chat_model":null,"default_worker_model":null}`, 200)
 	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
 	patch(`{"default_chat_model":`+worker+`,"default_worker_model":`+worker+`}`, 200)
@@ -198,10 +198,48 @@ func TestHostModelSelection(t *testing.T) {
 		t.Fatal("stale override")
 	}
 	x, _ := a.turnRoute(ctx, a.db, &foregroundJob{p: p, bot: bot, session: id()})
-	if x == nil || x.contextWindow != windows[x.offer.Engine] || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "" {
+	if x == nil || x.contextWindow != windows[x.offer.Engine] || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "standard" {
 		t.Fatal("invalid fallback wire selection")
 	}
 	if !exists(ctx, a.db, `SELECT FROM agent_nodes WHERE id='desk' AND default_worker_model->>'speed'='standard' AND default_chat_model->>'reasoning'='high'`) {
 		t.Fatal("incomplete persisted choice")
+	}
+}
+
+func TestModelSpeedMigration(t *testing.T) {
+	for _, tier := range []string{"priority", "fast"} {
+		p := protocol.AgentProbeStatus{Engine: "codex", Found: true, Available: true, Runnable: true, SupportsChat: true, Models: []protocol.AgentModelCapability{{ID: "same", ModelOption: protocol.ModelOption{SpeedLevels: []string{tier}}}}}
+		p.PopulateModels()
+		h := hostFacts{Agents: []hostAgent{{Engine: "codex", Enabled: true, Ready: true, Authorized: true}}, Probes: []protocol.AgentProbeStatus{p}}
+		for _, chat := range []bool{true, false} {
+			c := h.resolveDefault(nil, chat)
+			if c.Speed != "standard" || !h.supports(*c, chat) {
+				t.Errorf("implicit %s: %v", tier, c)
+			}
+			for _, speed := range []string{"priority", "fast"} {
+				c.Speed = speed
+				if !h.supports(*c, chat) || h.resolveDefault(c, chat).Speed != "fast" {
+					t.Errorf("reconnect %s -> %s", speed, tier)
+				}
+			}
+			c.Speed = "turbo"
+			if h.supports(*c, chat) {
+				t.Fatal("invalid speed")
+			}
+		}
+		p.Models[0].SpeedLevels = nil
+		if p.Models[0].Matches("openai", "same", "", "fast") {
+			t.Fatal("unsupported fast")
+		}
+	}
+	for _, managed := range []bool{true, false} {
+		engine := ""
+		if !managed {
+			engine = `"engine":"codex",`
+		}
+		c := parseSelection(json.RawMessage(`{`+engine+`"provider":"openai","model":"same","speed":"priority"}`), managed)
+		if c.Speed != "fast" {
+			t.Error("legacy write", c.Speed)
+		}
 	}
 }

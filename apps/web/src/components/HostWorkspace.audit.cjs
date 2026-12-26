@@ -1049,7 +1049,7 @@ async function audit(origin,electron) {
           pai.effective_chat=null;
         }
         const base={provider:"openai",...(!managed && {engine:"codex"}),model:"gpt-6.3-astra"};
-        const choice={...base,thinking:"medium",speed:"priority"};
+        const choice={...base,thinking:"medium",speed:"standard"};
         const effective={...choice,reasoning_effort:"medium",inherited:true,inherited_from:managed?"platform":"device"};
         const option={...base,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",thinking_levels:["medium","high"],
           speed_levels:["priority","fast"],supports_chat:true,supports_worker:true};

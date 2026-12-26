@@ -296,12 +296,12 @@ extension HostSetupTests {
         var page = HostExample.page()
         var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
         var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
-        let model = ModelSelection(provider: "openai", model: "gpt-6.3-astra", thinking: "medium", speed: "priority", engine: "codex")
+        let model = ModelSelection(provider: "openai", model: "gpt-6.3-astra", thinking: "medium", speed: "standard", engine: "codex")
         let directory: [String: Any] = ["engine":"codex", "provider":"openai", "provider_label":"OpenAI",
             "model": model.model, "model_label":model.model, "thinking_levels":["medium","high"], "speed_levels":["priority","fast","standard"],
             "supports_chat":true, "supports_worker":true]
         let effective: [String: Any] = ["provider":"openai", "model":model.model, "engine":"codex", "reasoning_effort":"medium",
-                                        "speed":"priority", "inherited":true, "inherited_from":"device"]
+                                        "speed":"standard", "inherited":true, "inherited_from":"device"]
         host["model_catalog"] = [directory]
         page["nodes"] = [host]
         row["chat_model"] = NSNull()
@@ -310,8 +310,8 @@ extension HostSetupTests {
         for language in [Language.zh, .en] {
             p.language = language
             XCTAssertEqual(keys.map { levelLabel($0, p) }.joined(separator: ","), p.text(
-                "关闭,极低,低,中,高,极高,最大,无,自动,标准,快速,标准,标准,标准,弹性,批量,极速,其他",
-                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Standard,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other"))
+                "关闭,极低,低,中,高,极高,最大,无,自动,快速,快速,标准,标准,标准,弹性,批量,极速,其他",
+                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other"))
             window.overrideUserInterfaceStyle = p.chinese == (UIDevice.current.userInterfaceIdiom == .pad) ? .dark : .light
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)

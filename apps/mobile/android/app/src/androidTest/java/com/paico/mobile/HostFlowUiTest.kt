@@ -1201,7 +1201,7 @@ class HostFlowUiTest {
         val id = bot.str("id")
         val session = snapshot.obj("onboarding")!!.str("first_session_id")
         val node = snapshot.rows("nodes").single()
-        val initial = ModelSelection("openai", "gpt-6.3-astra", "medium", "priority", "codex")
+        val initial = ModelSelection("openai", "gpt-6.3-astra", "medium", "standard", "codex")
         val option = ModelOption("openai", "OpenAI", initial.model, initial.model, listOf("medium","high"),
             listOf("priority","fast","standard"), true, true, "codex")
         val choices = listOf(option, ModelOption("google", "Google", "neon", "Neon", listOf("high"), emptyList(), true, true, "agy"))
@@ -1256,6 +1256,7 @@ class HostFlowUiTest {
             tag("model-speed").assertTextContains(if (en) "Standard" else "标准")
             tag("model-save").assertIsNotEnabled()
             compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithText(if (en) "Fast mode uses quota faster" else "快速模式会加快用量／额度消耗").performScrollTo().assertIsDisplayed()
             shot("model-picker-$phase")
         }
         verify(false)

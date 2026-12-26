@@ -184,3 +184,14 @@ if(pi)test('real Pi RPC sends the current image to the configured model',async t
   const msg=requests[0].messages.findLast(m=>m.role==='user');
   assert.equal(msg.content.find(c=>c.type==='image_url').image_url.url,'data:image/png;base64,'+red);
 });
+
+if(codex)for(const speed of [undefined,'standard','priority','fast']){
+  test('Codex speed '+speed,async t=>{
+    const cwd=fixture(t),requests=[];
+    const base_url=await loopback(t,requests,()=> 'ok');
+    const payload=JSON.parse(frame(codex,'codex',{provider:'fixture',model:'gpt-6.3-astra',speed,input:{message:'test'}}));
+    await run(cwd,process.execPath,[adapter],JSON.stringify({...payload,codex:{id:'fixture',base_url}})+'\n');
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].service_tier,speed==='fast'||speed==='priority'?'priority':undefined);
+  });
+}
