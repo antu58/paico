@@ -70,6 +70,11 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		must(json.Unmarshal(bots, &h.ids))
 		if len(probes) > 0 {
 			must(json.Unmarshal(probes, &h.Probes))
+			for _, p := range h.Probes {
+				for i := range p.Models {
+					p.Models[i].NormalizeSpeed()
+				}
+			}
 		}
 		h.nativeModel(h.DefaultChatModel)
 		h.nativeModel(h.DefaultWorkerModel)
@@ -216,6 +221,12 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 			c.ModelSelection = *h.DefaultChatModel
 		}
 	}
+	if c.Provider != "" {
+		c.Speed = protocol.ModelSpeed(c.Speed)
+		if c.Speed != "standard" && c.Speed != "fast" {
+			return c, "model_unavailable"
+		}
+	}
 	if h.ManagedModels && h.TrustedCloud {
 		if !h.ManagedReady {
 			return c, "model_unavailable"
@@ -267,6 +278,13 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 }
 func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
 	selected, s := h.choose(c)
+	if s == "model_unavailable" && c.Provider != "" {
+		neutral := c.ModelSelection
+		neutral.Speed = "standard"
+		if h.ManagedModels || h.supports(neutral, true) {
+			return selected, s
+		}
+	}
 	if s != "ready" && (c.Engine != "" || c.Provider != "") && h.DefaultChatModel != nil {
 		return h.choose(hostChat{})
 	}
@@ -281,16 +299,17 @@ func (r hostRoster) decorate(b map[string]any) {
 	h := r[node]
 	epoch := int64(b["host_epoch"].(float64))
 	s := h.storage(b["id"].(string), epoch)
-	c := hostChat{ModelSelection: protocol.ModelSelection{Engine: b["chat_engine"].(string), Provider: b["chat_provider"].(string), Model: b["chat_model"].(string), Thinking: b["chat_thinking"].(string), Speed: b["chat_speed"].(string)}}
+	c := hostChat{ModelSelection: protocol.ModelSelection{Engine: b["chat_engine"].(string), Provider: b["chat_provider"].(string), Model: b["chat_model"].(string), Thinking: b["chat_thinking"].(string), Speed: protocol.ModelSpeed(b["chat_speed"].(string))}}
 	b["chat_model"] = nil
 	if c.Provider != "" {
+		b["chat_speed"] = c.Speed
 		b["chat_model"] = c.ModelSelection
 	}
 	if c.Engine != "" {
 		b["chat"] = c
 	}
 	b["effective_chat"] = nil
-	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && (c.Provider == "" && c.Engine == "" || c.Provider != "" && !h.supports(c.ModelSelection, true)) {
+	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && c.Provider == "" && c.Engine == "" {
 		b["inherited"] = true
 		b["effective_chat_model"] = h.effectiveModel(h.DefaultChatModel, "device")
 	}
@@ -320,68 +339,85 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 	a.requireOwner(r)
 	var b map[string]any
 	var resolved *protocol.ModelResolution
+	raw, modern := i["chat_model"]
+	if modern {
+		require(i["chat"] == nil, 400, "duplicate chat selection")
+	} else {
+		raw = i["chat"]
+	}
+	// HostState and ModelResolved share an ordered socket. Never wait on it
+	// under userLock: the preceding state frame may need the same lock.
+	target := func(q querier, lock string) *hostSnapshot {
+		var node, kind string
+		var epoch int64
+		err := q.QueryRowContext(ctx, `SELECT b.host_node_id,b.host_epoch,n.device_type FROM bots b
+				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL `+lock, p.UserID, bot).Scan(&node, &epoch, &kind)
+		require(err != sql.ErrNoRows, 404, "Pai not found")
+		must(err)
+		h := a.hosts(ctx, q, p)[node]
+		if kind == "cloud" && (!modern || h == nil || !h.ManagedModels) {
+			panic(hostError{"HOST_MANAGED", node, false})
+		}
+		if h == nil || !h.Online {
+			panic(hostError{"PAI_HOST_OFFLINE", node, false})
+		}
+		require(h.Capabilities.ConfigureChat, 403, "host configuration denied")
+		e, v := r.Header.Get("X-Pai-Host-Epoch"), r.Header.Get("X-Pai-Host-Revision")
+		if e == "" || v == "" {
+			panic(hostError{"INVALID_INPUT", node, false})
+		}
+		if e != strconv.FormatInt(epoch, 10) || v != h.project().Revision {
+			panic(hostError{"HOST_CHANGED", node, false})
+		}
+		return h
+	}
+	var choice hostChat
+	var h *hostSnapshot
+	if raw != nil {
+		h = target(a.db, "")
+		node := h.NodeID
+
+		if string(raw) != "null" {
+			if modern {
+				choice.ModelSelection = *parseSelection(raw, h.ManagedModels)
+				h.nativeModel(&choice.ModelSelection)
+			} else {
+				var fields input
+				mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""
+				for k, v := range fields {
+					mustInput = mustInput && (k == "engine" || k == "model" || k == "thinking") && string(v) != "null"
+				}
+				if !mustInput {
+					panic(hostError{"INVALID_INPUT", node, false})
+				}
+			}
+			if _, s := h.choose(choice); s != "ready" {
+				panic(hostError{hostCode(s), node, false})
+			}
+		}
+		if h.ManagedModels {
+			var override *protocol.ModelSelection
+			if choice.Provider != "" {
+				override = &choice.ModelSelection
+			}
+			resolved = a.managedResolution(ctx, p, node, "chat", override)
+			if override != nil && resolved == nil {
+				panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
+			}
+		}
+	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
-		raw, modern := i["chat_model"]
-		if modern {
-			require(i["chat"] == nil, 400, "duplicate chat selection")
-		} else {
-			raw = i["chat"]
-		}
-		if raw != nil {
-			var node, kind string
-			var epoch int64
-			must(t.QueryRowContext(ctx, `SELECT b.host_node_id,b.host_epoch,n.device_type FROM bots b
-				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 FOR UPDATE OF b`, p.UserID, bot).Scan(&node, &epoch, &kind))
-			h := a.hosts(ctx, t, p)[node]
-			if kind == "cloud" && (!modern || h == nil || !h.ManagedModels) {
-				panic(hostError{"HOST_MANAGED", node, false})
-			}
-			if h == nil || !h.Online {
-				panic(hostError{"PAI_HOST_OFFLINE", node, false})
-			}
-			require(h.Capabilities.ConfigureChat, 403, "host configuration denied")
-			e, v := r.Header.Get("X-Pai-Host-Epoch"), r.Header.Get("X-Pai-Host-Revision")
-			if e == "" || v == "" {
-				panic(hostError{"INVALID_INPUT", node, false})
-			}
-			if e != strconv.FormatInt(epoch, 10) || v != h.project().Revision {
-				panic(hostError{"HOST_CHANGED", node, false})
-			}
-			var choice hostChat
-			if string(raw) != "null" {
-				if modern {
-					choice.ModelSelection = *parseSelection(raw, h.ManagedModels)
-					h.nativeModel(&choice.ModelSelection)
-				} else {
-					var fields input
-					mustInput := json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &choice) == nil && choice.Engine != ""
-					for k, v := range fields {
-						mustInput = mustInput && (k == "engine" || k == "model" || k == "thinking") && string(v) != "null"
-					}
-					if !mustInput {
-						panic(hostError{"INVALID_INPUT", node, false})
-					}
-				}
-				if _, s := h.choose(choice); s != "ready" {
-					panic(hostError{hostCode(s), node, false})
-				}
-			}
-			if h.ManagedModels {
-				var override *protocol.ModelSelection
-				if choice.Provider != "" {
-					override = &choice.ModelSelection
-				}
-				resolved = a.managedResolution(ctx, p, node, "chat", override)
-				if override != nil && (resolved == nil || resolved.Source != "bot" || resolved.Provider != choice.Provider || resolved.Model != choice.Model ||
-					choice.Thinking != "" && resolved.Thinking != choice.Thinking || choice.Speed != "" && resolved.Speed != choice.Speed) {
-					panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
-				}
+		if h != nil {
+			current := target(t, "FOR UPDATE OF b")
+			if current.conn != h.conn || current.NodeID != h.NodeID {
+				panic(hostError{"HOST_CHANGED", h.NodeID, false})
 			}
 			changed(ctx, t, `UPDATE bots SET chat_engine=$3,chat_model=$4,chat_thinking=$5,chat_provider=$6,chat_speed=$7 WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot, choice.Engine, choice.Model, choice.Thinking, choice.Provider, choice.Speed)
 			delete(i, "chat_model")
 			delete(i, "chat")
+		} else {
+			require(a.botAccess(ctx, t, p, bot), 404, "Pai not found")
 		}
 		if len(i) > 0 {
 			a.updateBotProfileTx(ctx, t, p, bot, i, "")

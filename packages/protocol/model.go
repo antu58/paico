@@ -32,12 +32,37 @@ func CleanContextWindow(n int) int {
 	return n
 }
 
-func CodexSpeed(s string) bool {
+// ModelSpeed preserves unknown input so callers can reject it.
+func ModelSpeed(s string) string {
 	switch s {
-	case "fast", "priority", "default", "flex":
+	case "", "default", "normal":
+		return "standard"
+	case "priority":
+		return "fast"
+	}
+	return s
+}
+
+func (m ModelOption) SupportsSpeed(speed string) bool {
+	switch ModelSpeed(speed) {
+	case "standard":
 		return true
+	case "fast":
+		return slices.Contains(m.SpeedLevels, "fast") || slices.Contains(m.SpeedLevels, "priority")
 	}
 	return false
+}
+
+func (m *ModelOption) NormalizeSpeed() {
+	if m.SupportsSpeed("fast") {
+		m.SpeedLevels = []string{"standard", "fast"}
+	} else {
+		m.SpeedLevels = []string{}
+	}
+	m.Speed = ModelSpeed(m.Speed)
+	if !m.SupportsSpeed(m.Speed) {
+		m.Speed = "standard"
+	}
 }
 
 // ModelSelection identifies the credential source as well as the model.
@@ -67,7 +92,7 @@ func ValidProvider(s string) bool { return ValidAgentModelID(s) && !strings.Cont
 func (m ModelOption) Accepts(r ModelRegistration) bool {
 	return m.CustomProvider && m.Engine == r.Engine && m.Provider == r.Provider && m.Model == r.Model &&
 		(r.Thinking == "" || r.Thinking == m.Thinking || slices.Contains(m.ThinkingLevels, r.Thinking)) &&
-		(r.Speed == "" || r.Speed == m.Speed || slices.Contains(m.SpeedLevels, r.Speed))
+		m.SupportsSpeed(r.Speed)
 }
 
 func SuggestedLevel(levels []string, neutral string, preferences ...string) string {
@@ -115,11 +140,8 @@ func (p *AgentProbeStatus) PopulateModels() {
 			m.ProviderLabel = m.Provider
 		}
 		m.ThinkingLevels = append([]string{}, m.SupportedThinkingLevels...)
-		if m.SpeedLevels == nil {
-			m.SpeedLevels = []string{}
-		}
+		m.NormalizeSpeed()
 		m.Thinking = SuggestedLevel(m.ThinkingLevels, "off", m.Thinking, m.DefaultThinking, p.DefaultThinking, "medium")
-		m.Speed = SuggestedLevel(m.SpeedLevels, "standard", m.Speed, "standard", "default")
 		m.SupportsChat, m.SupportsWorker = p.SupportsChat, p.Runnable
 	}
 }
@@ -128,5 +150,5 @@ func (p *AgentProbeStatus) PopulateModels() {
 func (m AgentModelCapability) Matches(provider, model, thinking, speed string) bool {
 	return (provider == "" && m.ID == model || provider != "" && m.Provider == provider && m.Model == model) &&
 		(thinking == "" || slices.Contains(m.SupportedThinkingLevels, thinking)) &&
-		(speed == "" || slices.Contains(m.SpeedLevels, speed))
+		m.SupportsSpeed(speed)
 }

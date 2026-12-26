@@ -83,7 +83,11 @@ func (c config) modelPreferences(probes []protocol.AgentProbeStatus, entry *prot
 	} else if !os.IsNotExist(err) {
 		return false
 	}
+	for i := range saved {
+		saved[i].Speed = protocol.ModelSpeed(saved[i].Speed)
+	}
 	if entry != nil {
+		entry.Speed = protocol.ModelSpeed(entry.Speed)
 		if !protocol.PublicLabel(entry.ProviderName) || !slices.ContainsFunc(probes, func(p protocol.AgentProbeStatus) bool {
 			return p.Available && p.Runnable && slices.ContainsFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.Accepts(*entry) })
 		}) {
@@ -113,9 +117,7 @@ func (c config) modelPreferences(probes []protocol.AgentProbeStatus, entry *prot
 					if v.Thinking != "" {
 						m.Thinking = v.Thinking
 					}
-					if v.Speed != "" {
-						m.Speed = v.Speed
-					}
+					m.Speed = v.Speed
 				}
 			}
 		}

@@ -24,7 +24,8 @@ function invocation(executable,script,turn,codex,images) {
   for(const value of [turn.provider,turn.model,turn.thinking,turn.speed]) {
     if(value&&!/^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,199}$/.test(value)) throw new Error('invalid selection');
   }
-  if(turn.speed&&turn.engine!=='codex')throw new Error('unsupported speed');
+  const fast=turn.speed==='fast'||turn.speed==='priority';
+  if(fast ? turn.engine!=='codex' : turn.speed&&!['standard','normal','default'].includes(turn.speed))throw new Error('unsupported speed');
   const model=turn.model?['--model',turn.model]:[];
   if(turn.engine==='codex') {
     // read-only alone still exposes shell and view_image. Disable the
@@ -39,7 +40,7 @@ function invocation(executable,script,turn,codex,images) {
         base_instructions:'Only the supplied PaiCo contracts are available, via JSON replies. No native tools.',
         shell_type:'disabled',supports_search_tool:false,experimental_supported_tools:[],input_modalities:['text','image'],
         supported_reasoning_levels:[],default_reasoning_summary:'none',support_verbosity:false,truncation_policy:{mode:'tokens',limit:10000}};
-      if(turn.speed)chat.service_tiers=[{id:turn.speed==='fast'?'priority':turn.speed,name:turn.speed,description:''}];
+      if(fast)chat.service_tiers=[{id:'priority',name:'fast',description:''}];
       writeFileSync('chat-model.json',JSON.stringify({models:[chat]}),{mode:0o600,flag:'wx'});
       args.push('--config','model_catalog_json="chat-model.json"');
     }
@@ -49,7 +50,7 @@ function invocation(executable,script,turn,codex,images) {
       args.push('--config','model_provider='+id,'--config',
         'model_providers.'+codex.id+'={name='+id+',base_url='+JSON.stringify(codex.base_url)+',wire_api="responses",requires_openai_auth='+(codex.requires_openai_auth===true)+'}');
     }
-    if(turn.speed)args.push('--config','service_tier='+JSON.stringify(turn.speed));
+    if(fast)args.push('--config','service_tier="fast"');
     if(turn.thinking) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
       args.push('--config','model_reasoning_effort='+JSON.stringify(effort));

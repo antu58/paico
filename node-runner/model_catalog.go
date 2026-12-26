@@ -42,8 +42,8 @@ func (d *modelDiscovery) codexModels(raw any, only string) {
 					if slices.Contains(protocol.AgentThinkingLevels("codex"), s) && !slices.Contains(d.thinking[id], s) {
 						d.thinking[id] = append(d.thinking[id], s)
 					}
-				} else if protocol.CodexSpeed(s) && !slices.Contains(d.speeds[id], s) {
-					d.speeds[id] = append(d.speeds[id], s)
+				} else if protocol.ModelSpeed(s) == "fast" {
+					d.speeds[id] = []string{"fast"}
 				}
 			}
 		}

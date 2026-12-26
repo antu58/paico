@@ -76,6 +76,8 @@ func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) host
 		}
 		if m := a.managedResolution(ctx, j.p, e.node, "chat", override); m != nil {
 			x.contextWindow = m.ContextWindow
+		} else if override != nil {
+			return hostError{"HOST_MODEL_UNAVAILABLE", e.node, true}
 		}
 	}
 	x.frame.RequestID = id()

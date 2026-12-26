@@ -12,7 +12,7 @@ import (
 
 // A live managed host resolves only public model metadata. Jobs still carry no
 // provider credentials or caller-selected execution override.
-func (a *app) managedResolution(ctx context.Context, p actor, node, kind string, override any) *protocol.ModelResolution {
+func (a *app) managedResolution(ctx context.Context, p actor, node, kind string, override *protocol.ModelSelection) *protocol.ModelResolution {
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, node)]
 	a.nodesMu.Unlock()
@@ -22,6 +22,14 @@ func (a *app) managedResolution(ctx context.Context, p actor, node, kind string,
 	var out protocol.ModelResolution
 	code := n.askHost(ctx, protocol.Message{Type: protocol.ResolveModel, RequestID: id(), ConnectionID: n.generation, Payload: mustJSON(map[string]any{"kind": kind, "model": override})}, protocol.ModelResolved, 3*time.Second, &out)
 	if code != "" || out.Engine != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+		return nil
+	}
+	out.Speed = protocol.ModelSpeed(out.Speed)
+	if out.Speed != "standard" && out.Speed != "fast" {
+		return nil
+	}
+	if override != nil && (out.Source != "bot" || out.Provider != override.Provider || out.Model != override.Model ||
+		override.Thinking != "" && out.Thinking != override.Thinking || out.Speed != protocol.ModelSpeed(override.Speed)) {
 		return nil
 	}
 	if !protocol.PublicLabel(out.ProviderLabel) {
@@ -51,7 +59,8 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 		c.Thinking = level
 	}
 	validateThinking(c.Thinking)
-	require(c.Speed == "" || len(c.Speed) <= 32 && protocol.ValidAgentModelID(c.Speed), 400, invalid)
+	c.Speed = protocol.ModelSpeed(c.Speed)
+	require(c.Speed == "standard" || c.Speed == "fast", 400, invalid)
 	return &c
 }
 
@@ -85,9 +94,7 @@ func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
 				if len(m.ThinkingLevels) == 0 && c.Thinking == "off" {
 					c.Thinking = ""
 				}
-				if len(m.SpeedLevels) == 0 && c.Speed == "standard" {
-					c.Speed = ""
-				}
+				c.Speed = protocol.ModelSpeed(c.Speed)
 				return
 			}
 		}
@@ -97,7 +104,7 @@ func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
 func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 	for _, m := range h.catalog() {
 		if m.Engine == c.Engine && m.Provider == c.Provider && m.Model == c.Model && (chat && m.SupportsChat || !chat && m.SupportsWorker) &&
-			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && (c.Speed == "" || slices.Contains(m.SpeedLevels, c.Speed)) {
+			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && m.SupportsSpeed(c.Speed) {
 			return true
 		}
 	}
@@ -133,11 +140,15 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 				rank += 2
 			}
 			thinking, speed := a.Thinking, ""
-			if old != nil && old.Engine == p.Engine && old.Model == m.Model && old.Provider == m.Provider &&
-				(old.Thinking == "" || slices.Contains(m.ThinkingLevels, old.Thinking)) &&
-				(old.Speed == "" || slices.Contains(m.SpeedLevels, old.Speed)) {
+			if old != nil && old.Engine == p.Engine && old.Model == m.Model && old.Provider == m.Provider {
+				if !m.SupportsSpeed(old.Speed) {
+					return old
+				}
 				rank = 8
-				thinking, speed = old.Thinking, old.Speed
+				speed = old.Speed
+				if old.Thinking == "" || slices.Contains(m.ThinkingLevels, old.Thinking) {
+					thinking = old.Thinking
+				}
 			}
 			if rank <= score {
 				continue
@@ -145,7 +156,7 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 			score = rank
 			best = &protocol.ModelSelection{Engine: p.Engine, Provider: m.Provider, Model: m.Model,
 				Thinking: protocol.SuggestedLevel(m.ThinkingLevels, "", thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
-				Speed:    protocol.SuggestedLevel(m.SpeedLevels, "", speed, "standard", "default")}
+				Speed:    protocol.ModelSpeed(speed)}
 		}
 	}
 	return best
@@ -202,7 +213,7 @@ func effectiveModel(resolved protocol.ModelResolution) any {
 		return nil
 	}
 	v.Thinking = firstConfigured(v.Thinking, "off")
-	v.Speed = firstConfigured(v.Speed, "standard")
+	v.Speed = protocol.ModelSpeed(v.Speed)
 	if source == "host_default" {
 		source = "device"
 	} else if source == "bot" {
@@ -225,7 +236,7 @@ func publicModel(c *protocol.ModelSelection) any {
 	}
 	v := *c
 	v.Thinking = firstConfigured(v.Thinking, "off")
-	v.Speed = firstConfigured(v.Speed, "standard")
+	v.Speed = protocol.ModelSpeed(v.Speed)
 	return struct {
 		protocol.ModelSelection
 		Reasoning string `json:"reasoning"`

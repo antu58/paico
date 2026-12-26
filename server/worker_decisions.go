@@ -238,6 +238,9 @@ func (a *app) blockLegacyResume(ctx context.Context, t *sql.Tx, job workerJob, s
 }
 
 func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decision workerDecision) {
+	if job.Provider != "" {
+		job.Speed = protocol.ModelSpeed(job.Speed)
+	}
 	job.Skills = []protocol.Skill{}
 	rows, err := t.QueryContext(ctx, `SELECT ws.skill_id,ws.version,sv.content_hash,s.name,s.description,sv.references_manifest FROM worker_skills ws
 			JOIN skill_versions sv ON (sv.user_id,sv.skill_id,sv.version)=(ws.user_id,ws.skill_id,ws.version)

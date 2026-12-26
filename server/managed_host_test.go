@@ -522,6 +522,11 @@ func managedLoop(t *testing.T, independent bool) {
 		}
 		f.patchSelection("pool", bot, `{"chat_model":{"engine":"codex","model":"same","provider":"pool-a"}}`, 400)
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"warp"}}`, 400)
+		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium"}}`, 409)
+		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"priority"}}`, 200)
+		if !exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND chat_speed='fast'", bot) {
+			t.Fatal("managed override not canonical")
+		}
 		f.patchSelection("pool", bot, `{"chat_model":{"provider":"pool-a","model":"same","thinking":"medium","speed":"fast"}}`, 200)
 		for range 8 {
 			exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, id(), session, strings.Repeat("字", 1000))

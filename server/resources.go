@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func (a *app) me(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +67,11 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, t string) {
 func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 	if t == "bots" {
 		row := a.hostBot(r.Context(), a.db, who(r), safeID(r.PathValue("id")))
-		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", row["chat_model"]); resolved != nil {
+		var override *protocol.ModelSelection
+		if c, ok := row["chat_model"].(protocol.ModelSelection); ok {
+			override = &c
+		}
+		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", override); resolved != nil {
 			row["inherited"] = resolved.Source != "bot"
 			row["effective_chat_model"] = effectiveModel(*resolved)
 		}

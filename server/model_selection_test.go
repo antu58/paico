@@ -227,7 +227,30 @@ func TestModelSpeedMigration(t *testing.T) {
 				t.Fatal("invalid speed")
 			}
 		}
+		h.RuntimeReady = true
+		h.DefaultChatModel = h.resolveDefault(nil, true)
+		local := hostSnapshot{hostFacts: h}
+		managed := hostSnapshot{hostFacts: hostFacts{TrustedCloud: true, ManagedModels: true, ManagedReady: true, RuntimeReady: true}}
+		choice := *h.DefaultChatModel
+		choice.Speed = "priority"
+		for _, target := range []*hostSnapshot{&managed, &local, &managed, &local} {
+			// The destination binds its own provider and engine. Carry the speed across both wire shapes.
+			if target == &managed {
+				choice.Engine = ""
+			} else {
+				choice.Engine = "codex"
+			}
+			choice = *parseSelection(mustJSON(choice), target.ManagedModels)
+			got, status := target.effective(hostChat{ModelSelection: choice})
+			if status != "ready" || got.Speed != "fast" || got.Source != "bot" {
+				t.Fatal("host handoff", status, got)
+			}
+			choice = got.ModelSelection
+		}
 		p.Models[0].SpeedLevels = nil
+		if _, status := local.effective(hostChat{ModelSelection: choice}); status != "model_unavailable" {
+			t.Fatal("unsupported override silently inherited", status)
+		}
 		if p.Models[0].Matches("openai", "same", "", "fast") {
 			t.Fatal("unsupported fast")
 		}

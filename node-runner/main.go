@@ -531,9 +531,12 @@ func codexArguments(j protocol.Job) []string {
 	if j.Provider != "" {
 		args = append(args, "-c", "model_provider="+strconv.Quote(j.Provider))
 	}
-	if j.Speed != "" {
-		args = append(args, "-c", "service_tier="+strconv.Quote(j.Speed))
+	// Omission inherits the user's Codex fast preference even for standard jobs.
+	tier := "default"
+	if protocol.ModelSpeed(j.Speed) == "fast" {
+		tier = "fast"
 	}
+	args = append(args, "-c", "service_tier="+strconv.Quote(tier))
 	if effort := codexThinking(j.Thinking); effort != "" {
 		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
 	}
@@ -848,9 +851,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail("too many skills")
 		return
 	}
+	speed := protocol.ModelSpeed(j.Speed)
 	if (j.Thinking != "" && !validThinking(j.Thinking)) || !validModelArg(j.Model) ||
 		(j.Provider != "" && !c.workerModelReady(j)) ||
-		(j.Speed != "" && (j.Engine != "codex" || !protocol.CodexSpeed(j.Speed))) {
+		(speed != "standard" && (j.Engine != "codex" || speed != "fast" || j.Provider == "")) {
 		fail("invalid model or thinking configuration")
 		return
 	}

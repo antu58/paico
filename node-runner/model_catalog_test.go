@@ -47,7 +47,7 @@ func TestModelCatalogArguments(t *testing.T) {
 		t.Fatal(p)
 	}
 	for _, speed := range []string{"", "standard"} {
-		if strings.Contains(strings.Join(executionArguments(protocol.Job{Engine: "codex", Speed: speed}, engine{}), " "), "service_tier") {
+		if !slices.Contains(executionArguments(protocol.Job{Engine: "codex", Speed: speed}, engine{}), `service_tier="default"`) {
 			t.Fatal("implicit tier", speed)
 		}
 	}
@@ -229,5 +229,64 @@ func TestPiDualProviderLoopback(t *testing.T) {
 			}
 			t.Log(version, kind, provider, m.Model, thinking, "credential matched")
 		}
+	}
+}
+
+func TestModelSpeedWorkerRequests(t *testing.T) {
+	binary := os.Getenv("PAICO_TEST_CODEX")
+	if binary == "" {
+		t.Skip("local Codex binary required")
+	}
+	for _, speed := range []string{"", "standard", "fast", "priority"} {
+		t.Run(speed, func(t *testing.T) {
+			home := t.TempDir()
+			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("service_tier = \"fast\"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			requests := make(chan string, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.URL.Path != "/v1/responses" {
+					http.NotFound(w, r)
+					return
+				}
+				var body struct {
+					Tier string `json:"service_tier"`
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil {
+					t.Error("request body")
+				}
+				select {
+				case requests <- body.Tier:
+				default:
+					t.Error("unexpected extra request")
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: "+`{"type":"response.output_item.done","output_index":0,"item":{"id":"msg_fixture","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}}`+"\n\ndata: "+`{"type":"response.completed","response":{"id":"resp_fixture","status":"completed","output":[]}}`+"\n\n")
+			}))
+			args := codexArguments(protocol.Job{Model: "gpt-6.3-astra", Provider: "fixture", Speed: speed})
+			args = append(args[:len(args)-1], "-c", `model_providers.fixture={name="fixture",base_url="`+srv.URL+`/v1",wire_api="responses"}`, "-")
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, args...)
+			cmd.Dir = home
+			cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + home, "PATH=" + os.Getenv("PATH")}
+			cmd.Stdin = strings.NewReader("test")
+			err := cmd.Run()
+			srv.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(requests) == 0 {
+				t.Fatal("missing request")
+			}
+			tier := <-requests
+			if speed == "fast" || speed == "priority" {
+				if tier != "priority" {
+					t.Errorf("expected accelerated request, got %q", tier)
+				}
+			} else if tier != "" && tier != "default" {
+				t.Errorf("unexpected tier %q", tier)
+			}
+		})
 	}
 }

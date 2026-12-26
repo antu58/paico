@@ -119,6 +119,10 @@ func (a *app) registerNodeModel(w http.ResponseWriter, r *http.Request) {
 	if !slices.ContainsFunc(h.Agents, func(a hostAgent) bool { return a.Engine == v.Engine && a.Enabled && a.Authorized }) {
 		reject("HOST_MODEL_UNAVAILABLE")
 	}
+	v.Speed = protocol.ModelSpeed(v.Speed)
+	if v.Speed != "standard" && v.Speed != "fast" {
+		reject("INVALID_INPUT")
+	}
 	reply := h.conn.deviceRPC(ctx, protocol.Message{Type: protocol.ProbeAgentsRequest, Payload: mustJSON(v)}, agentProbeTimeout, "AGENT_PROBE")
 	if reply.Error == "" {
 		if now := a.hosts(ctx, a.db, p)[node]; now != nil && now.conn == h.conn {

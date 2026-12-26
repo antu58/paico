@@ -125,11 +125,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 			m.Name = m.ID
 		}
 		if p.Engine == "codex" {
-			for _, speed := range model.SpeedLevels {
-				if protocol.CodexSpeed(speed) && !slices.Contains(m.SpeedLevels, speed) {
-					m.SpeedLevels = append(m.SpeedLevels, speed)
-				}
-			}
+			m.SpeedLevels = model.SpeedLevels
 		}
 		if model.ThinkingLevels != nil {
 			model.SupportedThinkingLevels = model.ThinkingLevels
