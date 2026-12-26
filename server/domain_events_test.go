@@ -8,9 +8,11 @@ import (
 	"time"
 )
 
-func drainDomainEvents(ctx context.Context, a *app) {
+func drainDomainEvents(ctx context.Context, a *app) (dispatched int) {
 	for a.dispatchDomainEvent(ctx, time.Now(), 5*time.Minute) {
+		dispatched++
 	}
+	return dispatched
 }
 
 func TestWorkerDomainFactAndReceipt(t *testing.T) {

@@ -223,11 +223,18 @@ func (f *collaborationFixture) observeHost() func(string) hostPacket {
 		f.t.Helper()
 		select {
 		case m := <-ch:
+			f.trace("frame want=%s got=%s", kind, m.Type)
+			if !f.traceStart.IsZero() && m.Type == protocol.TurnCommitted {
+				var result protocol.TurnCommittedPayload
+				decoded := json.Unmarshal(m.Payload, &result) == nil
+				f.trace("commit decoded=%t success=%t", decoded, result.Status == "succeeded")
+			}
 			if m.Type != kind {
 				f.t.Fatalf("want %s got %s", kind, m.Type)
 			}
 			return m
 		case <-time.After(5 * time.Second):
+			f.trace("frame want=%s got=timeout", kind)
 			f.t.Fatalf("missing %s", kind)
 		}
 		return hostPacket{}

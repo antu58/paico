@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -101,12 +103,12 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
 	k.Handle(hostEnvelope(protocol.HostSync, m.Message, protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: m.BotID, HostEpoch: m.HostEpoch, SetupAttempt: id()}}}))
 	k.Handle(hostEnvelope(protocol.TurnOffer, m.Message, protocol.TurnOfferPayload{TurnEngine: d.TurnEngine, Mode: "internal", Deadline: time.Now().Add(protocol.TurnOfferTimeout)}))
 	k.Handle(m.Message)
-	for _, code := range codes {
+	for i, code := range codes {
 		res := next(protocol.HostToolResult)
 		var got protocol.ToolResultPayload
 		must(json.Unmarshal(res.Payload, &got))
 		if got.OK != (code == "") || got.Code != code || strings.Contains(string(got.Result), "synthetic-private") {
-			t.Fatalf("want %q got %q ok=%v", code, got.Code, got.OK)
+			t.Fatalf("handoff+callback index=%d wantOK=%t gotOK=%t codeMatch=%t private=%t", i, code == "", got.OK, got.Code == code, strings.Contains(string(got.Result), "synthetic-private"))
 		}
 		k.Handle(res.Message)
 	}
@@ -114,11 +116,19 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
 }
 
 func TestAudit866HostHandoff(t *testing.T) {
+	start := time.Now()
+	t.Logf("handoff+0ms fixture=start procs=%d parallel=%s shuffle=%s", runtime.GOMAXPROCS(0), flag.Lookup("test.parallel").Value, flag.Lookup("test.shuffle").Value)
+	t.Cleanup(func() {
+		t.Logf("handoff+%dms cleanup=complete failed=%t", time.Since(start).Milliseconds(), t.Failed())
+	})
 	f := newCollaborationFixture(t)
+	f.traceStart = start
+	t.Cleanup(func() { f.trace("cleanup=start inUse=%d", f.a.db.Stats().InUse) })
 	ctx, db := f.ctx, f.a.db
 	target := f.a.createChatSession(ctx, db, f.p, f.bots[1], "visual")
 	task := id()
 	exec(ctx, db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'target-only',$3,$4,'doing'),($1,$5,'other-marker',$3,$4,'doing')", f.p.UserID, task, f.bots[1], target, id())
+	f.trace("step=owner.create-update-delegate-replay")
 	m, next := f.startOwnerTurn("handoff")
 	attachment := id()
 	var d protocol.TurnStartPayload
@@ -129,37 +139,55 @@ func TestAudit866HostHandoff(t *testing.T) {
  const task_id=results[0]?.result?.id;
  return [call("tasks.create",{title:"parent",status:"doing"}),call("tasks.update",{task_id,summary:"updated"}),
  call("cards.send",{to:"pai:%s",task_id,target_task_id:"%s",description:"review",attachments:["%s"]})][results.length]`, f.bots[1], task, attachment), "", "", "", "")
+	f.trace("step=request.unique")
 	f.fact("SELECT FROM task_cards WHERE kind='request' HAVING count(*)=1")
+	f.trace("step=request.claim")
 	j, _ := f.claim()
-	if j.Session != target || !strings.Contains(j.Prompt, attachment) || !strings.Contains(j.Prompt, "target-only") || strings.Contains(j.Prompt, "other-marker") {
+	session, image, focused, other := j.Session == target, strings.Contains(j.Prompt, attachment), strings.Contains(j.Prompt, "target-only"), strings.Contains(j.Prompt, "other-marker")
+	f.trace("route session/image/focused/other want=true/true/true/false got=%t/%t/%t/%t", session, image, focused, other)
+	if !session || !image || !focused || other {
 		t.Fatal("misrouted")
 	}
+	f.trace("step=target.finish")
 	f.a.collaborationDispatcher().runJob(ctx, j)
 	auditHost(t, next(protocol.TurnStart), next, fmt.Sprintf(`const card_id="%s"
 return [call("cards.finish",{card_id,status:"done",summary:"accepted"})][results.length]`, j.ID), "")
+	f.trace("step=receipt.unique-origin")
 	f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND target_session_id=$2 HAVING count(*)=1", j.ID, f.origin)
+	f.trace("step=parent.updated-doing")
 	f.fact("SELECT FROM items WHERE id=$1 AND summary='updated' AND status='doing'", j.Task)
+	f.trace("step=receipt.claim")
 	r, _ := f.claim()
-	if r.Collaboration != j.ID || !strings.Contains(r.Prompt, "accepted") {
+	linked, accepted := r.Collaboration == j.ID, strings.Contains(r.Prompt, "accepted")
+	f.trace("receipt linked/accepted want=true/true got=%t/%t", linked, accepted)
+	if !linked || !accepted {
 		t.Fatal("missing receipt")
 	}
+	f.trace("step=receipt.grant")
 	grant, token, finish := f.a.startTestCard(t, r)
 	for _, name := range []string{"create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"} {
-		if slices.Contains(grant.AllowedTools, name) {
+		allowed := slices.Contains(grant.AllowedTools, name)
+		f.trace("grant=%s want=false got=%t", name, allowed)
+		if allowed {
 			t.Fatal("receipt leaked", name)
 		}
 		f.tool(token, name, nil, 403)
 	}
+	f.trace("step=receipt.release")
 	finish("ok")
+	f.trace("step=owner.ask")
 	m, next = f.startOwnerTurn("ask")
 	auditHost(t, m, next, fmt.Sprintf(`if(!results.length)return call("cards.send",{to:"owner",task_id:"%s",description:"choice?",options:["A","B"]})`, j.Task), "")
+	f.trace("step=decision.pending")
 	f.fact("SELECT FROM decisions WHERE session_id=$1 AND task_id=$2 AND status='pending'", f.origin, j.Task)
+	f.trace("step=schedule.create-update-list-delete")
 	m, next = f.startOwnerTurn("schedule")
 	auditHost(t, m, next, `
  const schedule_id=results[0]?.result?.id
  return [call("schedules.create",{schedule_kind:"interval",interval_seconds:43200,content:"audit"}),
  call("schedules.update",{schedule_id,content:"changed"}),call("schedules.list",{}),
  call("schedules.delete",{schedule_id:results[2]?.result?.schedules?.find(x=>x.content==="changed")?.id})][results.length]`, "", "", "", "")
+	f.trace("step=schedule.none-enabled")
 	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM scheduled_tasks WHERE user_id=$1 AND enabled)", f.p.UserID)
 }
 

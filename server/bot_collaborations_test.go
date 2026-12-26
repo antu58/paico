@@ -32,6 +32,16 @@ type collaborationFixture struct {
 	p                    actor
 	bots                 []string
 	origin, turn, sender string
+	traceStart           time.Time
+}
+
+// Only protocol constants, counters and predicate results belong in this trace.
+func (f *collaborationFixture) trace(format string, args ...any) {
+	if f.traceStart.IsZero() {
+		return
+	}
+	f.t.Helper()
+	f.t.Logf("handoff+%dms "+format, append([]any{time.Since(f.traceStart).Milliseconds()}, args...)...)
 }
 
 func newCollaborationFixture(t *testing.T) *collaborationFixture {
@@ -106,8 +116,9 @@ func (f *collaborationFixture) tool(token, name string, i map[string]any, status
 	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	f.a.toolTestHandler().ServeHTTP(w, r)
+	f.trace("tool=%s want=%d got=%d", name, status, w.Code)
 	if w.Code != status {
-		f.t.Fatalf("%s: expected %d got %d: %s", name, status, w.Code, w.Body)
+		f.t.Fatalf("%s: expected %d got %d", name, status, w.Code)
 	}
 	if status == 204 {
 		return nil
@@ -128,8 +139,11 @@ func (f *collaborationFixture) send(token, to string, extra map[string]any, stat
 
 func (f *collaborationFixture) claim() (*collaborationJob, string) {
 	f.t.Helper()
-	drainDomainEvents(f.ctx, f.a)
+	f.trace("events=drain")
+	n := drainDomainEvents(f.ctx, f.a)
+	f.trace("events=drained count=%d claim=start", n)
 	j := f.a.collaborationDispatcher().claim(f.ctx)
+	f.trace("claim want=true got=%t", j != nil)
 	if j == nil {
 		f.t.Fatal("expected runnable collaboration turn")
 	}
@@ -138,8 +152,10 @@ func (f *collaborationFixture) claim() (*collaborationJob, string) {
 
 func (f *collaborationFixture) fact(query string, args ...any) {
 	f.t.Helper()
-	if !exists(f.ctx, f.a.db, query, args...) {
-		f.t.Fatalf("missing fact: %s %v", query, args)
+	ok := exists(f.ctx, f.a.db, query, args...)
+	f.trace("visible want=true got=%t", ok)
+	if !ok {
+		f.t.Fatal("expected fact visible, got false")
 	}
 }
 
