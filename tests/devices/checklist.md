@@ -22,6 +22,7 @@
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
 - [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
 - [自动] `TestHostProtocolAdmission` 与 `TestHostDesktopReregistration` 验证旧协议以 WS 1008 拒绝、重复预登记保留节点与协议且拒绝冒充设备类型。
+- [自动] `TestNativeReadReplay`、`TestRouterMemoryTemplateRefresh`、`TestSealedWorkerRules`、`TestNativeResume`：[本机回放](../tasks/fixtures/native-917.md)省略起始目录直接读隐藏文件和软链，歧义只澄清一次，同会话答复后读取，无只读索权；引导不扩权，密钥和运行状态不外泄，未完成报失败，纯问答可成功。
 - [自动] `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。

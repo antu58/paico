@@ -15,10 +15,11 @@ import (
 
 func TestHostWorkerNative(t *testing.T) {
 	for _, engine := range []string{"claude", "codex", "gemini", "agy"} {
-		t.Run(engine, func(t *testing.T) { hostWorkerNative(t, engine) })
+		t.Run(engine, func(t *testing.T) { hostWorkerNative(t, engine, false) })
 	}
+	t.Run("blocked", func(t *testing.T) { hostWorkerNative(t, "codex", true) })
 }
-func hostWorkerNative(t *testing.T, engine string) {
+func hostWorkerNative(t *testing.T, engine string, blocked bool) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
 	}
@@ -39,8 +40,11 @@ func hostWorkerNative(t *testing.T, engine string) {
 		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	})))
 	defer srv.Close()
-	root, e := filepath.EvalSymlinks(t.TempDir())
-	must(e)
+	root := ""
+	if !blocked {
+		root, e = filepath.EvalSymlinks(t.TempDir())
+		must(e)
+	}
 	cmd := process.Command("go", "test", "../node-runner", "-run", "^TestHostPeer$", "-count=1", "-timeout=90s")
 	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH"), "GOPROXY=off", "PAICO_SYNTHETIC_HOST=" + string(mustJSON(map[string]string{"URL": srv.URL, "User": p.UserID, "Root": root, "Engine": engine}))}
 	cmd.Stderr = os.Stderr
@@ -94,8 +98,12 @@ func hostWorkerNative(t *testing.T, engine string) {
 	session := b["session_id"].(string)
 	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
 	api.call(a.plainChat, "POST", bot, string(mustJSON(map[string]string{"message": "dispatch", "session_id": session, "client_message_id": "dispatch"})), "", 202)
+	want := "succeeded"
+	if blocked {
+		want = "failed"
+	}
 	for deadline := time.Now().Add(10 * time.Second); ; {
-		if exists(ctx, a.db, `SELECT FROM workers WHERE node_id='E2' AND bot_id=$1 AND local_path=$2 AND status='succeeded'`, bot, root) {
+		if exists(ctx, a.db, `SELECT FROM workers WHERE node_id='E2' AND bot_id=$1 AND local_path=$2 AND status=$3`, bot, root, want) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -103,10 +111,18 @@ func hostWorkerNative(t *testing.T, engine string) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if _, e := os.Stat(filepath.Join(root, "started")); e != nil {
-		t.Fatal(e)
-	}
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='accepted by Core'`, session)
 	})
+	if blocked {
+		// The CLI may finish before the dispatching turn commits.
+		a.recoverDispatchTasks(ctx)
+		if !exists(ctx, a.db, `SELECT FROM workers w JOIN items i ON i.id=w.task_id
+			WHERE w.bot_id=$1 AND w.log_summary LIKE '%[execution_failed]%' AND i.status='blocked'
+			AND NOT EXISTS (SELECT FROM task_events e WHERE e.task_id=i.id AND e.event_type='task.done')`, bot) {
+			t.Fatal("blocked result did not settle correctly")
+		}
+	} else if _, e := os.Stat(filepath.Join(root, "started")); e != nil {
+		t.Fatal(e)
+	}
 }

@@ -41,13 +41,23 @@ func contextTokens(raw []byte) int {
 	return (units + 2) / 3
 }
 
-var privateContextPath = regexp.MustCompile(`(?i)(?:/(?:Users|home|private|root|var/folders)/|[a-z]:[\\/]Users[\\/]|~/\.ssh/)[^\s"'<>]+`)
+// Only direct owner turns receive this context. Keep working paths, not credential locations.
+var contextPath = regexp.MustCompile(`(?:[a-zA-Z]:|~)?[/\\][^\s"'<>]+`)
+
+func redactContextPaths(text string) string {
+	return contextPath.ReplaceAllStringFunc(text, func(path string) string {
+		if protocol.ProtectedTaskPath(strings.ReplaceAll(path, `\`, "/")) || privateMemoryContent.MatchString(path) {
+			return "[private path]"
+		}
+		return path
+	})
+}
 
 func contextPreview(mid, text string) string {
 	if len(text) <= 10<<10 && len(mustJSON(text)) <= 12<<10 {
 		return text
 	}
-	body := []rune(privateContextPath.ReplaceAllString(text, "[private path]"))
+	body := []rune(text)
 	n := min(240, len(body)/2)
 	return fmt.Sprintf("%s\n… [context.read message_id=%s, %d characters, %d lines] …\n%s", string(body[:n]), mid, len(body), strings.Count(string(body), "\n")+1, string(body[len(body)-n:]))
 }
@@ -62,7 +72,7 @@ const contextSource = ` FROM session_messages m
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
 
 func (a *app) contextText(mask sourceMask, text string) string {
-	return privateContextPath.ReplaceAllString(a.searchRedact(mask.text(text)), "[private path]")
+	return redactContextPaths(a.searchRedact(mask.text(text)))
 }
 
 func (a *app) readContext(ctx context.Context, c callContext, i input) map[string]any {

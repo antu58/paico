@@ -239,7 +239,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 #### 实体设备起始目录
 
-实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 可为绝对路径或 `~/` 路径；省略时由设备取实际用户家目录，不是托管工具的私有 HOME。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。主人直发轮次通过 `devices.list` 按需读取 `user_home`。旧显式审阅参数返回错误，不转为直写。
+实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 仅指定起始目录，不限制本机读取范围，可为绝对路径或 `~/` 路径；省略时由设备取实际用户家目录，不是托管工具的私有 HOME。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。主人直发轮次通过 `devices.list` 按需读取 `user_home`。旧显式审阅参数返回错误，不转为直写。
 
 ### 派派档案
 
@@ -299,7 +299,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 错误：400 INVALID_SESSION_TITLE / INVALID_TOPIC_STATUS / INVALID_TOPIC_PAGE / INVALID_TOPIC_DECISION，403 TOPIC_ACCESS_DENIED，404 TOPIC_SPLIT_NOT_FOUND，409 MAIN_SESSION_FIXED / TOPIC_BUSY / TOPIC_SPLIT_RESOLVED。失败不跳转，重复裁决重读原卡。
 
-主人直发由 Core 依模型窗口、已装配输入与 Host 帧余量分配历史预算。近期消息保留原文，超过 10 KiB 或序列化后超过 12 KiB 改为头尾预览；`context.read` 以 `query` 检索同会话原话（最多 8 个脱敏命中），或按本轮同会话 `message_id` 与零基码点 `offset` 只读脱敏正文，每段最多 4096 码点，可用 `next_offset` 续读、`previous_message_id` 回溯。每次回读都复核当前主人和来源，不读 CLI 文件。
+主人直发由 Core 依模型窗口、已装配输入与 Host 帧余量分配历史预算。近期消息与回读保留普通工作路径，遮罩凭据及其路径；超过 10 KiB 或序列化后超过 12 KiB 改为头尾预览；`context.read` 以 `query` 检索同会话原话（最多 8 个脱敏命中），或按本轮同会话 `message_id` 与零基码点 `offset` 只读脱敏正文，每段最多 4096 码点，可用 `next_offset` 续读、`previous_message_id` 回溯。每次回读都复核当前主人和来源，不读 CLI 文件。
 
 历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。身份规则、SOUL.md 与已提交 MEMORY.md 在宿主独立重注，不参与整理。段内固定契约、身份、热页基线和摘要排在动态状态前，新增记忆追加到尾部；换段、授权变化、改口撤回、引擎变更或宿主重建时重新锚定。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
 

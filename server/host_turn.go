@@ -238,7 +238,7 @@ func (a *app) startHost(j *foregroundJob) {
 			if states := j.options["canvas_states"]; states != nil {
 				payload["untrusted_canvas_states"] = mask.json(states)
 			}
-			payload["message"] = contextPreview(j.messageID, message)
+			payload["message"] = contextPreview(j.messageID, redactContextPaths(message))
 			var role, content string
 			err := t.QueryRowContext(ctx, `SELECT role,content FROM (`+replyTargets+`) src WHERE session_id=$2 AND id=(SELECT queue_input->>'quoted_message_id' FROM session_messages WHERE id=$3 AND session_id=$2) AND reply_kind='message' AND history_audience=''`, p.UserID, j.session, j.messageID).Scan(&role, &content)
 			mustUnlessNoRows(err)

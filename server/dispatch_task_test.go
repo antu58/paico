@@ -11,7 +11,7 @@ import (
 // Replay a dispatch followed by a plain-text receipt, without relying on a
 // model to issue a separate task update. Use the real card/worker triggers.
 func TestDispatchTask(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
+	for _, mode := range []string{"success", "failure", "blocked", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
@@ -52,6 +52,8 @@ func TestDispatchTask(t *testing.T) {
 				result = "canceled"
 			case "failure":
 				result = "failed"
+			case "blocked":
+				result, _ = normalizeWorkerResult("succeeded", `{"type":"device_blocked"}`)
 			}
 			finish(worker, result)
 			if mode == "reopen" {
@@ -98,7 +100,8 @@ func TestDispatchTask(t *testing.T) {
 				a.recoverDispatchTasks(ctx)
 				open := mode == "explicit" || mode == "keep"
 				f.fact("SELECT FROM items WHERE id=$1 AND (status='doing')=$2 AND (status='done')<>$2", task, open)
-			case "failure", "interrupted":
+			case "failure", "interrupted", "blocked":
+				f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done')", task)
 				f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND summary<>'' AND cancel_reason='' AND ($2<>'failure' OR summary LIKE '%execution_failed%')", task, mode)
 			case "cancel":
 				f.fact("SELECT FROM items WHERE id=$1 AND status='canceled' AND closed_at IS NOT NULL AND cancel_reason<>''", task)

@@ -56,7 +56,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "Only assigned bindings", "Never inspect", "persist or forward credential values", "Never inspect or disclose runtime config or private paths", "risky/irreversible", "device_question", "memory/<topic>.md"} {
+	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "location hints", "destructive", "OS denial", "device_question", "device_blocked", "memory/<topic>.md"} {
 		if !strings.Contains(context, rule) {
 			t.Fatalf("missing Worker rule %q", rule)
 		}
@@ -94,6 +94,23 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 		if strings.Count(prompt, routerRules) != 1 || strings.Contains(prompt, "You execute background tasks on this device") {
 			t.Fatalf("%s duplicated rules", kind)
 		}
+	}
+}
+
+func TestNativeResume(t *testing.T) {
+	history := []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "custom", CustomInput: "bot-5"}}
+	resume := decisionContext(history)
+	for _, stale := range []string{"Only assigned bindings", "private paths", "permission gaps", "Authorization: kind=permission", "No new permissions."} {
+		if strings.Contains(routerRules+resume, stale) {
+			t.Errorf("stale rule: %s", stale)
+		}
+	}
+	if !strings.Contains(resume, "bot-5") || !strings.Contains(resume, "Continue") || strings.Contains(resume, "grants no permissions") || confirmedTaskDirectory(history) != "" {
+		t.Fatal("answer lost or changed cwd")
+	}
+	steer := decisionContext(append(history, protocol.WorkerDecisionPayload{Guidance: "read only"}))
+	if !strings.Contains(steer, "read only") || !strings.Contains(steer, "guidance grants no permissions") {
+		t.Fatal("unscoped guidance")
 	}
 }
 

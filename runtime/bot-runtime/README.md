@@ -32,7 +32,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 ## 任务与动态
 
-模型用 `cards.send` 发卡，Core 按目标映射到已签发的内部操作，复核账号、父卡、目标与活轮次。`to="owner"` 是进入待主人处理的提问入口。实体设备的 `local_path` 可选，缺省为设备用户家目录，修改即时生效。
+模型用 `cards.send` 发卡，Core 按目标映射到已签发的内部操作，复核账号、父卡、目标与活轮次。`to="owner"` 是进入待主人处理的提问入口。实体设备的 `local_path` 仅指定可选起始目录，不是读取授权，缺省为设备用户家目录，修改即时生效。
 
 `cards.send(to="owner")` 可附最多 8 个不重复的 `options` 文本和从 0 起的 `recommended` 下标。推荐不代表批准。主人按原卡选择 `choice-N` 或自填，回执带 `option_id`、`option_label` 和 `answer`；无选项仍可引用回复。
 

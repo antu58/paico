@@ -332,7 +332,10 @@ async function run({executable,script,turn,memory,codex}){
     for(const name of ['memory','memory.remember','memory.forget','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
     if(contracts['tasks.list'])core['tasks.list']=contracts['tasks.list'].description;
-    if(routes.length)core['cards.send']={required:contracts['cards.send'].required,to:contracts['cards.send'].properties.to.pattern,description:contracts['cards.send'].description};
+    if(routes.length){
+      const {required,properties,description}=contracts['cards.send'];
+      core['cards.send']={required,to:properties.to.pattern,description,local_path:properties.local_path?.description};
+    }
     if(tools.some(name=>core[name]!==contracts[name])){
       core.find_actions='query: exact action name for full contract. Also available: '+tools.filter(name=>!core[name]).join(', ');
       tools.push('find_actions');

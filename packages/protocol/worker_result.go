@@ -1,9 +1,12 @@
 package protocol
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 )
+
+const DeviceBlocked = "device_blocked"
 
 const failureBoundary = `(?:[\s*。，、：:！!；;.（(【\[《<\x60]|$)`
 
@@ -26,6 +29,11 @@ var recoveredConclusion = regexp.MustCompile(`(?i)(?:重试后|随后|最终|改
 func WorkerSummaryFailure(summary string) string {
 	if strings.TrimSpace(summary) == "" {
 		return "执行器未返回有效结果"
+	}
+	// Only a standalone final object is a control signal, never quoted examples.
+	var result struct{ Type string }
+	if strings.Contains(summary, DeviceBlocked) && json.Unmarshal([]byte(summary), &result) == nil && result.Type == DeviceBlocked {
+		return BoundWorkerSummary(summary)
 	}
 	if matches := failedConclusion.FindAllStringIndex(summary, -1); len(matches) > 0 && !recoveredConclusion.MatchString(summary[matches[len(matches)-1][0]:]) {
 		return BoundWorkerSummary(summary)

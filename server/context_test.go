@@ -99,6 +99,26 @@ func TestContextWindow(t *testing.T) {
 	f.fact(`SELECT 1 WHERE NOT EXISTS (SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction')`, f.origin)
 }
 
+func TestContextOwnerRetry(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	const target = "/Users/owner/.orca/bots/bot-5"
+	mid := f.contextMessage(f.origin, "读取 "+target+" 下的记忆")
+	f.contextMessage(f.origin, target+"\n"+strings.Repeat("长", 4000)+"\n/home/fixture/.aws/credentials")
+	external := f.contextMessage(f.origin, "/home/visitor/foreign")
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET webhook_origin=true WHERE id=$1", external)
+	d, finish := f.contextTurn("你再试试")
+	defer finish()
+	raw := string(mustJSON(d.History))
+	if strings.Count(raw, target) != 2 || strings.Contains(raw, "foreign") || strings.Contains(raw, "credentials") {
+		t.Error("retry lost target or exposed private history")
+	}
+	if !strings.Contains(f.action("context.read", map[string]any{"message_id": mid}, 200)["content"].(string), target) ||
+		len(f.action("context.read", map[string]any{"query": "bot-5"}, 200)["matches"].([]any)) != 2 {
+		t.Error("target not readable")
+	}
+	f.action("context.read", map[string]any{"message_id": external}, 403)
+}
+
 func TestContextRead(t *testing.T) {
 	f := topicTest{newCollaborationFixture(t)}
 	body := "开头\n" + strings.Repeat("检查🙂\n", 1100) + "middle-only" + strings.Repeat("排查", 800) + "末尾"

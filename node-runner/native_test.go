@@ -46,6 +46,71 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"completed"
 	}
 }
 
+func TestNativeReadReplay(t *testing.T) {
+	for _, task := range []string{"read bot-5", "which bot", "missing file", "two plus two"} {
+		t.Run(task, func(t *testing.T) {
+			home := isolatedAgentHome(t)
+			t.Setenv("PAICO_MANAGED_HOME", t.TempDir())
+			dir := filepath.Join(home, ".orca", "bots", "bot-5")
+			writeAgentFixture(t, dir, "MEMORY.md", "fixture", 0600)
+			if err := os.Symlink("MEMORY.md", filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+			c, j, _ := localFixture(t, "codex", "exit 1")
+			c.DeviceType, c.toolbox = "desktop", newToolbox(c.StateDir)
+			j.Path, j.Task = "", task
+			writeManagedFixture(t, c.toolbox, "codex", `#!/bin/sh
+set -eu
+prompt=$(cat)
+echo '{"type":"thread.started","thread_id":"native-replay"}'
+case "$prompt" in
+  *"two plus two"*) answer=4 ;;
+  *"missing file"*) if cat .orca/bots/bot-5/missing 2>/dev/null; then exit 1; fi; answer='{\"type\":\"device_blocked\"}' ;;
+  *"which bot"*'"custom_input":"bot-5"'*)
+    test "$4" = resume; test "$5" = native-replay
+    case "$prompt" in *"No new permissions."*) exit 1;; esac ;;
+  *"which bot"*) answer='{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"Which bot?\",\"summary\":\"Choose a bot\",\"allow_custom_input\":true}' ;;
+  *"read bot-5"*) ;;
+  *) exit 1 ;;
+esac
+if test -z "${answer:-}"; then
+  cd .orca/bots/bot-5
+  answer=$(cat MEMORY.md link)
+fi
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$answer"`)
+			conn, frames := workerSocket(t)
+			run := func() *protocol.WorkerQuestionPayload {
+				q := runJob(t.Context(), c, &cache{}, conn, j)
+				requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+				return q
+			}
+			if task == "which bot" {
+				q := run()
+				if q == nil || q.Kind != "decision" || !q.AllowCustomInput {
+					t.Fatalf("expected clarification, got %+v", q)
+				}
+				j.SessionRef = q.SessionRef
+				j.ResumeHistory = []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "custom", CustomInput: "bot-5"}}
+			}
+			if q := run(); q != nil {
+				t.Fatalf("unexpected question %+v", q)
+			}
+			m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			want := "fixturefixture"
+			if task == "two plus two" {
+				want = "4"
+			}
+			if task == "missing file" {
+				if m.Status != "failed" {
+					t.Fatal(m)
+				}
+			} else if m.Status != "succeeded" || m.Log != want {
+				t.Fatal(m)
+			}
+		})
+	}
+}
+
 func TestNativeHomeCancel(t *testing.T) {
 	c, j, _ := localFixture(t, "codex", `set -e
 cat left/source >right/result

@@ -73,7 +73,11 @@ esac
 		c := config{Server: peer.URL, UserID: peer.User, NodeID: name, DeviceType: "server", Name: name, StateDir: state, HostNode: node, HostModule: module, toolbox: box}
 		c.ClientVersion = "1.0.2"
 		tokens := newTokenSource("synthetic")
-		task, _ := json.Marshal(map[string]any{"tool": "cards.send", "args": map[string]any{"need_callback": false, "to": "device:E2", "description": "read this folder", "local_path": peer.Root}})
+		description := "read this folder"
+		if peer.Root == "" {
+			description = "read .orca/bots/bot-5/MEMORY.md"
+		}
+		task, _ := json.Marshal(map[string]any{"tool": "cards.send", "args": map[string]any{"need_callback": false, "to": "device:E2", "description": description, "local_path": peer.Root}})
 		reply, _ := json.Marshal(map[string]string{"result": string(task)})
 		if name == "H1" && peer.Engine == "agy" {
 			t.Setenv("GEMINI_API_KEY", "synthetic")
@@ -144,7 +148,12 @@ case "$1" in
 `+string(reply)+`
 JSON
     fi;;
-  *) echo started >started; echo '{"type":"result","result":"done"}';;
+  *) if /usr/bin/grep -q 'read .orca/bots/bot-5/MEMORY.md'; then
+       if /bin/cat .orca/bots/bot-5/MEMORY.md 2>/dev/null; then exit 1; fi
+       echo '{"type":"result","result":"{\"type\":\"device_blocked\"}"}'
+     else
+       echo started >started; echo '{"type":"result","result":"done"}'
+     fi;;
  esac;;
 esac
 `)

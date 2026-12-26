@@ -168,6 +168,11 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
     assert.equal(contracts['cards.send'].additionalProperties,false);
     assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
     assert.ok(!contracts['cards.send'].properties.lease_id);
+    const path=contracts['cards.send'].properties.local_path;
+    if(backend==='dispatch_worker'){
+      assert.match(path.description,/optional.*cwd.*not a read boundary/i);
+      assert.ok(!contracts['cards.send'].required.includes('local_path'));
+    }else assert.equal(path,undefined);
     const target=new RegExp(contracts['cards.send'].properties.to.pattern);
     for(const v of ['owner','pai:visual','device:desk']){
       assert.equal(target.test(v),v===to);
