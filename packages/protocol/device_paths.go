@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// ManagedJobsDir is the execution path; resource cards retain the /jobs namespace.
+const ManagedJobsDir = "/tenant/jobs"
+
 func ExpandDeviceHome(raw, home string) string {
 	if home == "" || raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, `~\`) {
 		return raw

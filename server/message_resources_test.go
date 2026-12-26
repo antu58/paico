@@ -321,15 +321,15 @@ func TestMessageResourceIntegration(t *testing.T) {
 func TestMessageResourcePolicy(t *testing.T) {
 	direct := callContext{Permission: "plain_chat", Session: id(), Turn: id(), RootOrigin: originOwner, WorkspaceWriteMode: "direct"}
 	for _, tc := range []struct {
-		kind            string
-		files, transfer bool
-	}{{"owner", true, true}, {"device", true, false}, {"external", false, false}, {"ingress", false, false}, {"scheduled", false, false}, {"stale", false, false}} {
+		kind    string
+		allowed bool
+	}{{"owner", true}, {"device", true}, {"collaboration", false}, {"external", false}, {"ingress", false}, {"scheduled", false}, {"stale", false}} {
 		c := direct
 		switch tc.kind {
-		case "device":
+		case "device", "collaboration":
 			c.WorkspaceWriteMode = "continuation"
 			c.Collaboration = true
-			c.DeviceReceipt = true
+			c.DeviceReceipt = tc.kind == "device"
 		case "external":
 			c.External = true
 		case "ingress":
@@ -338,6 +338,7 @@ func TestMessageResourcePolicy(t *testing.T) {
 			c.TrustMode = fullTrust
 			c.SourceMessageID = c.IngressID
 		case "scheduled":
+			c.DeviceReceipt = true
 			c.WorkspaceWriteMode = "continuation"
 			c.Scheduled = true
 			c.RootOrigin = originSchedule
@@ -347,8 +348,10 @@ func TestMessageResourcePolicy(t *testing.T) {
 		payload := map[string]any{}
 		c.issueTools(payload)
 		tools := payload["allowed_tools"].([]string)
-		if slices.Contains(tools, "reference_files") != tc.files || slices.Contains(tools, "publish_artifact") != tc.files || slices.Contains(tools, "propose_transfer") != tc.transfer {
-			t.Fatal(tc.kind, tools)
+		for _, name := range []string{"reference_files", "publish_artifact", "propose_transfer"} {
+			if slices.Contains(tools, name) != tc.allowed {
+				t.Fatal(tc.kind, name)
+			}
 		}
 	}
 }

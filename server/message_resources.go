@@ -255,6 +255,9 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 	for idx, raw := range paths {
 		requireWorkspaceTurn(ctx, a.db, c)
 		file, ok := deviceDirectoryPath(protocol.ExpandDeviceHome(raw, home))
+		if rel, managed := strings.CutPrefix(file, protocol.ManagedJobsDir+"/"); n.TrustedCloud && managed {
+			file = "/jobs/" + rel
+		}
 		paths[idx] = file
 		require(ok && !slices.Contains(paths[:idx], file) && localFileText(file, 2048), 400, "invalid file selection")
 		src := resourceSource{Activity: i.str("worker_id"), Path: file, Stamp: stamp}

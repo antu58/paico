@@ -156,9 +156,9 @@ test('resource grants project together and dispatch to their own backends', {ski
     assert.equal(frame.tool,backend);
     assert.deepEqual(frame.args,args);
   }
-  const receipt=['reference_files','publish_artifact'];
-  assert.ok(!JSON.parse(run(receipt).text).contracts['resources.transfer']);
-  assert.equal(run(receipt,'resources.transfer',transfer).code,'CLI_INVALID_TOOL');
+  const restricted=['reference_files','publish_artifact'];
+  assert.ok(!JSON.parse(run(restricted).text).contracts['resources.transfer']);
+  assert.equal(run(restricted,'resources.transfer',transfer).code,'CLI_INVALID_TOOL');
 });
 
 test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
