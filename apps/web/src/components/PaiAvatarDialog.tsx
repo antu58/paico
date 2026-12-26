@@ -1,6 +1,6 @@
 import {useLayoutEffect, useRef, useState} from "react";
 import {Camera} from "lucide-react";
-import {canonicalAvatarId, ellaAvatarId, jellyImage} from "../api/avatars";
+import {canonicalAvatarId, jellyImage} from "../api/avatars";
 import {desktop} from "../desktop";
 import type {Lang} from "../preferences";
 import {Modal} from "./overlays";
@@ -87,19 +87,20 @@ export function PaiAvatarDialog({value, lang, ella, close, save}: Props) {
 }
 
 // Creation forms own their draft. Nothing is written until the form is submitted.
-export function NewPaiAvatar({value, lang, ella, disabled, change}: Pick<Props, "value"|"lang"|"ella"> & {
+export function NewPaiAvatar({value, fallback, lang, ella, disabled, change}: Pick<Props, "lang"|"ella"> & {
+  value?: string; fallback: string;
   disabled?: boolean; change: (avatar: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" className="member-avatar-button" disabled={disabled} onClick={()=>setOpen(true)}
       aria-label={lang==="zh"?"更换头像":"Change avatar"}>
-      {ella && value === ellaAvatarId ? <span className="avatar avatar-size-54" data-variant="circle">
+      {value === undefined ? <span className="avatar avatar-size-54" data-variant="circle">
         <img src={import.meta.env.BASE_URL + "jelly-avatar/first-pai.png"} alt="" draggable={false}/>
       </span> : <Avatar bot={{avatar:value,kind:ella?"secretary":"member",color:"teal"}} variant="circle" size={54}/>}
       <Camera size={13} aria-hidden="true"/>
     </button>
-    {open && <PaiAvatarDialog value={value} lang={lang} ella={ella} close={()=>setOpen(false)}
+    {open && <PaiAvatarDialog value={value ?? fallback} lang={lang} ella={ella} close={()=>setOpen(false)}
       save={async avatar=>{change(avatar);return true;}}/>}
   </>;
 }

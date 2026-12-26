@@ -2,7 +2,7 @@
 
 [editor.html](editor.html) 是四端共用的离线页面。Web 和桌面用受限 iframe，移动端加载随应用打包的 HTML。无需联网、摄像头、Blender 或 WebGL。只在编辑时解压网格、用 Canvas 和深度缓冲绘制。若 WebView 不支持 gzip DecompressionStream 或初始化失败，宿主提示重试，原头像不变。
 
-[首建静态预览](first-pai.png) 使用同一编辑器。更新时在本地打开页面，调用 `await window.ellaOpen("mascot:ella", "zh", true)`，点拍照，把 `#model` 按保存时的高质量缩放方式绘制到 256 × 256 的透明画布并导出 PNG。四端共享此文件，仅在首建未选图时展示，提交时省略头像，由服务端分配立体成片。
+[首建静态预览](first-pai.png) 使用同一编辑器。更新时在本地打开页面，调用 `await window.ellaOpen("mascot:ella", "zh", true)`，点拍照，把 `#model` 按保存时的高质量缩放方式绘制到 256 × 256 的透明画布并导出 PNG。四端共享此文件，在新建派派未选图时作为占位预览展示，提交时省略头像，由服务端分配立体成片。
 
 [默认成片](../../server/assets/default-photos.json) 复用编辑器保存格式。更新时按 [预设目录](../flat-avatars/manifest.json) 逐项调用 `await window.ellaOpen(id, "zh", id === "mascot:ella")`，依次点击拍照和保存，以完整预设 ID 为键记录 `save` 事件的 `avatar`。首派使用专属款，普通派派沿用目录顺序。历史预设和用户照片保持原样。
 

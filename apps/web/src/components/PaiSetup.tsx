@@ -90,7 +90,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
     {receipt ? <p role="status">{busy ? (zh?"正在同步派派…":"Syncing Pai…") :
       (zh?"暂未同步到新派派，稍后可在对话列表查看。":"Your new Pai will appear in Chats after syncing.")}</p> :
       <fieldset className="host-creation pai-create" disabled={locked}>
-        <NewPaiAvatar value={avatar??(first?ellaAvatarId:unusedAvatar(bots.map(bot=>bot.avatar)))} lang={lang} ella={first} change={setAvatar}/>
+        <NewPaiAvatar value={avatar} fallback={first?ellaAvatarId:unusedAvatar(bots.map(bot=>bot.avatar))} lang={lang} ella={first} change={setAvatar}/>
         <label>{zh?"派派名称":"Pai name"}
           <input required autoComplete="off" value={name} onChange={e=>rename(e.target.value)} placeholder={zh?"输入名字":"Enter a name"}/>
         </label>

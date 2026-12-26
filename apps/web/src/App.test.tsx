@@ -5218,6 +5218,7 @@ describe("unused chat drafts",()=>{
    expect(dialog.textContent).not.toMatch(/艾拉|Ella/);
    const submit=dialog.querySelector<HTMLButtonElement>("button.primary")!;
    expect(submit.disabled).toBe(true);
+   expect(dialog.querySelector<HTMLImageElement>(".member-avatar-button img")?.src).toMatch(/jelly-avatar\/first-pai\.png$/);
    let avatar: string | undefined;
    if (desktop) {
      await click(dialog.querySelector<HTMLButtonElement>(".member-avatar-button")!);
