@@ -170,7 +170,10 @@ func (a *app) transferItem(p actor, rec *resourceRecord, idx int) (failure strin
 	}()
 	target, _, _ := a.resourceNode(ctx, p, card.Target, rec.TargetStamp)
 	t := &protocol.Transfer{ID: id(), FileName: item.Name, FileSize: item.Size, SHA256: src.SHA256}
-	request := protocol.Message{SessionID: rec.Session, Transfer: t}
+	if card.Operation != "copy" {
+		require(!target.TrustedCloud && !a.checkResource(ctx, p, rec, idx).TrustedCloud, 403, "ACCESS_REVOKED: copy required")
+	}
+	request := protocol.Message{UserID: p.UserID, NodeID: card.Target, SessionID: rec.Session, Transfer: t}
 	call := func(op string, data []byte) protocol.Message {
 		n, _, _ := a.resourceNode(ctx, p, card.Target, rec.TargetStamp)
 		require(n == target, 409, "NODE_OFFLINE: target reconnected")

@@ -197,16 +197,13 @@ func (s *resourceSource) authorize(ctx context.Context, q querier, p actor, sess
 		var base string
 		err := q.QueryRowContext(ctx, `SELECT local_path FROM workers WHERE user_id=$1 AND session_id=$2 AND id=$3 AND node_id=$4 AND root_origin='owner_workbench' AND status='succeeded'`, p.UserID, session, s.Activity, node).Scan(&base)
 		mustUnlessNoRows(err)
-		if node == "cloud" {
-			base = "/"
-		}
 		prefix := strings.TrimSuffix(strings.ReplaceAll(base, "\\", "/"), "/") + "/"
 		require(err == nil && base != "" && strings.HasPrefix(strings.ReplaceAll(s.Path, "\\", "/"), prefix) && (s.Root == "" || base == s.Root), 403, "ACCESS_REVOKED: activity scope")
 		s.Root = base
 	} else {
 		require(exists(ctx, q, `SELECT FROM session_messages origin WHERE session_id=$1 AND `+ownerInput+` AND status IN ('sent','sending') AND queue_input->'local_files' @> $2::jsonb`, session, string(mustJSON([]any{map[string]any{"node_id": node, "path": s.Path, "is_directory": false}}))), 403, "ACCESS_REVOKED: owner selection required")
 		s.Root = s.Path[:strings.LastIndexAny(s.Path, "/\\")]
-		if node == "cloud" {
+		if s.Root == "" && node == "cloud" {
 			s.Root = "/"
 		}
 	}
@@ -244,9 +241,12 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 	if transfer {
 		card.Kind, card.Status, card.Operation, card.Target = "transfer", "pending", i.str("operation"), i.str("target")
 		require(validNode.MatchString(card.Target) && card.Target != node, 400, "different target device required")
-		_, card.TargetName, rec.TargetStamp = a.resourceNode(ctx, p, card.Target, "")
+		target, name, stamp := a.resourceNode(ctx, p, card.Target, "")
+		require(!target.TrustedCloud || card.Operation == "copy", 403, "ACCESS_REVOKED: copy required")
+		card.TargetName, rec.TargetStamp = name, stamp
 	}
 	n, device, stamp := a.resourceNode(ctx, p, node, "")
+	require(!transfer || !n.TrustedCloud || card.Operation == "copy", 403, "ACCESS_REVOKED: copy required")
 	var paths []string
 	must(json.Unmarshal(i["paths"], &paths))
 	home := deviceHome(ctx, a.db, p, node)
@@ -257,7 +257,7 @@ func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceReco
 		require(ok && !slices.Contains(paths[:idx], file) && localFileText(file, 2048), 400, "invalid file selection")
 		src := resourceSource{Activity: i.str("worker_id"), Path: file, Stamp: stamp}
 		src.authorize(ctx, a.db, p, c.Session, node)
-		out := resourceRPC(ctx, n, protocol.Message{Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root, Activity: src.Activity}})
+		out := resourceRPC(ctx, n, protocol.Message{UserID: p.UserID, NodeID: node, SessionID: c.Session, Resource: &protocol.ResourceRPC{Op: "inspect", Path: file, Root: src.Root, Activity: src.Activity}})
 		t, r := out.Transfer, out.Resource
 		name := file[strings.LastIndexAny(file, "/\\")+1:]
 		require(t != nil && r != nil && t.FileName == name && protocol.ValidUploadName(name) && transferHash.MatchString(t.SHA256) && transferHash.MatchString(r.Identity) && t.FileSize >= 0 && int64(len(r.Chunks)) == (t.FileSize+protocol.ResourceChunk-1)/protocol.ResourceChunk, 409, "INTERRUPTED: invalid snapshot")
@@ -346,9 +346,10 @@ func (a *app) streamResourceRange(ctx context.Context, p actor, rec *resourceRec
 	src, item := rec.Sources[idx], rec.Card.Items[idx]
 	n := a.checkResource(ctx, p, rec, idx)
 	req := protocol.ResourceRPC{Op: "inspect", Root: src.Root, Activity: src.Activity, Path: src.Path, Identity: src.Identity}
+	request := protocol.Message{UserID: p.UserID, NodeID: item.Node, SessionID: rec.Session, Resource: &req}
 	chunks := src.Chunks
 	if len(chunks) == 0 { // Pre-preview cards, empty files and transfers.
-		out := resourceRPC(ctx, n, protocol.Message{Resource: &req})
+		out := resourceRPC(ctx, n, request)
 		require(out.Resource != nil && out.Transfer != nil && out.Resource.Identity == src.Identity && out.Transfer.SHA256 == src.SHA256 && out.Transfer.FileSize == item.Size && digest(strings.Join(out.Resource.Chunks, ",")) == src.ChunkDigest, 409, "FILE_CHANGED: source changed")
 		chunks = out.Resource.Chunks
 	}
@@ -358,7 +359,7 @@ func (a *app) streamResourceRange(ctx context.Context, p actor, rec *resourceRec
 	}
 	for offset := start - start%protocol.ResourceChunk; offset < end; offset += protocol.ResourceChunk {
 		req.Op, req.Offset = "read", offset
-		b := resourceRPC(ctx, n, protocol.Message{Resource: &req}).Data
+		b := resourceRPC(ctx, n, request).Data
 		require(int64(len(b)) == min(int64(protocol.ResourceChunk), item.Size-offset) && digest(string(b)) == chunks[offset/protocol.ResourceChunk], 409, "FILE_CHANGED: source changed")
 		require(a.checkResource(ctx, p, rec, idx) == n, 409, "NODE_OFFLINE: source reconnected")
 		write(b[max(0, start-offset):min(int64(len(b)), end-offset)])
