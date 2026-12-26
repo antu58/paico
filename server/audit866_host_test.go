@@ -252,6 +252,29 @@ func TestAudit866HostToolParity(t *testing.T) {
 	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_cards) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1) AND NOT EXISTS(SELECT FROM scheduled_tasks)", f.p.UserID)
 }
 
+func TestHostResourceDenial(t *testing.T) {
+	if resourceDenial(apiError{message: "ACCESS_REVOKED: resource unavailable"}) != "device_access_revoked" || resourceDenial(apiError{message: "ACCESS_REVOKED: synthetic-private"}) != "authorization" {
+		t.Fatal("unsafe device error classification")
+	}
+	f := newCollaborationFixture(t)
+	m, next := f.startOwnerTurn("resource denial")
+	var logs strings.Builder
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	args := map[string]any{"device": "missing-device", "title": "synthetic-private", "paths": []string{"/synthetic-private/file.txt"}}
+	for _, tool := range []string{"reference_files", "propose_transfer"} {
+		if tool == "propose_transfer" {
+			args["device"], args["target"], args["operation"] = "desk", "missing-target", "copy"
+		}
+		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: tool, OperationID: digest(id()), Args: mustJSON(args)})))
+		var out protocol.ToolResultPayload
+		must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+		if out.Code != "permission_denied" || !strings.Contains(logs.String(), "event=host_tool tool="+tool+" code=permission_denied reason=device_unavailable\n") || strings.Contains(logs.String(), "synthetic-private") {
+			t.Fatalf("%s: missing or unsafe denial classification (%s)", tool, out.Code)
+		}
+	}
+}
+
 func TestHostValidation(t *testing.T) {
 	for _, tc := range []struct {
 		status      int

@@ -534,6 +534,9 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 				out.Code = "approval_required"
 			case e.status == 401 || e.status == 403 || e.status == 404:
 				out.Code = "permission_denied"
+				if v.Tool == "reference_files" || v.Tool == "propose_transfer" {
+					log.Printf("event=host_tool tool=%s code=permission_denied reason=%s", v.Tool, resourceDenial(e))
+				}
 			case e.status == 409:
 				out.Code = "conflict"
 				code, message := errorCopy(region.English, "", e.message, e.status)

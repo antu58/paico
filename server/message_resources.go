@@ -225,6 +225,26 @@ func (a *app) resourceNode(ctx context.Context, p actor, node, expected string) 
 	return n, name, stamp
 }
 
+// Never log raw errors, paths or device replies.
+func resourceDenial(e apiError) string {
+	switch e.message {
+	case "NOT_FOUND: resource unavailable":
+		return "file_not_found"
+	case "ACCESS_REVOKED: resource unavailable":
+		return "device_access_revoked"
+	case "target not found", "ACCESS_REVOKED: device unavailable":
+		return "device_unavailable"
+	case "ACCESS_REVOKED: activity scope":
+		return "activity_scope"
+	case "ACCESS_REVOKED: owner selection required":
+		return "owner_selection_required"
+	case "ACCESS_REVOKED: copy required":
+		return "copy_required"
+	default:
+		return "authorization"
+	}
+}
+
 func resourceRPC(ctx context.Context, n *nodeConn, m protocol.Message) protocol.Message {
 	m.Type = protocol.ResourceRequest
 	out := n.deviceRPC(ctx, m, 15*time.Second, "NODE")
