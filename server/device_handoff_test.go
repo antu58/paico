@@ -238,3 +238,23 @@ func TestHandoffHistoryBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchProgress(t *testing.T) {
+	for _, state := range []string{"queued", "", "unknown", "running", "waiting_user", "succeeded", "failed", "canceled"} {
+		r := map[string]any{"accepted": true}
+		dispatchProgress(r, state, "")
+		switch state {
+		case "queued", "", "unknown":
+			if r["status"] != nil {
+				t.Fatal(r)
+			}
+		default:
+			if r["status"] != state {
+				t.Fatal(state, r)
+			}
+		}
+		if (r["failure"] != nil) != (state == "failed" || state == "canceled") {
+			t.Fatal(state, r)
+		}
+	}
+}

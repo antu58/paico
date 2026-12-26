@@ -12,7 +12,7 @@ const adapter=fileURLToPath(new URL('host.mjs',import.meta.url));
 // 16x16 red and green. A resumed request can also contain the first image.
 const red='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=';
 const green='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNg+M9AGhrVMKph+GoAAJHq/wEkpOWMAAAAAElFTkSuQmCC';
-const image={mime_type:'image/png',path:'/not/a/cli/argument'};
+const image={id:'fixture-image',mime_type:'image/png',path:'/not/a/cli/argument'};
 function fixture(t){
   const cwd=mkdtempSync(join(tmpdir(),'pai images '));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
@@ -28,6 +28,7 @@ test('Codex attaches only the private snapshot, including after a tool callback'
   writeFileSync(executable,`#!${process.execPath}
 const fs=require('fs');
 const input=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').pop());
+if(input.resources[1].id!=='fixture-image'||input.resources[1].path)process.exit(1);
 fs.appendFileSync('args',JSON.stringify(process.argv.slice(2))+'\\n');
 const text=input.results.length?'ok':JSON.stringify({tool:'tasks.list',args:{}});
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}));

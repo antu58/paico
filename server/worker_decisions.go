@@ -255,12 +255,23 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	rows.Close()
 	must(err)
 	requireExecutionSkills(job.Job)
-	job.NativeExecution = exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND device_type IN ('desktop','server')`, job.UserID, job.NodeID)
-	if job.NativeExecution {
+	var refs []byte
+	var session string
+	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),coalesce(w.session_id,''),jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref')
+ FROM workers w JOIN task_cards c USING(user_id,id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+ WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs))
+	var images []string
+	must(json.Unmarshal(refs, &images))
+	if job.NativeExecution || len(images) > 0 {
 		a.nodesMu.Lock()
 		node := a.nodes[nodeKey(job.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
-		require(node == nil || node.nativeExecution, 409, "请更新设备后再恢复。 Update the device before resuming.")
+		require(!job.NativeExecution || node == nil || node.nativeExecution, 409, "请更新设备后再恢复。 Update the device before resuming.")
+		if len(images) > 0 {
+			require(node != nil && node.workerImages, 409, "image_unavailable")
+			job.ImageSession = session
+			bindWorkerImages(ctx, t, &job.Job, images, "")
+		}
 	}
 	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, decision.QuestionID, &decision)
 	onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), job.UserID, job.NodeID) })

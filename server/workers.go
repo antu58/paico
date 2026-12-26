@@ -36,6 +36,7 @@ type nodeConn struct {
 	resolveModels         bool
 	TrustedCloud          bool
 	host                  *hostLink
+	workerImages          bool
 	chatUploads           bool
 	messageResources      bool
 	secretPublicKey       []byte
@@ -188,6 +189,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		steerSupported:        m.WorkerSteerSupported,
+		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
 		nativeExecution:       personal && m.NativeExecution,
@@ -877,10 +879,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil, 400, "unsupported delivery option")
-	if raw, ok := i["attachments"]; ok {
-		var refs []string
-		require(json.Unmarshal(raw, &refs) == nil && refs != nil && len(refs) == 0, 400, "device attachments are not supported")
-	}
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
@@ -969,6 +967,29 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			if issued {
 				source, grant = call.origin(), call.IngressID
 			}
+		}
+		var images []string
+		if call.host != nil {
+			images = call.host.imageIDs
+		}
+		if raw := i["attachments"]; raw != nil {
+			var selected []string
+			require(json.Unmarshal(raw, &selected) == nil && selected != nil && len(selected) <= 32, 400, "invalid attachments")
+			if len(selected) > 0 {
+				var unique []string
+				for _, id := range selected {
+					require(slices.Contains(images, id), 409, "image_unavailable")
+					if !slices.Contains(unique, id) {
+						unique = append(unique, id)
+					}
+				}
+				images = unique
+			}
+		}
+		if len(images) > 0 {
+			job.ImageSession = call.Session
+			bindWorkerImages(ctx, t, &job, images, call.SourceMessageID)
+			require(node.workerImages, 409, "update_required")
 		}
 		if refs == nil {
 			refs = []string{}

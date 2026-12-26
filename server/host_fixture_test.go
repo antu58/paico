@@ -97,7 +97,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	probes[0].PopulateModels()
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, node)
 	must(err)
-	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", WorkerImages: true, ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}
@@ -124,7 +124,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			if ws.ReadJSON(&m) != nil {
 				return
 			}
-			if v, ok := hostObservers.Load(a); ok && (m.Type == protocol.TurnStart || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
+			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
 				v.(chan hostPacket) <- hostPacket{m, send}
 			}
 			var reply protocol.Message

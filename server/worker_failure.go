@@ -11,6 +11,7 @@ import (
 )
 
 var dispatchCodes = map[string]string{
+	"image_unavailable":          "image_unavailable",
 	"managed_skills_unsupported": "managed_skills_unsupported",
 	"node_offline":               "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
 	"update_required": "device_update_required", "updating": "device_updating", "device updating": "device_updating",

@@ -922,7 +922,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 	}
 	promptJob := j
-	promptJob.Task = rules + "\n" + j.Task
+	taskText, err := host.WorkerTask(j, c.ReceivedDir)
+	if err != nil {
+		failCode("image_unavailable", 0)
+		return
+	}
+	promptJob.Task = rules + "\n" + taskText
 	// Resume only from the runner-owned record for this worker, never an
 	// arbitrary remote-supplied CLI argument.
 	promptJob.SessionRef = ""
@@ -1322,6 +1327,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.WorkerLiveProgressSupported = true
 	registration.WorkerSteerSupported = true
 	registration.MessageResources = true
+	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
 	registration.ProbeAgentsSupported = true
 	registration.RegisterModels = c.StateDir != ""

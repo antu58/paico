@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/lib/pq"
 )
 
 type attachmentMetadata struct {
@@ -321,4 +322,28 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 		changed(ctx, t, `UPDATE session_attachments SET bot_id=$3,session_id=$4,message_id=$5 WHERE user_id=$1 AND id=$2 AND message_id IS NULL`, p.UserID, meta.ID, bot, session, messageID)
 	}
 	return selected
+}
+
+// A chat upload belongs to a single target. Dispatch never initiates a transfer.
+func bindWorkerImages(ctx context.Context, t *sql.Tx, j *protocol.Job, ids []string, message string) {
+	var card []json.RawMessage
+	rows, err := t.QueryContext(ctx, `SELECT json_build_object('id',a.id,'filename',a.filename,'mime_type',a.mime_type,'path',u.saved_path,'sha256',u.sha256),
+ json_build_object('kind','file','ref',a.id,'size',a.size_bytes,'display_name',a.filename)
+ FROM session_attachments a JOIN chat_uploads u USING(user_id,session_id,id)
+ WHERE a.user_id=$1 AND a.bot_id=$2 AND a.session_id=$3 AND u.node_id=$4 AND a.id=ANY($5)
+ AND a.kind='image' AND a.message_id IS NOT NULL AND ($6='' OR a.message_id=$6)
+ AND NOT a.deleting AND NOT u.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, j.UserID, j.BotID, j.ImageSession, j.NodeID, pq.Array(ids), message)
+	must(err)
+	defer rows.Close()
+	for rows.Next() {
+		var resource, ref json.RawMessage
+		must(rows.Scan(&resource, &ref))
+		j.Images = append(j.Images, resource)
+		card = append(card, ref)
+	}
+	must(rows.Err())
+	require(len(j.Images) == len(ids), 409, "image_unavailable")
+	if message != "" {
+		exec(ctx, t, "SELECT set_config('paico.attachments',$1,true)", string(mustJSON(card)))
+	}
 }

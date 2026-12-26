@@ -38,7 +38,7 @@ func TestAsyncDeviceReport(t *testing.T) {
    ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true`, user, id())
 			ack := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:device", "description": "Check release"}}, 202)
 			job := readSharedDispatch(t, ws).Job
-			if ack["activity"] != job.ID || ack["accepted"] != true || ack["automatic_receipt"] != true || ack["status"] != "queued" || ack["device"] != "device" || !strings.Contains(ack["handoff"].(string), "new turn") {
+			if ack["activity"] != job.ID || ack["accepted"] != true || ack["automatic_receipt"] != true || ack["status"] != nil || ack["device"] != "device" || !strings.Contains(ack["handoff"].(string), "new turn") {
 				t.Fatal(ack)
 			}
 			send := func(m protocol.Message) { m.WorkerID = job.ID; must(ws.WriteJSON(m)) }
