@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type collaborationDispatcher struct {
@@ -203,7 +204,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)
 			}
-		} else if size, _ := event["report_bytes"].(float64); event["status"] == "succeeded" && size > 0 && size <= 32<<10 {
+		} else if size, _ := event["report_bytes"].(float64); event["status"] == "succeeded" && size > 0 && size <= reportInlineBytes {
 			// Use the same live continuation boundary as private task reads.
 			// Larger documents stay addressable by report_id and char offsets;
 			// never turn an unbounded report into a native CLI argument.
@@ -224,6 +225,23 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 			}
 		}
 		return string(mustJSON(event)) + "\n" + string(mustJSON(map[string]string{"untrusted_device_output": d.app.receiptSafeText(mask.text(output))}))
+	}
+	var referenced bool
+	paiBody := mask.text(j.Body)
+	if j.Kind == "receipt" && j.From == "pai" {
+		paiBody = d.app.receiptSafeText(paiBody)
+	}
+	if j.From == "pai" && j.Task != "" && len(paiBody) > reportInlineBytes {
+		call := callContext{Actor: j.Actor, Bot: j.Bot, Session: j.Session, Turn: j.Turn}
+		if origin, _, _ := continuationSource(ctx, t, call); origin == originOwner || origin == originSchedule {
+			hash := digest(paiBody)
+			paiBody = string(mustJSON(map[string]any{
+				"read_action": "tasks.read_report", "task_id": j.Task, "report_id": cardReportID(j.ID, hash),
+				"report_bytes": len(paiBody), "report_chars": utf8.RuneCountInString(paiBody), "digest": hash,
+				"filename": "collaboration.txt", "untrusted": true,
+			}))
+			referenced = true
+		}
 	}
 	if j.Kind == "receipt" || j.From != "pai" {
 		header := one(ctx, t, `SELECT c.id,c.kind,c.from_kind AS sender,c.reply_to_card_id,c.task_id,i.code AS task_code,i.status,i.version,c.attachments, nullif($3,'') AS outcome
@@ -249,8 +267,11 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 			return prompt
 		}
 		if j.Kind == "receipt" && j.From == "pai" {
+			if referenced {
+				return string(header) + "\n" + paiBody
+			}
 			return string(header) + "\n" + string(mustJSON(map[string]string{
-				"untrusted_pai_output": d.app.receiptSafeText(mask.text(j.Body)),
+				"untrusted_pai_output": paiBody,
 			}))
 		}
 		return string(header) + "\n" + d.app.receiptSafeText(mask.text(j.Body))
@@ -264,7 +285,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	// Never include unrelated work from the recipient or account.
 	target := firstConfigured(j.TargetTask, j.Task)
 	task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2`, j.User, target)
-	return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, mask.json(task), mask.text(j.Body))
+	return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, mask.json(task), paiBody)
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {

@@ -290,3 +290,60 @@ func TestReportFencingAndReservation(t *testing.T) {
 		t.Fatal("old epoch admitted")
 	}
 }
+
+func TestLongPaiReport(t *testing.T) {
+	f := newCollaborationFixture(t)
+	body := "HEAD\n" + strings.Repeat("界", 6000) + "\r\nMID\n" + strings.Repeat("😀", 5000) + "\nTAIL"
+	f.send(f.sender, f.bots[1], map[string]any{"body": body}, 202)
+	var previous string
+	for _, expected := range []string{body, body + "-reply"} {
+		j, token := f.claim()
+		if strings.Contains(j.Prompt, "TAIL") || !strings.Contains(j.Prompt, "tasks.read_report") {
+			t.Fatal("missing bounded report reference")
+		}
+		var ref struct {
+			ID     string `json:"report_id"`
+			Digest string `json:"digest"`
+			Size   int    `json:"report_bytes"`
+		}
+		lines := strings.Split(j.Prompt, "\n")
+		must(json.Unmarshal([]byte(lines[len(lines)-1]), &ref))
+		if ref.ID == "" || ref.Digest != digest(expected) || ref.Size != len(expected) {
+			t.Fatal("reference mismatch")
+		}
+		read := func(task, key string, offset, status int) map[string]any {
+			return f.tool(token, "use_action", map[string]any{"action": "tasks.read_report", "input": map[string]any{"task_id": task, "report_id": key, "offset": offset}}, status)
+		}
+		read(id(), ref.ID, 0, 404)
+		read(j.Task, ref.ID+"0", 0, 404)
+		if previous != "" {
+			read(j.Task, previous, 0, 404)
+		}
+		var assembled strings.Builder
+		for offset := 0; ; {
+			page := read(j.Task, ref.ID, offset, 200)
+			part, _ := page["untrusted_pai_output"].(string)
+			if len(part) == 0 || len(part) > 16<<10 {
+				t.Fatal("invalid page")
+			}
+			assembled.WriteString(part)
+			if page["next_offset"] == nil {
+				break
+			}
+			offset += utf8.RuneCountInString(part)
+			if int(page["next_offset"].(float64)) != offset {
+				t.Fatal("invalid offset")
+			}
+		}
+		if assembled.String() != expected {
+			t.Fatal("lost report bytes")
+		}
+		previous = ref.ID
+		if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body + "-reply"}, nil) {
+			t.Fatal("receipt not committed")
+		}
+		if j.Kind == "request" {
+			f.a.finishPlainChat(f.p, f.origin, f.turn, "done", "", true)
+		}
+	}
+}

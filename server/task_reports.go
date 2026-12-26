@@ -155,6 +155,42 @@ func commitReport(ctx context.Context, t *sql.Tx, user, node, generation string,
 	return count != 0
 }
 
+// A large Pai document is a read-only view of the original card. No second
+// copy, path, or transferable grant. Bind each page to the active claim and
+// the exact masked bytes that were advertised when the claim was issued.
+const reportInlineBytes = 32 << 10
+
+func cardReportID(card, hash string) string {
+	return "card-" + card + "-" + hash
+}
+
+func (a *app) readCardReport(ctx context.Context, call callContext, i input, offset int64) map[string]any {
+	var card, kind, body string
+	err := a.db.QueryRowContext(ctx, `SELECT j.id,j.kind,CASE WHEN j.kind='receipt' THEN
+        (SELECT original.result_summary FROM task_cards original WHERE original.user_id=j.user_id AND original.id=j.reply_to_card_id)
+        ELSE j.description END`+cardTurn+` AND `+runningCard+`
+        AND j.from_kind='pai' AND j.grant_ref IS NULL AND j.origin IN ('owner_workbench','schedule')
+        AND EXISTS(SELECT FROM items i WHERE i.user_id=j.user_id AND i.id=j.task_id AND (i.id=$6 OR i.code=upper($7)))`,
+		append(call.liveArgs(), i.str("task_id"), i.str("task_code"))...).Scan(&card, &kind, &body)
+	require(err != sql.ErrNoRows, 404, "report unavailable")
+	must(err)
+	body = a.sourceMask(ctx, a.db, call.Actor.UserID).text(body)
+	if kind == "receipt" {
+		body = a.receiptSafeText(body)
+	}
+	require(len(body) > reportInlineBytes && cardReportID(card, digest(body)) == i.str("report_id"), 404, "report unavailable")
+	total := int64(utf8.RuneCountInString(body))
+	require(offset <= total, 400, "invalid offset")
+	query := i.str("query")
+	require(len(query) <= 512, 400, "query too long")
+	rest := body
+	for n := int64(0); n < offset; n++ {
+		_, width := utf8.DecodeRuneInString(rest)
+		rest = rest[width:]
+	}
+	return reportPage(i.str("report_id"), total, int64(len(body)), offset, rest, rest, query, "untrusted_pai_output")
+}
+
 func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map[string]any {
 	require(call.pass().internal, 403, "private report access denied")
 	var offset int64
@@ -164,6 +200,9 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 	var total, size, start int64
 	var report, chunk string
 	require((i.str("task_id") == "") != (i.str("task_code") == ""), 400, "provide one task identifier")
+	if strings.HasPrefix(i.str("report_id"), "card-") {
+		return a.readCardReport(ctx, call, i, offset)
+	}
 	// Scope both identifiers to the owner, Pai, originating conversation
 	// and exact task, including when several executions share that task.
 	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.received_bytes,c.char_offset,c.body
@@ -196,6 +235,10 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 		require(utf8.RuneCountInString(suffix) == min(overlap, int(total-endOfFrame)), 409, "report unavailable")
 		window += suffix
 	}
+	return reportPage(report, total, size, offset, body, window, query, "untrusted_device_output")
+}
+
+func reportPage(report string, total, size, offset int64, body, window, query, field string) map[string]any {
 	if len(body) > 16<<10 {
 		end := 16 << 10
 		for !utf8.RuneStart(body[end]) {
@@ -203,12 +246,12 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 		}
 		body = body[:end]
 	}
-	out := map[string]any{"report_id": report, "report_chars": total, "report_bytes": size, "offset": offset, "untrusted_device_output": body}
+	out := map[string]any{"report_id": report, "report_chars": total, "report_bytes": size, "offset": offset, field: body}
 	if query != "" {
-		out["untrusted_device_output"] = ""
+		out[field] = ""
 		if index := strings.Index(window, query); index >= 0 && index < len(body) {
 			out["match_offset"] = offset + int64(utf8.RuneCountInString(window[:index]))
-			out["untrusted_device_output"] = body
+			out[field] = body
 		}
 	}
 	if next := offset + int64(utf8.RuneCountInString(body)); next < total {
