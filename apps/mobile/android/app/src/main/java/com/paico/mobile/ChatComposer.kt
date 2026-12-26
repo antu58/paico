@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
 import androidx.compose.animation.animateColorAsState
@@ -26,6 +26,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.content.TransferableContent
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -127,6 +131,8 @@ private fun MentionPanel(model: AppModel, rows: List<Bot>, choose: (Bot) -> Unit
 
 internal enum class ComposerAction { Idle, Send, Stop }
 
+internal fun isLongPaste(text: String) = text.codePointCount(0, text.length) > 2000
+
 internal fun composerAction(replying: Boolean, text: String, hasAttachments: Boolean) = when {
     text.isNotBlank() || hasAttachments -> ComposerAction.Send
     replying -> ComposerAction.Stop
@@ -164,7 +170,12 @@ internal fun ColumnScope.ChatComposer(
     val draft = model.sessionDraft(target)
     val sending = model.outbox.sending(conversation.id)
     val submitting = draft != null && model.outbox.has(conversation.id)
-    val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
+    val pasted = model.pastes.filter { it.target.selection == target }
+    val nextPaste = pasted.firstOrNull { !it.failed }
+    LaunchedEffect(nextPaste, model.busy, target) {
+        if (!model.busy && nextPaste != null) model.uploadPaste(nextPaste)
+    }
+    val preparing = pasted.isNotEmpty() || draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val turn = remember(conversation.id, conversation.messages, conversation.activeTurnId, model.streamRow(conversation.id), draft == null) {
         if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
     }
@@ -180,14 +191,18 @@ internal fun ColumnScope.ChatComposer(
     val composerBorder by animateColorAsState(
         if (editorFocused) linear.strongBorder else linear.border, tween(150), label = "composer border"
     )
-    var editor by remember(target) { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
-    val value = if (editor.text == input) editor else TextFieldValue(input, TextRange(input.length))
+    val value = remember(target) { TextFieldState(input) }
+    LaunchedEffect(target, input) {
+        if (input == model.composerText(target) && value.text.toString() != input) {
+            value.edit { replace(0, length, input); selection = TextRange(input.length) }
+        }
+    }
     var dismissed by remember(target) { mutableStateOf(false) }
     fun change(next: TextFieldValue) {
         if (value.text != next.text || value.selection != next.selection) {
             dismissed = next.text.length < value.text.length && next.text.getOrNull(next.selection.start - 1) == '@'
         }
-        editor = next
+        value.edit { replace(0, length, next.text); selection = next.selection }
         if (input != next.text) model.updateComposerText(target, next.text)
     }
     val query = if (editorFocused && !dismissed && value.selection.collapsed)
@@ -263,11 +278,33 @@ internal fun ColumnScope.ChatComposer(
                         Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
                             .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
                     }
+                    pasted.filter { it.failed }.forEach { file ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(file.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { file.failed = false }) { Text(model.t("重试", "Retry")) }
+                            TextButton(onClick = { model.removePaste(file) }) { Text(model.t("移除", "Remove")) }
+                        }
+                    }
                     DraftAttachmentStrip(model, conversation.id, drafts)
                     key(target) {
                         BasicTextField(
-                            value = value, onValueChange = ::change,
+                            state = value,
+                            inputTransformation = {
+                                val next = asCharSequence().toString()
+                                dismissed = next.length < input.length && next.getOrNull(selection.start - 1) == '@'
+                                if (next != input) model.updateComposerText(target, next)
+                            },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                                .contentReceiver { content ->
+                                    if (content.source != TransferableContent.Source.Clipboard || value.composition != null ||
+                                        reply?.question == true || submitting) return@contentReceiver content
+                                    val clip = content.clipEntry.clipData
+                                    if (clip.itemCount != 1) return@contentReceiver content
+                                    val item = clip.getItemAt(0)
+                                    val text = item.text?.toString()
+                                    if (item.uri != null || item.intent != null || text == null || !isLongPaste(text)) content
+                                    else { model.pasteText(text); null }
+                                }
                                 .onPreviewKeyEvent { event ->
                                     val key = event.nativeKeyEvent
                                     if (key.action != HardwareKey.ACTION_DOWN) return@onPreviewKeyEvent false
@@ -292,10 +329,10 @@ internal fun ColumnScope.ChatComposer(
                                 }
                                 .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                             interactionSource = editorInteraction,
-                            maxLines = maxDraftLines,
+                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxDraftLines),
                             textStyle = inputStyle.copy(color = linear.ink),
                             cursorBrush = SolidColor(linear.ink),
-                            decorationBox = { field ->
+                            decorator = { field ->
                                 Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
                                     if (input.isBlank()) {
                                         Text(

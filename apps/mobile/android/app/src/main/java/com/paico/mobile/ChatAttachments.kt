@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -163,7 +164,23 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                         .padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (draft.deviceFile != null) {
+                    if (draft.previewBytes != null) {
+                        var open by remember(sessionId, draft.localId) { mutableStateOf(false) }
+                        Column(Modifier.weight(1f).testTag("paste-preview").clickable { open = true }) {
+                            Text(draft.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelMedium)
+                            Text(fileSizeLabel(draft.sizeBytes), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+                        }
+                        if (open) AlertDialog(onDismissRequest = { open = false },
+                            title = { Text(draft.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
+                            text = {
+                                val text = remember(draft) { draft.previewBytes.decodeToString() }
+                                LazyColumn { items((text.length + 4095) / 4096) { page ->
+                                    fun edge(i: Int) = if (text.getOrNull(i)?.isLowSurrogate() == true) i - 1 else minOf(i, text.length)
+                                    Text(text.substring(edge(page * 4096), edge((page + 1) * 4096)))
+                                } }
+                            },
+                            confirmButton = { TextButton(onClick = { open = false }) { Text(model.t("关闭", "Close")) } })
+                    } else if (draft.deviceFile != null) {
                         DeviceFileChip(model, draft.deviceFile, Modifier.weight(1f), embedded = true)
                     } else {
                         val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }

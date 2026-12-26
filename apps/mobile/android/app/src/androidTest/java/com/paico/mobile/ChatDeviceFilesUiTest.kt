@@ -20,6 +20,35 @@ class ChatDeviceFilesUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun longPaste() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(PreviewEndpoint(true, chatDelayMillis = 50)) } }
+        compose.waitUntil(10_000) { !model.busy && model.preview }
+        compose.runOnIdle { model.openNewConversation("bot-3") }
+        compose.waitUntil(10_000) { !model.busy && model.selection.bot == "bot-3" }
+        val input = compose.onNodeWithTag("composer-input", useUnmergedTree = true)
+        input.performClick()
+        compose.runOnIdle {
+            compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("test", "文".repeat(2001)))
+        }
+        input.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.PasteText)
+        compose.waitUntil(10_000) { !model.busy && model.drafts(model.selection.conversation).any { it.deviceFile != null } }
+        val draft = model.drafts(model.selection.conversation).single()
+        assertEquals(6003L, draft.sizeBytes)
+        val preview = compose.onNodeWithTag("paste-preview", useUnmergedTree = true)
+        captureUxScreenshot("long-card")
+        preview.performClick()
+        compose.onNodeWithText("Close").assertExists()
+        captureUxScreenshot("long-preview")
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithContentDescription("Remove attachment " + draft.filename).performClick()
+        preview.assertDoesNotExist()
+        captureUxScreenshot("long-remove")
+    }
+
     @Test fun englishLight() = verify(Language.en, Appearance.light)
     @Test fun chineseDark() = verify(Language.zh, Appearance.dark)
 

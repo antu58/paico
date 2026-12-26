@@ -14,7 +14,8 @@ internal const val MAX_CHAT_ATTACHMENTS = 5
 
 data class AttachmentDraft(val localId: String, val filename: String, val sizeBytes: Long,
                            val attachment: Attachment? = null, val uploading: Boolean = true,
-                           val error: String? = null, val sourceUri: Uri? = null, val deviceFile: DeviceFileRef? = null)
+                           val error: String? = null, val sourceUri: Uri? = null, val deviceFile: DeviceFileRef? = null,
+                           val previewBytes: ByteArray? = null)
 
 internal data class IncomingAttachment(val localId: String = UUID.randomUUID().toString(), val uri: Uri,
                                        val filename: String, val size: Long, val mime: String)

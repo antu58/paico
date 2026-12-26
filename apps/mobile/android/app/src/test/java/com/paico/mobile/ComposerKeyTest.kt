@@ -5,6 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ComposerKeyTest {
+    @Test fun longPasteBoundary() {
+        for (n in 1999..2001) {
+            val value = "😀".repeat(n - 4) + "中\r\n "
+            assertEquals(n > 2000, isLongPaste(value))
+        }
+    }
+
     @Test fun mentionsUseCursorAndIgnoreEmail() {
         fun query(text: String) = mentionQuery(text, text.length)
         for (text in listOf("user@163.example.test", "foo@bar", "1@", "问@开", "@开 ", "@\n", "")) {
