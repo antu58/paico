@@ -2,6 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestWorkerExecutionTimeout`：实体执行的标准输出、错误流或心跳事件持续到达时跨越空闲阈值仍成功；静默 10 分钟或累计 1 小时均以 execution_timeout 结束，节点在线不替子进程续期。
 - [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
 - [自动] `TestHostDispatchRoute`：多设备无偏好泛指 device 返回 select_node、仅候选 node_id 和名称，不建单或猜设备；精确 ID 和别名可派发，错名与缺原生能力分别报 permission_denied 和 device_update_required，诊断不含设备名和参数。
 - [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。

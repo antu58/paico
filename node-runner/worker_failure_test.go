@@ -11,6 +11,37 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestWorkerExecutionTimeout(t *testing.T) {
+	isolatedAgentHome(t)
+	const done = `echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'`
+	for _, tc := range []struct {
+		name, output string
+		limit        time.Duration
+		timeout      bool
+	}{
+		{"events", `echo '{"type":"heartbeat"}'`, 10 * time.Second, false},
+		{"stderr", "printf . >&2", 10 * time.Second, false},
+		{"silent", ":", 10 * time.Second, true},
+		{"ceiling", "printf . >&2", 1500 * time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, job, _ := localFixture(t, "codex", "for i in 1 2 3 4 5 6 7 8 9 10; do "+tc.output+"; sleep 0.2; done\n"+done)
+			c.workerIdle, c.workerLimit = time.Second, tc.limit
+			conn, frames := workerSocket(t)
+			runJob(t.Context(), c, &cache{}, conn, job)
+			requireFrame(t, frames, protocol.WorkerRunning, job.ID)
+			m := requireFrame(t, frames, protocol.WorkerResult, job.ID)
+			if tc.timeout {
+				if m.Status != "failed" || m.Failure == nil || m.Failure.Code != "execution_timeout" {
+					t.Fatalf("missing timeout: %s %+v", m.Status, m.Failure)
+				}
+			} else if m.Status != "succeeded" {
+				t.Fatalf("active worker stopped: %s %+v", m.Status, m.Failure)
+			}
+		})
+	}
+}
+
 func Test671ExecutionFailure(t *testing.T) {
 	isolatedAgentHome(t)
 	for _, tc := range []struct{ name, engine, script, code string }{

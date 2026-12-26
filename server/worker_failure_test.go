@@ -116,8 +116,17 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 	}
 }
 
+func TestSingleLineFailureReceipt(t *testing.T) {
+	f := newCollaborationFixture(t)
+	task := f.doing(f.sender)
+	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
+	exec(f.ctx, f.a.db, "UPDATE workers SET status='failed',log_summary='设备执行超时。' WHERE id=$1", worker)
+	f.fact("SELECT FROM ("+chatCardProjection+") h WHERE reply_to_card_id=$1 AND reason IS NULL", worker)
+	f.fact("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND description='设备执行超时。'", worker)
+}
+
 func Test671FailureReceipt(t *testing.T) {
-	for _, tc := range []struct{ name, code string }{{"blocked", "device_blocked"}, {"unsafe", "execution_failed"}, {"structured", "agent_auth_expired"}, {"permission", "workspace_permission_denied"}, {"start", "agent_start_failed"}, {"exit", "agent_exit_nonzero"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}} {
+	for _, tc := range []struct{ name, code string }{{"timeout", "execution_timeout"}, {"blocked", "device_blocked"}, {"unsafe", "execution_failed"}, {"structured", "agent_auth_expired"}, {"permission", "workspace_permission_denied"}, {"start", "agent_start_failed"}, {"exit", "agent_exit_nonzero"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _ := personalFixture(t)
 			ctx, a := f.ctx, f.a
@@ -152,6 +161,12 @@ func Test671FailureReceipt(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 			wake, _ := f.claim()
 			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
+			if tc.name == "timeout" {
+				f.fact(`SELECT FROM (`+chatCardProjection+`) h JOIN (`+cardProjection+` WHERE c.id=$4) d USING(id)
+					WHERE h.id=$4 AND h.task_id=$1 AND h.from_kind=$2 AND d.description LIKE $3
+					AND position(h.reason in d.description)=0 AND h.reason||chr(10)||d.description=(SELECT description FROM task_cards WHERE id=h.id)`,
+					out["task_id"], "device", "[execution_timeout] %", wake.ID)
+			}
 			if wake.WorkerID != job.ID || wake.Kind != "receipt" {
 				t.Fatal("wrong receipt")
 			}

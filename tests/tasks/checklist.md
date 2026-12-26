@@ -9,6 +9,8 @@
 - [自动] `TestDeviceImageDispatch`、`TestDeviceAttachments`、`TestTurnImages`：带图直发经工具续轮派工，核对当前消息、卡片、执行输入与原图字节，显式选择去重，过期、跨设备无副本和越界引用拒绝。
 - [自动] `TestDispatchProgress`、`TestAsyncDeviceReport`、`TestDeviceHandoffPendingDecision`、`TestDeviceHandoffReceiptHistory`：派工后快速启动或仍在排队均不把瞬时排队当成实时结论，状态未知仅确认提交，待决卡与快速终态保留。
 - [自动] `TestHostWorkerNative/blocked`、`TestDispatchTask/blocked`、`TestFailureConclusionPreservesEvidence`、`TestNativeReadReplay`、`Test671FailureReceipt`：设备显式受阻即使进程正常退出也按失败结算，安全短原因经脱敏进入任务与回执，无原因仍兼容；回执后自动建单落 blocked，无完成事件。正文引述受阻协议不误判。
+- [自动] `TestDispatchTask/retry`、`TestHostDispatchConflict`：自动建单超时后在回执轮或原代受阻后重派，成功且回执处理完才结项并更新摘要。并行失败、续跑失败、其他阻断与显式管理任务不误结。
+- [自动] `Test671FailureReceipt/timeout`、`TestSingleLineFailureReceipt`：失败设备回执首句在聊天摘要和按卡展开正文合计只出现一次，操作建议、历史原文与派派收到的错误码不丢失。
 - [自动] `TestHostDispatchConflict`：派派在自己的受阻任务上重新派工，无活跃执行且无待决卡时原代恢复进行中，版本和状态事件各更新一次；拒绝重复执行、计划中或已关闭任务，模型得到可操作原因和结项后新建提示，日志只记脱敏分类。
 - [自动] `TestDispatchTask`：回放普通聊天自动建单、设备成功或失败、派派只回复的链路；最后回执前不结项，成功发一次完成事件，失败显示真实摘要且不伪装取消，不发新确认卡。无回执、取消和异常中断也按同一规则收口。
 - [自动] `TestDispatchTask`：续派、等待、已领取的等待轮未清时不提前结束，同会话无关轮次不阻塞，显式建单、明确继续推进和重开后的新代次不被旧回执关闭。

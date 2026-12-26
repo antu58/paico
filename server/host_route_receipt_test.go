@@ -94,7 +94,7 @@ func TestHostDispatchConflict(t *testing.T) {
 	}
 	f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND version=3 AND epoch=1", task)
 	f.fact("SELECT FROM workers WHERE task_id=$1 AND status='queued' AND task_epoch=1 HAVING count(*)=1", task)
-	f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='dispatch.managed'", task)
+	f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='dispatch.auto'", task)
 	f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.doing' AND actor_kind='pai' AND actor_id=$2 HAVING count(*)=1", task, bot)
 	f.fact("SELECT FROM event_outbox o JOIN task_events e ON e.xmin=o.xmin AND e.task_id=o.resource_id WHERE o.type='task.updated' AND o.resource_id=$1 AND e.event_type='task.doing'", task)
 }

@@ -58,8 +58,15 @@ const resultOnRequest = `c.kind='request' AND c.from_kind='pai' AND c.to_kind IN
 const chatResult = `((` + referenceCard + `) OR (` + resultOnRequest + `))`
 const resultLine = `split_part(CASE WHEN c.kind='receipt' THEN c.description ELSE c.result_summary END,chr(10),1)`
 
+// The chat hint and its on-demand detail are displayed together. Keep the
+// full evidence on the card and in history, not twice in the same disclosure.
+const deviceFailureReceipt = `c.from_kind='device' AND original.status='failed'`
+const hasDetail = `c.description ~ '\n[[:space:]]*[^[:space:]]'`
+const safeResultLine = resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'`
 const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
-    THEN coalesce(nullif(original.result_summary,''),c.description) ELSE c.description END`
+    THEN coalesce(nullif(original.result_summary,''),c.description)
+    WHEN ` + deviceFailureReceipt + ` AND ` + hasDetail + ` AND ` + safeResultLine + ` THEN substr(c.description,strpos(c.description,chr(10))+1)
+    ELSE c.description END`
 
 const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_code,c.task_epoch,c.kind,c.created_seq,c.created_at,c.updated_at,
     c.from_kind,c.to_kind,c.from_bot_id,c.to_bot_id,c.node_id,c.need_callback,c.reply_to_card_id,
@@ -90,7 +97,8 @@ const chatCardProjection = cardFields + `
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
     CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
-        AND ` + resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'
+        AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)
+        AND ` + safeResultLine + `
         THEN ` + resultLine + ` END AS reason,
     CASE WHEN ` + chatResult + ` AND (c.from_kind='device' OR c.to_kind='device') THEN
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
@@ -568,8 +576,9 @@ func (a *app) resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot st
 		dispatch.checkScheduleTask(key)
 		require(!exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, user, key), 409, "ACTIVE_WORKER_EXISTS: blocked task has an active device execution; wait for it to finish")
 		require(!exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'", user, key), 409, "PENDING_OWNER_DECISION: blocked task has a pending decision; wait for the owner")
-		// Explicit retries take over automatic settlement so the old failure cannot block the task again.
-		a.changeTask(ctx, t, dispatch.Actor, key, bot, "doing", nil)
+		// Attaching a retry is not an explicit decision to keep an auto-created task open.
+		exec(ctx, t, "SELECT set_config('paico.task_actor',$1,true)", "pai:"+bot)
+		changed(ctx, t, "UPDATE items SET status='doing' WHERE user_id=$1 AND id=$2", user, key)
 	default:
 		requireDoing(status)
 	}

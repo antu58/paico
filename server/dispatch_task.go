@@ -39,20 +39,26 @@ func (a *app) recoverDispatchTasks(ctx context.Context) {
 	}
 }
 
-// The device edge carries the bounded, redacted execution result. A successful
-// receipt cannot erase an earlier failure, nor can cancellation imply success.
+// Only a new device run started after a failure can supersede it. A receipt
+// alone, a parallel success or a cancellation cannot clear a failure.
 func settleDispatch(ctx context.Context, t *sql.Tx, user, task string) {
 	if task == "" {
 		return
 	}
 	exec(ctx, t, `WITH ready AS (
 SELECT i.epoch,r.status,r.reason FROM items i LEFT JOIN LATERAL (
- SELECT c.status,coalesce(nullif(c.result_summary,''),c.status) AS reason FROM task_cards c
+ SELECT coalesce(s.status,c.status) AS status,coalesce(s.result_summary,nullif(c.result_summary,''),c.status) AS reason
+ FROM task_cards c LEFT JOIN LATERAL (
+   SELECT d.status,d.result_summary FROM task_cards d
+   WHERE (d.user_id,d.task_id,d.task_epoch)=(c.user_id,c.task_id,c.task_epoch)
+     AND d.to_kind='device' AND d.status='done' AND d.created_at>=c.completed_at
+   ORDER BY d.created_seq DESC LIMIT 1
+ ) s ON c.to_kind='device' AND c.status='failed'
  WHERE (c.user_id,c.task_id,c.task_epoch)=(i.user_id,i.id,i.epoch) AND c.status IN ('failed','canceled')
- ORDER BY (c.status='failed') DESC,(c.to_kind='device') DESC,c.created_seq LIMIT 1
+ ORDER BY (s.status IS NULL) DESC,(c.status='failed') DESC,(c.to_kind='device') DESC,c.created_seq DESC LIMIT 1
  ) r ON true WHERE i.user_id=$1 AND i.id=$2 AND `+dispatchReady+` FOR UPDATE OF i)
  UPDATE items i SET status=CASE r.status WHEN 'failed' THEN 'blocked' WHEN 'canceled' THEN 'canceled' ELSE 'done' END,
- summary=CASE WHEN r.status='failed' THEN r.reason ELSE i.summary END,
+ summary=CASE WHEN r.status IN ('failed','done') THEN r.reason ELSE i.summary END,
  cancel_reason=CASE WHEN r.status='canceled' THEN r.reason ELSE '' END
  FROM ready r WHERE i.user_id=$1 AND i.id=$2 AND i.epoch=r.epoch`, user, task)
 }

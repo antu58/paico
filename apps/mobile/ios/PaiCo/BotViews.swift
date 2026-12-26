@@ -142,7 +142,6 @@ extension EnvironmentValues {
 
 @MainActor
 private final class ChatBottomScroll {
-    var lastRowID: String?
     var readingAnchor: String?
     var restoreRow: String?
     private var sessionID: String?
@@ -691,11 +690,11 @@ struct BotChat: View {
         let spacing: CGFloat = 18
         return ScrollViewReader { proxy in
             let scroll = {
-                guard let target = bottomScroll.lastRowID, selected == session.id, state.searchMessageJump?.sessionID != session.id,
+                guard selected == session.id, state.searchMessageJump?.sessionID != session.id,
                       searchHighlight?.sessionID != session.id else { return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
-                withTransaction(transaction) { proxy.scrollTo(target, anchor: .bottom) }
+                withTransaction(transaction) { proxy.scrollTo("timeline-bottom", anchor: .bottom) }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: spacing) {
@@ -878,6 +877,8 @@ struct BotChat: View {
                         .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
                         .id("run-" + worker.id)
                     }
+                    // Include the floating controls in both the measured content and the scroll target.
+                    Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
                 .scrollTargetLayout()
                 .padding(.horizontal, 16)
@@ -898,15 +899,13 @@ struct BotChat: View {
                     }
                 }
             }
-            .contentMargins(.bottom, 48, for: .scrollContent)
             // LazyVStack can overestimate an inserted row by more than a viewport.
-            // Keep the current offset until we can align the actual last row.
+            // Keep the current offset until we can align the bottom marker.
             .transaction(value: lastRowID) { transaction in
                 if #available(iOS 18.0, *), !bottomScroll.readingHistory {
                     transaction.scrollContentOffsetAdjustmentBehavior = .disabled
                 }
             }
-            .onChange(of: lastRowID, initial: true) { _, id in bottomScroll.lastRowID = id }
             .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0) }))
             .scrollDismissesKeyboard(.interactively)

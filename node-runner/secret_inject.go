@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 
@@ -30,7 +31,7 @@ func (i *secretInjection) prepare() string {
 	}
 	return instructions.String()
 }
-func (i *secretInjection) run(cmd *exec.Cmd, started func()) (error, error) {
+func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, started func()) (error, error) {
 	if i.matcher != nil {
 		for _, c := range i.items {
 			cmd.Env = append(cmd.Env, c.Name+"="+string(c.Value))
@@ -43,6 +44,8 @@ func (i *secretInjection) run(cmd *exec.Cmd, started func()) (error, error) {
 		stderr = i.matcher.Stream(cmd.Stderr)
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 	}
+	cmd.Stdout = io.MultiWriter(activity, cmd.Stdout)
+	cmd.Stderr = io.MultiWriter(activity, cmd.Stderr)
 	err := cmd.Start()
 	if i.matcher != nil {
 		clear(cmd.Env[len(cmd.Env)-len(i.items):])

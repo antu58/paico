@@ -7,9 +7,15 @@ import (
 	"encoding/hex"
 	"io"
 	"sort"
+	"time"
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
+)
+
+const (
+	WorkerIdleTimeout = 10 * time.Minute
+	WorkerMaxDuration = time.Hour
 )
 
 // Serialize each transition with the active set. A heartbeat cannot overtake

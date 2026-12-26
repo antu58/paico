@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -49,6 +50,8 @@ type config struct {
 	HostModule          string `json:"host_module,omitempty"`
 	files               *localFiles
 	discovery           *agentDiscovery
+	workerIdle          time.Duration
+	workerLimit         time.Duration
 	toolbox             *toolbox
 	agyModels           *agyModelsCache
 	Server              string            `json:"server"`
@@ -778,7 +781,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}
 	failAs := func(category, reason string) {
-		if ctx.Err() == context.DeadlineExceeded {
+		if context.Cause(ctx) == context.DeadlineExceeded {
 			failure = protocol.ExecutionFailure("execution_timeout", 0, false)
 			reason = failure.Reason
 		} else if ctx.Err() == context.Canceled && (failure == nil || failure.Code != "agent_auth_expired") {
@@ -856,8 +859,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(c.workerLimit, host.WorkerMaxDuration))
 	defer cancel()
+	ctx, expire := context.WithCancelCause(ctx)
+	defer expire(nil)
 	if conn.progress {
 		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
 	}
@@ -1078,13 +1083,16 @@ launchStep:
 		fail(unrecoverableSession)
 		return
 	}
-	err, cleanupErr := injection.run(cmd, func() {
+	idle := cmp.Or(c.workerIdle, host.WorkerIdleTimeout)
+	timer := time.AfterFunc(idle, func() { expire(context.DeadlineExceeded) })
+	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, func() {
 		stage = "execute"
 		if conn.starts != nil {
 			conn.starts.Delete(task)
 		}
 		conn.liveProgress.running(j.ID)
 	})
+	timer.Stop()
 	result.flush()
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
@@ -1222,6 +1230,19 @@ launchStep:
 	report = result.report
 	finish("succeeded", summary)
 	return
+}
+
+// Only bytes from the child count, including partial lines and protocol heartbeats.
+type workerActivity struct {
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (a workerActivity) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		a.timer.Reset(a.idle)
+	}
+	return len(p), nil
 }
 
 type tokenSource struct {
