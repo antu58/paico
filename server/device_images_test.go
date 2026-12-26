@@ -46,8 +46,9 @@ func TestDeviceImageDispatch(t *testing.T) {
 	next := f.observeHost()
 	api.send("compare", "queue", []string{first, second}, 202)
 	m := next(protocol.TurnStart)
+	target := "fixture-host"
 	send := func(ids []string, count int) {
-		args := map[string]any{"to": "device:fixture-host", "description": "compare"}
+		args := map[string]any{"to": "device:" + target, "description": "compare"}
 		if ids != nil {
 			args["attachments"] = ids
 		}
@@ -92,16 +93,22 @@ func TestDeviceImageDispatch(t *testing.T) {
 		if bytes.Contains(result.Result, []byte(root)) {
 			t.Fatal("path in receipt")
 		}
-		if result.OK != (count > 0) || count == 0 && result.Code != "image_unavailable" {
+		if result.OK != (count >= 0) || count < 0 && result.Code != "image_unavailable" {
 			t.Fatal(result.Code)
 		}
 	}
-	send([]string{old}, 0)
-	send([]string{id()}, 0)
-	send([]string{"/tmp/untrusted.png"}, 0)
+	send([]string{old}, -1)
+	send([]string{id()}, -1)
+	send([]string{"/tmp/untrusted.png"}, -1)
 	send(nil, 2)
 	send([]string{second, second}, 1)
 	exec(f.ctx, f.a.db, "UPDATE chat_uploads SET node_id='other' WHERE id=$1", first)
-	send(nil, 0)
+	send(nil, -1)
 	f.fact("SELECT FROM workers HAVING count(*)=2")
+
+	target = "macbook"
+	f.a.connectTestHostID(t, f.p, target)
+	send([]string{second}, -1)
+	send(nil, 0)
+	f.fact("SELECT FROM workers w JOIN task_cards c USING(id) WHERE w.node_id=$1 AND jsonb_array_length(c.attachments)=0", target)
 }

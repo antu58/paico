@@ -969,7 +969,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			}
 		}
 		var images []string
-		if call.host != nil {
+		if call.host != nil && call.host.n.host.node == job.NodeID {
 			images = call.host.imageIDs
 		}
 		if raw := i["attachments"]; raw != nil {
