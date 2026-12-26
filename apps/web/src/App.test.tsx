@@ -625,7 +625,7 @@ describe("desktop cold boot",()=>{
     await initializeDesktopAuth();
     return {retryAuthRestore,clearAuthSession,startRunner,restored,runner,fetcher,subscribe,publish:(value:DesktopAuthState)=>publish(value)};
   }
-  it.each(["online","focus","visibilitychange","button"])("protects setup during a cold offline start and reconnects after %s",async(trigger)=>{
+  it.each(["online","focus","visibilitychange"])("protects setup during a cold offline start and reconnects after %s",async(trigger)=>{
     const {retryAuthRestore,fetcher,startRunner,subscribe}=await fixture();
     vi.spyOn(document,"hidden","get").mockReturnValue(false);
     await render();
@@ -640,8 +640,7 @@ describe("desktop cold boot",()=>{
     expect(startRunner).not.toHaveBeenCalled();
     if(trigger==="online")await act(async()=>window.dispatchEvent(new Event("online")));
     else if(trigger==="focus")await act(async()=>window.dispatchEvent(new Event("focus")));
-    else if(trigger==="visibilitychange")await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
-    else await click([...host.querySelectorAll("button")].find(b=>b.textContent==="立即重试")!);
+    else await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
     expect(retryAuthRestore).toHaveBeenCalledOnce();
     expect(host.querySelector('[data-auth-state="signed-in"][data-connection-state="online"]')).toBe(shell);
     expect(host.querySelector(".offline-connection")).toBeNull();
@@ -655,7 +654,8 @@ describe("desktop cold boot",()=>{
     let finish!:(value:DesktopAuthState)=>void;
     retryAuthRestore.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
     await render();
-    await click([...host.querySelectorAll("button")].find(b=>b.textContent==="立即重试")!);
+    expect(host.querySelector(".offline-connection button")).toBeNull();
+    await act(async()=>window.dispatchEvent(new Event("online")));
     await click(host.querySelector<HTMLButtonElement>(".account-button")!);
     await click([...document.querySelectorAll("button")].find(b=>b.textContent==="退出登录")!);
     expect(clearAuthSession).toHaveBeenCalledOnce();
@@ -759,7 +759,8 @@ describe("desktop cold boot",()=>{
     expect(document.body.textContent).toContain("网络暂不可用");
     expect(document.body.textContent).not.toMatch(/启动失败|再次刷新/);
     offline=false;
-    await click(host.querySelector(".offline-connection button")!);
+    expect(host.querySelector(".offline-connection button")).toBeNull();
+    await act(async()=>window.dispatchEvent(new Event("online")));
     expect(subscribe).toHaveBeenCalledTimes(2);
     expect(startRunner).toHaveBeenCalledOnce();
     expect(posts).toBe(2);
@@ -2134,19 +2135,19 @@ describe("member profile autosave and skill picker", () => {
     expect(currentMember().skill_ids).toEqual([]);
     expect(document.querySelector(".toast-stack")?.textContent??"").not.toContain("派派技能");
   });
-  it("only offers connector binding after an empty list is confirmed, including retry", async () => {
+  it("only offers connector binding after an empty list is confirmed on reconnect", async () => {
     let fail!: () => void;
     vi.spyOn(api, "listBotConnectors").mockImplementationOnce(() => new Promise((_, reject) => {
-      fail = () => reject(new RemoteRequestError("Forbidden", 403));
+      fail = () => reject(new RemoteRequestError("Unavailable", 502));
     })).mockResolvedValueOnce([]);
     const panel = await info();
     const add = () => panel.querySelector('[aria-label="添加连接器"]');
     expect(panel.textContent).toContain("加载中…");
     expect(add()).toBeNull();
     await act(async () => fail());
-    expect(panel.querySelector('[role="alert"]')?.textContent).toBe("暂不可用");
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(add()).toBeNull();
-    await click(panel.querySelector<HTMLButtonElement>(".webhook-load-error button")!);
+    await act(async () => window.dispatchEvent(new Event("online")));
     expect(add()?.textContent).toBe("添加");
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => window.dispatchEvent(new Event("offline")));
@@ -4754,11 +4755,12 @@ describe("tasks and workspace configuration",()=>{
     state.tasks=[];
     if(!closed)state.task_history=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
-    vi.spyOn(api,"listWorkspaceTasks").mockRejectedValueOnce(Error("unavailable"));
+    vi.spyOn(api,"listWorkspaceTasks").mockRejectedValueOnce({status:502});
     await render();await click(titleButton("任务"));
     const view=host.querySelector(".workspace-tasks")!;
     expect(view.querySelector(".river-empty")).toBeNull();
-    await click(button(view,"无法加载任务，重试"));
+    expect(view.textContent).not.toContain("重试");
+    await act(async()=>window.dispatchEvent(new Event("online")));
     expect(view.querySelector('[data-scene="summit"] h3')?.textContent).toBe(closed?"暂无未完成的任务":"暂无任务");
     await typeText(view.querySelector("input")!,"T-9999");
     expect(view.querySelector('[data-scene="drift"] h3')?.textContent).toBe("没有匹配的任务");

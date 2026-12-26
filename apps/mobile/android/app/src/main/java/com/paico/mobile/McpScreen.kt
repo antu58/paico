@@ -239,7 +239,7 @@ private fun McpDetails(model: AppModel, row: McpServer, idle: Boolean, stale: Bo
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(toolCount(row, model), Modifier.weight(1f).padding(start = 12.dp), color = linear.secondary)
-        TextButton(refresh, Modifier.testTag("mcp-refresh"), enabled = idle) { Text(model.t("刷新", "Refresh")) }
+        TextButton(refresh, Modifier.testTag("mcp-refresh"), enabled = idle) { Text(model.t("检测可用工具", "Discover tools")) }
     }
     if (stale) Text(model.t("刷新失败，显示上次同步的工具。", "Refresh failed. Showing the last synced tools."),
         Modifier.testTag("mcp-stale"), color = linear.secondary)

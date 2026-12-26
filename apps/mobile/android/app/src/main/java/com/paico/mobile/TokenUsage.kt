@@ -65,14 +65,13 @@ internal fun TokenUsageScreen(model: AppModel, back: () -> Unit) {
     val t = model::t
     val owner = model.workspace.account?.user_id ?: return
     var days by remember(owner) { mutableIntStateOf(1) }
-    var retry by remember { mutableIntStateOf(0) }
     var data by remember(owner, days) { mutableStateOf<TokenUsage?>(null) }
     var failed by remember(owner, days) { mutableStateOf(false) }
-    LaunchedEffect(owner, days, retry, model.usageRefresh, model.foreground) {
-        if (!model.foreground) return@LaunchedEffect
+    LaunchedEffect(owner, days, model.usageRefresh, model.foreground, model.toolNetworkAvailable) {
+        if (!model.foreground || !model.toolNetworkAvailable) return@LaunchedEffect
         failed = false
         try {
-            val result = model.tokenUsage(days)
+            val result = recoverMobileRead { model.tokenUsage(days) }
             coroutineContext.ensureActive()
             data = result
         } catch (e: CancellationException) { throw e }
@@ -93,7 +92,7 @@ internal fun TokenUsageScreen(model: AppModel, back: () -> Unit) {
             }
             val usage = data
             when {
-                failed -> TextButton(onClick = { retry++ }) { Text(t("加载失败，重试", "Could not load usage. Retry")) }
+                failed -> Text(t("暂时无法加载", "Usage unavailable"), color = linear.secondary)
                 usage == null -> CircularProgressIndicator()
                 usage.total_tokens == null -> Text(t("暂无 Token 用量记录", "No token usage reported"), color = linear.secondary)
                 else -> {

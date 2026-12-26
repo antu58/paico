@@ -537,7 +537,6 @@ internal fun AllTasksScreen(model: AppModel) {
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
 
-    var retries by remember { mutableIntStateOf(0) }
     val open = model.workspace.tasks
     val openIDs = open.mapTo(HashSet()) { it.id }
     val focus = LocalFocusManager.current
@@ -549,13 +548,14 @@ internal fun AllTasksScreen(model: AppModel) {
         else -> null
     }
     val revision = model.taskHistoryRevision
-    var remote by remember(status, revision, retries) { mutableStateOf<List<Task>?>(null) }
-    var error by remember(status, revision, retries) { mutableStateOf(false) }
-    LaunchedEffect(status, revision, retries) {
-        if (status == null) return@LaunchedEffect
-        try { remote = model.loadTasks(status) }
+    var remote by remember(model.workspaceAccount, status) { mutableStateOf<List<Task>?>(null) }
+    var error by remember(status, revision) { mutableStateOf(false) }
+    LaunchedEffect(model.workspaceAccount, status, revision, model.foreground, model.toolNetworkAvailable) {
+        if (status == null || !model.foreground || !model.toolNetworkAvailable) return@LaunchedEffect
+        error = false
+        try { remote = recoverMobileRead { model.loadTasks(status) } }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = true }
+        catch (_: Exception) { error = remote == null }
     }
     val rows = (remote ?: open).filter {
         filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
@@ -595,7 +595,7 @@ internal fun AllTasksScreen(model: AppModel) {
                 }
             }
             when {
-                error -> LinearTextButton(onClick = { retries++ }) { Text(model.t("无法加载任务，重试", "Couldn't load tasks. Retry")) }
+                error -> Text(model.t("无法加载任务", "Couldn't load tasks"), color = linear.muted)
                 status != null && remote == null -> LinearProgressBar()
                 rows.isEmpty() && status == "all" -> RiverEmpty(model, River.Summit,
                     if (remote.isNullOrEmpty()) model.t("暂无任务", "No tasks yet")

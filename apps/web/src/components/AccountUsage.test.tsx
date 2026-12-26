@@ -109,6 +109,17 @@ it("retains a stable mounted view, pauses new reads, merges flights and isolates
   expect(host.querySelector(".usage-card")).toBe(entry);
 });
 
+it("retains a successful reading across a 502 and wakes on reconnect", async () => {
+  const input = source(), session = createUsageSession(input);
+  await draw(session);
+  input.summary.mockRejectedValueOnce({status:502}).mockResolvedValueOnce({used:7,limit:null});
+  await act(async () => session.invalidate());
+  expect(host.textContent).toContain("累计已用 0");
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(host.textContent).toContain("累计已用 7");
+  expect(input.summary).toHaveBeenCalledTimes(3);
+});
+
 it("never reuses data or a dialog after revoke, late completion or a new login", async () => {
   const input = source(), session = createUsageSession(input);
   let finish!: (rows: ModelUsage[]) => void;

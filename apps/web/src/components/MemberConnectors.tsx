@@ -1,3 +1,4 @@
+import { recoverRead } from "../api/recoverRead";
 import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Plus, Send, Trash2, Webhook, Zap } from "lucide-react";
@@ -166,25 +167,15 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
   const [loading, setLoading] = useState(!snapshot?.length);
   const [dialog, setDialog] = useState<Dialog>();
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const revision = useRef(0), locked = useRef(false), mounted = useRef(true);
+  const [loadError, setLoadError] = useState(false);
+  const locked = useRef(false), mounted = useRef(true);
   useEffect(() => {mounted.current = true; return () => {mounted.current = false;};}, []);
-  async function reload() {
-    const version = ++revision.current;
-    if (loadError && !rows.length) setLoading(true);
-    try {
-      const list = await api.listBotConnectors(botId);
-      if (mounted.current && version === revision.current) {setRows(list); setLoadError("");}
-    } catch (e) {
-      if (mounted.current && version === revision.current) setLoadError(failure(e, lang));
-    } finally {
-      if (mounted.current && version === revision.current) setLoading(false);
-    }
-  }
   useEffect(() => {
-    if (!locked.current && !unavailable) void reload();
-    return () => {revision.current++;};
-  }, [api, botId, syncVersion, lang, unavailable]);
+    if (busy || unavailable) return;
+    return recoverRead(() => api.listBotConnectors(botId), list => {
+      setRows(list); setLoadError(false); setLoading(false);
+    }, () => { setLoadError(true); setLoading(false); });
+  }, [api, botId, syncVersion, busy, unavailable]);
   // The trigger may still be disabled when a save closes the form. Remember
   // the original menu across the one-time result and restore it after unlock.
   const opener = useRef<HTMLElement | null>(null);
@@ -199,12 +190,12 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
   }, [dialog, busy]);
   async function run(action: () => Promise<void>) {
     if (locked.current || unavailable) return;
-    locked.current = true; revision.current++; setBusy(true);
+    locked.current = true; setBusy(true);
     try {await action();}
     catch (e) {if (mounted.current) toast(failure(e, lang), {tone:"error"});}
     finally {
       locked.current = false;
-      if (mounted.current) {setBusy(false); void reload();}
+      if (mounted.current) setBusy(false);
     }
   }
   function put(result: MemberConnectorResult) {
@@ -229,10 +220,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
   const row = dialog && "id" in dialog ? rows.find(c => c.id === dialog.id) : undefined;
   const saving = busy || Boolean(unavailable);
   const status = unavailable || (loading ? t("加载中…", "Loading…") : "");
-  const error = loadError && <div className="webhook-load-error">
-    <small role="alert">{rows.length ? loadError : t("暂不可用", "Unavailable")}</small>
-    <button className="text-button" onClick={() => void reload()}>{t("重试", "Retry")}</button>
-  </div>;
+  const error = loadError && <small className="muted" role="alert">{t("暂不可用", "Unavailable")}</small>;
   const add = <ConnectorMenu label={t("添加连接器", "Add connector")} disabled={saving}
     items={Object.entries(channels).map(([id, Icon]) => {
       const channel = id as ConnectorKind;
@@ -241,7 +229,6 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
     })}><Plus size={16}/>{(phone || !rows.length) && t("添加","Add")}</ConnectorMenu>;
   const section = <Section title={t("连接器", "Connectors")} action={rows.length ? add :
     status ? <span className="muted">{status}</span> : error || add}>
-    {!!rows.length && error}
     {!!rows.length && <div className="member-connectors">{rows.map(c => {
       const status = states[c.enabled ? c.status : "disabled"] || states.disconnected;
       const items: MenuItem[] = [

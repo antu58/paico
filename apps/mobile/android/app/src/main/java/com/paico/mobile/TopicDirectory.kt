@@ -115,13 +115,13 @@ internal class TopicDirectory(private val model: AppModel) {
         } }
     }
 
-    fun load(bot: String, archived: Boolean = false, next: Boolean = false, retry: Boolean = false) {
+    fun load(bot: String, archived: Boolean = false, next: Boolean = false) {
         val repo = model.activeRepository ?: return
         val owner = model.workspaceAccount ?: return
         val key = key(bot, archived)
         val old = pages[key]
         val stamp = revision(bot)
-        if (next && old?.more != true || !next && !retry && old?.revision == stamp) return
+        if (next && old?.more != true || !next && old?.revision == stamp) return
         if (jobs[key]?.isActive == true) return
         val offset = if (next && old?.revision == stamp) old.ids.size else 0
         val status = if (archived) "archived" else "active"
@@ -131,9 +131,11 @@ internal class TopicDirectory(private val model: AppModel) {
         jobs[key] = model.viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 delay(80)
-                val page = permits.withPermit {
-                    if (!current(repo, owner, bot) || stamp != revision(bot)) return@launch
-                    repo.topicPage(owner.user_id, bot, status, limit, offset)
+                val page = recoverMobileRead {
+                    permits.withPermit {
+                        if (!current(repo, owner, bot) || stamp != revision(bot) || !model.foreground) throw CancellationException()
+                        repo.topicPage(owner.user_id, bot, status, limit, offset)
+                    }
                 }
                 if (!current(repo, owner, bot) || stamp != revision(bot)) return@launch
                 val previous = if (offset == 0) emptyList() else old!!.ids

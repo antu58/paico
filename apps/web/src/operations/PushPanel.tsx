@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Modal } from "../components/overlays";
 import { t, type PanelProps } from "./api";
-import { Button, Field, PageHeader, Refresh, ResponsiveTable, Status, Switch } from "./ui";
+import { Button, Field, PageHeader, usePanelRead, ResponsiveTable, Status, Switch } from "./ui";
 
 const path = "/push/v1/admin/apps/skiff/channels";
 const channels = [
@@ -24,19 +24,13 @@ interface Config {
 }
 export function PushPanel({client, notify, onError}: PanelProps) {
   const [configs, setConfigs] = useState<Config[]>();
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<typeof channels[number]>();
   const [enabled, setEnabled] = useState(false);
   const [environment, setEnvironment] = useState<"production" | "sandbox">("production");
   const environments = {production: t("生产环境", "Production"), sandbox: t("沙箱环境", "Sandbox")};
   const [clearSandbox, setClearSandbox] = useState(false);
-  const load = useCallback(async () => {
-    setBusy(true);
-    try { setConfigs((await client.request<{channels: Config[]}>(path)).channels || []); }
-    catch (error) { onError(error); }
-    finally { setBusy(false); }
-  }, [client, onError]);
-  useEffect(() => { void load(); }, [load]);
+  usePanelRead<{channels: Config[]}>(client, path, data => setConfigs(data.channels || []), onError, busy, !!editing);
   const config = configs?.find(row => row.channel === editing?.key);
   async function save(data: FormData) {
     if (!editing || busy) return;
@@ -50,13 +44,13 @@ export function PushPanel({client, notify, onError}: PanelProps) {
         enabled, environment: editing.key === "apns" ? environment : config?.environment || "production",
         public_config, credentials, clear_sandbox_credentials: clearSandbox,
       })});
-      setEditing(undefined); notify(t("已保存", "Saved")); await load();
+      setEditing(undefined); notify(t("已保存", "Saved"));
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   }
   const headers = [t("通道", "Channel"), t("凭据", "Credentials"), t("环境", "Environment"), t("状态", "Status"), t("操作", "Actions")];
   return <>
-    <PageHeader loading={busy} title={t("消息推送", "Push notifications")} actions={<Refresh disabled={busy} onClick={() => void load()} />} />
+    <PageHeader loading={busy || !configs} title={t("消息推送", "Push notifications")} />
     <ResponsiveTable headers={headers}>{channels.map(channel => {
       const row = configs?.find(item => item.channel === channel.key);
       return <tr key={channel.key}><td data-label={headers[0]}>{channel.name}</td>

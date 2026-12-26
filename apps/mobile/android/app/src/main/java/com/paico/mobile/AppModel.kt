@@ -1503,7 +1503,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             canvasFor(viewedConversation)?.invalidate(event)
                             return@subscribe
                         }
-                        if (event?.type == "cloud_storage.updated" || event?.type == "token_usage.updated") return@subscribe
+                        if (event?.type == "token_usage.updated") { usageRefresh++; return@subscribe }
+                        if (event?.type == "cloud_storage.updated") return@subscribe
                         event?.let(::receiveNotification)
                         event?.let(::receiveRuntimeActivity)
                         topics.receive(event)

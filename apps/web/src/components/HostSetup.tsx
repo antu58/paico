@@ -101,7 +101,6 @@ function ToolboxRows({lang,node,user,toggle,enabled,signIn}:Toolbox & {lang:Lang
   const zh=lang==="zh";
   const local = user && node.owned && node.local && !node.ephemeral && node.supports_agents && node.online;
   const toolbox = useToolbox(local ? node : undefined, user, !!local);
-  const [retrying,retry]=useState(false);
   const blocked=!local || !enabled || toolbox.failed || toolbox.waiting;
   return <>
       <p>{zh ? "请在工具箱启用至少一个支持对话的智能体并登录。" : "Enable at least one chat-capable agent in the toolbox and sign in to it."}</p>
@@ -115,12 +114,6 @@ function ToolboxRows({lang,node,user,toggle,enabled,signIn}:Toolbox & {lang:Lang
       </div>}
       {!local ? <p role="status">{zh?"等待连接…":"Waiting for connection…"}</p> :
         toolbox.waiting ? <p role="status">{zh?"正在检查智能体…":"Checking agents…"}</p> :
-        (toolbox.failed || !toolbox.rows?.length) && <>
-          <p role="status">{zh?"暂未获取智能体状态":"Agent status is unavailable"}</p>
-          <button className="secondary" disabled={!enabled || retrying} onClick={async()=>{
-            retry(true);
-            try {await toolbox.refresh.current();} finally {retry(false);}
-          }}>{zh?"重试":"Retry"}</button>
-        </>}
+        !toolbox.rows?.length && <p role="status">{zh?"暂未获取智能体状态":"Agent status is unavailable"}</p>}
   </>;
 }

@@ -1,5 +1,6 @@
 import { useCopyText } from "./useCopyText";
 import { useToast } from "./Toast";
+import { recoverRead } from "../api/recoverRead";
 import { useEffect, useState, useRef } from "react";
 import { Copy, Trash2, ExternalLink, ChevronRight } from "lucide-react";
 import { Modal, Field } from "./ui";
@@ -64,11 +65,15 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
   const [contact,setContact]=useState<{kind:Contact;action:"bind"|"unbind"}>();
   const [action,setAction]=useState<"signOut"|"delete">(),[create,setCreate]=useState(false),[revoke,setRevoke]=useState<PersonalToken>();
   const [secret,setSecret]=useState(""),[reauth,setReauth]=useState<{receipt:CodeReceipt;replay:()=>Promise<void>}>();
-  const {busy,error,run}=useAction(t);
-  const loadProfile=async()=>{const p=await request<AccountProfile>("/api/me");setProfile(p);setName(p.name);updated?.(p);};
+  const {busy,error,run,setError}=useAction(t);
   const loadTokens=async()=>{const data=await request<{personal_access_tokens:PersonalToken[]}>("/api/me/personal-access-tokens");setTokens(data.personal_access_tokens||[]);};
-  const load = async () => { await loadProfile(); await loadTokens(); };
-  useEffect(()=>{void run(load);},[]);
+  useEffect(()=>recoverRead(async () => {
+    const profile = await request<AccountProfile>("/api/me");
+    const data = await request<{personal_access_tokens:PersonalToken[]}>("/api/me/personal-access-tokens");
+    return {profile, tokens:data.personal_access_tokens || []};
+  }, ({profile,tokens})=>{
+    setProfile(profile);setName(profile.name);updated?.(profile);setTokens(tokens);
+  }, e=>setError(message(e,t))),[]);
   const saved=(p:AccountProfile)=>{setProfile(p);setName(p.name);updated?.(p);setToast(t("已保存","Saved"));};
   async function patOperation(operation:()=>Promise<void>) {
     try{await operation();}catch(e){
@@ -116,7 +121,7 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
           })}
         </div>
         {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
-      </> : busy && <p className="muted">{t("加载中…","Loading…")}</p>}
+      </> : !error && <p className="muted">{t("加载中…","Loading…")}</p>}
       <button className="profile-card profile-signout" onClick={()=>setAction("signOut")}>{t("退出登录","Sign Out")}</button>
       {profile && <>
         <header className="account-content-heading"><h3>{t("个人访问令牌","Personal access tokens")}</h3>
@@ -143,7 +148,6 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
         </div>
       </>}
       <ErrorLine error={error}/>
-      {error&&<button className="secondary" disabled={busy} onClick={()=>void run(profile ? loadTokens : load)}>{t("重试","Retry")}</button>}
       {profile && <div className="account-delete-row"><button onClick={()=>setAction("delete")}>{t("注销账号","Delete Account")}</button></div>}
     </section>
     {editing && profile && <Modal title={t("修改昵称","Edit nickname")} closeLabel={t("关闭","Close")} close={()=>setEditing(false)}

@@ -69,7 +69,7 @@ async function run(){
         await screen.waitFor();
         assert.equal(await page.locator(".login-screen").count(),0);
         assert.equal(await page.evaluate(()=>window.sawLogin),false);
-        await screen.getByRole("button",{name:lang==="zh"?"立即重试":"Retry now"}).waitFor();
+        assert.equal(await screen.locator(".offline-connection button").count(),0);
         assert.equal(workspaceRequests,0);
         assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
         const bounds=await screen.locator(".offline-connection").boundingBox();
@@ -81,18 +81,18 @@ async function run(){
           await screen.locator(".rail").getByRole("button",{name:lang==="zh"?"设备":"Devices",exact:true}).click();
           await screen.locator(".device-node-card").getByText("MacBook Pro",{exact:true}).waitFor();
           await screen.locator(".device-node-card").first().click();
-          await screen.getByRole("button",{name:lang==="zh"?"启用智能体":"Enable agent"}).click();
-          const dialog=page.getByRole("dialog");
-          await dialog.getByText(/设备离线|Reconnect the device/).waitFor();
-          assert.doesNotMatch(await dialog.innerText(),/扫描|Rescan|Not scanned/);
+          const detail=screen.locator(".node-detail-main");
+          await detail.waitFor();
+          assert.equal(await detail.locator(".node-add-agent").count(),0);
+          assert.doesNotMatch(await detail.innerText(),/扫描|Rescan|Not scanned|刷新|重试|Refresh|Retry/);
           assert.equal(await page.evaluate(()=>!!window.unexpectedRead),false);
           await page.screenshot({path:join(out,`offline-agents-${theme}-${lang}-${width}.png`),animations:"disabled"});
-          await page.keyboard.press("Escape");
         }
+        const stream=page.waitForRequest(request=>request.url().endsWith("/notifications/stream"));
         networkReady=true;
         await page.evaluate(()=>{window.fixtureOnline=true;window.dispatchEvent(new Event("online"));});
         await page.locator('[data-auth-state="signed-in"][data-connection-state="online"]').waitFor();
-        await page.waitForRequest(request=>request.url().endsWith("/notifications/stream")).catch(()=>{});
+        await stream;
         assert.ok(workspaceRequests>=1);
         assert.ok(streamRequests>=1);
         assert.equal(await page.locator(".offline-connection").count(),0);

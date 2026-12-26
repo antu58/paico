@@ -115,8 +115,11 @@ async function operations(ctx, link) {
   ]) {
     const loaded = () => page.waitForResponse(r => new URL(r.url()).pathname === path && r.status() === 200);
     if (id !== "users") await Promise.all([loaded(), page.locator(`nav a[href="#${id}-panel"]`).click()]);
-    await Promise.all([loaded(), page.getByRole("button", {name:"刷新",exact:true}).click()]);
-    await page.locator(".ops-heading button:not(:disabled)").first().waitFor();
+    const ready = page.locator('.ops-heading[aria-busy="false"]');
+    await ready.waitFor();
+    if (await page.getByRole("button", {name:"刷新",exact:true}).count()) throw Error("Manual refresh");
+    await Promise.all([loaded(), page.evaluate(() => window.dispatchEvent(new Event("focus")))]);
+    await ready.waitFor();
     await shot(page, id);
     console.log("PASS", id, "loaded and refreshed");
   }

@@ -42,9 +42,15 @@ class AccountUsageTest {
         assertEquals(1, read.result!!.getOrThrow())
         assertEquals(30, other.result!!.getOrThrow())
         val failed = UsageRead<Int>()
-        repeat(3) { failed.load(this, { true }) { calls++; error("unavailable") } }
-        assertEquals(2, calls)
-        assertTrue(failed.result!!.isFailure)
+        repeat(3) { failed.load(this, { true }) {
+            if (++calls == 2) throw ApiFailure(502)
+            if (calls == 3) throw java.io.IOException()
+            7
+        } }
+        assertNull(failed.result)
+        withTimeout(5000) { while (failed.result == null) delay(10) }
+        assertEquals(7, failed.result!!.getOrThrow())
+        assertEquals(4, calls)
     }
 
     @Test fun cacheFollowsLoginAndCancelsOnRevocation() = runBlocking {

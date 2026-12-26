@@ -1,12 +1,13 @@
 import type { UserRowAction } from "../components/HostExtensions";
 import { currentLanguage } from "../preferences";
 import { useCopyText } from "../components/useCopyText";
+import { recoverRead } from "../api/recoverRead";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, Plus, Search } from "lucide-react";
 import type { PersonalToken } from "../api/account";
 import { Modal, Popover } from "../components/overlays";
-import { AccountError, resourcePath, t, writeJSON, type PanelProps, type Profile } from "./api";
-import { Button, ConfirmDialog, Field, PageHeader, Refresh, ResponsiveTable, Status, EmptyList, formatDate } from "./ui";
+import { resourcePath, t, writeJSON, type PanelProps, type Profile } from "./api";
+import { Button, ConfirmDialog, Field, PageHeader, usePanelRead, ResponsiveTable, Status, EmptyList, formatDate } from "./ui";
 
 const path = "/admin/users";
 const limit = 20;
@@ -70,7 +71,9 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
 }) {
   const [page, setPage] = useState({users: [] as Profile[], total: 0, offset: 0});
   const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState(true);
+  const [writing, setWriting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const busy = writing || loading;
   const [create, setCreate] = useState(false);
   const [selection, select] = useState<Selection>();
   const action = rowActions?.find(a => a.id === selection?.action);
@@ -91,17 +94,13 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
   }, [selection, action, closeAction]);
   const [target, setTarget] = useState<Change>();
   const [tokenUser, setTokenUser] = useState<Profile>();
-  const load = useCallback(async (offset: number) => {
-    setBusy(true);
-    try {
-      setPage(await client.request<typeof page>(`${path}?limit=${limit}&offset=${offset}`));
-    } catch (error) { onError(error); }
-    finally { setBusy(false); }
-  }, [client, onError]);
-  useEffect(() => { void load(0); }, [load]);
+  const [offset, setOffset] = useState(0);
+  usePanelRead<typeof page>(client, `${path}?limit=${limit}&offset=${offset}`, data => {
+    setPage(data); setLoading(false);
+  }, error => { setLoading(false); onError(error); }, writing, Boolean(create || selection || target || tokenUser));
   async function save(id: string, data: object) {
     if (busy) return;
-    setBusy(true);
+    setWriting(true);
     try {
       const updated = await writeJSON<Profile>(client, path, id, data);
       if (id && updated?.id === id) {
@@ -109,13 +108,9 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
       }
       setCreate(false);
       notify(id ? t("账号已更新", "Account updated") : t("账号已开通", "Account created"));
-      if (!id) setQuery("");
-      await load(id ? page.offset : 0);
-    } catch (error) {
-      onError(error);
-      // Session revocation can fail after a write. Reconcile without guessing the role.
-      if (id && (!(error instanceof AccountError) || error.status === 409 || error.status >= 500)) await load(page.offset);
-    } finally { setTarget(undefined); setBusy(false); }
+      if (!id) { setQuery(""); setOffset(0); }
+    } catch (error) { onError(error); }
+    finally { setTarget(undefined); setWriting(false); }
   }
   const add = t("开通账号", "Create account");
   const search = t("搜索本页姓名或联系方式", "Search this page by name or contact");
@@ -128,7 +123,6 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
     <PageHeader loading={busy} title={t("用户管理", "Users")} actions={<>
       <label className="task-search"><Search aria-hidden /><input type="search" placeholder={search} aria-label={search}
         value={query} onChange={event=>setQuery(event.target.value)} /></label>
-      <Refresh disabled={busy} onClick={() => void load(page.offset)} />
       <Button appearance="primary" icon={<Plus />} disabled={busy && !create} onClick={() => setCreate(true)}>{add}</Button>
     </>} />
     {users.length ? <ResponsiveTable headers={headers}>{users.map(user => {
@@ -148,9 +142,9 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
       </tr>;
     })}</ResponsiveTable> : <EmptyList loading={busy} text={term ? t("本页没有匹配的用户", "No matches on this page") : t("暂无用户", "No users")} />}
     {page.total > limit && <div className="ops-pages">
-      <Button disabled={!page.offset || busy} onClick={() => {setQuery(""); void load(page.offset - limit);}}>{t("上一页", "Previous")}</Button>
+      <Button disabled={!page.offset || busy} onClick={() => {setQuery(""); setOffset(page.offset - limit);}}>{t("上一页", "Previous")}</Button>
       {1 + page.offset / limit} / {Math.ceil(page.total / limit)}
-      <Button disabled={page.offset + limit >= page.total || busy} onClick={() => {setQuery(""); void load(page.offset + limit);}}>{t("下一页", "Next")}</Button>
+      <Button disabled={page.offset + limit >= page.total || busy} onClick={() => {setQuery(""); setOffset(page.offset + limit);}}>{t("下一页", "Next")}</Button>
     </div>}
   </>;
   return <>
@@ -189,11 +183,9 @@ function UserTokens({user, client, notify, onError, close}: PanelProps & {user: 
     catch (error) { onError(error); }
     finally { setBusy(false); }
   }, [onError]);
-  const load = useCallback(() => run(async () => {
-    const data = await client.request<{personal_access_tokens: PersonalToken[]}>(url);
-    setTokens(data.personal_access_tokens);
-  }), [client, url, run]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => recoverRead(signal => client.request<{personal_access_tokens: PersonalToken[]}>(url, {signal}),
+    data => { setTokens(data.personal_access_tokens); setBusy(false); },
+    error => { onError(error); setBusy(false); }), [client, url, onError]);
 
   const owner = user.email || user.phone || user.name;
   const title = `${t("个人访问令牌", "Personal access tokens")} · ${owner}`;
@@ -201,7 +193,7 @@ function UserTokens({user, client, notify, onError, close}: PanelProps & {user: 
   const modal = {className: "ops-modal", closeLabel: t("关闭", "Close")};
   const never = t("长期有效", "Never");
   if (!tokens) return <Modal {...modal} title={title} close={close}>
-    {busy ? <p role="status">{t("加载中…", "Loading…")}</p> : <Button onClick={load}>{t("重试", "Retry")}</Button>}
+    {busy ? <p role="status">{t("加载中…", "Loading…")}</p> : <p role="alert">{t("暂不可用", "Unavailable")}</p>}
   </Modal>;
   if (revoke) return <ConfirmDialog open busy={busy} title={t("撤销令牌", "Revoke token")} confirmLabel={t("确认撤销", "Revoke")}
     detail={t(`撤销后，使用「${revoke.name}」的应用将无法继续访问。`, `Apps using “${revoke.name}” will no longer have access.`)}

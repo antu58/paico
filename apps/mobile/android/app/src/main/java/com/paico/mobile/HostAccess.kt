@@ -59,7 +59,7 @@ internal fun HostAccessGuide(
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val attached = sync.baseline?.nodes?.values.orEmpty().filter { it.attached && it.owned }
                         val hint = when {
-                            refreshFailed && sync.deviceDisplay == null -> t("无法获取设备状态", "Couldn’t check device status")
+                            refreshFailed && !refreshing && sync.deviceDisplay == null -> t("无法获取设备状态", "Couldn’t check device status")
                             sync.awaitingAcquisition -> t("正在接入设备…", "Connecting your device…")
                             !guided -> null
                             attached.isEmpty() -> t("接入一台设备后，就能创建第一位派派。", "Connect a device to create your first Pai.")
@@ -80,7 +80,6 @@ internal fun HostAccessGuide(
                         } else {
                             HostSteps(english, server == true)
                         }
-                        if (refreshFailed && sync.deviceDisplay == null) LinearSecondaryButton(refresh, enabled = !refreshing) { Text(t("重试", "Retry")) }
                     }
                 }
             }

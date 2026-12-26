@@ -115,7 +115,8 @@ it("blocks self changes and protects a sole enabled admin only on a complete ros
   const users = [{...admin, id:"other"}, {...admin, disabled:true}];
   for (const total of [2, 24]) {
     fetcher.mockResolvedValueOnce(Response.json({users, total, offset:0}));
-    await click(".ops-refresh");
+    expect(host.querySelector(".ops-refresh")).toBeNull();
+    await act(async () => window.dispatchEvent(new Event("focus")));
     await more(1);
     expect(items().map(b => b.disabled)).toEqual([total === 2, false, total === 2]);
     await more(1);

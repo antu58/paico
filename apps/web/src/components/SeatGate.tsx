@@ -128,7 +128,7 @@ export function SeatGate({seat,lang,subscription:Subscription,swap,cancel,refres
   }
   const actions=<footer className="seat-actions">
     {busy==="retry"?<p role="alert">{t("取消登录失败，请重试。","Could not cancel sign-in. Please try again.")}</p>:
-      error&&!busy&&<button onClick={refresh}>{t("暂时无法更新，点击重试","Could not update. Try again")}</button>}
+      error&&!busy&&<p role="status">{t("暂时无法更新","Could not update")}</p>}
     {!seat.waiting&&!list&&!cancelling&&<>
       {Subscription&&<button ref={planButton} className="seat-primary" onClick={()=>navigate("plan")}>{t("升级套餐","Upgrade plan")}</button>}
       <button ref={homeButton} className={Subscription?"seat-secondary":"seat-primary"} onClick={()=>navigate("list")}>
@@ -158,7 +158,7 @@ export function SeatGate({seat,lang,subscription:Subscription,swap,cancel,refres
       <div className="seat-list" role="region" aria-label={t("可退出的设备","Signed-in devices")}>
         {group(true,t("推荐退出","Recommended"))}
         {group(false,t("其他设备","Other devices"))}
-        {!seat.devices.length&&!error&&!busy&&<button onClick={refresh}>{t("暂无可退出的设备，刷新","No available devices. Refresh")}</button>}
+        {!seat.devices.length&&!error&&!busy&&<p role="status">{t("暂无可退出的设备","No available devices")}</p>}
       </div>
       {actions}
       {chosen&&<Modal className="seat-confirm" title={t("确认退出设备","Sign out device?")} close={back} closeLabel={t("关闭","Close")}

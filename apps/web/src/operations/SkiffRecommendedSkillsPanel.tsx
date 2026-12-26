@@ -1,8 +1,8 @@
 import { Plus, Upload, Pencil } from "lucide-react";
 import { Modal } from "../components/overlays";
-import { Button, Switch, Field, Refresh, PageHeader, ResponsiveTable, Status, PaginatedList, ConfirmDialog } from "./ui";
+import { Button, Switch, Field, usePanelRead, PageHeader, ResponsiveTable, Status, PaginatedList, ConfirmDialog } from "./ui";
 import type { PanelProps } from "./api";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { t, ADMIN_SKILLS, commaList, resourcePath, writeJSON } from "./api";
 
 type Scope = "bot" | "worker" | "both";
@@ -96,15 +96,10 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
   const fileInput = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const payload = await client.request<Skill[] | { skills: Skill[] }>(ADMIN_SKILLS);
-      setSkills(Array.isArray(payload) ? payload : payload.skills || []);
-    } catch (error) { onError(error); }
-    finally { setLoading(false); }
-  }, [client, onError]);
-  useEffect(() => { void load(); }, [load]);
+  usePanelRead<Skill[] | {skills: Skill[]}>(client, ADMIN_SKILLS, payload => {
+    setSkills(Array.isArray(payload) ? payload : payload.skills || []);
+    setLoading(false);
+  }, error => { setLoading(false); onError(error); }, busy, Boolean(form || importForm || deleteTarget));
 
   function change<K extends keyof SkillForm>(key: K, value: SkillForm[K]) {
     setForm(current => current ? { ...current, [key]: value } : current);
@@ -131,7 +126,7 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
   async function mutate(action: () => Promise<unknown>, close?: () => void, message = t("已保存", "Saved")) {
     if (busy) return;
     setBusy(true);
-    try { await action(); close?.(); await load(); notify(message); }
+    try { await action(); close?.(); notify(message); }
     catch (error) { onError(error); }
     finally { setBusy(false); }
   }
@@ -166,7 +161,6 @@ export function SkiffRecommendedSkillsPanel({ client, notify, onError }: PanelPr
 
   return <>
     <PaginatedList items={skills} loading={loading} label={t("推荐技能列表", "Recommended skills")} emptyText={t("暂无推荐技能", "No recommended skills")} header={<PageHeader title={t("推荐技能", "Recommended skills")} loading={loading} actions={<>
-      <Refresh onClick={() => void load()} disabled={loading || busy || Boolean(form || importForm || deleteTarget)} />
       <Button icon={<Upload />} onClick={() => { if (!busy) setImportForm(newImport()); }}>{t("上传 / 导入", "Import")}</Button>
       <Button appearance="primary" icon={<Plus />} onClick={() => { if (!busy) { setFilesTab(false); setExpandedFile(null); setForm(newSkill()); } }}>{t("新建推荐技能", "New skill")}</Button>
     </>} />}>

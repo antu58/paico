@@ -1,16 +1,41 @@
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { Inbox, LoaderCircle, RefreshCw } from "lucide-react";
+import { recoverRead } from "../api/recoverRead";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Inbox, LoaderCircle } from "lucide-react";
 import { Modal } from "../components/overlays";
 import { Toggle } from "../components/ui";
-import { t } from "./api";
+import { t, type AccountClient } from "./api";
 
 export function Button({appearance = "secondary", icon, children, className, ...props}: ButtonHTMLAttributes<HTMLButtonElement> & {
   appearance?: "quiet" | "primary" | "secondary" | "danger"; icon?: ReactNode;
 }) {
   return <button type="button" {...props} className={`${appearance === "quiet" ? "text-button" : appearance} ${className || ""}`}>{icon}{children}</button>;
 }
-export function Refresh(props: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return <Button {...props} className="ops-refresh" icon={<RefreshCw />} title={t("刷新", "Refresh")} aria-label={t("刷新", "Refresh")} />;
+// Only GET requests participate. Changing page or starting a write retires the old read.
+export function usePanelRead<T>(client: AccountClient, url: string, accept: (data:T) => void,
+  failed: (error:unknown) => void, writing: boolean, editing = false) {
+  const current = useRef({accept,failed,editing});
+  current.current = {accept,failed,editing};
+  useEffect(() => {
+    if (writing) return;
+    let cancel: (() => void) | undefined;
+    function load() {
+      if (cancel) return;
+      cancel = recoverRead(signal => client.request<T>(url, {signal}),
+        value => { cancel = undefined; current.current.accept(value); },
+        error => { cancel = undefined; current.current.failed(error); });
+    }
+    const resume = () => { if (!document.hidden && !current.current.editing) load(); };
+    load();
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      cancel?.();
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [client,url,writing]);
 }
 export function Switch({label, className, ...props}: {label?: string; className?: string; "aria-label"?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void}) {
   const toggle = <Toggle {...props} label={label || props["aria-label"]!} />;
@@ -22,7 +47,7 @@ export function Field({label, required, validationMessage, hint, children, class
   return <label className={`field ${className || ""}`}><span>{label}{required && " *"}</span>{children}
     {validationMessage ? <small role="alert" className="danger-text">{validationMessage}</small> : hint && <small>{hint}</small>}</label>;
 }
-export function PageHeader({title, description, actions, loading}: {title: string; description?: string; actions: ReactNode; loading?: boolean}) {
+export function PageHeader({title, description, actions, loading}: {title: string; description?: string; actions?: ReactNode; loading?: boolean}) {
   return <header className="ops-heading" aria-busy={loading}><div><h1>{title}</h1>{description && <small>{description}</small>}</div><div className="ops-actions">{actions}</div></header>;
 }
 export function Status({active, children}: {active: boolean; children: ReactNode}) {

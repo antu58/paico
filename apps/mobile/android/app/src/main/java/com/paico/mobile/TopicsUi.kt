@@ -33,9 +33,7 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
     val list = topics.list(bot, archived)
     when {
         key in topics.pending -> ActivitySpinner()
-        key in topics.failures -> LinearTextButton({ topics.load(bot, archived, retry = true) }) {
-            Text(model.t("加载失败，重试", "Couldn’t load. Retry"))
-        }
+        key in topics.failures && list == null -> Text(model.t("无法加载话题", "Couldn’t load topics"), color = linear.muted)
         list?.more == true -> LinearTextButton({ topics.load(bot, archived, next = true) }, Modifier.testTag("topic-more")) {
             Text(model.t("加载更多", "Load more"))
         }

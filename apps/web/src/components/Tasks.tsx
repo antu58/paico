@@ -1,3 +1,4 @@
+import { recoverRead } from "../api/recoverRead";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RiverEmpty } from "./RiverEmpty";
 import { ArrowLeft, Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, History } from "lucide-react";
@@ -244,7 +245,6 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
   const list = useRef<HTMLDivElement>(null);
   const historical = filter==="done" || filter==="canceled";
   const [history,setHistory] = useState<Task[]>(), [failed,setFailed] = useState(false);
-  const [retry,setRetry] = useState(0);
   const {tasks:open} = props.state;
   const needle = query.trim().toLowerCase();
   // An empty open projection alone cannot tell whether the workspace has older tasks.
@@ -258,13 +258,9 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
   }, [position, query, filter, loading]);
   useEffect(() => {
     if (!checkHistory) return;
-    const controller = new AbortController();
     setFailed(false);
-    listWorkspaceTasks(controller.signal).then(result => {
-      if (!controller.signal.aborted) setHistory(result.tasks.filter(task=>!active(task)));
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [checkHistory, listWorkspaceTasks, historyRevision, open, retry]);
+    return recoverRead(listWorkspaceTasks, result => setHistory(result.tasks.filter(task=>!active(task))), () => setFailed(true));
+  }, [checkHistory, listWorkspaceTasks, historyRevision, open]);
   const rows = historical ? (history ?? []).filter(t => t.status===filter && !open.some(row=>row.id===t.id))
     : open.filter(t => filter === "active" || groupOf(t)===filter);
   const tasks = rows.filter(t => [t.code,t.title].some(s => s?.toLowerCase().includes(needle)));
@@ -299,9 +295,7 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
       </div>
       <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
     </div>
-    {checkHistory && failed ? <button className="secondary" onClick={() => setRetry(v => v+1)}>
-      {zh ? "无法加载任务，重试" : "Could not load tasks. Retry"}
-    </button> : loading ? <p className="tasks-empty">{zh ? "加载中…" : "Loading…"}</p> :
+    {checkHistory && !history && failed ? <p className="tasks-empty">{zh ? "无法加载任务" : "Could not load tasks"}</p> : loading ? <p className="tasks-empty">{zh ? "加载中…" : "Loading…"}</p> :
     tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"}/> :
     !props.state.offline && (needle || filter!=="active"
       ? <RiverEmpty scene="drift" title={needle ? (zh?"没有匹配的任务":"No matching tasks") : (zh?"没有符合条件的任务":"No tasks match this filter")}>

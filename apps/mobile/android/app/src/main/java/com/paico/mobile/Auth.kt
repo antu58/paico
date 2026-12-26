@@ -169,6 +169,20 @@ internal fun suppressMobileError(failure: Throwable, foreground: Boolean, automa
     failure is kotlinx.coroutines.CancellationException ||
         (!foreground || automatic) && failure is IOException
 
+// Only idempotent reads owned by the visible page. Cancellation stops backoff.
+internal suspend fun <T> recoverMobileRead(read: suspend () -> T): T {
+    var wait = 1000L
+    while (true) {
+        try {
+            return read()
+        } catch (e: Exception) {
+            if (e !is IOException && !(e is ApiFailure && (e.status in 500..599 || e.status == 408 || e.status == 429))) throw e
+        }
+        kotlinx.coroutines.delay(wait)
+        wait = minOf(30000L, wait * 2)
+    }
+}
+
 /** Replay only reads, never a mutation whose first response might have been lost. */
 internal suspend fun <T> retryMobileRead(
     method: String, sessionRead: Boolean, foreground: () -> Boolean, request: suspend () -> T

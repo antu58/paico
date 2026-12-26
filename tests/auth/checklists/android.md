@@ -12,6 +12,8 @@
 
 ## Token 用量显示
 
+- [自动] `AccountUsageTest`：瞬时 502、断网按退避重读，失败不占用成功缓存；离开、撤权或切号不接收迟到读数。
+
 - [自动] `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest --tests com.paico.mobile.TokenUsageTest` 验证原数汇总、空值与溢出保护。999 保留整数，1000、1050、999949、999950、1050000 依次显示 1.0K、1.1K、999.9K、1.0M、1.1M，大值仍用 M。
 - [实拍复核] `HostFlowUiTest#accountUsage` 与 `TokenUsageUiTest#usage` 在手机和平板逐张核对中英文深浅主题，累计、周期总量、对话、执行、派派、设备和长模型名对应数字完整，额度不缩写。账号卡位于头像和手机「扩展」或平板「通用」之间，撤权后不留占位。
 

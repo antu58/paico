@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Pencil, Server, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, Pencil, Server, Plus, Scan, Trash2 } from "lucide-react";
 import { mcpEndpoint, mcpHeaders, mcpPatch, type McpClient, type McpInput, type McpServer } from "../api/mcp";
 import { Modal } from "./overlays";
 import { Toggle } from "./ui";
@@ -165,7 +165,7 @@ export function McpPage({client,lang,mobile,close,offlineNotice}:Props) {
             <button className="secondary ghost" disabled={busy||conflict} onClick={()=>void run(t("正在刷新…","Refreshing…"),()=>client.refresh(row.id),result=>{
               updated(result);
               show(t("工具已刷新","Tools refreshed"),{tone:"success"});
-            },row)}><RefreshCw size={15}/>{t("刷新","Refresh")}</button>
+            },row)}><Scan size={15}/>{t("检测可用工具","Discover tools")}</button>
           </div>
           {outdated(row) && <p className="mcp-stale">{t("刷新失败，显示上次同步的清单。","Refresh failed. Showing the last synced list.")}</p>}
           {row.tools.length?<ul className="profile-card mcp-tools">{row.tools.map(tool=><Tool key={tool.name} t={t} tool={tool}/>)}</ul>

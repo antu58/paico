@@ -24,7 +24,6 @@
 .ops-shell small, .ops-modal small, .user-contact { display: block; color: var(--muted); font-size: 12px; }
 .ops-shell button[aria-pressed=true], .ops-modal button[aria-pressed=true] { color: var(--accent-text); border-color: var(--accent); }
 .ops-shell :is(.secondary, .primary), .ops-modal :is(.secondary, .primary, .danger) { min-height: 36px; padding: 6px 11px; font-size: 13px; white-space: nowrap; }
-.ops-shell .ops-refresh { width: 36px; padding-inline: 0; }
 .ops-shell button:enabled:active, .ops-modal button:enabled:active { opacity: .78; }
 .ops-shell .text-button, .ops-modal .text-button { font-size: 13px; min-height: 32px; padding-inline: 5px; border-radius: 6px; }
 .ops-shell .text-button:enabled:hover, .ops-modal .text-button:enabled:hover { background: var(--hover); }
@@ -67,7 +66,7 @@
 .ops-empty svg { width: 26px; height: 26px; stroke-width: 1.5; }
 @keyframes ops-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: no-preference) {
-  .ops-heading[aria-busy=true] .ops-refresh svg, .ops-empty[aria-busy=true] svg { animation: ops-spin 1s linear infinite; }
+  .ops-empty[aria-busy=true] svg { animation: ops-spin 1s linear infinite; }
 }
 .ops-strong { font-weight: 550; }
 .ops-modal .dialog-form .field { min-width: 0; margin: 0; }
@@ -135,7 +134,6 @@
   .ops-heading { gap: 10px; margin-bottom: 16px; }
   .ops-heading h1 { font-size: 19px; }
   .ops-shell :is(.secondary, .primary, .text-button), .ops-modal :is(.secondary, .primary, .danger, .text-button) { min-height: 44px; padding-inline: 9px; }
-  .ops-shell .ops-refresh { width: 44px; }
   .ops-shell .toggle, .ops-modal .toggle { position: relative; margin-right: 4px; }
   .ops-shell .toggle::after, .ops-modal .toggle::after { content: ""; position: absolute; inset: -10px -4px; }
   .ops-shell :is(input[type=search], select) { min-height: 40px; font-size: 16px; }

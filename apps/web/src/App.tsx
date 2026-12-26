@@ -144,7 +144,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const workspaceRef=useRef(state);
   workspaceRef.current=state;
   const [desktopAuthState,setDesktopAuthState]=useState(getDesktopAuthState);
-  const [retryingAuth,setRetryingAuth]=useState(false);
   const reconnectFlight=useRef(false);
   const runner=useSyncExternalStore(api.observeLocalRunner??noRunner,()=>api.localRunnerStatus?.());
   const [runnerRetryEpoch,setRunnerRetryEpoch]=useState<number>();
@@ -460,13 +459,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   async function retryAuth() {
     if(reconnectFlight.current)return;
     reconnectFlight.current=true;
-    setRetryingAuth(true);
     try{
       if(isDesktopAuthRestoring())await retryDesktopAuthRestore();
       else if(workspaceRef.current?.offline)await load(false,true);
     }
     catch{/* Leave the local workspace available until connectivity returns. */}
-    finally{reconnectFlight.current=false;setRetryingAuth(false);}
+    finally{reconnectFlight.current=false;}
   }
   useEffect(()=>{
     if(api.mode!=="remote")return;
@@ -1990,7 +1988,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span><button type="button" disabled={retryingAuth} onClick={()=>void retryAuth()}>{lang==="zh"?(retryingAuth?"正在重试…":"立即重试"):(retryingAuth?"Retrying…":"Retry now")}</button></div>;
+  const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span></div>;
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
     <TopicsContext.Provider value={topics.actions}>

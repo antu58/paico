@@ -163,9 +163,7 @@ internal fun SeatLoginScreen(model: AppModel, login: SeatLogin) = key(login) {
                     }
                 }
             }
-            if (login.failed && !login.cancelling) LinearTextButton(login::refresh, button) {
-                Text(model.t("无法确认设备状态，点击重试", "Couldn’t check devices. Retry"), color = linear.danger)
-            }
+            if (login.failed && !login.cancelling) Text(model.t("无法确认设备状态", "Couldn’t check devices"), color = linear.danger)
             if (login.busy && !login.cancelling) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             cancel()
         }

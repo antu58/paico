@@ -27,13 +27,19 @@ export function useToolbox(node: Node|undefined, user: string|undefined, local: 
   useEffect(()=>{
     if (!scope || !node || !user) {setCheck(undefined);return;}
     let live=true, last=-Infinity, pending:Promise<AgentCapability[]|undefined>|undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined, delay=1000;
     const read=()=>{
       if (pending) return pending;
+      clearTimeout(timer);
       const start=current.current;
       last=performance.now();
       pending=desktop!.toolboxStatus!(user,node.node_id).catch(()=>undefined).then(rows=>{
         pending=undefined;
         if (!live) return;
+        if (!rows) {
+          timer=setTimeout(()=>{if (!document.hidden) void read();},delay);
+          delay=Math.min(delay*2,30000);
+        } else delay=1000;
         setCheck(previous=>!rows && previous?.scope===scope && previous.source===start
           ? previous : {scope,source:start,failed:!rows,rows});
         if (start===current.current) return rows;
@@ -48,6 +54,7 @@ export function useToolbox(node: Node|undefined, user: string|undefined, local: 
     document.addEventListener("visibilitychange",foreground);
     return ()=>{
       live=false;
+      clearTimeout(timer);
       refresh.current=async()=>undefined;
       window.removeEventListener("focus",foreground);
       window.removeEventListener("pageshow",foreground);

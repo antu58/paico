@@ -45,21 +45,28 @@ internal data class PeriodUsage(val chat: Long, val execution: Long, val models:
 internal class UsageRead<T> {
     var result by mutableStateOf<Result<T?>?>(null)
         private set
-    private var started = false
+    private var job: Job? = null
+
+    fun pause() {
+        job?.cancel()
+        job = null
+    }
 
     fun load(scope: CoroutineScope, canRead: () -> Boolean, read: suspend () -> T?) {
-        if (started || !scope.isActive || !canRead()) return
-        started = true
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val response = try {
-                Result.success(read())
+        if (job != null || !scope.isActive || !canRead()) return
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val value = recoverMobileRead {
+                    if (!canRead()) throw CancellationException()
+                    read()
+                }
+                ensureActive()
+                if (canRead()) result = Result.success(value)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                if (canRead() && result == null) result = Result.failure(e)
             }
-            ensureActive()
-            result = response
         }
     }
 }
@@ -96,9 +103,14 @@ internal fun AccountUsageCard(
         val live = canRead()
         with(session) {
             val detail = periods[selected]
-            LaunchedEffect(session, live, selected) {
-                summary.load(scope, canRead, allowance)
-                if (selected != null) detail?.load(scope, canRead) { usage(selected) }
+            val active = live && model.foreground && model.toolNetworkAvailable
+            DisposableEffect(session, active, model.usageRefresh) {
+                if (active) summary.load(scope, canRead, allowance)
+                onDispose { summary.pause() }
+            }
+            DisposableEffect(detail, active, model.usageRefresh) {
+                if (active && selected != null) detail?.load(scope, canRead) { usage(selected) }
+                onDispose { detail?.pause() }
             }
             val value = summary.result?.getOrNull()
             fun caption(exact: Boolean = false) = if (value == null) status(model, summary.result, live) else {

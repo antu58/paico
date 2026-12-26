@@ -1909,7 +1909,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .webhook-action > svg { flex: none; color: var(--muted); }
 .webhook-action:hover { color: var(--accent); }
 .webhook-action:disabled { cursor: not-allowed; opacity: .45; }
-.webhook-load-error { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); }
 .webhook-form-modal, .webhook-credentials-modal, .webhook-history-modal { --dialog-width: 470px; }
 .webhook-form-modal .modal-body > .field { margin-bottom: 14px; }
 .webhook-form-modal .field:last-child { margin-bottom: 0; }
@@ -2679,13 +2678,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   color: var(--muted);
   font-size: 12px;
 }
-.offline-connection button {
-  color: var(--accent-text);
-  font-size: 12px;
-  padding: 3px 6px;
-  border-radius: 4px;
-}
-.offline-connection button:hover:not(:disabled) { background: var(--hover); }
 .profile-page {
   padding: 8px 16px 20px;
   max-width: 520px;
@@ -3274,7 +3266,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 
 @media (max-width: 767px) {
   .mobile-nav { background: var(--sidebar); }
-  .offline-connection button { min-height: 36px; }
   .app-shell.browser-shell {
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }

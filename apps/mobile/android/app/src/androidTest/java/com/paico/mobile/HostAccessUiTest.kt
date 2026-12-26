@@ -50,8 +50,8 @@ class HostAccessUiTest {
         text("自建 Server").performClick()
         text("刷新状态").assertDoesNotExist()
         compose.runOnIdle { failed = true }
-        text("重试").performScrollTo().performClick()
-        text("重试").assertIsNotEnabled()
+        text("重试").assertDoesNotExist()
+        text("无法获取设备状态").assertExists()
         compose.runOnIdle { refreshing = false }
         compose.runOnIdle { english = true; failed = false }
         text("Where will your Pai run?").assertIsDisplayed()

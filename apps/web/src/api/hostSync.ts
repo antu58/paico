@@ -8,7 +8,7 @@ const ordinary = new Set(["session.updated","message.created","task.updated","wo
   "notice.ready","notice.closed","notification.created","notification.updated","toast",
   "chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
   "transfer.signal","transfer.completed","transfer.failed","transfer.updated","schedule.updated","attachment.updated",
-  "connector.updated","skill.updated","item.updated","collaboration.updated","token_usage.updated","cloud_storage.updated"]);
+  "connector.updated","skill.updated","item.updated","collaboration.updated","cloud_storage.updated"]);
 const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
   "bot.created","bot.updated","bot.deleted","profile.updated"]);
 
@@ -24,6 +24,7 @@ export class HostSync {
   readonly session = ++nextSession;
   constructor(readonly device?: (id:string)=>Node|undefined) {}
   projection = 0;
+  usageRevision = 0;
   private reconnecting = false;
   private presented = false;
   private denied = false;
@@ -94,6 +95,7 @@ export class HostSync {
   connection(ready: boolean, interrupted=false) {
     this.reconnecting = interrupted || ready && this.reconnecting;
     this.connected = ready && !this.suspended;
+    if (this.connected) this.usageRevision++;
     this.invalidate();
   }
 
@@ -142,7 +144,10 @@ export class HostSync {
   }
 
   event({type,resource_id,payload}: Pick<WorkspaceEvent,"type" | "resource_id"> & Partial<Pick<WorkspaceEvent,"payload">>) {
-    if (type === "bot.memory.changed") {
+    if (type === "token_usage.updated") {
+      this.usageRevision++;
+      this.listeners.forEach(notify => notify());
+    } else if (type === "bot.memory.changed") {
       this.retire(resource_id);
       this.grant = undefined;
       this.listeners.forEach(notify => notify());

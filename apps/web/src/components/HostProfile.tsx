@@ -20,17 +20,9 @@ export const MemorySummary=createContext<((bot:Pai)=>{updated_at:string|null}|un
   bot.memory_updated_at===undefined ? undefined : {updated_at:bot.memory_updated_at});
 
 export function HostIssue({id,lang}:Props) {
-  const refresh=useContext(RefreshHostContext);
-  const [busy,setBusy]=useState(false);
   const bot=useHostValue((_,s)=>s?.bots.find(b=>b.id===id));
   const zh=lang==="zh";
-  if(!bot)return refresh && api.hosts ? <div className="host-issue">
-    <button className="text-button" disabled={busy} onClick={async()=>{
-      setBusy(true);
-      try { await refresh(); } catch { /* Keep history and the retry action. */ }
-      finally { setBusy(false); }
-    }}>{zh?"重试":"Retry"}</button>
-  </div> : null;
+  if(!bot)return null;
   const unavailable={
     ready:"",host_offline:"",agent_unavailable:zh?"智能体不可用":"Agent unavailable",
     model_unavailable:zh?"模型不可用":"Model unavailable",moving:zh?"迁移中":"Moving",

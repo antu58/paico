@@ -12,6 +12,7 @@ import type { Mutate } from "./BotView";
 import { SessionStatusRing } from "./SessionStatusRing";
 import { EditTitleAction, SessionTitleEditor } from "./SessionTitle";
 import { TopicStatusAction, useTopicAction } from "./TopicStatusAction";
+import { recoverRead } from "../api/recoverRead";
 import { useTopics } from "../api/topics";
 
 export function DraftPreview({text, lang}: {text: DraftText; lang: "zh" | "en"}) {
@@ -35,20 +36,16 @@ export function TopicPanel({botId,offline, ...props}: SessionListProps & {botId:
   const [archived,setArchived] = useState(false);
   const [offset,setOffset] = useState(0);
   const [creating,setCreating] = useState(false);
-  const [retry,setRetry] = useState(0);
   const [rows,setRows] = useState<{items:Session[];has_more:boolean}>();
   const [failed,setFailed] = useState(false);
   const {run,feedback} = useTopicAction(lang);
   useEffect(()=>{
-    let current=true;
     setFailed(false);
-    page(botId,archived ? "archived" : "active",offset).then(result=>{
-      if(!current)return;
+    return recoverRead(()=>page(botId,archived ? "archived" : "active",offset),result=>{
       if(offset && !result.items.length) setOffset(0);
       else setRows(result);
-    }).catch(()=>{if(current)setFailed(true);});
-    return ()=>{current=false;};
-  },[botId,page,version,archived,offset,retry]);
+    },()=>setFailed(true));
+  },[botId,page,version,archived,offset]);
   function show(next:boolean,start:number) {
     if(archived===next && offset===start)return;
     setRows(undefined);
@@ -68,12 +65,12 @@ export function TopicPanel({botId,offline, ...props}: SessionListProps & {botId:
       </button>
     </div>
     {feedback}
-    {failed ? <div className="sessions-empty muted" role="alert">
-      {zh?"话题加载失败。":"Couldn’t load topics."} <button className="text-button" onClick={()=>setRetry(n=>n+1)}>{zh?"重试":"Retry"}</button>
+    {failed && !topics ? <div className="sessions-empty muted" role="alert">
+      {zh?"话题加载失败。":"Couldn’t load topics."}
     </div> : !topics ? <p className="sessions-empty muted" role="status">{zh?"加载中…":"Loading…"}</p> :
       !topics.length ? <p className="sessions-empty muted">{archived ? (zh?"暂无已归档话题":"No archived topics") : (zh?"暂无进行中的话题":"No active topics")}</p> :
       <AllSessions {...props} sessions={topics} select={id=>run(()=>open(botId,id))}/>}
-    {!failed && rows && (offset>0 || rows.has_more) && <div className="topic-pages">
+    {rows && (offset>0 || rows.has_more) && <div className="topic-pages">
       {offset>0 && <button className="text-button" onClick={()=>show(archived,offset-30)}>{zh?"上一页":"Previous"}</button>}
       {rows.has_more && <button className="text-button" onClick={()=>show(archived,offset+30)}>{zh?"下一页":"Next"}</button>}
     </div>}

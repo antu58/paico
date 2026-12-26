@@ -1,3 +1,4 @@
+import { recoverRead } from "../api/recoverRead";
 import { ChartColumn, ChevronRight } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import type { Lang } from "../preferences";
@@ -44,35 +45,46 @@ function totals(rows: ModelUsage[] | null) {
 function resource<T>(canRead: () => boolean, read: (signal: AbortSignal) => Promise<T>) {
   const listeners = new Set<() => void>();
   let value: T | "error" | "revoked" | undefined;
-  let request: AbortController | undefined;
+  let cancel: (() => void) | undefined;
+  let stale = true;
   function publish(next: typeof value) {
     value = next;
     listeners.forEach(notify => notify());
   }
-  async function resume() {
-    if (!listeners.size || request || value !== undefined || !canRead()) return;
-    const active = request = new AbortController();
-    try {
-      const result = await read(active.signal);
-      if (!active.signal.aborted) publish(result);
-    } catch {
-      if (!active.signal.aborted) publish("error");
-    }
+  function resume() {
+    if (!listeners.size || cancel || !stale || !canRead()) return;
+    cancel = recoverRead(signal => {
+      if (!listeners.size || !canRead()) throw new DOMException("Inactive", "AbortError");
+      return read(signal);
+    }, result => {
+      cancel = undefined;
+      if (!canRead()) return;
+      stale = false;
+      publish(result);
+    }, error => {
+      cancel = undefined;
+      if (!listeners.size || !canRead()) return;
+      const status = (error as {status?:number})?.status;
+      if (status === 401 || status === 403) publish("revoked");
+      else if (value === undefined) publish("error");
+      stale = false;
+    });
   }
   return {
     snapshot: () => value,
     subscribe(notify: () => void) {
       listeners.add(notify);
-      void resume();
+      resume();
       return () => { listeners.delete(notify); };
     },
     resume,
     reset(revoke: boolean) {
       if (value === "revoked") return;
-      request?.abort();
-      request = undefined;
-      publish(revoke ? "revoked" : undefined);
-      if (!revoke) queueMicrotask(resume);
+      cancel?.();
+      cancel = undefined;
+      stale = !revoke;
+      if (revoke) publish("revoked");
+      else queueMicrotask(resume);
     },
   };
 }

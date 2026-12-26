@@ -146,7 +146,7 @@ async function check(page, app, mobile, theme, lang) {
   const add = button("添加服务", "Add server");
   const toggle = page.locator(".mcp-row").getByRole("switch");
   const tools = dialog.getByText("forecast", { exact: true });
-  const refresh = button("刷新", "Refresh");
+  const refresh = button("检测可用工具", "Discover tools");
   const remove = button("删除", "Delete");
   const confirm = page.getByRole("button", { name: t("确认删除", "Delete server"), exact: true });
   const latest = () => qa.requests.at(-1);
