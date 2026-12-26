@@ -35,3 +35,5 @@
 在独占测试库运行 `go test -race -count=1 -json ./server -run '^TestAudit866HostHandoff$'`。按事件顺序只保留 `handoff+` 标记的脱敏断言、源码位置、用例状态、耗时和 Go 进程退出码。禁止落盘原始输出、请求体、提示词、标识和凭据。记录 Node 版本、并行度与调度种子，单独归档调度实验和正式门禁，首次失败不得覆盖。
 
 检查提交帧、原会话回执唯一性、父任务状态、事件排空、认领、回执权限和会话释放。夹具使用独立 schema 和回环 WebSocket，主动排空本地事件。回执授权经测试宿主检查，未覆盖线上消息代理投递和外部模型。清理先关闭连接，等待在用数据库连接归零再移除 schema。
+
+反例回放沿用上面的单测命令，加 `-overlay` 指向本次运行目录生成的映射。仅在 `server/host_fixture_test.go` 副本中，于 `ws.ReadJSON` 成功后、`hostObservers.Load(a)` 前对每个 `protocol.TurnCommitted` 延迟 100ms 并记录实际耗时。用 `startOwnerTurn` 的 `f.t.Helper()` 定位调用点。核对 `receipt.release` 后原轮提交成功才进入 `owner.ask`，再撤掉 overlay 跑原生用例。

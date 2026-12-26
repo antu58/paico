@@ -165,6 +165,12 @@ return [call("cards.finish",{card_id,status:"done",summary:"accepted"})][results
 	}
 	f.trace("step=receipt.grant")
 	grant, token, finish := f.a.startTestCard(t, r)
+	// startTestCard reads the grant via queuePeers. The original observer
+	// also receives that start and must consume its commit before owner.ask.
+	receipt := next(protocol.TurnStart)
+	if !matchesHost(receipt.Message, r.hostJob.host.frame) {
+		t.Fatal("wrong receipt start")
+	}
 	for _, name := range []string{"create_schedule", "update_schedule", "delete_schedule", "reply_collaboration", "publish_milestone"} {
 		allowed := slices.Contains(grant.AllowedTools, name)
 		f.trace("grant=%s want=false got=%t", name, allowed)
@@ -175,6 +181,14 @@ return [call("cards.finish",{card_id,status:"done",summary:"accepted"})][results
 	}
 	f.trace("step=receipt.release")
 	finish("ok")
+	committed := next(protocol.TurnCommitted)
+	if !matchesHost(committed.Message, receipt.Message) {
+		t.Fatal("wrong receipt commit")
+	}
+	var result protocol.TurnCommittedPayload
+	if json.Unmarshal(committed.Payload, &result) != nil || result.Status != "succeeded" {
+		t.Fatal("invalid receipt commit")
+	}
 	f.trace("step=owner.ask")
 	m, next = f.startOwnerTurn("ask")
 	auditHost(t, m, next, fmt.Sprintf(`if(!results.length)return call("cards.send",{to:"owner",task_id:"%s",description:"choice?",options:["A","B"]})`, j.Task), "")
