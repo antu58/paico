@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"slices"
+	"sync"
 )
 
 // Snapshot volatile facts at issue time. A callback can lose, not gain, tools.
@@ -35,7 +36,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.mode != "none", false, []string{"ask_task"}},
 		{p.workspace || p.execute, false, []string{"lookup_nodes", "lookup_bots"}},
 		{p.workspace, false, []string{"list_tasks"}},
-		{p.internal, false, []string{"list_mcp_actions", "call_mcp_tool", "list_collaborations", "create_task", "list_schedules"}},
+		{p.internal, false, []string{"list_mcp_actions", "call_mcp_tool", "read_mcp_result", "list_collaborations", "create_task", "list_schedules"}},
 		{p.internal && f.received, false, []string{"reply_collaboration"}},
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
 		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
@@ -47,6 +48,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 }
 
 func (c *callContext) issueTools(payload map[string]any) {
+	c.mcpResults = new(sync.Map)
 	c.Tools = &toolFacts{connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
 		topics: payload["internal_chat"] == true, main: payload["is_main"] == true}
 	names := []string{}

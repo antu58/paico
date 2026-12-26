@@ -33,14 +33,30 @@ func (a *app) mcpAction(ctx context.Context, user, action string) (mcpServer, st
 	return loadMCP(ctx, a.db, user, key, tool), tool
 }
 
+type mcpResult struct {
+	server, body string
+	version      int64
+}
+
+func (a *app) readMCPResult(ctx context.Context, c callContext, i input) map[string]any {
+	key := i.str("report_id")
+	require(c.mcpResults != nil, 404, "report unavailable")
+	v, ok := c.mcpResults.Load(key)
+	require(ok, 404, "report unavailable")
+	r := v.(mcpResult)
+	require(exists(ctx, a.db, `SELECT FROM mcp_servers WHERE user_id=$1 AND id=$2 AND enabled AND version=$3`, c.Actor.UserID, r.server, r.version), 404, "report unavailable")
+	return textReportPage(i, r.body, "untrusted_mcp_output")
+}
+
 func (s mcpServer) destination() string { return s.ID + ":" + strconv.FormatInt(s.version, 10) }
 
 func (a *app) useMCPAction(ctx context.Context, c callContext, token string, i input, approved string, version int64) map[string]any {
 	s, tool := a.mcpAction(ctx, c.Actor.UserID, i.raw("action"))
+	require(c.mcpResults != nil, 403, "conversation access expired")
 	require((version == 0 || version == s.version) && (approved == "" || approved == s.destination()), 403, "MCP destination changed")
 	ctx, cancel := context.WithDeadline(ctx, c.Until)
 	defer cancel()
-	return a.callTool(ctx, s.URL, s.headers(), tool, i["input"], func() {
+	return a.callTool(ctx, c, s, tool, i["input"], func() {
 		// Initialization can outlive an approval, turn or resource version.
 		if c.host != nil {
 			require(c.Until.After(time.Now()) && c.host.live(ctx, a.db), 403, "conversation access expired")

@@ -71,6 +71,7 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
     if(count>2000){
       const attachments=(await api.load()).sessions.find(s=>s.session_id===scope.session_id)!.draft_attachments!;
       expect(attachments).toHaveLength(count-2000);
+      expect(host.querySelector(".draft-attachment .resource-name")?.lastChild?.textContent).toBe(".txt");
       const file=await api.attachmentContent(attachments.at(-1)!.id);
       expect(file.size).toBe(new TextEncoder().encode(text).length);
       expect(await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsText(file);})).toBe(text);

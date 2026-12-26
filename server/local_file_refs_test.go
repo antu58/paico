@@ -157,6 +157,32 @@ func TestLocalFileRefsAdmissionQueueRetryAndHistory(t *testing.T) {
 	}
 }
 
+func TestHostAttachmentText(t *testing.T) {
+	f := newCollaborationFixture(t)
+	files := httptest.NewServer(&attachmentFileFixture{t: t, objects: map[string]*storedFixtureAttachment{}})
+	defer files.Close()
+	for _, key := range []string{"FILE_CONTROL_URL", "FILE_DATA_URL", "FILE_IDENTITY_URL"} {
+		t.Setenv(key, files.URL)
+	}
+	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
+	next := f.observeHost()
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
+	key := api.upload("Paste-00000000-0000-4000-a000-000000000000.txt", strings.Repeat("界", 5000)+"TAIL")
+	api.send("check", "queue", []string{key}, 202)
+	m := next(protocol.TurnStart)
+	var start protocol.TurnStartPayload
+	must(json.Unmarshal(m.Payload, &start))
+	if !strings.Contains(string(start.Input), "upload-"+key) || strings.Contains(string(start.Input), "TAIL") {
+		t.Fatal("missing attachment text handle")
+	}
+	auditHost(t, m, next, `
+ const ref=input.text_uploads[0];
+ if (!results.length) return call("context.read",{message_id:ref.message_id,offset:5000});
+ if (results.length===1) return call("context.read",{message_id:"upload-"+"0".repeat(32)});
+ `, "", "permission_denied")
+}
+
 func TestHostTextUpload(t *testing.T) {
 	f := newCollaborationFixture(t)
 	next := f.observeHost()

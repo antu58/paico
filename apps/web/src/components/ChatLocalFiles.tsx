@@ -1,4 +1,5 @@
 import { devicePreviews } from "../api/attachmentDrafts";
+import { Filename } from "./PreviewSurface";
 import { TextDraftIcon } from "./ChatAttachments";
 import { File, Folder, FolderOpen, X } from "lucide-react";
 import { formatStorage } from "../api/storage";
@@ -32,7 +33,7 @@ export function DraftLocalFiles({draft, lang, disabled, localNodeId}: {draft: Lo
     return <div className="draft-attachment draft-local-file" key={file.node_id+":"+file.path} title={file.path}>
       {devicePreviews.has(file)?<TextDraftIcon file={devicePreviews.get(file)} name={file.name} zh={zh}/>:<span className="draft-file-icon"><Icon size={17} aria-hidden="true"/></span>}
       <span className="attachment-file-details">
-        <strong title={file.name}><bdi>{file.name}</bdi></strong>
+        <strong><Filename name={file.name}/></strong>
         <small>{sizeLabel(file,lang)}{local&&<span className="local-file-badge">{zh?"本机":"Local"}</span>}
           <bdi className="local-file-device" title={deviceName(file,lang)}>{deviceName(file,lang)}</bdi></small>
       </span>
@@ -51,7 +52,7 @@ export function MessageLocalFiles({files, lang, localNodeId, onError}: {files?: 
     const details=<>
       <Icon size={18} aria-hidden="true"/>
       <span className="attachment-file-details">
-        <strong title={file.name}><bdi>{file.name}</bdi></strong>
+        <strong><Filename name={file.name}/></strong>
         {file.node_id!=="cloud"&&<small className="local-file-path" dir="ltr" title={file.path}>{shortPath(file.path)}</small>}
         <small>{sizeLabel(file,lang)}{file.device_name&&<><span aria-hidden="true">·</span><bdi className="local-file-device" title={deviceName(file,lang)}>{deviceName(file,lang)}</bdi></>}</small>
       </span>

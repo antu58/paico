@@ -20,7 +20,11 @@ func TestWorkerPrivateInput(t *testing.T) {
 			home := isolatedAgentHome(t)
 			seedAccountCLIs(t, home)
 			t.Setenv("PAICO_MANAGED_HOME", home)
-			script := fmt.Sprintf("printf '%%s\\0' \"$@\" > '%s/argv'\n/bin/cat > '%s/input'\n", home, home)
+			script := fmt.Sprintf(`printf '%%s\0' "$@" > '%[1]s/argv'
+/bin/cat > '%[1]s/input'
+file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[0-9]+/instruction.txt' '%[1]s/input')
+/bin/cat "$file" > '%[1]s/task'
+`, home)
 			c, j, _ := localFixture(t, name, script)
 			if protocol.ManagedCLI(name) {
 				c.DeviceType = "desktop"
@@ -71,7 +75,8 @@ func TestWorkerPrivateInput(t *testing.T) {
 				}
 				input = []byte(m.Message.Content)
 			}
-			if strings.Count(string(input), j.Task) != 1 || strings.Count(string(input), memory) != 1 {
+			task, err := os.ReadFile(filepath.Join(home, "task"))
+			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") || strings.Count(string(input), memory) != 1 {
 				t.Fatalf("incomplete prompt: %d bytes", len(input))
 			}
 		})

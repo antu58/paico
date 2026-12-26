@@ -51,6 +51,9 @@ async function check(window){
     assert.equal((await call("skillCacheStats")).protectedVersions,1);
     assert.deepEqual(await call("clearSkillCache"),{bytes:4,versions:1,protectedVersions:1,skippedVersions:0,skippedNodes:0,releasedBytes:4,clearedVersions:1});
     assert.equal(fs.existsSync(dir),false);
+    // A registered runner may still be idle. Quit only after the gateway
+    // observed VNC data, so macOS drains rather than stopping it.
+    await fetch(settings.baseUrl+"/ready",{signal:AbortSignal.timeout(10000)});
     assert.equal((await call("runnerStatus")).running,true);
   } catch(error) {await call("stopRunner");throw error;}
 }

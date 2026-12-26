@@ -5,7 +5,7 @@ import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
 import { imageMimeTypes } from "../api/attachments";
 import { DialogSurface } from "./overlays";
-import { ImagePreview } from "./PreviewSurface";
+import { Filename, ImagePreview } from "./PreviewSurface";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
 
@@ -63,7 +63,7 @@ export function AttachmentFile({attachment,api,onError}:{attachment:Attachment;a
     finally {setLoading(false);}
   }
   return <button className="attachment-file" type="button" disabled={loading} onClick={()=>void download()} aria-label={`下载文件 ${attachment.filename}`} title={attachment.filename}>
-    <FileText size={19}/><span className="attachment-file-details"><strong>{attachment.filename}</strong><small>{formatStorage(attachment.size_bytes)}</small></span>{loading?<LoaderCircle className="attachment-spinner" size={15}/>:<Download size={15}/>}
+    <FileText size={19}/><span className="attachment-file-details"><strong><Filename name={attachment.filename}/></strong><small>{formatStorage(attachment.size_bytes)}</small></span>{loading?<LoaderCircle className="attachment-spinner" size={15}/>:<Download size={15}/>}
   </button>;
 }
 
@@ -92,7 +92,7 @@ export function TextDraftIcon({name,zh,file,api,id}:{name:string;zh:boolean;file
   return <>
     <button type="button" className="draft-file-icon" aria-label={(zh?"预览 ":"Preview ")+name} onClick={()=>setOpen(true)}><FileText size={20}/></button>
     {open&&<DialogSurface className="paste-preview" label={name} close={close}>
-      <div className="preview-toolbar"><bdi>{name}</bdi><button type="button" aria-label={zh?"关闭预览":"Close preview"} onClick={close}><X size={16}/></button></div>
+      <div className="preview-toolbar"><Filename name={name}/><button type="button" aria-label={zh?"关闭预览":"Close preview"} onClick={close}><X size={16}/></button></div>
       <pre dir="auto">{text??(zh?"读取中…":"Loading…")}</pre>
     </DialogSurface>}
   </>;
@@ -107,7 +107,7 @@ export function DraftAttachments({drafts,api,disabled,remove,lang="zh",children}
     return <div className="draft-attachment" key={draft.key}>
       {image?<AttachmentImage attachment={draft.attachment} file={draft.file} api={api} compact/>:draft.filename.endsWith(".txt")&&(draft.file||draft.attachment)?
         <TextDraftIcon file={draft.file} api={api} id={draft.attachment?.id} name={draft.filename} zh={zh}/>:<span className="draft-file-icon"><FileText size={20}/></span>}
-      <span className="attachment-file-details"><strong title={draft.filename}>{draft.filename}</strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.retry&&(zh?"失败 · ":"Failed · ")}{draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>
+      <span className="attachment-file-details"><strong><Filename name={draft.filename}/></strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.retry&&(zh?"失败 · ":"Failed · ")}{draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>
       {draft.retry&&<button type="button" className="icon-button" disabled={disabled} aria-label={(zh?"重试上传 ":"Retry upload ")+draft.filename} onClick={()=>void draft.retry?.()}><RefreshCw size={16}/></button>}
       <button type="button" className="icon-button draft-attachment-remove" title={zh?"移除附件":"Remove attachment"} aria-label={`${zh?"移除附件":"Remove attachment"} ${draft.filename}`} disabled={disabled||draft.removing} onClick={()=>remove(draft)}><X size={15}/></button>
     </div>;

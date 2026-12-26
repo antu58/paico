@@ -928,7 +928,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 	}
 	promptJob := j
-	taskText, err := host.WorkerTask(j, c.ReceivedDir)
+	instruction, cleanup, err := host.WorkerDocument(j.Task)
+	if err != nil {
+		fail("task document unavailable")
+		return
+	}
+	defer cleanup()
+	promptJob.Task = instruction
+	taskText, err := host.WorkerTask(promptJob, c.ReceivedDir)
 	if err != nil {
 		failCode("image_unavailable", 0)
 		return
@@ -995,7 +1002,13 @@ launchStep:
 		_ = conn.Close()
 		return
 	}
-	promptJob.Task = baseTask + progress + decisionContext(j.ResumeHistory)
+	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory))
+	if err != nil {
+		fail("decision document unavailable")
+		return
+	}
+	defer remove()
+	promptJob.Task = baseTask + progress + decisions
 	var injection secretInjection
 	if withSecrets {
 		injection.items, err = conn.secrets.Resolve(j.BotID, j.SecretRefs)

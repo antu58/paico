@@ -267,10 +267,14 @@ func (a *app) startHost(j *foregroundJob) {
 				payload["quote"] = map[string]string{"quoted_role": role, "reference_only": textPreview(a.searchRedact(mask.text(content)), 4000)}
 			}
 		}
+		var documents []map[string]string
+		addText := func(upload, name string) {
+			x.textUploads = append(x.textUploads, upload)
+			documents = append(documents, map[string]string{"filename": name, "message_id": "upload-" + upload, "read_action": "context.read"})
+		}
 		if files := j.options["local_files"]; files != nil {
 			var refs []localFileRef
 			must(json.Unmarshal(files, &refs))
-			var documents []map[string]string
 			for _, ref := range refs {
 				require(ref.NodeID == l.node && !x.n.TrustedCloud, 409, "HOST_CHANGED")
 				if !pass.direct || ref.Source != "transferred" || !pasteFilename.MatchString(ref.Name) {
@@ -281,11 +285,7 @@ func (a *app) startHost(j *foregroundJob) {
                     AND filename=$5 AND size_bytes=$6 AND NOT deleting`, p.UserID, j.session, l.node, ref.Path, ref.Name, ref.SizeBytes).Scan(&upload)
 				mustUnlessNoRows(err)
 				require(err == nil, 409, "attachment unavailable")
-				x.textUploads = append(x.textUploads, upload)
-				documents = append(documents, map[string]string{"filename": ref.Name, "message_id": "upload-" + upload, "read_action": "context.read"})
-			}
-			if len(documents) > 0 {
-				payload["text_uploads"] = documents
+				addText(upload, ref.Name)
 			}
 			payload["local_files"] = files
 		}
@@ -297,15 +297,20 @@ func (a *app) startHost(j *foregroundJob) {
 			if pass.direct {
 				for _, raw := range data.Resources {
 					var resource struct {
-						ID   string
-						MIME string `json:"mime_type"`
+						ID, Filename string
+						MIME         string `json:"mime_type"`
 					}
 					must(json.Unmarshal(raw, &resource))
 					if strings.HasPrefix(resource.MIME, "image/") {
 						x.imageIDs = append(x.imageIDs, resource.ID)
+					} else if pasteFilename.MatchString(resource.Filename) {
+						addText(resource.ID, resource.Filename)
 					}
 				}
 			}
+		}
+		if len(documents) > 0 {
+			payload["text_uploads"] = documents
 		}
 		data.Input = mustJSON(payload)
 		if pass.direct {

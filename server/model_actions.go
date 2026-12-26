@@ -204,6 +204,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 	}
 	if i.raw("action") == "cards.send" {
 		target, body := data.str("to"), data.str("description")
+		description := data["description"]
 		argument(body != "", 400, argInvalidField, "description: expected work or question")
 		delete(data, "description")
 		delete(data, "to")
@@ -222,6 +223,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
 		case "pai":
+			argument(utf8.RuneCountInString(body) <= 32000, 400, argInvalidLength, "description: expected at most 32000 characters")
 			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
 			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
 			if data["title"] == nil {
@@ -232,11 +234,10 @@ func (op actionContract) actionInput(i input) (string, input) {
 				delete(data, "need_callback")
 			}
 		case "device":
-			argument(len(body) <= 32768, 400, argInvalidLength, "description: expected at most 32768 UTF-8 bytes")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
 			}
-			data["goal"] = mustJSON(body)
+			data["goal"] = description
 		default:
 			argument(false, 400, argInvalidField, "invalid target")
 		}

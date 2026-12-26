@@ -453,7 +453,7 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 		// Receipt processing failures are terminal even if another branch
 		// finishes successfully later. Device business outcomes are separate.
 		var failures string
-		must(t.QueryRowContext(ctx, `SELECT coalesce(left(string_agg(coalesce(nullif(result_summary,''),'failed'),E'\n' ORDER BY created_seq),1200),'')
+		must(t.QueryRowContext(ctx, `SELECT coalesce(string_agg(coalesce(nullif(result_summary,''),'failed'),E'\n' ORDER BY created_seq),'')
 		 FROM task_cards WHERE user_id=$1 AND parent_id=$2 AND kind='receipt' AND status='failed'`, user, key).Scan(&failures))
 		if failures != "" {
 			status, summary = "failed", failures

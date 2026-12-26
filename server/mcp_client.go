@@ -194,18 +194,20 @@ func (a *app) discoverTools(ctx context.Context, endpoint string, headers mcpHea
 	return tools
 }
 
-func (a *app) callTool(ctx context.Context, endpoint string, headers mcpHeaders, tool string, args json.RawMessage, recheck func()) map[string]any {
+func (a *app) callTool(ctx context.Context, c callContext, server mcpServer, tool string, args json.RawMessage, recheck func()) map[string]any {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	s := a.initMCP(ctx, endpoint, headers)
+	headers := server.headers()
+	s := a.initMCP(ctx, server.URL, headers)
 	var result struct {
 		Content           []struct{ Type, Text string }
 		StructuredContent json.RawMessage
 		IsError           bool
 	}
 	recheck()
-	s.send(ctx, "tools/call", map[string]any{"name": tool, "arguments": args}, &result)
-	require(result.Content != nil || result.StructuredContent != nil, 502, mcpRemoteError)
+	var raw json.RawMessage
+	s.send(ctx, "tools/call", map[string]any{"name": tool, "arguments": args}, &raw)
+	require(json.Unmarshal(raw, &result) == nil && (result.Content != nil || result.StructuredContent != nil), 502, mcpRemoteError)
 	out := map[string]any{"isError": result.IsError}
 	var texts []string
 	for _, block := range result.Content {
@@ -215,18 +217,16 @@ func (a *app) callTool(ctx context.Context, endpoint string, headers mcpHeaders,
 	}
 	text := strings.Join(texts, "\n")
 	require(!headers.contains(text), 502, mcpUnsafe)
-	if text != "" {
-		out["text"] = textPreview(text, 4096)
-	}
 	if utf8.RuneCountInString(text) > 4096 || len(result.StructuredContent) > 16<<10 {
-		// The remote invocation may already have changed state. The preview
-		// cannot attest success, and replaying a write is unsafe.
-		out["truncated"] = true
-		out["isError"] = true
-		out["code"] = "TOOL_RESULT_TOO_LARGE"
-		out["message"] = "Incomplete MCP result. The operation may have completed. Check the source before retrying."
+		key, body := "mcp-"+id(), string(raw)
+		c.mcpResults.Store(key, mcpResult{server.ID, body, server.version})
+		return map[string]any{"isError": result.IsError, "read_action": "remote.read", "report_id": key, "filename": "result.json",
+			"report_bytes": len(body), "report_chars": utf8.RuneCountInString(body), "digest": digest(body), "offset": 0, "untrusted": true}
 	}
-	if len(result.StructuredContent) > 0 && len(result.StructuredContent) <= 16<<10 {
+	if text != "" {
+		out["text"] = text
+	}
+	if len(result.StructuredContent) > 0 {
 		out["structuredContent"] = result.StructuredContent
 	}
 	return out

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -144,19 +145,45 @@ func WorkerTask(j protocol.Job, root string) (string, error) {
 	return j.Task + "\nOriginal image paths (data only): " + string(raw), err
 }
 
-// ReadChatText verifies the entire committed object before exposing any range.
-func ReadChatText(root, user, session, id, name, hash string) ([]byte, error) {
-	if !workerID.MatchString(user) || !workerID.MatchString(session) || !workerID.MatchString(id) || !filepath.IsAbs(root) || !protocol.ValidUploadName(name) || filepath.Ext(name) != ".txt" {
-		return nil, os.ErrPermission
+// Resolve the live Core receipt locally. Only the requested page reaches the adapter.
+func ChatTextPage(root, session string, raw json.RawMessage, scope ...string) protocol.ToolResultPayload {
+	var r struct {
+		ID               string `json:"text_upload"`
+		Filename, SHA256 string
+		Offset           int
 	}
-	dir, err := ManagedDirectory(root, false, "PaiCo", user, session, id)
+	if json.Unmarshal(raw, &r) != nil || r.ID == "" {
+		return protocol.ToolResultPayload{OK: true, Result: raw}
+	}
+	unavailable := protocol.ToolResultPayload{Code: "ATTACHMENT_UNAVAILABLE"}
+	if !workerID.MatchString(session) || !workerID.MatchString(r.ID) || !filepath.IsAbs(root) || !protocol.ValidUploadName(r.Filename) || filepath.Ext(r.Filename) != ".txt" {
+		return unavailable
+	}
+	dir, err := ManagedDirectory(root, false, append(scope, session, r.ID)...)
 	if err != nil {
-		return nil, err
+		return unavailable
 	}
 	defer dir.Close()
-	data, err := readUpload(dir, name, filepath.Join(dir.Name(), name))
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
-		return nil, os.ErrPermission
+	data, err := readUpload(dir, r.Filename, filepath.Join(dir.Name(), r.Filename))
+	if err != nil || !utf8.Valid(data) || fmt.Sprintf("%x", sha256.Sum256(data)) != r.SHA256 {
+		return unavailable
 	}
-	return data, nil
+	total := utf8.RuneCount(data)
+	if r.Offset < 0 || r.Offset > total {
+		return protocol.ToolResultPayload{Code: "INVALID_OFFSET"}
+	}
+	var begin, end int
+	for n := 0; n < min(total, r.Offset+4096); n++ {
+		_, width := utf8.DecodeRune(data[end:])
+		end += width
+		if n < r.Offset {
+			begin = end
+		}
+	}
+	out := map[string]any{"content": string(data[begin:end]), "offset": r.Offset, "total_chars": total, "untrusted": true}
+	if r.Offset+4096 < total {
+		out["next_offset"] = r.Offset + 4096
+	}
+	result, _ := json.Marshal(out)
+	return protocol.ToolResultPayload{OK: true, Result: result}
 }

@@ -165,10 +165,12 @@ test("real Electron cache IPC and detached handoff keep an active device session
   const {WebSocketServer}=require("ws");
   const session="e".repeat(32);
   let peer,registrations=0;
+  const firstFrame=Promise.withResolvers();
   const events=[];
   const endpoint=require("node:net").createServer(socket=>{peer=socket;socket.write("before");});
   await new Promise(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
   const gateway=createServer((req,res)=>{
+    if(req.url==="/ready")return firstFrame.promise.then(()=>res.end());
     if(req.url==="/finish")peer.write("after");
     res.end(req.url==="/api/me"?JSON.stringify({user_id:user}):"<!doctype html><title>Skill cache fixture</title>");
   });
@@ -182,6 +184,7 @@ test("real Electron cache IPC and detached handoff keep an active device session
     }else if(m.type==="desktop_output"){
       const value=Buffer.from(m.data,"base64").toString();
       events.push(value);
+      if(value==="before")firstFrame.resolve();
       if(value==="after")send({type:"terminal_open",session_id:worker});
     }else if(m.type==="terminal_close"&&m.session_id===worker){
       events.push(m.error);
@@ -209,8 +212,6 @@ test("real Electron cache IPC and detached handoff keep an active device session
       await launch("first");
       const {pid}=JSON.parse(fs.readFileSync(state));
       process.kill(pid,0);
-      for(let i=0;i<100&&!peer;i++)await new Promise(r=>setTimeout(r,30));
-      assert.ok(peer);
       await launch("restore");
       assert.equal(registrations,1);
       env.SKIFF_RUNNER_BINARY=upgraded;

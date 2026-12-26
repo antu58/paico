@@ -86,6 +86,7 @@ type callContext struct {
 	IngressID, TrustMode           string
 	historyAudience                string // Trusted projection chosen before this turn's first call.
 	Tools                          *toolFacts
+	mcpResults                     *sync.Map // private to this issued turn, never shared across retries
 	Actor                          actor
 	Bot, Permission                string
 	Session, Turn, SourceMessageID string

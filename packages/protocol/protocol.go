@@ -236,6 +236,8 @@ type Job struct {
 	ResumeHistory   []WorkerDecisionPayload `json:"resume_history,omitempty"`
 }
 
+const MaxInlineInstructionBytes = 32 << 10
+
 const (
 	WorkerRunning         = "worker_running"
 	WorkerQuestion        = "worker_question"

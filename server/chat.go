@@ -159,6 +159,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.useMCPAction(ctx, call, token, i, approvedDestination, remoteVersion))
 		return
+	case "read_mcp_result":
+		require(modelAction, 403, "use_action required")
+		jsonOut(w, 200, a.readMCPResult(ctx, call, i))
+		return
 	case "read_context":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.readContext(ctx, call, i))

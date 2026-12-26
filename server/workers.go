@@ -880,7 +880,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil, 400, "unsupported delivery option")
 	job.Task = i.raw("task")
-	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= 32<<10, 400, "invalid task")
+	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	refs := secretReferences(i)
 	if len(refs) > 0 {

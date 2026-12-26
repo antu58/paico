@@ -164,7 +164,7 @@ func cardReportID(card, hash string) string {
 	return "card-" + card + "-" + hash
 }
 
-func (a *app) readCardReport(ctx context.Context, call callContext, i input, offset int64) map[string]any {
+func (a *app) readCardReport(ctx context.Context, call callContext, i input) map[string]any {
 	var card, kind, body string
 	err := a.db.QueryRowContext(ctx, `SELECT j.id,j.kind,CASE WHEN j.kind='receipt' THEN
         (SELECT original.result_summary FROM task_cards original WHERE original.user_id=j.user_id AND original.id=j.reply_to_card_id)
@@ -179,6 +179,11 @@ func (a *app) readCardReport(ctx context.Context, call callContext, i input, off
 		body = a.receiptSafeText(body)
 	}
 	require(len(body) > reportInlineBytes && cardReportID(card, digest(body)) == i.str("report_id"), 404, "report unavailable")
+	return textReportPage(i, body, "untrusted_pai_output")
+}
+
+func textReportPage(i input, body, field string) map[string]any {
+	offset := reportOffset(i)
 	total := int64(utf8.RuneCountInString(body))
 	require(offset <= total, 400, "invalid offset")
 	query := i.str("query")
@@ -188,21 +193,26 @@ func (a *app) readCardReport(ctx context.Context, call callContext, i input, off
 		_, width := utf8.DecodeRuneInString(rest)
 		rest = rest[width:]
 	}
-	return reportPage(i.str("report_id"), total, int64(len(body)), offset, rest, rest, query, "untrusted_pai_output")
+	return reportPage(i.str("report_id"), total, int64(len(body)), offset, rest, rest, query, field)
 }
 
-func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map[string]any {
-	require(call.pass().internal, 403, "private report access denied")
+func reportOffset(i input) int64 {
 	var offset int64
 	if raw := i["offset"]; raw != nil {
 		require(json.Unmarshal(raw, &offset) == nil && offset >= 0, 400, "invalid offset")
 	}
+	return offset
+}
+
+func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map[string]any {
+	require(call.pass().internal, 403, "private report access denied")
 	var total, size, start int64
 	var report, chunk string
 	require((i.str("task_id") == "") != (i.str("task_code") == ""), 400, "provide one task identifier")
 	if strings.HasPrefix(i.str("report_id"), "card-") {
-		return a.readCardReport(ctx, call, i, offset)
+		return a.readCardReport(ctx, call, i)
 	}
+	offset := reportOffset(i)
 	// Scope both identifiers to the owner, Pai, originating conversation
 	// and exact task, including when several executions share that task.
 	err := a.db.QueryRowContext(ctx, `SELECT r.report_id,r.report_chars,r.received_bytes,c.char_offset,c.body

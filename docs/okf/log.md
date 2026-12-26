@@ -2,7 +2,7 @@
 
 ## 2026-12-27
 
-- 本地分支核对[四端粘贴](services/多端客户端形态.md)、[附件授权](data-models/会话附件模型.md)、[跨派正文分页](data-models/Bot协作与节点执行.md)与[工具超限](services/云端大脑与调度服务.md)，尚未准出。
+- 补充[四端粘贴](services/多端客户端形态.md)、[附件授权](data-models/会话附件模型.md)、[跨派与设备长文](data-models/Bot协作与节点执行.md)和[MCP 结果分页](services/云端大脑与调度服务.md)。
 
 ## 2026-12-26
 

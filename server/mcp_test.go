@@ -401,7 +401,11 @@ func TestMCPResourceAndActions(t *testing.T) {
 }
 
 func TestMCPResultBudget(t *testing.T) {
-	a := &app{}
+	f := newCollaborationFixture(t)
+	a := f.a
+	c := a.calls[f.sender]
+	c.issueTools(map[string]any{})
+	a.calls[f.sender] = c
 	var calls atomic.Int32
 	fixtureMCP(t, a, func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Method string }
@@ -428,16 +432,62 @@ func TestMCPResultBudget(t *testing.T) {
 		}
 	})
 	for _, path := range []string{"/short", "/text", "/structured"} {
-		out := a.callTool(t.Context(), mcpTestURL+path, nil, "read", json.RawMessage("{}"), func() {})
+		key := "mcp_" + id()
+		exec(f.ctx, a.db, `INSERT INTO mcp_servers(user_id,id,name,url,tools) VALUES($1,$2,$2,$3,'[{"name":"read"}]')`, f.p.UserID, key, mcpTestURL+path)
+		out := f.tool(f.sender, "use_action", map[string]any{"action": "mcp." + key + ".read", "input": map[string]any{}}, 200)
 		if path == "/short" {
 			if out["isError"] != false || out["truncated"] != nil || out["structuredContent"] == nil || out["text"] != strings.Repeat("界", 4096) {
 				t.Fatal("short result changed")
 			}
-		} else if out["isError"] != true || out["truncated"] != true || out["code"] != "TOOL_RESULT_TOO_LARGE" {
-			t.Fatal("partial tool output reported success")
+			continue
 		}
+		if out["isError"] != false || out["read_action"] != "remote.read" || out["report_id"] == nil || out["text"] != nil || out["structuredContent"] != nil {
+			t.Fatal("missing bounded MCP reference")
+		}
+		read := func(token string, offset, status int) map[string]any {
+			return f.tool(token, "use_action", map[string]any{"action": "remote.read", "input": map[string]any{"report_id": out["report_id"], "offset": offset}}, status)
+		}
+		var full strings.Builder
+		for offset := 0; ; {
+			page := read(f.sender, offset, 200)
+			part := page["untrusted_mcp_output"].(string)
+			if len(part) == 0 || len(part) > 16<<10 {
+				t.Fatal("invalid page")
+			}
+			full.WriteString(part)
+			if page["next_offset"] == nil {
+				break
+			}
+			offset = int(page["next_offset"].(float64))
+		}
+		var result struct {
+			Content           []struct{ Text string }
+			StructuredContent struct{ X string }
+		}
+		must(json.Unmarshal([]byte(full.String()), &result))
+		want := strings.Repeat("界", 4096)
+		field := strings.Repeat("a", (16<<10)-len(`{"x":""}`))
+		if path == "/text" {
+			want += "😀"
+		} else {
+			field += "x"
+		}
+		if result.Content[0].Text != want || result.StructuredContent.X != field || out["digest"] != digest(full.String()) {
+			t.Fatal("lost MCP bytes")
+		}
+		read(f.cap(f.p, c.Bot, c.Session, c.Turn), 0, 404)
+		exec(f.ctx, a.db, "UPDATE mcp_servers SET enabled=false WHERE id=$1", key)
+		read(f.sender, 0, 404)
 	}
-	if calls.Load() != 3 {
+	m, next := f.startOwnerTurn("read result")
+	key := "mcp_" + id()
+	exec(f.ctx, a.db, `INSERT INTO mcp_servers(user_id,id,name,url,tools) VALUES($1,$2,$2,$3,'[{"name":"read"}]')`, f.p.UserID, key, mcpTestURL+"/text")
+	auditHost(t, m, next, `
+ if(!results.length)return call("remote.call",{action:"mcp.`+key+`.read",version:1,input:{}});
+ if(results.length===1)return call("remote.read",{report_id:results[0].result.report_id,offset:4096});
+ if(!results[1].result.untrusted_mcp_output.includes("😀"))throw Error("tail missing")
+ `, "", "")
+	if calls.Load() != 4 {
 		t.Fatal("unexpected replay")
 	}
 }
