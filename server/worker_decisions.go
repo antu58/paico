@@ -257,7 +257,6 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	err = rows.Err()
 	rows.Close()
 	must(err)
-	requireExecutionSkills(job.Job)
 	var refs []byte
 	var session string
 	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),coalesce(w.session_id,''),jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref')

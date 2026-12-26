@@ -441,6 +441,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		case protocol.CodexResetCreditsResult:
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)
+		case protocol.WorkerSkill:
+			if trusted && validID.MatchString(m.RequestID) && n.send(a.managedSkill(ctx, p, nid, n.generation, m)) != nil {
+				return
+			}
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
 		case protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult:
@@ -861,10 +865,6 @@ func (a *app) taskCardText(title, description, task string) (string, string) {
 	return title, description
 }
 
-func requireExecutionSkills(job protocol.Job) {
-	require(job.Engine != protocol.ManagedEngine || len(job.Skills) == 0, 409, "managed_skills_unsupported: 托管执行不支持设备技能，请调整技能范围或选择实体设备。 Managed execution does not support device skills.")
-}
-
 func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permission string, origins ...dispatchOrigin) protocol.Job {
 	call, issued := ctx.Value(workspaceCallContextKey{}).(callContext)
 	pass := call.pass()
@@ -1017,7 +1017,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		e := rows.Err()
 		rows.Close()
 		must(e)
-		requireExecutionSkills(job)
 		for _, s := range job.Skills {
 			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
 		}
@@ -1110,26 +1109,55 @@ func (a *app) workers(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, many(ctx, a.db, q+" ORDER BY created_at DESC LIMIT 500", args...))
 }
 func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
-	p, ctx := who(r), r.Context()
 	v, err := strconv.Atoi(r.PathValue("version"))
 	require(err == nil && v > 0, 400, "invalid version")
-	var body, hash string
-	var raw []byte
-	skill := safeID(r.PathValue("skill"))
+	m := protocol.Message{WorkerID: safeID(r.PathValue("id")), SkillID: safeID(r.PathValue("skill")), Version: v, Path: r.URL.Query().Get("file")}
+	body, hash := a.workerSkillFile(r.Context(), who(r), "", "", m)
 	contentType := "text/plain; charset=utf-8"
+	if m.Path != "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-SHA256", hash)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(body))
+}
+
+func (a *app) managedSkill(ctx context.Context, p actor, node, generation string, m protocol.Message) (reply protocol.Message) {
+	reply = protocol.Message{Type: protocol.WorkerSkill, RequestID: m.RequestID, WorkerID: m.WorkerID}
+	// A missing or corrupt file fails this worker, not the shared connection.
+	defer func() {
+		if recover() != nil {
+			reply.Error = "skill_unavailable"
+		}
+	}()
+	body, _ := a.workerSkillFile(ctx, p, node, generation, m)
+	reply.Data = []byte(body)
+	return reply
+}
+
+func (a *app) workerSkillFile(ctx context.Context, p actor, node, generation string, m protocol.Message) (body, hash string) {
+	var raw []byte
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		err := t.QueryRowContext(ctx, `SELECT sv.content,sv.content_hash,sv.references_manifest FROM worker_skills ws JOIN skill_versions sv ON (ws.user_id,ws.skill_id,ws.version)=(sv.user_id,sv.skill_id,sv.version) JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) AND NOT s.builtin JOIN workers w ON (w.user_id,w.id)=(ws.user_id,ws.worker_id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE ws.user_id=$1 AND ws.worker_id=$2 AND ws.skill_id=$3 AND ws.version=$4 AND n.owner_subject=$5 AND w.status IN ('queued','running','waiting_user')`, p.UserID, safeID(r.PathValue("id")), skill, v, p.Subject).Scan(&body, &hash, &raw)
+		err := t.QueryRowContext(ctx, `SELECT sv.content,sv.content_hash,sv.references_manifest FROM worker_skills ws
+			JOIN skill_versions sv ON (ws.user_id,ws.skill_id,ws.version)=(sv.user_id,sv.skill_id,sv.version)
+			JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) AND NOT s.builtin
+			JOIN workers w ON (w.user_id,w.id)=(ws.user_id,ws.worker_id)
+			JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+			WHERE ws.user_id=$1 AND ws.worker_id=$2 AND ws.skill_id=$3 AND ws.version=$4
+			AND n.owner_subject=$5 AND w.status IN ('queued','running','waiting_user')
+			AND ($6='' OR (w.node_id=$6 AND n.connection_id=$7 AND n.online AND w.engine='managed' AND w.status='running'))`, p.UserID, m.WorkerID, m.SkillID, m.Version, p.Subject, node, generation).Scan(&body, &hash, &raw)
 		require(err != sql.ErrNoRows, 404, "skill version not available to this task")
 		must(err)
-		if name := r.URL.Query().Get("file"); name != "" {
+		if name := m.Path; name != "" {
 			require(skillRelativePath(name), 400, "invalid skill file path")
 			var refs []protocol.SkillReference
 			must(json.Unmarshal(raw, &refs))
 			found := false
 			for _, ref := range refs {
 				if ref.Path == name {
-					files := readSkillFiles(skillDirectory(a.root, p.UserID, "skill-files", skill, strconv.Itoa(v)), []protocol.SkillReference{ref})
+					files := readSkillFiles(skillDirectory(a.root, p.UserID, "skill-files", m.SkillID, strconv.Itoa(m.Version)), []protocol.SkillReference{ref})
 					body = string(files[name])
 					hash = ref.Hash
 					found = true
@@ -1137,14 +1165,11 @@ func (a *app) downloadSkill(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			require(found, 404, "skill file not found")
-			contentType = "application/octet-stream"
 		}
 	})
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("X-Content-SHA256", hash)
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(body))
+	return body, hash
 }
+
 func deviceFailure(lang, reason string) string {
 	switch reason {
 	case "执行器报告任务失败，未完成交付":

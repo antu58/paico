@@ -39,6 +39,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 声明为 UTF-8 JSON 对象：`user_id`、`subject` 均须与同一未注销的已有 Core 账号一致；`node_id` 为合法设备 ID（非 `browser-` 前缀），`device_type` 固定 `"cloud"`；`iat` 和 `exp` 为 Unix 整秒，满足 `iat <= now < exp <= iat + 900`；`jti` 为每次独立随机 16 字节的小写十六进制。建连不带 `connection_id`。
 - 令 `B = base64url(JSON)`，`S = base64url(HMAC-SHA256(key, "paico/managed-host/v1." + B))`，均不带填充，签名输入是前缀与 B 的 ASCII 字节。请求头值 `B.S` 最多 4096 字节。Core 在 Upgrade 前原子核销账号内的一次性 jti，防重放记录保留至 exp；即使握手或注册失败也须重签。签发未开启、验签失败、身份不匹配、过期或重放均返回 403。
 - `GET /internal/v1/managed-host` 升级后首帧 `register` 必须带签发一致的 `user_id,node_id`、`name`、`host_protocol:1`、`capabilities:{"device_type":"cloud","supports_agents":true}` 和 `engines:["managed"]` 或 `engines:[]`。越权注册在已升级的连接上以 WS 1008 拒绝，不发 `registered`。注册不沿用旧代就绪态。沿用 `registered → host.sync → host.state`，每 15 秒心跳，45 秒超时。心跳省略 engines 保持原值，空数组停用就绪，不停用 Agent；不接受物理探测目录。到期自动断开，账号注销事件立即关闭连接。
+- 受信连接用 `worker_skill` 帧按 `request_id,worker_id,skill_id,version` 取本机运行中任务的冻结版本；`path` 为空取 SKILL.md，否则只取清单内相对路径。同类型响应按请求与任务编号返回 `data`（base64）或 `error`。执行端校验摘要、引用长度及路径，不向任务提供连接凭据。
 - 保活用全新断言调用 `POST /internal/v1/managed-host`，声明带当代 `connection_id`，无请求体，其他绑定不变。成功 204，仅延长未过期的同代连接。重连必须重新签发建连授权。
 - 受信注册可声明 `managed_models:true`。Core 不创建 `node_agents`，目录与双默认由受信服务提供；`PATCH /bots/{id}` 的 `chat_model` 不带 `engine`，Core 校验归属、代次和格式后随轮次传递，受信服务复核模型并解析未覆盖的默认项。未声明时仅提供只读 `managed` 能力。实体机的 CLI、探测与引擎管理接口不对托管宿主开放。可另按既有协议在注册时声明 `tools` 并在心跳更新公开状态，工具登录与退出只走本人的同代 WS。文件接收另需 `capabilities.supports_file_transfer:true`。
 

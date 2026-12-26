@@ -363,6 +363,7 @@ func managedLoop(t *testing.T, independent bool) {
 	const persona = "友好回应\n先说结论"
 	recommended := id()
 	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'test-managed','Test','Test',$2)", recommended, digest("Test"))
+	skill := a.createSkill(ctx, p, id(), input{"name": mustJSON("fixture"), "scope": mustJSON("worker"), "content": mustJSON("reference")})
 	connect := func(node, target, engine string) func() {
 		h := f.headers(p.Subject, "nodeSocket")
 		m := managedRegister(p.UserID, node)
@@ -435,6 +436,23 @@ func managedLoop(t *testing.T, independent bool) {
 			defer close(done)
 			defer k.Close()
 			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: func(m protocol.Message) bool {
+				if m.Type == protocol.WorkerSkill {
+					if m.Error != "" || string(m.Data) != "reference" {
+						t.Error("missing skill body")
+					}
+					for _, tc := range []struct {
+						node, generation, file string
+						version                int
+					}{
+						{"desk", r.ConnectionID, "", 1}, {node, id(), "", 1}, {node, r.ConnectionID, "../file", 1}, {node, r.ConnectionID, "", 2},
+					} {
+						req := protocol.Message{WorkerID: m.WorkerID, SkillID: skill, Version: tc.version, Path: tc.file}
+						if denied := a.managedSkill(ctx, p, tc.node, tc.generation, req); denied.Error == "" || len(denied.Data) != 0 {
+							t.Error("worker skill escaped grant")
+						}
+					}
+					return c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: m.WorkerID, Status: "succeeded", Log: "checked"}) == nil
+				}
 				if m.Type != protocol.ResolveModel {
 					return k.Handle(m)
 				}
@@ -443,6 +461,11 @@ func managedLoop(t *testing.T, independent bool) {
 				return c.Send(m) == nil
 			}, Dispatch: func(j protocol.Job) {
 				jobs <- j
+				if j.Engine == protocol.ManagedEngine && len(j.Skills) == 1 {
+					_ = c.Send(protocol.Message{Type: protocol.WorkerRunning, WorkerID: j.ID})
+					_ = c.Send(protocol.Message{Type: protocol.WorkerSkill, WorkerID: j.ID, RequestID: id(), SkillID: j.Skills[0].ID, Version: 1})
+					return
+				}
 				_ = c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "succeeded", Log: "checked"})
 			}})
 		}()
@@ -477,6 +500,7 @@ func managedLoop(t *testing.T, independent bool) {
 		t.Fatal("managed setup installed or mounted a recommendation")
 	}
 	desk := add("desk")
+	a.setBotSkill(ctx, p, desk, skill, true)
 	run := func(bot, session, target, engine string) {
 		t.Helper()
 		queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
@@ -506,6 +530,9 @@ func managedLoop(t *testing.T, independent bool) {
 		call("POST", "/bots/"+bot+"/chat", "plainChat", `{"session_id":"`+session+`","message":"dispatch 中文周报","client_message_id":"`+id()+`"}`, 202)
 		select {
 		case j := <-jobs:
+			if engine == protocol.ManagedEngine && (len(j.Skills) != 1 || j.Skills[0].ID != skill) {
+				t.Fatal("missing frozen worker skill")
+			}
 			if j.NodeID != target || j.Engine != engine || j.BotID != bot || j.TaskID == "" {
 				t.Fatal("wrong worker route")
 			}

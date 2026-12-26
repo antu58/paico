@@ -427,14 +427,6 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		if len(resumed.Skills) != len(job.Skills) {
 			t.Fatal("scope changed frozen snapshot", scope)
 		}
-		for _, frozen := range [][]protocol.Skill{job.Skills, resumed.Skills} {
-			managed := protocol.Job{Engine: protocol.ManagedEngine, Skills: frozen}
-			if scope == "bot" {
-				requireExecutionSkills(managed)
-			} else {
-				expectMCPError(t, 409, func() { requireExecutionSkills(managed) })
-			}
-		}
 		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: w, Status: "succeeded", Log: "done"})
 		heartbeat()
 	}

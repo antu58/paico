@@ -248,6 +248,7 @@ const (
 	WorkerProgressRead    = "worker_progress_read"
 	WorkerProgressResult  = "worker_progress_result"
 	WorkerReportChunk     = "worker_report_chunk"
+	WorkerSkill           = "worker_skill"
 	MaxReportChunkBytes   = 32 << 10 // transport frame, not a report limit
 	MaxWorkerSummaryChars = 1600
 	MaxWorkerSummaryBytes = MaxWorkerSummaryChars * utf8.UTFMax

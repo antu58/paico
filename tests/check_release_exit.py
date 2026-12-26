@@ -55,7 +55,7 @@ def collect_docs():
 def main():
     _, cases = runner.select(["--list"])
     native = set().union(*(tests(pkg) for pkg in ("./server/...", "./node-runner/...", "./packages/...",
-                                                  "./commercial/host", "./commercial/services", "./commercial/integration",
+                                                  "./commercial/cmd/...", "./commercial/host", "./commercial/services", "./commercial/integration",
                                                   "./commercial/native", "./commercial/release-platform/...")))
     api = go = 0
     for doc in collect_docs():
