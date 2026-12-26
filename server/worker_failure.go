@@ -114,8 +114,11 @@ func storedFailure(status, summary string) *protocol.WorkerFailure {
 	if status != "failed" {
 		return nil
 	}
-	if _, tail, ok := strings.Cut(summary, "\n["); ok {
+	if reason, tail, ok := strings.Cut(summary, "\n["); ok {
 		if code, _, ok := strings.Cut(tail, "] "); ok {
+			if code == protocol.DeviceBlocked {
+				return protocol.BlockedFailure(reason, !containsHan(summary))
+			}
 			return protocol.ExecutionFailure(code, protocol.WorkerExitCode(summary), !containsHan(summary))
 		}
 	}

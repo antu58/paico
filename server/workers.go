@@ -531,7 +531,9 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						summary = failureSummary(protocol.ExecutionFailure("execution_canceled", 0, english))
 					case m.Status == "failed":
 						var failure *protocol.WorkerFailure
-						if m.Failure != nil {
+						if m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked {
+							failure = protocol.BlockedFailure(m.Failure.Reason, english)
+						} else if m.Failure != nil {
 							failure = protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, english)
 						} else {
 							failure = protocol.LegacyFailure(summary, english)

@@ -312,7 +312,7 @@ func reportAbstract(head, tail string) string {
 func (s *workerSummary) setSpool(src *reportSpool) {
 	defer src.reset()
 	s.report.reset()
-	s.summary, s.report, s.question, s.blockedReason = "", &reportSpool{}, nil, ""
+	s.summary, s.report, s.question, s.blockedReason, s.blocked = "", &reportSpool{}, nil, "", nil
 	// Apply the same fail-closed decision boundary as a small final
 	// response. Oversized control envelopes are not device reports.
 	if src.err == nil && questionMarker.MatchReader(bufio.NewReader(src.section(0, src.size))) {

@@ -227,6 +227,13 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 		}
 		payload := map[string]any{"message": message}
+		if x.call.DeviceReceipt {
+			continuation := "Continue the original task with this device result. Report verified outcomes; task status may settle automatically after this turn."
+			if data.MemoryMode == "read_write" {
+				continuation += " Use memory.remember for knowledge the user asked to save."
+			}
+			payload["continuation"] = continuation
+		}
 		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,persona,summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if pass.execute || data.Origin == originBusinessEvent {
 			payload["skills"] = many(ctx, t, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL

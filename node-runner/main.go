@@ -1149,6 +1149,11 @@ launchStep:
 			fail(reason)
 			return
 		}
+		if result.blocked != nil {
+			failure = result.blocked
+			fail(failure.Reason)
+			return
+		}
 		if err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil {
 			if err != nil && process == nil {
 				failCode("agent_start_failed", 0)

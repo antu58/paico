@@ -117,7 +117,7 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 }
 
 func Test671FailureReceipt(t *testing.T) {
-	for _, tc := range []struct{ name, code string }{{"structured", "agent_auth_expired"}, {"permission", "workspace_permission_denied"}, {"start", "agent_start_failed"}, {"exit", "agent_exit_nonzero"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}} {
+	for _, tc := range []struct{ name, code string }{{"blocked", "device_blocked"}, {"unsafe", "execution_failed"}, {"structured", "agent_auth_expired"}, {"permission", "workspace_permission_denied"}, {"start", "agent_start_failed"}, {"exit", "agent_exit_nonzero"}, {"legacy", "agent_exit_nonzero"}, {"unknown", "execution_failed"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _ := personalFixture(t)
 			ctx, a := f.ctx, f.a
@@ -132,11 +132,16 @@ func Test671FailureReceipt(t *testing.T) {
 			job := readSharedDispatch(t, ws).Job
 			frame := map[string]any{"type": "worker_result", "worker_id": job.ID, "status": "failed", "log": "agent exited unsuccessfully (code 7)\nCookie: private\n/Users/private"}
 			if tc.name != "legacy" {
-				code := tc.code
-				if tc.name == "unknown" {
+				code, reason := tc.code, "private"
+				switch tc.name {
+				case "unknown":
 					code = "/Users/private"
+				case "blocked":
+					reason = "未找到指定文件"
+				case "unsafe":
+					code, reason = protocol.DeviceBlocked, "/Users/private"
 				}
-				frame["failure"] = map[string]any{"code": code, "reason": "private", "suggested_action": "private"}
+				frame["failure"] = map[string]any{"code": code, "reason": reason, "suggested_action": "private"}
 				if tc.name == "exit" {
 					frame["failure"].(map[string]any)["exit_code"] = 23
 				}
@@ -154,6 +159,9 @@ func Test671FailureReceipt(t *testing.T) {
 			must(json.Unmarshal([]byte(strings.Split(wake.Prompt, "\n")[0]), &event))
 			for _, value := range []any{event, list} {
 				body := string(mustJSON(value))
+				if tc.name == "blocked" && !strings.Contains(body, `"reason":"未找到指定文件"`) {
+					t.Fatal("blocked reason lost", body)
+				}
 				if tc.name == "exit" && !strings.Contains(body, `"exit_code":23`) {
 					t.Fatal("missing exit code")
 				}

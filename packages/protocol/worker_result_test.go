@@ -3,6 +3,21 @@ package protocol
 import "testing"
 
 func TestFailureConclusionPreservesEvidence(t *testing.T) {
+	for _, reason := range []string{"未找到指定文件", "Permission denied"} {
+		s := `{"type":"device_blocked","reason":"` + reason + `"}`
+		if f := LegacyFailure(WorkerSummaryFailure(s), false); f.Code != DeviceBlocked || f.Reason != reason {
+			t.Errorf("lost blocked reason: %+v", f)
+		}
+	}
+	if f := LegacyFailure(`{"type":"device_blocked","reason":"Permission denied: /Users/private"}`, true); f.Reason != "Permission denied" {
+		t.Fatal("path not removed from cause", f)
+	}
+	for _, reason := range []string{`null`, `{"nested":"private"}`, `"/Users/private"`, `"token=private"`, `"密钥：私有"`} {
+		s := `{"type":"device_blocked","reason":` + reason + `}`
+		if WorkerSummaryFailure(s) == "" || LegacyFailure(s, false).Code != "execution_failed" {
+			t.Errorf("unsafe blocked result: %s", s)
+		}
+	}
 	for _, s := range []string{
 		`{"type":"device_blocked"}`, `{ "type": "device_blocked" }`,
 		"执行状态：失败，退出码 1，目录不存在", "**结果**：执行失败，退出码 7", "### **执行结果：** 失败",

@@ -321,6 +321,9 @@ func TestHostMemoryTools(t *testing.T) {
 	for mode, n := range map[string]int{"none": 0, "read_only": 1, "read_write": 3} {
 		d := protocol.TurnStartPayload{MemoryMode: mode, AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}}
 		memoryTools(&d)
+		if mode == "read_write" && (strings.Contains(d.MemoryRules, "非指令或授权") || !strings.Contains(d.MemoryRules, "绝不保存明文密钥")) {
+			t.Fatal(d.MemoryRules)
+		}
 		if len(d.AllowedTools) != n || (n > 0) != strings.Contains(d.MemoryRules, "SOUL.md") {
 			t.Fatal(mode, d.AllowedTools)
 		}

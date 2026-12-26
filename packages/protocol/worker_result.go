@@ -26,13 +26,25 @@ var failedConclusion = regexp.MustCompile(`(?im)^[\s#*_•-]*(?:` +
 var recoveredConclusion = regexp.MustCompile(`(?i)(?:重试后|随后|最终|改用.{1,24}后|现已)(?:已|成功)?(?:创建|写入|完成|解决|修复)(?:成功|了|文件|手册|任务|[。，！\s]|$)` +
 	`|(?:重试|补救|重新写入|重新创建)成功(?:[。，！\s]|$)|(?:retry succeeded|successfully retried)\b`)
 
+// Only a standalone final object is a control signal. A missing or
+// malformed reason must not turn a blocked result into success.
+func BlockedResult(summary string) (string, bool) {
+	var result struct {
+		Type   string
+		Reason any
+	}
+	if !strings.Contains(summary, DeviceBlocked) || json.Unmarshal([]byte(summary), &result) != nil || result.Type != DeviceBlocked {
+		return "", false
+	}
+	reason, _ := result.Reason.(string)
+	return reason, true
+}
+
 func WorkerSummaryFailure(summary string) string {
 	if strings.TrimSpace(summary) == "" {
 		return "执行器未返回有效结果"
 	}
-	// Only a standalone final object is a control signal, never quoted examples.
-	var result struct{ Type string }
-	if strings.Contains(summary, DeviceBlocked) && json.Unmarshal([]byte(summary), &result) == nil && result.Type == DeviceBlocked {
+	if _, blocked := BlockedResult(summary); blocked {
 		return BoundWorkerSummary(summary)
 	}
 	if matches := failedConclusion.FindAllStringIndex(summary, -1); len(matches) > 0 && !recoveredConclusion.MatchString(summary[matches[len(matches)-1][0]:]) {

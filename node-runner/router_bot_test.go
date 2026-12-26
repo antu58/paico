@@ -56,7 +56,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "location hints", "destructive", "OS denial", "device_question", "device_blocked", "memory/<topic>.md"} {
+	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "location hints", "destructive", "OS denial", "device_question", `"type":"device_blocked","reason":`, "memory/<topic>.md"} {
 		if !strings.Contains(context, rule) {
 			t.Fatalf("missing Worker rule %q", rule)
 		}

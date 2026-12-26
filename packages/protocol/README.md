@@ -25,7 +25,7 @@
 | `worker_running` | `worker_id`，已启动；续跑携带 `command_id` 与 `decision_id` |
 | `worker_usage` | 仅在 Core 的 `registered.supports_worker_usage=true` 时发送。开源 Core 不声明此能力，忽略旧节点的用量帧，继续接收同连接的执行结果。携带 `worker_id` 和 `usage:{resume_index,model?,input_tokens,cached_input_tokens?,output_tokens,seq,final}`；每次启动以已接收的续跑决策数为段号，`seq` 从 1 递增，发送本段完整累计快照（输入含缓存，输出含思考）。无计数不发送。 |
 | `heartbeat` | `active_worker_ids?: string[]`；每 15 秒发送当前活跃 ID 集合，`[]` 表示空闲，省略表示未声明活跃集 |
-| `worker_result` | `worker_id`、`status`（`succeeded` / `failed` / `canceled`）、`log`（终态摘要，最多 8 KiB UTF-8）；失败或取消可附 `failure:{code,reason,suggested_action,exit_code?}`。Core 按白名单码和数字退出码重建文案，旧节点只解析 `log` 中已知信号。 |
+| `worker_result` | `worker_id`、`status`（`succeeded` / `failed` / `canceled`）、`log`（终态摘要，最多 8 KiB UTF-8）；失败或取消可附 `failure:{code,reason,suggested_action,exit_code?}`。Core 按白名单码和数字退出码重建文案；`device_blocked` 仅保留通过校验的简短原因，无原因或不安全则回退通用失败。旧节点只解析 `log` 中已知信号。 |
 
 Worker 执行输出仅供节点本地提取最终答复，工具调用和过程日志不进入节点消息流。
 

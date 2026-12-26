@@ -17,7 +17,7 @@ import (
 
 const deviceBoundary = `Run natively as the system user within the request. cwd is the starting directory only (default: device user_home). Requested local reads, including hidden paths and readable symlinks, need no approval or directory grant.
 Never inspect or disclose runtime config or internal state. Only assigned secrets may be used. Never inspect, print, persist or forward credential values. File delivery requires separate authorization.
-For terminal failure (including an unperformed required read), return only {"type":"` + protocol.DeviceBlocked + `"}.
+For terminal failure (including an unperformed required read), return only {"type":"` + protocol.DeviceBlocked + `","reason":"brief cause in the user’s language, without paths, identifiers or credentials"}.
 `
 const deviceRules = deviceBoundary + `Ask only to resolve genuine ambiguity (kind=decision, allow_custom_input=true) or for destructive or irreversible changes beyond the request or actual OS denial requiring intervention (kind=permission, options with id and label).
 One JSON line in the user's language with type=device_question, title, summary, kind.

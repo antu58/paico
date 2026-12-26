@@ -35,6 +35,7 @@ type workerSummary struct {
 	parts              map[string]*reportSpool
 	geminiText         reportSpool
 	blockedReason      string
+	blocked            *protocol.WorkerFailure
 	failed             bool
 	exitCode           int
 	question           *protocol.WorkerQuestionPayload
@@ -126,7 +127,11 @@ func (s *workerSummary) set(text string) {
 	text = s.injected.Redact(text)
 	s.report.reset()
 	s.question = s.readQuestion(text)
-	s.summary, s.report, s.blockedReason = "", nil, ""
+	s.summary, s.report, s.blockedReason, s.blocked = "", nil, "", nil
+	if reason, ok := protocol.BlockedResult(text); ok {
+		s.blocked = protocol.BlockedFailure(s.redact(reason), false)
+		return
+	}
 	switch {
 	case s.question != nil:
 		// Never include the raw protocol in a result, even on an error exit.

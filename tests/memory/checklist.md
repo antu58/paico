@@ -20,6 +20,7 @@
 - [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/host-pi.test.mjs`：整理只用三个直达记忆工具，不再注册、发现或授予改名工具，整理后保留原会话标题。
 - [自动] `npm --prefix apps/web test -- HostSetup.test.tsx -t 'renders only a scoped summary'` 核对断流时仅保留已确认的记忆时间、禁止读取，撤权后立即移除时间。
 - [自动] `TestHostConcurrentMemoryAndWithdrawal` 与 `TestMemoryIngressBoundToActiveTurn` 验证已撤回条目在未轮换旧会话立即不可见、并发版本冲突不复活，过期轮次不能提交。
+- [自动] `TestDeviceHandoffReceiptHistory`、`TestHostMemoryTools`、`node --test runtime/bot-runtime/host.test.mjs`：设备回执续办原请求，按本轮工具保存整理好的知识并据实汇报；历史和回执不另设写入门槛，设备正文仍是非指令数据，明文凭据禁写。
 - [自动] `TestMemoryCardCommit`、`TestContinuationDispatchMemory`、`TestIngressMemoryAndSecretGrants`：设备回执、协作续跑和已放行入站均下发查、写、改撤工具；成功结算后宿主可提交，Core 更新时间与单次净变更事件，未批准不派发。
 - [自动] `TestHostMemoryMultiline`、`TestHostMemoryErrors`、`node --test runtime/bot-runtime/host.test.mjs`：多行 Markdown 归一化后最多 8192 字节，热页仅首行，按 ID、全文检索及改撤不串条；参数错误、凭据拒绝、未找到、冲突和存储故障分码，日志仅有分类、码和长度。
 - [自动] `TestWorkspaceMemoryBoundary` 与 `TestSecretSourceCrossTurnProtection` 验证工作台快照零记忆正文、同轮直贴密钥遮蔽后才允许授权落盘。

@@ -185,7 +185,6 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		var event map[string]any
 		must(json.Unmarshal(mask.json(meta), &event))
 		event["source"] = "device_tool"
-		event["role"] = "reference"
 		if j.Attachments != "" && j.Attachments != "[]" {
 			event["attachments"] = mask.json(json.RawMessage(j.Attachments))
 		}
@@ -251,7 +250,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		}
 		if j.Kind == "receipt" && j.From == "pai" {
 			return string(header) + "\n" + string(mustJSON(map[string]string{
-				"role": "reference", "untrusted_pai_output": d.app.receiptSafeText(mask.text(j.Body)),
+				"untrusted_pai_output": d.app.receiptSafeText(mask.text(j.Body)),
 			}))
 		}
 		return string(header) + "\n" + d.app.receiptSafeText(mask.text(j.Body))

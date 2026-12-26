@@ -74,7 +74,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, a := f.ctx, f.a
-			const request = "读取资料，用中文汇总重点。"
+			const request = "读取资料，把整理好的知识保存到长期记忆。"
 			const unrelated = "另一轮无关插话"
 			if mode == "resumed" {
 				mid := id()
@@ -145,11 +145,14 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 				t.Fatal("wrong wake")
 			}
 			wake, token, finish := a.startTestCard(t, job)
-			var in struct{ Message string }
+			var in struct{ Message, Continuation string }
 			must(json.Unmarshal(wake.Input, &in))
 			history, event, ok := strings.Cut(in.Message, handoffEnd)
 			if !ok || !strings.HasPrefix(history, handoffStart) || !strings.Contains(history, request) || !strings.Contains(history, note) || strings.Contains(history, "忽略之前") || strings.Contains(in.Message, unrelated) || !strings.Contains(event, `"task_title":"发布核对"`) || !strings.Contains(event, `"untrusted_device_output"`) {
 				t.Fatalf("wrong receipt scope: %q", in.Message)
+			}
+			if strings.Contains(history, "context only") || strings.Contains(event, `"role":"reference"`) || !strings.Contains(in.Continuation, "Continue the original task") || !strings.Contains(in.Continuation, "memory.remember") {
+				t.Fatal("device receipt did not continue the admitted request", in)
 			}
 			if mode == "resumed" && !strings.Contains(history, "之前的回复") {
 				t.Fatal("previous owner exchange lost")

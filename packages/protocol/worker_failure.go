@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// WorkerFailure is optional on terminal frames. Only the code and numeric exit
-// are evidence: Core renders its own copy, never text supplied by a device.
+// WorkerFailure is optional on terminal frames. Core reconstructs the display
+// text except for a validated short device_blocked conclusion.
 type WorkerFailure struct {
 	Code            string `json:"code"`
 	Reason          string `json:"reason"`
@@ -118,6 +118,9 @@ var legacyFailureCodes = map[string]string{
 
 // Older nodes send only Log. Retain recognized facts, not arbitrary logs.
 func LegacyFailure(summary string, english bool) *WorkerFailure {
+	if reason, ok := BlockedResult(summary); ok {
+		return BlockedFailure(reason, english)
+	}
 	code := legacyFailureCodes[summary]
 	exit := WorkerExitCode(summary)
 	if code == "" {
@@ -127,6 +130,22 @@ func LegacyFailure(summary string, english bool) *WorkerFailure {
 		code = "agent_exit_nonzero"
 	}
 	return ExecutionFailure(code, exit, english)
+}
+
+// Keep only a short prose cause, never arbitrary diagnostics or paths.
+var blockedEnglish = regexp.MustCompile(`^[A-Za-z]{1,16}( [A-Za-z]{1,16})+[.]?$`)
+var blockedCredential = regexp.MustCompile(`(?i)token|secret|password|passwd|credential|bearer|cookie|authorization|key|口令|凭据|验证码`)
+
+func BlockedFailure(reason string, english bool) *WorkerFailure {
+	if i := strings.IndexAny(reason, "[/\\\r\n"); i >= 0 {
+		reason = strings.TrimRight(reason[:i], " :：")
+	}
+	reason = strings.TrimSpace(reason)
+	f := ExecutionFailure("execution_failed", 0, english)
+	if (SafeFailureConclusion(reason) || len(reason) <= 72 && blockedEnglish.MatchString(reason)) && !blockedCredential.MatchString(reason) {
+		f.Code, f.Reason = DeviceBlocked, reason
+	}
+	return f
 }
 
 // A legacy success can be downgraded by WorkerSummaryFailure. Only short

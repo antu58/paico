@@ -47,7 +47,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"completed"
 }
 
 func TestNativeReadReplay(t *testing.T) {
-	for _, task := range []string{"read bot-5", "which bot", "missing file", "two plus two"} {
+	for _, task := range []string{"read bot-5", "which bot", "missing file", "blocked reason", "two plus two"} {
 		t.Run(task, func(t *testing.T) {
 			home := isolatedAgentHome(t)
 			t.Setenv("PAICO_MANAGED_HOME", t.TempDir())
@@ -65,6 +65,7 @@ prompt=$(cat)
 echo '{"type":"thread.started","thread_id":"native-replay"}'
 case "$prompt" in
   *"two plus two"*) answer=4 ;;
+  *"blocked reason"*) answer='{\"type\":\"device_blocked\",\"reason\":\"文件不存在 token=private\"}' ;;
   *"missing file"*) if cat .orca/bots/bot-5/missing 2>/dev/null; then exit 1; fi; answer='{\"type\":\"device_blocked\"}' ;;
   *"which bot"*'"custom_input":"bot-5"'*)
     test "$4" = resume; test "$5" = native-replay
@@ -100,7 +101,11 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n'
 			if task == "two plus two" {
 				want = "4"
 			}
-			if task == "missing file" {
+			if task == "blocked reason" {
+				if m.Status != "failed" || m.Log != "文件不存在" || m.Failure == nil || m.Failure.Code != protocol.DeviceBlocked || m.Failure.Reason != m.Log {
+					t.Fatalf("lost or unsafe reason: %s %q %+v", m.Status, m.Log, m.Failure)
+				}
+			} else if task == "missing file" {
 				if m.Status != "failed" {
 					t.Fatal(m)
 				}
