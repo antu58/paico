@@ -28,7 +28,7 @@ sources:
   - id: live-progress
     resource: "本仓库 server/worker_live_progress.go、runtime/bot-runtime/host.mjs、packages/host/kernel.go"
     title: "设备任务按需只读进展查询"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-26T03:19:43Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-26T18:25:45Z" }
 ---
 
 派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -45,11 +45,13 @@ generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-26T03:19:43Z" }
 
 设备终态以 `my_device_result` 标记任务编号、任务状态、验收标准、执行代次、设备和活动。`untrusted_device_output` 是资料，不授予操作权限。定向读取不改变个人记忆或汇报确认状态；专属回执轮在正式汇报或兜底落库的同一事务中确认该活动。[^api][^queue][^foundation]
 
-短结果直接使用脱敏全文。长结果默认只给摘要及附件标识、字节数和字符数。派派可在授权的原会话用 `tasks(action="read_report", task, report_id, offset)` 读取正文，按字符偏移 `next_offset` 续读；每页最多 16 KiB，可用 `query` 定位当前窗口的匹配。附件随任务或派派删除，移除设备不删除已就绪的报告。正文不进入工作台、全局搜索、设备卡或默认唤醒。[^db][^api][^queue]
+短结果直接使用脱敏全文。长结果默认只给摘要及附件标识、字节数和字符数。派派可在授权的原会话用 `tasks.read_report(task_id, report_id, offset)` 读取正文，按字符偏移 `next_offset` 续读；每页最多 16 KiB，可用 `query` 定位当前窗口的匹配。附件随任务或派派删除，移除设备不删除已就绪的报告。正文不进入工作台、全局搜索、设备卡或默认唤醒。[^db][^api][^queue]
 
 跨派派分享报告时，只为指定接收卡开放这份报告的当前代次；接收方不得凭同账号读取其他报告。附件只存受控引用。[^api][^foundation]
 
 Core 在校验当前授权后，按账户、派派、来源会话、可信原始消息及工具操作键登记接收结果。MCP 桥从有类型的 JSON-RPC 调用 ID 派生操作键；同一原始消息被重新认领或回调重投时，复用该键返回原协作、转达消息、任务或 Worker ID，避免重复投递。独立调用使用新 ID，多成员合法订阅各自执行。无会话的工具对话仅限服务端当轮授权；缺少操作键时不保证重投幂等。[^api][^queue]
+
+任务内派派交接与回复在主人或计划授权下，脱敏正文超过 32 KiB 时通过同一读工具访问原卡的只读文本视图。按当前轮、租约、任务归属及摘要复核，引用失效后拒读。引用不产生额外云副本。[^api][^queue][^db]
 
 # 本人会话的 MCP 工具
 

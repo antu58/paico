@@ -11,10 +11,22 @@
 | 生产与边界 | 权威与消费 | 决策 |
 | --- | --- | --- |
 | server/tasks.go taskText，标题 120，普通字段 4000，部分 8000 码点 | items → 任务详情、后续轮次 | 超限显式拒绝，保留字段校验 |
-| node-runner/worker_report.go 设备完成、失败 | 脱敏后 1600 码点摘要，完整报告按 32 KiB 帧进 task_reports 和 task_report_chunks → 回执、客户端和 readTaskReport | 保持摘要预算和原分片，补查跨短帧检索 |
+| node-runner/worker_report.go 设备完成、失败 | 脱敏后 1600 码点摘要，完整报告按 32 KiB 帧进 task_reports 和 task_report_chunks → 回执、客户端和 readTaskReport | 保持摘要预算和原分片，已修复跨多个短帧检索 |
 | server/task_reports.go 读工具 | 限本人原派派会话或有效协作卡、任务代次和摘要，16 KiB 页和码点游标 | 不扩大单页，撤权或过期拒绝，未提交不可见 |
-| server/mcp_client.go 工具结果 | 4096 码点文本与 16 KiB 结构化预算 → 调用方 | 超出只标 truncated，仍有损。待核实授权存储和清理，禁止借设备身份写报告 |
+| server/mcp_client.go 工具结果 | 4096 码点文本与 16 KiB 结构化预算 → 调用方 | 超出返回 truncated、isError 与 TOOL_RESULT_TOO_LARGE，禁止当成成功或自动重放。未保全超预算原件。待核实授权存储和清理，禁止借设备身份写报告 |
 | server/session_engine_switch.go 引擎切换、notification/push_dispatcher.go 推送 | 会话历史 → 有界上下文、通知 | 保留投影，不能据此认定模型已读尾部 |
 | server/host_link.go 指令、node-runner/worker_summary.go 诊断 | 受限输入和日志 | 保留拒绝和脱敏，不把诊断当正文 |
 
 旧内联和旧引用照常读。跨派描述、派工、续跑、工具请求、状态事件、重连及商业消费仍需逐项验证。新正文引用必须先有可授权、可回收的权威原件，经任务与活动归属校验后按需读，禁止裸路径、额外云副本和自动外发。缺少完整链路证据时不准出。
+
+## 本地实现核对（2026-12-27，未准出）
+
+| 生产位置和限制 | 权威落点与消费者 | 处置与缺口 |
+| --- | --- | --- |
+| model_actions.go 派发到主人、派派、设备 | cards.send 分别校验 4000、32000 码点及 32768 字节 → 卡或 Worker | 保留入站拒绝。超限请求尚不能转成可读文件 |
+| bot_collaborations.go、迁移 card_result 回执投影 1600 | task_cards.description 或原卡 result_summary → bot_collaboration_queue.go → 当前宿主 | 原主或计划授权的任务内跨派正文脱敏后超过 32 KiB 时用原卡提供只读文本视图，沿用设备回执内联预算，避免新增云副本。按活跃轮、任务代次与摘要复核。非派派完成和失败聚合的 1200 码点分支待补 |
+| workers.go 的 taskCardText 72/360 | workers.task → node-runner/main.go 的任务和 resume_history | 展示摘要保留。workerImages 只给同宿主图片，未向设备授予任意会话文本读取权 |
+| worker_decisions.go 的摘要 1200、说明 4096、进度 4/2 KiB | 决策与 Activity → 续跑、同步及设备卡 | 保留状态机和事件预算，仍缺长说明、取消及断线后全文恢复证据。router_bot.go 的记忆前缀不可充当原件 |
+| host_turn.go 256 KiB 帧，context.go 引用预览 4000 | 实体宿主已绑定的 chat_uploads → 当前直接轮 context.read → node-runner/chat_uploads.go | 逐次核验授权，宿主核对会话目录和摘要，4096 码点分页。旧宿主提示升级。未覆盖商业云端、旧轮重开和回执丢失后的重试对账 |
+
+设备成功报告在 32 KiB 内可回填，长报告走现有分页。检索窗口只为跨帧匹配多读至多一个查询长度减一码点。状态事件、日志、推送、列表不附加全文。分段测试不能证明跨派到设备再回到下一轮的连续执行，仍需在受控本地环境补验。
