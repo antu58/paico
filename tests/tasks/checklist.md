@@ -54,3 +54,5 @@
 - [自动] Android `TaskCodesTest#blockedOwnerActions`、`Stage2TasksWorkspaceUiTest#blockedOwnerActions` 从无待决卡的受阻任务修改标题、恢复进行中、完成或取消，按原版本提交，未改状态时保留受阻，过期版本返回冲突，失败摘要仍可回读。
 - [自动] Web/Electron `Tasks.test.tsx`、iOS `PaiCoTests/testTerminalNote`、Android `TaskCodesTest#terminalNote` 只在完成或取消详情显示匹配的说明，去除空白和重复摘要。四端复核中英文长文和浅深主题，取消原因用普通正文。
 - [人工必核] dev 轻载体 11：测试机只读计时 18 秒，首个进度出现后在原话题追问“现在干到哪一步了”。核对 `executions.list` / `executions.inspect` 返回的执行 ID、时间与设备实报阶段，须在终态前据实回报；追问不引导、不暂停、不取消、不重派，原 Worker 连续运行至一次正常回执。
+
+- [人工必核] 合成首中尾标记跨派交接、设备派工、报告分片、回执与续轮，校验摘要和末尾跨三个短帧查询、拒绝越权、重连幂等、取消清理与旧内联。
