@@ -317,6 +317,8 @@ test('native actions fail closed without forwarding CLI diagnostics or tool argu
     ['codex',{type:'item.started',item:{type:'file_change'}}],
     ['codex',{type:'item.completed',item:{type:'error',message:'Code Mode is unavailable because of a native action'}}],
     ['codex',{type:'item.completed',item:{type:'tool_call',tool:'view_image'}}],
+    ['codex',{type:'item.started',item:{type:'tool_call',tool:'exec',arguments:'private'}}],
+    ['codex',{type:'item.completed',item:{type:'tool_call',tool:'private'}}],
     ['gemini',{response:'private',stats:{tools:{totalCalls:1}}}],
     ['pi-agent',{type:'tool_execution_start',toolName:'bash'}],
     ['pi-agent',{type:'message_end',message:{role:'assistant',content:[{type:'toolCall',name:'read'}]}}],
@@ -339,6 +341,8 @@ ${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
     const failure=JSON.parse(r.stdout);
     assert.equal(failure.type,'failure');
     if(engine!=='agy'&&row.item?.type!=='error')assert.equal(failure.code,'CLI_ACTION_DENIED');
+    if(engine==='codex'&&failure.code==='CLI_ACTION_DENIED')
+      assert.equal(failure.tool_kind,row.item.tool==='private'?'tool_call':row.item.tool??row.item.type);
     assert.doesNotMatch(r.stdout,/private|native action/);
   }
 });

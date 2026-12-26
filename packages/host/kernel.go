@@ -25,6 +25,7 @@ type RuntimeFailure struct {
 	Code     string `json:"code"`
 	Stage    string `json:"stage"`
 	ExitCode *int   `json:"exit_code"`
+	ToolKind string `json:"tool_kind"`
 }
 
 func (f RuntimeFailure) Error() string { return f.Code }
@@ -370,7 +371,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		delete(k.offers, m.RequestID)
 		if time.Now().After(r.offer.Deadline) || !k.runtime.Ready(data.TurnEngine) || data.ExpiresAt.Before(time.Now()) || !validCanvasInput(data) {
-			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostTimeout, Stage: "setup"})
+			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostTimeout, Stage: "setup"}, "")
 			return true
 		}
 		content := ""
@@ -384,7 +385,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 				var msg struct{ Content string }
 				if json.Unmarshal(raw, &msg) != nil || !p.safe(msg.Content) {
 					cancel()
-					k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "RUNTIME_FAILED", Stage: "setup"})
+					k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "RUNTIME_FAILED", Stage: "setup"}, "")
 					return true
 				}
 			}
@@ -393,7 +394,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			t.memory, content, err = p.beginMemory(m.TurnID, data.MessageID, nil)
 			if err != nil {
 				cancel()
-				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"})
+				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"}, "")
 				return true
 			}
 			if role, e := p.load(soul); e == nil && p.safe(role) {
@@ -463,17 +464,27 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	return true
 }
 
-func (k *Kernel) finish(m protocol.Message, end protocol.TurnFinishPayload) error {
+func (k *Kernel) finish(m protocol.Message, end protocol.TurnFinishPayload, toolKind string) error {
 	if end.Status == "failed" {
 		end.SanitizeFailure()
-		k.recordFailure(m.TurnID, end)
+		if end.Code != "CLI_ACTION_DENIED" {
+			toolKind = ""
+		}
+		k.recordFailure(m.TurnID, end, toolKind)
 	}
 	return k.reply(m, protocol.TurnFinish, end)
 }
 
 // Keep a bounded, account-local journal outside the Pai memory tree. A
 // diagnostic write must never prevent the authoritative finish.
-func (k *Kernel) recordFailure(turn string, end protocol.TurnFinishPayload) {
+func (k *Kernel) recordFailure(turn string, end protocol.TurnFinishPayload, toolKind string) {
+	switch toolKind {
+	case "command_execution", "file_change", "mcp_tool_call", "collab_tool_call", "web_search", "tool_call",
+		"image_generation", "dynamic_tool_call", "local_shell_call", "file_read", "exec", "exec_command", "shell",
+		"view_image", "apply_patch", "read_file", "send_message_to_user_async", "request_user_input_async", "request_user_input":
+	default:
+		toolKind = ""
+	}
 	const name = "turn-failures.jsonl"
 	root, err := os.OpenRoot(k.root)
 	if err != nil {
@@ -495,10 +506,11 @@ func (k *Kernel) recordFailure(turn string, end protocol.TurnFinishPayload) {
 	defer f.Close()
 	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() && singleLink(f, st) {
 		_ = json.NewEncoder(f).Encode(struct {
-			At   time.Time `json:"at"`
-			Turn string    `json:"turn_id"`
+			At       time.Time `json:"at"`
+			Turn     string    `json:"turn_id"`
+			ToolKind string    `json:"tool_kind,omitempty"`
 			protocol.TurnFinishPayload
-		}{time.Now().UTC(), turn, end})
+		}{time.Now().UTC(), turn, toolKind, end})
 	}
 }
 
@@ -627,11 +639,11 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	t.finished = true
 	end := protocol.TurnFinishPayload{Seq: seq + 1, Status: "failed", Code: "RUNTIME_FAILED"}
+	var f RuntimeFailure
 	if err == nil && ctx.Err() == nil && strings.TrimSpace(text) != "" && len(text) < 128<<10 {
 		end = protocol.TurnFinishPayload{Seq: seq + 1, Status: "succeeded", Text: &text}
 	} else {
 		t.memory = nil
-		var f RuntimeFailure
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 			end.Code = "MODEL_TIMEOUT"
@@ -648,7 +660,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	if usage.Valid() {
 		end.Usage = &usage
 	}
-	if k.finish(m, end) != nil {
+	if k.finish(m, end, f.ToolKind) != nil {
 		t.cancel()
 		delete(k.turns, m.TurnID)
 	}

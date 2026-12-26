@@ -82,6 +82,27 @@ func TestHostUsage(t *testing.T) {
 	k.run(t.Context(), turn, protocol.TurnStartPayload{}, "")
 }
 
+func TestHostDeniedToolKind(t *testing.T) {
+	for _, kind := range []string{"exec", "private"} {
+		turn := &localTurn{frame: protocol.Message{TurnID: "turn"}}
+		k := Kernel{root: t.TempDir(), turns: map[string]*localTurn{"turn": turn}}
+		k.runtime.Run = func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+			return "", RuntimeFailure{Code: "CLI_ACTION_DENIED", Stage: "inference", ToolKind: kind}
+		}
+		k.send = func(m protocol.Message) error {
+			if strings.Contains(string(m.Payload), "tool_kind") || !strings.Contains(string(m.Payload), "CLI_ACTION_DENIED") {
+				t.Fatal("unexpected failure frame")
+			}
+			return nil
+		}
+		k.run(t.Context(), turn, protocol.TurnStartPayload{}, "")
+		data, err := os.ReadFile(filepath.Join(k.root, "turn-failures.jsonl"))
+		if err != nil || strings.Contains(string(data), "private") || strings.Contains(string(data), `"tool_kind":"exec"`) != (kind == "exec") {
+			t.Fatal("unsafe or missing local tool kind", err)
+		}
+	}
+}
+
 func TestHostSecretSaveMasksTurn(t *testing.T) {
 	value := nonce()
 	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1)}

@@ -99,11 +99,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
 });
 
-async function loopback(t,requests){
+async function loopback(t,requests,reply=()=>'ok'){
   const server=createServer(async(req,res)=>{
     if(req.method!=='POST'){res.writeHead(404).end();return}
     requests.push(JSON.parse(await text(req)));
-    const item={id:'msg_local',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'ok'}]};
+    const item={id:'msg_local',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:reply(requests.length)}]};
     const events=req.url.endsWith('/responses')?[
       {type:'response.output_item.done',output_index:0,item},
       {type:'response.completed',response:{id:'resp_local',status:'completed',output:[item],usage:{input_tokens:10,output_tokens:1,total_tokens:11}}},
@@ -146,6 +146,30 @@ if(codex)test('real Codex Responses: ephemeral host, native exec and resume carr
     const msg=body.input.findLast(m=>m.role==='user');
     const pixels=msg.content.filter(c=>c.type==='input_image');
     assert.deepEqual(pixels.map(p=>p.image_url),['data:image/png;base64,'+(i===2?green:red)],['host','exec','resume'][i]);
+  }
+});
+if(codex)test('real Codex: visual fix uses the Pai device contract, not native coding tools',async t=>{
+  const cwd=fixture(t), requests=[];
+  const args={to:'device:desk',description:'修复截图中的对齐和名称显示问题'};
+  const base_url=await loopback(t,requests,n=>n===1?JSON.stringify({tool:'cards.send',args}):'ok');
+  const turn={provider:'fixture',model:'gpt-6.3-astra',thinking:'medium',speed:'fast',
+    input:{message:'请修改代码修复图中的视觉对齐和设备名称显示异常。'},allowed_tools:['dispatch_worker']};
+  const payload=JSON.parse(frame(codex,'codex',turn));
+  const out=await run(cwd,process.execPath,[adapter],JSON.stringify({...payload,codex:{id:'fixture',base_url}})+'\n{"ok":true}\n');
+  assert.equal(out[0].tool,'dispatch_worker');
+  assert.deepEqual(out[0].args,args);
+  assert.equal(out.at(-1).text,'ok');
+  assert.equal(requests.length,2);
+  for(const body of requests){
+    assert.equal(body.model,turn.model);
+    assert.equal(body.reasoning.effort,turn.thinking);
+    assert.equal(body.service_tier,'priority');
+    const tools=[...(body.tools??[]),...body.input.flatMap(i=>i.tools??[])];
+    // Codex can retain its non-executing question UI.
+    assert.deepEqual(tools.flatMap(t=>t.tools??[t]).map(t=>t.name??t.type).filter(n=>n!=='request_user_input'),[]);
+    const msg=body.input.findLast(i=>i.role==='user');
+    assert.equal(msg.content.find(c=>c.type==='input_image').image_url,'data:image/png;base64,'+red);
+    assert.ok(msg.content.some(c=>c.type==='input_text'&&c.text.includes('cards.send')&&c.text.includes(turn.input.message)));
   }
 });
 if(pi)test('real Pi RPC sends the current image to the configured model',async t=>{

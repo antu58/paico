@@ -15,7 +15,7 @@ const adapter = fileURLToPath(new URL('../../../runtime/bot-runtime/host.mjs', i
 const command = 'printf local > executed';
 const calls = {
   codex: {
-    read_file: {file_path:'sample.txt'}, view_image: {path:'sample.txt'},
+    exec: {input:'text(1)'}, read_file: {file_path:'sample.txt'}, view_image: {path:'sample.txt'},
     apply_patch: {input:'*** Begin Patch\n*** Add File: written\n+local\n*** End Patch\n'},
     exec_command: {cmd:command}, shell: {command:['/bin/sh','-c',command]},
   },
@@ -35,14 +35,14 @@ function respond(res, model, name, args) {
   }
   if (engine === 'codex') {
     const response = {id:'resp_local',object:'response',model,status:'in_progress',output:[]};
-    const patch = name === 'apply_patch';
-    const item = {id:'item_local',status:'completed',...(patch ?
+    const custom = name === 'apply_patch' || name === 'exec';
+    const item = {id:'item_local',status:'completed',...(custom ?
       {type:'custom_tool_call',call_id:'call_local',name,input:args.input} : name ?
       {type:'function_call',call_id:'call_local',name,arguments:JSON.stringify(args)} :
       {type:'message',role:'assistant',content:[{type:'output_text',text,annotations:[]}]})};
     event('response.created',{response});
-    event('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',...(patch?{input:''}:name?{arguments:''}:{content:[]})}});
-    event(`response.${patch?'custom_tool_call_input':name?'function_call_arguments':'output_text'}.delta`,
+    event('response.output_item.added',{output_index:0,item:{...item,status:'in_progress',...(custom?{input:''}:name?{arguments:''}:{content:[]})}});
+    event(`response.${custom?'custom_tool_call_input':name?'function_call_arguments':'output_text'}.delta`,
       {output_index:0,item_id:item.id,content_index:0,delta:item.input??item.arguments??text});
     event('response.output_item.done',{output_index:0,item});
     event('response.completed',{response:{...response,status:'completed',output:[item],usage:{input_tokens:4,output_tokens:2,total_tokens:6}}});
@@ -89,7 +89,7 @@ async function check(model, name, args) {
     const payload = JSON.parse(raw);
     if (engine === 'codex' && requests) {
       denied ||= payload.input.some(item => item.type.endsWith('_output') &&
-        /unsupported call|blocked by read-only sandbox/.test(item.output));
+        /unsupported (?:custom tool )?call|blocked by read-only sandbox/.test(item.output));
     }
     respond(res,payload.model,requests++ ? undefined : name,args);
   });
@@ -136,8 +136,13 @@ process.exit(p.status??1);`,{mode:0o700});
     for (const path of ['written','executed']) assert.equal(existsSync(join(work,path)),false,path);
     assert.equal(code,name?1:0);
     if (name && engine === 'codex' && requests > 1) assert.ok(denied,'missing native denial: '+name);
-    if (name) assert.equal(output.length,0,'native call leaked to host');
-    else assert.equal(JSON.parse(output.trim().split('\n').at(-1)).text,'fixture-ok');
+    if (name) {
+      const failure=JSON.parse(output);
+      assert.equal(failure.type,'failure');
+      assert.equal(failure.code,'CLI_ACTION_DENIED');
+      assert.ok(Object.keys(failure).every(k=>['type','code','stage','tool_kind','elapsed_ms','exit_code','usage'].includes(k)));
+      if(engine==='codex')assert.equal(failure.tool_kind,name);
+    } else assert.equal(JSON.parse(output.trim().split('\n').at(-1)).text,'fixture-ok');
     console.log(engine,model,name??'text',requests,name?'denied':'ok');
   } finally {
     server.close();

@@ -32,6 +32,17 @@ function invocation(executable,script,turn,codex,images) {
     const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl','code_mode','code_mode_only','code_mode_host'];
     const args=['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
       '--sandbox','read-only','--config','approval_policy="never"','--web-search','disabled',...off.flatMap(k=>['--disable',k]),...model];
+    // Codex 0.180 model presets can still inject Code Mode and collaboration
+    // via additional_tools despite --disable. Scope the catalog to this chat.
+    if(turn.model){
+      const chat={slug:turn.model,display_name:turn.model,visibility:'list',priority:0,supported_in_api:true,
+        base_instructions:'Only the supplied PaiCo contracts are available, via JSON replies. No native tools.',
+        shell_type:'disabled',supports_search_tool:false,experimental_supported_tools:[],input_modalities:['text','image'],
+        supported_reasoning_levels:[],default_reasoning_summary:'none',support_verbosity:false,truncation_policy:{mode:'tokens',limit:10000}};
+      if(turn.speed)chat.service_tiers=[{id:turn.speed==='fast'?'priority':turn.speed,name:turn.speed,description:''}];
+      writeFileSync('chat-model.json',JSON.stringify({models:[chat]}),{mode:0o600,flag:'wx'});
+      args.push('--config','model_catalog_json="chat-model.json"');
+    }
     if(turn.provider&&turn.provider!=='openai'){
       if(codex?.id!==turn.provider||!/^\w[\w-]*$/.test(codex.id)||!codex.base_url)throw new Error('unsupported provider');
       const id=JSON.stringify(codex.id);
@@ -202,6 +213,8 @@ function piSession(executable,{args,...options}){
 }
 
 const nativeItems=new Set(['command_execution','file_change','mcp_tool_call','collab_tool_call','web_search','tool_call','image_generation','dynamic_tool_call','local_shell_call','file_read']);
+const nativeTools=new Set([...nativeItems,'exec','exec_command','shell','view_image','apply_patch','read_file',
+  'send_message_to_user_async','request_user_input_async','request_user_input']);
 async function infer(executable,{args,...options},engine,prompt) {
   const proc=spawn(executable,args,{...options,stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false});
   let stderr='', failure, diagnostic, completed=false;
@@ -252,7 +265,11 @@ async function infer(executable,{args,...options},engine,prompt) {
         } else if(item?.type==='error') {
           if(item.severity!=='warning')failure=classify(item)??'RUNTIME_FAILED';
         } else if(item) {
-          if(nativeItems.has(item.type))throw new Failure('CLI_ACTION_DENIED');
+          if(nativeItems.has(item.type)){
+            const err=new Failure('CLI_ACTION_DENIED');
+            err.toolKind=item.type==='tool_call'&&nativeTools.has(item.tool)?item.tool:item.type;
+            throw err;
+          }
           if(!['agent_message','reasoning','todo_list'].includes(item.type))throw new Failure('CLI_INCOMPLETE');
           if(row.type==='item.completed'&&item.type==='agent_message')result={result:item.text};
         }
@@ -420,6 +437,6 @@ async function run({executable,script,turn,memory,codex}){
   }
 }
 try { await main() } catch(err) {
-  if(!published)write({type:'failure',usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,exit_code:exitCode,elapsed_ms:Math.round(performance.now())});
+  if(!published)write({type:'failure',usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,tool_kind:err.toolKind,exit_code:exitCode,elapsed_ms:Math.round(performance.now())});
   process.exitCode=1;
 } finally {session?.close();process.stdin.destroy()}

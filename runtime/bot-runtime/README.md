@@ -2,7 +2,7 @@
 
 开源入口为 Node 24 的 `host.mjs`，由 [node-runner](../../node-runner/README.md) 在每轮独立目录中通过 stdio 调用，不开 HTTP 端口。CLI 只输出文本或结构化工具请求；本地主本写入由宿主校验证据，业务工具必须经 Core `tool.call` 授权。镜像构建仅将 `actions/` 的纯契约交给 Go 服务。
 
-Codex 对话只接受成功结束的 JSONL 轮次。警告和自动重连期间的 `error` 不是原生操作；`turn.failed`、缺少成功终帧、原生工具调用或异常退出都不得交付结果。诊断仅以固定分类、阶段、耗时和退出码进入 `turn.finish`；本机按轮次保留在账号宿主目录的 `turn-failures.jsonl`（256 KiB 轮转一次），不保留 CLI 原文。
+Codex 对话按指定模型生成轮次私有的 `model_catalog_json`，不继承模型预设的代码执行、协作工具与编程指令，不改变设备执行。只接受成功结束的 JSONL 轮次。警告和自动重连期间的 `error` 不是原生操作；`turn.failed`、缺少成功终帧、原生工具调用或异常退出都不得交付结果。诊断仅以固定分类、阶段、耗时和退出码进入 `turn.finish`；本机按轮次保留在账号宿主目录的 `turn-failures.jsonl`（256 KiB 轮转一次），Codex 原生操作仅追加白名单 `tool_kind`，不保留 CLI 原文。
 
 ## Host 与远程 MCP
 
