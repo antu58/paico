@@ -5,13 +5,6 @@ import (
 	"strings"
 )
 
-// Memory accepts ordinary engineering language and paths verbatim. It is
-// separate from the external connector/search presentation scrubbers.
-func (a *app) checkMemoryText(s string) {
-	a.checkMemoryContent(s)
-	require(!strings.Contains(s, "<!-- skiff:"), 400, "记忆不能包含平台标记")
-}
-
 func (a *app) upkeepText(s string) string {
 	return strings.ReplaceAll(a.runtimeLiteralsText(s), "<!-- skiff:", "[redacted]")
 }

@@ -20,7 +20,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - 本人设备在 `/ws/node` 注册 `host_protocol:1`，接收 `host.sync` 后回 `host.state`。当前连接、票、主本、探测与显式启用状态共同决定可用性。`GET /workspace` 和 `/workspace/delta?since=…&domains=nodes,bots,onboarding` 同组返回 `host_schema_version:1`、节点、派派、引导四态。`GET /nodes?hosts_only=true` 和 `GET /nodes/{nodeId}` 复用含 owned、host_revision、capabilities 的节点投影。
 - `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。`POST /bots` 也可从空工作台创建。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
-- 工具参数校验失败（400/422）保留 `invalid_arguments`。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。校验点直接给出分类。设备派工携带非空 `options` 返回 `forbidden_field`，附件类型错误可定位到 `attachments[0]`，长度或数量越界返回 `invalid_length`，枚举越界返回 `invalid_enum`。提示只含固定文案、契约字段和生成的数组下标。陌生字段报 `unknown_field`，提示列出当前契约对象的字段，不回显陌生键和值。`cards.send` 的这两类错误都只列出必填字段及匹配目标的字段，回调后端必须获本轮授权并匹配目标。没有 `list_secrets` 时隐藏 `secret_refs`。移除提示只能点名本轮公开的契约字段。未分类错误与原始错误响应统一返回 `invalid_input`。日志只记固定事件、错误码和分类。
+- 工具参数校验失败（400/422）返回 `invalid_arguments`（`pais.update_profile` 为 `INVALID_ARGUMENT`）。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。校验点直接给出分类。设备派工携带非空 `options` 返回 `forbidden_field`，附件类型错误可定位到 `attachments[0]`，长度或数量越界返回 `invalid_length`，枚举越界返回 `invalid_enum`。提示只含固定文案、契约字段和生成的数组下标。陌生字段报 `unknown_field`，提示列出当前契约对象的字段，不回显陌生键和值。`cards.send` 的这两类错误都只列出必填字段及匹配目标的字段，回调后端必须获本轮授权并匹配目标。没有 `list_secrets` 时隐藏 `secret_refs`。移除提示只能点名本轮公开的契约字段。未分类错误与原始错误响应统一返回 `invalid_input`。日志只记固定事件、错误码和分类。
 - `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
 - 已准入轮次均可读写本派派记忆。宿主先暂存，Core 成功持久化回复或任务卡后以 `turn.committed` 确认消息或卡 ID 和 `memory_write:true`。宿主提交后回报净变更，Core 只更新一次时间与事件，不存正文。
 
@@ -219,7 +219,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 | `external_im/external_webhook/memory_upkeep/business_event` 及派生链 | 无工作台配置写权限 |
 | 转达、无有效认领的定时来源 | 不授予工作台写权限 |
 
-仅主人工作台直发可委托派派管理技能和远程 MCP 服务。资料、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
+仅主人工作台直发可委托派派更新自身人设与简介、管理技能和远程 MCP 服务。名称、头像、设备配置和会话管理由客户端维护。模型工具不提供账号安全操作或后台整理开关。
 
 - `skills.list/list_recommended/install_recommended/create/update/mount/unmount`：查询个人库、查询推荐库、安装个人副本、创建或更新个人技能、挂载或卸载。推荐安装不自动挂载。挂载目标默认为当前派派，可用 `pai_id` 指定本人其他派派。
 - `mcp_servers.list/create/update/delete`：管理账号级公网 HTTPS 服务。更新 `enabled` 可启停；认证头只写，省略保留、空对象清除。更换地址须替换或清除原凭据。
@@ -244,7 +244,9 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 ### 派派档案
 
-最新资料和 `profile_seq` 在 `turn.start.profile` 中作为数据传给宿主，不拼入可信规则。Core 不创建或改写 `SOUL.md`。
+主人工作台直发可用 `pais.update_profile` 修改本派派的 `persona`（全文，最多 8192 UTF-8 字节）、`summary`、`description_zh`、`description_en`（各最多 120 字）。至少一项，所传字段不得空白，不接受目标 ID 或明文凭据。未传 `summary` 时，所传简介作为展示摘要；双语齐备时按主人语言选择。
+
+净变更推进一次 `profile_seq` 并触发 `bot.updated`。宿主按 `host.sync` 将人设原子写入 `SOUL.md`，下轮从本地文件读取。最新资料和版本在 `turn.start.profile` 中作为数据传入，不拼入可信规则。
 
 ## 用户个人资料与自定义头像
 

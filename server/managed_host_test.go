@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -357,6 +359,8 @@ func managedLoop(t *testing.T, independent bool) {
 	srv := httptest.NewServer(f.h)
 	t.Cleanup(srv.Close)
 	jobs := make(chan protocol.Job, 2)
+	root := t.TempDir()
+	const persona = "友好回应\n先说结论"
 	recommended := id()
 	exec(ctx, a.db, "INSERT INTO recommended_skills(id,slug,name,content,content_hash) VALUES($1,'test-managed','Test','Test',$2)", recommended, digest("Test"))
 	connect := func(node, target, engine string) func() {
@@ -398,6 +402,21 @@ func managedLoop(t *testing.T, independent bool) {
 			if d.Engine != engine {
 				return "", errors.New("wrong turn engine")
 			}
+			var in struct{ Message string }
+			must(json.Unmarshal(d.Input, &in))
+			if in.Message == "update profile" {
+				out, err := tool(protocol.ToolCallPayload{Tool: "update_self_profile", OperationID: digest(d.MessageID), Args: mustJSON(map[string]string{"persona": persona, "summary": "简明答疑"})})
+				if err != nil || !out.OK {
+					t.Errorf("%s: update profile: %s %v", engine, out.Code, err)
+				}
+				return "updated", nil
+			}
+			if in.Message != "dispatch 中文周报" {
+				return "done", nil
+			}
+			if !independent && (d.Soul != persona+"\n" || !strings.Contains(string(d.Profile), "简明答疑")) {
+				t.Errorf("%s: stale next-turn profile", engine)
+			}
 			v, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: mustJSON(map[string]any{"node_id": target, "task": "check files", "need_callback": false})})
 			if err != nil || !v.OK {
 				return "", errors.New("dispatch denied")
@@ -409,7 +428,7 @@ func managedLoop(t *testing.T, independent bool) {
 			}
 			return "completed", nil
 		}}
-		k, err := host.NewKernel(child, t.TempDir(), srv.URL, p.UserID, node, r.ConnectionID, rt, c.Send)
+		k, err := host.NewKernel(child, root, srv.URL, p.UserID, node, r.ConnectionID, rt, c.Send)
 		must(err)
 		done := make(chan struct{})
 		go func() {
@@ -461,6 +480,29 @@ func managedLoop(t *testing.T, independent bool) {
 	run := func(bot, session, target, engine string) {
 		t.Helper()
 		queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
+		if !independent {
+			before := call("GET", "/workspace", "workspaceSnapshot", "", 200)["cursor"].(string)
+			api := foregroundTestAPI{t, a, p, bot, session}
+			api.waitReply(api.send("update profile", "queue", nil, 202)["message_id"].(string), "updated")
+			files, _ := filepath.Glob(filepath.Join(root, "hosts", "*", bot, "SOUL.md"))
+			if len(files) != 1 {
+				t.Fatal("missing SOUL.md")
+			}
+			if b, err := os.ReadFile(files[0]); err != nil || string(b) != persona+"\n" {
+				t.Fatal("stale SOUL.md")
+			}
+			delta := call("GET", "/workspace/delta?domains=bots&since="+before, "workspaceDelta", "", 200)
+			var updated bool
+			for _, raw := range delta["bots"].([]any) {
+				b := raw.(map[string]any)
+				if b["id"] == bot {
+					updated = b["summary"] == "简明答疑" && b["persona"] == persona
+				}
+			}
+			if !updated {
+				t.Fatal("stale workspace profile")
+			}
+		}
 		call("POST", "/bots/"+bot+"/chat", "plainChat", `{"session_id":"`+session+`","message":"dispatch 中文周报","client_message_id":"`+id()+`"}`, 202)
 		select {
 		case j := <-jobs:

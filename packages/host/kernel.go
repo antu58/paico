@@ -181,7 +181,7 @@ func (k *Kernel) sync(m protocol.Message) {
 				p.unsafe = k.runtime.ContainsSecret
 			}
 			p.mu.Unlock()
-			if p.syncAgents() == nil && p.initSoul(b.Soul) == nil {
+			if p.syncAgents() == nil && p.syncSoul(b.Soul) == nil {
 				next[b.ID] = p
 				status = "ready"
 			} else if k.stores[b.ID] == nil {
@@ -570,7 +570,8 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 			return t.memory.tool(v), nil
 		}
-		if t.memory != nil || filter != nil {
+		profile := v.Tool == "update_self_profile"
+		if t.memory != nil || filter != nil || profile {
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
 			var values strings.Builder
 			values.Write(v.Args)
@@ -588,15 +589,22 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 					values.WriteString(text)
 				}
 			}
-			if filter != nil && filter.Redact(values.String()) != values.String() {
-				return out, os.ErrPermission
-			}
+			text := values.String()
+			denied := filter != nil && filter.Redact(text) != text || profile && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
 			if t.memory != nil {
+				// Only this Pai's own profile may retain existing SOUL lines.
 				for _, body := range t.memory.private {
-					if strings.Contains(values.String(), body) {
-						return out, os.ErrPermission
+					if strings.Contains(text, body) && !(profile && strings.Contains(d.Soul, body)) {
+						denied = true
+						break
 					}
 				}
+			}
+			if denied {
+				if profile {
+					return protocol.ToolResultPayload{Code: "PROFILE_DENIED", Result: marshal(map[string]string{"message": "Remove credentials and private memory from the profile."})}, nil
+				}
+				return out, os.ErrPermission
 			}
 		}
 		if v.Tool == "save_secret" {

@@ -122,7 +122,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 	s := protocol.HostSyncPayload{Timezone: userZone(ctx, a.db, p.UserID).String(), NightlyHour: upkeep.hour}
 	must(a.db.QueryRowContext(ctx, `SELECT memory_upkeep_enabled FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL`, p.UserID, p.Subject).Scan(&s.UpkeepEnabled))
 	s.UpkeepEnabled = s.UpkeepEnabled && upkeep.enabled
-	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq,CASE WHEN setup_status='ready' THEN concat_ws(E'\n', '# '||name,summary,persona) END AS soul,CASE WHEN setup_status='initializing' THEN setup_attempt END AS setup_attempt FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
+	must(json.Unmarshal(many(ctx, a.db, `SELECT id,host_epoch,profile_seq,CASE WHEN setup_status='ready' THEN coalesce(nullif(persona,''),concat_ws(E'\n','# '||name,summary)) END AS soul,CASE WHEN setup_status='initializing' THEN setup_attempt END AS setup_attempt FROM bots WHERE user_id=$1 AND host_node_id=$2 AND deleted_at IS NULL AND deleting_at IS NULL ORDER BY id`, p.UserID, l.node), &s.Bots))
 	rows, err := a.db.QueryContext(ctx, "SELECT bot_id FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 ORDER BY bot_id", p.UserID, l.node)
 	must(err)
 	defer rows.Close()

@@ -193,6 +193,11 @@ func (op actionContract) actionInput(i input) (string, input) {
 			data["scope"] = jsonString("worker")
 		}
 	}
+	if op.Backend == "update_self_profile" {
+		for field := range data {
+			argument(data.str(field) != "", 400, argInvalidField, "Provide nonblank "+field)
+		}
+	}
 	if op.Backend == "create_pai" {
 		require(data.str("name") != "" && data.str("summary") != "" && data.str("persona") != "", 400, "incomplete Pai profile")
 		require(!strings.EqualFold(data.str("role_type"), "secretary"), 400, "reserved role")

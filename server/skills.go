@@ -369,7 +369,7 @@ func (a *app) skillAction(ctx context.Context, c callContext, tool string, i inp
 		texts = append(texts, metadataList(i, field)...)
 	}
 	for _, text := range texts {
-		a.checkMemoryContent(text)
+		require(a.safeMemoryContent(text), 400, "记忆不能包含明文凭据或受管路径")
 	}
 	a.checkSourceText(ctx, a.db, p.UserID, texts...)
 	if tool == "create_skill" {

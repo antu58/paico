@@ -165,7 +165,7 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
   const grants=Object.values(catalog).flatMap(op=>op.targets?Object.values(op.targets).map(r=>r.backend):op.backend);
   assert.deepEqual(Object.keys(JSON.parse(run(grants).text).contracts).sort(),Object.keys(catalog).sort());
   assert.deepEqual(JSON.parse(run([]).text),{});
-  for(const [name,backend] of [['tasks.wait_once','wait_once'],['context.read','read_context']]){
+  for(const [name,backend] of [['tasks.wait_once','wait_once'],['context.read','read_context'],['pais.update_profile','update_self_profile']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
     assert.equal(tools,undefined);
     assert.equal(contracts[name].additionalProperties,false);

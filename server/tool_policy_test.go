@@ -66,7 +66,7 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"list_topics", "read_topic", "send_topic", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "propose_transfer", "create_pai", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
+			[]string{"list_topics", "read_topic", "send_topic", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "propose_transfer", "create_pai", "update_self_profile", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
 		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
 		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},

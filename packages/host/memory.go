@@ -142,15 +142,21 @@ func (p *primary) syncAgents() error {
 	return nil
 }
 
-func (p *primary) initSoul(role string) error {
-	if role == "" || !p.safe(role) {
+func (p *primary) syncSoul(role string) error {
+	if role == "" {
 		return nil
 	}
+	if !p.safe(role) {
+		return os.ErrPermission
+	}
+	if !strings.HasSuffix(role, "\n") {
+		role += "\n"
+	}
 	current, e := p.load(soul)
-	if e != nil || current != "# 派派\n" {
+	if e != nil || current == role {
 		return e
 	}
-	return p.atomic(soul, role+"\n")
+	return p.atomic(soul, role)
 }
 
 func (p *primary) close() { p.mu.Lock(); defer p.mu.Unlock(); p.root.Close(); p.lock.Close() }
@@ -158,7 +164,7 @@ func (p *primary) close() { p.mu.Lock(); defer p.mu.Unlock(); p.root.Close(); p.
 // InitializePrimary creates a new primary for an initialization worker. It
 // never truncates an existing directory or repairs a missing assignment.
 func InitializePrimary(state, service, user, node, bot string, epoch int64, role string) error {
-	if !safeEvidence(role) || !filepath.IsAbs(state) || user == "" || node == "" {
+	if !protocol.SafeEvidence(role) || !filepath.IsAbs(state) || user == "" || node == "" {
 		return os.ErrInvalid
 	}
 	store, err := devicesecrets.New(state, service, user, node)
@@ -174,7 +180,7 @@ func InitializePrimary(state, service, user, node, bot string, epoch int64, role
 		return err
 	}
 	defer p.close()
-	return p.initSoul(role)
+	return p.syncSoul(role)
 }
 
 // RemovePrimary is for a confirmed deletion, never an absent sync assignment.
@@ -455,12 +461,9 @@ type checkpoint struct {
 	next json.RawMessage
 }
 
-var credential = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\b(?:sk-|github_pat_|gh[pousr]_|AIza|xox[baprs]-)[a-z0-9_.-]{8,}|\bbearer\s+[a-z0-9._~+/=-]{12,}|(?:token|secret|api[_-]?key|password|密钥|密码)\s*["']?\s*[:=：]\s*["']?[a-z0-9_.~+/=-]{16,}|\[redacted\]|~/\.ssh/|/user-cli-homes/|/secrets/`)
-
-func safeEvidence(s string) bool {
-	return utf8.ValidString(s) && !strings.ContainsRune(s, 0) && !credential.MatchString(s)
+func (p *primary) safe(s string) bool {
+	return protocol.SafeEvidence(s) && (p.unsafe == nil || !p.unsafe(s))
 }
-func (p *primary) safe(s string) bool { return safeEvidence(s) && (p.unsafe == nil || !p.unsafe(s)) }
 
 var normalizeLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 

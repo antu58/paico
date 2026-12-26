@@ -40,7 +40,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.internal && f.connectors, false, []string{"list_connectors", "send_connector_message"}},
 		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
 			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
-		{p.direct, true, []string{"create_pai", "create_schedule", "update_schedule", "delete_schedule"}},
+		{p.direct, true, []string{"create_pai", "update_self_profile", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "cancel_worker", "steer_worker", "search_workspace", "propose_transfer", "trigger_update"}},
 		{p.direct || p.internal && c.DeviceReceipt && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact"}},
 	}

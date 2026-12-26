@@ -384,7 +384,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 			delete(i, "chat")
 		}
 		if len(i) > 0 {
-			a.updateBotProfileTx(ctx, t, p, bot, i)
+			a.updateBotProfileTx(ctx, t, p, bot, i, "")
 		}
 		b = a.hostBot(ctx, t, p, bot)
 	})

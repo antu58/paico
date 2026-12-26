@@ -41,6 +41,35 @@ func (f *collaborationFixture) nextWorkspaceTurn() {
 	workspaceCapability(f, f.sender, originOwner, "direct", false)
 }
 
+func TestPaiUpdateProfile(t *testing.T) {
+	f := newCollaborationFixture(t)
+	bot := f.bots[0]
+	update := func(fields map[string]any, status int) {
+		t.Helper()
+		f.tool(f.sender, "use_action", map[string]any{"action": "pais.update_profile", "input": fields}, status)
+	}
+	update(map[string]any{"persona": "按事实回答", "summary": "校对", "description_zh": "中文校对", "description_en": "Review"}, 200)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=1 AND summary='校对' AND description_zh='中文校对' AND description_en='Review'", bot)
+	update(map[string]any{"persona": "先说结论"}, 200)
+	update(map[string]any{"persona": "先说结论"}, 200)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=2 AND persona='先说结论' AND summary='校对'", bot)
+	update(map[string]any{"description_zh": "事实核查"}, 200)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=3 AND summary=description_zh AND summary='事实核查' AND description_en='Review'", bot)
+	update(map[string]any{"summary": "简明核查"}, 200)
+	update(map[string]any{"bot_id": f.bots[1], "summary": "wrong"}, 400)
+	for _, field := range []string{"summary", "persona", "description_zh", "description_en"} {
+		update(map[string]any{field: f.sender}, 400)
+	}
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=4 AND persona='先说结论' AND summary='简明核查' AND description_en='Review'", bot)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=0", f.bots[1])
+	f.fact("SELECT FROM event_outbox WHERE type='bot.updated' AND resource_id=$1 HAVING count(*)=4", bot)
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en' WHERE id=$1", f.p.UserID)
+	update(map[string]any{"description_zh": "校对", "description_en": "Revise"}, 200)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=5 AND summary='Revise' AND description_en=summary AND description_zh='校对'", bot)
+	update(map[string]any{"summary": "Revise", "description_zh": "修改"}, 200)
+	f.fact("SELECT FROM bots WHERE id=$1 AND profile_seq=6 AND description_zh='修改' AND description_en=summary", bot)
+}
+
 func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
@@ -73,7 +102,7 @@ func TestWorkspaceProfileProjectionAndNotice(t *testing.T) {
 		api.waitReply(accepted["message_id"].(string), "reply hello")
 	}
 	f.nextWorkspaceTurn()
-	f.tool(f.sender, "update_self_profile", map[string]any{"bot_id": f.bots[1], "summary": "wrong"}, 403)
+	f.tool(f.sender, "update_self_profile", map[string]any{"bot_id": f.bots[1], "summary": "wrong"}, 400)
 	patch := func(body string, status int) {
 		workspaceHTTP(t, f, func(w http.ResponseWriter, r *http.Request) { a.update(w, r, "bots") }, "PATCH", bot, "", body, status)
 	}

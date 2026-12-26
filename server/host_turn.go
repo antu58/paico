@@ -549,7 +549,10 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			}
 		}
 		if validation != "" {
-			log.Printf("event=host_tool code=invalid_arguments reason=%s", validation)
+			if v.Tool == "update_self_profile" {
+				out.Code = "INVALID_ARGUMENT"
+			}
+			log.Printf("event=host_tool code=%s reason=%s", out.Code, validation)
 		} else if v.Tool == "dispatch_worker" && !out.OK {
 			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s%s", x.frame.TurnID, explicitDevice, out.Code, conflictLog)
 		}

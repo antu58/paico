@@ -103,6 +103,32 @@ func TestHostDeniedToolKind(t *testing.T) {
 	}
 }
 
+func TestProfileHostGuard(t *testing.T) {
+	secret := nonce()
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{private: []string{"原职责", "内部笔记"}}, tool: make(chan protocol.ToolResultPayload, 1)}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	k.runtime.ContainsSecret = func(s string) bool { return strings.Contains(s, secret) }
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		for _, s := range []string{secret, "内部笔记", "原职责\n新增职责"} {
+			out, err := tool(protocol.ToolCallPayload{Tool: "update_self_profile", Args: marshal(map[string]string{"persona": s})})
+			if err != nil || out.OK != (s == "原职责\n新增职责") || !out.OK && out.Code != "PROFILE_DENIED" {
+				t.Error("expected profile reuse without credential or memory disclosure")
+			}
+		}
+		return "done", nil
+	}
+	k.send = func(m protocol.Message) error {
+		if m.Type == protocol.HostToolCall {
+			if strings.Contains(string(m.Payload), secret) || strings.Contains(string(m.Payload), "内部笔记") {
+				t.Error("unsafe profile left host")
+			}
+			turn.tool <- protocol.ToolResultPayload{OK: true}
+		}
+		return nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Soul: "原职责\n", AllowedTools: []string{"update_self_profile"}}, "")
+}
+
 func TestHostSecretSaveMasksTurn(t *testing.T) {
 	value := nonce()
 	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1)}
@@ -485,7 +511,7 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		}
 	}
 	for _, text := range []string{"~/.ssh/id_fixture", "/data/user-cli-homes/example", "token=" + nonce(), "-----BEGIN " + "RSA PRIVATE KEY-----", "[redacted]", "sk-" + nonce()} {
-		if safeEvidence(text) {
+		if protocol.SafeEvidence(text) {
 			t.Fatal("sensitive evidence accepted")
 		}
 	}

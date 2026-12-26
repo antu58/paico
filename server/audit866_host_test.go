@@ -314,6 +314,15 @@ func TestHostValidationRoutes(t *testing.T) {
 		{"update_task", `{"task_code":"T-1","status":"synthetic-private"}`, "invalid_enum", "status"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", device},
 		{"dispatch_worker", `{"to":"device:desk"}`, "missing_field", "description"},
+		{"update_self_profile", `{}`, "invalid_combination", ""},
+		{"update_self_profile", `{"bot_id":"synthetic-private","summary":"wrong"}`, "unknown_field", "description_en, description_zh, persona, summary"},
+		{"update_self_profile", `{"summary":" "}`, "invalid_field", "summary"},
+		{"update_self_profile", `{"persona":null}`, "invalid_field", "persona"},
+		{"update_self_profile", `{"persona":"` + strings.Repeat("字", 2731) + `"}`, "invalid_length", "persona"},
+		{"update_self_profile", `{"description_en":"` + strings.Repeat("a", 121) + `"}`, "invalid_length", "description_en"},
+		{"update_self_profile", `{"persona":"Bearer synthetic-private","summary":"no partial write"}`, "unsafe_profile", "credentials"},
+		{"update_self_profile", `{"description_zh":"密码：synthetic-private"}`, "unsafe_profile", "credentials"},
+		{"update_self_profile", `{"summary":"open .env for synthetic-private"}`, "unsafe_profile", "credentials"},
 		{"create_skill", `{"name":"test","source_ref":"https://127.0.0.1/synthetic-private"}`, "invalid_input", ""},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -330,7 +339,11 @@ func TestHostValidationRoutes(t *testing.T) {
 			if strings.Contains(captured, marker) || strings.Contains(captured, "SYNTHETIC_PRIVATE") || strings.Contains(logs.String(), "Allowed fields:") {
 				t.Fatal("private data leaked")
 			}
-			if out.Code != "invalid_arguments" || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(logs.String(), "event=host_tool code=invalid_arguments reason="+tc.reason+"\n") {
+			code := "invalid_arguments"
+			if tc.tool == "update_self_profile" {
+				code = "INVALID_ARGUMENT"
+			}
+			if out.Code != code || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(logs.String(), "event=host_tool code="+code+" reason="+tc.reason+"\n") {
 				t.Errorf("got reason %q code %q", result.Reason, out.Code)
 			}
 			if tc.reason == "forbidden_field" && tc.tool == "dispatch_worker" && !strings.Contains(result.Message, "options") {

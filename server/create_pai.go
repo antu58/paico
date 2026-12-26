@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func authorizeCreatePai(ctx context.Context, t *sql.Tx, call callContext) {
@@ -12,13 +15,12 @@ func authorizeCreatePai(ctx context.Context, t *sql.Tx, call callContext) {
 	require(call.pass().direct && mid != "", 403, "owner workbench input required")
 }
 
-// Check the public preview before posting it and the full profile before insertion.
 func (a *app) checkPaiText(ctx context.Context, t *sql.Tx, user, token string, texts ...string) {
+	mask := a.sourceMask(ctx, t, user)
 	for _, s := range texts {
-		require(a.connectorText(s, token) == s, 400, "unsafe Pai profile")
-		a.checkMemoryText(s)
+		argument(protocol.SafeEvidence(s) && a.safeMemoryContent(s) && a.connectorText(s, token) == s && mask.text(s) == s && !strings.Contains(s, "<!-- skiff:"),
+			400, "unsafe_profile", "Remove credentials, private paths and platform markers from the profile.")
 	}
-	a.checkSourceText(ctx, t, user, texts...)
 }
 
 func paiPreviewDigest(i input) string {

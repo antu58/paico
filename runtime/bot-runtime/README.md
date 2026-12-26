@@ -26,7 +26,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 `root_origin` 与 `workspace_write_mode` 仅由 Core 生成。定时规则、设备和内部协作要复核活跃来源；IM 可使用后台暂存通道，不具备定时身份。
 
-主人直发可管理定时任务。`search.workspace` 按 `all/messages/sessions/tasks` 检索，完整任务号可定位历史任务。连接器发送与外部准入保留原目标和审批约束。仅主人工作台直发和可信内部延续的任务和卡片工具成功回显保留工程路径；转达、只读、外部和定时轮次仍遮盖路径。私密运行目录和凭据始终遮盖。资料、设备配置和会话管理通过客户端维护。主人直发可委托派派管理个人技能与账号级远程 HTTPS MCP 服务，认证头值不回传。主人工作台直发轮次的任一派派可用 `pais.create` 申请新建普通派派。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
+主人直发可管理定时任务。`search.workspace` 按 `all/messages/sessions/tasks` 检索，完整任务号可定位历史任务。连接器发送与外部准入保留原目标和审批约束。仅主人工作台直发和可信内部延续的任务和卡片工具成功回显保留工程路径；转达、只读、外部和定时轮次仍遮盖路径。私密运行目录和凭据始终遮盖。主人工作台直发可用 `pais.update_profile` 更新当前派派的人设与简介。名称、头像、设备配置和会话管理通过客户端维护。主人直发可委托派派管理个人技能与账号级远程 HTTPS MCP 服务，认证头值不回传。主人工作台直发轮次的任一派派可用 `pais.create` 申请新建普通派派。详见 [Core 契约](../../server/README.md#对话式工作台配置)。
 
 在仓库根目录用 Node 24 运行 `node --test --test-concurrency=1 runtime/bot-runtime/*.test.mjs`。Linux 上 Pi RPC 使用同目录编译的 `external-sandbox`，隔离探针见 `linux/`。
 

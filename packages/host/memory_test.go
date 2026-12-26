@@ -475,9 +475,11 @@ func TestContextAnchors(t *testing.T) {
 			t.Fatal(err)
 		}
 		k.stores[bot] = p
-		wantSoul = "role-" + engine
-		if err = p.atomic(soul, wantSoul); err != nil {
-			t.Fatal(err)
+		wantSoul = "role-" + engine + "\n"
+		k.sync(protocol.Message{Payload: marshal(protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1, ProfileSeq: int64(i + 1), Soul: wantSoul}}})})
+		<-frames
+		if role, err := p.load(soul); err != nil || role != wantSoul {
+			t.Fatal("host sync did not refresh SOUL.md")
 		}
 		if _, err = p.commit(t.Context(), nonce(), []Change{{Body: "committed-" + engine, Evidence: nonce()}}, nil); err != nil {
 			t.Fatal(err)

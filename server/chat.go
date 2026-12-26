@@ -130,6 +130,16 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.createResource(ctx, call, tool, i))
 		return
+	case "update_self_profile":
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, p.UserID)
+			recheckWorkspaceTurn(ctx, t)
+			a.updateBotProfileTx(ctx, t, p, bot, i, token)
+		})
+		// Sync before replying; invalidating a live Pi process would abort this turn.
+		a.syncHosts(p)
+		taskResult(200, map[string]string{"id": bot})
+		return
 	case "create_pai":
 		require(modelAction, 403, "use_action required")
 		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
