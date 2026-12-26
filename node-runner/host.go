@@ -34,9 +34,9 @@ var chatRequirements = map[string]struct {
 	minimum string
 	options []string
 }{
-	"codex":    {"0.179.0", strings.Fields("--json --ignore-user-config --ignore-rules --strict-config --ephemeral --skip-git-repo-check --sandbox --config --disable --web-search")},
+	"codex":    {"0.179.0", strings.Fields("--json --ignore-user-config --ignore-rules --strict-config --ephemeral --skip-git-repo-check --sandbox --config --disable --web-search --image")},
 	"gemini":   {"0.74.1", strings.Fields("--skip-trust --admin-policy --output-format --prompt")},
-	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --tools --disable-slash-commands --permission-mode --strict-mcp-config --mcp-config --setting-sources --no-session-persistence")},
+	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --tools --disable-slash-commands --permission-mode --strict-mcp-config --mcp-config --setting-sources --no-session-persistence --input-format")},
 	"pi-agent": {managedTools["pi-agent"].minimum, append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "--print")},
 }
 
@@ -190,6 +190,13 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	success := false
 	private := false
 	defer func() { pool.put(proc, stop() && ctx.Err() == nil && success) }()
+	if len(d.Resources) > 0 {
+		clean, err := c.stageImages(proc.dir, d)
+		if err != nil {
+			return "当前引擎无法查看图片像素：附件校验失败。", nil
+		}
+		defer clean()
+	}
 	enc := json.NewEncoder(proc.in)
 	frame := map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}
 	if d.Engine == "codex" && d.Provider != "" && d.Provider != "openai" {

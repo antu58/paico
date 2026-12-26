@@ -425,6 +425,15 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		if req.Session != session || len(req.start.Resources) != len(ids) {
 			t.Fatal("wrong attachment scope")
 		}
+		for _, raw := range req.start.Resources {
+			var r map[string]string
+			if json.Unmarshal(raw, &r) != nil || r["path"] != "/managed/"+r["filename"] || r["mime_type"] == "" || len(r["sha256"]) != 64 {
+				t.Fatal("incomplete host attachment")
+			}
+			if r["id"] == image.ID && (r["mime_type"] != "image/png" || r["sha256"] != digest(string(png))) {
+				t.Fatal("wrong host image")
+			}
+		}
 		for _, key := range ids {
 			if !strings.Contains(req.Message, key) {
 				t.Fatal("resource missing")

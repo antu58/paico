@@ -57,14 +57,14 @@ type piPool struct {
 	clients map[*chatProcess]bool
 }
 type chatProcess struct {
-	in                      io.WriteCloser
-	frames                  chan []byte
-	cancel                  context.CancelFunc
-	done                    chan struct{}
-	bot, session, user, key string
-	profile                 [3]os.FileInfo
-	idle                    *time.Timer
-	last                    time.Time
+	in                           io.WriteCloser
+	frames                       chan []byte
+	cancel                       context.CancelFunc
+	done                         chan struct{}
+	bot, session, user, key, dir string
+	profile                      [3]os.FileInfo
+	idle                         *time.Timer
+	last                         time.Time
 }
 
 func (p *piPool) invalidate(bot, session string) {
@@ -217,7 +217,7 @@ func (c config) startChat(e engine, pooled bool) (*chatProcess, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	proc := &chatProcess{in: in, cancel: cancel, frames: make(chan []byte), done: make(chan struct{})}
+	proc := &chatProcess{dir: dir, in: in, cancel: cancel, frames: make(chan []byte), done: make(chan struct{})}
 	go func() {
 		defer close(proc.done)
 		defer os.RemoveAll(dir)

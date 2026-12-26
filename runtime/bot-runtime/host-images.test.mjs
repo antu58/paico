@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import {spawn, spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {text} from 'node:stream/consumers';
+import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+
+const adapter=fileURLToPath(new URL('host.mjs',import.meta.url));
+// 16x16 red and green. A resumed request can also contain the first image.
+const red='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=';
+const green='iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNg+M9AGhrVMKph+GoAAJHq/wEkpOWMAAAAAElFTkSuQmCC';
+const image={mime_type:'image/png',path:'/not/a/cli/argument'};
+function fixture(t){
+  const cwd=mkdtempSync(join(tmpdir(),'pai images '));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  writeFileSync(join(cwd,'image-0.png'),red,'base64');
+  return cwd;
+}
+function frame(executable,engine,options={}){
+  return JSON.stringify({executable,memory:'',turn:{engine,input:{message:'color?'},allowed_tools:[],resources:[image],...options}})+'\n';
+}
+
+test('Codex attaches only the private snapshot, including after a tool callback',t=>{
+  const cwd=fixture(t), executable=join(cwd,'cli');
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('fs');
+const input=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').pop());
+fs.appendFileSync('args',JSON.stringify(process.argv.slice(2))+'\\n');
+const text=input.results.length?'ok':JSON.stringify({tool:'tasks.list',args:{}});
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text}}));
+console.log(JSON.stringify({type:'turn.completed'}));`,{mode:0o700});
+  const input=frame(executable,'codex',{allowed_tools:['list_tasks'],resources:[{mime_type:'text/plain',path:'/tmp/other.png'},image]})+'{"ok":true}\n';
+  const r=spawnSync(process.execPath,[adapter],{cwd,env:{},input,timeout:5000});
+  assert.equal(r.status,0);
+  const runs=readFileSync(join(cwd,'args'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(runs.length,2);
+  for(const args of runs){
+    assert.equal(args[0],'exec');
+    assert.ok(args.includes('--ephemeral'));
+    assert.deepEqual(args.slice(-4),['--image','image-0.png','--','-']);
+    assert.equal(args.filter(a=>a==='--image').length,1);
+    assert.ok(!args.includes(image.path));
+  }
+});
+
+test('missing or linked snapshots and unsupported engines never guess from paths',t=>{
+  const cwd=fixture(t), file=join(cwd,'image-0.png');
+  for(const mode of ['gemini','missing','linked']){
+    if(mode==='missing')rmSync(file);
+    if(mode==='linked')symlinkSync(adapter,file);
+    const input=frame(process.execPath,mode==='gemini'?'gemini':'codex');
+    const r=spawnSync(process.execPath,[adapter],{cwd,input,encoding:'utf8',env:{},timeout:5000});
+    assert.match(r.stdout,/当前引擎无法查看图片像素/);
+  }
+});
+
+test('Claude uses typed stdin, never a path expansion or file tool',t=>{
+  const cwd=fixture(t), executable=join(cwd,'cli');
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('fs');
+fs.writeFileSync('request',JSON.stringify([process.argv,JSON.parse(fs.readFileSync(0,'utf8'))]));
+console.log(JSON.stringify({result:'ok'}));`,{mode:0o700});
+  const r=spawnSync(process.execPath,[adapter],{cwd,input:frame(executable,'claude'),env:{},timeout:5000});
+  assert.equal(r.status,0);
+  const [args,row]=JSON.parse(readFileSync(join(cwd,'request')));
+  assert.equal(args[args.indexOf('--input-format')+1],'stream-json');
+  assert.equal(row.message.role,'user');
+  assert.deepEqual(row.message.content.find(c=>c.type==='image').source,{type:'base64',media_type:'image/png',data:red});
+});
+
+test('Pi uses typed RPC images only for this prompt, including unpooled fallback',t=>{
+  for(const mode of ['single','pooled','text']){
+    const cwd=fixture(t), executable=join(cwd,'pi');
+    writeFileSync(executable,`#!${process.execPath}
+const emit=r=>console.log(JSON.stringify(r));
+const fs=require('node:fs');
+if(!process.argv.includes('rpc')||!process.argv.includes('--no-tools'))process.exit(1);
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,type,images}=JSON.parse(line);
+  const model={input:${mode==='text'?"['text']":"['text','image']"}};
+  emit({type:'response',id,command:type,success:true,data:{model,disposition:'started',cancelled:false}});
+  if(type!=='prompt')return;
+  fs.appendFileSync('requests',JSON.stringify(images??[])+'\\n');
+  emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'ok'}]}});
+  emit({type:'agent_settled',aborted:false});
+});`,{mode:0o700});
+    const pooled=mode==='pooled';
+    const input=frame(executable,'pi-agent')+(pooled?frame(executable,'pi-agent',{resources:[]}):'');
+    const r=spawnSync(process.execPath,pooled?[adapter,'--pi-rpc']:[adapter],{cwd,input,encoding:'utf8',env:{PI_CODING_AGENT_DIR:cwd},timeout:5000});
+    assert.equal(r.status,0,r.stdout);
+    if(mode==='text')assert.match(r.stdout,/当前引擎无法查看图片像素/);
+    else {
+      const rows=readFileSync(join(cwd,'requests'),'utf8').trim().split('\n').map(JSON.parse);
+      assert.deepEqual(rows,[[{type:'image',mimeType:'image/png',data:red}],...(pooled?[[]]:[])]);
+    }
+  }
+});
+
+async function loopback(t,requests){
+  const server=createServer(async(req,res)=>{
+    if(req.method!=='POST'){res.writeHead(404).end();return}
+    requests.push(JSON.parse(await text(req)));
+    const item={id:'msg_local',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'ok'}]};
+    const events=req.url.endsWith('/responses')?[
+      {type:'response.output_item.done',output_index:0,item},
+      {type:'response.completed',response:{id:'resp_local',status:'completed',output:[item],usage:{input_tokens:10,output_tokens:1,total_tokens:11}}},
+    ]:[{id:'local',object:'chat.completion.chunk',choices:[{index:0,delta:{role:'assistant',content:'ok'},finish_reason:'stop'}]}];
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    res.end(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('')+'data: [DONE]\n\n');
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(()=>server.close());
+  return `http://127.0.0.1:${server.address().port}/v1`;
+}
+async function run(cwd,exe,args,input){
+  const env={PATH:process.env.PATH,HOME:cwd,CODEX_HOME:cwd,PI_CODING_AGENT_DIR:cwd};
+  const p=spawn(exe,args,{cwd,env,timeout:30000,stdio:['pipe','pipe','ignore']});
+  const exit=new Promise((resolve,reject)=>p.once('error',reject).once('close',resolve));
+  p.stdin.end(input);
+  const out=await text(p.stdout);
+  assert.equal(await exit,0,out.slice(-400));
+  return out.trim().split('\n').map(JSON.parse);
+}
+
+const {PAICO_TEST_CODEX:codex,PAICO_TEST_PI:pi}=process.env;
+if(codex)test('real Codex Responses: ephemeral host, native exec and resume carry current pixels',async t=>{
+  const cwd=fixture(t), requests=[], base_url=await loopback(t,requests);
+  const channel={id:'fixture',base_url};
+  const payload=JSON.parse(frame(codex,'codex',{provider:'fixture',model:'gpt-5.4'}));
+  const host=await run(cwd,process.execPath,[adapter],JSON.stringify({...payload,codex:channel})+'\n');
+  assert.equal(host.at(-1).text,'ok');
+  // Only the native CLI probe persists a session, in this isolated test home.
+  const args=['exec','--ignore-user-config','--skip-git-repo-check','--json','--sandbox','read-only','--model','gpt-5.4',
+    '-c','model_provider="fixture"','-c',`model_providers.fixture={name="fixture",base_url="${base_url}",wire_api="responses"}`];
+  const first=await run(cwd,codex,[...args,'--image','image-0.png','--','-'],'first');
+  const id=first.find(e=>e.type==='thread.started').thread_id;
+  writeFileSync(join(cwd,'next.png'),green,'base64');
+  const resumed=await run(cwd,codex,[...args,'resume','--image','next.png',id,'-'],'second');
+  assert.equal(resumed.find(e=>e.type==='thread.started').thread_id,id);
+  assert.equal(requests.length,3);
+  for(const i of [1,2,0]){
+    const body=requests[i];
+    const msg=body.input.findLast(m=>m.role==='user');
+    const pixels=msg.content.filter(c=>c.type==='input_image');
+    assert.deepEqual(pixels.map(p=>p.image_url),['data:image/png;base64,'+(i===2?green:red)],['host','exec','resume'][i]);
+  }
+});
+if(pi)test('real Pi RPC sends the current image to the configured model',async t=>{
+  const cwd=fixture(t), requests=[], baseUrl=await loopback(t,requests);
+  const provider={baseUrl,api:'openai-completions',apiKey:'fixture-only',models:[{id:'vision',input:['text','image']}]};
+  writeFileSync(join(cwd,'models.json'),JSON.stringify({providers:{fixture:provider}}));
+  const input=frame(pi,'pi-agent',{provider:'fixture',model:'vision'});
+  const out=await run(cwd,process.execPath,[adapter,'--pi-rpc'],input);
+  assert.equal(out.at(-1).text,'ok');
+  const msg=requests[0].messages.findLast(m=>m.role==='user');
+  assert.equal(msg.content.find(c=>c.type==='image_url').image_url.url,'data:image/png;base64,'+red);
+});

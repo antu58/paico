@@ -272,9 +272,9 @@ func (a *app) startHost(j *foregroundJob) {
 			payload["local_files"] = files
 		}
 		if j.expectedAttachments > 0 {
-			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,u.saved_path AS path FROM session_attachments a
+			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
-				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
+				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
 		}
 		data.Input = mustJSON(payload)

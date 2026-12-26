@@ -1,0 +1,127 @@
+package host
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+type Image struct {
+	MimeType string `json:"mimeType"`
+	Data     []byte `json:"data"`
+}
+
+func (i Image) Valid() bool {
+	switch i.MimeType {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return len(i.Data) <= protocol.MaxCloudUploadBytes && http.DetectContentType(i.Data) == i.MimeType
+	}
+	return false
+}
+
+// Only Core's bound resources can supply pixels. Never hand a mutable
+// upload path to a CLI after checking it: snapshot the verified bytes.
+func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Image, error) {
+	var images []Image
+	total := 0
+	for _, raw := range d.Resources {
+		var r struct {
+			ID, Filename, Path, SHA256 string
+			MimeType                   string `json:"mime_type"`
+		}
+		if json.Unmarshal(raw, &r) != nil {
+			return nil, os.ErrInvalid
+		}
+		if !strings.HasPrefix(r.MimeType, "image/") {
+			continue
+		}
+		if !workerID.MatchString(d.SessionID) || !workerID.MatchString(r.ID) || !filepath.IsAbs(root) ||
+			!protocol.ValidUploadName(r.Filename) || len(images) >= protocol.MaxChatAttachments {
+			return nil, os.ErrPermission
+		}
+		dir, err := ManagedDirectory(root, false, append(scope, d.SessionID, r.ID)...)
+		if err != nil {
+			return nil, err
+		}
+		data, err := readImage(dir, r.Filename, r.Path)
+		dir.Close()
+		total += len(data)
+		img := Image{r.MimeType, data}
+		if err != nil || total > protocol.MaxChatImageBytes || !img.Valid() || fmt.Sprintf("%x", sha256.Sum256(data)) != r.SHA256 {
+			return nil, os.ErrPermission
+		}
+		images = append(images, img)
+	}
+	return images, nil
+}
+
+func readImage(dir *os.Root, name, path string) ([]byte, error) {
+	if filepath.Join(dir.Name(), name) != path {
+		return nil, os.ErrPermission
+	}
+	info, err := dir.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > protocol.MaxCloudUploadBytes {
+		return nil, os.ErrPermission
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if pinned, err := f.Stat(); err != nil || !os.SameFile(info, pinned) {
+		return nil, os.ErrPermission
+	}
+	return io.ReadAll(io.LimitReader(f, info.Size()))
+}
+
+// ManagedDirectory pins each component and rejects symlinks, even to sibling sessions.
+func ManagedDirectory(parent string, create bool, parts ...string) (*os.Root, error) {
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	base, err := os.Lstat(parent)
+	pinned, statErr := root.Stat(".")
+	if err != nil || statErr != nil || !base.IsDir() || !os.SameFile(base, pinned) {
+		root.Close()
+		return nil, os.ErrPermission
+	}
+	for _, part := range parts {
+		if !protocol.ValidUploadName(part) {
+			root.Close()
+			return nil, os.ErrPermission
+		}
+		if create {
+			if err = root.Mkdir(part, 0700); err != nil && !os.IsExist(err) {
+				root.Close()
+				return nil, err
+			}
+		}
+		info, e := root.Lstat(part)
+		if e != nil || !info.IsDir() {
+			root.Close()
+			if e != nil {
+				return nil, e
+			}
+			return nil, os.ErrPermission
+		}
+		next, e := root.OpenRoot(part)
+		root.Close()
+		if e != nil {
+			return nil, e
+		}
+		if pinned, err := next.Stat("."); err != nil || !os.SameFile(info, pinned) {
+			next.Close()
+			return nil, os.ErrPermission
+		}
+		root = next
+	}
+	return root, nil
+}

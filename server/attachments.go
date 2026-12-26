@@ -20,9 +20,6 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-const maxChatAttachments = 5
-const maxChatImageBytes = 40 << 20
-
 type attachmentMetadata struct {
 	Source     string `json:"source"`
 	ID         string `json:"id"`
@@ -294,7 +291,7 @@ func (a *app) deleteAttachmentFiles(ctx context.Context, conn *sql.Conn, user, k
 func parseAttachmentIDs(i input) []string {
 	var ids []string
 	if raw, ok := i["attachment_ids"]; ok {
-		require(json.Unmarshal(raw, &ids) == nil && len(ids) <= maxChatAttachments, 400, "invalid attachment list (maximum 5)")
+		require(json.Unmarshal(raw, &ids) == nil && len(ids) <= protocol.MaxChatAttachments, 400, "invalid attachment list (maximum 5)")
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, key := range ids {
@@ -314,7 +311,7 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 		require(!meta.Deleting && !meta.Message.Valid && meta.Bot.Valid && meta.Bot.String == bot && meta.Session.Valid && meta.Session.String == session, 409, "attachment already used or belongs to another conversation")
 		if meta.Kind == "image" {
 			imageBytes += meta.Size
-			require(imageBytes <= maxChatImageBytes, 413, "CHAT_IMAGE_SIZE_EXCEEDED: Images exceed 40 MiB per message")
+			require(imageBytes <= protocol.MaxChatImageBytes, 413, "CHAT_IMAGE_SIZE_EXCEEDED: Images exceed 40 MiB per message")
 		}
 		selected = append(selected, meta)
 	}

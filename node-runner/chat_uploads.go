@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -22,7 +25,7 @@ func (c config) receiveFile(t protocol.Transfer) (*fileReceiver, error) {
 	if err := os.MkdirAll(c.ReceivedDir, 0700); err != nil {
 		return nil, err
 	}
-	root, err := managedDirectory(c.ReceivedDir, true, "PaiCo", c.UserID, t.ChatSessionID, t.ID)
+	root, err := host.ManagedDirectory(c.ReceivedDir, true, "PaiCo", c.UserID, t.ChatSessionID, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +35,7 @@ func (c config) receiveFile(t protocol.Transfer) (*fileReceiver, error) {
 // No arbitrary paths, recursive deletes or symlink following. A replacement
 // is not the copy we delivered: verify its identity and digest at unlink.
 func removeUpload(ctx context.Context, parent string, t protocol.Transfer, parts ...string) error {
-	dir, err := managedDirectory(parent, false, parts...)
+	dir, err := host.ManagedDirectory(parent, false, parts...)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -80,39 +83,35 @@ func (d *deviceOperations) deleteUpload(m protocol.Message) error {
 	return removeUpload(d.ctx, c.ReceivedDir, *t, "PaiCo", c.UserID, m.SessionID, t.ID)
 }
 
-// Pin each component and reject symlinks, even to sibling sessions.
-func managedDirectory(parent string, create bool, parts ...string) (*os.Root, error) {
-	root, err := os.OpenRoot(parent)
+// The adapter receives only fixed names in its private cwd. A pooled
+// process must not retain snapshots between turns.
+func (c config) stageImages(dir string, d protocol.TurnStartPayload) (func(), error) {
+	if !validID.MatchString(c.UserID) {
+		return nil, os.ErrPermission
+	}
+	images, err := host.TurnImages(d, c.ReceivedDir, "PaiCo", c.UserID)
 	if err != nil {
 		return nil, err
 	}
-	base, err := os.Lstat(parent)
-	pinned, statErr := root.Stat(".")
-	if err != nil || statErr != nil || !base.IsDir() || !os.SameFile(base, pinned) {
-		root.Close()
-		return nil, os.ErrPermission
+	var files []string
+	clean := func() {
+		for _, file := range files {
+			os.Remove(file)
+		}
 	}
-	for _, part := range parts {
-		if create {
-			if err = root.Mkdir(part, 0700); err != nil && !os.IsExist(err) {
-				root.Close()
-				return nil, err
-			}
+	for i, img := range images {
+		path := filepath.Join(dir, fmt.Sprintf("image-%d.%s", i, strings.TrimPrefix(img.MimeType, "image/")))
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			clean()
+			return nil, err
 		}
-		info, e := root.Lstat(part)
-		if e != nil || !info.IsDir() {
-			root.Close()
-			if e != nil {
-				return nil, e
-			}
-			return nil, os.ErrPermission
+		files = append(files, path)
+		_, err = f.Write(img.Data)
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			clean()
+			return nil, os.ErrInvalid
 		}
-		next, e := root.OpenRoot(part)
-		root.Close()
-		if e != nil {
-			return nil, e
-		}
-		root = next
 	}
-	return root, nil
+	return clean, nil
 }

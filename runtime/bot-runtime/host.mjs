@@ -18,7 +18,8 @@ async function receive(optional=false) {
   return JSON.parse(value);
 }
 
-function invocation(executable,script,turn,codex) {
+const cannotView='当前引擎无法查看图片像素。';
+function invocation(executable,script,turn,codex,images) {
   if(!isAbsolute(executable)) throw new Error('unsupported adapter');
   for(const value of [turn.provider,turn.model,turn.thinking,turn.speed]) {
     if(value&&!/^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,199}$/.test(value)) throw new Error('invalid selection');
@@ -42,6 +43,7 @@ function invocation(executable,script,turn,codex) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
       args.push('--config','model_reasoning_effort='+JSON.stringify(effort));
     }
+    if(images.length)args.push(...images.flatMap(i=>['--image',i.file]),'--');
     return {args:[...args,'-']};
   }
   if(turn.engine==='pi-agent') {
@@ -62,7 +64,7 @@ function invocation(executable,script,turn,codex) {
       const config=name==='settings.json'?{defaultProvider:data.defaultProvider,defaultModel:data.defaultModel}:data;
       writeFileSync(join(dir,name),JSON.stringify(config),{mode:0o600});
     }
-    return {env:{...process.env,PI_CODING_AGENT_DIR:dir},args:['--mode',...(pooled?['rpc']:['json','--print']),'--offline','--no-session',
+    return {env:{...process.env,PI_CODING_AGENT_DIR:dir},args:['--mode',...(pooled||images.length?['rpc']:['json','--print']),'--offline','--no-session',
       '--no-tools','--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-themes','--no-approve',
       ...(turn.provider?['--provider',turn.provider]:[]),...model,...(turn.thinking?['--thinking',turn.thinking]:[])]};
   }
@@ -93,6 +95,7 @@ function invocation(executable,script,turn,codex) {
   if(turn.engine!=='claude')throw new Error('unsupported adapter');
   const args=['--print','--output-format','stream-json','--verbose','--include-partial-messages','--tools','','--disable-slash-commands','--permission-mode','dontAsk',
     '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','','--no-session-persistence'];
+  if(images.length)args.push('--input-format','stream-json');
   args.push(...model);
   if(turn.thinking)args.push('--effort',turn.thinking);
   return {args};
@@ -157,19 +160,26 @@ function piSession(executable,{args,...options}){
     if(done||(bytes+=Buffer.byteLength(value))>512*1024)throw new Failure('CLI_INCOMPLETE');
     return JSON.parse(value);
   }
-  async function command(type,message){
+  async function command(type,message,images){
     const id=String(++seq);
-    child.stdin.write(JSON.stringify({id,type,message})+'\n');
+    child.stdin.write(JSON.stringify({id,type,message,images})+'\n');
     const r=await next();
     if(r.type!=='response'||r.id!==id||r.command!==type||!r.success||
-       (type==='prompt'?r.data?.disposition!=='started':r.data?.cancelled!==false))
+       (type==='prompt'&&r.data?.disposition!=='started'||type==='new_session'&&r.data?.cancelled!==false))
       throw new Failure(classify(r.error)??'CLI_INCOMPLETE');
+    return r.data;
   }
   return {
-    async infer(message){
+    async infer(message,images){
       bytes=0;
       if(seq)await command('new_session');
-      await command('prompt',message);
+      if(images.length){
+        const state=await command('get_state');
+        if(!state?.model?.input?.includes('image'))return publish(cannotView);
+        // RPC echoes user content in message_start, message_end and agent_end.
+        bytes=-3*images.reduce((n,i)=>n+i.data.length,0);
+      }
+      await command('prompt',message,images.length?images:undefined);
       let text,tail;
       for(;;){
         const row=await next();
@@ -305,8 +315,18 @@ async function main() {
 }
 async function run({executable,script,turn,memory,codex}){
   if(pooled&&turn.engine!=='pi-agent')throw new Failure('CLI_ACTION_DENIED');
-  const command=session?null:invocation(executable,script,turn,codex);
-  if(pooled)session??=piSession(executable,command);
+  // Core paths are references for device work, never arguments. Only the
+  // parent stages verified files in this process's private directory.
+  const images=[];
+  for(const r of turn.resources??[]){
+    if(!r.mime_type?.startsWith('image/'))continue;
+    if(turn.engine==='gemini'||!/^image\/(png|jpeg|gif|webp)$/.test(r.mime_type))return publish(cannotView);
+    const file='image-'+images.length+'.'+r.mime_type.slice(6);
+    if(!lstatSync(file,{throwIfNoEntry:false})?.isFile())return publish(cannotView);
+    images.push(turn.engine==='codex'?{file}:{type:'image',mimeType:r.mime_type,data:readFileSync(file,'base64')});
+  }
+  const command=session?null:invocation(executable,script,turn,codex,images);
+  if(pooled||turn.engine==='pi-agent'&&images.length)session??=piSession(executable,command);
   const contracts={};
   const routes=Object.values(catalog['cards.send'].targets).filter(r=>turn.allowed_tools.includes(r.backend));
   for(const [name,op] of Object.entries(catalog)){
@@ -358,7 +378,10 @@ async function run({executable,script,turn,memory,codex}){
     stage='inference';
     exitCode=undefined;
     const prompt=rules+instruction+(turn.memory_rules??'')+'\n'+JSON.stringify({...context,results});
-    const text=session?await session.infer(prompt):await infer(executable,command,turn.engine,prompt);
+    const stdin=turn.engine==='claude'&&images.length?JSON.stringify({type:'user',message:{role:'user',content:[
+      {type:'text',text:prompt},...images.map(i=>({type:'image',source:{type:'base64',media_type:i.mimeType,data:i.data}}))
+    ]}})+'\n':prompt;
+    const text=session?await session.infer(prompt,images):await infer(executable,command,turn.engine,stdin);
     if(published)return;
     stage='tool';
     let call;

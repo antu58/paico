@@ -13,11 +13,11 @@ import (
 func chatHelpFixture(name string) string {
 	switch name {
 	case "codex":
-		return "  -c, --config <key=value>\n      --disable <FEATURE>\n      --web-search <MODE> disabled\n  -s, --sandbox <MODE> read-only\n      --strict-config\n      --json\n      --ignore-user-config\n      --ignore-rules\n      --ephemeral\n      --skip-git-repo-check"
+		return "  -c, --config <key=value>\n      --disable <FEATURE>\n      --web-search <MODE> disabled\n  -s, --sandbox <MODE> read-only\n      --strict-config\n      --json\n      --ignore-user-config\n      --ignore-rules\n      --ephemeral\n      --skip-git-repo-check\n  -i, --image <FILE>..."
 	case "gemini":
 		return "  -p, --prompt\n      --skip-trust\n      --admin-policy\n  -o, --output-format"
 	default:
-		return "  -p, --print\n  --output-format\n  --verbose\n  --include-partial-messages\n  --tools <tools...>\n  --disable-slash-commands\n  --permission-mode <mode> dontAsk\n  --strict-mcp-config\n  --mcp-config\n  --setting-sources\n  --no-session-persistence"
+		return "  -p, --print\n  --output-format\n  --verbose\n  --include-partial-messages\n  --tools <tools...>\n  --disable-slash-commands\n  --permission-mode <mode> dontAsk\n  --strict-mcp-config\n  --mcp-config\n  --setting-sources\n  --no-session-persistence\n  --input-format <format>"
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 )
 
 const MaxCloudUploadBytes = 20 << 20
+const MaxChatAttachments = 5
+const MaxChatImageBytes = 40 << 20
 
 type CloudUpload struct {
 	VirtualPath string `json:"virtual_path"`

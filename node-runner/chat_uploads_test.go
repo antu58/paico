@@ -1,13 +1,54 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/antu58/paico/packages/protocol"
 )
+
+func TestChatImage(t *testing.T) {
+	c := config{ReceivedDir: t.TempDir(), StateDir: t.TempDir(), UserID: strings.Repeat("a", 32), NodeID: "desk"}
+	data := []byte("\x89PNG\r\n\x1a\nfixture")
+	tr := protocol.Transfer{ID: strings.Repeat("b", 32), ChatSessionID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, FileName: "screen shot.bin", FileSize: int64(len(data)), SHA256: hash(data)}
+	r, err := c.receiveFile(tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	if err = r.write(data); err != nil {
+		t.Fatal(err)
+	}
+	path, err := r.finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]string{"id": tr.ID, "path": path, "filename": tr.FileName, "mime_type": "image/png", "sha256": tr.SHA256})
+	dir := t.TempDir()
+	turn := protocol.TurnStartPayload{SessionID: tr.ChatSessionID, Resources: []json.RawMessage{raw}}
+	clean, err := c.stageImages(dir, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "image-0.png")
+	if got, err := os.ReadFile(file); err != nil || string(got) != string(data) {
+		t.Fatal("missing snapshot", err)
+	}
+	clean()
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("snapshot retained")
+	}
+	for _, ref := range []string{"", tr.ID} {
+		args := codexArguments(protocol.Job{SessionRef: ref})
+		if !slices.Contains(args, "danger-full-access") || slices.Contains(args, "view_image") || !strings.Contains(workerPrompt(protocol.Job{Task: "view " + path}, nil), path) {
+			t.Fatal("worker lost image access")
+		}
+	}
+}
 
 func TestChatUploadCleanup(t *testing.T) {
 	user, session := strings.Repeat("a", 32), strings.Repeat("b", 32)
