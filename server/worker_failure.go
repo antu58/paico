@@ -13,7 +13,8 @@ import (
 var dispatchCodes = map[string]string{
 	"managed_skills_unsupported": "managed_skills_unsupported",
 	"node_offline":               "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
-	"update_required": "device_update_required", "updating": "device_updating",
+	"update_required": "device_update_required", "updating": "device_updating", "device updating": "device_updating",
+	"update the device for native execution": "device_update_required", "update the device to use secrets": "device_update_required",
 	"agent is unavailable": "agent_unhealthy", "cloud_agent_setup_required": "cloud_provider_unavailable",
 	"absolute execution directory required": "invalid_directory", "invalid_directory": "invalid_directory",
 }

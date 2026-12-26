@@ -415,6 +415,10 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	return a.taskRow(ctx, t, user, key)
 }
 
+func (c callContext) checkScheduleTask(key string) {
+	require(!c.Scheduled || c.Collaboration || key == c.SourceTaskID, 403, "schedule task mismatch")
+}
+
 func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) json.RawMessage {
 	scheduleFields(i, "task_id", "task_code", "title", "description", "summary", "status", "expected_version", "done_means", "completion_note", "cancel_reason", "question", "options", "recommended")
 	var result json.RawMessage
@@ -438,7 +442,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 		}
 		required(key)
 		call.checkIngressTarget(key)
-		require(!call.Scheduled || call.Collaboration || key == call.SourceTaskID, 403, "schedule task mismatch")
+		call.checkScheduleTask(key)
 		require(exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND id=$2 AND bot_id=$3", call.Actor.UserID, key, call.Bot), 403, "only task owner can update")
 		var status string
 		scheduleString(i, "status", &status)
@@ -538,21 +542,35 @@ func settleItemDecision(ctx context.Context, t *sql.Tx, user, key, activity, sta
 }
 
 func requireDoing(status string) {
-	require(status == "doing", 409, "start task before attaching work")
+	require(status == "doing", 409, "TASK_NOT_STARTED: task is "+status+"; start the task before attaching work")
 }
 
 // A queued plan is never a source of work. Starting it requires an authorized
 // status update, not an implicit promotion by an external dispatch.
-func resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot string, i input) string {
+func (a *app) resolveTaskAttachment(ctx context.Context, t *sql.Tx, user, bot string, i input, dispatch *callContext) string {
 	key := taskReference(ctx, t, user, i, false)
-	if key != "" {
-		var status string
-		var active bool
-		err := t.QueryRowContext(ctx, `SELECT status,status IN `+taskActive+`
-			FROM items WHERE user_id=$1 AND id=$2 AND (bot_id='' OR bot_id=$3)`, user, key, bot).Scan(&status, &active)
-		require(err != sql.ErrNoRows, 403, "task access denied")
-		must(err)
-		require(active, 409, "task already closed; omit task_id/task_code for a new task")
+	if key == "" {
+		return ""
+	}
+	var status string
+	var owned bool
+	err := t.QueryRowContext(ctx, `SELECT status,bot_id=$3 FROM items
+		WHERE user_id=$1 AND id=$2 AND (bot_id='' OR bot_id=$3) FOR UPDATE`, user, key, bot).Scan(&status, &owned)
+	require(err != sql.ErrNoRows, 403, "task access denied")
+	must(err)
+	switch status {
+	case "done", "canceled":
+		fail(409, "TASK_CLOSED: task "+status+"; omit task_id/task_code to create a new task")
+	case "needs-you":
+		fail(409, "PENDING_OWNER_DECISION: task is needs-you; wait for the owner's decision")
+	case "blocked":
+		require(owned && dispatch != nil && dispatch.pass().workspace, 409, "TASK_BLOCKED: task is blocked; its owner must resume it before dispatch")
+		dispatch.checkScheduleTask(key)
+		require(!exists(ctx, t, "SELECT FROM workers WHERE user_id=$1 AND task_id=$2 AND status IN "+collaborationActive, user, key), 409, "ACTIVE_WORKER_EXISTS: blocked task has an active device execution; wait for it to finish")
+		require(!exists(ctx, t, "SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'", user, key), 409, "PENDING_OWNER_DECISION: blocked task has a pending decision; wait for the owner")
+		// Explicit retries take over automatic settlement so the old failure cannot block the task again.
+		a.changeTask(ctx, t, dispatch.Actor, key, bot, "doing", nil)
+	default:
 		requireDoing(status)
 	}
 	return key

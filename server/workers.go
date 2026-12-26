@@ -910,7 +910,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		if len(origins) > 0 {
 			sourceSession = origins[0].Session
 		}
-		job.TaskID = resolveTaskAttachment(ctx, t, p.UserID, bot, i)
+		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
 		call.checkIngressTarget(job.TaskID)
 		route := a.routeExecution(ctx, t, p, bot, i.str("node_id"))
 		if route.Status != "ready" {

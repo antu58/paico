@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
+	"log"
 	"strings"
 	"testing"
 
@@ -20,6 +23,80 @@ func TestHostTurnVersionConflict(t *testing.T) {
 	if out.OK || out.Code != "VERSION_CONFLICT" || !strings.Contains(string(out.Result), `"current_version":1`) {
 		t.Fatal(out.Code, string(out.Result))
 	}
+}
+
+func TestHostDispatchConflict(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, db, bot := f.ctx, f.a.db, f.bots[0]
+	runtimeDeviceDispatcher(t, f)
+	m, next := f.startOwnerTurn("retry device work")
+	invoke := func(task, path string) protocol.ToolResultPayload {
+		args := map[string]string{"to": "device:test-device", "description": "private-body", "task_id": task}
+		if path != "" {
+			args["local_path"] = path
+		}
+		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(id()), Args: mustJSON(args)})))
+		var out protocol.ToolResultPayload
+		must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+		return out
+	}
+	create := func(status string) string {
+		task := id()
+		exec(ctx, db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'fixture',$3,$4,$5)", f.p.UserID, task, bot, f.origin, status)
+		return task
+	}
+	for _, tc := range []struct{ status, reason, hint string }{
+		{"done", "task_closed", "omit task_id"},
+		{"canceled", "task_closed", "omit task_id"},
+		{"planned", "task_not_started", "start"},
+		{"needs-you", "pending_owner_decision", "owner"},
+		{"blocked", "active_worker_exists", "wait"},
+		{"blocked", "pending_owner_decision", "owner"},
+	} {
+		t.Run(tc.status+"/"+tc.reason, func(t *testing.T) {
+			task := create(tc.status)
+			if tc.reason == "active_worker_exists" {
+				f.workerOnTask(f.origin, bot, "test-device", "running", task)
+			} else if tc.status == "blocked" {
+				tx(ctx, db, func(t *sql.Tx) { f.a.askTask(ctx, t, f.p.UserID, task, f.origin, "confirm?", nil) })
+			}
+			var logs bytes.Buffer
+			out := func() protocol.ToolResultPayload {
+				defer log.SetOutput(log.Writer())
+				log.SetOutput(&logs)
+				return invoke(task, "")
+			}()
+			var detail struct{ Reason, Message string }
+			if out.OK || out.Code != "conflict" || json.Unmarshal(out.Result, &detail) != nil || detail.Reason != tc.reason ||
+				!strings.Contains(detail.Message, tc.status) || !strings.Contains(detail.Message, tc.hint) {
+				t.Fatalf("conflict: %s %s", out.Code, out.Result)
+			}
+			line := logs.String()
+			if !strings.Contains(line, "tool=dispatch_worker explicit_device=true code=conflict reason="+tc.reason) ||
+				strings.Contains(line, "private-body") || strings.Contains(line, task) || strings.Contains(line, detail.Message) {
+				t.Fatal("missing or unsafe dispatch log")
+			}
+			f.fact("SELECT FROM items WHERE id=$1 AND status=$2 AND version=1 AND NOT EXISTS(SELECT FROM workers WHERE task_id=$1 AND status='queued')", task, tc.status)
+		})
+	}
+
+	task := create("doing")
+	failed := f.workerOnTask(f.origin, bot, "test-device", "failed", task)
+	exec(ctx, db, "INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type) VALUES($1,$2,1,$3,'system','dispatch.auto')", f.p.UserID, task, failed)
+	f.a.recoverDispatchTasks(ctx)
+	f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND version=2", task)
+	if out := invoke(task, "relative"); out.Code != "invalid_directory" {
+		t.Fatal(out.Code)
+	}
+	f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND version=2", task)
+	if out := invoke(task, ""); !out.OK {
+		t.Fatal(out.Code, string(out.Result))
+	}
+	f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND version=3 AND epoch=1", task)
+	f.fact("SELECT FROM workers WHERE task_id=$1 AND status='queued' AND task_epoch=1 HAVING count(*)=1", task)
+	f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='dispatch.managed'", task)
+	f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.doing' AND actor_kind='pai' AND actor_id=$2 HAVING count(*)=1", task, bot)
+	f.fact("SELECT FROM event_outbox o JOIN task_events e ON e.xmin=o.xmin AND e.task_id=o.resource_id WHERE o.type='task.updated' AND o.resource_id=$1 AND e.event_type='task.doing'", task)
 }
 
 func TestHostDispatchRoute(t *testing.T) {
@@ -55,6 +132,9 @@ func TestHostDispatchRoute(t *testing.T) {
 			t.Fatal(n)
 		}
 		delete(want, n["node_id"])
+	}
+	if out := invoke("device:Device"); out.Code != "conflict" || !strings.Contains(string(out.Result), "ambiguous_device") {
+		t.Fatal(out.Code, string(out.Result))
 	}
 	for to, code := range map[string]string{"device:wrong": "permission_denied", "device:legacy": "device_update_required"} {
 		if out := invoke(to); out.OK || out.Code != code {

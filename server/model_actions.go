@@ -320,7 +320,7 @@ func resolveDeviceTarget(ctx context.Context, q querier, p actor, value string, 
 		if host {
 			panic(executionRouteError{route: executionRoute{Status: "select_node", Options: nodes}})
 		}
-		fail(409, "ambiguous name; select a device by id")
+		fail(409, "AMBIGUOUS_DEVICE: multiple devices match; select a device by id")
 	}
 	return nodes[0].ID
 }

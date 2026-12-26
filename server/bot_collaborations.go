@@ -217,7 +217,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 				require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", user, worker, targetTaskID), 409, "follow-up worker must match original target task")
 			}
 		}
-		task := resolveTaskAttachment(ctx, t, user, call.Bot, i)
+		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)
 		call.checkIngressTarget(task)
 		if depends != "" {
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2", user, safeID(depends)), 403, "dependency access denied")
@@ -287,7 +287,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 
 func requireCardBudget(ctx context.Context, t *sql.Tx, user, root string) {
 	require(exists(ctx, t, `SELECT FROM task_cards WHERE user_id=$1 AND id=$2 AND created_at>=now()-interval '24 hours'
- AND NOT EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND root_id=$2 AND kind='request' OFFSET 15)`, user, root), 409, "card budget exceeded")
+ AND NOT EXISTS(SELECT FROM task_cards WHERE user_id=$1 AND root_id=$2 AND kind='request' OFFSET 15)`, user, root), 409, "CARD_BUDGET_EXCEEDED: this request reached its card or time limit; no further work can be attached")
 }
 
 func (c callContext) delegationParent(ctx context.Context, t *sql.Tx) string {

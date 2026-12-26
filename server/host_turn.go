@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/antu58/paico/server/internal/region"
 )
 
 const historyMessage = `m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
@@ -434,6 +435,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	var explicitDevice bool
 	defer func() {
+		var conflictLog string
 		switch e := recover().(type) {
 		case hostError:
 			out.Code = e.code
@@ -474,6 +476,10 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 				out.Code = "permission_denied"
 			case e.status == 409:
 				out.Code = "conflict"
+				code, message := errorCopy(region.English, "", e.message, e.status)
+				reason := strings.ToLower(code)
+				out.Result = mustJSON(map[string]string{"reason": reason, "message": message})
+				conflictLog = " reason=" + reason
 			case e.status == 413:
 				out.Code = "TOOL_INPUT_TOO_LARGE"
 			case e.status == 429:
@@ -483,7 +489,7 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			}
 		}
 		if v.Tool == "dispatch_worker" && !out.OK {
-			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s", x.frame.TurnID, explicitDevice, out.Code)
+			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s%s", x.frame.TurnID, explicitDevice, out.Code, conflictLog)
 		}
 		l.mu.Lock()
 		x.busy = false
