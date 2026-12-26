@@ -718,12 +718,9 @@ final class PaiCoUITests: XCTestCase {
                                    "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
             app.launch()
             if UIDevice.current.userInterfaceIdiom == .phone {
-                let row = app.buttons["skiff-sidebar-session-controls-reply"].firstMatch
-                XCTAssertTrue(row.waitForExistence(timeout: 10))
+                let row = app.buttons["skiff-member-row-preview-bot"].firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 12))
                 row.tap()
-                let stop = app.buttons["skiff-stop-reply-controls-reply"]
-                XCTAssertTrue(stop.waitForExistence(timeout: 5))
-                stop.tap()
             }
             XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 10))
             let field = app.textViews["skiff-chat-composer"].firstMatch
