@@ -578,6 +578,41 @@ struct DeviceHelpHeading: View {
     }
 }
 
+private struct DeviceHardwareMetrics: View {
+    let load: NodeHardware
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let cpu = load.cpu, let memory = load.memory {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        metric(cpu)
+                        Spacer(minLength: 12)
+                        metric(memory)
+                    }
+                    VStack(alignment: .leading, spacing: 9) {
+                        metric(cpu)
+                        metric(memory).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            } else if let cpu = load.cpu {
+                metric(cpu)
+            } else if let memory = load.memory {
+                metric(memory).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if let gpu = load.gpu { metric(gpu) }
+        }
+        .font(.footnote)
+        .monospacedDigit()
+    }
+
+    private func metric(_ part: HardwarePart) -> some View {
+        Text(part.text)
+            .foregroundStyle(part.high ? SkiffTheme.amber : SkiffTheme.ink)
+            .accessibilityLabel(part.text + (part.detail.map { " (\($0))" } ?? ""))
+    }
+}
+
 struct NodeDetail: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -644,17 +679,7 @@ struct NodeDetail: View {
                                         .accessibilityIdentifier("node-update-notice")
                                 }
                                 if let load = node.hardwareLoad(chinese: p.chinese) {
-                                    LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 9) {
-                                        ForEach(Array(load.parts.enumerated()), id: \.offset) { _, part in
-                                            Text(part.text)
-                                                .font(.system(size: 13))
-                                                .monospacedDigit()
-                                                .foregroundStyle(part.high ? SkiffTheme.amber : SkiffTheme.ink)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.75)
-                                                .accessibilityLabel(part.text + (part.detail.map { " (\($0))" } ?? ""))
-                                        }
-                                    }
+                                    DeviceHardwareMetrics(load: load)
                                 }
                             }
                             .padding(14)

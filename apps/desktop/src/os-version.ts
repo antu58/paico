@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { platform, release, type } from "node:os";
+import { hostname, platform, release, type } from "node:os";
 
 export function localOSVersion(
   host = { platform: platform(), type: type(), release: release() },
@@ -13,4 +13,20 @@ export function localOSVersion(
     } catch { /* fall back to the operating system kernel version */ }
   }
   return host.type + " " + host.release;
+}
+
+export function localDeviceName(
+  os = platform(),
+  read = (key: string) => execFileSync("/usr/sbin/scutil", ["--get", key], {
+    encoding: "utf8", timeout: 1000, stdio: ["ignore", "pipe", "ignore"],
+  }),
+): string {
+  if (os !== "darwin") return hostname();
+  for (const key of ["ComputerName", "LocalHostName"]) {
+    try {
+      const name = read(key).trim();
+      if (name && !/^(?:bogon|localhost)(?:\.|$)/i.test(name)) return name;
+    } catch { /* The setting may be absent. */ }
+  }
+  return "Mac";
 }

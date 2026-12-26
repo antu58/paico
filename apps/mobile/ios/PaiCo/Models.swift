@@ -699,7 +699,8 @@ struct HardwarePart: Equatable {
 
 struct NodeHardware: Equatable {
     var sharedLabel: String?
-    var parts: [HardwarePart]
+    var cpu, memory, gpu: HardwarePart?
+    var parts: [HardwarePart] { [cpu, memory, gpu].compactMap { $0 } }
 }
 
 private func validTelemetryPercent(_ value: Double?) -> Double? {
@@ -713,9 +714,9 @@ extension Node {
         // kind or a mistakenly supplied metrics snapshot.
         guard online, !isCloud, !isBrowser, device_type == "desktop" || device_type == "server",
               let metrics else { return nil }
-        var parts: [HardwarePart] = []
+        var load = NodeHardware(sharedLabel: metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil)
         if let cpu = validTelemetryPercent(metrics.cpu_percent) {
-            parts.append(.init(text: "CPU \(Int(cpu.rounded()))%", high: cpu >= 85))
+            load.cpu = .init(text: "CPU \(Int(cpu.rounded()))%", high: cpu >= 85)
         }
         func gb(_ bytes: Double) -> String {
             let value = bytes / 1_073_741_824
@@ -726,13 +727,12 @@ extension Node {
         }
         if let used = metrics.memory_used_bytes, let total = metrics.memory_total_bytes,
            used.isFinite, total.isFinite, used >= 0, total > 0, used <= total {
-            parts.append(.init(text: "\(chinese ? "内存" : "RAM") \(occupied(used, total))", high: used / total >= 0.9))
+            load.memory = .init(text: "\(chinese ? "内存" : "RAM") \(occupied(used, total))", high: used / total >= 0.9)
         }
         if let gpu = validTelemetryPercent(metrics.gpu_percent), let name = metrics.gpu_name, !name.isEmpty {
-            parts.append(.init(text: "GPU \(Int(gpu.rounded()))%", high: gpu >= 85, detail: metrics.gpu_name))
+            load.gpu = .init(text: "GPU \(Int(gpu.rounded()))%", high: gpu >= 85, detail: metrics.gpu_name)
         }
-        guard !parts.isEmpty else { return nil }
-        return .init(sharedLabel: metrics.scope == "shared" ? (chinese ? "共享" : "Shared") : nil, parts: parts)
+        return load.parts.isEmpty ? nil : load
     }
 }
 

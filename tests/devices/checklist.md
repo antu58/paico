@@ -41,3 +41,5 @@
 - [自动] `go test -race ./node-runner -run ResourceReveal`：两张独立揭示票并发兑换各一次，过期、重放、换号、文件替换均不得返回路径。
 - [人工必核] 四端选在线实体机，留空起始目录仍可确认，粘贴含空格的长路径时随宽度折行且不插入换行符，切换设备不沿用旧路径。旧目录申请和畸形卡只读，不引导重试、不出现确认入口或待处理提醒，正常技能、更新、禁用与提问卡仍可操作。
 - [自动] `TestNodeAgentWorkerDefaults`、`TestTaskDirectoryBoundariesAndLegacyAllowedRepos`：旧配置可读，设备不上传目录白名单；新增和修改智能体忽略旧空命令，拒绝非空命令，响应不含命令。
+
+- [自动] `TestMacComputerName`、`apps/desktop/test/os-version.test.cjs`、`TestDeviceAliasLifecycle` 核对 macOS 首次上报和重连优先使用 ComputerName，排除 bogon、localhost，重新注册更新原名称并保留用户别名。

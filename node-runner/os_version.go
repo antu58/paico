@@ -72,3 +72,30 @@ func parseOSRelease(data string) string {
 	}
 	return ""
 }
+
+// Refresh on every registration, including reconnects of a long-lived runner.
+func registrationName(ctx context.Context, c config) string {
+	if runtime.GOOS != "darwin" || c.DeviceType != "desktop" {
+		return c.Name
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return macComputerName(func(key string) string {
+		out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", key).Output()
+		if err != nil {
+			return ""
+		}
+		return string(out)
+	})
+}
+
+func macComputerName(read func(string) string) string {
+	for _, key := range []string{"ComputerName", "LocalHostName"} {
+		name := strings.TrimSpace(read(key))
+		label, _, _ := strings.Cut(strings.ToLower(name), ".")
+		if label != "" && label != "bogon" && label != "localhost" {
+			return name
+		}
+	}
+	return "Mac"
+}

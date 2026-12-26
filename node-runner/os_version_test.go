@@ -47,3 +47,33 @@ func TestParseOSRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestMacComputerName(t *testing.T) {
+	for _, tc := range []struct{ computer, local, want string }{
+		{" 工作室 Mac\n", "Studio", "工作室 Mac"},
+		{"", "Studio", "Studio"},
+		{"BOGON.local", "localhost", "Mac"},
+		{"localhost.", "bogon", "Mac"},
+	} {
+		got := macComputerName(func(key string) string {
+			if key == "ComputerName" {
+				return tc.computer
+			}
+			return tc.local
+		})
+		if got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		raw, err := exec.Command("/usr/sbin/scutil", "--get", "ComputerName").Output()
+		want := strings.TrimSpace(string(raw))
+		if err == nil && want != "" && macComputerName(func(string) string { return want }) == want {
+			for _, old := range []string{"bogon", "localhost"} {
+				if registrationName(t.Context(), config{DeviceType: "desktop", Name: old}) != want {
+					t.Fatal("registration did not refresh the system computer name")
+				}
+			}
+		}
+	}
+}

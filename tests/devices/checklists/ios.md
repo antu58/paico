@@ -16,3 +16,5 @@
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。
 - [自动] `PaiCoTests/PaiCoTests/testExecutionCandidateSelectionAndConflictRefresh` 验证起始目录随原卡提交，冲突后仅新卡可确认，不沿用旧智能体信息。
 - [自动] `PaiCoTests/GlobalSearchTests/testStage2WorkspaceActionRemoteEndpointsAnd409Handling` 在当前会话提交禁用确认，忙碌时保留原卡，配置冲突后显示已失效。
+
+- [人工] 设备信息卡在 iPad 横竖屏、窄屏与辅助字号下核对 CPU 靠左、内存与系统版本和原名称右边缘齐平。同排共用文字基线，宽度不足分行，GPU 和单项指标均可读。

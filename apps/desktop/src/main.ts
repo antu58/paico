@@ -38,9 +38,9 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { localOSVersion } from "./os-version";
+import { localDeviceName, localOSVersion } from "./os-version";
 import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
 import { createPageServer } from "./page-server";
@@ -130,7 +130,7 @@ let window: BrowserWindow | null = null,
 let trustedOrigin = "";
 function chatFileDevice() {
   const node_id = settings?.node_id;
-  const device_name = [...hostname().replace(/\p{Cc}/gu, "")].slice(0, 128).join("") || "Desktop";
+  const device_name = [...deviceName.replace(/\p{Cc}/gu, "")].slice(0, 128).join("") || "Desktop";
   const local = typeof node_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(node_id) && node_id !== "cloud" && !node_id.startsWith("browser-");
   return { node_id: local ? node_id : undefined, device_name };
 }
@@ -282,6 +282,7 @@ async function changeReceiveDir(dir:string) {
 }
 // The operating system version does not change during this app session.
 const osVersion = localOSVersion();
+let deviceName = localDeviceName();
 function status() {
   return {
     running: runner !== null,
@@ -293,7 +294,7 @@ function status() {
         ? "未配置 node-runner 可执行文件，请设置 SKIFF_RUNNER_BINARY。"
         : ""),
     node_id: settings.node_id,
-    name: hostname(),
+    name: deviceName,
     os_version: osVersion,
     agents: settings.agents,
     supports_file_transfer: true,
@@ -335,7 +336,7 @@ async function startRunner() {
       server: runnerConfig.server,
       user_id: runnerConfig.user_id,
       node_id: settings.node_id,
-      name: hostname(),
+      name: deviceName,
       device_type: "desktop",
       client_version: desktopBuild.version,
       build_number: desktopBuild.build_number,
@@ -370,6 +371,7 @@ async function startRunner() {
   runnerMessage = runner.draining ? "引擎待当前任务完成后自动切换" : "本机设备已启动。";
   const receiveUpdate = (line:string) => {
     if (runner !== active || quitting || activeConfig !== runnerConfig || !nodeUpdate.receive(line,active,desktopBuild)) return;
+    deviceName = localDeviceName();
     updateHealthy(true);
   };
   if (active.health.generation) receiveUpdate("SKIFF_UPDATE registered "+active.health.generation);

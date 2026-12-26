@@ -1315,6 +1315,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	}
 	// Register immediately with purely local metadata. Optional CLI queries
 	// are deferred until the server acknowledges the connection.
+	c.Name = registrationName(ctx, c)
 	c.discovery = &agentDiscovery{box: c.toolbox}
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
