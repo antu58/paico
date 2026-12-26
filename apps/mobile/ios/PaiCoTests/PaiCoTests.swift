@@ -12193,3 +12193,12 @@ final class UserAvatarTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cacheDirectoryPath))
     }
 }
+
+final class LongPasteTests: XCTestCase {
+    func testUnicodeBoundary() {
+        for n in 1999...2001 {
+            let value = String(repeating: "😀", count: n - 4) + "中\r\n "
+            XCTAssertEqual(longPasteBytes(value), n > 2000 ? Data(value.utf8) : nil)
+        }
+    }
+}

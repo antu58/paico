@@ -351,7 +351,7 @@ struct BotChat: View {
     var canSend: Bool {
         if let hosts = state.hosts, !hosts.canChat(bot.id, display: true) { return false }
         guard let current, Self.showsComposer(for: current), current.deleting_at == nil else { return false }
-        return !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
+        return !state.pastedFiles.contains { $0.selection.sessionID == selected } && !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
     }
     private var headerTitle: String {
@@ -402,6 +402,18 @@ struct BotChat: View {
                         .font(.system(size: 12)).foregroundStyle(SkiffTheme.danger)
                         .frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 16)
                         .accessibilityIdentifier("skiff-chat-file-upload-error")
+                }
+                ForEach(state.pastedFiles.filter { $0.failed && $0.selection.sessionID == selected }) { file in
+                    HStack {
+                        Text(file.name).lineLimit(1).truncationMode(.middle)
+                        Button(p.text("重试", "Retry")) {
+                            if let i = state.pastedFiles.firstIndex(where: { $0.id == file.id }) {
+                                state.pastedFiles[i].failed = false
+                                state.uploadNextPaste()
+                            }
+                        }
+                        Button(p.text("移除", "Remove")) { state.pastedFiles.removeAll { $0.id == file.id } }
+                    }.font(.footnote).padding(.horizontal)
                 }
                 if !drafts.isEmpty { draftBar }
                 DraftContent(input: state.draftInput(for: selected) ?? AppState.DraftText()) { composer }
@@ -1059,12 +1071,27 @@ struct BotChat: View {
         }
     }
 
+    @State private var textPreview: AppState.PendingAttachment?
     private var draftBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(drafts) { slot in
                     HStack(spacing: 8) {
-                        if let file = slot.deviceFile {
+                        if slot.previewBytes != nil {
+                            Button {
+                                textPreview = slot
+                            } label: {
+                                HStack {
+                                    if slot.pending { ProgressView().controlSize(.small) }
+                                    else { Image(systemName: "doc.text") }
+                                    VStack(alignment: .leading) {
+                                        Text(slot.filename).lineLimit(1).truncationMode(.middle).font(.footnote)
+                                        Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
+                                            .font(.caption2).foregroundStyle(SkiffTheme.muted)
+                                    }
+                                }
+                            }.buttonStyle(.plain).accessibilityIdentifier("paste-preview")
+                        } else if let file = slot.deviceFile {
                             DeviceFileChip(file: file, embedded: true)
                         } else {
                             if slot.attachment?.deleting == true {
@@ -1111,6 +1138,15 @@ struct BotChat: View {
         .frame(maxWidth: .infinity)
         .frame(minHeight: 52)
         .accessibilityIdentifier("skiff-chat-attachment-drafts")
+        .sheet(item: $textPreview) { slot in
+            NavigationStack {
+                ScrollView { Text(verbatim: String(decoding: slot.previewBytes ?? Data(), as: UTF8.self)).textSelection(.enabled).padding() }
+                    .navigationTitle(slot.filename).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button(p.text("关闭", "Close")) { textPreview = nil }.accessibilityIdentifier("paste-close") }
+            }
+        }
+        .onChange(of: selected) { _, _ in textPreview = nil }
+        .onDisappear { textPreview = nil }
     }
 
     private var runningWork: ConversationBackgroundWork {
@@ -1187,7 +1223,11 @@ struct BotChat: View {
     private var composerField: some View {
         let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发送消息", "Message")
         return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
-                              reference: composerRef, onMention: { token in
+                              reference: composerRef, onPaste: { bytes in
+            guard !answering, let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return false }
+            state.pasteText(bytes, picked: picked)
+            return true
+        }, onMention: { token in
             if token != mention {
                 highlighted = 0
                 mention = token
@@ -4112,6 +4152,10 @@ struct ComposerMention: Equatable {
     }
 }
 
+func longPasteBytes(_ value: String) -> Data? {
+    value.unicodeScalars.dropFirst(2000).isEmpty ? nil : Data(value.utf8)
+}
+
 struct TabletComposer: UIViewRepresentable {
     final class Reference {
         weak var editor: Editor?
@@ -4121,6 +4165,7 @@ struct TabletComposer: UIViewRepresentable {
     let prompt: String
     let canQueue: Bool
     let reference: Reference
+    let onPaste: (Data) -> Bool
     let onMention: (ComposerMention?) -> Void
     let onMentionKey: ((String) -> Void)?
     let submit: (Bool) -> Void
@@ -4132,6 +4177,15 @@ struct TabletComposer: UIViewRepresentable {
         var canQueue = false
         var onMention: ((ComposerMention?) -> Void)?
         var onMentionKey: ((String) -> Void)?
+        var onPaste: ((Data) -> Bool)?
+        override func paste(_ sender: Any?) {
+            guard isEditable, markedTextRange == nil else { super.paste(sender); return }
+            let board = UIPasteboard.general
+            guard board.numberOfItems == 1, !board.hasImages,
+                  !board.contains(pasteboardTypes: [UTType.fileURL.identifier]),
+                  let text = board.string, let bytes = longPasteBytes(text), onPaste?(bytes) == true
+            else { super.paste(sender); return }
+        }
         private var dismissedAt: Int?
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
             dismissedAt = replacement.isEmpty && range.length > 0 ? range.location : nil
@@ -4224,6 +4278,7 @@ struct TabletComposer: UIViewRepresentable {
         }
         editor.canQueue = canQueue
         editor.onMentionKey = onMentionKey
+        editor.onPaste = onPaste
         editor.onMention = onMention
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }

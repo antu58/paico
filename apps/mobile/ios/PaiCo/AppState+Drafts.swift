@@ -10,6 +10,7 @@ extension AppState {
         var image: Bool
         var attachment: Attachment?
         var deviceFile: DeviceFileRef?
+        var previewBytes: Data?
         var pending: Bool { attachment == nil && deviceFile == nil }
     }
     struct UploadInput {
@@ -151,6 +152,7 @@ extension AppState {
         flushDrafts()
         draftFocusRequest = nil
         draftGeneration = UUID()
+        pastedFiles.removeAll()
         topics = TopicIndex()
         attachmentShellByBot.removeAll()
         lastEditedHistory.removeAll()
@@ -306,7 +308,9 @@ extension AppState {
         var next = existing.compactMap { draft -> PendingAttachment? in
             guard let id = draft.attachment?.id else { return draft }
             guard remaining.remove(id) != nil, let item = available.first(where: { $0.id == id }) else { return nil }
-            return slot(item, key: draft.id)
+            var updated = slot(item, key: draft.id)
+            updated.previewBytes = draft.previewBytes
+            return updated
         }
         next.append(contentsOf: available.filter { remaining.contains($0.id) }.map { slot($0, key: $0.id) })
         if existing != next { attachmentDrafts[sessionID] = next }

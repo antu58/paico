@@ -224,6 +224,7 @@ final class AppState: ObservableObject {
     var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]
     @Published var uploadErrors: [String: String] = [:]
     @Published var attachmentBatch: UUID?
+    @Published var pastedFiles: [PastedFile] = []
     @Published var activeConversation: String? {
         didSet {
             if activeConversation != oldValue { chatVisit = UUID() }

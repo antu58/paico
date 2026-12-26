@@ -709,6 +709,46 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testLongPaste() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        for theme in [UIDevice.current.userInterfaceIdiom == .phone ? "light" : "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh", "--preview-" + theme,
+                                   "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+            app.launch()
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                let row = app.buttons["skiff-sidebar-session-controls-reply"].firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 10))
+                row.tap()
+                let stop = app.buttons["skiff-stop-reply-controls-reply"]
+                XCTAssertTrue(stop.waitForExistence(timeout: 5))
+                stop.tap()
+            }
+            XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 10))
+            let field = app.textViews["skiff-chat-composer"].firstMatch
+            field.tap()
+            UIPasteboard.general.setItems([["public.utf8-plain-text": String(repeating: "文", count: 2001)]],
+                                         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
+            field.press(forDuration: 1)
+            let paste = app.menuItems.matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
+            XCTAssertTrue(paste.waitForExistence(timeout: 4))
+            paste.tap()
+            let preview = app.buttons["paste-preview"].firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 7))
+            XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 5))
+            screenshot("long-card")
+            preview.tap()
+            let close = app.buttons["paste-close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 4))
+            screenshot("long-preview")
+            close.tap()
+            app.buttons["取消附件"].firstMatch.tap()
+            XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+            screenshot("long-remove")
+        }
+    }
+
     @MainActor func testComposerMentions() {
         continueAfterFailure = false
         let app = XCUIApplication()

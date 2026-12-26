@@ -25,6 +25,7 @@ extension AppState {
     }
     func invalidateUpload(sessionID: String) {
         uploadScopes.removeValue(forKey: sessionID)
+        pastedFiles.removeAll { $0.selection.sessionID == sessionID }
         uploadErrors.removeValue(forKey: sessionID)
         for slot in drafts(for: sessionID) where slot.pending { outgoingChatTransfers[slot.id]?.cancel() }
     }
@@ -57,13 +58,60 @@ extension AppState {
         return try result.get()
     }
 
-    func uploadPickedFiles(_ urls: [URL], picked: UploadSelection) async {
-        guard !urls.isEmpty, validUpload(picked), attachmentBatch == nil,
+    struct PastedFile: Identifiable {
+        let id = UUID().uuidString
+        let selection: UploadSelection
+        let data: Data
+        var failed = false
+        var name: String { "Paste-" + id + ".txt" }
+    }
+
+    func pasteText(_ data: Data, picked: UploadSelection) {
+        guard data.count <= 20 * 1024 * 1024, pastedFiles.count < 10 else {
+            showUploadError(preferences.text("粘贴内容超过附件限制。", "Paste exceeds attachment limits."), picked: picked)
+            return
+        }
+        pastedFiles.append(PastedFile(selection: picked, data: data))
+        uploadNextPaste()
+    }
+
+    func uploadNextPaste() {
+        guard attachmentBatch == nil, let file = pastedFiles.first(where: { !$0.failed }) else { return }
+        let picked = file.selection
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(file.name)
+        let batch = UUID()
+        attachmentBatch = batch
+        Task {
+            defer {
+                try? FileManager.default.removeItem(at: url)
+                if attachmentBatch == batch { attachmentBatch = nil }
+                uploadNextPaste()
+            }
+            guard validUpload(picked), attachmentBatch == batch else {
+                pastedFiles.removeAll { $0.id == file.id }
+                return
+            }
+            do {
+                try file.data.write(to: url, options: [.withoutOverwriting, .completeFileProtection])
+                await uploadPickedFiles([url], picked: picked, pasteBatch: batch, paste: file)
+            } catch {
+                showUploadError(preferences.text("无法创建文本文件。", "Could not create text file."), picked: picked)
+            }
+            if let i = pastedFiles.firstIndex(where: { $0.id == file.id }) {
+                if !drafts(for: picked.sessionID).contains(where: { $0.id == file.id && !$0.pending }) {
+                    pastedFiles[i].failed = true
+                } else { pastedFiles.remove(at: i) }
+            }
+        }
+    }
+
+    func uploadPickedFiles(_ urls: [URL], picked: UploadSelection, pasteBatch: UUID? = nil, paste: PastedFile? = nil) async {
+        guard !urls.isEmpty, validUpload(picked), attachmentBatch == pasteBatch,
               !blocksFirstSend(picked.sessionID) else { return }
-        let batch = UUID(), sessionID = picked.sessionID
+        let batch = pasteBatch ?? UUID(), sessionID = picked.sessionID
         attachmentBatch = batch
         uploadErrors.removeValue(forKey: sessionID)
-        defer { if attachmentBatch == batch { attachmentBatch = nil } }
+        defer { if pasteBatch == nil, attachmentBatch == batch { attachmentBatch = nil; uploadNextPaste() } }
         let source = endpoint
         for url in urls.prefix(16) {
             guard validUpload(picked) else { return }
@@ -102,7 +150,7 @@ extension AppState {
                     let data = try await Self.readPickedFile(url, size: size)
                     guard validUpload(picked) else { return }
                     guard UploadInput.rasterMIME(data) == imageMIME else { throw SkiffError.invalidInput }
-                    await uploadAttachments([.init(bytes: data, filename: name, mime: imageMIME ?? "application/octet-stream")], botID: picked.botID, sessionID: sessionID, picked: picked)
+                    await uploadAttachments([.init(bytes: data, filename: name, mime: imageMIME ?? "application/octet-stream")], botID: picked.botID, sessionID: sessionID, picked: picked, paste: paste)
                 } catch {
                     showUploadError(preferences.text("无法读取所选文件，请重新选择。", "Could not read the selected file. Choose it again."), picked: picked)
                 }
@@ -112,7 +160,7 @@ extension AppState {
                 showUploadError(preferences.text("每条消息最多添加 10 个文件。", "Add up to 10 files per message."), picked: picked)
                 continue
             }
-            let slot = PendingAttachment(filename: name, size: size, image: false)
+            let slot = PendingAttachment(id: paste?.id ?? UUID().uuidString, filename: name, size: size, image: false, previewBytes: paste?.data)
             attachmentDrafts[sessionID, default: []].append(slot)
             defer { attachmentDrafts[sessionID]?.removeAll { $0.id == slot.id && $0.pending } }
             func stillPending() -> Bool { validUpload(picked) && drafts(for: sessionID).contains { $0.id == slot.id } }
@@ -148,7 +196,7 @@ extension AppState {
         }.value
     }
 
-    func uploadAttachments(_ files: [UploadInput], botID: String, sessionID: String, picked: UploadSelection? = nil) async {
+    func uploadAttachments(_ files: [UploadInput], botID: String, sessionID: String, picked: UploadSelection? = nil, paste: PastedFile? = nil) async {
         guard !files.isEmpty, picked.map(validUpload) != false else { return }
         func fail(_ reason: Error) {
             if let picked { showUploadError(preferences.message(reason), picked: picked) }
@@ -172,7 +220,7 @@ extension AppState {
         let scope = workspace.account?.user_id
         let generation = draftGeneration
 
-        let queued = files.map { PendingAttachment(filename: $0.filename, size: Int64($0.bytes.count), image: $0.isImage) }
+        let queued = files.map { PendingAttachment(id: paste?.id ?? UUID().uuidString, filename: $0.filename, size: Int64($0.bytes.count), image: $0.isImage, previewBytes: paste?.data) }
         attachmentDrafts[sessionID, default: []].append(contentsOf: queued)
         defer { attachmentDrafts[sessionID]?.removeAll { entry in entry.pending && queued.contains { $0.id == entry.id } } }
         do { try await ensureAttachmentShell(botID: botID, sessionID: sessionID) }
@@ -233,6 +281,7 @@ extension AppState {
         guard newChatDraft(for: sessionID)?.submitting != true,
               drafts(for: sessionID).contains(where: { $0.id == slot.id }) else { return }
         guard let attachment = drafts(for: sessionID).first(where: { $0.id == slot.id })?.attachment else {
+            pastedFiles.removeAll { $0.id == slot.id }
             if let transfer = outgoingChatTransfers[slot.id] {
                 transfer.cancel()
                 uploadErrors[sessionID] = preferences.text("已取消文件上传。", "File upload canceled.")
