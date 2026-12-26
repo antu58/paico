@@ -25,7 +25,7 @@ struct PreviewZoom {
 }
 
 // A scene-local window leaves the transcript, its scroll anchor and composer mounted.
-// In particular a fullScreenCover would trigger BotChat.onDisappear and cancel uploads.
+// Chat attachments use a session-owned cover and preserve uploads on disappearance.
 struct ResourceViewer: UIViewRepresentable {
     let title: String
     let preview: ResourcePreview?

@@ -341,6 +341,32 @@ extension PreviewRepository {
                     previewAttachmentBytes[file.id] = data
                     state.conversations[index].messages[0].attachments = [file]
                 }
+                if ProcessInfo.processInfo.arguments.contains("--preview-images") {
+                    let images = [UIColor.systemTeal, .systemOrange, .systemIndigo, .systemGreen].enumerated().map { offset, color in
+                        let n = offset + 1
+                        let data = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 88)).pngData { context in
+                            color.setFill()
+                            context.fill(CGRect(x: 0, y: 0, width: 320, height: 88))
+                        }
+                        let id = "photo-\(n)"
+                        previewAttachmentBytes[id] = data
+                        return Attachment(id: id, filename: id + ".png", mime_type: "image/png",
+                                          size_bytes: Int64(data.count), kind: "image", content_url: "")
+                    }
+                    state.conversations[index].messages[0].attachments = [images[0]]
+                    var pair = ChatMessage(user: true, content: "Pair")
+                    pair.attachments = Array(images[1...2])
+                    var reply = ChatMessage(user: false, content: "Reply image")
+                    reply.attachments = [images[3]]
+                    state.conversations[index].messages += [pair, reply]
+                    previewChatTasks["preview-recent"] = Task { [weak state] in
+                        for await _ in NotificationCenter.default.notifications(named: UIApplication.willEnterForegroundNotification) {
+                            guard let state, let row = state.conversations.firstIndex(where: { $0.id == "preview-recent" }) else { return }
+                            state.conversations[row].messages[1].content = "Updated pair"
+                            return
+                        }
+                    }
+                }
                 var historical = ChatMessage(id: "preview-old-switch", user: false, content: "Historical engine switch")
                 historical.role = "system"
                 historical.engine_switch = .init(from_engine: "codex", to_engine: "agy", to_model: "legacy")

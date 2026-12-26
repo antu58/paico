@@ -268,6 +268,13 @@ struct BotChat: View {
     var openTopic: ((String) -> Void)?
     var showsBackButton = false
     @State private var selected: String?
+    private struct Photo: Identifiable {
+        let id: String
+        let title: String
+        let image: CGImage
+    }
+    @State private var photo: Photo?
+    @State private var photoZoom = PreviewZoom()
     @State private var detailsSheet = false
     @State private var runningTask: WorkspaceTask?
     @State private var questionCursor: String?
@@ -369,6 +376,8 @@ struct BotChat: View {
                     }
             }
         }
+        .onChange(of: selected) { photo = nil }
+        .onChange(of: state.draftGeneration) { photo = nil }
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
@@ -473,7 +482,7 @@ struct BotChat: View {
         .onDisappear {
             visible = false
             if let selected {
-                let preserve = camera || showPhotos || importing || detailsSheet
+                let preserve = photo != nil || camera || showPhotos || importing || detailsSheet
                 if !preserve { state.invalidateUpload(sessionID: selected) }
                 state.cancelDraftFocus(for: selected)
                 state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
@@ -500,6 +509,23 @@ struct BotChat: View {
             if let selected {
                 if phase == .active && visible { activateIfVisible(selected) }
                 else { state.leaveConversation(selected, owner: activationOwner, preserveComposer: true) }
+            }
+        }
+        .fullScreenCover(item: $photo) { item in
+            NavigationStack {
+                ZoomedRaster(image: item.image, zoom: $photoZoom)
+                    .accessibilityLabel(item.title)
+                    .background(SkiffTheme.canvas.ignoresSafeArea())
+                    .navigationTitle(Text(verbatim: item.title))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(p.text("退出全屏", "Exit full screen"), systemImage: "arrow.down.right.and.arrow.up.left") {
+                                photo = nil
+                            }.keyboardShortcut(.cancelAction)
+                        }
+                    }
+                    .accessibilityAction(.escape) { photo = nil }
             }
         }
     }
@@ -773,7 +799,13 @@ struct BotChat: View {
                                             .font(.callout)
                                             .foregroundStyle(SkiffTheme.ink)
                                     }
-                                    ForEach(message.attachments ?? []) { AttachmentRow(attachment: $0) }
+                                    ForEach(message.attachments ?? []) { attachment in
+                                        AttachmentRow(attachment: attachment) { image in
+                                            guard selected == session.id, visible else { return }
+                                            photoZoom = PreviewZoom()
+                                            photo = Photo(id: attachment.id, title: attachment.filename, image: image)
+                                        }
+                                    }
                                     ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
                                     if let card = message.resource {
                                         MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
@@ -1750,8 +1782,7 @@ struct AttachmentRow: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     @State private var preview = false
-    @State private var image: CGImage?
-    @State private var zoom = PreviewZoom()
+    var showImage: ((CGImage) -> Void)?
     @State private var file: URL?
     @State private var loading = false
     var body: some View {
@@ -1763,7 +1794,7 @@ struct AttachmentRow: View {
                     let bytes = try await state.attachmentData(attachment)
                     guard owner == state.draftGeneration else { return }
                     if attachment.isImage, let raster = try? attachmentRaster(bytes, for: attachment, edge: 3072) {
-                        image = raster
+                        showImage?(raster)
                     } else {
                         let path = state.storage.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
@@ -1777,8 +1808,9 @@ struct AttachmentRow: View {
                 } catch { state.error = error }
             }
         } label: {
-            if attachment.isImage { AttachmentThumbnail(attachment: attachment) }
-            else {
+            if attachment.isImage {
+                AttachmentThumbnail(attachment: attachment).accessibilityLabel(attachment.filename)
+            } else {
                 HStack(spacing: 10) {
                     Image(systemName: "doc")
                         .font(.system(size: 14))
@@ -1798,13 +1830,6 @@ struct AttachmentRow: View {
         }
         .buttonStyle(.plain)
         .disabled(loading)
-        .background {
-            if let image {
-                ResourceViewer(title: attachment.filename, preview: .image(image), zoom: $zoom) {
-                    self.image = nil
-                }
-            }
-        }
         .sheet(isPresented: $preview, onDismiss: clear) {
             CenteredPanel {
                 if let file {
@@ -1828,9 +1853,7 @@ struct AttachmentRow: View {
         .onDisappear { clear() }
     }
     private func clear() {
-        zoom = PreviewZoom()
         preview = false
-        image = nil
         if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         file = nil
     }

@@ -2796,6 +2796,44 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testChatImagePreview() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-" + theme,
+                                   "--preview-stage2", "--preview-notifications", "--preview-session-switch", "--preview-images"]
+            app.launch()
+            let session = app.buttons["skiff-sidebar-session-preview-recent"]
+            if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
+            session.tap()
+            for (index, number) in [1, 3, 4, 1].enumerated() {
+                let name = "photo-\(number).png"
+                let thumbnail = app.images[name].firstMatch
+                XCTAssertTrue(thumbnail.waitForExistence(timeout: 5))
+                let position = thumbnail.frame.midY
+                thumbnail.tap()
+                let close = app.buttons["Exit full screen"].firstMatch
+                XCTAssertTrue(close.waitForExistence(timeout: 5))
+                if index == 0 {
+                    XCUIDevice.shared.press(.home)
+                    app.activate()
+                }
+                XCTAssertFalse(close.waitForNonExistence(timeout: 2))
+                XCTAssertTrue(app.navigationBars[name].exists)
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = theme + "-" + name
+                shot.lifetime = .keepAlways
+                add(shot)
+                close.tap()
+                XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+                XCTAssertTrue(app.staticTexts["Updated pair"].exists)
+                XCTAssertTrue(thumbnail.isHittable)
+                XCTAssertEqual(thumbnail.frame.midY, position, accuracy: 8)
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor func testNativeChromeSheetsAndEdgeNavigation() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
