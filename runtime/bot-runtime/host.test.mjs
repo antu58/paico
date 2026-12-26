@@ -142,6 +142,7 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
 test('resource grants project together and dispatch to their own backends', {skip}, t=>{
   const run=hostProbe(t);
   const file={title:'Report',device:'desk',paths:['/work/report.txt']};
+  assert.match(catalog['resources.transfer'].description,/cloud endpoint.*copy only/i);
   const transfer={...file,target:'cloud',operation:'copy'};
   const calls={
     'resources.files':['reference_files',file],
