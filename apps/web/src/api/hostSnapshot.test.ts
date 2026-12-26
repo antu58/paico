@@ -221,13 +221,16 @@ it("keeps catalog suggestions separate from effective labels and reads legacy ef
     thinking_levels:["medium","high"],speed_levels:["default","fast"],supports_chat:true,supports_worker:true};
   const labels={provider_label:"飞天橙子",model_label:"GPT-6.3 Sol"};
   for(const field of ["thinking","reasoning","reasoning_effort"]){
-    const resolved={...key,...labels,[field]:"high",speed:"fast",inherited:false};
-    const state=decodeHosts({...raw,nodes:[{...raw.nodes[0],model_catalog:[option],effective_worker_model:resolved}],
-      bots:[{...raw.bots[0],chat_model:resolved,effective_chat_model:resolved}]});
-    expect(state.nodes[0].model_catalog).toEqual([option]);
-    for(const value of [state.nodes[0].effective_worker_model,state.bots[0].effective_chat_model])
-      expect(value).toMatchObject({...labels,thinking:"high",speed:"fast"});
-    expect(state.bots[0].chat_model).toEqual({...key,thinking:"high",speed:"fast"});
+    const resolved={...key,...labels,[field]:"high",speed:"priority",inherited:false};
+    for(const speed_levels of [option.speed_levels,["priority"]]){
+      const catalog={...option,speed_levels};
+      const state=decodeHosts({...raw,nodes:[{...raw.nodes[0],model_catalog:[catalog],effective_worker_model:resolved}],
+        bots:[{...raw.bots[0],chat_model:resolved,effective_chat_model:resolved}]});
+      expect(state.nodes[0].model_catalog).toEqual([{...option,speed:"standard",speed_levels:["standard","fast"]}]);
+      for(const value of [state.nodes[0].effective_worker_model,state.bots[0].effective_chat_model])
+        expect(value).toMatchObject({...labels,thinking:"high",speed:"fast"});
+      expect(state.bots[0].chat_model).toEqual({...key,thinking:"high",speed:"fast"});
+    }
   }
 });
 

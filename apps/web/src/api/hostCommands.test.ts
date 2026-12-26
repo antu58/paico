@@ -187,7 +187,7 @@ it("registers and renames by exact source, never writes defaults or forwards unr
   const state=modelState(),node=state.nodes[0],command=hostCommands("",()=>state);
   const input={...registration,custom_provider:true,provider_label:"untrusted",extra:"ignored",supports_chat:false,speed_levels:["fast"]};
   reply({status:200,body:receipt});
-  expect(await command.registerModel(node,input,signal)).toEqual(receipt);
+  expect(await command.registerModel(node,input,signal)).toEqual({...receipt,speed_levels:["standard","fast"]});
   const [path,init,replay]=fetcher.mock.lastCall!;
   expect(path).toBe("/api/v1/nodes/"+node.node_id+"/models");
   expect(init.method).toBe("PUT");

@@ -1,3 +1,4 @@
+import {modelSpeed} from "./agentModels";
 const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","operations_panels"] as const;
 const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","register_models","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
@@ -74,7 +75,7 @@ export function matchesOption(value:ModelSelection,option:ModelOption) {
 function modelFields(r:Row):ModelSelection {
   const thinking=r.thinking || r.reasoning || r.reasoning_effort;
   return {provider:required(r.provider),model:required(r.model),...(r.engine == null ? {} : {engine:required(r.engine)}),
-    ...(thinking ? {thinking:required(thinking)} : {}),...(r.speed ? {speed:required(r.speed)} : {})};
+    ...(thinking ? {thinking:required(thinking)} : {}),...(r.speed ? {speed:modelSpeed(required(r.speed))} : {})};
 }
 export function selection(value:unknown) {
   return value == null ? value : modelFields(row(value));
@@ -83,7 +84,7 @@ export function modelOption(value:unknown):ModelOption {
   const m=row(value);
   return {...modelFields(m),provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
     ...(m.custom_provider===true && {custom_provider:true}),
-    thinking_levels:unique(list(m.thinking_levels,required)),speed_levels:unique(list(m.speed_levels,required)),
+    thinking_levels:unique(list(m.thinking_levels,required)),speed_levels:unique(list(m.speed_levels ?? [],required)).some(v=>modelSpeed(v)==="fast") ? ["standard","fast"] : [],
     supports_chat:flag(m.supports_chat),supports_worker:flag(m.supports_worker)};
 }
 function catalog(value: unknown): ModelOption[] | null | undefined {

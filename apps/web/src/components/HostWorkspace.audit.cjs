@@ -72,7 +72,7 @@ const server=http.createServer(async(req,res)=>{
     const desk=state.nodes[0],input=JSON.parse(body);
     if(input.provider==="channel-8"){
       assert.deepEqual(input,{engine:"codex",provider:"channel-8",provider_name:"Studio",model:"studio-1"});
-      const added={...desk.model_catalog[0],provider:"channel-8",provider_label:"Studio",model:"studio-1",model_label:"Studio 1"};
+      const added={...desk.model_catalog[0],provider:"channel-8",provider_label:"Studio",model:"studio-1",model_label:"Studio 1",speed:"standard"};
       desk.model_catalog.push(added);
       return send(added);
     }
@@ -1094,11 +1094,12 @@ async function audit(origin,electron) {
         };
         if(!en)await page.locator(".bot-panel:visible").evaluate(el=>(el.closest("dialog")||el).style.width="296px");
         await measure(false);
-        await shot(prefix+"-priority");
+        await shot(prefix+"-initial");
         await check();
         assert.deepEqual((await selects.last().locator("option").allTextContents()).slice(1),
           en?["Standard","Fast"]:["标准","快速"]);
-        assert.equal(await selects.last().inputValue(),"priority");
+        assert.equal(await selects.last().inputValue(),"standard");
+        await page.getByText(en?"Fast mode uses quota faster":"快速模式会加快用量／额度消耗").waitFor();
         assert.equal(await page.locator(".model-fields .model-fast").count(),0);
         await shot(prefix+"-editor");
         if(managed)assert.equal(await selects.first().locator("[data-mark]").count(),0);
@@ -1352,6 +1353,8 @@ async function audit(origin,electron) {
             const receipt=page.locator("dialog .model-value");
             await receipt.waitFor();
             assert.match(await receipt.innerText(),/Studio 1/);
+            assert.match(await receipt.innerText(),/标准|Standard/);
+            assert.equal(await receipt.locator(".model-fast").count(),0);
             await shot(prefix+"-receipt");
             await page.keyboard.press("Escape");
             await register.click();
@@ -1359,12 +1362,14 @@ async function audit(origin,electron) {
             await page.locator('input[name="provider_name"]').fill("Orange");
             await page.locator('input[name="model"]').fill("gpt-6.3-sol");
             const speed=fields.last();
-            assert.equal(await speed.inputValue(),"fast");
+            assert.equal(await speed.inputValue(),"standard");
+            await speed.selectOption("fast");
             assert(await speed.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".modal-body").getBoundingClientRect().bottom));
             await shot(prefix+"-rename");
             await page.locator("dialog .primary").click();
             await receipt.waitFor();
             assert.match(await receipt.innerText(),/Orange/);
+            assert.match(await receipt.innerText(),/快速|Fast/);
             await page.keyboard.press("Escape");
             await rows.first().getByText("Orange",{exact:true}).waitFor();
             assert.equal(desk.default_worker_model.engine,"codex");

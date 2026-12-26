@@ -278,7 +278,7 @@ class HostClientTest {
             assertTrue(host().registrationEngines.isEmpty())
             caps.addProperty(key, true)
         }
-        val option = ModelOption("channel-7", "Original", "gpt-6.3-sol", "", listOf("high"), listOf("fast"),
+        val option = ModelOption("channel-7", "Original", "gpt-6.3-sol", "", listOf("high"), listOf("standard", "fast"),
             true, true, "codex", custom_provider = true)
         val builtIn = option.copy(provider = "openai", custom_provider = false)
         device.add("model_catalog", gson.toJsonTree(listOf(option, builtIn, option.copy(model = "sibling"))))

@@ -1373,11 +1373,11 @@ extension HostWorkspaceTests {
         let noLevels = ModelOption(provider: "custom", provider_label: " ", model: "test", model_label: "Demo",
                                    thinking_levels: [], speed_levels: [], supports_chat: true, supports_worker: false, engine: nil)
         XCTAssertEqual(noLevels.value.summary(noLevels, p), "custom · Demo · Off · Standard")
-        XCTAssertEqual(noLevels.value.summary(nil, p), "custom · test · Unknown · Unknown")
+        XCTAssertEqual(noLevels.value.summary(nil, p), "custom · test · Unknown · Standard")
         let unlabeled: [String: Any] = ["provider": "openai", "model": "gpt-5.4", "thinking_levels": [],
                                         "speed_levels": ["standard"], "supports_chat": true, "supports_worker": true]
         let item = try JSONDecoder().decode(ModelOption.self, from: MockProtocol.json(unlabeled))
-        XCTAssertEqual(item.value.summary(item, p), "openai · gpt-5.4 · Off · Unknown")
+        XCTAssertEqual(item.value.summary(item, p), "openai · gpt-5.4 · Off · Standard")
         var stale = item.value
         stale.speed = "fast"
         XCTAssertEqual(stale.summary(item, p), "openai · gpt-5.4 · Off · Unavailable")
@@ -1421,6 +1421,17 @@ extension HostWorkspaceTests {
             "provider_label": "飞天橙子", "model_label":"Sol", "thinking":"high", "reasoning":"low", "reasoning_effort":"medium", "speed":"fast"]
         func decode() throws -> EffectiveModel { try JSONDecoder().decode(EffectiveModel.self, from: MockProtocol.json(wire)) }
         XCTAssertEqual(try decode().label(p), "飞天橙子 · Sol · 高 · 快速")
+        wire["speed"] = "priority"
+        let legacy = try JSONDecoder().decode(ModelSelection.self, from: MockProtocol.json(wire))
+        XCTAssertEqual(try decode().selection, legacy)
+        let catalog = wire.merging(["thinking_levels": ["high"], "speed_levels": ["priority"],
+                                    "supports_chat": true, "supports_worker": true]) { _, new in new }
+        let item = try JSONDecoder().decode(ModelOption.self, from: MockProtocol.json(catalog))
+        XCTAssertEqual(item.speed_levels, ["standard", "fast"])
+        XCTAssertEqual(item.initial.speed, "standard")
+        XCTAssertTrue(item.accepts(legacy))
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: String]
+        XCTAssertEqual(saved?["speed"], "fast")
         wire["thinking"] = nil
         XCTAssertEqual(try decode().selection.thinking, "low")
         wire["reasoning"] = nil

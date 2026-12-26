@@ -61,7 +61,10 @@
 ## 模型品牌与速度
 
 - [自动] `ModelPickerTest#modelBrand`、`#engineAndProviderBrands`、`#fastIcon` 核对厂商、引擎与有效模型分别按真实来源识别。Agy 下 GPT 显示 OpenAI，未知来源及自定义模型不猜品牌。仅已生效 fast 且能力未否认时显示闪电，其他值、缺失或不支持均不亮。
-- [自动] `ModelPickerTest#hostSummary`、`#exactSourceAndIndependentLevels`、`HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 核对实体与派派空间的供应商、模型、思考强度、速度。实体按引擎和供应商组合区分渠道；优先采用生效记录真实标签，缺失时取完整三元键唯一命中的目录标签，再回退原 ID。缺值、失效分别显示未知、不可用，空能力显示关闭和标准且不提交相应档位；派派空间无首项图标、智能体字段或占位。
+- [自动] `ModelPickerTest#hostSummary`、`#exactSourceAndIndependentLevels`、`HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 核对实体与派派空间的供应商、模型、思考强度、速度。实体按引擎和供应商组合区分渠道；优先采用生效记录真实标签，缺失时取完整三元键唯一命中的目录标签，再回退原 ID。缺省速度按标准，失效速度显示不可用，空能力显示关闭和标准且不提交相应档位；派派空间无首项图标、智能体字段或占位。
 - [实拍复核] 隔离包 `HostFlowUiTest#concreteChatModel`、`ModelPickerUiTest#brandAndSpeed`、`#hostScope` 和 `#separateDefaultsAndResetDependentFields` 在手机、平板、折叠内外屏宽度检查中英浅深与长名大字。派派信息只显示并读出模型、思考强度、速度，保留箭头。设备默认对话、执行摘要为供应商、模型、思考强度、速度四段，实体只有渠道前的智能体原色标，不显示智能体文字或重复模型标。逐图核对宽屏单行、窄屏自适应换行不截强度与速度，中文速度词整体换行，读屏保留原文（`ModelPickerTest#speedWrap`），只有快速有亮黄实心闪电。切换渠道重校下游，同名模型选对来源，未选、不支持不误报。模型未声明某维能力时，该行静态显示关闭或标准，无下拉、无点击、无闪电，不下发该维。
 - [自动] `ModelPickerTest#effectiveWithoutCatalog` 和 `HostFlowUiTest#concreteChatModel` 验证目录为空、暂缺该行或未同步仍展示明确生效及继承的模型名、渠道名与档位，失效配置不冒充生效。无效目录不提供保存。
 - [自动] `HostClientTest#modelWriteRequiresCurrentGrantAndMatchingResponse` 与 `ModelPickerTest#modelRoutes` 覆盖实体模型缺引擎、托管目录重复或携带引擎时拒绝保存。托管还需授权，不能靠目录授予写权限。
+
+- [自动] `ModelPickerTest#readUsesHostCatalogAndNullOverrideIsExplicit` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
+- [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。

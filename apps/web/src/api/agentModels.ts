@@ -4,11 +4,15 @@ export const thinkingLabel=(level:string,lang:"zh"|"en")=>labels[level]?.[lang==
 export const isThinkingLevel=(level:string)=>Object.hasOwn(labels,level);
 const defaultSpeed:[string,string]=["标准","Standard"];
 const levels:Record<string,[string,string]>={
-  priority:defaultSpeed,standard:defaultSpeed,default:defaultSpeed,normal:defaultSpeed,fast:["快速","Fast"],
+  standard:defaultSpeed,default:defaultSpeed,normal:defaultSpeed,fast:["快速","Fast"],
   flex:["弹性","Flex"],batch:["批量","Batch"],turbo:["极速","Turbo"],
   none:["无","None"],auto:["自动","Auto"],
 };
+export function modelSpeed(key:string) {
+  return key==="priority" ? "fast" : key==="default" || key==="normal" ? "standard" : key;
+}
 export function levelLabel(key:string,lang:"zh"|"en") {
+  key=modelSpeed(key);
   if(isThinkingLevel(key))return thinkingLabel(key,lang);
   return Object.hasOwn(levels,key) ? levels[key][lang==="zh"?0:1] : (lang==="zh"?"其他":"Other");
 }

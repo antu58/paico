@@ -105,9 +105,18 @@ internal fun List<ModelOption>?.currentModel(value: ModelSelection?, effective: 
     return effective ?: known(value) ?: inherited ?: known(default)
 }
 
+internal fun modelSpeed(value: String?) = when (value) {
+    "priority" -> "fast"
+    "normal", "default" -> "standard"
+    "" -> null
+    else -> value
+}
+
+internal fun ModelOption.initialSpeed() = "standard".takeIf { "fast" in speed_levels }
+
 internal fun levelLabel(value: String, en: Boolean) = when (value) {
-    "fast" -> if (en) "Fast" else "快速"
-    "priority", "standard", "default", "normal" -> if (en) "Standard" else "标准"
+    "priority", "fast" -> if (en) "Fast" else "快速"
+    "standard", "default", "normal" -> if (en) "Standard" else "标准"
     "flex" -> if (en) "Flex" else "弹性"
     "batch" -> if (en) "Batch" else "批量"
     "turbo" -> if (en) "Turbo" else "极速"
@@ -135,7 +144,7 @@ internal data class ModelPresentation(val agent: String?, val icon: Int?, val ti
 }
 
 internal fun levelText(value: String?, levels: List<String>?, fallback: String, en: Boolean) = when {
-    levels?.isEmpty() == true -> levelLabel(fallback, en)
+    levels?.isEmpty() == true && (fallback == "off" || value == null || value == fallback) -> levelLabel(fallback, en)
     value.isNullOrBlank() -> if (en) "Unknown" else "未知"
     levels?.contains(value) == false -> if (en) "Unavailable" else "不可用"
     else -> levelLabel(value, en)
@@ -153,7 +162,7 @@ internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean
     val speeds = if (legacy != null) emptyList() else item?.speed_levels
     return ModelPresentation(agentLabel(agent), agent?.let(::engineMark),
         if (showSource) "$vendor · $title · $effort" else "$title · $effort",
-        levelText(speed, speeds, "standard", en), showsFastIcon(speeds))
+        levelText(speed ?: "standard", speeds, "standard", en), showsFastIcon(speeds))
 }
 
 @Composable
@@ -286,7 +295,7 @@ private fun ModelRow(
     val item = options.option(current)
     val initial = current?.copy(
         thinking = current.thinking.takeUnless { item?.thinking_levels?.isEmpty() == true },
-        speed = current.speed.takeUnless { item?.speed_levels?.isEmpty() == true })
+        speed = current.speed.takeUnless { it == "standard" && item?.speed_levels?.isEmpty() == true } ?: item?.initialSpeed())
     val empty = t("没有可用模型", "No models available")
     val fallback = when {
         catalog?.isEmpty() == true -> empty
@@ -351,7 +360,7 @@ private fun ModelRow(
                             currentLabels?.modelLabel?.takeIf { it.isNotBlank() && id == selected?.model } ?: models.first { it.model == id }.title
                         },
                         mark = { id -> models.find { it.model == id }?.brand }) {
-                        if (it != selected?.model) draft = selected?.copy(model = it, thinking = null, speed = null)
+                        if (it != selected?.model) draft = selected?.copy(model = it, thinking = null, speed = models.first { row -> row.model == it }.initialSpeed())
                     }
                     if (active != null && selected != null) ModelLevels(en, active, selected, !busy) { draft = it }
                 }
@@ -396,11 +405,19 @@ internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelect
         levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { levelLabel(it, en) }) {
         change(selected.copy(thinking = it))
     }
+    if (active.speed_levels.isEmpty() && selected.speed != null) {
+        LinearTextButton({ change(selected.copy(speed = null)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
+            Text(if (en) "Use standard speed" else "改用标准")
+        }
+        return
+    }
     ModelField(if (en) "Speed" else "速度", "speed", selected.speed, active.speed_levels,
         levelText(selected.speed, active.speed_levels, "standard", en), enabled, { levelLabel(it, en) },
         fast = selected.showsFastIcon(active.speed_levels)) {
         change(selected.copy(speed = it))
     }
+    if ("fast" in active.speed_levels) Text(if (en) "Fast mode uses quota faster" else "快速模式会加快用量／额度消耗",
+        style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

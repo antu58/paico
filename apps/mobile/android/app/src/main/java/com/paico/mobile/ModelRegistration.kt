@@ -102,7 +102,7 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
                     LinearInput(name, { name = it; error = null }, Modifier.fillMaxWidth().testTag("model-public-name"),
                         enabled = !busy, singleLine = true, label = { Text(t("公开名称", "Display name")) })
                     if (manual) {
-                        LinearInput(draft.model, { draft = draft.copy(model = it.trim(), thinking = null, speed = null); error = null },
+                        LinearInput(draft.model, { draft = draft.copy(model = it.trim(), thinking = null, speed = models.find { row -> row.model == it.trim() }?.initialSpeed()); error = null },
                             Modifier.fillMaxWidth().testTag("model-identifier"), enabled = !busy, singleLine = true,
                             label = { Text(t("模型 ID", "Model ID")) })
                     } else ModelField(t("模型", "Model"), "name", draft.model.takeIf { it.isNotEmpty() },
@@ -110,7 +110,7 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
                         { id -> models.find { it.model == id }?.title ?: t("其他模型", "Other model") },
                         mark = { id -> models.find { it.model == id }?.brand }) {
                         manual = it.isEmpty()
-                        draft = draft.copy(model = it, thinking = null, speed = null)
+                        draft = draft.copy(model = it, thinking = null, speed = models.first { row -> row.model == it }.initialSpeed())
                         error = null
                     }
                     if (custom && active != null) ModelLevels(en, active, draft, !busy) { draft = it; error = null }

@@ -17,7 +17,7 @@ it("localizes every model level, including future unknowns",()=>{
   expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other");
 });
 const base={provider:"one",engine:"codex",model:"a"};
-const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["fast"],
+const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["standard","fast"],
   supports_chat:true,supports_worker:true};
 const options=[option,{...option,engine:"pi-agent",thinking_levels:[]},
   {...option,model:"b",model_label:"B",speed_levels:[],supports_worker:false},
@@ -132,8 +132,9 @@ it("distinguishes sources, filters roles and removes hidden settings before inde
   expect(fields()[1].value).toBe("");
   pick(1,1);
   expect(fields()).toHaveLength(3);
-  expect(save().disabled).toBe(true);
-  pick(2,1);
+  expect(fields()[2].value).toBe("standard");
+  expect(document.querySelector("dialog")?.textContent).toContain("Fast mode uses quota faster");
+  pick(2,2);
   await click(save());
   expect(write).toHaveBeenLastCalledWith("worker",{...base,engine:"pi-agent",speed:"fast"},expect.any(AbortSignal));
 });
@@ -203,12 +204,14 @@ it("preselects the concrete default, saves only changed fields and follows the n
   draw(switched,[model,options[2]]);
   expect(rows()[0].textContent).toBe("对话模型B · 低 · 标准");
   draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"fast",inherited:true,inherited_from:"device"});
-  expect(rows()[0].title).toBe("B · 低 · 标准");
+  expect(rows()[0].title).toBe("B · 低 · 不可用");
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","B","低"]);
   expect(save().disabled).toBe(true);
   pick(2,1);
+  expect(save().disabled).toBe(true);
+  await click(document.querySelector<HTMLButtonElement>(".model-fields button")!);
   await click(save());
   expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",{...base,model:"b",thinking:"high"},expect.any(AbortSignal));
   draw(changed,[]);
@@ -256,7 +259,7 @@ it("shows concrete effective values without inheritance labels",async()=>{
     <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
   </>));
   expect(rows()[0].title).toBe("Unknown · Two · B · High · Fast");
-  expect(rows()[1].title).toBe("Unknown · Worker · C · Unknown · Unknown");
+  expect(rows()[1].title).toBe("Unknown · Worker · C · Unknown · Standard");
   expect(rows()[2].title).toBe("B · High · Fast");
   await click(rows()[0]);
   expect(fields()[1].value).toBe("B");
@@ -284,7 +287,7 @@ it("keeps provider, model and active speed distinct as the draft changes",async(
   expect(fields()[1].dataset.mark).toBeUndefined();
   pick(1,1);
   expect(fields()[1].dataset.mark).toBeUndefined();
-  expect(fields()[3].value).toBe("");
+  expect(fields()[3].value).toBe("standard");
   expect(document.querySelector("dialog .model-fast")).toBeNull();
 });
 
@@ -363,7 +366,7 @@ it("accepts missing display labels without inferring a provider name or changing
   const value={...base,provider:"internal-route-9"};
   const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[{...option,...value,provider_label:undefined,model_label:undefined}]}]});
   act(()=>root.render(<DeviceModels {...props} model_catalog={state.nodes[0].model_catalog} default_chat_model={value}/>));
-  expect(rows()[0].title).toBe("Codex · internal-route-9 · a · Unknown · Unknown");
+  expect(rows()[0].title).toBe("Codex · internal-route-9 · a · Unknown · Standard");
   expect(state.nodes[0].model_catalog?.[0].provider).toBe(value.provider);
 });
 

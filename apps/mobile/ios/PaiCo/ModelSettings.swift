@@ -45,6 +45,19 @@ enum ServiceMark {
         .withTintColor(UIColor(gold), renderingMode: .alwaysOriginal) ?? UIImage())
 }
 
+private func modelSpeed(_ value: String?) -> String? {
+    switch value {
+    case "priority": "fast"
+    case "default", "normal": "standard"
+    case "": nil
+    default: value
+    }
+}
+
+@MainActor private func speedNotice(_ p: Preferences) -> some View {
+    Text(p.text("快速模式会加快用量／额度消耗", "Fast mode uses quota faster")).font(.footnote)
+}
+
 struct ModelSelection: Codable, Hashable {
     let provider, model: String
     var thinking, speed, engine: String?
@@ -89,7 +102,7 @@ extension ModelSelection {
             let legacy = try decoder.container(keyedBy: Legacy.self)
             thinking = try legacy.decodeIfPresent(String.self, forKey: .reasoning) ?? legacy.decodeIfPresent(String.self, forKey: .reasoning_effort)
         }
-        speed = try c.decodeIfPresent(String.self, forKey: .speed).flatMap { $0.isEmpty ? nil : $0 }
+        speed = modelSpeed(try c.decodeIfPresent(String.self, forKey: .speed))
     }
 }
 
@@ -128,6 +141,7 @@ struct ModelOption: Decodable, Hashable {
 
     var source: ModelSelection { ModelSelection(provider: provider, model: "", engine: engine) }
     var value: ModelSelection { ModelSelection(provider: provider, model: model, engine: engine) }
+    var initial: ModelSelection { ModelSelection(provider: provider, model: model, speed: speed_levels.isEmpty ? nil : "standard", engine: engine) }
     var brand: String? { custom_provider == true ? nil : value.brand }
     var providerName: String? {
         let label = provider_label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -154,13 +168,14 @@ extension ModelOption {
         let c = try decoder.container(keyedBy: Key.self)
         custom_provider = try c.decodeIfPresent(Bool.self, forKey: .custom_provider)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
-        speed = try c.decodeIfPresent(String.self, forKey: .speed)
+        speed = modelSpeed(try c.decodeIfPresent(String.self, forKey: .speed))
         provider = try c.decode(String.self, forKey: .provider)
         provider_label = try c.decodeIfPresent(String.self, forKey: .provider_label) ?? ""
         model = try c.decode(String.self, forKey: .model)
         model_label = try c.decodeIfPresent(String.self, forKey: .model_label) ?? ""
         thinking_levels = try c.decode([String].self, forKey: .thinking_levels)
-        speed_levels = try c.decode([String].self, forKey: .speed_levels)
+        let speeds = try c.decodeIfPresent([String].self, forKey: .speed_levels) ?? []
+        speed_levels = speeds.contains { modelSpeed($0) == "fast" } ? ["standard", "fast"] : []
         supports_chat = try c.decode(Bool.self, forKey: .supports_chat)
         supports_worker = try c.decode(Bool.self, forKey: .supports_worker)
         engine = try c.decodeIfPresent(String.self, forKey: .engine)
@@ -204,7 +219,8 @@ struct ModelContext: Equatable {
         var value = effective ?? (option(saved?.selection) == nil ? fallback : saved?.selection)
         if let item = option(value) {
             if item.thinking_levels.isEmpty { value?.thinking = nil }
-            if item.speed_levels.isEmpty { value?.speed = nil }
+            if item.speed_levels.isEmpty && value?.speed == "standard" { value?.speed = nil }
+            else if !item.speed_levels.isEmpty && value?.speed == nil { value?.speed = "standard" }
         }
         return value
     }
@@ -285,8 +301,8 @@ extension HostWorkspace {
 
 @MainActor func levelLabel(_ key: String, _ p: Preferences) -> String {
     switch key {
-    case "fast": p.text("快速", "Fast")
-    case "priority", "standard", "default", "normal": p.text("标准", "Standard")
+    case "priority", "fast": p.text("快速", "Fast")
+    case "standard", "default", "normal": p.text("标准", "Standard")
     case "flex": p.text("弹性", "Flex")
     case "batch": p.text("批量", "Batch")
     case "turbo": p.text("极速", "Turbo")
@@ -323,7 +339,7 @@ struct DeviceModelDefaults: View {
 
 extension EffectiveModel {
     var selection: ModelSelection {
-        ModelSelection(provider: provider, model: model, thinking: thinking ?? reasoning ?? reasoning_effort, speed: speed, engine: engine)
+        ModelSelection(provider: provider, model: model, thinking: thinking ?? reasoning ?? reasoning_effort, speed: modelSpeed(speed), engine: engine)
     }
 
     @MainActor func label(_ p: Preferences) -> String? {
@@ -354,7 +370,7 @@ private struct ModelSummary {
     @MainActor init(_ value: ModelSelection, _ option: ModelOption?, _ p: Preferences, showAgent: Bool, showSource: Bool = true, legacyTitle: String? = nil, effective: EffectiveModel? = nil) {
         let unknown = p.text("未知", "Unknown")
         func level(_ key: String?, _ choices: [String]?, _ inactive: String) -> String {
-            if choices?.isEmpty == true { return levelLabel(inactive, p) }
+            if choices?.isEmpty == true && (inactive == "off" || key == nil || key == inactive) { return levelLabel(inactive, p) }
             guard let key, !key.isEmpty else { return unknown }
             if choices?.contains(key) == false { return p.text("不可用", "Unavailable") }
             return levelLabel(key, p)
@@ -368,7 +384,7 @@ private struct ModelSummary {
         let name = label(effective?.model_label) ?? legacyTitle ?? option?.name ?? value.model
         model = name.isEmpty ? unknown : name
         thinking = level(value.thinking, option?.thinking_levels, "off")
-        speed = level(value.speed, legacyTitle == nil ? option?.speed_levels : [], "standard")
+        speed = level(value.speed ?? "standard", legacyTitle == nil ? option?.speed_levels : [], "standard")
     }
 }
 
@@ -547,7 +563,7 @@ struct ModelPicker: View {
                  icon: selected.map { ServiceMark.image($0.brand) }) {
                 ForEach(models, id: \.model) { item in
                     Button {
-                        if selected != item || draft.map(item.accepts) != true { draft = item.value }
+                        if selected != item || draft.map(item.accepts) != true { draft = item.initial }
                     } label: {
                         Label { Text(item.name) } icon: { ServiceMark.image(item.brand) }
                     }
@@ -556,6 +572,7 @@ struct ModelPicker: View {
             if let selected {
                 levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
                 levels("speed", p.text("速度", "Speed"), selected.speed_levels, \.speed)
+                if selected.speed_levels.contains("fast") { speedNotice(p) }
             }
         } footer: {
             if let draft, !draft.model.isEmpty, selected == nil || (context.initial == draft && selected?.accepts(draft) != true) {
@@ -566,7 +583,9 @@ struct ModelPicker: View {
 
     @ViewBuilder private func levels(_ id: String, _ title: String, _ choices: [String],
                                     _ key: WritableKeyPath<ModelSelection, String?>) -> some View {
-        if choices.isEmpty {
+        if key == \.speed && choices.isEmpty && draft?.speed != nil {
+            Button(p.text("改用标准", "Use standard speed")) { draft?.speed = nil }
+        } else if choices.isEmpty {
             LabeledContent(title, value: levelLabel(key == \.speed ? "standard" : "off", p))
                 .frame(minHeight: 44)
         } else {
@@ -677,12 +696,13 @@ struct ModelRegistrationForm: View {
                     field(p.text("渠道名称", "Channel name"), $name)
                     HStack {
                         field(p.text("模型 ID", "Model ID"), Binding(get: { selection.model }, set: {
-                            selection = ModelSelection(provider: selection.provider, model: $0, engine: engine)
+                            let id = $0
+                            selection = options.first { $0.model == id }?.initial ?? ModelSelection(provider: selection.provider, model: id, engine: engine)
                         }))
                         if !options.isEmpty {
                             Menu {
                                 ForEach(options, id: \.model) { item in
-                                    Button(item.name) { selection = item.value }
+                                    Button(item.name) { selection = item.initial }
                                 }
                             } label: {
                                 Image(systemName: "chevron.up.chevron.down").frame(width: 44, height: 44)
@@ -692,6 +712,7 @@ struct ModelRegistrationForm: View {
                     if let option = options.first(where: { $0.model == selection.model }) {
                         levels(p.text("思考强度", "Thinking"), option.thinking_levels, $selection.thinking, "off")
                         levels(p.text("速度", "Speed"), option.speed_levels, $selection.speed, "standard")
+                        if option.speed_levels.contains("fast") { speedNotice(p) }
                     }
                 }
             }.textInputAutocapitalization(.never).autocorrectionDisabled()

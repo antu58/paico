@@ -71,3 +71,6 @@
 - [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 验证供应商和模型按各自来源识别，切换后旧图标和速度状态清除，未知或自定义来源不冒用品牌。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models` 在 Chrome 和 Electron 逐图核对中英深浅、宽窄屏与大字长名。实体首级直接选渠道，派派信息摘要只显示模型、思考强度、速度，保留箭头，窄屏可换行且后两项完整，仅快速在同一行亮实心黄闪电，实体渠道与模型保留原色，速度及标准、快速文字完整，保存重开、继承回退与不支持时状态正确。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models --managed` 在 Chrome 与 Electron 核对托管普通用户从继承到覆盖、重开与回退；手机从对话列表打开主会话再进派派详情。派派摘要只展示模型、思考强度、速度，选择器保留供应商，检查菜单、标题、读屏和提交均无 Agent，不能出现多余占位。
+
+- [自动] `hostSnapshot.test.ts` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
+- [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。

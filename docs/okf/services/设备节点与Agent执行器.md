@@ -7,7 +7,7 @@ status: draft
 sources:
   - { id: seats, resource: "本仓库 server/seats.go、server/seat_services.go、server/seats_test.go、node-runner/seat.go", title: "席位准入与排空交接" }
   - id: model-selection
-    resource: "本仓库 packages/protocol/model.go、node-runner/model_catalog.go、node-runner/model_channel.go、server/remote_agent_probe.go、node-runner/model_catalog_test.go、server/model_selection.go、server/model_selection_test.go、server/host_projection.go、server/routing.go"
+    resource: "本仓库 packages/protocol/model.go、node-runner/model_catalog.go、node-runner/model_channel.go、server/remote_agent_probe.go、node-runner/model_catalog_test.go、server/model_selection.go、server/model_selection_test.go、server/host_projection.go、server/routing.go、server/managed_host_test.go、node-runner/main.go、runtime/bot-runtime/host-images.test.mjs"
     title: "模型目录、宿主双默认、派派继承与来源隔离"
   - id: managed-host
     resource: "本仓库 server/managed_host.go、server/workers.go、server/host_projection.go、server/device_tools.go、server/devices.go、server/routing.go、server/cloud_uploads.go、server/workspace.go、server/managed_host_test.go"
@@ -118,7 +118,7 @@ Core 默认拒绝托管注册。受信签发服务与 Core 单独配置 `PAICO_T
 - **托管工具箱**：实体电脑按需安装 Codex、Agy、Claude Code、Gemini CLI、Pi Agent、OpenCode、Qwen Code 和 Kimi Code CLI，启用安装、手动体检和更新均查询官方最新稳定版。GitHub Release 资产按平台和 ID 校验 SHA-256，Agy 清单和 npm 包校验 SHA-512。拒绝预发布与降级，版本自检成功才切换当前账号节点 `state_dir/cli-toolbox/` 中的程序；运行中的任务固定版本。登录在设备本地完成，不从云端接收模型登录票据。真实探测区分 `not_installed`、`needs_login`、`ready`、`update_available`，有更新仍可运行，启用状态另计。桌面端忽略系统路径中的工具，卸载只作用于托管目录。禁止远端指定命令、路径或参数。[^maintenance][^desktop-catalog]
 - **登录与退出**：Codex 没有可用缓存时，由托管程序的 `debug models --bundled` 提供内置可见目录，不发推理请求。就绪后由 Core 补齐两项默认。智能体菜单「退出登录」只清理该账号节点 `cli-home` 中对应工具的登录态，保留安装，复检后失效默认改选其他就绪模型，无候选则清空。[^desktop-catalog][^model-selection]
 - **自定义渠道**：本人在线实体设备同时具备 `configure_agents`、`register_models` 时，可 `PUT /api/v1/nodes/{nodeId}/models` 登记本机已有渠道。传 `engine,provider,provider_name,model` 和可选 `thinking,speed`。重扫只接受已授权的自定义来源和真实档位，不创建端点、不传凭据、不覆盖官方名称。渠道名改动保留来源键，收到 `node.updated` 后回读目录和生效摘要。[^model-selection]
-- **实体五段、托管四段**：`model_catalog` 和 `effective_*_model` 提供只读 `provider_label,model_label`；目录档位是建议，生效摘要才是当前值。`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。`reasoning` 与 `thinking` 同义。不支持调整的维度回显 `off`、`standard`，不传给 CLI。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
+- **实体五段、托管四段**：`model_catalog` 和 `effective_*_model` 提供只读 `provider_label,model_label`；目录档位是建议，生效摘要才是当前值。`model_catalog` 按 `supports_chat`、`supports_worker` 过滤。以 `provider,model,thinking,speed` 表达选择，实体宿主另须 `engine` 区分同一供应商在不同 CLI 的登录。`reasoning` 与 `thinking` 同义。无可选档位时显示关闭或标准。速度只写 `standard`、`fast`。旧 `priority` 按快速读取，不能从目录排序推断快速。Codex 对话忽略个人配置，执行用显式标准档覆盖本机快速偏好。托管解析在事务外完成，保存复核连接与代次。Pi 按登录目录解析模型与档位，OpenCode 使用 `provider/model`，Codex 服务档位以每个模型的声明为准。[^model-selection]
 - **派派覆盖**：`PATCH /api/v1/bots/{id}` 带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`。非空 `chat_model` 整项覆盖，null 跟随宿主默认。执行只用目标设备的配置，已派发任务续跑保留原选择。失效覆盖跟随设备默认，以 `inherited` 和 `effective_chat_model` 为准。[^model-selection]
 - **账号 CLI 隔离**：Cursor 优先 `cursor-agent`；完整扫描核验 `agent --help`，快速扫描不执行通用别名。Copilot、Cursor 使用任务私有 HOME、凭据白名单和本任务会话标识。Pi Agent、OpenCode、Qwen Code、Kimi Code CLI 的登录与执行共用该账号节点的 `cli-home/`，不读取系统安装的配置。进度与结果只提取原生结构化消息并脱敏；本地 stdio MCP 只读设备规则，不获得派派的 HTTP 授权。[^agent-probe]
 - **Agy 1.5.31**：本机快扫与个人执行均识别统一登录对。文件必须为单链接常规文件，主文件有效、会话标志恰好零字节；残缺或损坏时不能用旧凭据或模型缓存兜底。个人凭据隔离复制，启动前比对源摘要，结束清理。进度增量不作为最终答复，交互认证等待触发中止。[^foundation]

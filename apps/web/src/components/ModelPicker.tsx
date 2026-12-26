@@ -102,12 +102,12 @@ function concrete(value:ModelSelection,options:ModelOption[]):ModelSelection {
   const {provider,engine,model,thinking,speed}=value;
   return {provider,model,...(engine && {engine}),
     ...(thinking && item?.thinking_levels.length!==0 && {thinking}),
-    ...(speed && item?.speed_levels.length!==0 && {speed})};
+    ...((item?.speed_levels.length!==0 || speed && speed!=="standard") && {speed:speed || "standard"})};
 }
 export function modelParts(value:ModelSelection,lang:Lang,physical:boolean,item?:ModelOption,effective?:EffectiveModel,showSource=true) {
   const zh=lang==="zh";
   function level(key:string|undefined,levels:string[]|undefined,fixed:string) {
-    if(levels?.length===0)return levelLabel(fixed,lang);
+    if(levels?.length===0 && (fixed==="off" || !key || key===fixed))return levelLabel(fixed,lang);
     if(!key)return zh?"未知":"Unknown";
     if(levels && !levels.includes(key))return zh?"不可用":"Unavailable";
     return levelLabel(key,lang);
@@ -180,6 +180,8 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
   const status=conflict ? (zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review.") : !online ? (zh?"电脑离线":"Computer offline")
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
+    : draft?.speed && draft.speed!=="standard" && model && !model.speed_levels.includes(draft.speed)
+      ? (zh?"当前速度不可用，请重新选择。":"Speed unavailable. Choose again.")
     : !options.length ? (zh?"没有可用模型":"No models available")
     : !onSave && !checking ? (zh?"暂时无法更改":"Changes unavailable") : "";
   const valid=!!draft && !!model && (!physical || !!draft.engine) && matchesOption(draft,model);
@@ -223,7 +225,7 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
         </select>
       </label>
       <label>{zh?"模型":"Model"}
-        <select className="brand-select" data-mark={model && modelBrand(model)} disabled={!models.length} value={draft?.model ?? ""} onChange={e=>draft && select({provider:draft.provider,...(draft.engine && {engine:draft.engine}),model:e.target.value})}>
+        <select className="brand-select" data-mark={model && modelBrand(model)} disabled={!models.length} value={draft?.model ?? ""} onChange={e=>draft && select({provider:draft.provider,...(draft.engine && {engine:draft.engine}),model:e.target.value,...(models.find(m=>m.model===e.target.value)?.speed_levels.includes("fast") && {speed:"standard"})})}>
           <option value="" disabled>{choose}</option>
           {draft?.model && !model && <option disabled value={draft.model}>{previous?.model_label || draft.model} · {unavailable}</option>}
           {models.map(m=><option key={m.model} value={m.model} data-mark={modelBrand(m)}>{m.model_label || m.model}</option>)}
@@ -240,6 +242,8 @@ function Levels({lang,model,draft,select}:{lang:Lang;model:ModelOption;draft:Mod
   const zh=lang==="zh",choose=zh?"请选择":"Choose",unavailable=zh?"不可用":"Unavailable";
   return (["thinking","speed"] as const).map(k=>{
     const levels=k==="thinking" ? model.thinking_levels : model.speed_levels;
+    if(k==="speed" && !levels.length && draft.speed)return <button key={k} type="button"
+      onClick={()=>select({...draft,speed:undefined})}>{zh?"改用标准":"Use standard speed"}</button>;
     if(!levels.length)return <div className="model-fixed" key={k}>
       {k==="thinking" ? (zh?"思考强度":"Thinking") : (zh?"速度":"Speed")}
       <span>{levelLabel(k==="thinking"?"off":"standard",lang)}</span>
@@ -255,6 +259,7 @@ function Levels({lang,model,draft,select}:{lang:Lang;model:ModelOption;draft:Mod
           {levels.map(v=><option key={v} value={v}>{levelLabel(v,lang)}</option>)}
         </select>
       </span>
+      {k==="speed" && levels.includes("fast") && <small>{zh?"快速模式会加快用量／额度消耗":"Fast mode uses quota faster"}</small>}
     </label>;
   });
 }
@@ -311,7 +316,7 @@ function RegisterEditor({node,lang,pending,refresh,title,close}:{
   function edit(engine:string,provider:string,model:string) {
     const value={engine,provider,model},m=option(value,catalog);
     set({...value,...(m?.thinking && m.thinking_levels.includes(m.thinking) && {thinking:m.thinking}),
-      ...(m?.speed && m.speed_levels.includes(m.speed) && {speed:m.speed})});
+      ...(m?.speed_levels.includes("fast") && {speed:"standard"})});
   }
   if(receipt) {
     const parts=modelParts(receipt,lang,true,receipt);

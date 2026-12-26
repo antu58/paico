@@ -28,6 +28,8 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 `GET /nodes/{nodeId}`、节点列表和工作台的 `model_catalog` 按 `engine + provider + model` 区分来源。按 `supports_chat` 或 `supports_worker` 过滤，显示 `provider_label`、`model_label`。`thinking_levels`、`speed_levels` 只列可选值，空数组隐藏该维度。提交 `{engine,provider,model,thinking?,speed?}`，不提交名称、路径或凭据。
 
+速度见[选模契约](../packages/protocol/README.md#宿主与执行设备)。缺省写入标准。历史快速别名仅在读入时兼容。非法速度返回 400，目标缺少所选能力或托管回执不匹配时返回 409。保存前复核宿主代次与版本。清空派派覆盖用 `chat_model: null`。
+
 桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。首次启用与目录变化时分别补齐并持久化默认。无效覆盖回退本机可用默认，读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
 
 ### 受信托管宿主（可选）

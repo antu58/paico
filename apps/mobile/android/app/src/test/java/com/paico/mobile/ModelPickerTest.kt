@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelPickerTest {
-    private val option = ModelOption("org", "Vendor", "m", "Model", listOf("high"), listOf("fast"), true, false, "codex")
+    private val option = ModelOption("org", "Vendor", "m", "Model", listOf("high"), listOf("standard", "fast"), true, false, "codex")
     private val choice = ModelSelection("org", "m", "high", "fast", "codex")
 
     @Test fun registrationReadback() {
@@ -25,6 +25,7 @@ class ModelPickerTest {
             keys.joinToString(" ") { levelLabel(it, true) })
         val page = hostBody("complete")
         page.rows("bots").single().add("effective_chat_model", choice.wire().apply {
+            addProperty("speed", "priority")
             addProperty("reasoning_effort", "high")
             addProperty("inherited", true)
             addProperty("inherited_from", "device")
@@ -94,10 +95,10 @@ class ModelPickerTest {
         for (label in listOf("", " ", "org", " org ")) {
             val noLabel = sol.copy(provider_label = label, model_label = "Name", thinking_levels = emptyList(), speed_levels = emptyList())
             val summary = fast.presentation(listOf(noLabel), true, "desktop")
-            assertEquals("org · Name · Off · Standard", summary.text)
+            assertEquals("org · Name · Off · Unavailable", summary.text)
             assertFalse(summary.fast)
         }
-        assertEquals("新名字 · gpt-6.3-sol · 未知 · 未知", fast.copy(engine = null, thinking = null, speed = null)
+        assertEquals("新名字 · gpt-6.3-sol · 未知 · 标准", fast.copy(engine = null, thinking = null, speed = null)
             .presentation(listOf(sol.copy(provider_label = "新名字", engine = null)), false, "cloud").text)
         val unavailable = fast.presentation(listOf(sol.copy(speed_levels = listOf("standard"))), true, "desktop")
         assertFalse(unavailable.fast)
@@ -179,7 +180,7 @@ class ModelPickerTest {
     @Test fun staticModelLevels() {
         val fixed = option.copy(thinking_levels = emptyList(), speed_levels = emptyList())
         assertEquals("Off", levelText(null, fixed.thinking_levels, "off", true))
-        assertEquals("标准", levelText("fast", fixed.speed_levels, "standard", false))
+        assertEquals("不可用", levelText("fast", fixed.speed_levels, "standard", false))
         assertEquals("Unknown", levelText(null, option.speed_levels, "standard", true))
         assertEquals("不可用", levelText("retired", option.thinking_levels, "off", false))
         val selected = choice.copy(thinking = null, speed = null)
@@ -230,8 +231,16 @@ class ModelPickerTest {
         assertEquals(defaults, host.defaultWorkerModel)
         assertTrue(snapshot.bots.values.single().hasChatModel)
         assertNull(snapshot.bots.values.single().chatModel)
-        bot.add("chat_model", gson.toJsonTree(choice))
-        assertEquals(choice, data.hostSnapshot(snapshot, true, true).bots.values.single().chatModel)
+        bot.add("chat_model", choice.wire().apply { addProperty("speed", "priority") })
+        node.add("model_catalog", gson.toJsonTree(listOf(option.copy(speed_levels = listOf("priority")), worker)))
+        val legacy = data.hostSnapshot(snapshot, true, true)
+        val selected = requireNotNull(legacy.bots.values.single().chatModel)
+        val row = legacy.nodes.values.single().modelCatalog!!.forUse(false, "desktop").single()
+        assertEquals(choice, selected)
+        assertEquals("fast", selected.wire().get("speed").asString)
+        assertEquals(listOf("standard", "fast"), row.speed_levels)
+        assertEquals("standard", row.initialSpeed())
+        assertTrue(row.accepts(selected))
         node.addProperty("owned", false)
         assertFalse(data.hostSnapshot(null, true, false).nodes.values.single().hasModels)
     }

@@ -18,3 +18,4 @@
 - [自动] `ModelPickerUiTest#managedAuthorization` 保留托管共享组件的位置参数；无明确外层授权、重复目录或目录带引擎时不允许保存，不能取首条或发送引擎。
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。
 - [实拍复核] `Stage2TasksWorkspaceUiTest#startingDirectory` 在实体设备执行卡后还有一条技能确认时输入长路径，软键盘出现后输入框、光标和确认按钮仍在视口内，折行不改变原路径。
+- [实拍复核] `ModelPickerUiTest#separateDefaultsAndResetDependentFields` 与 `#brandAndSpeed` 切换到仅可选速度的模型时默认标准，可以直接保存。快速选中前后均有消耗提示，切换默认对话不改变默认执行。

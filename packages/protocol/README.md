@@ -8,6 +8,8 @@
 
 [ModelSelection](model.go) 包含 `provider,model,thinking,speed`；实体宿主另带 `engine` 指明凭据来源。目录 [ModelOption](protocol.go) 以 `engine + provider + model` 为键，`thinking_levels` 和 `speed_levels` 为空数组时不显示该维度。Host v1 的 `turn.offer`、`turn.start` 和 Worker Job 均平铺传输选择字段，绝不传供应商凭据。
 
+具体模型的 `speed` 只写 `standard` 或 `fast`，缺省为标准。旧值 `priority` 读为快速，`normal` 和 `default` 读为标准。未知值拒绝。可加速目录返回 `["standard","fast"]`，空目录档位只支持标准。切换模型不继承上一模型的快速选择。清空整份派派覆盖仍按宿主默认解析。
+
 ## 设备第三方工具
 
 [DeviceTool](device_tools.go) 是注册、心跳、扫描和工作台共用的公开快照：`status` 仅取 `not_installed/logged_out/logged_in`，未登录时账号字段为空，离线时不允许远程登录。首批注册 GitHub。

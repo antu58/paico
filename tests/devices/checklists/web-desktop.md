@@ -23,6 +23,6 @@
 - [自动] `npm --prefix apps/web test -- hostSnapshot.test.ts hostCommands.test.ts` 目录建议档位与生效标签独立读取，兼容旧思考字段。仅本人在线实体机同时明确允许 `configure_agents`、`register_models` 且引擎已启用时才可单独 PUT 登记或改名，已有渠道须标记 `custom_provider=true`，手填另一模型也不能覆盖内置名，目录外新模型不传档位，按完整身份和名称核对回执，不传地址、凭据、能力或默认项。过期、离线、撤权、无效档位和错误回执拒绝且不回显原文，提交后撤权的迟到成功回执也不能确认。托管选择不传引擎、按实时授权和用途校验，不能用回退值冒充保存成功。
 - [自动] `npm --prefix apps/web test -- hostCommands.test.ts` 登记缺必填值或目录解码失败时不提交。派派和设备的无档位模型不写思考和速度，回读仅接受缺省或 off 和 standard，误报 fast 不能确认成功。
 - [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 仅本人在线实体且同时允许配置智能体和登记模型时可添加或改名，丢失任一能力即关闭入口。只允许修改已确认的自定义渠道，手填内置键不可绕过，未知模型不猜档位，登记失败保留输入，不展示服务端原文，成功回显设备确认的渠道名和实际档位。设备详情以 `HostDevices.test.tsx` 核对刷新时保留展示并标记忙碌，确认后再交互；仅流短断不清空，系统明确断网时即使有缓存也隐藏写入口。实体机默认对话与执行分开校验配置权限。托管节点仅在明确启用托管选模且具备对话配置权限和写回授权时允许修改两项，不要求实体智能体权限。
-- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --brands` 逐图核对同名渠道图标与自定义名、手填新渠道和改名回读，默认选择不变，托管无登记入口。
+- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --brands` 逐图核对同名渠道图标与自定义名、手填新渠道不传档位，模拟新模型按标准回执且无闪电，显式选择快速改名后回执显示快速，默认选择不变，托管无登记入口。
 - [实拍复核] `HostSetup.audit.cjs` 和 `HostWorkspace.audit.cjs --brands` 在 Chrome 与 Electron 中核对中英深浅。工具箱的 Pi、Cursor、OpenCode、GitHub Copilot 以及模型列表的 Grok 保留白标和彩色底。对实际截图断言底色与白标像素，双 OpenAI 菜单中 Pi 为紫底，Codex 仍使用自己的图标。
 - [实拍复核] `tests/devices/ui/folder-permissions-browser.audit.cjs` 核五态含不存在，仅拒绝能打开系统设置。实体设备智能体帮助与初次接入均说明以当前账号直接读写文件、停止不撤销，窄窗不裁切。
