@@ -273,8 +273,11 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	var generation string
-	must(db.QueryRowContext(ctx, "SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id='receiver'", user).Scan(&generation))
+	var generation, receiverName string
+	must(db.QueryRowContext(ctx, "SELECT connection_id, name FROM agent_nodes WHERE user_id=$1 AND id='receiver'", user).Scan(&generation, &receiverName))
+	if receiverName == "" {
+		t.Fatal("missing registered receiver name")
+	}
 	if _, err = stdin.Write([]byte(`{"token":"test-p2p-rotated"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -447,8 +450,8 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 						}
 					}
 					if e.Type == "toast" {
-						if !progress || !complete || p["kind"] != "transfer.completed" || p["target_name"] != "Receiver" || p["saved_path"] != transfer.SavedPath || p["title"] != "已发送「"+transfer.FileName+"」到 Receiver" {
-							t.Fatalf("wrong Toast/progress: %v progress=%v completed=%v", p, progress, complete)
+						if !progress || !complete || p["kind"] != "transfer.completed" || p["target_name"] != receiverName || p["saved_path"] != transfer.SavedPath || p["title"] != "已发送「"+transfer.FileName+"」到 "+receiverName {
+							t.Fatalf("wrong Toast/progress: progress=%v completed=%v", progress, complete)
 						}
 						return true
 					}

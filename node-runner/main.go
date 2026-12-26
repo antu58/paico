@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -74,7 +72,6 @@ var nodeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 
 const maxSkill = 1 << 20
 
-func hash(b []byte) string { d := sha256.Sum256(b); return hex.EncodeToString(d[:]) }
 func parseConfig(path string) (config, error) {
 	var c config
 	f, err := os.Open(path)

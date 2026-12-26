@@ -79,6 +79,7 @@ async function invoke(action,input={},expected=200){
   const wait=await invoke("tasks.wait_once",{task_id:task.id,event:"task.done",target_task_id:target.id,deadline:new Date(Date.now()+60000).toISOString()});
   assert.equal(wait.status,"registered");
   await invoke("pais.list");
+  await invoke("pais.update_profile",{},400);
   await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);

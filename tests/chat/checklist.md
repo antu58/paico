@@ -11,8 +11,10 @@
 
 ## 文件引用卡异地预览与下载
 
+- [自动] `TestCloudResourceScope` 验证无指定目录的托管活动只授权自己的产物目录，显式目录不能扩展为整个工作区。
+
 - [人工必核] #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。默认执行不授予家目录文件外发权；选文件仅绑定原件，定位票 15 秒且单用。无工具轮不教调用，跨话题转贴不等短答。
-- [自动] `node --test runtime/bot-runtime/host.test.mjs`：同轮授权文件引用、跨设备复制提案与作品时，三份契约均可见并按原参数回调对应后端；仅授权引用和作品时，传输不可见且拒绝调用。
+- [自动] `node --test runtime/bot-runtime/host.test.mjs`：同轮授权文件引用、跨设备复制提案与作品时，云端端点仅允许复制，保留来源原件，三份契约均可见并按原参数回调对应后端；仅授权引用和作品时，传输不可见且拒绝调用。
 - [自动] API：`TestMessageResourceIntegration`、`TestMessageResourcePolicy` 验证本人会话和来源授权、跨号拒绝、原件变化与离线失败、下载字节完整、卡片不含路径及内部指纹。
 - [自动] API：`TestMessageResourcePreview`、`TestMessageResourceClassification` 验证 Markdown、栅格图、视频、PDF 和文本分类；HTML/SVG 只读源码、文本最多 1 MiB 并提示截断，Office、压缩包、可执行与未知类型拒绝预览但可下载原件。
 - [自动] API：`TestMessageResourceRange` 验证视频/PDF 单段、跨块、末尾和开放区间 206 与精确长度、非法或越界 416；分段不绕过授权或快照校验，不整包回读。
@@ -49,7 +51,7 @@
 - [自动] `TestSessionTitle`：主人保存去首尾空白后 1–60 个 Unicode 码点，空或超长 400，跨号 403；成功读回历史和列表新标题，产生本人 session.updated 增量事件，按原游标补同步命中新标题。
 - [自动] `TestSessionTitle` 与 `TestHostRunner/desktop-title-cancel`：仅用近期有效脱敏对话（排除凭据、私有路径、系统事件和隐藏来源），AI 只返回单个候选，不写标题、消息或事件；过短 422、宿主离线或无模型 409、失败脱敏，取消中止独立轮次。
 - [人工必核] 四端生成仅回填，失败或取消保留输入，明确保存后列表与历史经 SSE 同步；在获准商业隔离栈独立核对仅本人推理计量、拒绝跨号。
-- [自动] `TestActionBridgeReplay` 全量对照动作目录，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
+- [自动] `TestActionBridgeReplay` 全量对照动作目录，拒绝空资料更新，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestSessionAttachmentsPostgres`、`TestTurnImages`、`TestChatImage`、`node --test host-images.test.mjs`：仅本轮已绑定、在宿主对应会话目录且摘要与 MIME 匹配的图片可进视觉输入；越界、链接、篡改、缺失与普通文件不得读入。Codex 首轮与工具续跑、Pi RPC、Claude 传图，派工契约区分同机原图和跨机任务，不支持时明确告知；真实 Codex 回环核对首次与 resume 的本轮像素。指定 gpt-6.3-astra 的带图修复请求及续轮只经授权的 `cards.send` 派工，顶层和 `additional_tools` 均不发布原生执行、文件、搜索或协作工具。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
@@ -72,3 +74,4 @@
 - [人工必核] dev 轻载体 06：唯一原卡拍板，拒绝或重复回答不得重跑；实际失败保留真实原因，不虚报完成。
 - [人工必核] dev 轻载体 08：模糊描述寻找合成文件，核实体原生结果；#917 软链不得扩大文件交付授权，云隔离环境看不到本机内容。
 - [人工必核] dev 轻载体 09：拆话题后从引用直达正确消息；跨话题回答查证原文，不凭标题或记忆猜测。
+- [自动] `TestResourcePrivateNames` 拒绝密钥库、SSH 私钥、Git 与包管理器凭据文件与尾点别名，允许普通构建产物。

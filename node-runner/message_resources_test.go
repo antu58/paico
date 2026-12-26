@@ -67,7 +67,7 @@ func TestSyntheticResourcePeer(t *testing.T) {
 					return
 				}
 				if m.Type == protocol.ResourceRequest && m.Resource != nil {
-					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, "source") {
+					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, node) {
 						t.Fatal("unexpected source scope")
 					}
 					if node == "target" && m.Resource.Op == "commit" {
@@ -240,4 +240,15 @@ func TestResourceSourceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("TOO_LARGE")
+}
+
+func TestResourcePrivateNames(t *testing.T) {
+	for _, name := range []string{"git-credentials", "NPMRC", "pypirc", "id_ecdsa", "ID_DSA", "bundle.PFX", "credentials.json", "private.key.", "keystore.jks", "id_ed25519_sk", "id_ecdsa_sk"} {
+		if allowedResourceName(name) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	if !allowedResourceName("build.json") {
+		t.Fatal("ordinary output denied")
+	}
 }

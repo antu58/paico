@@ -1,10 +1,11 @@
 ---
 type: Service
 title: "设备节点与Agent执行器"
-description: "Host v1 接入、受信托管宿主、更新排空与重连结算、账号隔离工具箱、本机原生执行、云端工作区隔离与执行回执。"
+description: "Host v1 接入、受信托管宿主、更新排空与重连结算、账号隔离工具箱、本机原生执行、云端工作区隔离、资源卡复制与执行回执。"
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - { id: copies, resource: "本仓库 server/message_resources.go、server/message_transfers.go、server/workers.go", title: "消息资源授权与复制" }
   - { id: seats, resource: "本仓库 server/seats.go、server/seat_services.go、server/seats_test.go、node-runner/seat.go", title: "席位准入与排空交接" }
   - id: model-selection
     resource: "本仓库 packages/protocol/model.go、node-runner/model_catalog.go、node-runner/model_channel.go、server/remote_agent_probe.go、node-runner/model_catalog_test.go、server/model_selection.go、server/model_selection_test.go、server/host_projection.go、server/routing.go、server/managed_host_test.go、node-runner/main.go、runtime/bot-runtime/host-images.test.mjs"
@@ -48,7 +49,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "codex/gpt-6", at: "2026-12-26T08:30:18Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-26T14:44:53Z" }
 ---
 
 # 节点体系与生命周期
@@ -220,6 +221,8 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 
 ## 文件传输协议
 
+消息资源卡通过已认证的设备连接分块读取。设备须声明文件传输与 `message_resources` 能力。Core 校验原会话、主人选择或成功活动的实际目录、设备代次和文件身份。未指定路径的托管云活动仅映射到 `/jobs/<活动编号>`。涉及受信云设备的传输仅接受复制，主人在原卡确认后才写入目标。接收回执不授予读取权限，预览和下载仍核验来源。资源名检查拒绝常见私钥、密钥库、Git 和包管理器凭据文件名，无法识别任意改名的敏感内容。[^copies]
+
 - 发送方通过 `POST /api/v1/transfers` 创建会话（file_name、file_size、sha256、target_node_id、可选 source_node_id；Web 来源为空且显示 Web），目标须有在线节点 WS 且声明 supports_file_transfer。
 - 创建、查询活跃会话与接收端 WS offer 的传输记录携带 `ice_servers: [{urls, username?, credential?}]`。各端保留 host、srflx 和 relay 候选，由 ICE 优先选择直连；显式空数组仅使用本机候选，旧服务端缺省该字段时才使用客户端原有 STUN。凭据不进入 SSE、持久化通知或终态记录。[^transfer-ice]
 - Core 的 `SKIFF_STUN_URLS` 默认使用上述两台 STUN，空值禁用 STUN。`SKIFF_TURN_URLS` 为逗号分隔的 `turn:` / `turns:` 地址（如 `turns:turn.example.com:5349?transport=tcp`），须同时设置与 coturn 共用的 `SKIFF_TURN_SECRET`。通过 `use-auth-secret` 验证临时用户名（Unix 到期秒数与随机标记）及 Base64 编码的 HMAC-SHA1；`SKIFF_TURN_TTL_SECONDS` 默认 600 秒。密钥不下发，双方时钟须同步；未启用 TURN 时仍可直连。[^transfer-ice]
@@ -241,3 +244,5 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^model-selection]: 目录与参数映射、设备配置和单派覆盖的正反例，以及合成供应商回环测试。
 [^maintenance]: 托管版本和探测状态、起始目录与续跑绑定、执行参数、客户端更新的接收条件及安全原因分类。
 [^foundation]: `node-runner/agy_profile.go`，Agy 登录对校验与执行隔离。
+
+[^copies]: Core 资源卡授权、分块校验与传输确认。

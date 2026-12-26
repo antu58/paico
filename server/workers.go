@@ -191,7 +191,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		steerSupported:        m.WorkerSteerSupported,
 		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
-		messageResources:      m.MessageResources && personal && caps.SupportsFileTransfer,
+		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
 		nativeExecution:       personal && m.NativeExecution,
 		managedCLISupported:   personal && m.ManagedCLISupported,
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
