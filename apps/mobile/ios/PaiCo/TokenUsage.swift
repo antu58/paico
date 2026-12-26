@@ -29,10 +29,7 @@ struct TokenUsage: Decodable, Equatable {
 struct TokenUsageView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.scenePhase) private var phase
     @State private var days = 1
-    @State private var retry = 0
-    @State private var failed = false
     @State private var data: TokenUsage?
     let load: (Int) async throws -> TokenUsage
 
@@ -46,10 +43,7 @@ struct TokenUsageView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: days) { data = nil }
-                if failed {
-                    Text(p.text("加载失败", "Could not load usage"))
-                    Button(p.text("重试", "Retry")) { retry += 1 }
-                } else if let data {
+                if let data {
                     if let total = data.total_tokens {
                         VStack(spacing: 4) {
                             Text(p.text("总消耗", "Total tokens")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
@@ -70,13 +64,12 @@ struct TokenUsageView: View {
         .background(ProfileStyle.canvas)
         .navigationTitle(p.text("Token 统计", "Token Usage"))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: [days, retry, state.usageRefresh, phase == .active ? 1 : 0]) {
-            guard phase == .active else { return }
-            failed = false
-            do {
-                let value = try await load(days)
-                if !Task.isCancelled && data != value { data = value }
-            } catch { if !Task.isCancelled && data == nil { failed = true } }
+        .recoveringRead(id: [days, state.usageRefresh]) {
+            let period = days
+            let value = try await load(period)
+            guard !Task.isCancelled, days == period else { return true }
+            if data != value { data = value }
+            return true
         }
     }
 

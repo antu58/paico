@@ -29,17 +29,25 @@ final class TokenUsageTests: XCTestCase {
                 TokenUsageView { days in
                     XCTAssertEqual(days, 1)
                     requests += 1
+                    if requests == 1 { throw SkiffError.http(502, "") }
                     return data
                 }
             }.environmentObject(p).environmentObject(state).environment(\.locale, p.locale).environment(\.scenePhase, .active))
             window.rootViewController = host
             window.makeKeyAndVisible()
-            try await Task.sleep(for: .milliseconds(550))
+            try await Task.sleep(for: .milliseconds(1450))
             let before = requests
-            XCTAssertGreaterThan(before, 0)
-            state.usageRefresh += 1
+            XCTAssertGreaterThanOrEqual(before, 2)
+            let event = try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+                "type": "token_usage.updated", "event_id": "u", "user_id": "owner",
+                "resource_type": "usage", "resource_id": "owner", "occurred_at": Conversation.now(), "payload": [:]
+            ] as [String: Any]))
+            for _ in 0..<5 { await state.receiveWorkspaceEvent(event) }
             try await Task.sleep(for: .milliseconds(300))
-            XCTAssertGreaterThan(requests, before)
+            XCTAssertEqual(requests, before + 1)
+            state.recoveryRevision += 1
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertEqual(requests, before + 2)
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }

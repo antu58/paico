@@ -123,38 +123,6 @@ struct HostGuide: View {
     }
 }
 
-struct RefreshHostStatus: View {
-    @EnvironmentObject private var p: Preferences
-    let refresh: () async throws -> Void
-    @State private var busy = false
-    @State private var refreshed: Bool?
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Button {
-                busy = true
-                Task {
-                    defer { busy = false }
-                    do { try await refresh(); refreshed = true }
-                    catch { refreshed = false }
-                }
-            } label: {
-                if busy {
-                    ProgressView().accessibilityLabel(p.text("刷新中", "Refreshing"))
-                } else {
-                    Label(p.text("重试", "Retry"), systemImage: "arrow.clockwise")
-                }
-            }
-            .buttonStyle(SkiffSecondaryButtonStyle(ghost: true)).disabled(busy)
-            if let refreshed, !busy {
-                Text(refreshed ? p.text("状态已刷新", "Status refreshed")
-                     : p.text("刷新失败，请检查网络后重试。", "Couldn’t refresh. Check your connection and try again."))
-                    .font(.footnote).foregroundStyle(refreshed ? SkiffTheme.muted : SkiffTheme.danger)
-            }
-        }
-    }
-}
-
 @Observable final class PaiDraft {
     var name = ""
     var purpose = ""

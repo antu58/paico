@@ -104,6 +104,23 @@ import XCTest
         XCTAssertEqual(methods, ["GET", "PUT", "PUT", "DELETE", "PUT"])
     }
 
+    func testTransientMetadataFailure() async throws {
+        let (_, model) = try await fixture()
+        let empty = page([])
+        var reads = 0
+        MockProtocol.respond = { _ in
+            reads += 1
+            return reads == 1 ? (502, Data()) : (200, empty)
+        }
+        model.update()
+        model.update()
+        try await Task.sleep(for: .milliseconds(1400))
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(model.rows, [])
+        XCTAssertNil(model.failure)
+        model.clear()
+    }
+
     func testTransientDisconnectAndRevocation() async throws {
         let (state, model) = try await fixture()
         let hosts = try XCTUnwrap(state.hosts)

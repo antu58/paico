@@ -61,6 +61,7 @@ final class AppState: ObservableObject {
     var zoneSync: (owner: String, latest: String)?
     @Published var savingRegion = false
     @Published var usageRefresh = 0
+    @Published var recoveryRevision = 0
 
     @Published var recommendedSkills: [RecommendedSkill] = []
     @Published var recommendedSkillsLoaded = false

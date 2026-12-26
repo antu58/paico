@@ -7,14 +7,14 @@ extension AppState {
     // recommendation service never prevents access to the personal skill library.
     @discardableResult
     func loadRecommendedSkills() async -> Bool {
-        await perform {
+        await perform(automatic: true, onFailure: {}) {
             try await endpoint.catalog(self)
             recommendedSkillsLoaded = true
         }
     }
     @discardableResult
     func loadRecommendedSkill(_ id: String) async -> Bool {
-        await perform {
+        await perform(automatic: true, onFailure: {}) {
             try await endpoint.skillDetail(self, id: id)
         }
     }

@@ -181,7 +181,7 @@ struct PaiCoApp: App {
                     VStack(spacing: 16) {
                         if state.busy || state.loading { ProgressView() }
                         else {
-                            Button(preferences.text("重试", "Retry")) { Task { await state.refresh() } }
+                            ProgressView()
                             Button(preferences.text("退出登录", "Sign out")) { Task { await state.signOut() } }
                         }
                     }.accessibilityIdentifier(AuthScreenState.loading.identifier(isIsolated: state.storage.isIsolated))
@@ -829,9 +829,10 @@ struct Workbench: View {
         .background((isTablet && !standaloneDetail ? SkiffTheme.tabletShell : SkiffTheme.canvas).ignoresSafeArea())
         .environment(\.workbenchTabs, $tabs)
         .environment(\.tabletChatWindow, UIDevice.current.userInterfaceIdiom == .pad && area == .bots ? tabletChat : nil)
-        .task(id: area == .nodes && deviceScenePhase == .active && !state.preview) {
-            guard area == .nodes, deviceScenePhase == .active, !state.preview else { return }
-            state.requestSync(workspace: true, transfers: false, refreshNodes: true)
+        .task(id: area) {
+            guard deviceScenePhase == .active, !state.preview else { return }
+            state.requestSync(workspace: true, transfers: false, refreshNodes: area == .nodes,
+                              refreshTasks: area == .tasks, refreshProfile: area == .me)
         }
         .onChange(of: state.workspace.listedDevices.map(\.id)) { _, ids in
             nodePath.removeAll { !ids.contains($0.id) }
@@ -2098,7 +2099,7 @@ private struct TokenUsageCard: View {
                     if state.preview { return TokenUsage(total_tokens: nil, bots: [], nodes: []) }
                     let query = HTTPClient.form(AppState.usageQuery(days: days))
                     return try await state.repository.get(Repository.base + "/me/token-usage?" + query)
-                }.id(state.workspace.account?.user_id)
+                }.id(state.hosts?.account)
             } label: {
                 SkiffSurfaceRow(title: p.text("Token 统计", "Token Usage"), chevron: true, leading: {
                     Image(systemName: "chart.bar").foregroundStyle(SkiffTheme.muted).frame(width: 22)

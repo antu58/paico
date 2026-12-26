@@ -1005,10 +1005,7 @@ private struct CodexResetCardsView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Group {
-                    if issue != nil {
-                        SkiffSecondaryButton(title: p.text("重新查看", "Check again"), fullWidth: true) { revision += 1 }
-                            .disabled(!ready)
-                    } else if let data {
+                    if let data {
                         SkiffPrimaryButton(title: submitting ? p.text("正在使用…", "Using card…") : p.text("使用重置卡", "Use reset card"),
                                            busy: submitting, fullWidth: true) { confirming = true }
                             .disabled(!ready || submitting || !data.canUse(selected))
@@ -1036,10 +1033,17 @@ private struct CodexResetCardsView: View {
             if !online {
                 confirming = false
                 data = nil
-                issue = p.text("连接已变化，请重新查看。", "Connection changed. Check your cards again.")
+                issue = nil
             }
         }
-        .task(id: revision) { await load() }
+        .recoveringRead(id: [revision, ready ? 1 : 0]) {
+            guard ready, !submitting, !confirming else { return true }
+            let value = try await state.resetCredits(nodeID: target.nodeID, agentID: agentID)
+            guard !Task.isCancelled, ready, !submitting, !confirming else { return true }
+            issue = nil
+            show(value)
+            return true
+        }
     }
 
     private func summary(_ node: Node) -> some View {
@@ -1095,18 +1099,9 @@ private struct CodexResetCardsView: View {
         return p.text("本次使用 \(date(expiry)) 到期的卡。", " The selected card expires on \(date(expiry)).")
     }
 
-    private func load() async {
-        guard ready else { return }
-        issue = nil
-        do {
-            let value = try await state.resetCredits(nodeID: target.nodeID, agentID: agentID)
-            show(value)
-        } catch { if !Task.isCancelled { issue = p.message(error) } }
-    }
-
     private func show(_ value: CodexResetCredits) {
         data = value
-        selected = value.credits?.first(where: \.available)?.id
+        if !value.canUse(selected) { selected = value.credits?.first(where: \.available)?.id }
     }
 
     private func redeem() {
@@ -1134,14 +1129,15 @@ private struct CodexResetCardsView: View {
                 }
                 notice = result.outcome
                 if let summary = result.summary { show(summary) }
-                else { data = nil; await load() }
+                else { data = nil; revision += 1 }
             } catch {
                 data = nil
+                revision += 1
                 if case SkiffError.http(let code, _) = error, (400..<500).contains(code) {
                     issue = p.message(error)
                 } else {
-                    issue = p.text("暂时无法确认使用结果。请先重新查看，不要重复使用。",
-                                   "Could not confirm the result. Check your cards before using another one.")
+                    issue = p.text("正在核对使用结果，请勿重复使用。",
+                                   "Checking the result. Do not use another card yet.")
                 }
             }
         }
@@ -1620,12 +1616,6 @@ struct NodeAgentEditor: View {
                                 Text(p.text("模型列表暂不可用", "Model list unavailable"))
                                     .font(.system(size: 14))
                                     .foregroundStyle(SkiffTheme.muted)
-                                SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) {
-                                    Task {
-                                        await state.refresh()
-                                        loadCatalog()
-                                    }
-                                }
                             }
                         }
                     } else {
@@ -1654,11 +1644,17 @@ struct NodeAgentEditor: View {
             }
         }
         .skiffSheetNavigation()
-        .task { loadCatalog() }
+        .recoveringRead(id: nodeID) {
+            loadCatalog()
+            guard catalog?.models.isEmpty != false, node?.online == true else { return true }
+            state.requestSync(workspace: true, transfers: false, refreshNodes: true)
+            return false
+        }
     }
 
     private func loadCatalog() {
         let updated = node?.probe(agent.engine)?.catalog ?? .init(models: [])
+        guard catalog == nil || catalog?.models.isEmpty == true else { return }
         catalog = updated
         agent = updated.resolve(agent)
     }

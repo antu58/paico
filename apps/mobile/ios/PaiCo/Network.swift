@@ -402,6 +402,7 @@ struct HTTPClient {
                 if http.statusCode == 409, method == "PUT", code == "secret_exists" { throw DeviceSecrets.Failure.duplicate }
             }
             if [401, 403].contains(http.statusCode) { throw DeviceSecrets.Failure.denied }
+            if method == "GET", http.statusCode != 200 { throw SkiffError.http(http.statusCode, "") }
             guard http.statusCode == 200 || (method == "DELETE" && http.statusCode == 204) else { throw SkiffError.invalidResponse }
             return (data, http)
         }

@@ -110,18 +110,19 @@ extension AppState {
             }
         }
     }
-    func refreshNotifications() async {
-        guard !preview, signedIn else { return }
+    @discardableResult func refreshNotifications() async -> Error? {
+        guard !preview, signedIn else { return nil }
         let identity = session
         let loadedAccount = workspace.account?.user_id
         let version = notificationRevision
         do {
             let page = try await repository.pendingNotifications()
-            guard !Task.isCancelled, session == identity, workspace.account?.user_id == loadedAccount, notificationRevision == version else { return }
+            guard !Task.isCancelled, session == identity, workspace.account?.user_id == loadedAccount, notificationRevision == version else { return nil }
             workspace.notifications = page.mergingPending(with: workspace.notifications)
         } catch SkiffError.expired {
             if let identity { await expireSession(identity) }
-        } catch { /* Keep the snapshot during transient network failures. */ }
+        } catch { return error }
+        return nil
     }
     func retryNotification(_ notice: UserNotification) async {
         guard pendingNotifications.contains(where: { $0.id == notice.id && $0.canRetry }),

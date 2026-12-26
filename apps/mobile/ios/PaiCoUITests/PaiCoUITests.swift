@@ -447,6 +447,39 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testAutomaticDeviceRefresh() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let original = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            if theme == "dark" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+            app.launch()
+            let tab = phone ? app.tabBars.buttons["设备"].firstMatch : app.buttons["skiff-rail-nodes"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 12))
+            tab.tap()
+            let mac = app.buttons["skiff-node-row-preview-mac"]
+            XCTAssertTrue(mac.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["重试"].exists)
+            XCTAssertFalse(app.buttons["刷新"].exists)
+            func capture(_ name: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "automatic-" + theme + "-" + name
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            capture("devices")
+            mac.tap()
+            XCTAssertTrue(app.staticTexts["skiff-node-os-version"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.staticTexts["skiff-agent-quota-preview-agy-0-percentage"].waitForExistence(timeout: 5))
+            capture("detail")
+            app.terminate()
+        }
+    }
+
     @MainActor func testDevicesSettingsAndMCPWithoutExtensions() {
         continueAfterFailure = false
         let app = XCUIApplication()

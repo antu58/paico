@@ -25,6 +25,37 @@ import XCTest
         try await hosts.refresh { _ in MockProtocol.json(page) }
     }
 
+    func testTransientRecovery() async throws {
+        var calls = 0
+        var reports = 0
+        let usage = AccountUsage(access: { .confirmed }, summary: {
+            calls += 1
+            if calls == 1 || calls == 3 { throw SkiffError.http(502, "") }
+            return .init(used: Int64(calls), limit: nil)
+        }, report: { _ in
+            reports += 1
+            if reports == 1 { throw URLError(.timedOut) }
+            return try .init(models: [])
+        })
+        usage.presented = true
+        usage.update()
+        usage.update()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(usage.summary.result)
+        XCTAssertNil(usage.reports[.today]?.result)
+        XCTAssertEqual(calls, 1)
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(usage.summary.result?.get()?.used, 2)
+        XCTAssertEqual(reports, 2)
+        usage.invalidate()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(usage.summary.result?.get()?.used, 2)
+        usage.revoke()
+        try await Task.sleep(for: .milliseconds(1100))
+        XCTAssertNil(usage.summary.result)
+        XCTAssertEqual(calls, 3)
+    }
+
     func testScopedReads() async throws {
         let hosts = HostExample.connected()
         let owner = HostExample.account
@@ -55,7 +86,7 @@ import XCTest
         usage.update()
         await Task.yield()
         XCTAssertEqual(summaries, 1)
-        XCTAssertEqual(try usage.summary.result?.get()?.used, 0)
+        XCTAssertEqual(usage.summary.result?.get()?.used, 0)
         XCTAssertTrue(reads.isEmpty)
         for _ in 0..<3 {
             for signal in [NotificationSignal.disconnected, .ready] {
@@ -63,14 +94,15 @@ import XCTest
                 usage.presented = true
                 usage.update()
                 await Task.yield()
-                XCTAssertEqual(try usage.summary.result?.get()?.limit, 1_000_000)
+                XCTAssertEqual(usage.summary.result?.get()?.limit, 1_000_000)
                 XCTAssertTrue(reads.isEmpty)
             }
             usage.presented = false
             try await grant(hosts, true)
             usage.update()
+            await Task.yield()
         }
-        XCTAssertEqual(summaries, 1)
+        XCTAssertEqual(summaries, 4)
         usage.presented = true
         for period in [AccountUsage.Period.today, .week, .month, .today, .week] {
             usage.period = period
@@ -90,7 +122,7 @@ import XCTest
         usage.invalidate()
         usage.update()
         await Task.yield()
-        XCTAssertEqual(summaries, 2)
+        XCTAssertEqual(summaries, 5)
         XCTAssertEqual(reads, [.today, .week, .month, .week])
         usage.period = .today
         usage.update()
@@ -116,8 +148,8 @@ import XCTest
             usage.presented = true
             usage.update()
             await Task.yield()
-            XCTAssertEqual(try usage.summary.result?.get()?.used, 30)
-            XCTAssertEqual(try usage.reports[.today]?.result?.get()?.total, 0)
+            XCTAssertEqual(usage.summary.result?.get()?.used, 30)
+            XCTAssertEqual(usage.reports[.today]?.result?.get()?.total, 0)
             hosts.reset(id.map { .init(origin: owner.origin, userID: $0, authEpoch: UUID()) })
             usage.update()
             XCTAssertFalse(usage.presented)
@@ -158,6 +190,7 @@ extension AccountUsageTests {
             }
             .environmentObject(p).environmentObject(state)
             .environment(\.locale, p.locale)
+            .environment(\.scenePhase, .active)
             .dynamicTypeSize(large ? .xxxLarge : .large)
             window.rootViewController = UIHostingController(rootView: view)
             window.makeKeyAndVisible()
@@ -193,8 +226,9 @@ extension AccountUsageTests {
                 return readiness.live ? .confirmed : .pending
             }, summary: {
                 requests += 1
-                if requests == 3 { throw SkiffError.invalidResponse }
-                if requests == 2 { return nil }
+                if requests == 2 { return .init(used: 42, limit: nil) }
+                if requests == 3 { return nil }
+                if requests >= 4 { throw SkiffError.http(502, "") }
                 return await withCheckedContinuation { advance = $0 }
             }, report: { period in
                 if period == .today { return nil }
@@ -208,7 +242,7 @@ extension AccountUsageTests {
             show({ _ in AnyView(AccountUsageCard(usage: usage)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.append($0) })
             }, large: dark)
-            try await capture("loading")
+            try await capture("loading", delay: 500)
             // Only compare frames after the host has resolved its initial safe area.
             frames = [try XCTUnwrap(frames.last)]
             try XCTUnwrap(advance).resume(returning: dark
@@ -221,7 +255,7 @@ extension AccountUsageTests {
             readiness.live = true
             try await capture("reconnected")
             XCTAssertEqual(changes, frames.count)
-            XCTAssertEqual(requests, 1)
+            XCTAssertEqual(requests, 2)
             usage.invalidate()
             try await capture("empty")
             usage.invalidate()

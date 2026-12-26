@@ -76,15 +76,23 @@ enum AccountPATOperation: Equatable {
         self.person = person
         updated(person)
     }
-    func load() async {
-        await run {
-            accept(try await read(IdentityPerson.self, "/api/me"))
+    @discardableResult
+    func load() async -> Error? {
+        guard !busy, sheet == nil else { return nil }
+        do {
+            let fresh = try await read(IdentityPerson.self, "/api/me")
+            try Task.checkCancellation()
+            guard !busy, sheet == nil else { return nil }
+            accept(fresh)
             try await loadTokens()
-        }
+            return nil
+        } catch { return error }
     }
     private func loadTokens() async throws {
         struct Reply: Decodable { var personal_access_tokens: [PersonalAccessToken] }
-        tokens = try await read(Reply.self, Self.patPath).personal_access_tokens
+        let fresh = try await read(Reply.self, Self.patPath).personal_access_tokens
+        try Task.checkCancellation()
+        tokens = fresh
         tokensLoaded = true
     }
     func rename(_ name: String) async -> Bool {
@@ -307,7 +315,6 @@ struct AccountCenterView: View {
                 state.showLocalToast(zh: "已保存", en: "Saved", resourceType: "account", resourceID: "profile", durationMs: 2000)
             }
             model = next
-            await next.load()
         }
     }
 }
@@ -354,15 +361,8 @@ private struct AccountCenterForm: View {
                         ProfileSeparator()
                         contactRow("phone", person.phone, person.phone_verified)
                     }
-                } else if model.busy {
-                    HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
                 } else {
-                    HStack {
-                        Spacer()
-                        SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { Task { await model.load() } }
-                        Spacer()
-                    }
-                    .padding(.vertical, 40)
+                    HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
                 }
 
                 ProfileGroup {
@@ -394,8 +394,7 @@ private struct AccountCenterForm: View {
                             if !model.tokensLoaded {
                                 HStack {
                                     Spacer()
-                                    SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { Task { await model.load() } }
-                                        .disabled(model.busy)
+                                    ProgressView()
                                     Spacer()
                                 }
                                 .padding(14)
@@ -462,7 +461,11 @@ private struct AccountCenterForm: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .refreshable { await model.load() }
+        .recoveringRead(id: state.workspace.account?.user_id) {
+            guard !model.busy else { return false }
+            if let error = await model.load() { throw error }
+            return true
+        }
         .confirmationDialog(p.text("撤销此令牌？", "Revoke this token?"), isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible) {
             if let revoke { Button(p.text("撤销令牌", "Revoke token"), role: .destructive) { Task { await model.beginPAT(.revoke(revoke.id)) } } }
         } message: { Text(p.text("此令牌将立即失效。", "This token will stop working immediately.")) }
@@ -1295,7 +1298,7 @@ private extension View {
         case 403: return p.text("当前账号无法使用此账号中心功能。", "This account cannot use this account center feature.")
         case 429: return p.text("发送太频繁，请稍后重试。", "Too many requests. Try again later.")
         case 500..<600: return p.text("服务暂不可用，请稍后重试。", "Service unavailable. Try again later.")
-        default: return p.text("操作失败，请刷新后重试。", "The operation failed. Refresh and try again.")
+        default: return p.text("操作失败，请稍后再试。", "The operation failed. Try again later.")
         }
     }
 }

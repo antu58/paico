@@ -611,7 +611,10 @@ struct NotificationList: View {
         }
         .navigationTitle(p.text("通知中心", "Notifications"))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await state.refreshNotifications() }
+        .recoveringRead(id: state.workspace.account?.user_id) {
+            if let error = await state.refreshNotifications() { throw error }
+            return true
+        }
         .alert(p.text("提示", "Notice"), isPresented: Binding(
             get: { state.error != nil }, set: { if !$0 { state.error = nil } }
         )) {

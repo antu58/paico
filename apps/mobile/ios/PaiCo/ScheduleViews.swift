@@ -168,7 +168,7 @@ struct SchedulesView: View {
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                 }
-                .refreshable { await state.refresh() }
+                .task { state.requestSync(workspace: true, transfers: false, refreshTasks: true) }
             }
         }
         .navigationTitle(Area.schedules.label(p))
@@ -311,15 +311,16 @@ private struct ScheduleHistory: View {
                 if failed { Text(p.text("读取失败", "Failed to load")) }
             }
         }
-        .task(id: "\(expanded)-\(cursor)") {
-            guard expanded, let session = state.session else { return }
+        .recoveringRead(id: "\(expanded)-\(cursor)") {
+            guard expanded, let session = state.session else { return true }
             do {
                 let page = try await state.repository.taskCards(task, before: cursor)
-                guard !Task.isCancelled, session == state.session else { return }
+                guard !Task.isCancelled, session == state.session else { return true }
                 rows = (cursor == 0 ? [] : rows.filter { $0.created_seq >= cursor }) + page.cards
                 more = page.cards.count == 50
                 failed = false
-            } catch { if !Task.isCancelled { failed = true } }
+            } catch { if !Task.isCancelled && rows.isEmpty { failed = true }; throw error }
+            return true
         }
     }
 }

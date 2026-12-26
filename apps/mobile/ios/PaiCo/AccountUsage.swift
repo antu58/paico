@@ -56,7 +56,7 @@ import SwiftUI
 
     func update() {
         switch access {
-        case .pending: return
+        case .pending: pause()
         case .revoked: revoke()
         case .confirmed:
             summary.start(current)
@@ -71,8 +71,14 @@ import SwiftUI
         clear()
     }
 
+    func pause() {
+        summary.pause()
+        for read in reports.values { read.pause() }
+    }
+
     func invalidate() {
-        clear()
+        summary.invalidate()
+        for read in reports.values { read.invalidate() }
         update()
     }
 
@@ -85,27 +91,48 @@ import SwiftUI
 @MainActor @Observable final class UsageRead<Value> {
     private let load: @MainActor () async throws -> Value?
     @ObservationIgnored private var task: Task<Void, Never>?
-    private(set) var result: Result<Value?, Error>?
+    @ObservationIgnored private var stale = true
+    @ObservationIgnored private var waiting = false
+    private(set) var result: Result<Value?, Never>?
 
     init(load: @escaping @MainActor () async throws -> Value?) { self.load = load }
 
+    func invalidate() {
+        // Wake a sleeping retry immediately. An active read coalesces later signals.
+        if waiting { pause() }
+        stale = true
+    }
+
     func start(_ access: @escaping @MainActor () -> AccountUsage.Access) {
-        guard task == nil, result == nil else { return }
+        guard task == nil, stale else { return }
         task = Task { [weak self, load] in
-            guard !Task.isCancelled else { return }
-            guard access() == .confirmed else { self?.task = nil; return }
-            let value: Result<Value?, Error>
-            do { value = .success(try await load()) }
-            catch { value = .failure(error) }
-            guard !Task.isCancelled else { return }
-            self?.task = nil
-            if access() != .revoked { self?.result = value }
+            defer { if !Task.isCancelled { self?.task = nil } }
+            await recoverRead { [weak self] in
+                guard access() == .confirmed else { return true }
+                self?.waiting = false
+                self?.stale = false
+                do {
+                    let value = try await load()
+                    guard !Task.isCancelled, access() == .confirmed else { return true }
+                    self?.result = .success(value)
+                    return self?.stale != true
+                } catch {
+                    if !Task.isCancelled { self?.stale = true; self?.waiting = true }
+                    throw error
+                }
+            }
         }
     }
 
-    func clear() {
+    func pause() {
         task?.cancel()
         task = nil
+        waiting = false
+        stale = true
+    }
+
+    func clear() {
+        pause()
         result = nil
     }
 
@@ -115,12 +142,13 @@ import SwiftUI
 struct AccountUsageCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.scenePhase) private var phase
     @Bindable var usage: AccountUsage
 
     private func subtitle(exact: Bool = false) -> String {
         switch usage.summary.result {
         case nil: usage.access == .pending ? p.text("等待连接…", "Waiting for connection…") : p.text("加载中…", "Loading…")
-        case .failure: p.text("暂时无法加载", "Usage unavailable")
         case .success(nil): p.text("暂无用量数据", "No usage data")
         case .success(let value?):
             p.text("累计已用 ", "All-time used ") + (exact ? value.used.formatted(.number.locale(p.locale)) : formatTokenUsage(value.used))
@@ -160,9 +188,17 @@ struct AccountUsageCard: View {
                 }
             }
         }
-        .onChange(of: usage.access, initial: true) { usage.update() }
-        .onChange(of: usage.presented) { usage.update() }
-        .onDisappear { if usage.access == .revoked { usage.update() } }
+        .onChange(of: usage.access) { usage.update() }
+        .onChange(of: phase) { if phase != .active { usage.pause() } }
+        .recoveringRead(id: state.usageRefresh) {
+            usage.invalidate()
+            return true
+        }
+        .onChange(of: usage.presented) {
+            if usage.presented { usage.invalidate() }
+            else { for report in usage.reports.values { report.pause() } }
+        }
+        .onDisappear { if usage.access == .revoked { usage.revoke() } else if !usage.presented { usage.pause() } }
     }
 }
 
@@ -179,13 +215,15 @@ private struct AccountUsageDetails: View {
                     Text(p.text("近 30 天", "Last 30 days")).tag(AccountUsage.Period.month)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: usage.period, initial: true) { usage.update() }
+                .onChange(of: usage.period) { old, _ in
+                    usage.reports[old]?.pause()
+                    usage.update()
+                }
 
                 switch usage.reports[usage.period]?.result {
                 case nil:
                     if usage.access == .pending { status(p.text("等待连接…", "Waiting for connection…")) }
                     else { ProgressView().frame(maxWidth: .infinity) }
-                case .failure: status(p.text("暂时无法加载", "Usage unavailable"))
                 case .success(nil): status(p.text("暂无用量数据", "No usage data"))
                 case .success(let report?):
                     ProfileGroup {

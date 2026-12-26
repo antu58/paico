@@ -184,8 +184,8 @@ enum MCPFailure: Error {
         case .headers: p.text("请检查认证头名称是否保留或重复，值需为可打印的英文字符。", "Check for reserved or duplicate headers. Use printable ASCII values.")
         case .required: p.text("更换地址后，请替换全部认证头或确认清空。", "Replace all headers or confirm clearing them for the new URL.")
         case .duplicate: p.text("名称已存在，请换一个。", "This name is taken. Choose another.")
-        case .conflict: p.text("服务已在别处修改，请重新加载后再操作。", "This server changed elsewhere. Reload before trying again.")
-        case .missing: p.text("服务已删除，请重新加载。", "This server was deleted. Reload the list.")
+        case .conflict: p.text("服务已在别处修改。", "This server changed elsewhere.")
+        case .missing: p.text("服务已删除。", "This server was deleted.")
         case .auth: p.text("请检查账号权限或重新登录。", "Check account access or sign in again.")
         case .remote: p.text("检测失败，请检查地址和认证头后重试。", "Connection failed. Check the URL and headers and retry.")
         case .unsafe: p.text("服务响应不安全，请检查服务后重试。", "Unsafe response. Check the server before retrying.")
@@ -209,22 +209,26 @@ final class MCPDirectory {
     var editing: MCPDraft?
 
     private var revision = 0
+    private(set) var readError: Error?
 
     @discardableResult
     func perform(_ request: MCPRequest) async -> MCPServer? {
         guard !busy, let client else { return nil }
         revision += 1
         let ticket = revision
-        let silent = request.method == "GET" && rows != nil && failure == nil
+        let silent = request.method == "GET" && rows != nil
         if !silent { busy = true }
         defer { if !silent { busy = false } }
-        failure = nil
+        if request.method != "GET" { failure = nil }
         do {
             let data = try await client(request)
             try Task.checkCancellation()
             if request.method == "GET" {
                 let fresh = try JSONDecoder().decode([MCPServer].self, from: data)
-                guard ticket == revision, editing == nil, rows != fresh else { return nil }
+                guard ticket == revision, editing == nil else { return nil }
+                readError = nil
+                if failure?.needsReload == true { failure = nil }
+                guard rows != fresh else { return nil }
                 stale = stale.filter { id in
                     fresh.first { $0.id == id }?.tools_synced_at == rows?.first { $0.id == id }?.tools_synced_at
                 }
@@ -246,16 +250,12 @@ final class MCPDirectory {
                 return row
             }
         } catch {
-            guard !Task.isCancelled && !silent else { return nil }
+            guard !Task.isCancelled, ticket == revision else { return nil }
+            if request.method == "GET" { readError = error; return nil }
             failure = MCPFailure(error)
             if request.refresh, let id = request.id { stale.insert(id) }
         }
         return nil
-    }
-
-    func reload() {
-        editing = nil
-        Task { await perform(MCPRequest("GET")) }
     }
 
     #if DEBUG
@@ -278,7 +278,6 @@ final class MCPDirectory {
 struct MCPServersView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.scenePhase) private var phase
     var sidebarWidth: CGFloat? = nil
     @State var directory = MCPDirectory()
     @State private var created: String?
@@ -358,9 +357,9 @@ struct MCPServersView: View {
                 state.showLocalToast(zh: "服务已保存", en: "Server saved", resourceType: "mcp", resourceID: id)
             }.skiffSheetNavigation(background: ProfileStyle.canvas)
         }
-        .task {
-            guard directory.client == nil else { return }
-            if state.preview {
+        .recoveringRead(id: [directory.editing == nil, directory.failure?.needsReload == true]) {
+            guard directory.editing == nil, !directory.busy else { return true }
+            if directory.client == nil, state.preview {
                 #if DEBUG
                 let text = p.text("查询指定城市未来七天的天气预报，包括每日最高和最低气温、降水概率、湿度、风向与风速，并按当地时区返回结果。可按日期筛选。", "Get a seven-day forecast for a city, including highs and lows, precipitation, humidity and wind. Results use the local time zone and can be filtered by date.")
                 directory.client = { [weak preview = directory] request in
@@ -368,13 +367,12 @@ struct MCPServersView: View {
                     return try await directory.preview(request, description: text)
                 }
                 #endif
-            } else {
+            } else if directory.client == nil {
                 directory.client = await state.auth.mcpClient()
             }
             await directory.perform(MCPRequest("GET"))
-        }
-        .onChange(of: phase) { _, phase in
-            if phase == .active, directory.editing == nil, directory.failure == nil { directory.reload() }
+            if let error = directory.readError { throw error }
+            return true
         }
     }
 
@@ -401,9 +399,6 @@ struct MCPServersView: View {
         if let failure = directory.failure, directory.editing == nil {
             VStack(alignment: .leading) {
                 Text(failure.message(p)).foregroundStyle(ProfileStyle.danger)
-                if failure.needsReload || directory.rows?.isEmpty != false {
-                    Button(p.text("重新加载", "Reload")) { directory.reload() }.frame(minHeight: 44)
-                }
             }.listRowBackground(ProfileStyle.card)
         } else if directory.busy && directory.editing == nil {
             ProgressView().listRowBackground(ProfileStyle.card)
@@ -459,7 +454,7 @@ struct MCPServersView: View {
                         }
                     }
                 } label: {
-                    Label(p.text("刷新工具", "Refresh tools"), systemImage: "arrow.clockwise").frame(minHeight: 44)
+                    Label(p.text("检测可用工具", "Discover tools"), systemImage: "scope").frame(minHeight: 44)
                 }.disabled(locked).accessibilityIdentifier("mcp-refresh")
             }.listRowBackground(ProfileStyle.card)
             Section {
@@ -567,7 +562,7 @@ private struct MCPEditor: View {
                 VStack {
                     Text(failure.message(p)).foregroundStyle(ProfileStyle.danger).font(.callout)
                     if failure.needsReload {
-                        Button(p.text("重新加载", "Reload")) { directory.reload() }.frame(minHeight: 44)
+                        Button(p.text("放弃编辑", "Discard edits")) { directory.editing = nil }.frame(minHeight: 44)
                     }
                 }.padding(.horizontal).padding(.vertical, 8).frame(maxWidth: .infinity).background(ProfileStyle.canvas)
             }

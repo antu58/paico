@@ -303,7 +303,8 @@ private extension Node {
         guard attempt == nil, node.tools?.isEmpty != false || restore, !didBootstrap, foreground else { return }
         didBootstrap = true
         bootstrap = Task { [weak self] in
-            do {
+            await recoverRead { [weak self] in
+                guard self?.presentation == id, context.online() else { return true }
                 let client = try await context.client()
                 try Task.checkCancellation()
                 if restore, let response: DeviceToolLogin = try? await Self.read(client, .status("current"), node.id),
@@ -317,13 +318,14 @@ private extension Node {
                     self.progress = .confirming
                     self.dialog = .login
                     self.accept(response, a)
-                    return
+                    return true
                 }
-                guard !Task.isCancelled, context.read()?.tools?.isEmpty != false else { return }
+                guard !Task.isCancelled, context.read()?.tools?.isEmpty != false else { return true }
                 let receipt: DeviceToolsReceipt = try await Self.read(client, .list, node.id)
-                guard !Task.isCancelled, self?.presentation == id, context.online(), receipt.node_id == node.id else { return }
+                guard !Task.isCancelled, self?.presentation == id, context.online(), receipt.node_id == node.id else { return true }
                 context.apply(receipt.tools, true)
-            } catch { /* Tool status stays unknown. */ }
+                return true
+            }
         }
     }
     func setForeground(_ active: Bool) {

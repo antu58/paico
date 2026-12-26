@@ -4,26 +4,17 @@ import PhotosUI
 import UniformTypeIdentifiers
 
 struct MainSessionLoader: View {
-    @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let bot: String
     let choose: (String) -> Void
-    @State private var failed = false
-    @State private var retry = 0
-
     var body: some View {
-        CenteredPanel {
-            if failed {
-                Button(p.text("重新加载主会话", "Retry loading Main")) { retry += 1 }.frame(minHeight: 44)
-            } else { ProgressView() }
-        }
-        .task(id: retry) {
-            failed = false
-            if state.mainSession(bot) == nil { await state.loadRecentTopics(bot) }
-            guard !Task.isCancelled else { return }
-            if let main = state.mainSession(bot) { choose(main.id) }
-            else { failed = true }
-        }
+        CenteredPanel { ProgressView() }
+            .recoveringRead(id: bot) {
+                if state.mainSession(bot) == nil { await state.loadRecentTopics(bot) }
+                guard !Task.isCancelled, let main = state.mainSession(bot) else { return false }
+                choose(main.id)
+                return true
+            }
     }
 }
 
@@ -2646,12 +2637,10 @@ private struct ReferenceDetail: View {
     @State private var offset = 0
     @State private var next: Int?
     @State private var failed = false
-    @State private var attempt = 0
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if failed {
-                Button(p.text("读取失败，重试", "Failed to load. Retry")) { attempt += 1 }
+            if failed && text.isEmpty {
+                Text(p.text("暂时无法读取", "Unavailable"))
             } else if text.isEmpty {
                 ProgressView()
             } else {
@@ -2662,30 +2651,28 @@ private struct ReferenceDetail: View {
             }
             HandoffFiles(card: card)
         }
-        .task(id: [offset, attempt]) {
-            failed = false
-            text = ""
-            next = nil
+        .recoveringRead(id: offset) {
             if card.output_report_id == nil, !card.referenceBody.isEmpty {
                 text = card.referenceBody
-                return
+                return true
             }
-            guard let task = card.task_id, let session = state.session else { failed = true; return }
+            guard let task = card.task_id, let session = state.session else { failed = true; return true }
             do {
                 if let id = card.output_report_id {
                     let page = try await state.repository.taskReport(task, report: id, offset: offset)
-                    guard !Task.isCancelled, session == state.session else { return }
+                    guard !Task.isCancelled, session == state.session else { return true }
                     text = page.text
                     next = page.next_offset < page.report_chars ? page.next_offset : nil
                 } else {
                     let page = try await state.repository.taskCards(task, before: 0, cardID: card.id)
-                    guard !Task.isCancelled, session == state.session else { return }
+                    guard !Task.isCancelled, session == state.session else { return true }
                     if let activity = page.cards.first(where: { $0.id == card.id && $0.task_id == task }) {
                         text = activity.referenceBody.isEmpty ? activity.description : activity.referenceBody
                     }
                 }
                 failed = text.isEmpty
-            } catch { if !Task.isCancelled { failed = true } }
+            } catch { if !Task.isCancelled { failed = true }; throw error }
+            return true
         }
     }
 }

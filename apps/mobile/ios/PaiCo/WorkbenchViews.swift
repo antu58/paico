@@ -264,9 +264,6 @@ struct WorkspaceList: View {
                 }
             }
 
-            if area == .nodes, state.hosts?.readFailed == true {
-                RefreshHostStatus(refresh: state.refreshHosts)
-            }
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -327,8 +324,7 @@ struct WorkspaceList: View {
                 SkiffEmptyState(title: p.text("暂无技能", "No skills"),
                                 subtitle: p.text("暂无推荐技能", "No recommendations"),
                                 symbol: "sparkles")
-                    .task { await state.loadRecommendedSkills() }
-                    .refreshable { await state.loadRecommendedSkills() }
+                    .recoveringRead(id: area) { await state.loadRecommendedSkills() }
             } else {
                 VStack(spacing: 0) {
                     LibraryEmptyState(title: p.text("暂无技能", "No skills"), symbol: "sparkles")
@@ -341,15 +337,7 @@ struct WorkspaceList: View {
         } else if area == .nodes && !embeddedSidebar && w.listedDevices.isEmpty {
             PhysicalDevicesEmptyState(footer: deviceFooter)
         } else if area == .bots && state.isHydratingWorkspace {
-            if state.busy || state.loading {
-                chatSkeleton
-            } else {
-                ContentUnavailableView {
-                    Label(p.text("无法加载对话", "Couldn't load chats"), systemImage: "wifi.exclamationmark")
-                } actions: {
-                    Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
-                }
-            }
+            chatSkeleton
         } else if area == .bots, w.bots.isEmpty {
             if embeddedSidebar { Color.clear } else { PaiEmptyView() }
         } else if area == .bots && w.orderedMembers.isEmpty {
@@ -404,7 +392,7 @@ struct WorkspaceList: View {
                 .padding(.trailing, embeddedSidebar ? 8 : (area == .bots ? 16 : 12))
                 .padding(.vertical, 8)
             }
-            if area == .nodes { rows } else { rows.refreshable { await state.refresh() } }
+            rows
         }
     }
 
@@ -1140,14 +1128,12 @@ struct TaskListView: View {
     @Binding var list: TaskListState
     @State private var remote: [WorkspaceTask]?
     @State private var completed: Fetch?
-    @State private var retry = 0
     @FocusState private var focused: Bool
 
     private struct Fetch: Equatable {
         let owner: String?
         let filter: TaskFilter?
         let revision: Int
-        let retry: Int
     }
 
     private var filter: TaskFilter { list.filter }
@@ -1157,24 +1143,20 @@ struct TaskListView: View {
     private var fetch: Fetch? {
         guard !unavailable, filter.isHistory || (filter == .open && state.workspace.tasks.isEmpty) else { return nil }
         return Fetch(owner: state.workspace.account?.user_id, filter: filter.isHistory ? filter : nil,
-                     revision: state.taskRevision, retry: retry)
+                     revision: state.taskRevision)
     }
 
     var body: some View {
         let request = fetch
-        let fetched = request != nil && completed == request ? remote : nil
+        let fetched = request != nil && completed?.owner == request?.owner && completed?.filter == request?.filter ? remote : nil
         let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: list.query)
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
                                  query: $list.query, focused: $focused, identifier: "skiff-task-query")
             if unavailable {
                 WorkspaceUnavailable()
-            } else if request != nil && completed != request {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if request != nil && fetched == nil {
-                Button(p.text("无法加载任务，重试", "Couldn't load tasks. Retry")) { retry += 1 }
-                    .foregroundStyle(SkiffTheme.danger)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {
                 let searching = !list.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 if filter == .open && !searching {
@@ -1249,12 +1231,13 @@ struct TaskListView: View {
             if let selection = list.selection { TaskDetail(initial: selection) }
         }
         .sheet(isPresented: $creating) { NewTaskView() }
-        .task(id: request) {
-            guard let request else { completed = nil; remote = nil; return }
-            let rows = try? await state.loadTaskList(request.filter)
-            guard !Task.isCancelled, request == fetch else { return }
+        .recoveringRead(id: request) {
+            guard let request else { return true }
+            let rows = try await state.loadTaskList(request.filter)
+            guard !Task.isCancelled, request == fetch else { return true }
             remote = rows
             completed = request
+            return true
         }
     }
 }

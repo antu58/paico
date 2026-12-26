@@ -103,9 +103,8 @@ struct TopicList: View {
                 .accessibilityIdentifier("skiff-new-topic")
             }
             .padding(.leading, 16).padding(.trailing, 8)
-            if let error {
+            if let error, ids.isEmpty {
                 Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
-                Button(p.text("重试", "Retry")) { Task { await load() } }.frame(minHeight: 44)
             }
             if ids.isEmpty {
                 if loading { ProgressView().frame(maxHeight: .infinity) }
@@ -122,7 +121,7 @@ struct TopicList: View {
                                 topicRow(row)
                             }
                         }
-                        if loading { ProgressView().padding() }
+                        if loading && offset == 0 { ProgressView().padding() }
                         else if more {
                             Button(p.text("加载更多", "Load more")) { Task { await load(append: true) } }
                                 .frame(minHeight: 44)
@@ -134,9 +133,9 @@ struct TopicList: View {
                 }
             }
         }
-        .task(id: "\(bot)/\(archived)/\(state.topics.changes[bot, default: 0])") {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        .recoveringRead(id: "\(bot)/\(archived)/\(state.topics.changes[bot, default: 0])") {
             await load()
+            return error == nil
         }
         .onChange(of: archived) { _, _ in ids = []; error = nil; loading = true }
         .onAppear { visible = true }

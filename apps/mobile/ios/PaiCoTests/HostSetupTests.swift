@@ -122,7 +122,14 @@ final class HostSetupTests: XCTestCase {
             let scope = try XCTUnwrap(hosts.configuration(bot.id))
             show(HostChatPicker(hosts: hosts, scope: scope).environmentObject(state))
             try await capture("model-form")
-            show(NavigationStack { WorkspaceList(area: .nodes) }.environmentObject(state))
+            do {
+                try await hosts.refresh { _ in throw SkiffError.http(502, "") }
+                XCTFail("Expected a failed refresh")
+            } catch SkiffError.http(502, _) {}
+            XCTAssertTrue(hosts.readFailed)
+            XCTAssertNotNil(hosts.deviceDisplay)
+            show(NavigationStack { WorkspaceList(area: .nodes) }.environmentObject(state)
+                .dynamicTypeSize(.xxxLarge))
             try await capture("devices")
             try await install("managed")
             let node = try XCTUnwrap(state.workspace.nodes.first)

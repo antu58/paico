@@ -2,6 +2,58 @@ import SwiftUI
 import NetworkBasePush
 import CryptoKit
 
+// Only repeat idempotent reads. Cancellation belongs to the view or account epoch.
+@MainActor
+@discardableResult
+func recoverRead(_ read: () async throws -> Bool) async -> Error? {
+    var delay = 1
+    while !Task.isCancelled {
+        do {
+            if try await read() { return nil }
+        } catch {
+            if case SkiffError.http(let code, _) = error {
+                guard code == 408 || code == 429 || (500...599).contains(code) else { return error }
+            } else if let tool = error as? DeviceToolFailure {
+                guard [.offline, .unavailable, .timeout].contains(tool) else { return error }
+            } else if !MobileConnectionFailure.isTransient(error) && !(error is URLError) { return error }
+        }
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return error }
+        delay = min(delay * 2, 30)
+    }
+    return CancellationError()
+}
+
+private struct ReadTrigger<Key: Equatable>: Equatable {
+    let key: Key
+    let revision: Int
+    let active: Bool
+    let owner: HostWorkspace.AccountScope?
+}
+
+private struct RecoveringRead<Key: Equatable>: ViewModifier {
+    @EnvironmentObject var state: AppState
+    @Environment(\.scenePhase) var phase
+    let key: Key
+    let read: @MainActor () async throws -> Bool
+
+    func body(content: Content) -> some View {
+        let trigger = ReadTrigger(key: key, revision: state.recoveryRevision,
+                                  active: phase == .active && state.networkAvailable != false,
+                                  owner: state.hosts?.account)
+        content.task(id: trigger) {
+            guard trigger.active else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            await recoverRead(read)
+        }
+    }
+}
+
+extension View {
+    func recoveringRead<Key: Equatable>(id: Key, _ read: @escaping @MainActor () async throws -> Bool) -> some View {
+        modifier(RecoveringRead(key: id, read: read))
+    }
+}
+
 extension AppState {
     func refresh(automatic: Bool = false) async {
         await perform(automatic: automatic) { try await reload(refreshNodes: true, refreshTasks: true) }
@@ -48,7 +100,8 @@ extension AppState {
                 do {
                     let value = try await service.validSession()
                     // SSE cannot drive a delta until the first reload installs an account and cursor.
-                    for delay in [1, 2, 4, 8, 15] {
+                    var delay = 1
+                    while !Task.isCancelled {
                         guard self?.workspace.account == nil, self?.admission.blocked == false else { break }
                         try await Task.sleep(for: .seconds(delay))
                         guard let self else { return }
@@ -56,9 +109,10 @@ extension AppState {
                         guard !Task.isCancelled, self.sceneActive, self.session == identity else { return }
                         guard self.workspace.account == nil, !self.admission.blocked else { break }
                         await self.refresh(automatic: true)
+                        delay = min(delay * 2, 30)
                     }
-                    let delay = max(value.refreshToken == nil ? 1 : 5, value.expiresAt.timeIntervalSinceNow - (value.refreshToken == nil ? 0 : 120))
-                    try await Task.sleep(for: .seconds(delay))
+                    let refreshDelay = max(value.refreshToken == nil ? 1 : 5, value.expiresAt.timeIntervalSinceNow - (value.refreshToken == nil ? 0 : 120))
+                    try await Task.sleep(for: .seconds(refreshDelay))
                 } catch SkiffError.expired {
                     if !Task.isCancelled { await self?.expireSession(identity) }
                     return
@@ -99,6 +153,7 @@ extension AppState {
     // a possibly suspended stream. A new generation resets both backoff loops.
     func recoverConnectedWorkspace(restartNode: Bool = false) async {
         guard sceneActive, session != nil, !preview else { return }
+        recoveryRevision += 1
         if admission.watching {
             let wasPending = admission.phase == .pending
             stopSeatStream()
@@ -174,6 +229,7 @@ extension AppState {
         }
         switch signal {
         case .ready:
+            if !notificationReady { recoveryRevision += 1 }
             topics.recheck = activeConversation
             for bot in topics.loaded.keys { topics.invalidate(bot) }
             notificationReady = true
@@ -196,7 +252,8 @@ extension AppState {
         }
     }
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
-        if event.type == "token_usage.updated" || event.type == "cloud_storage.updated" { return }
+        if event.type == "token_usage.updated" { usageRefresh += 1; return }
+        if event.type == "cloud_storage.updated" { return }
         if event.type == "canvas.updated" {
             guard let host = canvasHost as? CoreCanvasHost, event.user_id == host.scope.account,
                   event.resource_type == "canvas", event.payload.session_id == host.scope.session,

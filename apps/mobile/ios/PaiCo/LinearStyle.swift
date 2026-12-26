@@ -842,19 +842,8 @@ struct WorkspaceSearchField: View {
 }
 
 struct WorkspaceUnavailable: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-
     var body: some View {
-        if state.busy || state.loading {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ContentUnavailableView {
-                Label(p.text("无法加载", "Couldn't load"), systemImage: "wifi.exclamationmark")
-            } actions: {
-                Button(p.text("重试", "Retry")) { Task { await state.refresh() } }
-            }
-        }
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

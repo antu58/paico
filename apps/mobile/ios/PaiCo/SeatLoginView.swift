@@ -41,12 +41,12 @@ struct SeatLoginView: View {
                 VStack(spacing: 18) {
                     if state.busy { ProgressView() }
                     else {
-                        Button(p.text("重试", "Retry")) {
-                            Task {
-                                if state.admission.phase == .checking { await state.refresh() }
+                        ProgressView()
+                            .recoveringRead(id: state.admission.epoch) {
+                                if state.admission.phase == .checking { await state.refresh(automatic: true) }
                                 else { await state.refreshSeat(epoch: state.admission.epoch) }
+                                return state.admission.snapshot?.complete == true
                             }
-                        }
                         if state.admission.snapshot?.attempt != nil { cancelButton }
                         else { Button(p.text("退出登录", "Sign out")) { Task { await state.signOut() } } }
                     }

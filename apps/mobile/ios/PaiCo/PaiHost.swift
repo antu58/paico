@@ -114,8 +114,7 @@ struct HostInformation: View {
                     .accessibilityIdentifier("host-chat-model")
                 }
             } else if hosts.readFailed {
-                Button(p.text("重试", "Retry")) { Task { try? await state.refreshHosts() } }
-                    .frame(minHeight: 44).disabled(hosts.checking && hosts.deviceDisplay == nil)
+                ProgressView()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

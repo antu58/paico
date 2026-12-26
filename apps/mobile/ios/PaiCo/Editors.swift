@@ -9,7 +9,6 @@ struct AddSkillSheet: View {
     @State private var mode = Mode.recommended
     @StateObject private var customDraft = SkillEditorDraft(skill: Skill(), content: "")
     @State private var search = ""
-    @State private var loading = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,7 +48,7 @@ struct AddSkillSheet: View {
             RecommendedSkillDetail(id: id)
         }
         .skiffSheetNavigation()
-        .task { await reloadCatalog() }
+        .recoveringRead(id: state.workspace.account?.user_id) { await state.loadRecommendedSkills() }
         .presentationDetents([.large])
         .interactiveDismissDisabled(state.busy)
     }
@@ -66,8 +65,7 @@ struct AddSkillSheet: View {
 
             if !state.recommendedSkillsLoaded {
                 CenteredPanel {
-                    if loading { ProgressView().tint(SkiffTheme.muted) }
-                    else { SkiffSecondaryButton(title: p.text("重新加载", "Reload"), compact: true) { Task { await reloadCatalog() } } }
+                    ProgressView().tint(SkiffTheme.muted)
                 }
             } else {
                 let matches = state.recommendedSkills.filter { $0.matches(search) }
@@ -112,23 +110,15 @@ struct AddSkillSheet: View {
                         }
                         .padding(16)
                     }
-                    .refreshable { await reloadCatalog() }
                 }
             }
         }
-    }
-
-    private func reloadCatalog() async {
-        loading = true
-        await state.loadRecommendedSkills()
-        loading = false
     }
 }
 
 struct RecommendedSkillsHome: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @State private var loading = true
     @State private var search = ""
     var query: String? = nil
     var embeddedHeaderHidden = false
@@ -146,8 +136,7 @@ struct RecommendedSkillsHome: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(SkiffTheme.canvas)
-        .task { await reload() }
-        .refreshable { await reload() }
+        .recoveringRead(id: state.workspace.account?.user_id) { await state.loadRecommendedSkills() }
     }
 
     private var catalog: some View {
@@ -163,11 +152,7 @@ struct RecommendedSkillsHome: View {
                             SkiffSectionHeader(p.text("平台推荐技能", "Recommended skills"))
                         }
                         if !state.recommendedSkillsLoaded {
-                            if loading {
-                                HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 32)
-                            } else {
-                                SkiffSecondaryButton(title: p.text("重新加载", "Reload"), compact: true) { Task { await reload() } }
-                            }
+                            HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 32)
                         } else {
                             let items = state.recommendedSkills.filter { $0.matches(query ?? search) }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
@@ -197,11 +182,6 @@ struct RecommendedSkillsHome: View {
                 }
             }
         }
-    }
-    private func reload() async {
-        loading = true
-        await state.loadRecommendedSkills()
-        loading = false
     }
 }
 
@@ -265,7 +245,6 @@ private struct RecommendedSkillDetail: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     let id: String
-    @State private var loaded = false
     private var item: RecommendedSkill? { state.recommendedSkills.first { $0.id == id } }
 
     var body: some View {
@@ -284,12 +263,8 @@ private struct RecommendedSkillDetail: View {
                                 if let content = item.content {
                                     MarkdownText(content: content, reading: true)
                                         .accessibilityIdentifier("skiff-recommended-content")
-                                } else if state.busy {
+                                } else {
                                     ProgressView().tint(SkiffTheme.muted)
-                                } else if !loaded {
-                                    SkiffSecondaryButton(title: p.text("重新加载", "Reload"), compact: true) {
-                                        Task { loaded = await state.loadRecommendedSkill(id) }
-                                    }
                                 }
                             }
                         }
@@ -314,7 +289,7 @@ private struct RecommendedSkillDetail: View {
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .task { loaded = await state.loadRecommendedSkill(id) }
+        .recoveringRead(id: id) { await state.loadRecommendedSkill(id) }
     }
 }
 
@@ -521,7 +496,6 @@ private struct SkillReferenceReader: View {
     let file: SkillReference
     @State private var content: String?
     @State private var loading = true
-    @State private var attempt = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -544,10 +518,7 @@ private struct SkillReferenceReader: View {
                     CenteredPanel { ProgressView().tint(SkiffTheme.muted) }
                 } else {
                     SkiffEmptyState(title: p.text("暂时无法查看文件", "File unavailable"),
-                                    subtitle: p.text("请检查网络连接后重试。", "Check your connection and try again."),
-                                    symbol: "doc") {
-                        SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { attempt += 1 }
-                    }
+                                    symbol: "doc")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -562,10 +533,11 @@ private struct SkillReferenceReader: View {
             }
         }
         .skiffSheetNavigation()
-        .task(id: attempt) {
-            loading = true
-            defer { loading = false }
-            content = try? await state.loadSkillReference(skillID: skillID, path: file.path)
+        .recoveringRead(id: file.path) {
+            defer { if !Task.isCancelled { loading = false } }
+            let value = try await state.loadSkillReference(skillID: skillID, path: file.path)
+            if !Task.isCancelled { content = value }
+            return true
         }
     }
 }

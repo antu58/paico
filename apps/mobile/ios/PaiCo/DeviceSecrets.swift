@@ -83,8 +83,15 @@ struct DeviceSecret: Decodable, Equatable {
         case .denied, .offline: clear()
         case .pending: break
         case .live:
-            guard rows == nil, task == nil, failure == nil else { return }
-            start { self.rows = try await self.list() }
+            guard rows == nil, task == nil, failure == nil || failure == .load else { return }
+            start {
+                let error = await recoverRead {
+                    guard self.access == .live else { return true }
+                    self.rows = try await self.list()
+                    return true
+                }
+                if let error { throw error }
+            }
         }
     }
 

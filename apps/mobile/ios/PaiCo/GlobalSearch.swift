@@ -421,7 +421,7 @@ struct GlobalSearchContent: View {
             if let id = request.botID, !members.contains(id) { search.request.botID = nil }
             if let id = draft.botID, !members.contains(id) { draft.botID = nil }
         }
-        .task(id: job) { await load(job) }
+        .recoveringRead(id: job) { try await load(job); return true }
         .task(id: opening) {
             guard !Task.isCancelled, let selection = opening, selection.job == job else { return }
             do {
@@ -576,9 +576,7 @@ struct GlobalSearchContent: View {
                     .overlay { if opening != nil { ProgressView() } }
             }
         } else {
-            SkiffEmptyState(title: p.text("搜索失败", "Search failed"), symbol: "exclamationmark.circle") {
-                SkiffSecondaryButton(title: p.text("重试", "Retry"), compact: true) { retry += 1 }
-            }
+            SkiffEmptyState(title: p.text("搜索失败", "Search failed"), symbol: "exclamationmark.circle")
         }
     }
 
@@ -712,18 +710,19 @@ struct GlobalSearchContent: View {
         }
     }
 
-    private func load(_ job: Job) async {
+    private func load(_ job: Job) async throws {
         guard !Task.isCancelled, job == self.job else { return }
         if responseJob != job { result = nil; responseJob = nil }
         guard job.request.valid else { return }
         do {
-            try await Task.sleep(for: .milliseconds(230))
+            try await Task.sleep(for: .milliseconds(110))
             let response = try await state.searchWorkspace(job.request)
             guard !Task.isCancelled, job == self.job else { return }
             result = response
         } catch {
             guard !Task.isCancelled, job == self.job else { return }
-            result = nil
+            responseJob = job
+            throw error
         }
         responseJob = job
     }

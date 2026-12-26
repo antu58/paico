@@ -1319,7 +1319,7 @@ final class MobileExperienceTests: XCTestCase {
         XCTAssertEqual(app.workspace.cursor, "initial")
         XCTAssertFalse(app.deviceRemoved)
         lock.withLock { resumeBell }?()
-        await notificationRequest.value
+        _ = await notificationRequest.value
         XCTAssertTrue(app.workspace.notifications.isEmpty, "An older bell response cannot overwrite the snapshot")
         lock.withLock { resumeTransfers }?()
         await load.value
@@ -8395,7 +8395,9 @@ final class PaiCoTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(1800))
         func expectImmediateRecovery(_ recover: () async -> Void) async throws {
             let before = lock.withLock { (streams, snapshots) }
+            let revision = app.recoveryRevision
             await recover()
+            XCTAssertGreaterThan(app.recoveryRevision, revision)
             let deadline = Date.now.addingTimeInterval(1)
             while Date.now < deadline {
                 if lock.withLock({ streams > before.0 && snapshots > before.1 }),
