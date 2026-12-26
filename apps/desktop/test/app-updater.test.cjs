@@ -308,6 +308,8 @@ test("a translocated macOS app only reveals the verified download", { skip: proc
   assert.deepEqual(readFileSync(zip), fixture);
 });
 
+const targetRunner={instance:build,draining:false,socket:{writable:true}};
+
 test("checks only notify; only an explicit current-connection trigger starts a remote download", async t => {
   const {NodeUpdate} = require("../dist/node-update");
   const gen = "a".repeat(32), other = "b".repeat(32);
@@ -321,7 +323,7 @@ test("checks only notify; only an explicit current-connection trigger starts a r
   const done = Promise.withResolvers();
   const bridge = new NodeUpdate(line => done.resolve(JSON.parse(line)), () => true);
   bridge.updater = updater;
-  bridge.receive("SKIFF_UPDATE registered " + gen);
+  bridge.receive("SKIFF_UPDATE registered " + gen,targetRunner,build);
   bridge.receive("SKIFF_UPDATE trigger " + other);
   await updater.check();
   await updater.check();
@@ -338,12 +340,12 @@ test("installation keeps a live generation without waiting for idle; reconnect i
   const {NodeUpdate}=require("../dist/node-update");
   const sent=[],bridge=new NodeUpdate(line=>sent.push(JSON.parse(line)),()=>true);
   const gen="a".repeat(32),other="b".repeat(32);
-  bridge.receive("SKIFF_UPDATE registered "+gen);
+  bridge.receive("SKIFF_UPDATE registered "+gen,targetRunner,build);
   bridge.publish({status:"downloading",progress:0});
   assert.equal(bridge.waitForNode(),true);
   assert.equal(sent.some(m=>m.update_status==="draining"),false);
   bridge.receive("SKIFF_UPDATE disconnected "+gen);
-  bridge.receive("SKIFF_UPDATE registered "+other);
+  bridge.receive("SKIFF_UPDATE registered "+other,targetRunner,build);
   assert.throws(()=>bridge.waitForNode(),/disconnected/);
 });
 
@@ -358,7 +360,7 @@ test("remote check ignores a dismissed banner but cannot install a cached releas
   assert.equal(updater.verifiedZip,undefined);
 });
 
-for (const mode of ["success", "move failure", "launch failure", "unhealthy", "timeout"]) {
+for (const mode of ["success", "move failure", "launch failure", "unhealthy", "timeout", "long drain", "late registration"]) {
   test(`macOS helper: 1.0.2 (8) -> (12), ${mode}`, { skip: process.platform === "win32" }, t => {
     const root = temporary(t), stage = join(root, "stage"), download = join(root, "download");
     const target = join(root, "派派协作.app"), source = join(stage, "new.app");
@@ -376,10 +378,23 @@ for (const mode of ["success", "move failure", "launch failure", "unhealthy", "t
     if (mode === "success") executable(source, 'echo "$$" > "$STAGE/healthy"; sleep 0.5');
     if (mode === "unhealthy") executable(source, "exit 1");
     if (mode === "timeout") executable(source, "exec sleep 5");
-    const result = spawnSync("/bin/sh", ["-c", macHelper.replace("-lt 450", "-lt 5"), "update", "99999999", target, source, stage, download, "test"], {
+    let helper=macHelper.replace("-lt 450", "-lt 5");
+    if (mode === "long drain" || mode === "late registration") {
+      executable(source, "while test -d \"$STAGE\"; do sleep 0.1; done");
+      // Advance the real helper loop one 200 ms tick at a time, with no wall-clock wait.
+      helper=macHelper.replace("sleep 0.2; i=$((i+1))\n    done", `
+        test -f "$backup/version" || exit 2
+        i=$((i+1))
+        echo "$i" > "$STAGE/../ticks"
+        if [ "$i" = 449 ] && [ "${mode}" = "late registration" ]; then echo "$child" > "$stage/healthy"; fi
+      done`);
+    }
+    const result = spawnSync("/bin/sh", ["-c", helper, "update", "99999999", target, source, stage, download, "test"], {
       env: { PATH: "/usr/bin:/bin", STAGE:stage },
     });
-    const ok = mode === "success";
+    if (mode==="long drain" || mode==="late registration")
+      assert.equal(Number(readFileSync(join(root,"ticks"))),mode==="long drain"?450:449);
+    const ok = mode === "success" || mode==="late registration";
     assert.equal(result.status === 0, ok, result.stderr.toString());
     assert.deepEqual(JSON.parse(readFileSync(join(target, "version"))), ok ? build : current);
     assert.ok(!existsSync(stage) && !existsSync(download));
@@ -421,4 +436,25 @@ test("Windows accepts flat or wrapped programs with the correct runner and versi
   assert.match(windowsHelper, /\$_\.Path -eq \$runner/);
   assert.match(windowsHelper, /catch \{[\s\S]*\$backup -Force \| Move-Item -Destination \$target/);
   assert.doesNotMatch(windowsHelper, /APPDATA|Remove-Item -LiteralPath \$target/i);
+});
+
+test("only a registered target runner can release the update backup", t => {
+  const {NodeUpdate}=require("../dist/node-update");
+  const bridge=new NodeUpdate(()=>{},()=>true);
+  const gen="a".repeat(32), registered="SKIFF_UPDATE registered "+gen;
+  const target=targetRunner;
+  for (const runner of [
+    {...target,socket:{writable:false}},
+    {...target,revoked:true},
+    {...target,draining:true},
+    {...target,instance:{...build,version:"1.0.1"},draining:true},
+    {...target,instance:{...build,version:"1.0.1"},draining:false},
+    {...target,instance:current,draining:false},
+  ]) assert.ok(!bridge.receive(registered,runner,build));
+  assert.ok(!bridge.receive("SKIFF_UPDATE registered ",target,build));
+  assert.ok(!bridge.receive("SKIFF_UPDATE disconnected "+gen,target,build));
+  assert.equal(bridge.receive(registered,target,build),true);
+  bridge.receive("SKIFF_UPDATE disconnected "+gen);
+  assert.throws(()=>bridge.waitForNode(),/disconnected/);
+  assert.equal(bridge.receive("SKIFF_UPDATE registered "+"b".repeat(32),target,build),true);
 });

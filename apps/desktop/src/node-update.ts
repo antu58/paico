@@ -1,3 +1,5 @@
+import { sameBuild, type Runner } from "./runner-lifecycle";
+import type { Build } from "./app-install";
 import type { AppUpdater } from "./app-updater";
 import type { UpdateState } from "../../web/src/update-state";
 
@@ -13,12 +15,14 @@ export class NodeUpdate {
     if (this.connection) this.write(JSON.stringify({ connection_id:this.connection, update_status }) + "\n");
   }
 
-  receive(line: string) {
+  receive(line: string, runner: Runner, target: Build) {
     const [,event,connection] = line.split(" ");
     if (!/^[a-f0-9]{32}$/.test(connection)) return;
     if (event === "registered") {
       this.disconnect();
+      if (runner.draining || runner.revoked || !runner.socket.writable || !sameBuild(runner.instance,target)) return;
       this.connection = connection;
+      if (process.env.PAICO_HEALTH_STAGE && process.env.PAICO_WAIT_NODE === "1") this.send("current");
       return true;
     }
     if (this.connection !== connection) return;

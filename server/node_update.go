@@ -76,12 +76,15 @@ func (a *app) updateBusy(ctx context.Context, t *sql.Tx, user, node string) bool
 	return false
 }
 
-func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string) {
-	var name, gen, status string
-	var supported bool
-	err := t.QueryRowContext(ctx, `SELECT coalesce(nullif(alias,''),name),connection_id,coalesce(metrics->>'update_status',''),
+func updateState(ctx context.Context, t *sql.Tx, p actor, node string) (name, gen, status string, supported bool, err error) {
+	err = t.QueryRowContext(ctx, `SELECT coalesce(nullif(alias,''),name),connection_id,coalesce(metrics->>'update_status',''),
  coalesce(metrics#>>'{node_update,self_update}'='true',false)
  FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND device_type IN ('desktop','server')`, p.UserID, node, p.Subject).Scan(&name, &gen, &status, &supported)
+	return
+}
+
+func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string) {
+	name, gen, status, supported, err := updateState(ctx, t, p, node)
 	require(err != sql.ErrNoRows, 409, "device offline or unavailable")
 	must(err)
 	require(supported, 409, "UNSUPPORTED: 此设备不支持远程更新，请在设备上手动更新")
@@ -161,19 +164,28 @@ func setUpdateStatus(ctx context.Context, t *sql.Tx, user, node string, n *nodeC
 	changed(ctx, t, `UPDATE agent_nodes SET metrics=jsonb_set(metrics,'{update_status}',to_jsonb($4::text)) WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online`, user, node, n.generation, status)
 }
 
-func (a *app) updateProgress(ctx context.Context, user, node string, n *nodeConn, m protocol.Message) {
+func (a *app) updateProgress(ctx context.Context, p actor, node string, n *nodeConn, m protocol.Message) {
 	switch m.Status {
 	case "checking", "downloading", "verifying", "draining", "installing", "current", "failed":
 	default:
 		return
 	}
+	user := p.UserID
 	idle := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		if !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND metrics#>>'{node_update,self_update}'='true'`, user, node, n.generation) {
+		_, gen, status, supported, err := updateState(ctx, t, p, node)
+		if err == sql.ErrNoRows {
 			return
 		}
-		setUpdateStatus(ctx, t, user, node, n, m.Status)
+		must(err)
+		if !supported || gen != n.generation {
+			return
+		}
+		// Parent EOF keeps requesting idle after the install handoff.
+		if status != "installing" {
+			setUpdateStatus(ctx, t, user, node, n, m.Status)
+		}
 		idle = m.Status == "draining" && !a.updateBusy(ctx, t, user, node)
 	})
 	if idle {

@@ -7,7 +7,13 @@ import { join, sep } from "node:path";
 import { createInterface, type Interface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Instance = { pid:number; hash:string; binding:string; profile:string; key:string; address:string };
+import type { Build } from "./app-install";
+
+export function sameBuild(instance:Build, target:Build) {
+  return instance.version === target.version && instance.build_number === target.build_number;
+}
+
+type Instance = Build & { pid:number; hash:string; binding:string; profile:string; key:string; address:string };
 type Health = { busy:boolean; draining:boolean; generation?:string };
 export type Runner = { socket:Socket; lines:Interface; instance:Instance; health:Health; draining:boolean; revoked?:boolean };
 
@@ -99,7 +105,7 @@ export async function quitRunner(data:string) {
 }
 
 export async function openRunner(data:string, binary:string, configPath:string, env:NodeJS.ProcessEnv):Promise<Runner> {
-  const {server,user_id,node_id}=JSON.parse(readFileSync(configPath,"utf8"));
+  const {server,user_id,node_id,client_version,build_number=0}=JSON.parse(readFileSync(configPath,"utf8"));
   const binding = digest([server,user_id,node_id].join("\0"));
   const hash = digest(readFileSync(binary));
   const prior = await attach(data);
@@ -107,7 +113,7 @@ export async function openRunner(data:string, binary:string, configPath:string, 
     if (prior.instance.binding !== binding) await stopInstance(data,prior);
     else {
       prior.socket.write(JSON.stringify({token:env.SKIFF_TOKEN})+"\n");
-      if (prior.instance.hash === hash || prior.draining) return prior;
+      if (prior.draining || prior.instance.hash === hash && sameBuild(prior.instance,{version:client_version,build_number})) return prior;
       prior.draining=true;
       prior.socket.write('{"control":"drain"}\n');
       // A job may have arrived between the health snapshot and the fence.

@@ -437,7 +437,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		case "update_status":
 			if caps.DeviceType == "desktop" {
-				a.updateProgress(ctx, p.UserID, nid, n, m)
+				a.updateProgress(ctx, p, nid, n, m)
 			}
 		case protocol.CodexResetCreditsResult:
 			a.forwardCodexResetResult(ctx, p.UserID, nid, n, m)

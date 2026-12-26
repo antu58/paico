@@ -368,11 +368,11 @@ async function startRunner() {
   runnerChanged();
   nodeUpdate.disconnect();
   runnerMessage = runner.draining ? "引擎待当前任务完成后自动切换" : "本机设备已启动。";
-  if (runner.health.generation) {
-    nodeUpdate.receive("SKIFF_UPDATE registered "+runner.health.generation);
-    if (!runner.draining && process.env.PAICO_WAIT_NODE === "1") child.write(JSON.stringify({connection_id:runner.health.generation,update_status:"current"})+"\n");
+  const receiveUpdate = (line:string) => {
+    if (runner !== active || quitting || activeConfig !== runnerConfig || !nodeUpdate.receive(line,active,desktopBuild)) return;
     updateHealthy(true);
-  }
+  };
+  if (active.health.generation) receiveUpdate("SKIFF_UPDATE registered "+active.health.generation);
   runner.lines.on("line",line=>{
     if (line==="SKIFF_REVOKED" && runner===active && activeConfig===runnerConfig && authStore.publicSession()?.token===activeConfig.token) {
       active.revoked=true;
@@ -380,7 +380,7 @@ async function startRunner() {
       return;
     }
     if (line.startsWith("SKIFF_UPDATE ")) {
-      if (runner?.socket === child && nodeUpdate.receive(line)) updateHealthy(true);
+      receiveUpdate(line);
       return;
     }
     if (line.startsWith("SKIFF_TOOLBOX ")) {

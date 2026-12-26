@@ -106,7 +106,7 @@ func TestNodeUpdateHTTP(t *testing.T) {
 	check(post(owner, "desk", ""))
 }
 
-func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
+func updateSocket(t *testing.T) (*collaborationFixture, func(string) *websocket.Conn) {
 	f := newCollaborationFixture(t)
 	if f.a.nodes == nil {
 		f.a.nodes = map[string]*nodeConn{}
@@ -114,7 +114,7 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, f.p)))
 	})))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	connect := func(version string) *websocket.Conn {
 		ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1), nil)
 		must(err)
@@ -122,6 +122,41 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 		readHostRegistration(t, ws)
 		return ws
 	}
+	return f, connect
+}
+
+func TestNodeUpdateOrdering(t *testing.T) {
+	for _, order := range [][]string{{"draining", "installing"}, {"installing", "draining"}} {
+		for result, version := range map[string]string{"updated": "1.0.2", "rolled_back": "1.0.0"} {
+			t.Run(order[0]+"/"+result, func(t *testing.T) {
+				f, connect := updateSocket(t)
+				ws := connect("1.0.0")
+				defer ws.Close()
+				for _, status := range order {
+					must(ws.WriteJSON(protocol.Message{Type: "update_status", Status: status, RequestID: f.turn}))
+					if status == "draining" {
+						if m := readAgentProbeFrame(t, ws); m.Type != "update_idle" || m.RequestID != f.turn {
+							t.Fatal("lost drain acknowledgement")
+						}
+					}
+				}
+				must(ws.WriteJSON(protocol.Message{Type: "heartbeat"}))
+				if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+					t.Fatal("missing heartbeat")
+				}
+				if !exists(f.ctx, f.a.db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND metrics->>'update_status'='installing'`, f.p.UserID) {
+					t.Error("installing overwritten")
+				}
+				next := connect(version)
+				defer next.Close()
+				f.fact(`SELECT FROM agent_nodes WHERE user_id=$1 AND id='desk' AND metrics#>>'{node_update,result}'=$2`, f.p.UserID, result)
+			})
+		}
+	}
+}
+
+func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
+	f, connect := updateSocket(t)
 	ws := connect("1.0.0")
 	defer ws.Close()
 	// A stored opt-in from an old server must not authorize even an idle restart.

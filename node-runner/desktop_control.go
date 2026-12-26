@@ -31,14 +31,15 @@ func (t *tokenSource) output() io.Writer {
 }
 
 type desktopInstance struct {
-	PID     int    `json:"pid"`
-	Version string `json:"version"`
-	Hash    string `json:"hash"`
-	Binding string `json:"binding"`
-	Profile string `json:"profile"`
-	Address string `json:"address"`
-	Started int64  `json:"started"`
-	Key     string `json:"key"`
+	PID         int    `json:"pid"`
+	Version     string `json:"version"`
+	BuildNumber int    `json:"build_number"`
+	Hash        string `json:"hash"`
+	Binding     string `json:"binding"`
+	Profile     string `json:"profile"`
+	Address     string `json:"address"`
+	Started     int64  `json:"started"`
+	Key         string `json:"key"`
 }
 
 type desktopControl struct {
@@ -81,7 +82,7 @@ func listenDesktop(t *tokenSource, cancel context.CancelFunc) (*desktopControl, 
 	key := make([]byte, 32)
 	rand.Read(key)
 	state := desktopInstance{
-		PID: os.Getpid(), Version: c.ClientVersion, Hash: hash(binary),
+		PID: os.Getpid(), Version: c.ClientVersion, BuildNumber: c.BuildNumber, Hash: hash(binary),
 		Binding: hash([]byte(c.Server + "\x00" + c.UserID + "\x00" + c.NodeID)),
 		Profile: hash([]byte(filepath.ToSlash(data))), Address: ctrl.listener.Addr().String(),
 		Started: time.Now().UnixMilli(), Key: hex.EncodeToString(key),
