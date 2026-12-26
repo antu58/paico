@@ -125,7 +125,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 定时任务
 
-用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入固定双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。
+用户改语言只切换内置技能的打包版本，保留挂载关系、个人副本和既有会话内容。推送服务与通知服务配套部署；无个人语言时，通知服务通过 `template_vars` 传入双语标题和正文，推送服务按设备挑选后才调用供应商，不下发备选文案。
 
 新建任务按显式 `timezone`、最近同步的设备系统时区、部署默认依次选用时区。已保存任务保留原时区。夜间整理按最近同步的时区或部署默认计算。
 
@@ -569,7 +569,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | transfer.updated / transfer.signal | transfer | 内存会话创建、状态、字节进度和信令可读；source_node_id、target_node_id、file_name、status、file_size、bytes_transferred |
 | worker.updated / item.updated / skill.updated / connector.updated | worker / item / skill / connector | 工作台其他持久变更 |
 
-持久化变更 payload 含 operation（insert/update/delete），不包含凭据、消息正文、文件系统路径或完整业务对象。多个行同事务变更可能产生多个事件；客户端合并失效通知并读取局部权威快照。对话临时分片是单独的显式启用事件，不属于持久化变更。
+除 `notice.ready` 携带脱敏提醒外，持久化变更 payload 含 operation（insert/update/delete），不包含凭据、消息正文、文件系统路径或完整业务对象。多个行同事务变更可能产生多个事件；客户端合并失效通知并读取局部权威快照。对话临时分片是单独的显式启用事件，不属于持久化变更。
 
 ## 本机验证
 
@@ -599,7 +599,7 @@ python3 tests/run.py ui/notifications/verify_notifications_browser.py
 
 ## 离线消息推送
 
-`notification_intents` 是 App 和本地提醒的共同依据。只有新建可操作待决卡、主人可见且已提交的非空派派消息进入判定。按账号、会话和逻辑轮去重，卡优先，实时阻塞审批不等轮次结束。Redis 唤醒与数据库补扫共用行锁认领，发送前核实版本、有效期和会话。移动推送与桌面 SSE 分开记账，按 `notice_id` 幂等，TTL 3600 秒。摘要限安全派派名和固定本地化文案，点击进入 `skiff://bot/{bot}/session/{session}`。无推送服务时保留 SSE。
+`notification_intents` 是 App 和本地提醒的共同依据。只有新建可操作待决卡、主人可见且已提交的非空派派消息进入判定。按账号、会话和逻辑轮去重，卡优先，实时阻塞审批不等轮次结束。Redis 唤醒与数据库补扫共用行锁认领，发送前核实版本、有效期和会话。移动推送与桌面 SSE 分开记账，按 `notice_id` 幂等，TTL 3600 秒。标题沿用安全派派名，消息使用[脱敏摘要](../docs/okf/services/工作台事件广播与通知服务.md#离线消息推送)，待决卡保留本地化提示，点击进入 `skiff://bot/{bot}/session/{session}`。无推送服务时保留 SSE。
 
 SSE 请求头 `X-Skiff-View: installation:scene:generation` 使用三个 32 位小写十六进制标识；`X-Skiff-Notification-Features` 可声明 `notice-v1` 以补收最近 30 秒的有效提醒。仅有效连接可续约。手机前台未锁屏，或 Web / 桌面窗口聚焦可见且最近 60 秒有交互，正在看同一会话才静默。静默的卡创建满两分钟仍待决时只补推手机一次。详见[四端契约](../docs/okf/services/工作台事件广播与通知服务.md#离线消息推送)。
 

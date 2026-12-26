@@ -299,6 +299,7 @@ func noticeTestDB(t *testing.T) *sql.DB {
 
 // Simulate the database clock rather than sleeping through a fallback.
 func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
+	t.Setenv("PAICO_DEFAULT_LOCALE", "zh-CN")
 	db := noticeTestDB(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
@@ -370,7 +371,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	if err := db.QueryRow("SELECT notice_id FROM notification_intents WHERE message_id='ordinary'").Scan(&notice); err != nil {
 		t.Fatal(err)
 	}
-	if n, err = resolvePush(ctx, db, pushCandidate{user: "user", id: notice, resourceID: "two"}); err != nil || !n.message || n.id != notice {
+	if n, err = resolvePush(ctx, db, pushCandidate{user: "user", id: notice, resourceID: "two"}); err != nil || !n.message || n.id != notice || n.body != "visible" {
 		t.Fatal("missing chat push", err)
 	}
 	check("event_outbox WHERE type='notice.ready'", 2)
@@ -388,6 +389,19 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 		t.Fatal("expired notice replayed")
 	}
 	check("event_outbox WHERE type='notice.ready'", 2)
+
+	exec(`INSERT INTO session_messages(id,session_id,role,content,thinking,attachment_count,turn_id)
+ VALUES('photo','two','assistant','','internal',1,'album');
+ INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
+ VALUES('pic','user','bot','two','photo','object','batch','upload','private.png','image/png',1,'image');
+ UPDATE notification_intents SET due_at=now() WHERE message_id='photo'`)
+	if err = db.QueryRow("SELECT notice_id FROM notification_intents WHERE message_id='photo'").Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+	n, err = resolvePush(ctx, db, pushCandidate{user: "user", id: notice, resourceID: "two"})
+	if err != nil || n.body != "[图片]" || pushRequest(pushCandidate{}, n, "fixture").TemplateVars["locale.en.body"] != "[Image]" {
+		t.Fatal("attachment preview", err)
+	}
 }
 
 type countedPush struct{ calls int }
@@ -532,4 +546,25 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 func mustPayload(id string) []byte {
 	b, _ := json.Marshal(map[string]any{"decision_status": "pending", "decision_id": id, "revision": 1})
 	return b
+}
+
+func TestNotificationSummary(t *testing.T) {
+	t.Setenv("PAICO_DEFAULT_LOCALE", "zh-CN")
+	const fallback = "收到一条新消息。"
+	long := strings.Repeat("好", 58) + "👩🏽‍💻"
+	for _, tc := range []struct{ content, kind, want string }{
+		{"周报已整理好。", "", "周报已整理好。"},
+		{"\n## **周报**   [已完成](https://example.test) 🎉\n\n第二段", "", "周报 已完成 🎉"},
+		{long + "继续", "", long + "…"},
+		{"  ", "image", "[图片]"}, {"", "file", "[文件]"}, {"  ", "", fallback},
+		{"验证码 123456", "", fallback}, {"Bearer synthetic", "", fallback}, {"**API_Key**: synthetic", "", fallback},
+		{"<think>hidden</think>", "", fallback}, {"```json\n{}\n```", "", fallback}, {"查看 /tmp/fixture", "", fallback},
+	} {
+		n := pushNotice{kind: tc.kind}
+		n.prepare("小派", tc.content, "")
+		req := pushRequest(pushCandidate{}, n, "fixture")
+		if req.Title != "小派" || req.Body != tc.want || req.TemplateVars["locale.zh.body"] != tc.want || !strings.Contains(string(n.desktopPayload()), tc.want) {
+			t.Errorf("got %q want %q", req.Body, tc.want)
+		}
+	}
 }

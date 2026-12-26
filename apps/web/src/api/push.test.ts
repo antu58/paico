@@ -10,6 +10,7 @@ describe("push integration",()=>{
   it("routes only a server notice without relying on cached messages",()=>{
     const event:WorkspaceEvent={event_id:"1",type:"notice.ready",resource_type:"session",resource_id:"s",user_id:"account",occurred_at:"",
       payload:{notice_id:"a".repeat(32),session_id:"s",bot_id:"b",title:"PaiCo",body:"A decision needs your attention."}};
+    expect(eventPush({...event,payload:{...event.payload,title:"小派",body:"周报已整理好。"}},{} as Workspace,false)).toMatchObject({title:"小派",body:"周报已整理好。",deepLink:"skiff://bot/b/session/s"});
     expect(eventPush(event,{} as Workspace,true)).toMatchObject({tag:"a".repeat(32),deepLink:"skiff://bot/b/session/s"});
     expect(eventPush({...event,resource_id:"wrong"},{} as Workspace,true)).toBeUndefined();
     for(const type of ["question.updated","worker.updated","toast","collaboration.updated","notification.created","connector.updated"])

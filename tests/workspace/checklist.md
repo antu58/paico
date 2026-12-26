@@ -4,6 +4,7 @@
 
 本清单覆盖跨端共通的工作台同步、首派创建、通知语义与事件总线契约；四端 UI 与平台交互差异见分端清单。
 
+- [自动] `TestNotificationSummary`、`TestNoticeGroupingAndTwoMinuteFallback` 校验首段、Markdown、中文与组合 emoji 截断、图片和文件、空白与敏感信息回退，推送、桌面和重连摘要一致，待决卡优先。
 - [自动] `tests/workspace/api/check_contract.py` 离线校验事件主题、版本与契约声明一致，无漂移。
 - [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、秘书删除保护及账号隔离。
 - [自动] `TestPaiUpdateProfile`、`TestHostValidationRoutes`、`TestToolGrantCeiling`：仅主人工作台直发可更新当前派派人设或简介，未传字段保留，净变更只递增一次版本并产生 `bot.updated`；拒绝指定派派、空值、超长和明文凭据，参数错误返回 `INVALID_ARGUMENT` 和可纠正的原因，凭据命中 `unsafe_profile`，不回显正文。

@@ -1417,7 +1417,7 @@ final class MobileExperienceTests: XCTestCase {
         let click = expectation(description: "Notification completion on main before auth restore")
         let linkA = "skiff://bot/\(HostExample.bot)/session/a"
         DispatchQueue.global().async {
-            delegate.completeNotificationClick(userInfo: ["data": ["deep_link": linkA]],
+            delegate.completeNotificationClick(userInfo: ["aps": ["alert": ["title": "小派", "body": "周报已整理好。"]], "data": ["deep_link": linkA]],
                                                actionIdentifier: UNNotificationDefaultActionIdentifier) {
                 XCTAssertTrue(Thread.isMainThread)
                 click.fulfill()

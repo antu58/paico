@@ -124,10 +124,17 @@ func candidate(e eventbus.Event) (pushCandidate, bool) {
 
 type pushNotice struct {
 	title, body, bot, session, dedup, id, name string
+	summary, kind                              string
 	count                                      int
 	message                                    bool
 	deviceLocale                               bool
 }
+
+const noticeFields = `m.id IS NOT NULL,coalesce(m.content,''),
+ coalesce((SELECT min(a.kind) FROM session_attachments a WHERE m.attachment_count>0
+ AND a.user_id=n.user_id AND a.session_id=s.id AND a.message_id=m.id AND NOT a.deleting),'')`
+const noticeMessageJoin = ` LEFT JOIN session_messages m ON m.id=n.message_id AND m.session_id=s.id
+ AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted AND NOT m.webhook_origin `
 
 // The event is a wake-up only. Lock before checking the current revision,
 // audience and view; the independent desktop outbox commits with this verdict.
@@ -137,7 +144,7 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
 		return n, err
 	}
 	defer tx.Rollback()
-	var preferred, name string
+	var preferred, name, content string
 	var visible, fallback, desktop, message bool
 	err = tx.QueryRowContext(ctx, `SELECT n.notice_id,s.bot_id,s.id,coalesce(u.preferred_locale,''),b.name,
     EXISTS (SELECT FROM notification_views v WHERE v.user_id=n.user_id AND v.visible_session_id=s.id
@@ -145,15 +152,15 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
     n.suppressed_at IS NOT NULL,n.desktop_at IS NOT NULL,
     (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id
        AND d.status='pending' AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())),
-    EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted),
+    `+noticeFields+`,
     'notice:'||n.notice_id
    FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
-   JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+   `+noticeMessageJoin+` JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
    JOIN users u ON u.id=s.user_id
    WHERE n.user_id=$1 AND s.id=$2 AND (($3='' AND n.notice_id=$4) OR n.decisions->>$3=$5)
     AND (($6::timestamptz IS NULL AND n.due_at<=clock_timestamp()) OR n.due_at=$6) AND n.created_at>now()-interval '1 hour'
     AND n.pushed_at IS NULL AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND u.deleted_at IS NULL
-   FOR UPDATE OF n SKIP LOCKED`, c.user, c.resourceID, c.decision, c.id, fmt.Sprint(c.revision), c.lease).Scan(&n.id, &n.bot, &n.session, &preferred, &name, &visible, &fallback, &desktop, &n.count, &message, &n.dedup)
+   FOR UPDATE OF n SKIP LOCKED`, c.user, c.resourceID, c.decision, c.id, fmt.Sprint(c.revision), c.lease).Scan(&n.id, &n.bot, &n.session, &preferred, &name, &visible, &fallback, &desktop, &n.count, &message, &content, &n.kind, &n.dedup)
 	if err != nil {
 		return n, err
 	}
@@ -170,12 +177,7 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
 		}
 		return n, sql.ErrNoRows
 	}
-	n.message = n.count == 0
-	if safeName.MatchString(name) {
-		n.name = name
-	}
-	n.title, n.body = n.copy(preferred)
-	n.deviceLocale = preferred == ""
+	n.prepare(name, content, preferred)
 	var eventID *int64
 	if !fallback && !desktop {
 		err = tx.QueryRowContext(ctx, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
@@ -195,15 +197,39 @@ func resolvePush(ctx context.Context, db *sql.DB, c pushCandidate) (n pushNotice
 
 var safeName = regexp.MustCompile(`^[\p{Han}a-zA-Z]{1,16}$`)
 
+func (n *pushNotice) prepare(name, content, preferred string) {
+	n.message = n.count == 0
+	if n.message {
+		n.summary = notificationSummary(content)
+	}
+	if safeName.MatchString(name) {
+		n.name = name
+	}
+	n.title, n.body = n.copy(preferred)
+	n.deviceLocale = preferred == ""
+}
+
 func (n pushNotice) copy(lang string) (string, string) {
 	title, body := decisionCopy(lang)
 	if n.name != "" {
 		title = n.name
 	}
 	if n.message {
-		if region.Language(lang) == region.Chinese {
+		zh := region.Language(lang) == region.Chinese
+		switch {
+		case n.summary != "":
+			body = n.summary
+		case n.kind == "image" && zh:
+			body = "[图片]"
+		case n.kind == "image":
+			body = "[Image]"
+		case n.kind == "file" && zh:
+			body = "[文件]"
+		case n.kind == "file":
+			body = "[File]"
+		case zh:
 			body = "收到一条新消息。"
-		} else {
+		default:
 			body = "You have a new message."
 		}
 	} else if n.count > 1 {
@@ -223,9 +249,9 @@ func recentNotices(ctx context.Context, db *sql.DB, user string) []eventbus.Even
    coalesce(u.preferred_locale,''),b.name,
    (SELECT count(*) FROM decisions d WHERE d.user_id=n.user_id AND d.session_id=s.id AND d.status='pending'
        AND n.decisions->>d.id=d.revision::text AND (d.expires_at IS NULL OR d.expires_at>now())),
-   EXISTS(SELECT FROM session_messages m WHERE m.id=n.message_id AND m.session_id=s.id AND m.status='sent' AND NOT m.interrupted)
+   `+noticeFields+`
  FROM notification_intents n JOIN bot_sessions s ON (s.user_id,s.id)=(n.user_id,n.visible_session_id)
- JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id
+ `+noticeMessageJoin+` JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id
  WHERE n.user_id=$1 AND n.desktop_event_id IS NOT NULL AND n.desktop_at>now()-interval '30 seconds'
  AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
  ORDER BY n.desktop_at DESC LIMIT 32`, user)
@@ -237,20 +263,16 @@ func recentNotices(ctx context.Context, db *sql.DB, user string) []eventbus.Even
 	for rows.Next() {
 		e := eventbus.Event{UserID: user, ResourceType: "session", Type: "notice.ready"}
 		var n pushNotice
-		var lang, name string
+		var lang, name, content string
 		var message bool
-		if rows.Scan(&e.ID, &e.ResourceID, &e.OccurredAt, &n.id, &n.bot, &lang, &name, &n.count, &message) != nil {
+		if rows.Scan(&e.ID, &e.ResourceID, &e.OccurredAt, &n.id, &n.bot, &lang, &name, &n.count, &message, &content, &n.kind) != nil {
 			continue
 		}
 		if n.count == 0 && !message {
 			continue
 		}
 		n.session = e.ResourceID
-		n.message = n.count == 0
-		if safeName.MatchString(name) {
-			n.name = name
-		}
-		n.title, n.body = n.copy(lang)
+		n.prepare(name, content, lang)
 		e.Payload = n.desktopPayload()
 		result = append(result, e)
 	}
@@ -280,8 +302,7 @@ func pushRequest(c pushCandidate, n pushNotice, subject string) pushsdk.SendRequ
 		key = c.user + ":" + n.dedup
 		collapse = n.dedup
 	}
-	// No event payload is included. Fixed text is below 100 characters;
-	// cap anyway to preserve the contract if copy is changed later.
+	// Keep the push service limit for all notification types.
 	if n.title == "" {
 		n.title, _ = decisionCopy("")
 	}
