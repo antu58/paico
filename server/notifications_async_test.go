@@ -42,9 +42,9 @@ func TestAsyncNotificationRequestAndErrors(t *testing.T) {
 		reason any
 		code   string
 	}{
-		{apiError{409, activeWorkersError}, "ACTIVE_WORKERS_EXIST"},
-		{apiError{503, "ATTACHMENT_CLEANUP_FAILED: 附件删除失败，请重试"}, "ATTACHMENT_CLEANUP_FAILED"},
-		{apiError{500, "STORAGE_CLEANUP_FAILED: 本地文件清理失败，请重试"}, "STORAGE_CLEANUP_FAILED"},
+		{apiError{status: 409, message: activeWorkersError}, "ACTIVE_WORKERS_EXIST"},
+		{apiError{status: 503, message: "ATTACHMENT_CLEANUP_FAILED: 附件删除失败，请重试"}, "ATTACHMENT_CLEANUP_FAILED"},
+		{apiError{status: 500, message: "STORAGE_CLEANUP_FAILED: 本地文件清理失败，请重试"}, "STORAGE_CLEANUP_FAILED"},
 		{os.ErrPermission, "INTERNAL_ERROR"},
 	} {
 		failure := operationFailure(tc.reason)

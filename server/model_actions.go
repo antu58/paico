@@ -79,36 +79,37 @@ var bridgeActions = func() map[string]string {
 }()
 
 func validateFields(data input, fields map[string]actionField, required []string) {
-	require(data != nil, 400, "expected input object")
+	argument(data != nil, 400, argInvalidObject, "expected input object")
 	for _, k := range required {
-		require(data[k] != nil, 400, "missing "+k)
+		argument(data[k] != nil, 400, argMissingField, "missing "+k)
 	}
 	for k, v := range data {
 		field, ok := fields[k]
-		require(ok, 400, "input: expected only declared action fields")
+		argument(ok, 400, argUnknownField, "input: expected only declared action fields")
 		field.validate(k, v)
 	}
 }
 func (f actionField) validate(key string, v json.RawMessage) {
 	bad := "invalid " + key + ": expected " + f.Type
-	require(string(v) != "null", 400, bad)
+	argument(string(v) != "null", 400, argInvalidField, bad)
 	switch f.Type {
 	case "string":
 		var s string
-		require(json.Unmarshal(v, &s) == nil, 400, bad)
+		argument(json.Unmarshal(v, &s) == nil, 400, argInvalidField, bad)
 		n := utf8.RuneCountInString(s)
-		require(n >= f.MinLength && (f.MaxLength == 0 || n <= f.MaxLength) && (f.Enum == nil || slices.Contains(f.Enum, s)), 400, bad)
+		argument(n >= f.MinLength && (f.MaxLength == 0 || n <= f.MaxLength), 400, argInvalidLength, "Check length of "+key)
+		argument(f.Enum == nil || slices.Contains(f.Enum, s), 400, argInvalidEnum, "Use an allowed value for "+key)
 		if f.Pattern != "" {
-			require(regexp.MustCompile(f.Pattern).MatchString(s), 400, bad+" matching "+f.Pattern)
+			argument(regexp.MustCompile(f.Pattern).MatchString(s), 400, argInvalidField, "Check format of "+key)
 		}
 	case "integer":
 		var n int
-		require(json.Unmarshal(v, &n) == nil && n >= f.Minimum && (f.Maximum == 0 || n <= f.Maximum), 400, bad)
+		argument(json.Unmarshal(v, &n) == nil && n >= f.Minimum && (f.Maximum == 0 || n <= f.Maximum), 400, argInvalidField, bad)
 	case "boolean":
-		require(string(v) == "true" || string(v) == "false", 400, bad)
+		argument(string(v) == "true" || string(v) == "false", 400, argInvalidField, bad)
 	case "object":
 		var obj input
-		require(json.Unmarshal(v, &obj) == nil, 400, bad)
+		argument(json.Unmarshal(v, &obj) == nil, 400, argInvalidField, bad)
 		if f.AdditionalProperties != nil {
 			for _, value := range obj {
 				f.AdditionalProperties.validate(key, value)
@@ -118,12 +119,13 @@ func (f actionField) validate(key string, v json.RawMessage) {
 		}
 	case "array":
 		var items []json.RawMessage
-		require(json.Unmarshal(v, &items) == nil && len(items) >= f.MinItems && (f.MaxItems == 0 || len(items) <= f.MaxItems), 400, bad)
+		argument(json.Unmarshal(v, &items) == nil, 400, argInvalidField, bad)
+		argument(len(items) >= f.MinItems && (f.MaxItems == 0 || len(items) <= f.MaxItems), 400, argInvalidLength, "Check item count of "+key)
 		for n, item := range items {
 			f.Items.validate(key+"["+strconv.Itoa(n)+"]", item)
 		}
 	default:
-		fail(400, bad)
+		argument(false, 400, argInvalidField, bad)
 	}
 }
 
@@ -131,7 +133,7 @@ func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (c
 	action := i.raw("action")
 	if strings.HasPrefix(action, "mcp.") {
 		ctx = a.authorizeTool(ctx, call, "call_mcp_tool")
-		require(len(i) == 2 && len(i["input"]) > 0 && len(i["input"]) <= 128<<10 && i["input"][0] == '{', 400, "expected MCP input object")
+		argument(len(i) == 2 && len(i["input"]) > 0 && len(i["input"]) <= 128<<10 && i["input"][0] == '{', 400, argInvalidObject, "expected MCP input object")
 		return ctx, "call_mcp_tool", i
 	}
 	op, ok := actionCatalog[action]
@@ -150,7 +152,7 @@ func (a *app) authorizeAction(ctx context.Context, call callContext, i input) (c
 func (op actionContract) actionInput(i input) (string, input) {
 	scheduleFields(i, "action", "input")
 	var data input
-	require(json.Unmarshal(i["input"], &data) == nil, 400, "expected input object")
+	argument(json.Unmarshal(i["input"], &data) == nil, 400, argInvalidObject, "expected input object")
 	if i.raw("action") == "cards.send" {
 		for _, field := range []string{"attachments", "secret_refs", "options"} {
 			var refs []json.RawMessage
@@ -170,11 +172,11 @@ func (op actionContract) actionInput(i input) (string, input) {
 				count++
 			}
 		}
-		require(count > 0 && (op.OneOf == nil || count == 1), 400, "invalid action parameter combination")
+		argument(count > 0 && (op.OneOf == nil || count == 1), 400, argInvalidCombination, "invalid action parameter combination")
 	}
 	if op.Timing {
 		field := map[string]string{"once": "run_at", "cron": "cron_expr", "interval": "interval_seconds"}[data.str("schedule_kind")]
-		require(data[field] != nil, 400, "missing "+field)
+		argument(data[field] != nil, 400, argMissingField, "missing "+field)
 	}
 	if op.Backend == "create_skill" || op.Backend == "update_skill" {
 		switch data.str("scope") {
@@ -190,17 +192,19 @@ func (op actionContract) actionInput(i input) (string, input) {
 	}
 	if i.raw("action") == "cards.send" {
 		target, body := data.str("to"), data.str("description")
-		require(body != "", 400, "description: expected work or question")
+		argument(body != "", 400, argInvalidField, "description: expected work or question")
 		delete(data, "description")
 		delete(data, "to")
 		kind, _, _ := strings.Cut(target, ":")
 		route := op.Targets[kind]
-		scheduleFields(data, route.Fields...)
+		for key := range data {
+			argument(slices.Contains(route.Fields, key), 400, argForbiddenField, "Remove "+key+" for this target.")
+		}
 		op.Backend = route.Backend
 		switch kind {
 		case "owner":
-			require(utf8.RuneCountInString(body) <= 4000, 400, "description: expected at most 4000 characters")
-			require(scheduleBool(data, "need_callback", true), 400, "need_callback: owner requires true")
+			argument(utf8.RuneCountInString(body) <= 4000, 400, argInvalidLength, "description: expected at most 4000 characters")
+			argument(scheduleBool(data, "need_callback", true), 400, argInvalidField, "need_callback: owner requires true")
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
 		case "pai":
@@ -214,13 +218,13 @@ func (op actionContract) actionInput(i input) (string, input) {
 				delete(data, "need_callback")
 			}
 		case "device":
-			require(len(body) <= 32768, 400, "description: expected at most 32768 UTF-8 bytes")
+			argument(len(body) <= 32768, 400, argInvalidLength, "description: expected at most 32768 UTF-8 bytes")
 			if target != "device" {
 				data["device"] = mustJSON(required(strings.TrimPrefix(target, "device:")))
 			}
 			data["goal"] = mustJSON(body)
 		default:
-			fail(400, "invalid target")
+			argument(false, 400, argInvalidField, "invalid target")
 		}
 	}
 	if i.raw("action") == "cards.finish" {

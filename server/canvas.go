@@ -61,7 +61,7 @@ func chatBody(w http.ResponseWriter, r *http.Request) input {
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	require(err == nil, 413, "TOO_LARGE: request limit")
 	i := canvas.Object(b)
-	require(i != nil, status, "invalid JSON object")
+	argument(i != nil, status, argInvalidObject, "invalid JSON object")
 	return i
 }
 
@@ -85,7 +85,7 @@ func parseCanvasBatch(raw json.RawMessage) []canvasEdit {
 		i := input(canvas.Object(b))
 		mid := i.raw("message_id")
 		var version int
-		require(validID.MatchString(mid) && !seen[mid] && json.Unmarshal(i["version"], &version) == nil && version >= 1 && version <= 50, 422, "invalid canvas reference")
+		argument(validID.MatchString(mid) && !seen[mid] && json.Unmarshal(i["version"], &version) == nil && version >= 1 && version <= 50, 422, argInvalidReference, "invalid canvas reference")
 		seen[mid] = true
 		delete(i, "message_id")
 		delete(i, "version")

@@ -132,7 +132,7 @@ func readInputLimit(w http.ResponseWriter, r *http.Request, limit int64) input {
 	var i input
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if err := d.Decode(&i); err != nil || i == nil {
-		fail(400, "invalid JSON object")
+		argument(false, 400, argInvalidObject, "invalid JSON object")
 	}
 	if d.Decode(new(any)) != io.EOF {
 		fail(400, "unexpected trailing JSON")
@@ -143,9 +143,31 @@ func readInputLimit(w http.ResponseWriter, r *http.Request, limit int64) input {
 type apiError struct {
 	status  int
 	message string
+	reason  argumentReason
 }
 
-func fail(s int, m string) { panic(apiError{s, m}) }
+type argumentReason string
+
+const (
+	argInvalidObject      argumentReason = "invalid_object"
+	argMissingField       argumentReason = "missing_field"
+	argUnknownField       argumentReason = "unknown_field"
+	argInvalidField       argumentReason = "invalid_field"
+	argInvalidLength      argumentReason = "invalid_length"
+	argInvalidEnum        argumentReason = "invalid_enum"
+	argInvalidCombination argumentReason = "invalid_combination"
+	argForbiddenField     argumentReason = "forbidden_field"
+	argInvalidReference   argumentReason = "invalid_reference"
+)
+
+// Only fixed hints and validated contract keys (with generated indexes) may reach Host.
+func argument(ok bool, status int, reason argumentReason, hint string) {
+	if !ok {
+		panic(apiError{status: status, reason: reason, message: hint})
+	}
+}
+
+func fail(s int, m string) { panic(apiError{status: s, message: m}) }
 func must(err error) {
 	if err != nil {
 		panic(err)
@@ -236,7 +258,7 @@ var validNode = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 
 func safeID(s string) string { require(validID.MatchString(s), 400, "invalid ID"); return s }
 func required(s string) string {
-	require(s != "" && len(s) <= 512, 400, "required field missing or too long")
+	argument(s != "" && len(s) <= 512, 400, argInvalidField, "required field missing or too long")
 	return s
 }
 func env(k, d string) string {

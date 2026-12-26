@@ -26,7 +26,7 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 	require(label != "", 400, "invalid operation")
 	target := i.str("target")
 	targetLabel := map[string]string{"workspace": localized(lang, "当前工作区", "current workspace"), "network": localized(lang, "网络资源", "network"), "external": localized(lang, "外部服务", "external service"), "skiff": localized(lang, "派派协作工具", "PaiCo tools")}[target]
-	require(targetLabel != "", 400, "invalid target")
+	argument(targetLabel != "", 400, argInvalidField, "invalid target")
 	var suffix, destination, actionLabel string
 	action := i.raw("action")
 	spec, known := actionCatalog[action]

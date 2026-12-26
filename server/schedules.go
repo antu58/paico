@@ -8,6 +8,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -208,11 +209,7 @@ func scheduleActiveLimit(ctx context.Context, t *sql.Tx, user string, limits sch
 
 func scheduleFields(i input, allowed ...string) {
 	for k := range i {
-		ok := false
-		for _, key := range allowed {
-			ok = ok || k == key
-		}
-		require(ok, 400, "unsupported field: "+k)
+		argument(slices.Contains(allowed, k), 400, argUnknownField, "Use only declared fields.")
 	}
 }
 

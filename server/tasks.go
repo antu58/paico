@@ -339,7 +339,7 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	switch status {
 	case "", "planned", "todo", "doing", "needs-you", "done", "canceled":
 	default:
-		fail(400, "invalid task status")
+		argument(false, 400, argInvalidField, "invalid task status")
 	}
 	if status == "needs-you" && current != "needs-you" && session != "" {
 		require(strings.TrimSpace(firstConfigured(i.str("question"), i.str("summary"), summary, title)) != "", 400, "question required")

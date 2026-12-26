@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -214,9 +215,9 @@ func TestHostValidation(t *testing.T) {
 		status      int
 		raw, reason string
 	}{
-		{400, "missing title", "missing_field"},
-		{400, "invalid title: expected string", "invalid_field"},
-		{422, "invalid canvas reference", "invalid_reference"},
+		{400, "missing title", "invalid_input"},
+		{400, "invalid title: expected string", "invalid_input"},
+		{422, "invalid canvas reference", "invalid_input"},
 		{400, "", "invalid_input"},
 		{422, "missing synthetic-private", "invalid_input"},
 		{400, "missing title\n/private/example", "invalid_input"},
@@ -225,7 +226,7 @@ func TestHostValidation(t *testing.T) {
 		{429, "missing title", ""},
 	} {
 		var out protocol.ToolResultPayload
-		class := hostValidation(&out, apiError{tc.status, tc.raw})
+		class := hostValidation(&out, apiError{status: tc.status, message: tc.raw})
 		if class != tc.reason {
 			t.Fatalf("classification %q", class)
 		}
@@ -240,12 +241,47 @@ func TestHostValidation(t *testing.T) {
 			t.Fatal("unsafe validation result")
 		}
 	}
-	for _, body := range []string{"", "{", `{"error":"missing title","private":true}`, `{"error":"missing title"}`} {
-		var w toolResponse
-		w.WriteString(body)
-		got := w.validationMessage()
-		if (got == "missing title") != (body == `{"error":"missing title"}`) {
-			t.Fatal("response decoding")
+	defer func() {
+		e, ok := recover().(apiError)
+		var out protocol.ToolResultPayload
+		if !ok || e.status != 422 || hostValidation(&out, e) != "invalid_reference" || strings.Contains(string(out.Result), "synthetic-private") {
+			t.Fatal("unsafe canvas reference")
 		}
+	}()
+	parseCanvasBatch(json.RawMessage(`[{"message_id":"synthetic-private","version":1}]`))
+}
+
+func TestHostValidationRoutes(t *testing.T) {
+	f := newCollaborationFixture(t)
+	m, next := f.startOwnerTurn("validation")
+	const marker = "synthetic-private"
+	for _, tc := range []struct{ tool, args, reason, field string }{
+		{"dispatch_worker", `{"to":"device:desk","description":"test","options":["synthetic-private"]}`, "forbidden_field", "options"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","attachments":[{"path":"/synthetic-private"}]}`, "invalid_field", "attachments[0]"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","title":"` + strings.Repeat(marker, 10) + `"}`, "invalid_length", "title"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","attachments":` + string(mustJSON(make([]string, 33))) + `}`, "invalid_length", "attachments"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","secret_refs":["/synthetic-private"]}`, "invalid_field", "secret_refs[0]"},
+		{"update_task", `{"task_code":"T-1","status":"synthetic-private"}`, "invalid_enum", "status"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", ""},
+		{"dispatch_worker", `{"to":"device:desk"}`, "missing_field", "description"},
+		{"create_skill", `{"name":"test","source_ref":"https://127.0.0.1/synthetic-private"}`, "invalid_input", ""},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			var logs strings.Builder
+			old := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(old)
+			must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: tc.tool, OperationID: digest(id()), Args: json.RawMessage(tc.args)})))
+			var out protocol.ToolResultPayload
+			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+			log.SetOutput(old)
+			var result struct{ Reason, Message string }
+			if strings.Contains(logs.String()+string(out.Result), marker) {
+				t.Fatal("private data leaked")
+			}
+			if out.Code != "invalid_arguments" || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(result.Message, tc.field) || !strings.Contains(logs.String(), "event=host_tool code=invalid_arguments reason="+tc.reason+"\n") {
+				t.Errorf("got reason %q code %q", result.Reason, out.Code)
+			}
+		})
 	}
 }
