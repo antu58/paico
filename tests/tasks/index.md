@@ -16,7 +16,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
-| 工具校验与续轮 | `go test -race -count=1 ./server -run '^Test(HostValidation(Routes)?\|HostCardCorrection\|CardCorrectionGrant\|Audit866HostToolParity)$'` | 独占 PostgreSQL、Redis 与 Node 24，核对真实 Host 回调、日志与受限轮次的字段列表。临时 CLI 读取 host.mjs 续轮输入并发起下一次调用，覆盖 Kernel、WebSocket 与 Core，不评估外部模型行为 |
+| 工具校验与续轮 | `go test -race -count=1 ./server -run '^Test(HostValidation\|HostValidationRoutes\|HostCardCorrection\|CardCorrectionGrant\|Audit866HostToolParity)$'` | 独占 PostgreSQL、Redis 与 Node 24，核对真实 Host 回调、日志与受限轮次的字段列表。临时 CLI 读取 host.mjs 续轮输入并发起下一次调用，覆盖 Kernel、WebSocket 与 Core，不评估外部模型行为 |
 | 一次性派工与停等恢复 | `go test -race -count=1 ./server -run '^Test(DispatchTask.*\|CardCanceledDependencyReleasesParkedParent)$'` | 独占 PostgreSQL；验证终态事件、失败原因、续派、显式目标与代次隔离、末支取消 |
 | 任务编号套件 `T-1`–`T-12` | `python3 tests/run.py api --suite tasks --dry-run`（定义见 `tests/tasks/api/cases.py`，单条如 `--case T-9`） | 覆盖不丢单、前后台并行、停后清零、多级接力、定向协作与离线诊断 |
 | 任务等待与原卡选择 | `go test -race -count=1 -v ./server -run '^TestP1'`、`node --test runtime/bot-runtime/host.test.mjs` | 独占临时 PostgreSQL，真实 Host + 合成推理，E10 同任务交接回放入口 |
@@ -29,3 +29,9 @@
 | 运行控制与工作区 | `go test -race -count=1 -v ./server ./node-runner -run '^Test(WorkerControlOwnerTurn\|WorkerSteerPublicSession\|Native917.*\|671ExecutionFailure)$'` | 独占 PostgreSQL 和隔离 CLI，查停、引导、原地写与取消；权限错误不降级 |
 | 全局概览 | `go test -race -count=1 -v ./server -run ^TestAudit866Overview` | 临时 PostgreSQL 验权限、分页与帧预算。 |
 [dev 轻载体 01–11](../chat/index.md#dev-轻载体对话)：11 在同一执行中先观察、再核对自然终态，见[任务清单](checklist.md)。
+
+### 交接故障取证
+
+在独占测试库运行 `go test -race -count=1 -json ./server -run '^TestAudit866HostHandoff$'`。按事件顺序只保留 `handoff+` 标记的脱敏断言、源码位置、用例状态、耗时和 Go 进程退出码。禁止落盘原始输出、请求体、提示词、标识和凭据。记录 Node 版本、并行度与调度种子，单独归档调度实验和正式门禁，首次失败不得覆盖。
+
+检查提交帧、原会话回执唯一性、父任务状态、事件排空、认领、回执权限和会话释放。夹具使用独立 schema 和回环 WebSocket，主动排空本地事件。回执授权经测试宿主检查，未覆盖线上消息代理投递和外部模型。清理先关闭连接，等待在用数据库连接归零再移除 schema。
