@@ -426,6 +426,20 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if content != "" && exists(ctx, t, settledHandoff, key, turn, p.UserID) {
 		content = ""
 	}
+	important := false
+	if strings.TrimSpace(content) != "" && reply.historyAudience == "" {
+		important = exists(ctx, t, importantOutput, p.UserID, key, turn)
+		if reply.background && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
+ AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
+ AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
+			changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
+			content = ""
+		} else if !reply.background && exists(ctx, t, "SELECT FROM session_messages origin WHERE origin.session_id=$1 AND origin.turn_id=$2 AND "+ownerInput, key, turn) {
+			if _, _, body := takeOutputs(ctx, t, p.UserID, key); body != "" {
+				content += "\n\n" + body
+			}
+		}
+	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))
 	must(err)
 	n, err := res.RowsAffected()
@@ -434,8 +448,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if n != 0 {
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
 		if strings.TrimSpace(content) != "" {
-			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6)
-			`, replyID, key, content, thinking, turn, reply.historyAudience)
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7)`, replyID, key, content, thinking, turn, reply.historyAudience, important)
 		} else {
 			replyID = ""
 		}

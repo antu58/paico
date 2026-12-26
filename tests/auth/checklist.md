@@ -4,6 +4,7 @@
 
 本清单覆盖跨端共通的身份契约、会话边界、时区同步与更新准入；各客户端差异行为见模块索引登记的分端清单。
 
+- [自动] `TestDeletedAccountFencesBackgroundWork` 注销后待发结论清空，重放不恢复。
 - [自动] `tests/auth/api/verify_refresh.py` 在独立本机栈验证访问令牌刷新、过期拒绝与跨用户会话隔离，不泄漏原令牌。
 - [自动] `TestRegionalWorkspace` 系统时区仅在差异变化时上报，相同值不重复发布 `profile.updated` 事件，已建定时任务保留原时区。
 - [自动] `TestLosAngelesScheduleTransitions` 跨夏令时切换窗口下定时任务按既有原时区正确计算下次触发时刻。

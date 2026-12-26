@@ -160,7 +160,9 @@ func TestP1Wait(t *testing.T) {
 			}
 			_, _, finish := f.a.startTestCard(t, j)
 			finish("received")
-			f.fact("SELECT FROM notification_intents WHERE visible_session_id=$1 AND logical_turn=$2 HAVING count(*)=1", j.Session, j.Turn)
+			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='received' HAVING count(*)=1", j.Session, j.Turn)
+			f.fact("SELECT FROM notification_intents WHERE visible_session_id=$1 AND logical_turn=$2 HAVING count(*)=0", j.Session, j.Turn)
 			if f.a.collaborationDispatcher().claim(f.ctx) != nil {
 				t.Fatal("duplicate")
 			}

@@ -150,8 +150,10 @@ func TestStopSessionAllScopedAndIdempotent(t *testing.T) {
 		t.Fatal("missing session update")
 	}
 	api.call(f.a.stopChatSession, "POST", f.origin, `{"scope":"bad"}`, "", 400)
+	exec(f.ctx, f.a.db, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,'cancel'),($1,$5,$6,$7,'keep')", f.p.UserID, f.origin, id(), id(), other, id(), id())
 	for _, n := range []float64{2, 0} {
 		result := api.call(f.a.stopChatSession, "POST", f.origin, `{"scope":"all"}`, "", 200)
+		f.fact("SELECT FROM pending_outputs HAVING count(*)=1 AND bool_and(session_id=$1)", other)
 		if result["canceled_workers"] != n || result["session"].(map[string]any)["runtime_activity"].(map[string]any)["running"] != false {
 			t.Fatal(result)
 		}

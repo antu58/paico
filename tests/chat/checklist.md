@@ -2,6 +2,10 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。
+- [人工必核] 四端输入中文、粘贴、失焦、发送、断线后核对草稿、焦点、阅读位置，待决卡及时可见，多端租约独立。
+- [自动] `TestOutputHostBoundary`、`TestOutputRecovery`、`TestStopSessionAllScopedAndIdempotent` 用本地脚本化模型核对同轮背景数据、提交边界、失败后竞争释放与全停撤销。
+- [自动] `TestOutputJoin` 同会话两条后台结果在主人回复后按提交顺序一次入库，回滚不消费，跨话题隔离，输入租约过期后只释放一次。
 - [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，普通话题删除仍清理附件与画布。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：七次工具后正常答复；第八次完成后仅给一次无工具契约的最终答复，携带全部结果。继续请求工具则 CLI_INVALID_TOOL，不执行第九次、不误报 CLI_INCOMPLETE。
 - [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。

@@ -319,6 +319,7 @@ CREATE TABLE session_messages (
     queue_input jsonb DEFAULT '{}'::jsonb NOT NULL,
     engine_switch jsonb,
     history_audience text NOT NULL DEFAULT '',
+    important boolean NOT NULL DEFAULT false,
     CONSTRAINT session_messages_attachment_count_check CHECK (((attachment_count >= 0) AND (attachment_count <= 5))),
     CONSTRAINT session_messages_interrupted_role_check CHECK ((NOT interrupted OR role = 'assistant')),
     CONSTRAINT session_messages_queue_check CHECK ((status <> 'queued' OR (role = 'user' AND turn_id IS NULL))),
@@ -550,11 +551,19 @@ CREATE TABLE decisions (
 CREATE INDEX decisions_task ON decisions(user_id,task_id,status,created_at DESC);
 CREATE INDEX decisions_session ON decisions(user_id,session_id) WHERE status='pending';
 CREATE UNIQUE INDEX pending_worker_question ON decisions(user_id,target_id) WHERE kind='worker-decision' AND status='pending';
+CREATE TABLE pending_outputs (
+    user_id text NOT NULL, session_id text NOT NULL, id text PRIMARY KEY, turn_id text NOT NULL,
+    body text NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY(user_id,session_id) REFERENCES bot_sessions(user_id,id) ON DELETE CASCADE,
+    UNIQUE(user_id,session_id,turn_id)
+);
+CREATE INDEX pending_outputs_due ON pending_outputs(created_at);
+
 -- Only committed facts own a reminder. The view lease is transient, never an inbox.
 CREATE UNLOGGED TABLE notification_views (
     user_id text NOT NULL, installation text NOT NULL, scene text NOT NULL, generation text NOT NULL,
     seq bigint NOT NULL DEFAULT 0, visible_session_id text, valid_until timestamptz,
-    connected_until timestamptz NOT NULL,
+    connected_until timestamptz NOT NULL, typing_until timestamptz,
     PRIMARY KEY(user_id,installation,scene), UNIQUE(user_id,generation)
 );
 CREATE INDEX notification_views_session ON notification_views(user_id,visible_session_id,valid_until);
@@ -590,7 +599,7 @@ BEGIN
         IF NEW.status<>'pending' OR NEW.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
         cards := jsonb_build_object(NEW.id,NEW.revision);
     ELSE
-        IF NEW.role<>'assistant' OR NEW.status<>'sent' OR NEW.interrupted OR NEW.webhook_origin
+        IF NOT NEW.important OR NEW.role<>'assistant' OR NEW.status<>'sent' OR NEW.interrupted OR NEW.webhook_origin
            OR NEW.turn_id IS NULL OR EXISTS(SELECT FROM decisions WHERE session_id=sid AND id=NEW.id)
            OR (NEW.content !~ '[^[:space:]]' AND NEW.attachment_count=0)
            OR NEW.queue_input ?| ARRAY['failed_source','device_handoff'] THEN RETURN NULL; END IF;
@@ -693,6 +702,8 @@ CREATE TABLE task_events (
     PRIMARY KEY (user_id,task_id,seq),
     FOREIGN KEY (user_id,task_id) REFERENCES items(user_id,id) ON DELETE CASCADE
 );
+
+CREATE INDEX task_done_turn ON task_events(user_id,evidence_ref) WHERE event_type='task.done';
 
 CREATE TABLE workers (
     task_epoch bigint,

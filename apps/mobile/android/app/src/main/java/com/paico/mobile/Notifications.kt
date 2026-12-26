@@ -288,10 +288,10 @@ internal class WorkspaceNotifications(
     private var generation = ""
     private var seq = 0L
 
-    suspend fun reportView(session: String) {
+    suspend fun reportView(session: String, typing: Boolean) {
         if (generation.isEmpty()) return
         val body = json("installation" to installation, "scene" to scene, "generation" to generation,
-            "seq" to ++seq, "idle_ms" to 0, "visible_session_id" to session)
+            "seq" to ++seq, "idle_ms" to 0, "visible_session_id" to session, "typing" to typing)
         auth.request("/api/v1/notifications/visibility", "POST", body)
     }
     private fun frames(token: String): kotlinx.coroutines.flow.Flow<SseFrame> {

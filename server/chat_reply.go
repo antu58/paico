@@ -19,6 +19,7 @@ func chatFailureReason(err error, fallback string) string {
 
 type chatModelReply struct {
 	historyAudience string
+	background      bool
 	Text            string `json:"text"`
 	Thinking        string `json:"thinking"`
 }

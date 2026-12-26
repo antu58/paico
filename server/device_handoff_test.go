@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
@@ -119,6 +120,7 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 					job, _ := f.claim()
 					_, _, finish := a.startTestCard(t, job)
 					finish("Execution failed")
+					a.collaborationDispatcher().releaseOutputs(ctx, time.Now().Add(time.Second))
 					f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Execution failed' HAVING count(*)=1", f.origin)
 				} else {
 					f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2", committed.MessageID, text)
@@ -168,7 +170,9 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			call := a.calls[token]
 			a.authorizeTool(ctx, call, "propose_transfer")
 			finish("已汇总发布规范")
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND content<>'' HAVING count(*)=0", f.origin, job.Turn)
 			expectMCPError(t, 403, func() { a.authorizeTool(ctx, call, "propose_transfer") })
+			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='已汇总发布规范' HAVING count(*)=1", f.origin, job.Turn)
 			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND reply_to_card_id=$2", job.ID, worker)
 		})

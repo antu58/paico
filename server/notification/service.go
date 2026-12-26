@@ -218,7 +218,7 @@ func (s Service) stream(w http.ResponseWriter, r *http.Request) {
 		if len(ids) == 3 && browserSessionID.MatchString(ids[0]) && browserSessionID.MatchString(ids[1]) && browserSessionID.MatchString(ids[2]) {
 			_, err := s.DB.ExecContext(r.Context(), `INSERT INTO notification_views(user_id,installation,scene,generation,connected_until)
        VALUES($1,$2,$3,$4,now()+interval '30 seconds') ON CONFLICT(user_id,installation,scene) DO UPDATE SET generation=excluded.generation,
-       seq=0,visible_session_id=NULL,valid_until=NULL,connected_until=excluded.connected_until`, user, ids[0], ids[1], ids[2])
+       seq=0,typing_until=NULL,visible_session_id=NULL,valid_until=NULL,connected_until=excluded.connected_until`, user, ids[0], ids[1], ids[2])
 			if err == nil {
 				defer func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

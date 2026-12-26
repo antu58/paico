@@ -468,7 +468,7 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			grant = call.IngressID
 		}
 		turn := ""
-		if call.RootOrigin == originSchedule && key == call.SourceTaskID {
+		if call.RootOrigin == originOwner || call.RootOrigin == originSchedule && key == call.SourceTaskID {
 			turn = call.Turn
 		}
 		result = a.changeTaskWithGrant(ctx, t, call.Actor, key, call.Bot, status, i, grant, turn)

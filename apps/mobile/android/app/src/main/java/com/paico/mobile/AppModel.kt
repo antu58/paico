@@ -952,6 +952,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         notificationCenter = notificationCenter.update(row)
         retryingNotifications = retryingNotifications - id
     }
+    private var typingSession: String? = null
+    private var typingUpdated = 0L
+    internal fun composerTyping(session: String?) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (session == typingSession && (session == null || now - typingUpdated < 2000)) return
+        typingSession = session
+        typingUpdated = now
+        renewView()
+    }
     private var viewJob: Job? = null
     private var windowFocused = false
     internal fun setWindowFocused(value: Boolean) {
@@ -967,7 +976,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 val locked = getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false
                 val session = if (foreground && windowFocused && !locked && page == Page.Bots &&
                     !globalSearchOpen && taskDetail == null) viewedConversation else ""
-                try { stream.reportView(session) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                try { stream.reportView(session, session == typingSession && android.os.SystemClock.elapsedRealtime() - typingUpdated < 4000) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 if (session.isEmpty()) return@launch
                 delay(12_000)
             } while (notificationConnected)

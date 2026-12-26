@@ -120,18 +120,18 @@ func TestVisibilityLeaseRejectsOldSceneAndIdleInput(t *testing.T) {
 	exec(f.ctx, f.a.db, "INSERT INTO notification_views(user_id,installation,scene,generation,connected_until) VALUES($1,$2,$3,$4,now()+interval '30 seconds')", f.p.UserID, install, scene, generation)
 	report := func(gen string, seq, idle int, s string) {
 		t.Helper()
-		body := mustJSON(map[string]any{"installation": install, "scene": scene, "generation": gen, "seq": seq, "idle_ms": idle, "visible_session_id": s})
+		body := mustJSON(map[string]any{"installation": install, "scene": scene, "generation": gen, "seq": seq, "typing": seq == 2, "idle_ms": idle, "visible_session_id": s})
 		callPlatform(t, f.a, "POST", "/api/v1/notifications/visibility", "reportVisibility", string(body), false, 204)
 	}
 	report(generation, 2, 50000, session)
 	report(id(), 5, 0, "")
 	report(generation, 1, 0, "")
 	report(generation, 3, 0, id())
-	if !exists(f.ctx, f.a.db, "SELECT FROM notification_views WHERE visible_session_id=$1 AND seq=2 AND valid_until BETWEEN now() AND now()+interval '10 seconds'", session) {
+	if !exists(f.ctx, f.a.db, "SELECT FROM notification_views WHERE visible_session_id=$1 AND seq=2 AND typing_until BETWEEN now() AND now()+interval '6 seconds' AND valid_until BETWEEN now() AND now()+interval '10 seconds'", session) {
 		t.Fatal("wrong TTL or foreign scene overwrote lease")
 	}
 	report(generation, 4, 60000, session)
-	if exists(f.ctx, f.a.db, "SELECT FROM notification_views WHERE valid_until>clock_timestamp()") {
+	if exists(f.ctx, f.a.db, "SELECT FROM notification_views WHERE typing_until IS NOT NULL OR valid_until>clock_timestamp()") {
 		t.Fatal("idle view suppressed reminders")
 	}
 	report(generation, 5, 0, "")

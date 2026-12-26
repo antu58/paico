@@ -323,6 +323,8 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	exec(`INSERT INTO session_messages(id,session_id,role,content,turn_id,interrupted) VALUES
  ('welcome','one','assistant','welcome',NULL,false),('anchor','one','assistant','', 't',false),
  ('fragment','one','assistant','partial','cut',true),('u','one','user','request','t',false)`)
+	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('quiet','one','assistant','重要完工 需要确认','quiet')")
+	check("session_messages WHERE id='quiet' AND status='sent'", 1)
 	check("notification_intents", 0)
 	card := func(id string) {
 		exec(`WITH d AS (INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,turn_id,kind,target_kind,target_id,target_digest,payload_json)
@@ -331,7 +333,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	candidate := func(id string) pushCandidate {
 		return pushCandidate{user: "user", decision: id, resourceID: "one", revision: 1}
 	}
-	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('answer','one','assistant','private path /tmp/fixture','t')")
+	exec("INSERT INTO session_messages(important,id,session_id,role,content,turn_id) VALUES(true,'answer','one','assistant','private path /tmp/fixture','t')")
 	card("first")
 	card("second")
 	check("notification_intents WHERE decisions ?& ARRAY['first','second'] AND message_id='answer' AND due_at<=clock_timestamp()", 1)
@@ -365,7 +367,7 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	suppressed("cancel")
 	exec("UPDATE decisions SET status='revoked',revision=2,revocation_reason='revoked' WHERE id='cancel'")
 	check("notification_intents WHERE decisions ? 'cancel' AND due_at IS NULL", 1)
-	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES('ordinary','two','assistant','visible','other')")
+	exec("INSERT INTO session_messages(important,id,session_id,role,content,turn_id) VALUES(true,'ordinary','two','assistant','visible','other')")
 	exec("UPDATE notification_intents SET due_at=now() WHERE message_id='ordinary'")
 	var notice string
 	if err := db.QueryRow("SELECT notice_id FROM notification_intents WHERE message_id='ordinary'").Scan(&notice); err != nil {
@@ -390,8 +392,8 @@ func TestNoticeGroupingAndTwoMinuteFallback(t *testing.T) {
 	}
 	check("event_outbox WHERE type='notice.ready'", 2)
 
-	exec(`INSERT INTO session_messages(id,session_id,role,content,thinking,attachment_count,turn_id)
- VALUES('photo','two','assistant','','internal',1,'album');
+	exec(`INSERT INTO session_messages(important,id,session_id,role,content,thinking,attachment_count,turn_id)
+ VALUES(true,'photo','two','assistant','','internal',1,'album');
  INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
  VALUES('pic','user','bot','two','photo','object','batch','upload','private.png','image/png',1,'image');
  UPDATE notification_intents SET due_at=now() WHERE message_id='photo'`)
@@ -418,8 +420,8 @@ func TestPushBlockedPrefixLease(t *testing.T) {
  INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) SELECT id,'host',subject,'Host','server' FROM users;
  INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) SELECT id,id,'Pai','asset','file','host' FROM users;
  INSERT INTO bot_sessions(id,user_id,bot_id,title) SELECT id,id,id,'chat' FROM users;
- INSERT INTO session_messages(id,session_id,role,content,turn_id)
- SELECT n::text,CASE WHEN n=0 THEN 'gone' WHEN n=129 THEN 'good' ELSE 'bad' END,'assistant','reply',n::text FROM generate_series(0,129) n;
+ INSERT INTO session_messages(important,id,session_id,role,content,turn_id)
+ SELECT true,n::text,CASE WHEN n=0 THEN 'gone' WHEN n=129 THEN 'good' ELSE 'bad' END,'assistant','reply',n::text FROM generate_series(0,129) n;
  UPDATE notification_intents SET due_at=now()-interval '5 seconds'+message_id::integer*interval '1 ms';
  UPDATE users SET deleted_at=now() WHERE id='gone'`); err != nil {
 		t.Fatal(err)
@@ -464,7 +466,7 @@ func TestPushDispatchPostgresMapping(t *testing.T) {
 	exec("INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) SELECT id,'host',subject,'Host','server' FROM users")
 	exec("INSERT INTO bots(user_id,id,name,avatar_file_id,avatar_filename,host_node_id) VALUES($1,$2,'private name','asset','file','host')", user, bot)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'private title')", session, user, bot)
-	exec("INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))
+	exec("INSERT INTO session_messages(important,id,session_id,role,content,turn_id) VALUES(true,$1,$2,'assistant','Bearer private token',$3)", message, session, strings.Repeat("e", 32))
 	// The same Pai has another chat; the reply must not inherit the active chat or a message ID.
 	other := strings.Repeat("f", 32)
 	exec("INSERT INTO bot_sessions(id,user_id,bot_id,title) VALUES($1,$2,$3,'other')", other, user, bot)

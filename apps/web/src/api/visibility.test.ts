@@ -2,7 +2,7 @@
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {authorizedFetch} from "./auth";
 import {desktop} from "../desktop";
-import {displayChat, presentOnce, viewStream, viewing} from "./visibility";
+import {composerTyping, displayChat, presentOnce, viewStream, viewing} from "./visibility";
 
 vi.mock("./auth",()=>({authorizedFetch:vi.fn(async()=>new Response(null,{status:204}))}));
 vi.mock("../desktop",()=>({desktop:{viewIdle:vi.fn(async()=>0)}}));
@@ -64,4 +64,25 @@ it("does not display a replay in another tab of the same browser",async()=>{
   await presentOnce("account.notice",notify);
   await presentOnce("other.notice",notify);
   expect(notify).toHaveBeenCalledTimes(2);
+});
+
+it("reports typing without draft content and expires on idle",async()=>{
+  vi.useFakeTimers();
+  vi.spyOn(document,"hasFocus").mockReturnValue(true);
+  vi.mocked(desktop!.viewIdle!).mockResolvedValue(0);
+  const stream=viewStream("");
+  const close=displayChat("chat");
+  const latest=()=>JSON.parse(String(vi.mocked(authorizedFetch).mock.calls.at(-1)?.[1]?.body));
+  try {
+    stream.ready();
+    composerTyping(true);
+    await flush();
+    expect(latest().typing).toBe(true);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(latest().typing).toBe(false);
+    composerTyping(true);
+    close();
+    await flush();
+    expect(latest()).toMatchObject({visible_session_id:"",typing:false});
+  } finally {stream.close();}
 });

@@ -111,6 +111,8 @@ final class AppState: ObservableObject {
     let deviceTools = DeviceToolsController()
 
     var notificationTask: Task<Void, Never>?
+    var typingSession: String?
+    var typingUpdated = Date.distantPast
     var viewLeaseTask: Task<Void, Never>?
     var viewGeneration = ""
     let viewScene = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -227,7 +229,7 @@ final class AppState: ObservableObject {
     @Published var pastedFiles: [PastedFile] = []
     @Published var activeConversation: String? {
         didSet {
-            if activeConversation != oldValue { chatVisit = UUID() }
+            if activeConversation != oldValue { chatVisit = UUID(); typingSession = nil }
             if let oldValue, oldValue != activeConversation { flushDrafts() }
             reconcileCanvas()
             renewViewLease()

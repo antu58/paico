@@ -347,6 +347,13 @@ extension AppState {
     var viewInstallation: String {
         String(SHA256.hash(data: Data(preferences.installationID.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32))
     }
+    func composerTyping(_ session: String?) {
+        if typingSession == session && (session == nil || Date.now.timeIntervalSince(typingUpdated) < 2) { return }
+        typingSession = session
+        typingUpdated = .now
+        renewViewLease()
+    }
+
     func renewViewLease() {
         viewLeaseTask?.cancel()
         guard !viewGeneration.isEmpty, sceneActive, !preview else { return }
@@ -358,7 +365,8 @@ extension AppState {
                 let visible = UIApplication.shared.isProtectedDataAvailable && UIApplication.shared.applicationState == .active
                     ? self.activeConversation ?? "" : ""
                 try? await self.repository.reportView(self.viewInstallation, scene: self.viewScene, generation: generation,
-                                                      sequence: self.viewSequence, session: visible)
+                                                      sequence: self.viewSequence, session: visible,
+                                                      typing: self.typingSession == visible && Date.now.timeIntervalSince(self.typingUpdated) < 4)
                 guard !visible.isEmpty else { return }
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
             }

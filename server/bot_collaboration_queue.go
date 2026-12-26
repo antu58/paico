@@ -70,6 +70,7 @@ func (d *collaborationDispatcher) run(ctx context.Context) {
 				}
 			}()
 
+			d.releaseOutputs(ctx, time.Now())
 			for len(slots) < cap(slots) {
 				j := d.claim(ctx)
 				if j == nil {
@@ -316,6 +317,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				return
 			}
 		}
+		reply.background = j.Kind == "wait_once" || j.Kind == "receipt" || j.Schedule != ""
 		if j.Kind == "wait_once" {
 			// Wake completion releases the session, not the source activity.
 			if runErr != nil || !j.hostJob.host.call.workspaceLive(ctx, t) {

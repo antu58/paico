@@ -71,7 +71,7 @@ func Test653ScheduleConclusion(t *testing.T) {
 			}
 			f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND last_run_status='succeeded' AND running_at IS NULL AND status='completed'", root.Schedule)
 			for _, key := range []string{j.ID, root.ID} {
-				f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary=left($2,1200)", key, body)
+				f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary=$2", key, body)
 			}
 			if body == "" || !closed {
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND unread_count=0 AND NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", root.Session)

@@ -367,6 +367,7 @@ func TestDurableTaskLifecycleReceiptPermissions(t *testing.T) {
 				callback(t, token, "create_task", map[string]any{"title": "unauthorized"}, 403)
 			}
 			finish("receipt handled")
+			d.releaseOutputs(ctx, time.Now().Add(time.Second))
 			if allowed {
 				f.fact("SELECT 1 FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
 				tx(ctx, a.db, func(db *sql.Tx) {

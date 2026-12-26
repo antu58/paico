@@ -14,6 +14,7 @@ import (
 // turns and workers in a shared target session intact.
 func stopSessionWork(ctx context.Context, t *sql.Tx, p actor, session string, stops *collaborationStops) ([]string, int) {
 	user := p.UserID
+	exec(ctx, t, "DELETE FROM pending_outputs WHERE user_id=$1 AND session_id=$2", user, session)
 	var jobs []struct{ ID, Node, Path, Decision string }
 	must(json.Unmarshal(many(ctx, t, `SELECT id,node_id AS node,local_path AS path,coalesce(pending_question_id,'') AS decision
 		FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+` FOR UPDATE`, user, session), &jobs))

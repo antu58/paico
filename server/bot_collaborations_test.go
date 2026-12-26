@@ -252,6 +252,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 		t.Fatal("second receipt out of order")
 	}
 	d.saveOutcome(second, chatModelReply{Text: "收齐"}, nil)
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND unread_count>0`, f.origin)
 	f.fact(`SELECT 1 FROM workers WHERE id=$1 AND status='running'`, otherWorker)
 	f.fact(`SELECT 1 FROM event_outbox WHERE transaction_id IS NOT NULL AND resource_type='collaboration' AND resource_id=$1`, key)
@@ -403,6 +404,7 @@ func TestBotCollaborationForegroundAndReceiptWhileWaiting(t *testing.T) {
 	}
 	_, _, finish := f.a.startTestCard(t, receipt)
 	finish("已收到回执")
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status='running' AND needs_you", f.origin)
 	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND id=$2 AND status='pending'`, f.origin, card)
 	f.fact(`SELECT 1 FROM decisions WHERE session_id=$1 AND payload_json->'card'->'worker_decision'->>'question_id'=$2 AND status='pending'`, f.origin, qid)

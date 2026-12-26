@@ -161,6 +161,7 @@ internal fun ColumnScope.ChatComposer(
     fun send(interrupt: Boolean, queue: Boolean = false) {
         if (!model.canSubmitChat(conversation.botId)) return
         onSubmit()
+        model.composerTyping(null)
         model.submitComposerText(target, input, interrupt, queue)
     }
     val workspace = model.workspace
@@ -198,7 +199,9 @@ internal fun ColumnScope.ChatComposer(
         }
     }
     var dismissed by remember(target) { mutableStateOf(false) }
+    LaunchedEffect(editorFocused) { if (!editorFocused) model.composerTyping(null) }
     fun change(next: TextFieldValue) {
+        if (value.text != next.text || value.composition != next.composition) model.composerTyping(conversation.id)
         if (value.text != next.text || value.selection != next.selection) {
             dismissed = next.text.length < value.text.length && next.text.getOrNull(next.selection.start - 1) == '@'
         }

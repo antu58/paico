@@ -468,7 +468,7 @@ function cancelCard(s:Workspace,id:string,messageID:string,content:string):Works
  const ts=now();return {...s,sessions:s.sessions.map(x=>x.session_id===id?{...x,needs_you:needsAttention(x.messages.filter(m => m.message_id !== messageID)),updated_at:ts,last_message_at:ts,last_message_preview:content,messages:[...x.messages.map(m=>m.message_id===messageID?{...m,card_status:"canceled" as const}:m),{message_id:uid("msg"),role:"assistant",content,created_at:ts}]}:x)};
 }
 type PreviewIncomingMessage = {botId:string; connectorId:string; externalChatId:string; senderId:string; text:string};
-type PreviewApi = SkiffApi & {receivePreviewIM(message: PreviewIncomingMessage): Session};
+type PreviewApi = SkiffApi & {beforeChunk?(turn:string,offset:number):Promise<void>|void; receivePreviewIM(message: PreviewIncomingMessage): Session};
 
 import { previewMcp } from "./previewMcp";
 // No cursor or arbitrary raw response belongs to the synthetic disk format.
@@ -747,7 +747,8 @@ export function createPreviewApi(
     emit(session,"chat.stream.start",{turn_id:turn,seq:0});
     try {
       for(let i=0;i<response.length;i+=5) {
-        if(delay)await new Promise(r=>setTimeout(r,delay));
+        if(api.beforeChunk)await api.beforeChunk(turn,i);
+        else if(delay)await new Promise(r=>setTimeout(r,delay));
         if(req.signal?.aborted||load().sessions.find(x=>x.session_id===sessionId)?.active_turn_id!==turn)
           throw new RemoteRequestError("会话已重置或删除",409,messageId);
         const delta=response.slice(i,i+5);

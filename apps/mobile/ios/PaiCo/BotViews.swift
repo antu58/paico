@@ -342,7 +342,7 @@ struct BotChat: View {
     private var draft: Binding<String> {
         let sessionID = selected
         return Binding(get: { state.draftText(for: sessionID) },
-                       set: { value in if let sessionID { state.setDraftText(value, sessionID: sessionID) } })
+                       set: { value in if let sessionID { state.composerTyping(sessionID); state.setDraftText(value, sessionID: sessionID) } })
     }
     private var composerAction: ComposerAction {
         ComposerAction(turn: current.flatMap { state.activeReply(in: $0) },
@@ -1062,6 +1062,7 @@ struct BotChat: View {
                 bottomScroll.request(session.id, scroll: scroll)
             }
             .onChange(of: composerFocused) { _, focused in
+                if !focused { state.composerTyping(nil) }
                 if focused {
                     // Let the keyboard's first layout transaction finish;
                     // any subsequent viewport resize uses the same scheduler.
@@ -1401,6 +1402,7 @@ struct BotChat: View {
         guard let send = state.beginSend(bot: member, conversation: id, message: text, dispatch: false,
                                          agent: nil, attachmentIDs: attachments, interrupt: replying && !queue, explicitQueue: queue) else { return }
         composerRef.editor?.unmarkText()
+        state.composerTyping(nil)
         mention = nil
         revealLatestReply()
         Task {

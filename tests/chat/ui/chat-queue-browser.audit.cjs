@@ -10,6 +10,11 @@ const out = process.env.SKIFF_QA_DIR;
 mkdirSync(out, { recursive: true });
 async function openQueue(page) {
   await page.reload();
+  await page.evaluate(async()=>{
+    const {api}=await import("/src/api/index.ts");
+    const {fixtureHosts}=await import("/src/hostFixture.ts");
+    api.hosts=fixtureHosts(JSON.parse(localStorage.getItem("skiff.preview.v2")));
+  });
   if(await page.evaluate(()=>innerWidth<768))await page.locator(".sidebar-pai-main").first().click();
   await page.locator('.bot-workspace[data-session-id=qa-queue]').waitFor();
 }
@@ -22,6 +27,7 @@ async function prepare(page, theme, lang) {
   await page.evaluate(async ({theme,lang}) => {
     const {previewSeed}=await import("/src/api/seed.ts");
     const state=previewSeed(lang), stamp=new Date().toISOString(), zh=lang==="zh";
+    state.nodes.find(n=>n.node_id==="node-mac").local=!!window.skiffDesktop;
     state.sessions=[{session_id:"qa-queue",is_main:true,bot_id:"bot-secretary",title:zh?"发布准备":"Release preparation",status:"running",active_turn_id:null,
       updated_at:stamp,last_message_at:stamp,last_message_preview:"",has_unread:false,unread_count:0,needs_you:false,
       messages:[],worker_ids:["worker-web"]}];
@@ -306,6 +312,40 @@ async function flow(page,theme,lang,prefix) {
   const waitPartial=()=>page.waitForFunction(()=>{const p=document.querySelector('[data-live-stream=true] .markdown');return p&&p.textContent.length>8;});
   async function sendText(text) {await input.fill(text);await input.press("Enter");}
   await prepare(page,theme,lang);
+  if(process.argv[2]==="typing"){
+    await page.evaluate(()=>{
+      const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
+      state.sessions[0].messages=Array.from({length:36},(_,i)=>({message_id:"history-"+i,
+        role:"assistant",content:"检查记录 "+i,created_at:new Date(Date.now()-60000+i).toISOString()}));
+      localStorage.setItem(key,JSON.stringify(state));
+    });
+    await openQueue(page);
+    await input.fill("保留草稿");
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition",{text:"zhong",selectionStart:5,selectionEnd:5});
+    await page.locator(".chat-scroll").evaluate(el=>el.scrollTop=240);
+    const state=()=>input.evaluate(el=>[el.value,document.activeElement===el,el.selectionStart,el.selectionEnd,document.querySelector(".chat-scroll").scrollTop]);
+    const before=await state();
+    assert.deepEqual(before,["保留草稿zhong",true,9,9,240]);
+    await page.evaluate(async()=>{
+      const {previewSeed}=await import("/src/api/seed.ts");
+      const key="skiff.preview.v2", s=JSON.parse(localStorage.getItem(key)),chat=s.sessions[0];
+      const card=previewSeed("zh").sessions.find(x=>x.session_id==="session-preview-decision").messages[1];
+      chat.messages.push({...card,message_id:"incoming",created_at:new Date().toISOString()});
+      chat.needs_you=true;
+      chat.updated_at=new Date().toISOString();
+      localStorage.setItem(key,JSON.stringify(s));
+      window.dispatchEvent(new StorageEvent("storage",{key}));
+    });
+    await page.locator("#message-incoming .worker-decision-card").waitFor({state:"attached"});
+    assert.deepEqual(await state(),before);
+    await cdp.send("Input.insertText",{text:"中"});
+    assert.deepEqual(await state(),["保留草稿中",true,5,5,240]);
+    await snap("typing-card");
+    assert.deepEqual(errors,[]);
+    console.log(prefix,"PASS");
+    return;
+  }
   if (process.argv[2]==="resend") {
     await page.evaluate(async()=>{
       const {api}=await import("/src/api/index.ts");
@@ -355,6 +395,19 @@ async function flow(page,theme,lang,prefix) {
   if (zh || runningOnly) await review(page,lang,prefix);
   if (runningOnly) { assert.deepEqual(errors,[]); console.log(prefix,"PASS"); return; }
   await prepare(page,theme,lang);
+  // Keep the scripted response in flight while the native file picker is open.
+  await page.evaluate(async()=>{
+    const {api}=await import("/src/api/index.ts");
+    api.beforeChunk=(turn,offset)=>offset!==30 ? undefined : new Promise(resolve=>{
+      const controller=new AbortController();
+      void api.subscribe("",controller.signal,event=>{
+        if(event?.type==="chat.stream.end" && event.payload.turn_id===turn){
+          controller.abort();
+          resolve();
+        }
+      });
+    });
+  });
   await task.waitFor();assert.equal(await stop().count(),0);
   const firstText=t("整理一份发布清单","Draft a release checklist");
   const cancelText=t("这条先不处理","Don't process this one");
@@ -440,7 +493,7 @@ async function flow(page,theme,lang,prefix) {
       },sample);
       const page=await app.firstWindow();
       await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
-      const width=(runningOnly||process.argv[2]==="resend") && lang==="en"?600:lang==="zh"?1440:1024;
+      const width=(runningOnly||["typing","resend"].includes(process.argv[2])) && lang==="en"?600:lang==="zh"?1440:1024;
       await app.evaluate(({BrowserWindow},width)=>{
         const win=BrowserWindow.getAllWindows()[0];
         if (width<768) win.setMinimumSize(width,600);

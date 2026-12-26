@@ -28,6 +28,17 @@ export async function viewing() {
   return Math.min(60000,Math.max(0,idle));
 }
 
+let typing=false, lastReport=0;
+let stopped: ReturnType<typeof setTimeout> | undefined;
+export function composerTyping(active:boolean) {
+  clearTimeout(stopped);
+  if(active)stopped=setTimeout(()=>composerTyping(false),4000);
+  if(typing===active&&(!active||Date.now()-lastReport<2000))return;
+  typing=active;
+  lastReport=Date.now();
+  void report();
+}
+
 async function report() {
   clearTimeout(timer);
   timer=undefined;
@@ -38,7 +49,7 @@ async function report() {
   if(current!==stream||number!==seq)return;
   const active=idle<60000;
   const {installation,generation,base}=current;
-  const body={installation,scene,generation,seq:number,idle_ms:idle,visible_session_id:active?visible:""};
+  const body={installation,scene,generation,seq:number,typing:active&&typing,idle_ms:idle,visible_session_id:active?visible:""};
   if(active)timer=setTimeout(report,Math.min(12000,60000-idle));
   void authorizedFetch(base.replace(/\/$/,"")+"/api/v1/notifications/visibility",{
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),keepalive:true
@@ -72,7 +83,7 @@ export function displayChat(session:string|null) {
     inputs.forEach(k=>window.removeEventListener(k,input));
     states.forEach(k=>window.removeEventListener(k,changed));
     document.removeEventListener("visibilitychange",changed);
-    visible="";changed();
+    visible="";composerTyping(false);changed();
   };
 }
 

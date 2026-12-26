@@ -245,6 +245,10 @@ func (a *app) startHost(j *foregroundJob) {
    AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
 		}
 		if pass.direct {
+			if background := many(ctx, t, `SELECT left(body,320) AS body FROM pending_outputs
+ WHERE user_id=$1 AND session_id=$2 ORDER BY created_at,id LIMIT 8`, p.UserID, j.session); len(background) > 2 {
+				payload["untrusted_background"] = mask.json(background)
+			}
 			if tasks := many(ctx, t, `SELECT i.id AS task_id,i.code AS task_code,i.status,i.version
    FROM items i JOIN task_cards c ON (c.user_id,c.task_id,c.task_epoch)=(i.user_id,i.id,i.epoch)
    WHERE i.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND c.target_session_id=$3 AND c.kind='receipt' AND c.from_kind='pai'
@@ -316,7 +320,9 @@ func (a *app) startHost(j *foregroundJob) {
 		if pass.direct {
 			data.History = a.ownerContext(ctx, t, x.call, mask, contextBudget(x.contextWindow, len(mustJSON(data))), 95)
 		}
-		a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
+		if x.card == nil {
+			a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
+		}
 		l.mu.Lock()
 		l.turns[j.turn] = x
 		l.mu.Unlock()

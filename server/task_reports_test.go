@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -193,6 +194,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 			}
 			// Reporting commits exactly once. Device removal does not own the report.
 			a.collaborationDispatcher().saveOutcome(wake, chatModelReply{Text: "Release checked."}, nil)
+			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 			drainDomainEvents(ctx, a)
 			drainDomainEvents(ctx, a)
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='Release checked.' HAVING count(*)=1", f.origin)

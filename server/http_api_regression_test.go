@@ -96,7 +96,11 @@ func TestDeletedAccountFencesBackgroundWork(t *testing.T) {
 	if !errors.Is(emit("https://other.example"), eventrouter.ErrInvalid) || !activeUser(ctx, a.db, p.UserID) {
 		t.Fatal("issuer not enforced")
 	}
+	exec(ctx, a.db, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,'private')", p.UserID, session, id(), id())
 	must(emit(a.issuer))
+	if exists(ctx, a.db, "SELECT FROM pending_outputs WHERE user_id=$1", p.UserID) {
+		t.Fatal("pending output survived deletion")
+	}
 	if cmd := reauditReadCommand(t, socket, protocol.WorkerCancel); cmd.WorkerID != worker {
 		t.Fatal("wrong execution canceled")
 	}

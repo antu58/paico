@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -80,6 +81,7 @@ func TestOwnerDeviceBranches(t *testing.T) {
 		if j.WorkerID != w || j.Parent != parent.ID || !d.saveOutcome(j, chatModelReply{Text: "Device conclusion"}, nil) {
 			t.Fatal("wrong device branch")
 		}
+		f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 		if w == left {
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND content='Device conclusion')", f.origin)
 		}

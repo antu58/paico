@@ -1,3 +1,4 @@
+import {composerTyping} from "../api/visibility";
 import { PaiStatus, usePaiPresence } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {api} from "../api";
@@ -822,6 +823,7 @@ export function BotView({
   }
   async function submit(delivery:"queue"|"interrupt"|"enqueue"=turn ? "interrupt" : "queue") {
     if (!canSend) return;
+    composerTyping(false);
     const content = composerDraft?.read().trim() ?? "";
     const attachments=attachmentDrafts.flatMap(d=>d.attachment?[d.attachment]:[]);
     if(!content && !attachmentDrafts.length && !localFiles.length)return;
@@ -1123,13 +1125,16 @@ export function BotView({
               value={input}
               readOnly={composerDraft?.submitting}
               {...mentions.props}
+              onBlur={()=>{mentions.props.onBlur();composerTyping(false);}}
+              onCompositionUpdate={()=>composerTyping(true)}
+              onInput={()=>composerTyping(true)}
               onChange={e => {
                 composerDraft?.setText(e.currentTarget.value);
                 mentions.track(e.currentTarget);
               }}
               rows={2}
-              onCompositionStart={()=>{composing.current=true;}}
-              onCompositionEnd={()=>{composing.current=false;}}
+              onCompositionStart={()=>{composing.current=true;mentions.props.onCompositionStart();composerTyping(true);}}
+              onCompositionEnd={()=>{composing.current=false;mentions.props.onCompositionEnd();}}
               onPaste={e=>{
                 // A file selection can also advertise text and a preview image.
                 const files=Array.from(e.clipboardData.files??[]);
