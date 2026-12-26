@@ -435,3 +435,18 @@ func TestMessageResourcePreview(t *testing.T) {
 	case <-time.After(5 * time.Minute):
 	}
 }
+
+func TestCloudResourceScope(t *testing.T) {
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	ctx := context.Background()
+	c := testOwnerToolTurn(ctx, a, p, bot)
+	exec(ctx, a.db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'cloud',$2,'Managed','cloud')", p.UserID, p.Subject)
+	activity := reauditInsertWorker(a, p, bot, "cloud", "managed", "succeeded", c.Session)
+	exec(ctx, a.db, "UPDATE workers SET local_path='/project',root_origin='owner_workbench' WHERE id=$1", activity)
+	src := resourceSource{Activity: activity, Path: "/project/example.txt"}
+	src.authorize(ctx, a.db, p, c.Session, "cloud")
+	if src.Root != "/project" {
+		t.Fatalf("activity root widened to %q", src.Root)
+	}
+}

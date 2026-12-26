@@ -11,6 +11,8 @@
 
 ## 文件引用卡异地预览与下载
 
+- [自动] `TestCloudResourceScope` 验证云端活动目录不能扩展为整个工作区。
+
 - [人工必核] #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。默认执行不授予家目录文件外发权；选文件仅绑定原件，定位票 15 秒且单用。无工具轮不教调用，跨话题转贴不等短答。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：同轮授权文件引用、跨设备复制提案与作品时，三份契约均可见并按原参数回调对应后端；仅授权引用和作品时，传输不可见且拒绝调用。
 - [自动] API：`TestMessageResourceIntegration`、`TestMessageResourcePolicy` 验证本人会话和来源授权、跨号拒绝、原件变化与离线失败、下载字节完整、卡片不含路径及内部指纹。

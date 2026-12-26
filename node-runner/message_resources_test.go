@@ -67,7 +67,7 @@ func TestSyntheticResourcePeer(t *testing.T) {
 					return
 				}
 				if m.Type == protocol.ResourceRequest && m.Resource != nil {
-					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, "source") {
+					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, node) {
 						t.Fatal("unexpected source scope")
 					}
 					if node == "target" && m.Resource.Op == "commit" {
