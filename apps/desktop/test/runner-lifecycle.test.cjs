@@ -4,11 +4,11 @@ const {execFileSync}=require("node:child_process");
 const {createHash}=require("node:crypto");
 const fs=require("node:fs");
 const {join,resolve}=require("node:path");
-const {openRunner,stopInstance}=require("../dist/runner-lifecycle");
+const {openRunner,stopInstance,quitRunner}=require("../dist/runner-lifecycle");
 const {resolveDesktopTestUserData}=require("./auth-session-harness.cjs");
 const {runnerProfile}=require("../dist/runner-profile");
 
-test("detached instance verifies directory, account and control, reuses equal binaries and replaces idle old ones",async t=>{
+test("detached instance verifies directory, account and control, reuses equal binaries and replaces idle old ones and drains only owned macOS children",{timeout:260000},async t=>{
   const a=resolveDesktopTestUserData(),b=resolveDesktopTestUserData();
   t.after(a.cleanup);t.after(b.cleanup);
   const data=a.userData, user="a".repeat(32),server="http://127.0.0.1:1";
@@ -51,6 +51,30 @@ test("detached instance verifies directory, account and control, reuses equal bi
     r=await open(data,second,"b".repeat(32));
     assert.notEqual(instance().pid,replacement);
     assert.notEqual(instance().binding,old.binding);
+    if(process.platform==="darwin"){
+      const pid=r.instance.pid;
+      await quitRunner(data);
+      assert.throws(()=>process.kill(pid,0),{code:"ESRCH"});
+      assert.equal(fs.existsSync(state),false);
+      // Lose the launcher without running any Electron quit handlers.
+      const config=join(runnerProfile(data,server,"b".repeat(32)).root,"runner-config.json");
+      const orphan=Number(execFileSync(process.execPath,["-e",`
+        const [modulePath,root,binary,config]=process.argv.slice(1);
+        require(modulePath).openRunner(root,binary,config,{SKIFF_TOKEN:"fixture",HOME:root,PATH:""}).then(r=>{
+          require("node:fs").writeSync(1,String(r.instance.pid));
+          process.exit(0);
+        });
+      `,require.resolve("../dist/runner-lifecycle"),data,second,config],{timeout:10000}));
+      assert.ok(orphan>1);
+      const deadline=Date.now()+6000;
+      for(;;){
+        try { process.kill(orphan,0); }
+        catch(error){ assert.equal(error.code,"ESRCH"); break; }
+        assert.ok(Date.now()<deadline,"runner survived launcher exit");
+        await new Promise(resolve=>setTimeout(resolve,30));
+      }
+      assert.equal(fs.existsSync(state),false);
+    }
     assert.equal(s.socket.writable,true);
   } finally {
     await Promise.all([stopInstance(data,r),stopInstance(b.userData,s)]);

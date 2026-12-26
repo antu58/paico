@@ -1459,6 +1459,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 }
 func main() {
 	detached := flag.Bool("desktop-control", false, "use authenticated detached desktop control")
+	parent := flag.Bool("desktop-parent", false, "drain on desktop stdin EOF")
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")
 	probeLocalOnly := flag.Bool("probe-local-only", false, "with -probe-agents, scan local metadata without running Agent CLIs")
 	file := flag.String("config", "", "path to local JSON config")
@@ -1535,6 +1536,16 @@ func main() {
 			log.Fatal("desktop control unavailable")
 		}
 		defer ctrl.close()
+		if *parent {
+			go func() {
+				// The inherited pipe belongs to the launcher, unlike the reconnectable socket.
+				io.Copy(io.Discard, os.Stdin)
+				ctrl.command("drain")
+				// Bound teardown only after idle confirmation, never time out active work.
+				<-ctx.Done()
+				time.AfterFunc(4*time.Second, func() { os.Exit(1) })
+			}()
+		}
 	} else {
 		go func() {
 			tokens.read(os.Stdin)

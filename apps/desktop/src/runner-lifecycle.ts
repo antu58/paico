@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, constants, existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
@@ -87,6 +87,17 @@ export async function stopInstance(data:string, runner?:Runner|null) {
   if (existsSync(statePath(data))) throw Error("Local runner did not stop");
 }
 
+// Ownership survives control socket reconnects. Never signal a PID from disk.
+const owned = new Map<string,ChildProcess>();
+
+export async function quitRunner(data:string) {
+  const child = owned.get(data);
+  if (!child) return;
+  const exited = once(child,"exit");
+  child.stdin!.end();
+  await exited;
+}
+
 export async function openRunner(data:string, binary:string, configPath:string, env:NodeJS.ProcessEnv):Promise<Runner> {
   const {server,user_id,node_id}=JSON.parse(readFileSync(configPath,"utf8"));
   const binding = digest([server,user_id,node_id].join("\0"));
@@ -114,20 +125,32 @@ export async function openRunner(data:string, binary:string, configPath:string, 
     if (!lstatSync(copy).isFile() || digest(readFileSync(copy))!==hash) throw invalid();
     binary=copy;
   }
-  const child = spawn(binary,["-config",configPath,"-desktop-control"],{
-    detached:true, stdio:"ignore", windowsHide:true, cwd:data, env,
+  const args = ["-config",configPath,"-desktop-control"];
+  const managed = process.platform==="darwin";
+  if (managed) args.push("-desktop-parent");
+  const child = spawn(binary,args,{
+    detached:true, stdio:managed ? ["pipe","ignore","ignore"] : "ignore", windowsHide:true, cwd:data, env,
   });
   await once(child,"spawn");
   child.unref();
-  const deadline=Date.now()+6000;
-  while (child.exitCode===null && child.signalCode===null && Date.now()<deadline) {
-    const runner=await attach(data);
-    if (runner) {
-      if (runner.instance.pid===child.pid && runner.instance.binding===binding && runner.instance.hash===hash) return runner;
-      runner.socket.destroy();
-      throw invalid();
-    }
-    await delay(30);
+  if (managed) {
+    owned.set(data,child);
+    child.once("exit",()=>{ if (owned.get(data)===child) owned.delete(data); });
   }
-  throw Error("Could not start local runner");
+  try {
+    const deadline=Date.now()+6000;
+    while (child.exitCode===null && child.signalCode===null && Date.now()<deadline) {
+      const runner=await attach(data);
+      if (runner) {
+        if (runner.instance.pid===child.pid && runner.instance.binding===binding && runner.instance.hash===hash) return runner;
+        runner.socket.destroy();
+        throw invalid();
+      }
+      await delay(30);
+    }
+    throw Error("Could not start local runner");
+  } catch (error) {
+    child.stdin?.end();
+    throw error;
+  }
 }

@@ -6,7 +6,7 @@
 
 - [自动] `apps/desktop/test/runner-profile.test.cjs`：只剩旧目录记录的账号按网关、用户、节点精确识别，不读取记录内容或恢复权限，跨站点不可认领。
 
-- [自动] `npm --prefix apps/desktop test`：退出或更新后同一隔离目录、同一账号、同哈希重连原进程，异版空闲即切、忙时最后一项结束自动切换；拒绝伪造控制、目录串用和旧账号续票，停止、切号及登出清理实例。
+- [自动] `npm --prefix apps/desktop test`：macOS 关闭窗口保留设备，真正退出、更新重启或父进程异常消失时直属进程排空退出，不影响另一目录；仅控制连接断开时同目录、同账号、同哈希重连原进程，异版空闲即切、忙时最后一项结束自动切换；拒绝伪造控制、目录串用和旧账号续票，停止、切号及登出清理实例。
 - [自动] `npm --prefix apps/web test -- NodeView.test.tsx`：设备详情在排空时显示自动切换提示，完成后恢复正常状态。
 
 - [自动] `npm --prefix apps/web test -- HostExtensions.test.tsx NodeActions.test.tsx`：资料变化后设备入口可保留展示、操作授权立即失效，回读撤权移除入口；菜单按设备能力显示，发送进度、完成和取消均回到原设备。
