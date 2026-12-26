@@ -20,7 +20,7 @@ async function check(window){
     assert.equal(state().pid,pid);
     assert.equal((await call("skillCacheStats")).protectedVersions,1);
     if(process.env.PHASE==="restore"){
-      assert.equal(started.draining,false);
+      assert.equal(started.draining,process.platform==="darwin");
       return;
     }
     assert.equal(started.draining,true);

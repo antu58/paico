@@ -375,12 +375,13 @@ for (const mode of ["success", "move failure", "launch failure", "unhealthy", "t
       writeFileSync(join(dir, "Contents/MacOS/test"), "#!/bin/sh\n"+script+"\n", {mode:0o700});
     };
     executable(target, "exit 0");
-    if (mode === "success") executable(source, 'echo "$$" > "$STAGE/healthy"; sleep 0.5');
+    const waitForCleanup='i=0; while [ "$i" -lt 100 ]; do i=$((i+1)); test -d "$STAGE" || exit 0; sleep 0.1; done';
+    if (mode === "success") executable(source, 'echo "$$" > "$STAGE/healthy"; '+waitForCleanup);
     if (mode === "unhealthy") executable(source, "exit 1");
     if (mode === "timeout") executable(source, "exec sleep 5");
-    let helper=macHelper.replace("-lt 450", "-lt 5");
+    let helper=mode==="timeout" ? macHelper.replace("-lt 450", "-lt 5") : macHelper;
     if (mode === "long drain" || mode === "late registration") {
-      executable(source, "while test -d \"$STAGE\"; do sleep 0.1; done");
+      executable(source, waitForCleanup);
       // Advance the real helper loop one 200 ms tick at a time, with no wall-clock wait.
       helper=macHelper.replace("sleep 0.2; i=$((i+1))\n    done", `
         test -f "$backup/version" || exit 2
