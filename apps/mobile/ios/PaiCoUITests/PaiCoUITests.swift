@@ -2796,6 +2796,50 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testChatImageZoom() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-light",
+                               "--preview-stage2", "--preview-notifications", "--preview-session-switch", "--preview-images"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-preview-recent"]
+        if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
+        session.tap()
+        let thumbnail = app.images["photo-1.png"].firstMatch
+        let close = app.buttons["Exit full screen"].firstMatch
+        // Measure the teal fixture along the screen centerline, independent of display scale.
+        func height() throws -> CGFloat {
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            let shot = app.screenshot()
+            add(XCTAttachment(screenshot: shot))
+            let image = try XCTUnwrap(shot.image.cgImage)
+            let strip = try XCTUnwrap(image.cropping(to: CGRect(x: image.width / 2, y: 0, width: 1, height: image.height)))
+            let rgb = try XCTUnwrap(CGContext(data: nil, width: 1, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            rgb.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+            let pixels = try XCTUnwrap(rgb.data).assumingMemoryBound(to: UInt8.self)
+            return CGFloat(stride(from: 0, to: image.height * 4, by: 4).filter {
+                Int(pixels[$0 + 1]) - Int(pixels[$0]) > 60
+            }.count)
+        }
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 5))
+        thumbnail.tap()
+        let original = try height()
+        XCTAssertGreaterThan(original, 50)
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.doubleTap()
+        XCTAssertEqual(try height(), original * 2, accuracy: 5)
+        center.doubleTap()
+        XCTAssertEqual(try height(), original, accuracy: 5)
+        app.pinch(withScale: 2, velocity: 1)
+        XCTAssertGreaterThan(try height(), original * 1.25)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 3))
+        thumbnail.tap()
+        XCTAssertEqual(try height(), original, accuracy: 5)
+        close.tap()
+    }
+
     @MainActor func testChatImagePreview() {
         continueAfterFailure = false
         let app = XCUIApplication()
