@@ -432,9 +432,17 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		if reply.background && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
-			changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
+			if !exists(ctx, t, `SELECT FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id
+ WHERE c.user_id=$1 AND c.target_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt' AND m.queue_input ? 'reported_by'`, p.UserID, key, turn) {
+				changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
+			}
 			content = ""
 		} else if !reply.background && exists(ctx, t, "SELECT FROM session_messages origin WHERE origin.session_id=$1 AND origin.turn_id=$2 AND "+ownerInput, key, turn) {
+			// Acknowledgement covers chat delivery only. Keep the original continuation and any L2 result.
+			for _, anchor := range reply.reported {
+				exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
+ WHERE session_id=$1 AND id=$2`, key, anchor, replyID)
+			}
 			if _, _, body := takeOutputs(ctx, t, p.UserID, key); body != "" {
 				content += "\n\n" + body
 			}

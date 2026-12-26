@@ -5,7 +5,7 @@
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
 
 - [自动] `Test653ScheduleConclusion` 定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。
-- [自动] `TestOutputImportance` 核验同文案下任务进度、普通失败、有验收条件的失败与结项的实际消息数、任务状态和提醒数。
+- [自动] `TestOutputImportance` 核验同文案下任务进度、普通失败、有验收条件的进行中或受阻任务失败与结项，`TestOutputScheduleBlock` 核对一次性定时执行受阻的实际消息数、任务状态和提醒数。
 - [自动] `TestDeviceHandoffReceiptHistory` 核对 Host 真实续轮输入，普通回执在释放前无消息，释放后原轮只有一条正文。
 - [自动] `TestHostValidation`、`TestAudit866HostToolParity`：400/422 保留 invalid_arguments，续轮收到契约内的具体原因，单一动作的陌生键提示只列当前对象字段。空、异常、超长和敏感内容安全降级，日志只记固定分类，权限、冲突与限流语义不变。
 - [自动] `TestHostValidationRoutes`、`TestHostCardCorrection`、`TestCardCorrectionGrant` 经 Host 回调和本地脚本化模型续轮核对设备、主人、派派的禁用与陌生字段提示。列表只含当前目标与本轮授权交集，无密钥列表权时隐藏引用字段，不回显陌生键、输入值或越权字段。经 Host 真调用校验设备禁用字段、附件索引、长度、枚举及陌生字段。400/422 只回传固定分类与契约提示，捕获日志核对分类和脱敏。

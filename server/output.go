@@ -7,19 +7,35 @@ import (
 	"time"
 )
 
+// Only short, standalone successes can be covered by a direct answer.
+// The receipt anchor identifies the offered result across retries.
+const pendingReceipts = `SELECT m.id,c.from_kind AS source,i.code AS task,c.description AS body
+ FROM task_cards c JOIN task_cards src ON (src.user_id,src.id)=(c.user_id,c.reply_to_card_id)
+ JOIN session_messages m ON (m.session_id,m.id)=(c.target_session_id,c.origin_message_id)
+ JOIN items i ON (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(c.user_id,c.task_id,c.task_epoch,$2,$3)
+ WHERE c.user_id=$1 AND c.to_bot_id=$2 AND c.target_session_id=$3 AND c.kind='receipt'
+ AND c.status='pending' AND c.available_at<=now() AND c.created_at>=now()-interval '45 seconds'
+ AND c.from_kind IN ('device','pai') AND c.origin='owner_workbench' AND c.grant_ref IS NULL
+ AND c.parent_id IS NULL AND c.attachments='[]' AND src.status='done' AND i.status='doing'
+ AND btrim(i.done_means)='' AND c.description=src.result_summary AND btrim(c.description)<>''
+ AND length(c.description)<=320 AND NOT (m.queue_input ? 'reported_by') ORDER BY c.created_seq LIMIT 8`
+
+const importantTask = `(btrim(i.done_means)<>'' OR EXISTS(SELECT FROM scheduled_tasks r
+ WHERE r.user_id=i.user_id AND r.task_id=i.id AND r.schedule_kind='once'))`
+
+const importantBlock = `j.kind='receipt' AND j.origin IN ('owner_workbench','schedule') AND j.grant_ref IS NULL
+ AND EXISTS(SELECT FROM task_cards src JOIN items i ON (i.user_id,i.id,i.epoch)=(src.user_id,src.task_id,src.task_epoch)
+ WHERE (src.user_id,src.id)=(j.user_id,j.reply_to_card_id) AND src.status='failed'
+ AND (i.session_id,i.bot_id)=(j.target_session_id,j.to_bot_id) AND i.status IN ` + taskInProgress + ` AND ` + importantTask + `)`
+
 // Only the closing turn may announce a one-shot schedule or a task with
 // acceptance criteria. A failed delivery on such a task needs attention too.
 const importantOutput = `SELECT FROM task_events e JOIN items i ON (i.user_id,i.id,i.epoch)=(e.user_id,e.task_id,e.epoch)
  JOIN bot_sessions s ON (s.user_id,s.id,s.bot_id)=(i.user_id,i.session_id,i.bot_id)
  WHERE e.user_id=$1 AND i.session_id=$2 AND e.evidence_ref='turn:'||$3 AND e.event_type='task.done'
  AND e.actor_kind='pai' AND e.actor_id=i.bot_id AND i.status='done'
- AND (btrim(i.done_means)<>'' OR EXISTS(SELECT FROM scheduled_tasks r
- WHERE r.user_id=i.user_id AND r.task_id=i.id AND r.schedule_kind='once'))
- UNION ALL SELECT FROM task_cards c JOIN task_cards src ON (src.user_id,src.id)=(c.user_id,c.reply_to_card_id)
- JOIN items i ON (i.user_id,i.id,i.epoch)=(src.user_id,src.task_id,src.task_epoch)
- WHERE c.user_id=$1 AND c.target_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt'
- AND (i.session_id,i.bot_id)=(c.target_session_id,c.to_bot_id) AND c.origin='owner_workbench'
- AND src.status='failed' AND i.status='doing' AND btrim(i.done_means)<>''`
+ AND ` + importantTask + `
+ UNION ALL SELECT FROM task_cards j WHERE j.user_id=$1 AND j.target_session_id=$2 AND j.turn_id=$3 AND ` + importantBlock
 
 // Consume only inside the transaction inserting the visible message. Keep
 // tool data out of the owner's instruction and never rewrite an earlier reply.

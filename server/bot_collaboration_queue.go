@@ -370,7 +370,8 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		// under the account lock before publishing the original, uncut reply.
 		visible := state == "running" && runErr == nil && !empty
 		if visible && (j.Parent != "" || j.Kind == "request" && j.From != "admission") {
-			visible = (j.Schedule != "" || j.WorkerID != "") && exists(ctx, t, "SELECT"+cardBinding+` AND j.id=$6 AND `+scheduleConclusion+`
+			visible = (j.Schedule != "" || j.WorkerID != "") && exists(ctx, t, "SELECT"+cardBinding+` AND j.id=$6 AND (`+scheduleConclusion+`
+			 OR j.origin='schedule' AND `+runningCard+` AND EXISTS(SELECT`+scheduleRoot+`) AND `+importantBlock+`)
 			 AND (j.id=j.root_id OR j.parent_id=j.root_id)
 			 AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=j.user_id AND child.parent_id IN (j.root_id,j.id)
 			 AND child.id<>j.id AND (`+pendingChild+` OR child.kind='receipt' AND child.status='failed'))`,
