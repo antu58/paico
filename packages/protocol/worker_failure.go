@@ -25,6 +25,7 @@ var failureText = map[string][4]string{
 	"agent_unhealthy":            {"执行工具未通过体检。", "在「设备 → 该电脑」重新体检或重装。", "The execution tool failed its health check.", "Check or reinstall it under Devices → this computer."},
 	"agent_selection_required":   {"尚未选定执行工具。", "在「设备 → 该电脑」设置默认执行工具。", "No execution tool is selected.", "Select a default tool under Devices → this computer."},
 	"device_offline":             {"电脑当前离线。", "检查电脑连接或选择其他在线电脑。", "The computer is offline.", "Check its connection or choose another online computer."},
+	"image_unavailable":          {"目标设备无法读取本次消息的原图。", "请确认原图已传到目标设备且仍可用。", "The original image is unavailable on the target device.", "Check that the original is available on that device."},
 	"device_update_required":     {"电脑上的派派协作版本过旧。", "更新派派协作后重试。", "PaiCo is out of date on this computer.", "Update PaiCo and retry."},
 	"device_updating":            {"电脑正在更新。", "更新完成后重试。", "The computer is updating.", "Retry after the update."},
 	"device_unavailable":         {"没有已就绪的电脑。", "检查设备连接和执行工具状态。", "No computer is ready.", "Check device connections and execution tools."},

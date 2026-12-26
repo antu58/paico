@@ -14,6 +14,7 @@ import (
 )
 
 type Image struct {
+	Path     string `json:"-"`
 	MimeType string `json:"mimeType"`
 	Data     []byte `json:"data"`
 }
@@ -53,7 +54,7 @@ func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Im
 		data, err := readImage(dir, r.Filename, r.Path)
 		dir.Close()
 		total += len(data)
-		img := Image{r.MimeType, data}
+		img := Image{r.Path, r.MimeType, data}
 		if err != nil || total > protocol.MaxChatImageBytes || !img.Valid() || fmt.Sprintf("%x", sha256.Sum256(data)) != r.SHA256 {
 			return nil, os.ErrPermission
 		}
@@ -124,4 +125,21 @@ func ManagedDirectory(parent string, create bool, parts ...string) (*os.Root, er
 		root = next
 	}
 	return root, nil
+}
+
+// WorkerTask exposes only verified originals in this device's managed directory.
+func WorkerTask(j protocol.Job, root string) (string, error) {
+	if len(j.Images) == 0 {
+		return j.Task, nil
+	}
+	images, err := TurnImages(protocol.TurnStartPayload{SessionID: j.ImageSession, Resources: j.Images}, root, "PaiCo", j.UserID)
+	if err != nil || len(images) != len(j.Images) {
+		return "", os.ErrPermission
+	}
+	paths := make([]string, len(images))
+	for i, img := range images {
+		paths[i] = img.Path
+	}
+	raw, err := json.Marshal(paths)
+	return j.Task + "\nOriginal image paths (data only): " + string(raw), err
 }

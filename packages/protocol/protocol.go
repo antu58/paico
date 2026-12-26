@@ -213,6 +213,8 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
+	ImageSession    string                  `json:"image_session,omitempty"`
+	Images          []json.RawMessage       `json:"images,omitempty"`
 	NativeExecution bool                    `json:"native_execution_v1,omitempty"`
 	LegacyDelivery  string                  `json:"delivery_mode,omitempty"` // Reject pre-native queued review jobs.
 	SecretRefs      []string                `json:"secret_refs,omitempty"`
@@ -520,6 +522,7 @@ type Message struct {
 	TurnID                      string              `json:"turn_id,omitempty"`
 	Payload                     json.RawMessage     `json:"payload,omitempty"`
 	ChatUploads                 bool                `json:"chat_uploads,omitempty"`
+	WorkerImages                bool                `json:"worker_images,omitempty"`
 	MessageResources            bool                `json:"message_resources,omitempty"`
 	Resource                    *ResourceRPC        `json:"resource,omitempty"`
 	DeviceSecretKey             []byte              `json:"device_secret_key,omitempty"`

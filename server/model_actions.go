@@ -194,9 +194,6 @@ func (op actionContract) actionInput(i input) (string, input) {
 		delete(data, "description")
 		delete(data, "to")
 		kind, _, _ := strings.Cut(target, ":")
-		if kind == "device" {
-			require(data["attachments"] == nil, 400, "device attachments are not supported")
-		}
 		route := op.Targets[kind]
 		scheduleFields(data, route.Fields...)
 		op.Backend = route.Backend

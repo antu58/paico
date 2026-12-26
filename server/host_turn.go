@@ -24,6 +24,7 @@ const ownerHistory = `(` + ownerInput + ` AND origin.status='sent' AND origin.hi
  AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
 
 type hostTurn struct {
+	imageIDs       []string
 	delivery       sync.Mutex
 	card           *collaborationJob
 	n              *nodeConn
@@ -276,6 +277,18 @@ func (a *app) startHost(j *foregroundJob) {
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
 				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
+			if pass.direct {
+				for _, raw := range data.Resources {
+					var resource struct {
+						ID   string
+						MIME string `json:"mime_type"`
+					}
+					must(json.Unmarshal(raw, &resource))
+					if strings.HasPrefix(resource.MIME, "image/") {
+						x.imageIDs = append(x.imageIDs, resource.ID)
+					}
+				}
+			}
 		}
 		data.Input = mustJSON(payload)
 		if pass.direct {

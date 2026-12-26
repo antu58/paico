@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -42,9 +43,14 @@ func TestChatImage(t *testing.T) {
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("snapshot retained")
 	}
+	job := protocol.Job{Task: "compare", UserID: c.UserID, ImageSession: turn.SessionID, Images: turn.Resources}
+	job.Task, err = host.WorkerTask(job, c.ReceivedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, ref := range []string{"", tr.ID} {
 		args := codexArguments(protocol.Job{SessionRef: ref})
-		if !slices.Contains(args, "danger-full-access") || slices.Contains(args, "view_image") || !strings.Contains(workerPrompt(protocol.Job{Task: "view " + path}, nil), path) {
+		if !slices.Contains(args, "danger-full-access") || slices.Contains(args, "view_image") || !strings.Contains(workerPrompt(job, nil), path) {
 			t.Fatal("worker lost image access")
 		}
 	}
