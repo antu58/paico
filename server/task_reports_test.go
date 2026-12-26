@@ -59,6 +59,13 @@ func TestAsyncDeviceReport(t *testing.T) {
 				}
 				for pos := 0; pos < len(report); {
 					end := min(pos+protocol.MaxReportChunkBytes, len(report))
+					if kind == "attachment" {
+						for _, split := range []int{len(report) - 12, len(report) - 8} {
+							if pos < split {
+								end = min(end, split)
+							}
+						}
+					}
 					for end < len(report) && !utf8.RuneStart(report[end]) {
 						end--
 					}
@@ -140,7 +147,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 			page(token, meta.Task, -1, 400)
 			page(token, meta.Task, meta.Chars+1, 400)
 			hit := f.tool(token, "use_action", map[string]any{"action": "tasks.read_report", "input": map[string]any{"task_code": meta.Task, "report_id": meta.ID, "offset": meta.Chars - 30, "query": "end of document"}}, 200)
-			if int(hit["match_offset"].(float64)) != meta.Chars-len("end of document") {
+			if hit["match_offset"] == nil || int(hit["match_offset"].(float64)) != meta.Chars-len("end of document") {
 				t.Fatal("lookup failed")
 			}
 			other := a.createChatSession(ctx, a.db, f.p, f.bots[0], "Other")

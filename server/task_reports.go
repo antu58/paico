@@ -183,13 +183,19 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 	body := string([]rune(chunk)[offset-start:])
 	query := i.str("query")
 	require(len(query) <= 512, 400, "query too long")
-	if query != "" && start+int64(utf8.RuneCountInString(chunk)) < total && len(body) < (16<<10)+len(query) {
-		// Include overlap into the next volume, even for a match split across it.
-		var next string
-		must(a.db.QueryRowContext(ctx, `SELECT body FROM task_report_chunks WHERE user_id=$1 AND report_id=$2 AND char_offset>$3 ORDER BY char_offset LIMIT 1`, call.Actor.UserID, report, start).Scan(&next))
-		body += next
-	}
 	window := body
+	// Frames may be shorter than a search term. Read only the overlap
+	// needed for matches starting on this page, without moving the cursor.
+	endOfFrame := start + int64(utf8.RuneCountInString(chunk))
+	overlap := utf8.RuneCountInString(query) - 1
+	if overlap > 0 && endOfFrame < total && len(body) < (16<<10)+len(query) {
+		var suffix string
+		must(a.db.QueryRowContext(ctx, `SELECT COALESCE(string_agg(left(body, ($4-char_offset)::int), '' ORDER BY char_offset), '')
+            FROM task_report_chunks WHERE user_id=$1 AND report_id=$2 AND char_offset >= $3 AND char_offset < $4`,
+			call.Actor.UserID, report, endOfFrame, endOfFrame+int64(overlap)).Scan(&suffix))
+		require(utf8.RuneCountInString(suffix) == min(overlap, int(total-endOfFrame)), 409, "report unavailable")
+		window += suffix
+	}
 	if len(body) > 16<<10 {
 		end := 16 << 10
 		for !utf8.RuneStart(body[end]) {
