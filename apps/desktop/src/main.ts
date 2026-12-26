@@ -44,7 +44,7 @@ import { localOSVersion } from "./os-version";
 import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
 import { createPageServer } from "./page-server";
-import { openRunner, stopInstance, type Runner } from "./runner-lifecycle";
+import { openRunner, quitRunner, stopInstance, type Runner } from "./runner-lifecycle";
 import { SkillCacheControl } from "./skill-cache";
 import { FolderPermissions } from "./folder-permissions";
 import {
@@ -1042,9 +1042,14 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  void withRunnerLock(async () => {
-    runner?.socket.end();
-  })
+  // Busy work may outlive the UI. The owner pipe also closes on process death.
+  void Promise.race([
+    withRunnerLock(() => {
+      if (process.platform === "darwin") return quitRunner(app.getPath("userData"));
+      runner?.socket.end();
+    }),
+    delay(6000),
+  ])
     .then(async () => {
       powerSave?.dispose();
       if(authStore){
