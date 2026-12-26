@@ -104,7 +104,7 @@ function concrete(value:ModelSelection,options:ModelOption[]):ModelSelection {
     ...(thinking && item?.thinking_levels.length!==0 && {thinking}),
     ...(speed && item?.speed_levels.length!==0 && {speed})};
 }
-export function modelParts(value:ModelSelection,lang:Lang,physical:boolean,item?:ModelOption,effective?:EffectiveModel) {
+export function modelParts(value:ModelSelection,lang:Lang,physical:boolean,item?:ModelOption,effective?:EffectiveModel,showSource=true) {
   const zh=lang==="zh";
   function level(key:string|undefined,levels:string[]|undefined,fixed:string) {
     if(levels?.length===0)return levelLabel(fixed,lang);
@@ -113,8 +113,8 @@ export function modelParts(value:ModelSelection,lang:Lang,physical:boolean,item?
     return levelLabel(key,lang);
   }
   return {
-    agent:physical ? agentName(value.engine,lang) : undefined,
-    provider:effective?.provider_label?.trim() || item?.provider_label.trim() || value.provider,
+    agent:showSource && physical ? agentName(value.engine,lang) : undefined,
+    provider:showSource ? effective?.provider_label?.trim() || item?.provider_label.trim() || value.provider : undefined,
     name:effective?.model_label?.trim() || item?.model_label.trim() || value.model,
     thinking:level(value.thinking,item?.thinking_levels,"off"), speed:level(value.speed,item?.speed_levels,"standard")
   };
@@ -122,8 +122,8 @@ export function modelParts(value:ModelSelection,lang:Lang,physical:boolean,item?
 
 export function ModelValue({value,parts,item}:{value:ModelSelection;item?:ModelOption;parts:ReturnType<typeof modelParts>}) {
   return <span className="model-value">
-    <span className="model-source">{parts.agent && <ServiceMark engine={value.engine}/>}{parts.provider}</span>
-    {" · "}<span className="model-name">{parts.name}</span>
+    {parts.provider && <><span className="model-source">{parts.agent && <ServiceMark engine={value.engine}/>}{parts.provider}</span>{" · "}</>}
+    <span className="model-name">{parts.name}</span>
     {" · "}<span className="model-levels">{parts.thinking} · {value.speed==="fast" && item?.speed_levels.includes("fast")!==false ?
       <Zap className="model-fast" size={14} fill="currentColor" aria-hidden/> : null}{parts.speed}</span>
   </span>;
@@ -142,7 +142,7 @@ function ModelRow(props:RowProps) {
   const current=props.effective ?? value;
   const item=current ? option(current,options) : undefined;
   const initial=current && (physical || current.engine===undefined) && (props.effective || item) ? concrete(current,options) : undefined;
-  const parts=initial && modelParts(initial,lang,physical,item,props.effective);
+  const parts=initial && modelParts(initial,lang,physical,item,props.effective,!pai);
   const shown=parts ? Object.values(parts).filter(Boolean).join(" · ")
     : pai && model_catalog && !options.length ? (zh?"没有可用模型":"No models available") : (zh?"未设置":"Not set");
   const [open,setOpen]=useState<{scope:string;version:string}>();

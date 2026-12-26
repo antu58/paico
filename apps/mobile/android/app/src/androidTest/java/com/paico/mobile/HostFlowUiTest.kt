@@ -1093,7 +1093,7 @@ class HostFlowUiTest {
                         add("effective_chat_model", json("provider" to "Example", "model" to "Orbit 1",
                             "reasoning_effort" to "high", "speed" to "fast", "inherited" to true, "inherited_from" to "device"))
                     }
-                    val sessions = if (setup == "ready") listOf(Conversation(session, bot, title = "Planning",
+                    val sessions = if (setup == "ready") listOf(Conversation(session, bot, isMain = true,
                         messages = listOf(Message("assistant", "Welcome", id = "welcome"))).wire()) else emptyList()
                     add("sessions", gson.toJsonTree(sessions))
                 }
@@ -1144,7 +1144,9 @@ class HostFlowUiTest {
         ready { retries == 1 && model.hosts!!.sync.current!!.bots[bot]?.setupStatus == "initializing" }
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
-        text("正在确认配置状态…").assertIsDisplayed()
+        assertEquals("initializing", model.hosts!!.sync.deviceDisplay?.bots?.get(bot)?.setupStatus)
+        text("正在配置派派…").assertIsDisplayed()
+        text("正在确认配置状态…").assertDoesNotExist()
         setupShot("checking")
         setup = "ready"
         connect()
@@ -1158,7 +1160,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("Details")
         text("Device").assertIsDisplayed()
         tag("host-memory").assertHasNoClickAction()
-        tag("host-chat").assertContentDescriptionEquals("Example · Orbit 1 · High · Fast")
+        tag("host-chat").assertContentDescriptionEquals("Orbit 1 · High · Fast")
         shot("effective-model")
         fun delete() {
             tag("member-more").performClick()
@@ -1242,7 +1244,7 @@ class HostFlowUiTest {
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun verify(en: Boolean) {
             val phase = if (en) "fallback-en" else "initial-zh"
-            tag("host-chat").performScrollTo().assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · " +
+            tag("host-chat").performScrollTo().assertContentDescriptionEquals("${initial.model} · " +
                 if (en) "Medium · Standard" else "中 · 标准")
             shot("model-info-$phase")
             tag("host-chat").performClick()
@@ -1266,7 +1268,7 @@ class HostFlowUiTest {
         val changed = initial.copy(speed = "fast")
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
-        tag("host-chat").assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · 中 · 快速")
+        tag("host-chat").assertContentDescriptionEquals("${initial.model} · 中 · 快速")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
         shot("model-fast-zh")
         compose.runOnIdle {
@@ -1274,7 +1276,7 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value?.speed == "standard" }
-        tag("host-chat").assertContentDescriptionEquals("Codex · OpenAI · ${initial.model} · 中 · 标准")
+        tag("host-chat").assertContentDescriptionEquals("${initial.model} · 中 · 标准")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
         shot("model-standard-zh")
         compose.runOnIdle {
@@ -1296,7 +1298,7 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.nodes?.values?.single()?.modelCatalog?.isEmpty() == true }
-        tag("host-chat").assertContentDescriptionEquals("Codex · Live channel · Running model · Medium · Standard")
+        tag("host-chat").assertContentDescriptionEquals("Running model · Medium · Standard")
         shot("model-empty-effective")
         compose.runOnIdle {
             bot.remove("effective_chat_model")

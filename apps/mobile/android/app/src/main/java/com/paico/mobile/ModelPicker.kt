@@ -142,15 +142,17 @@ internal fun levelText(value: String?, levels: List<String>?, fallback: String, 
 }
 
 internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean, deviceType: String,
-                                         effective: EffectiveModel? = null, legacy: ModelCapability? = null): ModelPresentation {
+                                         effective: EffectiveModel? = null, legacy: ModelCapability? = null,
+                                         showSource: Boolean = true): ModelPresentation {
     val item = options.option(this)
     val labels = effective?.takeIf { it.value.source == source && it.value.model == model }
     val vendor = labels?.providerLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.vendor ?: provider.ifBlank { if (en) "Unknown" else "未知" }
     val title = labels?.modelLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.title ?: legacy?.name?.ifBlank { model } ?: model
-    val agent = engine.takeIf { physical(deviceType) }
+    val agent = engine.takeIf { showSource && physical(deviceType) }
     val effort = levelText(thinking, item?.thinking_levels ?: legacy?.supported_thinking_levels, "off", en)
     val speeds = if (legacy != null) emptyList() else item?.speed_levels
-    return ModelPresentation(agentLabel(agent), agent?.let(::engineMark), "$vendor · $title · $effort",
+    return ModelPresentation(agentLabel(agent), agent?.let(::engineMark),
+        if (showSource) "$vendor · $title · $effort" else "$title · $effort",
         levelText(speed, speeds, "standard", en), showsFastIcon(speeds))
 }
 
@@ -295,7 +297,7 @@ private fun ModelRow(
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved), fallback)
+        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved, showSource = !pai), fallback)
     }
     if (!open) return
     val original = remember { initial }

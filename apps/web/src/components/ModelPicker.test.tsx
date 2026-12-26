@@ -84,11 +84,11 @@ it("follows the effective Pai model and falls back when the saved model leaves t
     act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="zh"/>));
   };
   draw({...fallback,model:"claude-sonnet-4-6",inherited:true,inherited_from:"device"});
-  expect(rows()[0].querySelector('[data-mark="antigravity"]')).not.toBeNull();
+  expect(rows()[0].querySelector(".model-source")).toBeNull();
   expect(rows()[0].textContent).toContain('claude-sonnet-4-6');
   draw();
-  expect(rows()[0].querySelector('[data-mark="antigravity"]')).not.toBeNull();
-  expect(rows()[0].textContent).toContain('Example');
+  expect(rows()[0].querySelector(".model-source")).toBeNull();
+  expect(rows()[0].textContent).toContain('对话模型A · ');
 });
 
 it("shows a bolt only for supported fast mode in both device defaults",()=>{
@@ -178,8 +178,8 @@ it("preselects the concrete default, saves only changed fields and follows the n
     </RefreshHostContext.Provider>));
   };
   draw(null,[model]);
-  expect(rows()[0].title).toBe("Codex · Example · A · 高 · 快速");
-  expect(rows()[0].textContent).toBe("对话模型Example · A · 高 · 快速");
+  expect(rows()[0].title).toBe("A · 高 · 快速");
+  expect(rows()[0].textContent).toBe("对话模型A · 高 · 快速");
   expect(rows()[0].querySelector(".model-fast")).not.toBeNull();
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","A","高","快速"]);
@@ -192,10 +192,18 @@ it("preselects the concrete default, saves only changed fields and follows the n
   expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
   draw(props.default_chat_model,[{...model,speed_levels:["priority"]}]);
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
-  draw(changed,[model]);
+  draw(changed,[model,options[2]]);
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
+  await click(rows()[0]);
+  pick(1,2);
+  pick(2,2);
+  await click(save());
+  const switched={...base,model:"b",thinking:"low"};
+  expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",switched,expect.any(AbortSignal));
+  draw(switched,[model,options[2]]);
+  expect(rows()[0].textContent).toBe("对话模型B · 低 · 标准");
   draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"fast",inherited:true,inherited_from:"device"});
-  expect(rows()[0].title).toBe("Codex · Example · B · 低 · 标准");
+  expect(rows()[0].title).toBe("B · 低 · 标准");
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);
   expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","B","低"]);
@@ -249,7 +257,7 @@ it("shows concrete effective values without inheritance labels",async()=>{
   </>));
   expect(rows()[0].title).toBe("Unknown · Two · B · High · Fast");
   expect(rows()[1].title).toBe("Unknown · Worker · C · Unknown · Unknown");
-  expect(rows()[2].title).toBe("Unknown · Two · B · High · Fast");
+  expect(rows()[2].title).toBe("B · High · Fast");
   await click(rows()[0]);
   expect(fields()[1].value).toBe("B");
   expect(save().disabled).toBe(true);
@@ -392,7 +400,7 @@ it("prefers effective labels even when the catalog no longer lists that model",(
   const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[],effective_chat_model}],
     bots:[{...sample.bots[0],effective_chat_model}]});
   act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>));
-  expect(rows()[0].title).toBe("Codex · Live · New title · High · Fast");
+  expect(rows()[0].title).toBe("New title · High · Fast");
 });
 
 it("closes registration on either capability loss, allows only custom renames and keeps errors local",async()=>{
@@ -481,7 +489,7 @@ it("keeps authoritative inherited labels even when a retired chat override and a
     act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>));
   };
   render(active);
-  expect(rows()[0].title).toBe("Codex · Updated · Current · High · Fast");
+  expect(rows()[0].title).toBe("Current · High · Fast");
   render();
   expect(rows()[0].title).toBe("No models available");
 });

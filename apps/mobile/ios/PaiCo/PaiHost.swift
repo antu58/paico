@@ -106,7 +106,7 @@ struct HostInformation: View {
                     }
                     Button { editor = scope } label: {
                         ModelSummaryRow(title: p.text("对话模型", "Chat model"),
-                            value: CompactModelValue(value: value, showAgent: node.showModelAgent,
+                            value: CompactModelValue(value: value, showSource: false,
                                 agentTitle: legacy.map(node.chatModelTitle), effective: pai.effective_chat_model, fallback: p.text("当前选择不可用", "Selection unavailable")),
                             disclosure: scope != nil)
                     }
