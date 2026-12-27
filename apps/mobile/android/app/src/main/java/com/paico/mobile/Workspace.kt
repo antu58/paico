@@ -182,10 +182,17 @@ data class TaskActivity(val id: String, val activity_type: String, val status: S
                            val message_id: String? = null, val action_title: String? = null,
                            val activity_id: String? = null, val decision_kind: String? = null,
                            val approval_id: String? = null, val expires_at: String? = null,
-                           val revision: Long? = null, val decision_id: String? = null) {
+                           val revision: Long? = null, val decision_id: String? = null,
+                           val task_epoch: Long? = null, val reply_to_card_id: String? = null,
+                           val source_bot_id: String? = null, val source_bot_name: String? = null) {
+    fun current(task: Task) = task_epoch == null || task_epoch == task.epoch
+    fun reviewable(task: Task) = current(task) && activity_type == "needs_you" && status == "needs-you" &&
+        !bot_id.isNullOrBlank() && !session_id.isNullOrBlank() && id != task.id
     companion object {
         fun from(row: JsonObject) = TaskActivity(
             id = row.str("id"), activity_type = row.str("activity_type"), status = row.str("status"),
+            task_epoch = row.str("task_epoch").toLongOrNull(), reply_to_card_id = row.str("reply_to_card_id").ifBlank { null },
+            source_bot_id = row.str("source_bot_id").ifBlank { null }, source_bot_name = row.str("source_bot_name").ifBlank { null },
             summary = row.str("summary"),
             task_id = row.str("task_id").ifBlank { null }, bot_id = row.str("bot_id").ifBlank { null },
             session_id = row.str("session_id").ifBlank { null }, node_id = row.str("node_id").ifBlank { null },
@@ -212,6 +219,8 @@ data class Task(val id: String,
         "canceled" -> cancel_reason
         else -> ""
     }.trim().takeIf { it.isNotEmpty() && it != summary.trim() }
+    val reviews get() = activities.filter { it.reviewable(this) }
+    val group get() = if (status == "blocked" || active && activities.any { it.reviewable(this) }) "needs-you" else status
     val planned get() = status == "planned"
     val inProgress get() = status in setOf("doing", "needs-you", "blocked")
     fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||
@@ -242,15 +251,14 @@ internal enum class TaskFilter(val wire: String, val zh: String, val en: String)
     Canceled("canceled", "已取消", "Canceled");
     fun includes(task: Task) = when (this) {
         Open -> task.active
-        NeedsYou -> task.status == wire || task.status == "blocked"
-        else -> task.status == wire
+        else -> task.group == wire
     }
     companion object {
         val activeGroups = listOf(NeedsYou, Doing, Todo, Planned)
     }
 }
 
-internal fun List<Task>.planQueue() = filter { it.planned }.sortedWith(
+internal fun List<Task>.planQueue() = filter { TaskFilter.Planned.includes(it) }.sortedWith(
     compareBy<Task> { runCatching { java.time.Instant.parse(it.created_at) }.getOrDefault(java.time.Instant.MIN) }
         .thenBy { it.id }
 )

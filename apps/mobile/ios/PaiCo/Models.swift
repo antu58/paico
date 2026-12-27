@@ -870,6 +870,16 @@ struct TaskActivity: Codable, Identifiable, Equatable {
     var expires_at: String?
     var revision: Int?
     var decision_id: String?
+    var task_epoch: Int?
+    var source_bot_id: String?
+    var source_bot_name: String?
+    var reply_to_card_id: String?
+
+    func current(in task: WorkspaceTask) -> Bool { task_epoch == nil || task_epoch == task.epoch }
+    func reviewable(in task: WorkspaceTask) -> Bool {
+        current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+            !(bot_id ?? "").isEmpty && !(session_id ?? "").isEmpty && id != task.id
+    }
     var uniqueKey: String { activity_type + ":" + (activity_id ?? id) }
     var isActive: Bool { ["queued", "running", "waiting_user", "needs-you"].contains(status) }
 
@@ -888,6 +898,10 @@ struct TaskActivity: Codable, Identifiable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         message_id = try c.decodeIfPresent(String.self, forKey: .message_id)
         action_title = try c.decodeIfPresent(String.self, forKey: .action_title)
+        task_epoch = try c.decodeIfPresent(Int.self, forKey: .task_epoch)
+        source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
+        source_bot_name = try c.decodeIfPresent(String.self, forKey: .source_bot_name)
+        reply_to_card_id = try c.decodeIfPresent(String.self, forKey: .reply_to_card_id)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -939,6 +953,7 @@ struct WorkspaceTask: Codable, Identifiable, Equatable {
         return note
     }
     var isActive: Bool { status != "done" && status != "canceled" }
+    var reviews: [TaskActivity] { activities.filter { $0.reviewable(in: self) } }
     var isPlanned: Bool { status == "planned" }
     var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }
     func matches(_ query: String) -> Bool {
@@ -992,7 +1007,9 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
     func includes(_ task: WorkspaceTask) -> Bool {
         if self == .open { return task.isActive }
-        if task.status == "blocked" { return self == .needsYou }
+        if task.status == "blocked" || (task.isActive && task.activities.contains { $0.reviewable(in: task) }) {
+            return self == .needsYou
+        }
         return task.status == rawValue
     }
 
@@ -1004,7 +1021,7 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
 extension Array where Element == WorkspaceTask {
     var planQueue: [WorkspaceTask] {
-        filter(\.isPlanned).sorted {
+        filter { TaskFilter.planned.includes($0) }.sorted {
             (Conversation.parseDate($0.created_at), $0.id) < (Conversation.parseDate($1.created_at), $1.id)
         }
     }

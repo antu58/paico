@@ -104,24 +104,33 @@ const chatCardProjection = cardFields + `
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
          AND r.connection_id IS NULL) END AS output_report_id` + cardTables
 
-const taskActivities = `SELECT c.id,c.task_id,coalesce(c.from_bot_id,c.to_bot_id) AS bot_id,coalesce(c.origin_session_id,c.target_session_id) AS session_id,
-    CASE WHEN c.to_kind='device' THEN 'device_run' WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
+// A receipt is a separate handoff. Its anchor lives in the receiver's
+// conversation. Keep the result on the original request, once.
+const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
+    CASE WHEN c.kind='receipt' THEN c.to_bot_id ELSE coalesce(c.from_bot_id,c.to_bot_id) END AS bot_id,
+    CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
+    CASE WHEN c.kind='receipt' THEN 'receipt' WHEN c.to_kind='device' THEN 'device_run'
+         WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
-    coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) AS summary,
-    c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
+    CASE WHEN c.kind='receipt' THEN c.progress_note
+         ELSE coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
+    c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
+    c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
-    WHERE c.user_id=$1 AND c.kind='request'`
+    LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
+    WHERE c.user_id=$1 AND (c.kind='request' OR (` + referenceCard + `))`
 
 const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (
-	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
+	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
-	 UNION ALL SELECT d.id,d.id,i.id,'needs_you',coalesce(` + publicCardStatus + `,'needs-you'),
+	 UNION ALL SELECT d.id,d.id,i.id,d.task_epoch,NULL,NULL,NULL,'needs_you',
+        CASE WHEN d.status='pending' AND d.expires_at<=now() THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
         NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id

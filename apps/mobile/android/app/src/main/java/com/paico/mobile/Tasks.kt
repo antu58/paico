@@ -120,6 +120,28 @@ private fun taskTime(model: AppModel, value: String): String = runCatching {
 }.getOrDefault("")
 
 @Composable
+private fun TaskProgress(model: AppModel, task: Task, reviews: List<TaskActivity>) {
+    val active = task.activities.filter { it.current(task) && (it.status == "queued" || it.status == "running") }
+    val returning = active.count { it.activity_type == "receipt" }
+    val delegated = active.size - returning
+    val labels = buildList {
+        if (reviews.isNotEmpty()) add(model.t("${reviews.size} 项待确认", "${reviews.size} to review"))
+        if (delegated > 0) add(model.t("$delegated 项进行中", "$delegated in progress"))
+        if (returning > 0) add(model.t("$returning 项交接中", if (returning == 1) "1 handoff pending" else "$returning handoffs pending"))
+    }
+    if (labels.isNotEmpty()) Text(labels.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+    reviews.forEach { item ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { model.openActivity(item) },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(item.summary.ifBlank { model.t("查看原消息", "View original message") }, Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(model.t("去处理", "Review"), color = linear.warning, style = MaterialTheme.typography.bodySmall)
+            LinearChevronRight(size = 12.dp)
+        }
+    }
+}
+
+@Composable
 private fun TaskTimeline(model: AppModel, task: Task, member: String) {
     if (task.activities.isEmpty()) return
     val rows = task.activities.sortedBy { runCatching { Instant.parse(it.updated_at) }.getOrNull() }
@@ -129,8 +151,7 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
         rows.forEachIndexed { index, item ->
             val status = item.status
             val done = status in listOf("completed", "succeeded", "done", "confirmed", "allowed", "delivered")
-            val waiting = status in listOf("needs-you", "waiting_user")
-            val running = status in listOf("running", "queued")
+            val waiting = item.reviewable(task)
             val ring = when {
                 done -> linear.success
                 waiting -> linear.warning
@@ -139,9 +160,10 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
                 else -> linear.weak.copy(alpha = .7f)
             }
             val badge = when {
-                done -> model.t("节点完成", "Completed")
-                waiting -> model.t("待确认", "Pending")
-                running -> model.t("处理中", "Processing")
+                item.activity_type == "receipt" && done -> model.t("已接收", "Received")
+                status == "waiting_user" -> model.t("等待答复", "Awaiting a reply")
+                status == "needs-you" && !item.current(task) -> model.t("上次提问", "Previous question")
+                done -> model.t("已完成", "Completed")
                 else -> taskActivityStatusLabel(model, status)
             }
             val action = when (item.activity_type) {
@@ -155,7 +177,16 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
                     val target = model.memberName(item.target_bot_id.orEmpty(), item.target_bot_name.orEmpty())
                     model.t("与 $target 协作", "worked with $target")
                 }
-                else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("收到你的决定", "received your decision")
+                "receipt" -> {
+                    val sender = if (item.node_id != null) {
+                        model.nodeDisplayName(item.node_id, item.node_alias ?: item.node_name).orEmpty().ifBlank { model.t("设备", "a device") }
+                    } else {
+                        model.memberName(item.source_bot_id.orEmpty(), item.source_bot_name.orEmpty()).ifBlank { model.t("派派", "a Pai") }
+                    }
+                    model.t("接收 $sender 的回执", "has a report from $sender")
+                }
+                "schedule" -> model.t("执行定时任务", "ran a scheduled task")
+                else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("发起确认", "requested a decision")
             }
             val linked = !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank()
             val source = if (linked) {
@@ -174,7 +205,8 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     val actor = SpanStyle(color = linear.ink, fontWeight = FontWeight.SemiBold)
                     Text(buildAnnotatedString {
-                        withStyle(actor) { append(model.memberName(item.bot_id.orEmpty(), member)) }
+                        val actorName = if (item.activity_type == "receipt") item.target_bot_name else item.source_bot_name
+                        withStyle(actor) { append(model.memberName(item.bot_id.orEmpty(), actorName ?: member)) }
                         append(" $action")
                         if (!(waiting && item.activity_type == "needs_you")) append(" · $badge")
                     }, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
@@ -233,6 +265,7 @@ internal fun TaskCard(
     val member = model.memberName(task.bot_id.orEmpty(), task.bot_name).ifBlank { model.t("未分配", "Unassigned") }
     var editDescription by remember(task.id) { mutableStateOf(task.description) }
     val inFlight = busy || task.id in model.taskActionsInFlight
+    val reviews = task.reviews
 
     fun run(block: suspend () -> String?) {
         if (inFlight) return
@@ -289,6 +322,8 @@ internal fun TaskCard(
                                 }
                                 Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+                                if (reviews.isNotEmpty()) Text(model.t("${reviews.size} 项待确认", "${reviews.size} to review"),
+                                    style = MaterialTheme.typography.labelSmall, color = linear.warning)
                                 if (task.status == "blocked") Text(taskStatusLabel(model, task.status),
                                     style = MaterialTheme.typography.labelSmall, color = linear.danger)
                                 Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
@@ -372,6 +407,7 @@ internal fun TaskCard(
                         }
                         Text(member, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
                     }
+                    TaskProgress(model, task, reviews)
                     if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
                     if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
                     if (task.summary.isNotBlank() && task.summary != task.description)

@@ -268,7 +268,16 @@ func TestDurableTaskLifecycle(t *testing.T) {
 		f.tool(token, "update_task", map[string]any{"task_id": taskA, "status": "doing"}, 409)
 		return platformObject(t, callPlatform(t, a, "POST", "/api/v1/tasks/"+taskA+"/reopen", "reopenTask", `{"summary":"owner follow-up"}`, false, 200))
 	})
-	if len(reopened["activities"].([]any)) != 4 || reopened["summary"] != "owner follow-up" {
+	// The original four activities and both actual return cards keep their
+	// own identities after reopening. A receipt never replaces its request.
+	receipts := 0
+	for _, row := range reopened["activities"].([]any) {
+		activity := row.(map[string]any)
+		if activity["activity_type"] == "receipt" && activity["reply_to_card_id"] != nil {
+			receipts++
+		}
+	}
+	if len(reopened["activities"].([]any)) != 6 || receipts != 2 || reopened["summary"] != "owner follow-up" {
 		t.Fatal(reopened)
 	}
 	ownerReopen := func(key, body string) map[string]any {
@@ -290,7 +299,7 @@ func TestDurableTaskLifecycle(t *testing.T) {
 	f.fact("SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, newCollaboration, taskA)
 	for _, row := range assertTasks(map[string]any{"current_session_only": true, "status": "active"}, taskA, taskB, extra)["tasks"].([]any) {
 		task := row.(map[string]any)
-		if task["id"] == taskA && len(task["activities"].([]any)) != 6 {
+		if task["id"] == taskA && len(task["activities"].([]any)) != 8 {
 			t.Fatal("new activities not projected onto reopened task", task)
 		}
 	}

@@ -4818,6 +4818,11 @@ button.structured-task-link:hover { background:var(--hover); }
 .task-detail h2 { margin:22px 0 10px; font-size:21px; line-height:1.35; }
 .task-detail p { white-space:pre-wrap; color:var(--ink-muted); margin:16px 0; }
 .task-properties { margin-bottom:22px; }
+.task-current { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; color:var(--ink-muted); font-size:13px; }
+.task-current strong,.task-meta .task-review { color:var(--amber); font-weight:500; }
+.task-current button { display:flex; width:100%; min-height:44px; gap:5px; align-items:center; color:var(--amber); }
+.task-current button span { flex:1; text-align:start; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.task-current button:hover span,.task-current button:focus-visible span { text-decoration:underline; }
 .task-timeline { margin-top:28px; padding-top:18px; border-top:1px solid var(--line); }
 .task-timeline h3 { font-size:14px; margin:0 0 18px; }
 .task-timeline ol { margin:0; padding:0; list-style:none; }

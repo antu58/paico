@@ -11098,6 +11098,18 @@ final class ApprovalContractTests: XCTestCase {
 }
 
 final class TaskCodesTests: XCTestCase {
+    func testActionableHandoffs() {
+        var question = TaskActivity(id: "decision", activity_type: "needs_you", status: "needs-you", bot_id: "b", session_id: "s")
+        question.message_id = "card"
+        let device = TaskActivity(id: "run", activity_type: "device_run", status: "waiting_user")
+        var task = WorkspaceTask(id: "t", title: "Review", status: "doing", activities: [question, device])
+        XCTAssertTrue(TaskFilter.needsYou.includes(task))
+        XCTAssertFalse(TaskFilter.doing.includes(task))
+        question.status = "expired"
+        task.activities = [question, device]
+        XCTAssertTrue(TaskFilter.doing.includes(task))
+    }
+
     @MainActor func testTimelineStatesAndWrapping() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -11121,9 +11133,13 @@ final class TaskCodesTests: XCTestCase {
             failed.session_id = nil
             failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
             failed.summary = prefs.text("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + String(repeating: "longtext", count: 7)
-            let decision = TaskActivity(id: "question", activity_type: "needs_you", status: "waiting_user",
-                                           summary: prefs.text("是否继续执行？", "Continue the review?"), updated_at: done.updated_at)
-            task.activities = [done, failed, decision]
+            let decision = TaskActivity(id: "question", activity_type: "needs_you", status: "needs-you",
+                                        summary: prefs.text("是否继续执行？", "Continue the review?"),
+                                        bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
+            var receipt = TaskActivity(id: "return", activity_type: "receipt", status: "queued",
+                                       bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
+            receipt.source_bot_name = prefs.text("小满", "Robin")
+            task.activities = [done, failed, decision, receipt]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let root = ScrollView { TaskCardView(task: task).padding(10).frame(maxWidth: 740) }

@@ -19,15 +19,26 @@ const statuses={
 };
 const activeGroups = ["needs-you","doing","todo","planned"] as const;
 const groups = [...activeGroups, "done", "canceled"] as const;
-const groupOf = (task:Task) => task.status === "blocked" ? "needs-you" : task.status;
+const active = (task:Task) => task.status !== "done" && task.status !== "canceled";
+const current = (task:Task, a:TaskActivity) => a.task_epoch == null || task.epoch == null || a.task_epoch === task.epoch;
+
+// A device waiting for the owner and the actual decision are two records.
+// Only the original, live question can be reviewed.
+function reviewable(task:Task, a:TaskActivity) {
+  return current(task,a) && a.activity_type === "needs_you" && a.status === "needs-you" &&
+    !!a.bot_id && !!a.session_id && a.id !== task.id;
+}
+function groupOf(task:Task) {
+  return task.status === "blocked" || (active(task) && task.activities.some(a => reviewable(task,a)))
+    ? "needs-you" : task.status;
+}
 
 export function taskAttention(tasks:Task[],lang:Lang) {
   return tasks.some(t=>groupOf(t)==="needs-you") ? statuses["needs-you"][lang] : undefined;
 }
 
-const active=(t:Task)=>t.status!=="done"&&t.status!=="canceled";
 const activityStatuses:Record<string,[string,string]>={
-  queued:["排队中","Queued"], running:["执行中","Running"], waiting_user:["待你处理","Needs You"], "needs-you":["待你处理","Needs You"],
+  queued:["排队中","Queued"], running:["执行中","Running"], waiting_user:["等待答复","Awaiting a reply"], "needs-you":["待确认","Pending"],
   succeeded:["已完成","Completed"], completed:["已完成","Completed"], done:["已完成","Completed"],
   failed:["失败","Failed"], canceled:["已取消","Canceled"], cancelled:["已取消","Canceled"],
   allowed:["已允许","Allowed"], denied:["已拒绝","Denied"], expired:["已超时失效","Expired"], confirmed:["已确认","Confirmed"],
@@ -73,6 +84,23 @@ function TimelineRow({summary, children, jump, lang}:{
   </>;
 }
 
+function TaskProgress({task,decisions,lang,openTask}:{task:Task;decisions:TaskActivity[];lang:Lang;openTask:OpenTask}) {
+  const zh=lang==="zh";
+  const active=task.activities.filter(a=>current(task,a) && (a.status==="running" || a.status==="queued"));
+  const returning=active.filter(a=>a.activity_type==="receipt").length;
+  const delegated=active.length-returning;
+  if (!decisions.length && !active.length) return null;
+  return <div className="task-current">
+    {decisions.length>0 && <strong>{decisions.length}{zh?" 项待确认":" to review"}</strong>}
+    {delegated>0 && <span>{delegated}{zh?" 项进行中":" in progress"}</span>}
+    {returning>0 && <span>{returning}{zh?" 项交接中":returning===1?" handoff pending":" handoffs pending"}</span>}
+    {decisions.map(a=><button type="button" key={a.id} onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>
+      <span>{a.summary || (zh?"查看原消息":"View original message")}</span>
+      {zh?"去处理":"Review"}<ChevronRight size={14} aria-hidden/>
+    </button>)}
+  </div>;
+}
+
 function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lang;openTask:OpenTask}){
   const zh=lang==="zh";
   const name=memberName(state,task.bot_id,task.bot_name,lang)||(zh?"你":"You");
@@ -85,19 +113,27 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
       </div></li>
       {[...task.activities].sort((a,b)=>Date.parse(a.updated_at)-Date.parse(b.updated_at)).map(a=>{
         const done=["done","succeeded","completed","confirmed","allowed","delivered"].includes(a.status);
-        const waiting=["needs-you","waiting_user"].includes(a.status);
-        const running=["queued","running"].includes(a.status);
+        const waiting=reviewable(task,a);
         const tone=done?"completed":waiting?"waiting":a.status==="failed" || a.status==="running"?a.status:"neutral";
-        const badge=done?(zh?"节点完成":"Completed"):waiting?(zh?"待确认":"Pending"):running?(zh?"处理中":"Processing"):activityStatuses[a.status]?.[zh?0:1]||(zh?"已更新":"Updated");
+        const badge=!current(task,a) && a.status==="needs-you" ? (zh?"上次提问":"Previous question")
+          : a.activity_type==="receipt" && done ? (zh?"已接收":"Received")
+          : activityStatuses[a.status]?.[zh?0:1] || (zh?"已更新":"Updated");
         const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"device");
         const target=memberName(state,a.target_bot_id,a.target_bot_name,lang)||(zh?"派派":"Pai");
-        const action=a.activity_type==="device_run"?(zh?"使用 "+device+" 执行"+(a.action_title||"任务"):"ran "+(a.action_title||"a task")+" on "+device):
-          a.activity_type==="collaboration"?(zh?"与 "+target+" 协作":"worked with "+target):waiting?(zh?"等待你的确认":"requested your confirmation"):(zh?"收到你的决定":"received your decision");
+        const sender=a.node_id?device:memberName(state,a.source_bot_id,a.source_bot_name,lang)||(zh?"派派":"a Pai");
+        let action:string;
+        switch (a.activity_type) {
+          case "device_run": action=zh?"使用 "+device+" 执行"+(a.action_title||"任务"):"ran "+(a.action_title||"a task")+" on "+device; break;
+          case "collaboration": action=zh?"与 "+target+" 协作":"worked with "+target; break;
+          case "receipt": action=zh?"接收 "+sender+" 的回执":"has a report from "+sender; break;
+          case "schedule": action=zh?"执行定时任务":"ran a scheduled task"; break;
+          case "needs_you": action=waiting?(zh?"等待你的确认":"requested your confirmation"):(zh?"发起确认":"requested a decision"); break;
+        }
         const link=a.bot_id&&a.session_id&&(a.activity_type!=="needs_you"||a.id!==task.id);
         return <li key={a.activity_type+a.id} data-tone={tone}>
           <TimelineRow summary={a.summary!==a.action_title?a.summary:undefined} lang={lang}
             jump={link?()=>openTask(a.bot_id!,a.session_id!,a):undefined}>
-            <span><strong>{memberName(state,a.bot_id,null,lang)||name}</strong> {action}
+            <span><strong>{memberName(state,a.bot_id,a.activity_type==="receipt"?a.target_bot_name:a.source_bot_name,lang)||name}</strong> {action}
               {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
             </span>
             <span className="timeline-end">
@@ -134,6 +170,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
   };
   const name=memberName(state,task.bot_id,task.bot_name,lang);
   const bot=state.bots.find(b=>b.bot_id===task.bot_id);
+  const decisions=task.activities.filter(a=>reviewable(task,a));
   const more=<button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>;
   return <>
     {close?<article className="task-detail" data-status={task.status}>
@@ -144,6 +181,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       </header>
       <h2>{task.title}</h2>
       <div className="task-properties">{bot&&<Avatar bot={bot} size={16}/>}{name}</div>
+      <TaskProgress {...{task,decisions,lang,openTask}}/>
       {task.description&&<p>{task.description}</p>}
       {task.done_means?.trim()&&<p><strong>{zh?"完成标准：":"Done when: "}</strong>{task.done_means}</p>}
       {task.summary&&task.summary!==task.description&&<p>{task.summary}</p>}
@@ -158,6 +196,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
         <div className="task-meta">
           <code className="task-code">{task.code}</code>
           {bot&&<Avatar bot={bot} size={16}/>}<span>{name}</span>
+          {decisions.length>0 && <b className="task-review">{decisions.length}{zh?" 项待确认":" to review"}</b>}
           {task.status==="blocked"&&<b>{status[lang]}</b>}
           <time>{taskTime(task.updated_at,lang)}</time>
         </div>
@@ -248,7 +287,9 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
   const {tasks:open} = props.state;
   const needle = query.trim().toLowerCase();
   // An empty open projection alone cannot tell whether the workspace has older tasks.
-  const checkHistory = !props.state.offline && (historical || !open.length);
+  const [selected,showDetail]=useState<string>();
+  const openDetail=open.find(task=>task.id===selected);
+  const checkHistory = !props.state.offline && (historical || !open.length || (!!selected && !openDetail));
   const loading = checkHistory && !history && !failed;
   useLayoutEffect(() => {
     const el = list.current!, saved = position.current;
@@ -265,8 +306,7 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
     : open.filter(t => filter === "active" || groupOf(t)===filter);
   const tasks = rows.filter(t => [t.code,t.title].some(s => s?.toLowerCase().includes(needle)));
   const placeholder=zh?"搜索编号或标题":"Search code or title";
-  const [selected,showDetail]=useState<string>();
-  const detail=tasks.find(t=>t.id===selected);
+  const detail=openDetail ?? history?.find(task=>task.id===selected);
   return <div className="task-split"><div className="tasks-page">
     <header className="tasks-top workspace-page-header">
       {back && <IconButton label={zh?"返回我的":"Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7}/></IconButton>}

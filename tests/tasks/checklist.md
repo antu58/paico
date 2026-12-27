@@ -73,3 +73,5 @@
 - [自动] `TestTopicsCollaboration` 主会话派工后双方各见自己的话题，原卡与回执保持原路。同任务追发不复制话题，忙时拒绝归档，接收方归档后拒绝追发，激活后可继续。
 - [自动] `TestTaskHandoff` 与 `TestCollaborationExpectReplyFollowUpAndIntent` 交接保留任务与权限边界，同操作重试只落一张卡。
 - [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 定向交接保留双方主会话，重试不复制话题，任务结束后双方可独立归档。
+- [自动] `TestTaskHandoffs` 从原委派追到接收方的回执原卡，核对目标派派、话题和来源。已过期或上代确认不能冒充本代待办。Web `Tasks.test.tsx`、Apple `TaskCodesTests/testActionableHandoffs` 和 Android `TaskCodesTest.actionableHandoffs` 核对接力、并行与确认，不把设备的等待状态再算作第二张卡。
+- [实拍复核] `tests/tasks/ui/task-handoffs.audit.cjs` 通过本机预览的 `SKIFF_QA_URL` 和独立 `SKIFF_QA_DIR`，核对中英、宽窄、深浅主题的待确认数量、交接、触区和原卡定位。

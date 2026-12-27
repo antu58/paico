@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun actionableHandoffs() {
+        val question = TaskActivity("decision", "needs_you", "needs-you", bot_id = "b", session_id = "s", message_id = "card")
+        val device = TaskActivity("run", "device_run", "waiting_user")
+        val task = Task("t", title = "Review", status = "doing", activities = listOf(question, device))
+        assertTrue(TaskFilter.NeedsYou.includes(task))
+        assertFalse(TaskFilter.Doing.includes(task))
+        assertTrue(TaskFilter.Doing.includes(task.copy(activities = listOf(device, question.copy(status = "expired")))))
+    }
+
     @Test fun terminalNote() {
         val task = Task("t", title = "Review", summary = "Checked", status = "blocked", completion_note = " Ready ", cancel_reason = "Changed")
         assertNull(task.terminalNote)

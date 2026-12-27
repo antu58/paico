@@ -756,8 +756,20 @@ private struct TaskTimeline: View {
         case "collaboration":
             let target = item.target_bot_name ?? p.text("派派", "a Pai")
             return p.text("与 \(target) 协作", "worked with \(target)")
+        case "receipt":
+            let sender: String
+            if let id = item.node_id {
+                let node = state.deviceWorkspace.nodes.first { $0.id == id }
+                sender = node?.localizedDisplayName(chinese: p.chinese) ?? item.node_alias ?? item.node_name ?? p.text("设备", "a device")
+            } else {
+                let bot = state.workspace.bots.first { $0.id == item.source_bot_id }
+                sender = bot?.displayName(chinese: p.chinese) ?? item.source_bot_name ?? p.text("派派", "a Pai")
+            }
+            return p.text("接收 \(sender) 的回执", "has a report from \(sender)")
+        case "schedule":
+            return p.text("执行定时任务", "ran a scheduled task")
         default:
-            return item.isActive ? p.text("等待你的确认", "requested confirmation") : p.text("收到你的决定", "received your decision")
+            return item.reviewable(in: task) ? p.text("等待你的确认", "requested confirmation") : p.text("发起确认", "requested a decision")
         }
     }
 
@@ -765,13 +777,18 @@ private struct TaskTimeline: View {
     private func entry(_ item: TaskActivity?, last: Bool) -> some View {
         let status = item?.status ?? ""
         let done = ["done","completed","succeeded","allowed","confirmed","delivered"].contains(status)
-        let waiting = ["waiting_user","needs-you"].contains(status)
-        let running = ["queued","running"].contains(status)
+        let waiting = item?.reviewable(in: task) == true
         let ring = done ? SkiffTheme.success : waiting ? SkiffTheme.amber :
             status == "running" ? SkiffTheme.statusRunning :
             status == "failed" ? SkiffTheme.danger.opacity(0.8) : SkiffTheme.weak.opacity(0.7)
-        let label = done ? p.text("节点完成", "Completed") : waiting ? p.text("待确认", "Pending") :
-            running ? p.text("处理中", "Processing") : p.activityStatus(status)
+        let actor = state.workspace.bots.first { $0.id == item?.bot_id }?.displayName(chinese: p.chinese)
+            ?? (item?.activity_type == "receipt" ? item?.target_bot_name : item?.source_bot_name) ?? name
+        let label: String = {
+            if item?.activity_type == "receipt" && done { return p.text("已接收", "Received") }
+            if status == "waiting_user" { return p.text("等待答复", "Awaiting a reply") }
+            if status == "needs-you" && item?.current(in: task) == false { return p.text("上次提问", "Previous question") }
+            return p.activityStatus(status)
+        }()
         let title = item.map(action) ?? p.text("创建了任务", "created the task")
         let suffix = item == nil || (waiting && item?.activity_type == "needs_you") ? "" : " · " + label
         let jump: (() -> Void)? = item.flatMap { activity in
@@ -784,7 +801,7 @@ private struct TaskTimeline: View {
         }
         TimelineEntry(item: item, jump: jump) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(Text(name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
+                Text("\(Text(actor).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
                     .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if jump != nil && waiting {
@@ -819,6 +836,42 @@ private struct TaskTimeline: View {
             entry(nil, last: task.activities.isEmpty)
             let rows = task.activities.sorted { Conversation.parseDate($0.updated_at) < Conversation.parseDate($1.updated_at) }
             ForEach(rows, id: \.uniqueKey) { item in entry(item, last: rows.last == item) }
+        }
+    }
+}
+
+private struct TaskProgress: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
+    let task: WorkspaceTask
+    let source: String?
+
+    var body: some View {
+        let reviews = task.reviews
+        let active = task.activities.filter { $0.current(in: task) && ($0.status == "queued" || $0.status == "running") }
+        let returning = active.filter { $0.activity_type == "receipt" }.count
+        let delegated = active.count - returning
+        let labels = [
+            reviews.isEmpty ? nil : p.text("\(reviews.count) 项待确认", "\(reviews.count) to review"),
+            delegated == 0 ? nil : p.text("\(delegated) 项进行中", "\(delegated) in progress"),
+            returning == 0 ? nil : p.text("\(returning) 项交接中", returning == 1 ? "1 handoff pending" : "\(returning) handoffs pending")
+        ].compactMap { $0 }
+        if !labels.isEmpty {
+            Text(labels.joined(separator: " · ")).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+        }
+        ForEach(reviews) { item in
+            Button {
+                if source != nil { dismiss() }
+                Task { await state.openTaskActivity(item, returningTo: source) }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(item.summary.isEmpty ? p.text("查看原消息", "View original message") : item.summary)
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(p.text("去处理", "Review")).foregroundStyle(SkiffTheme.amber).fixedSize()
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(SkiffTheme.muted)
+                }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
     }
 }
@@ -863,6 +916,9 @@ struct TaskCardView: View {
                 MemberAvatar(bot: bot, size: 14)
             }
             Text(memberName).lineLimit(1)
+            if !detail && !task.reviews.isEmpty {
+                Text(p.text("\(task.reviews.count) 项待确认", "\(task.reviews.count) to review")).foregroundStyle(SkiffTheme.amber).fixedSize()
+            }
             if !detail && task.status == "blocked" {
                 Text(p.taskStatus(task.status)).foregroundStyle(SkiffTheme.statusAttention).fixedSize()
             }
@@ -957,6 +1013,7 @@ struct TaskCardView: View {
             if detail {
                 Text(task.title).font(.title2.bold()).padding(.top, 8)
                 meta
+                TaskProgress(task: task, source: source)
                 if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
                 if let done = task.done_means?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty { Text(p.text("完成标准：", "Done when: ") + done) }
                 if !task.summary.isEmpty && task.description != task.summary {
