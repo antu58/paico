@@ -1,8 +1,10 @@
-// Run against an isolated, production preview in real Headless Chrome:
-// VITE_MODE=preview npm run build && npm run preview -- --port 49387
-
-
-// SKIFF_QA_URL=<loopback preview> python3 tests/run.py workspace/ui/web-member-panel.audit.js
+// One panel action on the isolated preview. Manage uses Web, the native rendering checks use Electron.
+const full=process.env.SKIFF_QA_CASE==="all";
+const cases=require("../../shared/browser.cjs").selectCases(
+  [["web",1440],["web",1024],["darwin",1440],["win32",1440]].flatMap(([platform,width])=>
+    ["light","dark"].flatMap(theme=>(full?["all"]:platform==="web"?["topics","manage"]:["topics"])
+      .map(scene=>({platform,width,theme,scene})))),
+  x=>[x.platform,x.width,x.theme].join("-")+"/"+x.scene);
 module.exports = async (page) => {
   const url = page.url(), output = process.env.SKIFF_QA_DIR;
   const results = [], errors = [];
@@ -69,7 +71,7 @@ module.exports = async (page) => {
     await p.locator('.session-row[title="接口联调"]').click();
     await p.locator(".composer").waitFor();
   }
-  for (const theme of ["light","dark"]) for (const [platform,width] of [["web",1440],["web",1024],["darwin",1440],["win32",1440]]) {
+  for (const {platform,width,theme,scene} of cases) {
     const name = theme+"-"+platform+"-"+width, height = 900;
     const context = await page.context().browser().newContext({viewport:{width,height},serviceWorkers:"block"});
     const p = await context.newPage();
@@ -83,7 +85,7 @@ module.exports = async (page) => {
       if (!web) await toggle("收起");
       await settle(p);
       const before = await chatGeometry(p);
-      await shot(p,name+"-closed");
+      if(full)await shot(p,name+"-closed");
       await toggle("展开");
       await details.waitFor();
       await settle(p);
@@ -94,22 +96,25 @@ module.exports = async (page) => {
       assert(chat.width + bounds.width + inset === before.chat.width && chat.x + chat.width === bounds.x &&
         composer.x + composer.width <= bounds.x, "Details overlap chat or composer");
       assert(!await p.locator("dialog[open],html[data-modal-open],.bot-panel .panel-close").count(), "Modal details");
-      await button(details,"话题").click();
-      await shot(p,name+"-sessions");
-      assert(await details.locator(".all-session-row").count()===4,"Missing history rows");
-      assert(await details.locator(".topic-more").count()===4,"Missing topic controls");
-      await p.locator(".composer textarea").click();
-      await p.keyboard.press("Escape");
-      assert(await details.isVisible(), "Chat interaction dismissed details");
-      await toggle("收起");
-      await details.waitFor({state:"detached"});
-      await sameChat(p,before);
-      await toggle("展开");
-      assert(await button(details,"信息").getAttribute("aria-pressed")==="true","Reopen should select Info");
+      if(scene!=="manage"){
+        await button(details,"话题").click();
+        await shot(p,name+"-sessions");
+        await details.locator(".all-session-row").nth(3).waitFor();
+        assert(await details.locator(".all-session-row").count()===4,"Missing history rows");
+        assert(await details.locator(".topic-more").count()===4,"Missing topic controls");
+        await p.locator(".composer textarea").click();
+        await p.keyboard.press("Escape");
+        assert(await details.isVisible(), "Chat interaction dismissed details");
+        await toggle("收起");
+        await details.waitFor({state:"detached"});
+        await sameChat(p,before);
+        await toggle("展开");
+        assert(await button(details,"信息").getAttribute("aria-pressed")==="true","Reopen should select Info");
+      }
       const title = details.locator(".member-profile-heading strong");
       assert(await title.innerText()==="开发派派", "Wrong member");
-      await shot(p,name+"-info");
-      if (web) {
+      if(scene!=="manage")await shot(p,name+"-info");
+      if (web && scene!=="topics") {
         async function onTop(modal) {
           await modal.waitFor(); await settle(p);
           assert(await modal.evaluate(el=>{
