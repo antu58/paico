@@ -15,7 +15,7 @@ sources:
     resource: "本仓库 server/Dockerfile、server/avatar_files.go、packages/flat-avatars/verify-assets.mjs、tests/workspace/e2e/verify.py"
     title: "头像构建、初始化及本机验收"
   - id: e2e
-    resource: "本仓库 AGENTS.md、tests/shared/api.md、tests/shared/api_runner.py、tests/shared/api_common.py"
+    resource: "本仓库 tests/shared/api.md、tests/workspace/e2e/verify_all.py、ops/runbooks/deploy.md、tests/shared/api_runner.py、tests/shared/api_common.py"
     title: "模块化回归规范与隔离执行契约"
   - id: beta-smoke
     resource: "本仓库 tests/shared/api.md、tests/memory/api/cases.py、tests/tasks/api/cases.py、tests/workspace/index.md"
@@ -24,8 +24,8 @@ sources:
     resource: "本仓库 server/cloud_uploads.go、server/host_api.go、deploy/local/docker-compose.yml"
     title: "内部上传服务与挂载边界"
 generated:
-  by: "pi/gpt-6.3-astra"
-  at: "2026-12-23T05:48:58Z"
+  by: "codex/gpt-6.3-astra"
+  at: "2026-12-27T16:41:21Z"
 ---
 
 # 本机服务栈（`skiff-local`）
@@ -48,27 +48,11 @@ generated:
 
 # 标准验收命令
 
-本机 Core 使用仓库根目录的 `server/Dockerfile` 编译并嵌入头像种子及逻辑 ID 映射。资产校验覆盖静态包 64 张 PNG、独立动态资源、清单、映射与 shader，服务端 32 张 PNG，以及 iOS、Android 对应资源副本；服务端种子目录仅含规范 PNG。启动健康检查等待 27 张可选头像永久保留完成，不回写派派资料。[^avatars]
+先看[本机准出](../../../tests/environments/local.md)。使用已经授权的隔离栈。若需建栈，另按[部署手册](../../../ops/runbooks/deploy.md)操作，整栈启动会构建、移除孤立容器并重建网关，禁止当作日常预检。[^deploy]
 
-```bash
-# 1. 头像资产一致性校验及服务端单元测试（含并发竞态检测）
-node packages/flat-avatars/verify-assets.mjs
-go test -race ./...
-
-# 2. 启动本机环境并检查网关就绪
-./deploy/local/up.sh
-curl -fsS http://127.0.0.1:28130/__gateway/readyz
-
-# 3. 运行全链路端到端验收脚本
-python3 tests/run.py operations/api/verify_quota_registration.py # 未开通邮箱拒绝登录、管理员幂等开户（隔离测试用户）
-python3 tests/run.py workspace/e2e/verify.py               # 身份隔离、路由、协作、Skill 与系统头像
-python3 tests/run.py chat/api/verify_sessions.py      # 会话归属、未读与待办独立性、状态复位与并发保护
-python3 tests/run.py devices/api/verify_nodes.py         # 设备注册、点对点文件、PTY 终端与 noVNC 远程桌面
-python3 tests/run.py workspace/api/verify_notifications.py # 跨客户端实时 SSE 推送、用户隔离与节点硬删重登
-python3 tests/run.py workspace/api/verify_push.py          # 真实管理员权限与设备注册/心跳/注销
-```
-
-API 验收可执行 `python3 tests/run.py workspace/e2e/verify_all.py` 共享本机管理员会话；对话用例需就绪的隔离测试宿主。启动 preview 与 remote 前端服务后可加 `--browser`，覆盖设备、登录状态与实时渲染；实时通知协议详见 [工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
+- 头像变动运行 `node packages/flat-avatars/verify-assets.mjs`，按需核服务端种子与竞态。启动就绪需保留可选头像，不回写派派资料。[^avatars]
+- 日常按[总索引](../../../tests/index.md)选单项。整组 API 联验才用 `python3 tests/run.py workspace/e2e/verify_all.py` 共享管理员会话。它已含开户、工作台、会话、设备、通知、刷新和在线状态，不逐个再跑。对话需就绪的隔离宿主。共享外壳大改或发版时，备好 preview 和 remote 前端才加 `--browser`。[^e2e]
+- 推送注册、心跳和注销另用 `python3 tests/run.py workspace/api/verify_push.py`。实时协议见[工作台事件广播与通知服务](../services/工作台事件广播与通知服务.md)。
 
 用户个人资料与头像的后端用例使用独立 PostgreSQL 16、Redis 7.4 及文件控制/数据面 HTTP fixture，覆盖规范化、本人鉴权、内容指纹缓存、失败补偿与 SSE；部署渲染同时校验文件及 Identity 只读目录 workload。见[头像契约](../data-models/个人工作台与任务模型.md#用户资料与自定义头像)。[^deploy]
 
@@ -86,7 +70,7 @@ API 验收可执行 `python3 tests/run.py workspace/e2e/verify_all.py` 共享本
 
 `--list` 和 `--dry-run` 离线可用。实跑使用独立测试账号、隔离 HTTPS 网关和仓库外凭据，按例清理资源、结束时恢复改动的偏好。Markdown 成绩单区分通过、缺少实测证据和失败；离线检查不代替实跑。[^e2e]
 
-[^e2e]: [使用说明](../../../tests/shared/api.md)、`tests/shared/api_runner.py`、`tests/shared/api_common.py` 和根目录 `AGENTS.md`。
+[^e2e]: [使用说明](../../../tests/shared/api.md)、`tests/shared/api_runner.py`、`tests/shared/api_common.py`、[整组入口](../../../tests/workspace/e2e/verify_all.py)和[部署手册](../../../ops/runbooks/deploy.md)。
 [^snapshot]: `scripts/sync-platform-base.py`、`platform/SYNC_MANIFEST.json`、`deploy/build-platform.sh` 和 `apps/web/src/operations/IdentityPage.tsx`。
 [^deploy]: `deploy/local/render.py`、`deploy/local/nginx.conf`、`deploy/contract_checks.py`、`deploy/local/docker-compose.yml`、`deploy/local/up.sh`、`tests/*/{api,ui,e2e}/verify*.py`、`deploy/local/register_user.py`。
 [^avatars]: `server/Dockerfile`、`server/avatar_files.go`、`packages/flat-avatars/verify-assets.mjs`、`tests/workspace/e2e/verify.py`。

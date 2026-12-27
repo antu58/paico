@@ -45,8 +45,6 @@ npm --prefix apps/web test -- --maxWorkers=1 src/api/canvasState.test.ts src/api
 npm --prefix apps/web test -- --maxWorkers=1 src/App.test.tsx -t '718|710 blocks offline|keeps failed sends|sends text as plain chat'
 npm --prefix apps/desktop run build
 (cd apps/desktop && node --test --test-concurrency=1 test/page-server.test.cjs test/window-chrome.test.cjs)
-npm --prefix apps/web test -- --maxWorkers=1 src/components/SettingsDialog.test.tsx src/components/HostExtensions.test.tsx src/api/hostSnapshot.test.ts
-node packages/flat-avatars/verify-assets.mjs
 ```
 
 Android 选测 `CanvasContractTest`、`CanvasStateTest` 和 `CanvasGatewayTest`。在独立测试包里运行 [CanvasCoreUiTest](../../apps/mobile/android/app/src/androidTest/java/com/paico/mobile/CanvasCoreUiTest.kt) 时，只允许本地网关和临时身份。通过 instrumentation 传入 `token`、`bot`、`session`、`message`、`image` 和 `snapshot`。默认只读，`action=save` 保存修改，`deliver` 验证丢失受理回包后的精确查键，`retry` 再丢一次查键回包并人工重发。同文件的 `CanvasWindowUiTest#rotateFullscreen` 使用 `kind=message|image|snapshot` 检查切主题、旋转、恢复和系统返回。
