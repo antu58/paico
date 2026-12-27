@@ -46,7 +46,7 @@ type workerSummary struct {
 	sessionErr         error
 	failureDiagnostic  string
 	pendingTools       map[string]string
-	permissionFailures map[string]string
+	lastToolPermission string
 }
 
 var (
@@ -156,7 +156,10 @@ func isGuardrailDenial(line string) bool {
 
 func isPermissionErrorLine(line string) bool {
 	line = strings.ToLower(line)
-	return !isGuardrailDenial(line) && (strings.Contains(line, "operation not permitted") || strings.Contains(line, "eacces") || strings.Contains(line, "permission denied") || strings.Contains(line, "read-only file system"))
+	if isGuardrailDenial(line) || strings.Contains(line, "read-only file system") || strings.Contains(line, "erofs") {
+		return false
+	}
+	return strings.Contains(line, "operation not permitted") || strings.Contains(line, "eacces") || strings.Contains(line, "permission denied")
 }
 
 func permissionErrorLines(text string) []string {
@@ -197,20 +200,11 @@ func hasPermissionError(text string) bool {
 
 func (s *workerSummary) toolOutcome(key, diagnostic string, failed bool) {
 	s.outcome.tool(key, diagnostic, failed)
-	if !failed {
-		delete(s.permissionFailures, key)
-		return
-	}
-	if lines := permissionErrorLines(diagnostic); len(lines) > 0 {
-		if s.permissionFailures == nil {
-			s.permissionFailures = map[string]string{}
-		}
-		diagnostic = strings.Join(lines, "\n")
-		if len(diagnostic) > 4096 {
-			diagnostic = diagnostic[:4096]
-		}
-		// Keep path provenance until the permission card selects its location.
-		s.permissionFailures[key] = s.redactCredentials(diagnostic)
+	// A later operation supersedes the hint, even when the command changed.
+	s.lastToolPermission = ""
+	if failed {
+		text := strings.Join(permissionErrorLines(diagnostic), "\n")
+		s.lastToolPermission = s.redactCredentials(text[:min(len(text), 4096)])
 	}
 }
 
@@ -228,14 +222,6 @@ func permissionToolKey(name string, args json.RawMessage) string {
 		}
 	}
 	return hash([]byte(name + ":" + string(args)))
-}
-
-func (s *workerSummary) permissionDiagnostic() string {
-	var parts []string
-	for _, failure := range s.permissionFailures {
-		parts = append(parts, failure)
-	}
-	return strings.Join(parts, "\n")
 }
 
 func (s *workerSummary) Write(p []byte) (int, error) {
@@ -461,6 +447,7 @@ func (s *workerSummary) event(line []byte) {
 	var event struct {
 		Type                  string
 		Summary, Response     string
+		Error                 json.RawMessage
 		Model                 json.RawMessage
 		Usage                 json.RawMessage
 		Result                json.RawMessage
@@ -605,7 +592,7 @@ func (s *workerSummary) event(line []byte) {
 			}
 		case "error", "turn.failed":
 			s.outcome.tool("codex", string(line), true)
-			if s.failureDiagnostic == "" {
+			if s.failureDiagnostic == "" && (event.Type == "error" || len(event.Error) != 0) {
 				s.failureDiagnostic = string(line)
 			}
 			if event.Type == "error" {

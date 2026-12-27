@@ -138,7 +138,8 @@ func TestPreLaunchMarkerNeverOverwritesRealSession(t *testing.T) {
 }
 
 func TestPreLaunchMarkerConsumedWithoutSessionRef(t *testing.T) {
-	c, j, _ := localFixture(t, "codex", "printf launched >> calls.txt\nprintf 'Permission denied\\n' >&2\nexit 7")
+	t.Setenv("HOME", "/Users/test")
+	c, j, _ := localFixture(t, "codex", "printf launched >> calls.txt\nprintf '/Users/test/Documents: Permission denied\\n' >&2\nexit 7")
 	repo := j.Path
 	conn, frames := workerSocket(t)
 	ctx := context.Background()

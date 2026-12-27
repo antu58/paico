@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -54,13 +55,14 @@ func requireFrame(t *testing.T, frames <-chan protocol.Message, kind, id string)
 }
 
 func TestZeroExitRequiresValidCompletion(t *testing.T) {
+	t.Setenv("HOME", "/Users/test")
 	for _, tc := range []struct {
 		name, script, status string
 		permission           bool
 	}{
-		{"failed process permission", "printf 'Permission denied\n' >&2\nexit 7", "", true},
+		{"failed process permission", "printf '/Users/test/Downloads: Permission denied\n' >&2\nexit 7", "", true},
 		{"failed process guardrail", "printf 'Permission denied: protected node files or credentials\n' >&2\nexit 7", "failed", false},
-		{"structured failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"Permission denied\"}'", "", true},
+		{"structured failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"/Users/test/Desktop: Permission denied\"}'", "", true},
 		{"structured guardrail failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"Permission denied: file identity changed\"}'", "failed", false},
 		{"success quoting permission", "printf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"Documentation quotes Permission denied\"}'", "succeeded", false},
 		{"success diagnostic text", "printf 'Permission denied\n' >&2\nprintf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"Documentation complete\"}'", "succeeded", false},
@@ -88,6 +90,53 @@ func TestZeroExitRequiresValidCompletion(t *testing.T) {
 	}
 }
 
+func TestWorkerPermissionBoundary(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS folder privacy")
+	}
+	t.Setenv("HOME", "/Users/fixture")
+	const desktop = "/Users/fixture/Desktop/report"
+	const failed = `{"type":"item.completed","item":{"type":"command_execution","command":"first","exit_code":1,"aggregated_output":"%s: Permission denied"}}`
+	const retry = `{"type":"item.completed","item":{"type":"command_execution","command":"other","exit_code":0}}`
+	const done = `{"type":"item.completed","item":{"type":"agent_message","text":"complete"}}`
+	for _, tc := range []struct{ name, path, next string }{
+		{"temporary retry", "/tmp/TestHardwareSamplingAndCaching", retry + "\n" + done},
+		{"successful task", desktop, done},
+		{"different failure", desktop, retry + "\n" + `{"type":"turn.failed","error":{"message":"unrelated"}}`},
+		{"unrelated terminal error", desktop, `{"type":"turn.failed","error":{"message":"unrelated"}}`},
+		{"still blocked", desktop, `{"type":"turn.failed"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := fmt.Sprintf(failed, tc.path) + "\n" + tc.next
+			c, j, _ := localFixture(t, "codex", "printf '%s\\n' '"+events+"'")
+			conn, frames := workerSocket(t)
+			q := runJob(t.Context(), c, &cache{}, conn, j)
+			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+			if tc.name == "still blocked" {
+				if q == nil || q.Kind != "permission" || q.BlockedPath != desktop || !strings.Contains(q.Guide, "文件与文件夹") {
+					t.Fatalf("missing permission card: %+v", q)
+				}
+				return
+			}
+			if q != nil {
+				t.Fatalf("unexpected card: %+v", q)
+			}
+			m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			if (m.Status == "succeeded") != strings.HasSuffix(tc.next, done) {
+				t.Fatal(m.Status)
+			}
+		})
+	}
+	for _, path := range []string{"/tmp/x", t.TempDir(), "/private/tmp/x", "/var/folders/x", "/System/Library", "/home/user/Desktop", "/Users/other/Desktop", "/Users/fixture/Desktop-old", desktop + "/../../cache"} {
+		if permissionQuestion(path+": EACCES", desktop) != nil {
+			t.Error("misclassified", path)
+		}
+	}
+	if permissionQuestion(desktop+": Read-only file system", desktop) != nil {
+		t.Error("read-only mount is not a privacy denial")
+	}
+}
+
 func TestResolvedPermissionRetry(t *testing.T) {
 	s := newWorkerSummary("claude", nil, "")
 	for _, line := range []string{
@@ -96,7 +145,7 @@ func TestResolvedPermissionRetry(t *testing.T) {
 	} {
 		s.event([]byte(line))
 	}
-	if s.permissionDiagnostic() == "" {
+	if s.lastToolPermission == "" {
 		t.Fatal("permission failure not tracked")
 	}
 	for _, line := range []string{
@@ -106,8 +155,8 @@ func TestResolvedPermissionRetry(t *testing.T) {
 	} {
 		s.event([]byte(line))
 	}
-	if s.permissionDiagnostic() != "" || s.summary != "completed" {
-		t.Fatalf("resolved retry still blocked: %s", s.permissionDiagnostic())
+	if s.lastToolPermission != "" || s.summary != "completed" {
+		t.Fatalf("resolved retry still blocked: %s", s.lastToolPermission)
 	}
 }
 

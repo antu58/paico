@@ -919,7 +919,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 		}
 		if errors.Is(err, os.ErrPermission) {
-			return permissionQuestion("permission denied", target)
+			if q := permissionQuestion("permission denied", target); q != nil {
+				return q
+			}
 		}
 		if os.IsNotExist(err) {
 			return directoryDecision(target)
@@ -1090,9 +1092,8 @@ launchStep:
 		result.firstOutput = func() { _ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
 	}
 	diagnostic := &workerDiagnostic{}
-	stdoutDiagnostic := &workerDiagnostic{}
 	stderrProgress := &progressTextWriter{observer: &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials}}
-	cmd.Stdout = io.MultiWriter(result, stdoutDiagnostic)
+	cmd.Stdout = result
 	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
 	if e.home != "" || isolatedCLI(j.Engine) {
 		cmd.Stderr = &result.outcome
@@ -1208,7 +1209,8 @@ launchStep:
 			fail(failure.Reason)
 			return
 		}
-		if err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil {
+		failed := err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil
+		if failed {
 			if err != nil && process == nil {
 				failCode("agent_start_failed", 0)
 				return
@@ -1246,12 +1248,12 @@ launchStep:
 		if q := result.question; q != nil {
 			return suspend(q, failureModelQuestion)
 		}
-		diagnostics := result.permissionDiagnostic()
-		if err != nil || result.failed {
-			diagnostics += "\n" + string(diagnostic.text) + "\n" + result.failureDiagnostic + "\n" + string(stdoutDiagnostic.text)
-		}
-		if q := permissionQuestion(result.redactCredentials(diagnostics), cwd); q != nil {
-			return suspend(q, failurePermission)
+		if failed {
+			// Never scan the stdout transcript: it includes superseded tool errors.
+			diagnostics := progressFirst(result.failureDiagnostic, result.lastToolPermission) + "\n" + string(diagnostic.text)
+			if q := permissionQuestion(result.redactCredentials(diagnostics), ""); q != nil {
+				return suspend(q, failurePermission)
+			}
 		}
 	}
 	if exit != 0 {

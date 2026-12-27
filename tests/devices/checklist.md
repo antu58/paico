@@ -1,5 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] `TestWorkerPermissionBoundary`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功不挂起；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestHostModelSelection`、`TestNativePermissionCodex`、`TestNativePermissionClaude`、`TestHostWorkerNative/permissions`、`TestWorkerDecisionConversationLifecycle`：按探测保存实体执行权限，对话、未知模式和丢失能力不放宽。原生请求只在当前连接、当前作业的原卡允许本次或拒绝，不重启执行；拒绝后不得另弹系统目录权限卡；取消、超时及断线不留进程或可重放授权。
 - [人工必核] Web、桌面、iOS 和 Android 用相同目录切换引擎与用途，权限仅列所选执行适配器声明的档位，保存重开一致；检查深浅色、窄屏、长名和原卡命令与路径。
 

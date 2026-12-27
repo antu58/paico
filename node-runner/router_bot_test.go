@@ -236,6 +236,10 @@ func TestSuspendedGitTargetRetainsChangesOnResume(t *testing.T) {
 }
 
 func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -298,12 +302,12 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	if m := <-received; m.ActiveWorkerIDs == nil || len(*m.ActiveWorkerIDs) != 1 || (*m.ActiveWorkerIDs)[0] != j.ID {
 		t.Fatalf("waiting worker no longer active: %+v", m)
 	}
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'EACCES: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf '~/Documents: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{OptionID: "retry"}}
 	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != repo {
+	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Documents") {
 		t.Fatalf("permission: %+v", q)
 	}
 	if m := <-received; m.Type != protocol.WorkerRunning {
@@ -313,11 +317,11 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	// for a directory, and still extracts the blocked path from OS permission errors.
 	j.Path = ""
 	j.ResumeHistory = nil
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'ls: /Users/test/Desktop: Operation not permitted\\n' >&2\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'ls: ~/Desktop: Operation not permitted\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != "/Users/test/Desktop" {
+	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Desktop") {
 		t.Fatalf("direct router-bot permission card: %+v", q)
 	}
 	if m := <-received; m.Type != protocol.WorkerRunning {
@@ -333,11 +337,11 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 		t.Fatal(m)
 	}
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{OptionID: chooseTaskDirectory, CustomInput: repo}}
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'EACCES: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf '~/Documents: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != repo {
+	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Documents") {
 		t.Fatalf("confirmed path: %+v", q)
 	}
 	if m := <-received; m.Type != protocol.WorkerRunning {
@@ -346,6 +350,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 }
 
 func TestStructuredWorkerSuspension(t *testing.T) {
+	t.Setenv("HOME", "/Users/alice")
 	raw := `{"type":"worker_question","kind":"decision","title":"请选择","summary":"选择文件夹","options":[{"id":"retry","label":"重试","style":"primary"},{"id":"cancel","label":"取消","style":"danger"}]}`
 	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
 		s := newWorkerSummary(kind, nil, "")
@@ -366,9 +371,9 @@ func TestStructuredWorkerSuspension(t *testing.T) {
 			t.Fatalf("%s: %+v", kind, s.question)
 		}
 	}
-	for _, diagnostic := range []string{"ls: /approved/Desktop: Operation not permitted", "EACCES: access", "Permission denied"} {
-		q := permissionQuestion(diagnostic, "/approved/Desktop")
-		if q == nil || q.Kind != "permission" || q.Options[0].ID != "retry" || q.BlockedPath != "/approved/Desktop" {
+	for _, diagnostic := range []string{"ls: /Users/alice/Desktop: Operation not permitted", "EACCES: access", "Permission denied"} {
+		q := permissionQuestion(diagnostic, "/Users/alice/Desktop")
+		if q == nil || q.Kind != "permission" || q.Options[0].ID != "retry" || q.BlockedPath != "/Users/alice/Desktop" {
 			t.Fatalf("%+v", q)
 		}
 	}
@@ -402,11 +407,11 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 		{"operation not permitted", "ls: /actual/Desktop: Operation not permitted", "/actual/Desktop"},
 		{"EACCES", "EACCES: access /actual/Documents", "/actual/Documents"},
 		{"permission denied", "/actual/Downloads: Permission denied", "/actual/Downloads"},
-		{"read-only file system", "/actual/Volume: Read-only file system", "/actual/Volume"},
+		{"read-only file system", "/actual/Volume: Read-only file system", ""},
 		{"mixed guardrail first", protected + "\nls: /actual/Desktop: Operation not permitted", "/actual/Desktop"},
 		{"mixed guardrail last", "/actual/Documents: Permission denied\n" + identityChanged, "/actual/Documents"},
 		{"mixed with fallback", protected + "\nEACCES: access\n" + identityChanged, fallback},
-		{"mixed CRLF", identityChanged + "\r\n/actual/Volume: Read-only file system\r\n" + protected, "/actual/Volume"},
+		{"mixed CRLF", identityChanged + "\r\n/actual/Volume: Read-only file system\r\n" + protected, ""},
 		{"mixed long diagnostic", protected + strings.Repeat("!", 5000) + "\n/actual/Desktop: Permission denied", "/actual/Desktop"},
 		{"JSON tool guardrail", `{"content":[{"type":"text","text":"Permission denied: file identity changed"}]}`, ""},
 		{"JSON tool separate text blocks", `{"content":[{"type":"text","text":"read: /project/.git: Permission denied: protected node files or credentials"},{"type":"text","text":"ls: /actual/Desktop: Operation not permitted"}]}`, "/actual/Desktop"},
@@ -417,23 +422,20 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 			}
 			s := newWorkerSummary("claude", nil, "")
 			s.toolOutcome("read", tc.diagnostic, true)
-			recorded := s.permissionDiagnostic()
-			q := permissionQuestion(tc.diagnostic, fallback)
-			recordedQuestion := permissionQuestion(recorded, fallback)
+			recorded := s.lastToolPermission
 			if tc.blocked == "" {
-				if q != nil || recordedQuestion != nil || len(s.permissionFailures) != 0 {
-					t.Fatalf("guardrail rejection requested OS permission: %+v, %+v", q, recordedQuestion)
+				if permissionQuestion(tc.diagnostic, fallback) != nil || recorded != "" {
+					t.Fatal("unexpected permission diagnostic")
 				}
 				if got := extractBlockedPath(tc.diagnostic, fallback); got != fallback {
 					t.Fatalf("guardrail path selected: %q", got)
 				}
 				return
 			}
-			if q == nil || q.Kind != "permission" || q.BlockedPath != tc.blocked {
-				t.Fatalf("OS permission question: %+v", q)
-			}
-			if recordedQuestion == nil || recordedQuestion.BlockedPath != tc.blocked {
-				t.Fatalf("recorded OS permission question: %+v (diagnostic %q)", recordedQuestion, recorded)
+			for _, text := range []string{tc.diagnostic, recorded} {
+				if got := extractBlockedPath(text, fallback); got != tc.blocked {
+					t.Fatalf("blocked path: %q, want %q", got, tc.blocked)
+				}
 			}
 		})
 	}

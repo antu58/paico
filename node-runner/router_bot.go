@@ -304,13 +304,13 @@ func validatedWorkerQuestion(q protocol.WorkerQuestionPayload, cleanText func(st
 	return &q
 }
 
-var blockedPathPattern = regexp.MustCompile(`(/[A-Za-z0-9._@+\-/ ]+)`)
+var blockedPathPattern = regexp.MustCompile(`~?/[\pL\pN._@+\-/ ]+`)
 
 func extractBlockedPath(diagnostic, fallback string) string {
 	for _, line := range permissionErrorLines(diagnostic) {
 		if matches := blockedPathPattern.FindAllString(line, -1); len(matches) > 0 {
 			for _, m := range matches {
-				candidate := strings.TrimRight(strings.TrimSpace(m), ":.,;\"'")
+				candidate := expandUserHome(strings.TrimRight(m, "., "))
 				if len(candidate) > 1 && filepath.IsAbs(candidate) {
 					return candidate
 				}
@@ -318,6 +318,26 @@ func extractBlockedPath(diagnostic, fallback string) string {
 		}
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func macPrivacyPath(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, dir := range []string{"Desktop", "Documents", "Downloads"} {
+			if inside(filepath.Join(home, dir), path) {
+				return true
+			}
+		}
+	}
+	if rest, ok := strings.CutPrefix(path, "/Volumes/"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		root, err := os.Stat("/Volumes")
+		volume, statErr := os.Lstat(filepath.Join("/Volumes", name))
+		return err == nil && statErr == nil && volume.IsDir() && directoryIdentity(root)[0] != directoryIdentity(volume)[0]
+	}
+	return false
 }
 
 // Diagnostics are never forwarded verbatim to the server. Only a fixed
@@ -336,6 +356,9 @@ func permissionQuestion(diagnostic, fallback string) *protocol.WorkerQuestionPay
 		guide = fmt.Sprintf("请检查本机系统是否允许访问 %s，放行后点击重试。", blocked)
 	}
 	if runtime.GOOS == "darwin" {
+		if !macPrivacyPath(blocked) {
+			return nil
+		}
 		guide = "请在本机打开「系统设置 → 隐私与安全性 → 文件与文件夹」，允许「派派协作（PaiCo）」访问对应目录（如桌面、文稿或外置卷），完成后点击下方重试。"
 	}
 	return &protocol.WorkerQuestionPayload{
