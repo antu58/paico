@@ -73,15 +73,26 @@ internal class DeviceToolLogin(private val row: JsonObject) {
         status == "pending" && tool == "github" && flow == "device_code" &&
             row.toolString("auth_url") == githubAuthorizationPage && codePattern.matches(it)
     }
+    val failure get() = DeviceToolFailure.http(200, row.toolString("error_code"))
     val tools get() = row.deviceTools()
 }
 
 internal enum class DeviceToolFailure(val code: String? = null) {
     Offline("DEVICE_TOOL_OFFLINE"), Busy("DEVICE_TOOL_BUSY"), Unavailable("DEVICE_TOOL_UNAVAILABLE"),
     Timeout("DEVICE_TOOL_TIMEOUT"), NotFound("DEVICE_TOOL_NOT_FOUND"), LoginNotFound("DEVICE_TOOL_LOGIN_NOT_FOUND"),
+    Network("DEVICE_TOOL_NETWORK"),
+    RateLimit("DEVICE_TOOL_RATE_LIMIT"),
+    Auth("DEVICE_TOOL_AUTH"),
+    NoCode("DEVICE_TOOL_NO_CODE"),
+    LoginFailed("DEVICE_TOOL_LOGIN_FAILED"),
     Forbidden, Expired, Retry, Gateway;
 
     fun message(t: (String, String) -> String) = when (this) {
+        Network -> t("无法连接 GitHub，请检查设备网络后重试。", "Can’t reach GitHub. Check the device’s network and try again.")
+        RateLimit -> t("GitHub 请求过于频繁，请稍后重试。", "Too many GitHub requests. Try again later.")
+        Auth -> t("GitHub 授权失败，请确认账号并重新授权。", "GitHub authorization failed. Check your account and authorize again.")
+        NoCode -> t("GitHub 未发放设备码，可能已限流，请稍后重试。", "GitHub didn’t issue a code. You may have reached a request limit. Try again later.")
+        LoginFailed -> t("GitHub 登录失败，请检查设备上的 GitHub CLI 后重试。", "GitHub sign-in failed. Check GitHub CLI on the device and try again.")
         Gateway -> t("服务端接口版本不匹配，请联系管理员更新网关。", "Server API mismatch. Ask your administrator to update the gateway.")
         Offline -> t("设备已离线，请在重新上线后重试。", "The device is offline. Try again when it’s online.")
         Busy -> t("工具正在处理另一项操作，请稍后重试。", "The tool is busy. Try again in a moment.")
@@ -297,7 +308,8 @@ internal class DeviceToolsController(
                 succeed(a, tools)
             }
             "expired" -> fail(DeviceToolFailure.Expired)
-            "failed", "canceled" -> fail(DeviceToolFailure.Retry)
+            "failed" -> fail(response.failure)
+            "canceled" -> fail(DeviceToolFailure.Retry)
             "pending" -> {
                 a.deadline = minOf(a.deadline, expiry)
                 armTimer(a)

@@ -15,6 +15,8 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+const ghBrowserFlow = "https://github.com/login/oauth/authorize?"
+
 var (
 	ghVersion = regexp.MustCompile(`gh version (\d+\.\d+\.\d+)\b`)
 	ghAccount = regexp.MustCompile(`Logged in to github\.com (?:account|as) ([^\s]+)`)
@@ -194,9 +196,25 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 	_ = d.conn.Send(reply)
 }
 
+// Only a bounded, public category may cross the device boundary.
+func githubLoginFailure(output string) string {
+	s := strings.ToLower(output)
+	switch {
+	case strings.Contains(s, "rate limit"), strings.Contains(s, "too many requests"), strings.Contains(s, "http 429"), strings.Contains(s, "slow_down"):
+		return protocol.ToolRateLimit
+	case strings.Contains(s, "access_denied"), strings.Contains(s, "access denied"), strings.Contains(s, "bad credentials"), strings.Contains(s, "http 401"), strings.Contains(s, "http 403"):
+		return protocol.ToolAuth
+	case strings.Contains(s, ghBrowserFlow):
+		return protocol.ToolNoCode
+	case strings.Contains(s, "error connecting"), strings.Contains(s, "forbidden"), strings.Contains(s, "dial tcp"), strings.Contains(s, "proxyconnect"), strings.Contains(s, "timeout"), strings.Contains(s, "tls handshake"), strings.Contains(s, "connection reset"):
+		return protocol.ToolNetwork
+	}
+	return protocol.ToolLoginFailed
+}
+
 func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	defer s.cancel()
-	status := "failed"
+	status, failure := "failed", protocol.ToolLoginFailed
 	var tools []protocol.DeviceTool
 	defer func() {
 		d.mu.Lock()
@@ -206,6 +224,9 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 				status = "expired"
 			}
 			s.view.Status = status
+			if status == "failed" {
+				s.view.ErrorCode = failure
+			}
 			s.view.UserCode, s.view.AuthURL = "", ""
 			if status == "completed" {
 				s.view.Tools = tools
@@ -223,6 +244,11 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	}
 	cmd := toolCommand(ctx, d.config.discovery.githubPath(), "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 	out := &toolOutput{receive: func(window string) {
+		// Older gh falls back to a localhost callback when device codes are unavailable.
+		if strings.Contains(window, ghBrowserFlow) {
+			s.cancel()
+			return
+		}
 		if code := ghCode.FindStringSubmatch(window); code != nil && ghURL.MatchString(window) {
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -233,6 +259,7 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	}}
 	cmd.Stderr, cmd.Stdout = out, out
 	if cmd.Run() != nil {
+		failure = githubLoginFailure(out.window)
 		return
 	}
 	d.mu.Lock()
@@ -243,6 +270,7 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	}
 	tools = d.config.discovery.scanTools(ctx, false)
 	if len(tools) == 0 || !tools[0].LoggedIn {
+		failure = protocol.ToolAuth
 		return
 	}
 	if d.gitIdentity(ctx, tools[0].AccountLabel) {

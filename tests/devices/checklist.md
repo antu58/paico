@@ -1,5 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] `TestGitHubDeviceFlow`、`TestDeviceToolsWebSocket` 和各端 DeviceTools 测试回放先返回 pending、再因网络、限流或授权失败结束。仅展示可重试的本地提示，未知诊断、设备码和授权链接不进入失败响应或事件。退出后可重新授权。
 - [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestDeviceWork` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
 - [自动] `TestDeviceWork` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。暂停前后均不能通过旧接口读写记忆。

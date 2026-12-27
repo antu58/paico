@@ -23,6 +23,19 @@ afterEach(()=>{
   act(()=>root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
+it.each([["DEVICE_TOOL_NETWORK","无法连接 GitHub"],["DEVICE_TOOL_RATE_LIMIT","请求过于频繁"],["DEVICE_TOOL_AUTH","授权失败"],["DEVICE_TOOL_NO_CODE","未发放设备码"]])("explains %s without retaining the code", async(error_code,message)=>{
+  const client=createPreviewApi(localStorage,0);
+  const node=(await client.load()).nodes.find(n=>n.node_id==="node-mac")!;
+  const session=await client.startDeviceToolLogin(node.node_id,"github");
+  vi.spyOn(client,"startDeviceToolLogin").mockResolvedValue(session);
+  vi.spyOn(client,"getDeviceToolLogin").mockResolvedValue({...session,status:"failed",error_code});
+  await act(async()=>root.render(<DeviceToolsSection node={node} client={client} lang="zh"/>));
+  await act(async()=>host.querySelector<HTMLButtonElement>(".device-tool button")!.click());
+  await act(async()=>vi.advanceTimersByTimeAsync(2000).then(()=>{}));
+  expect(document.querySelector("dialog")?.textContent).toContain(message);
+  expect(document.querySelector("dialog code")).toBeNull();
+});
+
 it.each(["node-cloud","node-mac"])("isolates and cancels a pending authorization on %s",async id=>{
   const client=createPreviewApi(localStorage,0);
   const node=(await client.load()).nodes.find(n=>n.node_id===id)!;

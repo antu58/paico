@@ -37,6 +37,7 @@ case "$*" in
  --version) echo 'gh version 2.81.0';;
  'auth status --hostname github.com'*) test -f "$HOME/ready" && echo 'fixture-user';;
  'auth login --hostname github.com --git-protocol https --web')
+   if [ -f "$HOME/failure" ]; then cat "$HOME/failure" >&2; exit 1; fi
    echo 'private-fixture-diagnostic' >&2
    echo 'First copy your one-time code: ABCD-1234' >&2
    echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
@@ -96,6 +97,27 @@ esac
 		}
 		t.Fatal("no challenge")
 		return ""
+	}
+	for diagnostic, want := range map[string]string{
+		"error connecting to github.com":                                 "DEVICE_TOOL_NETWORK",
+		"proxyconnect tcp: connection refused":                           "DEVICE_TOOL_NETWORK",
+		"HTTP 429: too many requests":                                    "DEVICE_TOOL_RATE_LIMIT",
+		"HTTP 403: API rate limit exceeded":                              "DEVICE_TOOL_RATE_LIMIT",
+		"access_denied":                                                  "DEVICE_TOOL_AUTH",
+		"HTTP 401: Bad credentials":                                      "DEVICE_TOOL_AUTH",
+		"https://github.com/login/oauth/authorize?state=private-fixture": "DEVICE_TOOL_NO_CODE",
+		"unknown": "DEVICE_TOOL_LOGIN_FAILED",
+	} {
+		writeAgentFixture(t, home, "failure", diagnostic+" private-fixture", 0600)
+		sid := call(protocol.ToolLoginStart, "").ToolLogin.SessionID
+		d.wg.Wait()
+		v := call(protocol.ToolLoginStatus, sid).ToolLogin
+		if v.Status != "failed" || v.ErrorCode != want {
+			t.Fatalf("missing %s for %s", want, diagnostic)
+		}
+	}
+	if err := os.Remove(filepath.Join(home, "failure")); err != nil {
+		t.Fatal(err)
 	}
 	sid := start()
 	if retry := call(protocol.ToolLoginStart, "").ToolLogin; retry == nil || retry.SessionID != sid {

@@ -90,6 +90,9 @@ class DeviceToolsTest {
     }
 
     @Test fun errorCodesAndSegmentEncoding() {
+        for (failure in listOf(DeviceToolFailure.Network, DeviceToolFailure.Auth, DeviceToolFailure.RateLimit, DeviceToolFailure.NoCode, DeviceToolFailure.LoginFailed)) {
+            assertEquals(failure, DeviceToolLogin(login("failed").apply { addProperty("error_code", failure.code) }).failure)
+        }
         for (failure in DeviceToolFailure.entries.filter { it.code != null }) {
             assertEquals(failure, DeviceToolFailure.http(409, "${failure.code}: internal diagnostic"))
             listOf({ zh: String, _: String -> zh }, { _: String, en: String -> en }).forEach { language ->

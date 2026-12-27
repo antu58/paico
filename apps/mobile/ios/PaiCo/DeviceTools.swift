@@ -56,9 +56,11 @@ struct DeviceToolLogin: Codable {
     var auth_url: String? = nil
     var user_code: String? = nil
     var tools: [DeviceTool]? = nil
+    var error_code: String?
+    var failure: DeviceToolFailure { .http(200, code: error_code) }
     private var challengeFieldsPresent = false
 
-    private enum CodingKeys: String, CodingKey { case session_id, node_id, tool, status, flow, expires_at, auth_url, user_code, tools }
+    private enum CodingKeys: String, CodingKey { case session_id, node_id, tool, status, flow, expires_at, auth_url, user_code, tools, error_code }
 
     init(session_id: String, node_id: String, tool: String, status: String, flow: String, expires_at: String,
          auth_url: String? = nil, user_code: String? = nil, tools: [DeviceTool]? = nil) {
@@ -72,6 +74,7 @@ struct DeviceToolLogin: Codable {
         self.init(session_id: string(.session_id) ?? "", node_id: string(.node_id) ?? "", tool: string(.tool) ?? "",
                   status: string(.status) ?? "", flow: string(.flow) ?? "", expires_at: string(.expires_at) ?? "",
                   auth_url: string(.auth_url), user_code: string(.user_code), tools: try? row.decode([DeviceTool].self, forKey: .tools))
+        error_code = string(.error_code)
         challengeFieldsPresent = row.contains(.auth_url) || row.contains(.user_code)
     }
 
@@ -96,6 +99,11 @@ struct DeviceToolLogin: Codable {
 enum DeviceToolFailure: String, Error {
     case offline = "DEVICE_TOOL_OFFLINE", busy = "DEVICE_TOOL_BUSY", unavailable = "DEVICE_TOOL_UNAVAILABLE"
     case timeout = "DEVICE_TOOL_TIMEOUT", notFound = "DEVICE_TOOL_NOT_FOUND", loginNotFound = "DEVICE_TOOL_LOGIN_NOT_FOUND"
+    case network = "DEVICE_TOOL_NETWORK"
+    case rateLimit = "DEVICE_TOOL_RATE_LIMIT"
+    case auth = "DEVICE_TOOL_AUTH"
+    case noCode = "DEVICE_TOOL_NO_CODE"
+    case loginFailed = "DEVICE_TOOL_LOGIN_FAILED"
     case forbidden, expired, retry, gateway
 
     static func http(_ status: Int, code: String?) -> Self {
@@ -119,6 +127,11 @@ enum DeviceToolFailure: String, Error {
 
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
+        case .network: p.text("无法连接 GitHub，请检查设备网络后重试。", "Can’t reach GitHub. Check the device’s network and try again.")
+        case .rateLimit: p.text("GitHub 请求过于频繁，请稍后重试。", "Too many GitHub requests. Try again later.")
+        case .auth: p.text("GitHub 授权失败，请确认账号并重新授权。", "GitHub authorization failed. Check your account and authorize again.")
+        case .noCode: p.text("GitHub 未发放设备码，可能已限流，请稍后重试。", "GitHub didn’t issue a code. You may have reached a request limit. Try again later.")
+        case .loginFailed: p.text("GitHub 登录失败，请检查设备上的 GitHub CLI 后重试。", "GitHub sign-in failed. Check GitHub CLI on the device and try again.")
         case .gateway: p.text("服务端接口版本不匹配，请联系管理员更新网关。", "Server API mismatch. Ask your administrator to update the gateway.")
         case .offline: p.text("设备已离线，请在重新上线后重试。", "The device is offline. Try again when it’s online.")
         case .busy: p.text("工具正在处理另一项操作，请稍后重试。", "The tool is busy. Try again in a moment.")
@@ -388,7 +401,8 @@ private extension Node {
             guard let tools = response.tools, tools.contains(where: { $0.id == a.tool && $0.state == .loggedIn }) else { fail(.retry); return }
             succeed(a, tools: tools)
         case "expired": fail(.expired)
-        case "failed", "canceled": fail(.retry)
+        case "failed": fail(response.failure)
+        case "canceled": fail(.retry)
         case "pending":
             a.deadline = min(a.deadline, expiry)
             armTimer(a)

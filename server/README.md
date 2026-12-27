@@ -489,7 +489,7 @@ DataChannel 名称 `skiff-file`，有序可靠传输。发送首条 JSON `{type:
 
 GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会话，404 表示没有可恢复会话。持久化仅保存标识和到期时间，挑战来自在线设备。
 
-会话为 `{session_id,node_id,tool,status,flow,expires_at,auth_url?,user_code?,tools?}`。状态为 `pending/completed/failed/expired/canceled`，有效期 5 分钟；GitHub 使用 `device_code`。起始响应可能尚无挑战。仅接受完整的 GitHub 官方设备页和一次性设备码，完成后读取 `tools`。离线或忙返回 409，会话不存在返回 404，节点异常返回 502/504，运行时不可用返回 503。
+会话为 `{session_id,node_id,tool,status,flow,expires_at,error_code?,auth_url?,user_code?,tools?}`。状态为 `pending/completed/failed/expired/canceled`，有效期 5 分钟；GitHub 使用 `device_code`。仅 `failed` 返回 `error_code`，限 `DEVICE_TOOL_NETWORK`、`DEVICE_TOOL_RATE_LIMIT`、`DEVICE_TOOL_AUTH`、`DEVICE_TOOL_NO_CODE` 和 `DEVICE_TOOL_LOGIN_FAILED`，不转发诊断原文。起始响应可能尚无挑战。仅接受完整的 GitHub 官方设备页和一次性设备码，完成后读取 `tools`。离线或忙返回 409，会话不存在返回 404，节点异常返回 502/504，运行时不可用返回 503。
 
 实体电脑通过 `/ws/node` 注册 `client_version`、`build_number`、`protocol_version`、`self_update`。协议最低 1，客户端最低 1.0.1、推荐 1.0.2；缺失或无效版本按需更新处理。设备与 `devices.list` 返回 `node_update.compatibility`（compatible / update_available / update_required），不兼容只拦新执行。版本快照与更新阶段按连接代次记录在 `agent_nodes.metrics`。电脑节点的兼容字段 `auto_update` 固定返回 `false`，历史值不参与授权。
 
