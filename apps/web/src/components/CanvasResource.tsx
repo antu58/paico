@@ -46,10 +46,9 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       setFailed(true);
     };
     const timeout=setTimeout(revoke,5000);
-    const opening=Promise.resolve().then(()=>client.authorize(spec,instance,signal,revoke,reload)).then(frame=>{
+    const opening=Promise.resolve().then(()=>client.authorize(spec,instance,signal,revoke,reload)).then(async frame=>{
       if (signal.aborted) return frame.close();
       lease=frame;
-      clearTimeout(timeout);
       if (!client.state.active(owner,session) || !frame.source || !frame.origin ||
           !permits(frame.grant,spec,owner,session,instance)) return revoke();
       const visible=()=>!signal.aborted && client.state.active(owner,session) && !document.hidden &&
@@ -64,7 +63,8 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       const receive=channel(frame,spec,instance,visible,height=>node.style.height=height+"px",json=>handle?.edit(json));
       observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
       theme();
-      frame.present(node,event=>{try { receive(event); } catch { revoke(); }});
+      await frame.present(node,event=>{try { receive(event); } catch { revoke(); }});
+      clearTimeout(timeout);
       if (!signal.aborted) setReady(true);
     }).catch(revoke);
     if (spec.mode==="isolated")client.state.waitForGrant(opening,signal);

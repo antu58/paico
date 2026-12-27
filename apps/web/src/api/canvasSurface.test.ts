@@ -70,6 +70,22 @@ it("rejects missing, truncated or substituted standalone HTML and mixed native b
     vi.mocked(authorizedFetch).mockResolvedValueOnce(Response.json({...original,...patch}));
     await expect(client.authorize(page,"one",new AbortController().signal,vi.fn())).rejects.toThrow("INVALID_CANVAS");
   }
+  vi.mocked(authorizedFetch).mockResolvedValueOnce(Response.json(original));
+  const lease=await client.authorize(page,"two",new AbortController().signal,vi.fn());
+  const target=document.createElement("div");
+  document.body.append(target);
+  const ready=vi.fn();
+  const shown=Promise.resolve(lease.present(target,vi.fn())).then(ready);
+  await Promise.resolve();
+  expect(ready).not.toHaveBeenCalled();
+  const frame=target.querySelector("iframe")!;
+  frame.contentWindow!.postMessage=(_data:unknown,_origin?:string|WindowPostMessageOptions,ports?:Transferable[])=>{
+    (ports![0] as MessagePort).postMessage("ready");
+  };
+  frame.dispatchEvent(new Event("load"));
+  await shown;
+  expect(ready).toHaveBeenCalledOnce();
+  lease.close();
   client.dispose?.();
   vi.unstubAllGlobals();
 });

@@ -50,7 +50,7 @@ export function permits(g:Grant,spec:Spec,owner:string,session:string,instance:s
 export type Lease = {
   grant:Grant;
   source:object; origin:string; saved:Saved;
-  present:(target:HTMLElement,receive:(event:FrameEvent)=>void)=>void;
+  present:(target:HTMLElement,receive:(event:FrameEvent)=>void)=>void|Promise<void>;
   restore:(json:string)=>void;
   flush:()=>Promise<void>;
   theme:(colors:Record<string,string>)=>void;

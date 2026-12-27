@@ -20,7 +20,10 @@ var componentEscape = strings.NewReplacer("%21", "!", "%27", "'", "%28", "(", "%
 
 // One immutable matcher per process. All streams, including the decoded report
 // pass, share these bytes, never a global list or a persisted worker manifest.
-type secretPattern struct{ value, mask []byte }
+type secretPattern struct {
+	value, mask []byte
+	single      bool
+}
 type Matcher struct {
 	patterns map[[6]byte][]secretPattern
 	longest  int
@@ -44,6 +47,15 @@ func NewLoginMatcher(items, passwords []protocol.Credential) *Matcher {
 	}
 	m.add(items, 6)
 	m.add(passwords, 1)
+	// Track authorization links across PTY chunks, with the same prefix
+	// buffering and longest-match rule as a complete proxy URI.
+	if m.prefix == 1 {
+		for _, scheme := range []string{"https://", "http://"} {
+			key := m.key([]byte(scheme))
+			m.patterns[key] = append(m.patterns[key], secretPattern{value: []byte(scheme)})
+			m.longest = max(m.longest, len(scheme))
+		}
+	}
 	for _, group := range m.patterns {
 		slices.SortStableFunc(group, func(a, b secretPattern) int { return len(b.value) - len(a.value) })
 	}
@@ -63,7 +75,7 @@ func (m *Matcher) add(items []protocol.Credential, minimum int) {
 					return
 				}
 			}
-			m.patterns[key] = append(m.patterns[key], secretPattern{[]byte(v), mask})
+			m.patterns[key] = append(m.patterns[key], secretPattern{[]byte(v), mask, len(c.Value) == 1})
 			m.longest = max(m.longest, len(v))
 		}
 		v := string(c.Value)
@@ -124,27 +136,36 @@ func (m *Matcher) Redact(s string) string {
 	var out bytes.Buffer
 	b := []byte(s)
 	defer clear(b)
-	_, _ = m.emit(&out, b, len(b))
+	_, _ = m.Stream(&out).emit(b, len(b))
 	return out.String()
 }
 
 // Emit matches whose start is before limit. A match may consume the overlap
 // too. Never pass a prefix of a still-possible match to the next writer.
-func (m *Matcher) emit(dst io.Writer, b []byte, limit int) (int, error) {
+func (s *Stream) emit(b []byte, limit int) (int, error) {
+	m, dst := s.matcher, s.dst
 	start := 0
 	// Index by the shortest legal prefix. Avoid a full rescan of a long
 	// report for every variant and each line of a multiline key.
 	for pos := 0; pos < limit && pos+m.prefix <= len(b); {
+		if s.inLink && (b[pos] <= ' ' || bytes.IndexByte([]byte("<>\"'|"), b[pos]) >= 0) {
+			s.inLink = false
+		}
 		group := m.patterns[m.key(b[pos:])]
 		var hit *secretPattern
 		for k := range group {
-			if bytes.HasPrefix(b[pos:], group[k].value) {
+			if !(s.inLink && group[k].single) && bytes.HasPrefix(b[pos:], group[k].value) {
 				hit = &group[k]
 				break
 			}
 		}
 		if hit == nil {
 			pos++
+			continue
+		}
+		if hit.mask == nil {
+			s.inLink = true
+			pos += len(hit.value)
 			continue
 		}
 		if start < pos {
@@ -171,12 +192,13 @@ type Stream struct {
 	matcher *Matcher
 	dst     io.Writer
 	pending []byte
+	inLink  bool
 }
 
 func (s *Stream) Write(p []byte) (int, error) {
 	s.pending = append(s.pending, p...)
 	if limit := len(s.pending) - s.matcher.longest + 1; limit > 0 {
-		n, err := s.matcher.emit(s.dst, s.pending, limit)
+		n, err := s.emit(s.pending, limit)
 		if err != nil {
 			return 0, err
 		}
@@ -204,14 +226,14 @@ func (s *Stream) Prompt(p []byte) error {
 			}
 		}
 	}
-	n, err := s.matcher.emit(s.dst, s.pending, limit)
+	n, err := s.emit(s.pending, limit)
 	clear(s.pending[:n])
 	s.pending = s.pending[n:]
 	return err
 }
 
 func (s *Stream) Finish() error {
-	_, err := s.matcher.emit(s.dst, s.pending, len(s.pending))
+	_, err := s.emit(s.pending, len(s.pending))
 	clear(s.pending)
 	s.pending = nil
 	return err

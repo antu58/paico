@@ -2,7 +2,7 @@
 // event fields or substitute a reasoning/argument delta for missing text.
 export function piDelta(event) {
   if(event?.type!=='text_delta'||event.hidden||event.redacted||event.partial?.role!=='assistant'||
-     !Number.isInteger(event.contentIndex)||!Array.isArray(event.partial.content))return;
+     event.partial.hidden||event.partial.redacted||!Number.isInteger(event.contentIndex)||!Array.isArray(event.partial.content))return;
   const block=event.partial.content[event.contentIndex];
   if(block?.type==='text'&&!block.hidden&&!block.redacted&&typeof event.delta==='string'&&
      typeof block.text==='string'&&block.text.endsWith(event.delta))return event.delta;
@@ -15,7 +15,8 @@ export function publicStream(send) {
     raw=snapshot?value:raw+value;
     if(raw.length>=512*1024)return;
     const start=raw.trimStart();
-    if(!start||/^(?:\[|`|<|")/.test(start))return;
+    // Hold ambiguous delimiters, JSON wrappers and code fences, not normal prose.
+    if(!start||/^(?:<|[`"\[]\s*(?:$|[`"{\[<]))/.test(start))return;
     const action=start.startsWith('{');
     let body=raw, tool;
     if(action){

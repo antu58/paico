@@ -47,6 +47,7 @@ end('OK');setTimeout(()=>fs.writeFileSync('tail',''),500);`);
 test('Pi fails closed on partial calls, native tools, diagnostics and non-stop',t=>{
   for(const body of [
     `end('{"tool":"private",')`, `end('before {"tool":"private","args":{}}')`,
+    `end('private',{hidden:true})`, `end('private',{redacted:true})`,
     `end('private',{stopReason:'aborted'})`, `end('private',{stopReason:'length'})`,
     `end('private',{errorMessage:'401 Unauthorized'})`, `end(' ')`,
     `emit({type:'error',message:'private'});end('private')`,
@@ -233,6 +234,30 @@ if(engine==='pi-agent')end('first');`);
   assert.deepEqual(await next(),{type:'finish',text:'first'});
   assert.equal(await next(),null);
   assert.doesNotMatch(log,/PRIVATE/);
+});
+
+test('public prose streams before completion without exposing wrapped tools',async()=>{
+  const {publicStream}=await import('./public.mjs');
+  for(const prefix of ['[link](https://example.invalid)','`code`','"quoted"']){
+    const seen=[], send=publicStream(text=>seen.push(text));
+    send(prefix);
+    send(' more');
+    assert.deepEqual(seen,[prefix,prefix+' more']);
+  }
+  for(const wrapped of ['[ {"tool":"PRIVATE"}]', '```json\n{"tool":"PRIVATE"}', '"{\\"tool\\":\\"PRIVATE\\"}"']){
+    const send=publicStream(()=>assert.fail('wrapped tool'));
+    for(const c of wrapped)send(c);
+  }
+});
+
+test('Pi suppresses hidden or redacted events, messages and text blocks',async()=>{
+  const {piDelta}=await import('./public.mjs');
+  for(const flag of ['hidden','redacted'])for(const level of ['event','partial','block']){
+    const block={type:'text',text:'PRIVATE'}, partial={role:'assistant',content:[block]};
+    const event={type:'text_delta',partial,contentIndex:0,delta:block.text};
+    ({event,partial,block})[level][flag]=true;
+    assert.equal(piDelta(event),undefined);
+  }
 });
 
 test('structured prefixes never substitute arguments, credentials or malformed blocks',async()=>{

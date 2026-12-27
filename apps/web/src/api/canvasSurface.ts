@@ -240,21 +240,19 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         pending=json;
         frame??=setTimeout(drain,40);
       });
-      let disconnect: (()=>void)|undefined;
+      let disconnect: (()=>void)|undefined, ready:Promise<void>|undefined;
       if(spec.mode==="standalone"){
         const frame=document.createElement("iframe");
         frame.title="HTML";
         frame.className="artifact-page";
-        frame.sandbox.add("allow-scripts");
+        frame.setAttribute("sandbox","allow-scripts");
         frame.referrerPolicy="no-referrer";
         frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'";
         const port=new MessageChannel();
-        const timeout=setTimeout(revoke,5000);
-        port.port1.onmessage=event=>{
-          if(event.data==="ready")clearTimeout(timeout);
-          else revoke();
-        };
-        disconnect=()=>{clearTimeout(timeout);port.port1.close();port.port2.close();};
+        ready=new Promise(resolve=>{
+          port.port1.onmessage=event=>event.data==="ready"?resolve():revoke();
+          disconnect=()=>{port.port1.close();port.port2.close();resolve();};
+        });
         frame.addEventListener("load",()=>{
           if(!signal.aborted)frame.contentWindow?.postMessage(data.html,"*",[port.port2]);
         },{once:true});
@@ -306,7 +304,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
       expire(expires);
       active.set(id,slot);
       return {grant,saved,source,origin,theme(){},restore:view.restore,async flush(){drain();},
-        present(node,receive){send=receive;node.replaceChildren(view.panel);},
+        present(node,receive){send=receive;node.replaceChildren(view.panel);return ready;},
         close(){disconnect?.();clearTimeout(timer);clearTimeout(frame);if(active.get(id)===slot)active.delete(id);view.panel.remove();}
       };
     }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,6 +156,25 @@ func TestLoginProxyPassword(t *testing.T) {
 				t.Fatal("proxy masking mismatch")
 			}
 		})
+	}
+}
+
+func TestLoginProxyAuthority(t *testing.T) {
+	const link = "https://auth.example.invalid/authorize?state=h&code=abc"
+	const mask = "[REDACTED_SECRET:HTTP_PROXY]"
+	for _, password := range []string{"pass", "h", "t", "/", "a", "x"} {
+		proxy := "user:" + url.PathEscape(password) + "@example.invalid:8080"
+		m := loginMatcher([]protocol.Credential{{Name: "HTTP_PROXY", Value: []byte(proxy)}})
+		defer m.Clear()
+		input := password + " " + link + " " + proxy + " " + password
+		for split := 0; split <= len(input); split++ {
+			var got bytes.Buffer
+			s := m.Stream(&got)
+			if s.Prompt([]byte(input[:split])) != nil || s.Prompt([]byte(input[split:])) != nil ||
+				s.Finish() != nil || got.String() != mask+" "+link+" "+mask+" "+mask {
+				t.Fatalf("proxy or link mismatch at split %d", split)
+			}
+		}
 	}
 }
 

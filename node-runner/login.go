@@ -98,10 +98,11 @@ func loginMatcher(items []protocol.Credential) *devicesecrets.Matcher {
 	var passwords []protocol.Credential
 	for _, item := range items {
 		// url.Parse rejects unescaped UTF-8 in userinfo. Isolate it before decoding.
-		_, authority, ok := strings.Cut(string(item.Value), "//")
-		if !ok {
-			continue
+		authority := string(item.Value)
+		if _, rest, ok := strings.Cut(authority, "://"); ok {
+			authority = rest
 		}
+		authority = strings.TrimPrefix(authority, "//")
 		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
 			authority = authority[:end]
 		}

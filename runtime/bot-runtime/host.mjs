@@ -177,7 +177,7 @@ function piText(row){
     const {input,output,cacheRead=0,cacheWrite=0}=m.usage;
     if(Number.isSafeInteger(cacheWrite)&&cacheWrite>=0)count(input,output,cacheRead,cacheRead+cacheWrite);
   }
-  if(m.stopReason!=='stop'||m.errorMessage||m.error)throw new Failure(classify(m.errorMessage)??'CLI_INCOMPLETE');
+  if(m.hidden||m.redacted||m.stopReason!=='stop'||m.errorMessage||m.error)throw new Failure(classify(m.errorMessage)??'CLI_INCOMPLETE');
   const text=m.content.filter(b=>b.type==='text'&&!b.hidden&&!b.redacted&&typeof b.text==='string').map(b=>b.text).join('');
   if(!text.trim())throw new Failure('EMPTY_REPLY');
   if(Buffer.byteLength(text)>=128*1024)throw new Failure('CLI_INCOMPLETE');
