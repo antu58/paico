@@ -185,7 +185,7 @@ const server=http.createServer(async(req,res)=>{
     patches.push([JSON.parse(body),req.headers["x-pai-host-epoch"],req.headers["x-pai-host-revision"]]);
     if(Object.hasOwn(patches.at(-1)[0],"chat_model")){
       const choice=patches.at(-1)[0].chat_model;
-      Object.assign(state.bots[0],{chat_model:choice,effective_chat_model:{...choice,reasoning_effort:choice.thinking,inherited:false}});
+      Object.assign(state.bots[0],{chat_model:choice,effective_chat_model:choice && {...choice,reasoning_effort:choice.thinking,inherited:false}});
       return send(state.bots[0]);
     }
     state.bots[0]=structuredClone(v.choose_chat.body);
@@ -1051,9 +1051,10 @@ async function audit(origin,electron) {
         const base={provider:"openai",...(!managed && {engine:"codex"}),model:"gpt-6.3-astra"};
         const choice={...base,thinking:"medium",speed:"standard"};
         const effective={...choice,reasoning_effort:"medium",inherited:true,inherited_from:managed?"platform":"device"};
-        const option={...base,agent:managed?"pi-agent":undefined,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",thinking_levels:["medium","high"],
+        const option={...base,agent:managed?"pi-agent":undefined,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",
+          thinking_levels:["low","medium","high","xhigh","max","ultra","persistent","next_v1","next_v2"],
           speed_levels:["priority","fast"],supports_chat:true,supports_worker:true};
-        Object.assign(node,{model_catalog:[option],default_chat_model:choice,effective_chat_model:effective,default_worker_model:choice});
+        Object.assign(node,{model_catalog:[option],default_chat_model:managed?null:choice,effective_chat_model:managed?null:effective,default_worker_model:choice});
         Object.assign(pai,{chat_model:null,effective_chat_model:effective});
         await go(en);
         await paiStatus.waitFor();
@@ -1134,15 +1135,26 @@ async function audit(origin,electron) {
         await page.locator(".model-fields").evaluate(el=>el.querySelectorAll("label,select").forEach(node=>node.style.fontSize="22px"));
         await fastSwitch.click();
         await shot(prefix+"-large");
-        await page.locator("dialog:has(.model-fields) header button").click();
+        const levels=selects.nth(2);
+        assert.deepEqual(await levels.locator("option").evaluateAll(ns=>ns.slice(-2).map(n=>n.text)),["next_v1","next_v2"]);
+        await levels.selectOption("next_v2");
+        await save.click();
+        await row.getByText("next_v2").waitFor();
+        assert.equal(patches[1][0].chat_model.thinking,"next_v2");
+        await shot(prefix+"-future");
         node.model_catalog=[];
         node.default_chat_model=node.effective_chat_model=pai.effective_chat_model=null;
         await afterSync(()=>emit("node.updated"));
-        await row.getByText(en?"No models available":"没有可用模型").click();
+        await row.getByText(en?"Unavailable":"不可用").click();
         assert.equal(await selects.count(),0);
         assert(await save.isDisabled());
-        assert.equal(patches.length,1);
-        console.log(prefix,"saved, fell back and rejected empty catalog");
+        await shot(prefix+"-unavailable");
+        await page.locator(".model-reset").click();
+        assert.equal(patches.length,2);
+        await save.click();
+        await row.getByText(en?"No models available":"没有可用模型").waitFor();
+        assert.deepEqual(patches.slice(2),[[{chat_model:null},"1","r1"]]);
+        console.log(prefix,"saved future effort, withdrew unavailable override");
       }
       return;
     }

@@ -152,7 +152,7 @@ export function hostCommands(base:string,current:Current) {
       if(!node?.online || !node.owned || !node.capabilities.chat || !node.capabilities.configure_chat || node.host_revision!==revision ||
           (node.device_type==="cloud" ? !node.managed_models || !state?.onboarding.extensions.node_detail || value?.engine!==undefined : value && !value.engine) ||
           !pai || pai.host_epoch!==bot.host_epoch || pai.host_node_id!==bot.host_node_id || pai.availability==="moving" ||
-          !node.model_catalog || (value!==null && !node.model_catalog.some(m=>m.supports_chat && matchesOption(value,m))))
+          (value!==null && !node.model_catalog?.some(m=>m.supports_chat && matchesOption(value,m))))
         throw Error("Model unavailable");
       const chat_model=value && modelBody(value);
       const {status,data}=await send("bots/"+pai.id,"PATCH",{chat_model},signal,

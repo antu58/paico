@@ -71,13 +71,16 @@ it("checks current permission, epoch, revision and supported models before writi
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it("requires a known effort only for an explicitly selected adjustable model",()=>{
+it("requires a declared effort only for an explicitly selected adjustable model",()=>{
   const engines=choices(decodeHosts(vectors.complete.body).nodes[0]);
   const choice=vectors.choose_chat.request.chat;
   expect(validHostChoice(engines,{...choice,model:"",thinking:""})).toBe(true);
   expect(validHostChoice(engines,{...choice,thinking:""})).toBe(false);
   engines[0].models[0].supported_thinking_levels=["future"];
-  expect(validHostChoice(engines,{...choice,thinking:"future"})).toBe(false);
+  expect(validHostChoice(engines,{...choice,thinking:"future"})).toBe(true);
+  expect(validHostChoice(engines,{...choice,thinking:"high"})).toBe(false);
+  engines[0].models[0].supported_thinking_levels=["--future"];
+  expect(validHostChoice(engines,{...choice,thinking:"--future"})).toBe(false);
   engines[0].models[0].supported_thinking_levels=[];
   expect(validHostChoice(engines,{...choice,thinking:""})).toBe(true);
   expect(validHostChoice(engines,choice)).toBe(false);

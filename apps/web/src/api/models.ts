@@ -45,6 +45,7 @@ export type Node = {
   agent_probes?: AgentCapability[];
   tools?: DeviceTool[];
   default_worker_engine?: AgentKind | null;
+  worker_selection_required?: boolean;
   device_type?: DeviceType;
   os_version?: string;
   node_update?: {client_version?:string; compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};

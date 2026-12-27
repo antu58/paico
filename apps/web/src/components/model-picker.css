@@ -26,6 +26,6 @@
 .model-fields p { color:var(--muted); }
 .level-field { display:block; position:relative; margin-top:5px; }
 .level-field select { margin-top:0; }
-.model-register { min-height:44px; }
+.model-register, .model-reset { min-height:44px; }
 .registration-levels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10em),1fr)); gap:0 12px; }
 .registration-levels > * { min-width:0; }

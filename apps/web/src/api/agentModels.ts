@@ -1,7 +1,19 @@
 import type { Agent, AgentCapability, AgentModel, AgentModelList } from "./models";
-const labels:Record<string,[string,string]>={off:["关闭","Off"],minimal:["极低","Minimal"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],xhigh:["极高","Extra High"],max:["最大","Max"]};
-export const thinkingLabel=(level:string,lang:"zh"|"en")=>labels[level]?.[lang==="zh"?0:1]||labels.off[lang==="zh"?0:1];
-export const isThinkingLevel=(level:string)=>Object.hasOwn(labels,level);
+const labels:Record<string,[string,string]>={
+  off:["关闭","Off"], minimal:["极低","Minimal"], low:["低","Low"], medium:["中","Medium"],
+  high:["高","High"], xhigh:["极高","Extra High"], max:["最大","Max"], ultra:["超高","Ultra"], persistent:["持续","Persistent"],
+};
+
+// Labels never determine capability. The selected installation declares its own IDs.
+const validLevel=(id:string)=>/^[a-z][a-z0-9_-]{0,31}$/.test(id);
+export function declaredLevels(ids:string[]) {
+  return [...new Set(ids.filter(validLevel))].slice(0,32);
+}
+export function thinkingLabel(id:string,lang:"zh"|"en") {
+  if(Object.hasOwn(labels,id))return labels[id][lang==="zh"?0:1];
+  return validLevel(id) ? id : lang==="zh" ? "不可用" : "Unavailable";
+}
+
 const defaultSpeed:[string,string]=["标准","Standard"];
 const levels:Record<string,[string,string]>={
   standard:defaultSpeed,default:defaultSpeed,normal:defaultSpeed,fast:["快速","Fast"],
@@ -13,16 +25,15 @@ export function modelSpeed(key:string) {
 }
 export function levelLabel(key:string,lang:"zh"|"en") {
   key=modelSpeed(key);
-  if(isThinkingLevel(key))return thinkingLabel(key,lang);
-  return Object.hasOwn(levels,key) ? levels[key][lang==="zh"?0:1] : (lang==="zh"?"其他":"Other");
+  return Object.hasOwn(levels,key) ? levels[key][lang==="zh"?0:1] : thinkingLabel(key,lang);
 }
-export const supportedLevels=(model?:AgentModel)=>model?.supported_thinking_levels?.filter(isThinkingLevel)||[];
+export const supportedLevels=(model?:AgentModel)=>declaredLevels(model?.supported_thinking_levels ?? []);
 export const probeCatalog=(probe?:AgentCapability):AgentModelList=>({data:probe?.models||[],default_model:probe?.default_model,default_thinking:probe?.default_thinking});
 export function effectiveConfig(agent:Pick<Agent,"model"|"thinking">,catalog:AgentModelList) {
   const model=agent.model||catalog.default_model||catalog.data.find(m=>m.is_default)?.id||catalog.data[0]?.id||"";
   const entry=catalog.data.find(m=>m.id===model),levels=supportedLevels(entry);
-  const thinking=agent.thinking&&levels.includes(agent.thinking)?agent.thinking:
-    [entry?.default_thinking,catalog.default_thinking,levels[0]].find(v=>v&&levels.includes(v))||"off";
+  const thinking=agent.thinking ||
+    [entry?.default_thinking,catalog.default_thinking,levels[0]].find(v=>v&&levels.includes(v))||"";
   return {model,thinking,levels};
 }
 

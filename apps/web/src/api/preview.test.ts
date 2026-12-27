@@ -543,19 +543,28 @@ describe("node Worker preferences",()=>{
     expect(route.engine).toBe("codex");
     expect(previewRoute(state,bot,node.node_id,"codex").status).toBe("agent_unavailable");
   });
-  it("keeps external model choices and falls back to the only ready CLI on removal",()=>{
+  it("keeps revoked engine intent and rejects levels outside that model",()=>{
     const {state,node,bot}=setup();
     const selected=node.agents[0];
-    const configured=reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...selected,model:"preview/reasoning",thinking:"high"}});
-    expect(previewRoute(configured,bot)).toMatchObject({engine:"codex",model:"preview/reasoning",thinking:"high"});
+    node.agent_probes=node.agent_probes!.map(p=>p.engine==="codex" ? {...p,models:[...p.models!,{id:"preview/reasoning",supported_thinking_levels:["next"]}]} : p);
+    const save=(thinking:string)=>reduceWorkspace(state,{type:"node.agent.save",node_id:node.node_id,agent:{...selected,model:"preview/reasoning",thinking}});
+    expect(()=>save("high")).toThrow();
+    const configured=save("next");
+    expect(previewRoute(configured,bot)).toMatchObject({engine:"codex",model:"preview/reasoning",thinking:"next"});
     const assigned=reduceWorkspace(configured,{type:"node.default-worker",node_id:node.node_id,engine:"codex"});
     const codex=node.agents.find(a=>a.kind==="codex")!;
     for(const changed of [
       reduceWorkspace(assigned,{type:"node.agent.delete",node_id:node.node_id,agent_id:codex.agent_id}),
       reduceWorkspace(assigned,{type:"node.agent.save",node_id:node.node_id,agent:{...codex,enabled:false}}),
     ]) {
-      expect(changed.nodes.find(n=>n.node_id===node.node_id)?.default_worker_engine).toBeNull();
-      expect(previewRoute(changed,bot).engine).toBe("agy");
+      expect(changed.nodes.find(n=>n.node_id===node.node_id)?.default_worker_engine).toBe("codex");
+      expect(previewRoute(changed,bot)).toMatchObject({status:"agent_unavailable",engine:"codex"});
+      const cleared=reduceWorkspace(changed,{type:"node.default-worker",node_id:node.node_id,engine:null});
+      expect(previewRoute(cleared,bot).status).toBe("agent_unavailable");
+      expect(previewRoute(changed,bot,node.node_id,"agy")).toMatchObject({status:"ready",engine:"agy"});
+      const fresh=changed.nodes.find(n=>n.node_id===node.node_id)!;
+      delete fresh.default_worker_engine;
+      expect(previewRoute(changed,bot)).toMatchObject({status:"ready",engine:"agy"});
     }
   });
 });
@@ -954,4 +963,27 @@ it("confirms dispatch with exactly one pure worker card and no synthetic Pai rep
   expect(card.task_card?.to_kind).toBe("device");
   expect(next.workers.find(w => w.worker_id === card.task_card?.id)?.status).toBe("completed");
   expect(updated.last_message_preview).toBe("Execute the task");
+});
+
+it.each(["device","engine","thinking","options"])("expires a stale %s approval without starting a different worker",changed=>{
+  const seed=previewSeed(),bot=seed.bots.find(b=>b.kind==="member")!;
+  const node=seed.nodes.find(n=>n.node_id==="node-mac")!;
+  const session=emptySession("approval",bot.bot_id,"Dispatch");
+  const ref={task_id:"one",activity_id:"card"};
+  const route=previewRoute(seed,bot,node.node_id);
+  expect(route.status).toBe("ready");
+  session.needs_you=true;
+  session.messages.push({message_id:"card",role:"assistant",content:"",created_at:session.updated_at,
+    execution_route:{...(changed==="options" ? previewRoute(seed,{...bot,last_node_id:undefined}) : route),...ref}});
+  seed.sessions.push(session);
+  if(changed==="engine" || changed==="options")node.default_worker_engine="agy";
+  if(changed==="device")Object.assign(seed.nodes.find(n=>n.node_id==="node-linux")!,{online:true,default_worker_engine:"codex"});
+  if(changed==="thinking")node.agents[0].thinking="medium";
+  const next=reduceWorkspace(seed,{type:"execution.confirm",session_id:session.session_id,...ref,
+    node_id:changed==="device" ? "node-linux" : node.node_id});
+  expect(next.workers).toEqual(seed.workers);
+  const updated=next.sessions.find(s=>s.session_id===session.session_id)!;
+  expect(updated.messages[0].card_status).toBe("expired");
+  expect(updated.needs_you).toBe(true);
+  expect(updated.messages.at(-1)?.execution_route?.activity_id).not.toBe(ref.activity_id);
 });
