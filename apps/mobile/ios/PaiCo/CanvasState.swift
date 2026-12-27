@@ -38,7 +38,7 @@ extension ChatMessage {
               marker.assets.count <= 4, Set(marker.assets).count == marker.assets.count,
               marker.assets.allSatisfy({ $0.wholeMatch(of: #/[A-Za-z0-9_-]{1,96}/#) != nil }) else { return nil }
         switch (marker.kind, marker.mode, marker.assets.isEmpty) {
-        case ("html", "isolated", true), ("html", "images", false), ("snapshot", "snapshot", true): return item
+        case ("html", "standalone", true), ("html", "isolated", true), ("html", "images", false), ("snapshot", "snapshot", true): return item
         default: return nil
         }
     }

@@ -3,13 +3,13 @@ import { readResourceBytes } from "./resourceRequests";
 import { CanvasState, canvasJSON, type Saved, type Work } from "./canvasState";
 import { permits, type CanvasClient, type Lease, type Raster, type Spec } from "./canvasHost";
 
-// The server compiles HTML. Only this closed set of native nodes crosses into the renderer.
+// Explicit canvas declarations continue to use the closed display list.
 type Block = {kind:"text"|"heading";text:string} | {kind:"button";text:string;state:object}
   | {kind:"range";key:string;min:number;max:number;value:number;text:string}
   | {kind:"image";asset:string;text:string};
 type Asset = Raster & {data:string;sha256:string};
 type ResponseData = Work & {schema:1;owner:string;session_id:string;size_bytes:number;sha256:string;
-  mode:Spec["mode"];assets:Asset[];surface:Block[];expires_at:string;state:object;edit_id:string;
+  mode:Spec["mode"];assets:Asset[];html?:string;surface:Block[];expires_at:string;state:object;edit_id:string;
   saved_at:string|null;state_rev:number;delivered_rev:number};
 function check(value:unknown):asserts value { if (!value) throw Error("INVALID_CANVAS"); }
 const digest=(value:string)=>typeof value==="string" && /^[a-f0-9]{64}$/.test(value);
@@ -34,7 +34,7 @@ export function validateSurface(data:ResponseData,spec:Spec,owner:string,session
     spec.mode==="isolated" && typeof edit_id==="string" && /^[\w-]{1,128}$/.test(edit_id) && at && at<=now+1000);
   const saved:Saved={message_id:spec.message_id,version:spec.version,state_rev:rev,delivered_rev:delivered,
     edit_id,state,saved_at:at && Math.min(now,at),expires_at:expires};
-  check(Array.isArray(data.surface) && data.surface.length>0 && data.surface.length<=256);
+  check(Array.isArray(data.surface) && (spec.mode==="standalone" ? data.surface.length===0 : data.surface.length>0 && data.surface.length<=256));
   const images=new Set(spec.assets);
   let textBytes=0;
   for (const b of data.surface) {
@@ -205,6 +205,13 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         const started=Date.now();
         const data:ResponseData=await exchange(base,spec,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
         const validated=validateSurface(data,spec,owner,session,instance,started);
+        if (spec.mode==="standalone") {
+          check(typeof data.html==="string" && !data.assets.length);
+          const bytes=new TextEncoder().encode(data.html);
+          check(bytes.length===spec.size_bytes && bytes.length<=65536);
+          const hash=await crypto.subtle.digest("SHA-256",bytes);
+          check(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")===data.sha256);
+        }
         const pictures=new Map<string,HTMLCanvasElement>();
         for (const asset of data.assets) {
           check(current() && !signal.aborted);
@@ -233,6 +240,27 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         pending=json;
         frame??=setTimeout(drain,40);
       });
+      let disconnect: (()=>void)|undefined;
+      if(spec.mode==="standalone"){
+        const frame=document.createElement("iframe");
+        frame.title="HTML";
+        frame.className="artifact-page";
+        frame.sandbox.add("allow-scripts");
+        frame.referrerPolicy="no-referrer";
+        frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'";
+        const port=new MessageChannel();
+        const timeout=setTimeout(revoke,5000);
+        port.port1.onmessage=event=>{
+          if(event.data==="ready")clearTimeout(timeout);
+          else revoke();
+        };
+        disconnect=()=>{clearTimeout(timeout);port.port1.close();port.port2.close();};
+        frame.addEventListener("load",()=>{
+          if(!signal.aborted)frame.contentWindow?.postMessage(data.html,"*",[port.port2]);
+        },{once:true});
+        frame.src="/assets/artifact.html";
+        view.panel.replaceChildren(frame);
+      }
       const expire=(date:number)=>{
         clearTimeout(timer);
         const end=Math.min(date,getAuth()?.expiresAt??0);
@@ -279,7 +307,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
       active.set(id,slot);
       return {grant,saved,source,origin,theme(){},restore:view.restore,async flush(){drain();},
         present(node,receive){send=receive;node.replaceChildren(view.panel);},
-        close(){clearTimeout(timer);clearTimeout(frame);if(active.get(id)===slot)active.delete(id);view.panel.remove();}
+        close(){disconnect?.();clearTimeout(timer);clearTimeout(frame);if(active.get(id)===slot)active.delete(id);view.panel.remove();}
       };
     }
   };

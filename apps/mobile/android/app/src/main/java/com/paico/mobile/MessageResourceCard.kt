@@ -203,7 +203,9 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 if (doc != null && surface != null) CanvasPanel(model, surface, item)
                 else if (html && preview == null && !closed && !busy) {
                     if (surface?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else Text(model.t("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."),
+                    else if (surface != null) LinearTextButton(surface::reload) {
+                        Text(model.t("安全预览失败，重试", "Safe preview failed. Retry"))
+                    } else Text(model.t("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."),
                         style = MaterialTheme.typography.labelMedium, color = linear.muted)
                 }
                 if (preview == item) key(item) {

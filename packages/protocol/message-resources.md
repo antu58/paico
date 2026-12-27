@@ -20,11 +20,11 @@
 
 传输 `operation=copy|move`，目标为指定设备接收目录，不覆盖；只由主人针对该卡 POST `/confirm` 后执行，移动须明确告知校验后删除对应源文件。POST `/cancel` 取消待确认或运行中，仅批次 failed / partial / canceled 且有 `retryable:true` 的失败或取消项时允许 POST `/retry`，缺省 false。copy 直接运行；move 先回 pending，仅展示本轮 pending 子集与目标，必须由主人再次明确 POST `/confirm` 新 rev 才运行；三者 body 均为 `{"rev":3}`，返回新卡对象，409 刷新原卡，禁止自动重发。完成位置只显示 `target_name` 与本地化“接收目录”，不推断路径或打开能力。批次状态 pending / running / completed / partial / failed / canceled，逐项同上无 partial，`bytes_done` 实际已传字节（缺省 0），可选 `error_code` 同上或 SOURCE_RETAINED（目标已保存但源保留，不重传）或 DELIVERY_UNKNOWN（结果不明，不重传）。例如 `{"status":"partial","items":[{"status":"completed","retryable":false},{"status":"failed","error_code":"NODE_OFFLINE","retryable":true}]}`；移动重试仅第二项进入 pending，第一项保持原结果。无文件卡到传输卡的隐式操作。仅支持具有资源能力的来源和目标；老节点不可用。
 
-作品每卡最多 50 版，每版 ≤64 KiB UTF-8，支持 HTML、SVG、Markdown 和纯文本。`versions` 升序，末项当前，预览、下载均绑定版本号。HTML/SVG 均视为不可信代码：隔离、无脚本、无同源、无网络/导航、无宿主桥接/文件权限，不向宿主 DOM 注入；不具备隔离能力只展示纯文本源码。勿以 MIME 或扩展名作为信任依据。文件预览同理。
+作品每卡最多 50 版，每版 ≤64 KiB UTF-8，支持 HTML、SVG、Markdown 和纯文本。`versions` 升序，末项当前，预览、下载均绑定版本号。HTML 和 SVG 均不可信。仅授权的 standalone HTML 可在隔离页面执行内联脚本，不得访问宿主 DOM、桥接、网络、本地文件或外部导航。隔离失败明确提示，源码按需查看。勿以 MIME 或扩展名作为信任依据。文件预览同理。
 
 ## 画布 v1
 
-工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。省略声明时 Core 按 `snapshot` 编译，只展示静态文字。历史无声明作品仅为当前版本提供快照候选，GET 授权编译成功才可展示。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
+工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。省略声明时由 Core 生成 `kind:"html",mode:"standalone",assets:[]`。作者不能自行授予此模式。无声明且无校验记录的历史 HTML 仅为当前版本补充候选。已存快照保留原语义。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
 
 ```json
 {"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}
@@ -40,7 +40,7 @@
 <script>canvas.bind("r","radius")</script>
 ```
 
-令 V 为 `/api/v1/message-resources/{message_id}/versions/{version}`。登录后 GET V/canvas，无重定向、不缓存。核对 `schema:1,owner,session_id,message_id,version,mode,expires_at,size_bytes,sha256`；摘要为原件 UTF-8 的 SHA-256 小写十六进制。仅从此授权响应构建实例，绝不加载原件 HTML。按序绘制 `surface[]`：`kind=heading|text` 只显示字面 `text`，`button` 带 `text,state`，`range` 带 `text,key,min,max,value`（缺省数字为 0），`image` 带 `asset` 引用。核对 `assets[]` 的 `id,mime_type,width,height,size_bytes,sha256,data`，摘要和长度对应 base64 解码后的去元数据像素文件。原生控件无 HTML、链接、网络、系统桥、存储、私密输入或发送能力。换版、切号、离开会话、授权失效销毁实例。
+令 V 为 `/api/v1/message-resources/{message_id}/versions/{version}`。登录后 GET V/canvas，无重定向、不缓存。核对 `schema:1,owner,session_id,message_id,version,mode,expires_at,size_bytes,sha256`；摘要为原件 UTF-8 的 SHA-256 小写十六进制。仅从此授权响应构建实例。`standalone` 要求 `surface` 和 `assets` 均为空数组，核对 `html` 原文长度和摘要后在独立页面展示，不得 PUT 或向会话发送页面状态。其余模式按序绘制 `surface[]`：`kind=heading|text` 只显示字面 `text`，`button` 带 `text,state`，`range` 带 `text,key,min,max,value`（缺省数字为 0），`image` 带 `asset` 引用。核对 `assets[]` 的 `id,mime_type,width,height,size_bytes,sha256,data`，摘要和长度对应 base64 解码后的去元数据像素文件。原生控件无 HTML、链接、网络、系统桥、存储、私密输入或发送能力。换版、切号、离开会话、授权失效销毁实例。
 
 同一 GET 的 `state,edit_id,state_rev,saved_at,delivered_rev` 初值分别为 `{},"",0,null,0`。PUT V/canvas 发送 `{"base_rev":0,"edit_id":"e","state":{"focus":"B"}}`，返回 `{message_id,version,edit_id,state_rev}`。编辑 ID 用 1–128 位 ASCII 字母、数字、下划线或连字符。对象 ≤4096 UTF-8 字节，容器深度 ≤6、含根 ≤128 个值、字符串 ≤512 字节，数值有限且绝对值 ≤2⁵³−1。键匹配 `^[A-Za-z][A-Za-z0-9_]{0,39}$`，拒绝重复、NUL 和忽略大小写的 constructor、prototype、password、passcode、secret、token、credential。仅在 `canvas.updated`（会话、消息、版本）、重连或前台恢复按需回读。保存不代表已交付。
 

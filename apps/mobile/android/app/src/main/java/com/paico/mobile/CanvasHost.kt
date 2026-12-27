@@ -1,5 +1,9 @@
 package com.paico.mobile
 
+import android.view.ViewGroup
+import android.webkit.*
+import android.widget.FrameLayout
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -132,6 +136,17 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         var conflict by mutableStateOf(false)
             private set
 
+        var page: WebView? = null
+        var pageFailed by mutableStateOf(false)
+
+        fun releasePage() {
+            page?.let {
+                (it.parent as? ViewGroup)?.removeView(it)
+                it.destroy()
+            }
+            page = null
+        }
+
         var references = 1
         private val mounted get() = references > 0
         fun matches(row: Message, resource: ResourceItem) = mounted && row == message && item == resource
@@ -148,6 +163,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         }
 
         fun stop() {
+            releasePage()
             reading?.cancel()
             loading = false
             expiry?.cancel()
@@ -157,6 +173,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         }
 
         fun reload() {
+            pageFailed = false
             state.revoke(key.message)
             selection = JsonObject()
             conflict = false
@@ -201,6 +218,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
                         delay(data.expires - System.currentTimeMillis())
                         state.revoke(key.message)
                         validateWindow(key, null)
+                        releasePage()
                         grant = null
                         doc = null
                         if (!mounted) surfaces.remove(key.message, this@Surface)
@@ -208,11 +226,13 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
                 } catch (e: CancellationException) {
                     if (e !is TimeoutCancellationException || !isActive) throw e
                     validateWindow(key, null)
+                    releasePage()
                     grant = null
                     doc = null
                 } catch (e: Exception) {
                     if (e !is java.io.IOException) state.revoke(key.message)
                     validateWindow(key, null)
+                    releasePage()
                     grant = null
                     doc = null
                 } finally {
@@ -271,7 +291,8 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
     val doc = held.doc?.takeIf { it.hash == window.hash } ?: return
     ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), { model.canvasWindow = null }) {
         val single = doc.blocks.singleOrNull()
-        if (single?.bitmap != null) ZoomableImage(single.bitmap.asImageBitmap(), single.text, window.viewport)
+        if (doc.html != null) ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
+        else if (single?.bitmap != null) ZoomableImage(single.bitmap.asImageBitmap(), single.text, window.viewport)
         else CanvasContent(held, Modifier.fillMaxSize())
     }
 }
@@ -289,7 +310,10 @@ internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: Res
         }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
         if (surface.conflict) LinearTextButton(surface::reload) { Text(model.t("载入新版", "Reload")) }
     }
-    CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
+    val html = surface.doc?.html
+    if (html == null) CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
+    else if (model.canvasWindow?.key == surface.key) Spacer(Modifier.height(max))
+    else ArtifactPage(model, surface, html, Modifier.fillMaxWidth().height(max))
 }
 
 @Composable
@@ -324,4 +348,64 @@ private fun CanvasContent(surface: CanvasHost.Surface, modifier: Modifier) {
             }
         }
     }
+}
+
+// A data: document has an opaque origin. Keep it attached to just one slot at a time.
+@Suppress("SetJavaScriptEnabled", "DEPRECATION")
+@Composable
+private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: String, modifier: Modifier) {
+    if (surface.pageFailed) {
+        LinearTextButton(surface::reload) { Text(model.t("安全预览失败，重试", "Safe preview failed. Retry")) }
+        return
+    }
+    AndroidView(modifier = modifier.testTag("artifact-page"), factory = { context ->
+        FrameLayout(context).apply {
+            val page = surface.page ?: WebView(context).apply {
+                settings.apply {
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    allowFileAccessFromFileURLs = false
+                    allowUniversalAccessFromFileURLs = false
+                    blockNetworkLoads = true
+                    domStorageEnabled = false
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    javaScriptCanOpenWindowsAutomatically = false
+                    setSupportMultipleWindows(true)
+                    setGeolocationEnabled(false)
+                    javaScriptEnabled = true
+                }
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                setOnLongClickListener { true }
+                setDownloadListener { _, _, _, _, _ -> }
+                val prefix = """
+                    <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; worker-src 'none'">
+                    <script>for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','open','alert','prompt','confirm'])Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})</script>
+                """.trimIndent()
+                val initial = "data:text/html;base64," + java.util.Base64.getEncoder().encodeToString((prefix + html).toByteArray())
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                        if (request.isForMainFrame && request.url.toString() == initial) null else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        if (view === surface.page) {
+                            surface.releasePage()
+                            surface.pageFailed = true
+                        }
+                        return true
+                    }
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame && view === surface.page) {
+                            surface.releasePage()
+                            surface.pageFailed = true
+                        }
+                    }
+                }
+                surface.page = this
+                loadUrl(initial)
+            }
+            (page.parent as? ViewGroup)?.removeView(page)
+            addView(page)
+        }
+    }, onRelease = { it.removeAllViews() })
 }

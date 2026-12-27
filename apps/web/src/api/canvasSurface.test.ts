@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {webcrypto} from "node:crypto";
 import {afterEach,expect,it,vi} from "vitest";
 import {canvasPanel,coreCanvas,validateSurface} from "./canvasSurface";
 import {authorizedFetch} from "./auth";
@@ -57,4 +58,18 @@ it("rejects duplicate keys, redirects, lost authority and corrupt raster data be
   await expect(get(image)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledWith("/api/v1/message-resources/m/versions/2/canvas",
     expect.objectContaining({redirect:"error",credentials:"omit",cache:"no-store"}),true);
+});
+
+it("rejects missing, truncated or substituted standalone HTML and mixed native blocks",async()=>{
+  const client=coreCanvas("","u","s",()=>true,()=>true);
+  vi.stubGlobal("crypto",webcrypto);
+  const page={...spec,mode:"standalone" as const,size_bytes:3};
+  const original={...sample(),...page,surface:[],html:"abc",
+    sha256:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
+  for(const patch of [{html:undefined},{html:"a"},{html:"xyz"},{surface:sample().surface},{mode:"snapshot"}]){
+    vi.mocked(authorizedFetch).mockResolvedValueOnce(Response.json({...original,...patch}));
+    await expect(client.authorize(page,"one",new AbortController().signal,vi.fn())).rejects.toThrow("INVALID_CANVAS");
+  }
+  client.dispose?.();
+  vi.unstubAllGlobals();
 });

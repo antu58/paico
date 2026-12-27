@@ -3,8 +3,7 @@ import { channel, permits, type CanvasClient, type Lease, type Spec } from "../a
 import { topDialog } from "./overlays";
 import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 
-// Keep the original resource as the only fallback. No srcdoc, HTML insertion,
-// ambient window listener or native bridge is exposed to untrusted content.
+// The authorizer owns the isolated page and its lifetime.
 export function CanvasResource({spec,client,owner,session,zh,actions,close,children}:{
   spec:Spec; client:CanvasClient; owner:string; session:string; zh:boolean;
   actions:ReactNode; close:()=>void; children:ReactNode;

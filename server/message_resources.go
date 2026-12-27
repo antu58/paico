@@ -68,17 +68,17 @@ type resourceRecord struct {
 	Session       string           `json:"-"`
 }
 
-const snapshotDeclaration = `{"schema":1,"kind":"snapshot","mode":"snapshot","complete":true,"assets":[]}`
+const standaloneDeclaration = `{"schema":1,"kind":"html","mode":"standalone","complete":true,"assets":[]}`
 
-// Old published versions have no compilation result. Advertise only a read-only
-// candidate. GET /canvas must still compile the exact bytes under resourceScope.
+// Old published versions have no compilation result. Advertise only a
+// candidate. GET /canvas must still authorize the exact bytes under resourceScope.
 // Never retry a rejected declaration or expose a grant for an earlier version.
 const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
  AND NOT (m.queue_input ? 'canvas_checked')
  AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'
  AND m.queue_input#>'{resource_card,versions,-1,canvas}' IS NULL
  THEN jsonb_set(m.queue_input,'{resource_card,versions,-1,canvas}',
- '` + snapshotDeclaration + `')
+ '` + standaloneDeclaration + `')
  ELSE m.queue_input END`
 
 const resourceScope = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
@@ -176,9 +176,10 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			if rec.CanvasChecked {
 				raw := i["canvas"]
 				if raw == nil {
-					raw = json.RawMessage(snapshotDeclaration)
+					v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
+				} else {
+					v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
 				}
-				v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
 			}
 			rec.Card.Versions = append(rec.Card.Versions, v)
 		} else {

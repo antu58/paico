@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+<meta name="referrer" content="no-referrer">
+<style>body{margin:0}iframe{display:block;border:0;width:100%;height:100vh}</style>
+<script>
+// The outer document's frame-src also governs navigation of its srcdoc child.
+addEventListener("message", event => {
+  if (self === parent || self.origin !== "null" || event.source !== parent ||
+      typeof event.data !== "string" || !event.ports[0]) return;
+  const port = event.ports[0];
+  const page = document.createElement("iframe");
+  page.sandbox = "allow-scripts";
+  page.referrerPolicy = "no-referrer";
+  page.title = "HTML";
+  let loaded = false;
+  page.onload = () => {
+    port.postMessage(loaded ? "blocked" : "ready");
+    loaded = true;
+  };
+  addEventListener("securitypolicyviolation", e => {
+    if (e.effectiveDirective === "frame-src") port.postMessage("blocked");
+  });
+  page.srcdoc = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+    <script>for(const k of ["RTCPeerConnection","webkitRTCPeerConnection","open","alert","prompt","confirm"])
+      Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})<\/script>` + event.data;
+  document.body.append(page);
+}, {once:true});
+</script>
+<body></body>

@@ -52,7 +52,7 @@ internal data class CanvasKey(val account: String, val session: String, val mess
 internal fun canvasMode(marker: JsonObject?): String? {
     val mode = marker?.str("mode") ?: return null
     val assets = marker.get("assets")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
-    if (mode !in setOf("snapshot", "isolated", "images") || marker.size() != 5 ||
+    if (mode !in setOf("standalone", "snapshot", "isolated", "images") || marker.size() != 5 ||
         marker.get("schema")?.toString() != "1" || marker.get("complete") != JsonPrimitive(true) ||
         marker.get("kind") != JsonPrimitive(if (mode == "snapshot") mode else "html")) return null
     if (mode == "images") {

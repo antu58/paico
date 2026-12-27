@@ -1,7 +1,7 @@
 import type { CanvasState, Saved, Work } from "./canvasState";
 import type { Message } from "./models";
 
-export type Spec = Work & {mode:"isolated"|"images"|"snapshot"; assets:string[]; size_bytes:number};
+export type Spec = Work & {mode:"standalone"|"isolated"|"images"|"snapshot"; assets:string[]; size_bytes:number};
 export function canvasSpec(message:Message):Spec|undefined {
   const card=message.resource_card;
   if (message.role!=="assistant" || message.status!=="sent" || message.interrupted ||
@@ -18,7 +18,7 @@ export function canvasSpec(message:Message):Spec|undefined {
       new Set(c.assets).size!==c.assets.length) return;
   const mode=c.mode;
   if (!(mode==="snapshot" && c.kind==="snapshot" && !c.assets.length ||
-        mode==="isolated" && c.kind==="html" && !c.assets.length ||
+        (mode==="isolated" || mode==="standalone") && c.kind==="html" && !c.assets.length ||
         mode==="images" && c.kind==="html" && c.assets.length)) return;
   return {message_id:card.id,version:last.version,size_bytes:last.size_bytes,mode,assets:c.assets};
 }

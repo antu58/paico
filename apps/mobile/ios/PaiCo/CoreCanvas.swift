@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -11,6 +12,7 @@ struct CanvasDocument {
         case slider(String, String, Int, Int, Int)
         case image(String?, CGImage)
     }
+    let html: String?
     let blocks: [Block]
     let revision, delivered: Int
     let savedAt: Date?
@@ -74,13 +76,18 @@ struct CanvasDocument {
               let hash = root["sha256"] as? String, hash.wholeMatch(of: #/[0-9a-f]{64}/#) != nil,
               let until = root["expires_at"] as? String, let id = root["edit_id"] as? String,
               let items = root["assets"] as? [Object], items.count == marker.assets.count,
-              let rows = root["surface"] as? [Object], (1...256).contains(rows.count) else { throw invalid }
+              let rows = root["surface"] as? [Object], marker.mode == "standalone" ? rows.isEmpty : (1...256).contains(rows.count) else { throw invalid }
         let now = Date(), end = Conversation.parseDate(until)
         // The clock-skew allowance applies only to validation, never to the lease.
         guard end > now, end.timeIntervalSince(now) <= 301, loginExpiry > now else { throw invalid }
         expires = min(loginExpiry, end, now.addingTimeInterval(300))
         digest = hash
         mode = marker.mode
+        if mode == "standalone" {
+            guard let source = root["html"] as? String, source.utf8.count == item.size_bytes,
+                  Self.sha(Data(source.utf8)) == hash, items.isEmpty else { throw invalid }
+            html = source
+        } else { html = nil }
         state = try json(root["state"])
         revision = try number(root["state_rev"])
         delivered = try number(root["delivered_rev"])
@@ -148,7 +155,7 @@ struct CanvasDocument {
     }
 }
 
-// Only native controls can invoke report. There is no interpreter, WebView or bridge.
+// Only native controls can invoke report. Standalone HTML has no report channel.
 @MainActor final class CanvasPanel: CanvasSurface {
     let scroll = UIScrollView()
     private let stack = UIStackView()
@@ -159,7 +166,8 @@ struct CanvasDocument {
     private var pending: Data?
     private var last = Date.distantPast
     private var task: Task<Void, Never>?
-    var view: UIView { scroll }
+    private var page: ArtifactPage?
+    var view: UIView { page ?? scroll }
     let mode: String
     let lease: CanvasState.Lease
     let revision: Int
@@ -178,7 +186,9 @@ struct CanvasDocument {
         savedAt = document.savedAt
         delivered = document.delivered
         expires = document.expires
-        lease = .init(source: ObjectIdentifier(scroll), origin: origin, message: message, version: version)
+        if let html = document.html { page = ArtifactPage(html) }
+        lease = .init(source: ObjectIdentifier(page ?? scroll), origin: origin, message: message, version: version)
+        if page != nil { return }
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -293,6 +303,7 @@ struct CanvasDocument {
     }
 
     func close() {
+        page?.stop()
         try? drain()
         report = nil
         task?.cancel()
@@ -467,5 +478,96 @@ extension AppState {
                 ?? CoreCanvasHost(self, scope: scope)
             (canvasHost as? CoreCanvasHost)?.prune()
         }
+    }
+}
+
+// A separate ephemeral browsing context per grant. Never reuse the app's web configuration.
+@MainActor private final class ArtifactPage: UIView, WKNavigationDelegate, WKUIDelegate {
+    private let web: WKWebView
+    private let source: String
+    private var initial: WKNavigation?
+    private var closed = false
+    private let retry = UIButton(type: .system)
+
+    init(_ html: String) {
+        source = html
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        web = WKWebView(frame: .zero, configuration: config)
+        super.init(frame: .zero)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsLinkPreview = false
+        web.configuration.userContentController.addUserScript(WKUserScript(source: """
+            addEventListener('click', e => {
+              if (e.composedPath().some(n => n instanceof HTMLInputElement && n.type === 'file')) e.preventDefault()
+            }, true)
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(web)
+        retry.setTitle(Locale.preferredLanguages.first?.hasPrefix("zh") == true ?
+            "安全预览失败，重试" : "Safe preview failed. Retry", for: .normal)
+        retry.addTarget(self, action: #selector(loadPage), for: .touchUpInside)
+        retry.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(retry)
+        loadPage()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func loadPage() {
+        retry.isHidden = true
+        let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "artifact-offline-v1",
+            encodedContentRuleList: rules) { [weak self] list, _ in
+            guard let self, !closed else { return }
+            guard let list else { fail(); return }
+            web.configuration.userContentController.removeAllContentRuleLists()
+            web.configuration.userContentController.add(list)
+            web.isHidden = false
+            let prefix = """
+            <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+            <meta name="referrer" content="no-referrer">
+            <script>for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','open','alert','prompt','confirm'])Object.defineProperty(window,k,{value:undefined,configurable:false,writable:false})</script>
+            """
+            initial = web.loadHTMLString(prefix + source, baseURL: nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let allowed = !closed && initial != nil && action.targetFrame?.isMainFrame == true &&
+            action.navigationType == .other && action.request.url?.absoluteString == "about:blank" && !action.shouldPerformDownload
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { initial = nil }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if navigation === initial { fail() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+
+    @available(iOS 18.4, *)
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        completionHandler(nil)
+    }
+
+    private func fail() {
+        web.isHidden = true
+        retry.isHidden = false
+    }
+
+    func stop() {
+        closed = true
+        web.stopLoading()
+        web.removeFromSuperview()
     }
 }

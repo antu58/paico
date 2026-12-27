@@ -209,14 +209,14 @@ func TestCanvasImages(t *testing.T) {
 
 func TestArtifactPreview(t *testing.T) {
 	f := syntheticResources(t)
-	body := "<h1>Devices</h1><p>Ready</p>" + strings.Repeat(" ", 27<<10)
+	body := "<button onclick=toggle()>Devices</button><script>function toggle(){}</script>" + strings.Repeat(" ", 27<<10)
 	args := canvasArgs(body, "snapshot")
 	delete(args, "canvas")
 	args["name"] = "device-status-card-redesign.html"
 	mid := f.action("artifact", args, 200)
 	path := resourceAPI + mid + "/versions/1/canvas"
-	if c := f.get(mid).Versions[0].Canvas; c == nil || c.Mode != "snapshot" {
-		t.Fatal("missing automatic snapshot")
+	if c := f.get(mid).Versions[0].Canvas; c == nil || c.Mode != "standalone" {
+		t.Fatal("missing automatic HTML grant")
 	}
 	for _, legacy := range []bool{false, true} {
 		if legacy {
@@ -226,29 +226,21 @@ func TestArtifactPreview(t *testing.T) {
 			Card resourceCard `json:"resource_card"`
 		}
 		must(json.Unmarshal(one(f.ctx, f.a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, mid), &row))
-		if c := row.Card.Versions[0].Canvas; c == nil || c.Mode != "snapshot" || !c.Complete || c.Assets == nil {
-			t.Fatal("missing snapshot in chat", legacy)
+		if c := row.Card.Versions[0].Canvas; c == nil || c.Mode != "standalone" || !c.Complete || c.Assets == nil {
+			t.Fatal("missing HTML grant in chat", legacy)
 		}
 		w := callPlatform(t, f.a, "GET", path, "readCanvas", "", false, 200)
-		if !strings.Contains(w.Body.String(), "Devices") || strings.Contains(w.Body.String(), "<h1>") {
-			t.Fatal("expected native blocks")
+		var grant struct {
+			HTML   string
+			SHA256 string
+		}
+		must(json.Unmarshal(w.Body.Bytes(), &grant))
+		if grant.HTML != body || grant.SHA256 != digest(body) {
+			t.Fatal("changed original")
 		}
 		callPlatform(t, f.a, "PUT", path, "saveCanvas", `{"edit_id":"e","base_rev":0,"state":{}}`, false, 403)
 	}
-	for _, bad := range []string{"<p>Test</p><script>alert(1)</script>", `<p onclick="go()">Test</p>`, `<iframe src="https://example.test"></iframe>`, body} {
-		args["content"] = bad
-		if bad == body {
-			args["canvas"] = map[string]any{"complete": false}
-		}
-		key := f.action("artifact", args, 200)
-		if f.get(key).Versions[0].Canvas != nil {
-			t.Fatal("invalid declaration or unsafe content admitted")
-		}
-		preview := resourceAPI + key + "/versions/1/canvas"
-		callPlatform(t, f.a, "GET", preview, "readCanvas", "", false, 403)
-		if bad != body {
-			exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input-'canvas_checked' WHERE id=$1`, key)
-			callPlatform(t, f.a, "GET", preview, "readCanvas", "", false, 410)
-		}
-	}
+	args["canvas"] = map[string]any{"schema": 1, "complete": true, "kind": "html", "mode": "standalone", "assets": []string{}}
+	key := f.action("artifact", args, 200)
+	callPlatform(t, f.a, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 403)
 }

@@ -161,7 +161,13 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	err = a.db.QueryRowContext(ctx, `SELECT body FROM artifact_versions WHERE user_id=$1 AND message_id=$2 AND version=$3`, p.UserID, mid, v).Scan(&body)
 	require(err != sql.ErrNoRows, 410, "canvas removed")
 	must(err)
-	surface := canvas.Compile(body, ver.Canvas.Mode, ver.Canvas.Assets)
+	var surface []canvas.Block
+	if ver.Canvas.Mode == "standalone" {
+		require(ver.Canvas.Kind == "html" && len(ver.Canvas.Assets) == 0 && len(body) > 0 && len(body) <= 64<<10, 410, "invalid HTML")
+		surface = []canvas.Block{}
+	} else {
+		surface = canvas.Compile(body, ver.Canvas.Mode, ver.Canvas.Assets)
+	}
 	require(surface != nil && int64(len(body)) == ver.Size, 410, "invalid canvas")
 	assets := a.canvasAssets(ctx, p, rec.Session, ver.Canvas.Assets)
 	var savedAt *time.Time
@@ -179,10 +185,14 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	if p.Expires.Before(expires) {
 		expires = p.Expires
 	}
-	jsonOut(w, 200, map[string]any{
+	reply := map[string]any{
 		"schema": 1, "owner": p.UserID, "session_id": rec.Session, "message_id": mid, "version": v,
 		"mode": ver.Canvas.Mode, "expires_at": expires, "sha256": digest(body), "size_bytes": ver.Size,
 		"assets": assets, "surface": surface, "state": json.RawMessage(state),
 		"state_rev": rev, "edit_id": edit, "saved_at": savedAt, "delivered_rev": delivered,
-	})
+	}
+	if ver.Canvas.Mode == "standalone" {
+		reply["html"] = body
+	}
+	jsonOut(w, 200, reply)
 }

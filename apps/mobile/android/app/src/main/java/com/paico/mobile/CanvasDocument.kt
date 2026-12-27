@@ -70,7 +70,8 @@ internal data class CanvasBlock(val kind: String, val text: String, val state: J
                                 val key: String = "", val min: Int = 0, val max: Int = 0, val value: Int = 0,
                                 val bitmap: Bitmap? = null)
 internal data class CanvasDocument(val blocks: List<CanvasBlock>, val expires: Long, val hash: String,
-                                   val revision: Long, val delivered: Long, val edit: String, val at: Long, val state: String)
+                                   val revision: Long, val delivered: Long, val edit: String, val at: Long, val state: String,
+                                   val html: String? = null)
 
 private fun JsonObject.raster(remaining: Long): Bitmap {
     val width = numberValue("width")
@@ -126,7 +127,12 @@ internal fun JsonObject.canvasDocument(key: CanvasKey, owner: String, item: Reso
         ids[i] to image
     }.toMap().toMutableMap()
     var textBudget = 65_536
-    val blocks = getAsJsonArray("surface").also { require(it.size() in 1..256) }.map { entry ->
+    val html = if (mode == "standalone") stringValue("html").also {
+        val bytes = it.encodeToByteArray(throwOnInvalidSequence = true)
+        require(bytes.size in 1..65536 && bytes.size.toLong() == item.size_bytes &&
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { byte -> "%02x".format(byte) } == hash)
+    } else null
+    val blocks = getAsJsonArray("surface").also { require(if (html == null) it.size() in 1..256 else it.size() == 0) }.map { entry ->
         val row = entry.asJsonObject
         val kind = row.stringValue("kind")
         val text = if (row.has("text")) row.stringValue("text") else ""
@@ -164,7 +170,7 @@ internal fun JsonObject.canvasDocument(key: CanvasKey, owner: String, item: Reso
         }
     }
     require(assets.isEmpty())
-    return CanvasDocument(blocks, minOf(expires, loginExpiry), hash, revision, delivered, edit, at, state.toString())
+    return CanvasDocument(blocks, minOf(expires, loginExpiry), hash, revision, delivered, edit, at, state.toString(), html)
 }
 
 internal fun JsonObject.canvasReceipt(edit: CanvasEdit): CanvasAck {

@@ -402,6 +402,88 @@ class MessageResourceUiTest {
         shot("running")
     }
 
+    @Test fun standaloneCard() {
+        val html = """
+            <!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+            :root{color-scheme:light dark}body{margin:12px;font:16px system-ui;background:light-dark(#eef2fa,#101525)}
+            main{padding:24px;border-radius:24px;background:#304acb;color:white;display:grid;gap:14px}
+            main.on{background:#08765a}b{font-size:30px}button{border:0;background:white;color:#192749;border-radius:24px;padding:12px;font:bold 16px system-ui}
+            @media(max-width:340px){main{padding:14px;border-radius:16px}b{font-size:23px}}
+            </style></head><body><main><span>STUDIO / 01 · 设备状态</span><b>待机</b><span id="detail">任务已暂停</span><button>开始运行</button></main>
+            <script>
+            const card=document.querySelector('main'),button=document.querySelector('button');
+            button.onclick=()=>{const on=card.classList.toggle('on');card.querySelector('b').textContent=on?'运行中':'待机';document.getElementById('detail').textContent=on?'正在同步 · 3 项':'任务已暂停';button.textContent=on?'暂停':'开始运行'}
+            </script></body></html>
+        """.trimIndent()
+        val bytes = html.toByteArray()
+        val marker = json("schema" to 1, "kind" to "html", "complete" to true, "mode" to "standalone", "assets" to listOf<String>())
+        val entry = ResourceItem("sample.html", bytes.size.toLong(), "text/html", version = 1, canvas = marker)
+        open("artifact", listOf(entry), dark = dark, binary = mapOf("" to bytes))
+        val client = object : CanvasClient {
+            override val expires = System.currentTimeMillis() + 240000
+            override suspend fun request(key: CanvasKey, body: JsonObject?): JsonObject {
+                check(body == null && key.message == "res" && key.version == 1L)
+                return json("schema" to 1, "owner" to "one", "session_id" to "s-1", "message_id" to "res",
+                    "version" to 1, "mode" to "standalone", "size_bytes" to bytes.size, "html" to html,
+                    "sha256" to java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+                    "expires_at" to java.time.Instant.ofEpochMilli(expires).toString(), "assets" to emptyList<String>(),
+                    "surface" to emptyList<String>(), "state" to JsonObject(), "state_rev" to 0, "delivered_rev" to 0,
+                    "edit_id" to "").apply { add("saved_at", com.google.gson.JsonNull.INSTANCE) }
+            }
+        }
+        // PreviewEndpoint intentionally has no authenticated canvas service. Install only in the test process.
+        compose.runOnIdle {
+            val field = AppModel::class.java.getDeclaredField("canvases").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val hosts = field.get(model) as MutableMap<String, CanvasHost>
+            hosts["s-1"] = CanvasHost(kotlinx.coroutines.MainScope(), client, "one",
+                CanvasSession(model.draftAccountScope, "s-1", System::currentTimeMillis), { _, _ -> }) { true }
+        }
+        waitFor("artifact-page")
+        val web = compose.runOnIdle {
+            val msg = model.book.sessions.first { it.id == "s-1" }.messages.first { it.id == "res" }
+            val host = checkNotNull(model.canvasFor("s-1"))
+            val held = host.acquire(msg, msg.resource!!.items.last())
+            checkNotNull(held.page).also { host.detach(held) }
+        }
+        fun js(script: String): String {
+            val result = java.util.concurrent.CompletableFuture<String>()
+            compose.runOnUiThread { web.evaluateJavascript(script) { result.complete(it) } }
+            return result.get(4, TimeUnit.SECONDS)
+        }
+        fun verify(scene: String, active: Boolean) {
+            compose.waitUntil(5000) { js("document.querySelector('b')?.textContent") == if (active) "\"运行中\"" else "\"待机\"" }
+            assertEquals(if (active) "\"rgb(8, 118, 90)\"" else "\"rgb(48, 74, 203)\"",
+                js("getComputedStyle(document.querySelector('main')).backgroundColor"))
+            Thread.sleep(350)
+            shot(scene)
+        }
+        tag("chat-history").performTouchInput { swipeDown() }
+        tag("canvas-expand").performScrollTo().assertIsDisplayed()
+        verify("initial", false)
+        js("document.querySelector('button').click()")
+        verify("active", true)
+        tag("canvas-expand").performScrollTo().performClick()
+        waitFor("resource-fullscreen")
+        verify("full", true)
+        js("document.querySelector('button').click()")
+        verify("paused", false)
+        androidx.test.espresso.Espresso.pressBack()
+        tag("resource-fullscreen").assertDoesNotExist()
+        waitFor("artifact-page")
+        verify("back", false)
+        assertEquals("true", js("!window.Android && !window.open && !window.RTCPeerConnection && origin==='null'"))
+        js("fetch('https://example.invalid/').then(()=>window.sent=true,()=>window.sent=false);void 0")
+        compose.waitUntil(3000) { js("window.sent") == "false" }
+        js("location.href='https://example.invalid/'")
+        verify("blocked", false)
+        tag("preview-").performScrollTo().performClick()
+        waitFor("resource-source")
+        shot("source")
+        tag("canvas-return").performClick()
+        waitFor("artifact-page")
+    }
+
     @Test fun htmlWithoutGrantOffersSourceOnDemand() {
         open("artifact", listOf(item.copy(name = "device-status-card-redesign.html", mime_type = "text/html",
             version = 1L, id = "", device_name = "", size_bytes = 27000L)), dark = dark,

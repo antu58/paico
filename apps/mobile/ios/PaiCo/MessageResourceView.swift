@@ -382,7 +382,7 @@ struct MessageResourceView: View {
         if let surface {
             if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
             CanvasMount(controls: controls, overlay: false).id(ObjectIdentifier(surface.view))
-                .frame(height: controls.panelHeight)
+                .frame(height: surface.mode == "standalone" ? 320 : controls.panelHeight)
                 .background {
                     if controls.fullScreen {
                         ResourceViewer(title: item.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
@@ -412,7 +412,8 @@ struct MessageResourceView: View {
                 }
             }
         } else if html && !working && !controls.original && controls.readCanvas == nil {
-            caption(p.text("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."))
+            caption(p.text("安全预览不可用", "Safe preview unavailable"))
+            if canAttach { Button(p.text("重试", "Retry")) { attach() } }
         }
     }
 

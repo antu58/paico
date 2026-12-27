@@ -43,6 +43,7 @@ testHistoryAndReconnect         快照乱序、SSE 触发、重连和切号。
 */
 import XCTest
 import SwiftUI
+import WebKit
 import AVKit
 @testable import PaiCo
 
@@ -1453,6 +1454,100 @@ extension MessageResourceTests {
             XCTAssertNil(player.currentItem)
             XCTAssertEqual(player.rate, 0)
             guard case .failed("NODE_OFFLINE") = preview.content else { return XCTFail("Video not cleared") }
+        }
+    }
+}
+
+extension MessageResourceTests {
+    func testStandaloneCard() async throws {
+        let source = """
+        <!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+        :root{color-scheme:light dark}body{margin:12px;font:16px system-ui;background:light-dark(#eef2fa,#101525)}
+        main{padding:24px;border-radius:24px;background:#304acb;color:white;display:grid;gap:14px}
+        main.on{background:#08765a}b{font-size:30px}button{border:0;background:white;color:#192749;border-radius:24px;padding:12px;font:bold 16px system-ui}
+        @media(max-width:340px){main{padding:14px;border-radius:16px}b{font-size:23px}}
+        </style></head><body><main><span>STUDIO / 01 · 设备状态</span><b>待机</b><span id="detail">任务已暂停</span><button>开始运行</button></main>
+        <script>
+        const card=document.querySelector('main'),button=document.querySelector('button');
+        button.onclick=()=>{const on=card.classList.toggle('on');card.querySelector('b').textContent=on?'运行中':'待机';document.getElementById('detail').textContent=on?'正在同步 · 3 项':'任务已暂停';button.textContent=on?'暂停':'开始运行'}
+        </script></body></html>
+        """
+        let size = source.utf8.count
+        let raw = """
+        {"schema":1,"id":"c","rev":1,"kind":"artifact","title":"设备状态 · 示例","versions":[
+        {"version":1,"name":"sample.html","mime_type":"text/html","size_bytes":\(size),
+        "canvas":{"schema":1,"kind":"html","complete":true,"mode":"standalone","assets":[]}}]}
+        """
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for dark in [false, true] {
+            let (app, card) = try await fixture(raw, id: "c")
+            app.conversations[0].messages[0].status = "sent"
+            app.workspace.canvasAvailable = true
+            app.activeConversation = "s"
+            app.reconcileCanvas()
+            let grant: [String: Any] = [
+                "schema": 1, "owner": "one", "session_id": "s", "message_id": "c", "version": 1,
+                "mode": "standalone", "size_bytes": size, "expires_at": Date().addingTimeInterval(190).ISO8601Format(),
+                "sha256": CanvasDocument.sha(Data(source.utf8)), "assets": [], "state": [String: Any](),
+                "state_rev": 0, "delivered_rev": 0, "edit_id": "", "saved_at": NSNull(),
+                "surface": [], "html": source
+            ]
+            let response = try JSONSerialization.data(withJSONObject: grant)
+            MockProtocol.respond = { request in
+                (200, request.url?.path.hasSuffix("/canvas") == true ? response : Data(source.utf8))
+            }
+            let controls = MessageResourceControls()
+            let previous = scene.windows.first { $0.isKeyWindow }
+            let window = UIWindow(windowScene: scene)
+            defer { controls.stop(); window.isHidden = true; previous?.makeKeyAndVisible() }
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView:
+                MessageResourceView(sessionID: "s", card: card, owner: app.draftGeneration, pause: {}, controls: controls)
+                .padding().environmentObject(app).environmentObject(app.preferences))
+            window.makeKeyAndVisible()
+            for _ in 0..<100 {
+                if let web = find(WKWebView.self, in: window),
+                   (try? await web.evaluateJavaScript("document.querySelector('b')?.textContent") as? String) == "待机" { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let web = try XCTUnwrap(find(WKWebView.self, in: window))
+            XCTAssertFalse(web.configuration.websiteDataStore.isPersistent)
+            func capture(_ name: String) async throws {
+                try await Task.sleep(for: .milliseconds(400))
+                let visible = try XCTUnwrap(scene.windows.first { $0.isKeyWindow })
+                let image = UIGraphicsImageRenderer(bounds: visible.bounds).image { _ in
+                    XCTAssertTrue(visible.drawHierarchy(in: visible.bounds, afterScreenUpdates: true))
+                }
+                let shot = XCTAttachment(image: image)
+                shot.name = "standalone-\(dark)-\(name)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            for (step, full, click, expected) in [("inline",false,false,"待机|rgb(48, 74, 203)"),
+                ("active",false,true,"运行中|rgb(8, 118, 90)"),("full",true,false,"运行中|rgb(8, 118, 90)"),
+                ("paused",true,true,"待机|rgb(48, 74, 203)"),("back",false,false,"待机|rgb(48, 74, 203)")] {
+                controls.fullScreen = full
+                try await Task.sleep(for: .milliseconds(400))
+                XCTAssertTrue(web.window?.isKeyWindow == true)
+                XCTAssertEqual(web.window === window, !full)
+                if click { _ = try await web.evaluateJavaScript("document.querySelector('button').click()") }
+                let result = try await web.evaluateJavaScript("document.querySelector('b').textContent+'|'+getComputedStyle(document.querySelector('main')).backgroundColor")
+                XCTAssertEqual(result as? String, expected)
+                try await capture(step)
+            }
+            let safe = try await web.evaluateJavaScript("!window.webkit?.messageHandlers && !window.require && !window.open && !window.RTCPeerConnection")
+            XCTAssertEqual(safe as? Bool, true)
+            let blocked = try await web.callAsyncJavaScript("try { await fetch('https://example.invalid/');return false }catch{return true}", arguments: [:], in: nil, contentWorld: .page)
+            XCTAssertEqual(blocked as? Bool, true)
+            _ = try await web.evaluateJavaScript("location.href='https://example.invalid/'")
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(web.url?.absoluteString, "about:blank")
+            controls.original = true
+            controls.read([try XCTUnwrap(card.versions?.last)], card: card, state: app, sessionID: "s", owner: app.draftGeneration)
+            await controls.work?.value
+            guard case .source(let text) = controls.preview else { return XCTFail("missing source") }
+            XCTAssertEqual(text, source)
+            try await capture("source")
         }
     }
 }

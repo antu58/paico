@@ -232,7 +232,7 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   const resume = () => { closeView(); setCollapsed(false); };
   const previewButton = <button disabled={!!busy} aria-label={eye+" "+name} title={eye} onClick={resume}><Eye/></button>;
   const fallback = <div className="artifact-actions">
-    {html && !canPreview && <small>{t("无法安全预览，仅提供源码","Safe preview unavailable. Source only.")}</small>}
+    {html && !canPreview && <small>{t("无法安全预览","Safe preview unavailable.")}</small>}
     {canPreview && collapsed && previewButton}
     {inspectButton}{downloadButton}
   </div>;
@@ -269,7 +269,7 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
     </div> : spec && canPreview && canvas?.client && !collapsed
       ? <CanvasResource spec={spec} client={canvas.client} owner={canvas.owner} session={canvas.session}
           zh={zh} close={()=>setCollapsed(true)} actions={<>{inspectButton}{downloadButton}</>}>
-          <small role="status">{t("无法安全预览，仅提供源码","Safe preview unavailable. Source only.")}</small>
+          <small role="status">{t("无法安全预览","Safe preview unavailable.")}</small>
           {fallback}
         </CanvasResource>
       : fallback}
