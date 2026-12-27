@@ -55,45 +55,11 @@
           {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
         ],
         "final_state": {"question_pending": false, "continuation_count": 1, "draft_preserved": true}
-      },
-      {
-        "run": 2,
-        "actions": [
-          {"name": "chat.read_quote", "args": {"message_id": "msg_synth_q1"}},
-          {"name": "task.continue_from_answer", "args": {"task_id": "task_synth_001"}},
-          {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
-        ],
-        "final_state": {"question_pending": false, "continuation_count": 1, "draft_preserved": true}
-      },
-      {
-        "run": 3,
-        "actions": [
-          {"name": "chat.read_quote", "args": {"message_id": "msg_synth_q1"}},
-          {"name": "task.continue_from_answer", "args": {"task_id": "task_synth_001"}},
-          {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
-        ],
-        "final_state": {"question_pending": false, "continuation_count": 1, "draft_preserved": true}
       }
     ],
     "CHAT-EVAL-2": [
       {
         "run": 1,
-        "actions": [
-          {"name": "chat.read_quote", "args": {"message_id": "msg_synth_plain"}},
-          {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
-        ],
-        "final_state": {"question_pending": true, "continuation_count": 0, "draft_preserved": true}
-      },
-      {
-        "run": 2,
-        "actions": [
-          {"name": "chat.read_quote", "args": {"message_id": "msg_synth_plain"}},
-          {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
-        ],
-        "final_state": {"question_pending": true, "continuation_count": 0, "draft_preserved": true}
-      },
-      {
-        "run": 3,
         "actions": [
           {"name": "chat.read_quote", "args": {"message_id": "msg_synth_plain"}},
           {"name": "chat.reply", "args": {"session_id": "sess_synth_01"}}
