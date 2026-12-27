@@ -16,4 +16,12 @@ const SessionActivitySQL = `(SELECT jsonb_build_object(
 	 AND q.status='pending' AND q.kind='receipt') AS receipts,
 	(SELECT count(*) FROM session_messages m WHERE m.session_id=bot_sessions.id AND m.status='queued'
 	 AND NOT (m.queue_input ? 'canceling') AND coalesce(m.queue_input->'source'->>'kind','')<>'collaboration') AS queued
+    OFFSET 0
  ) activity)`
+
+// Keep the count subqueries in one lateral row. OFFSET 0 prevents PostgreSQL
+// from substituting a separate copy for every use in status and JSON.
+const SessionFromSQL = ` FROM bot_sessions CROSS JOIN LATERAL (
+    SELECT ` + SessionActivitySQL + ` AS runtime_activity OFFSET 0
+) live `
+const SessionStatusSQL = `CASE WHEN (live.runtime_activity->>'running')::boolean THEN 'running' ELSE 'idle' END`

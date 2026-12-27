@@ -67,7 +67,7 @@ func contextPreview(mid, text string) string {
 const contextSource = ` FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
  WHERE m.session_id=$1 AND ` + historyMessage + ` AND (
- (m.id=$2 AND ` + ownerInput + `) OR (m.created_at<(SELECT created_at FROM session_messages WHERE session_id=$1 AND id=$2) AND
+ (m.id=$2 AND ` + ownerInput + `) OR (m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2) AND
  ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
 
@@ -102,7 +102,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 		if i["query"] != nil {
 			query := strings.ToLower(i.str("query"))
 			require(query != "" && !strings.ContainsRune(query, 0) && i["offset"] == nil, 400, "invalid query")
-			rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content`+contextSource+` AND strpos(lower(m.content),$5)>0 ORDER BY m.created_at DESC,m.id DESC`, append(args, query)...)
+			rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content`+contextSource+` AND strpos(lower(m.content),$5)>0 ORDER BY m.position DESC`, append(args, query)...)
 			must(err)
 			defer rows.Close()
 			matches := []map[string]any{}
@@ -135,7 +135,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			result["next_offset"] = end
 		}
 		var prev string
-		err = t.QueryRowContext(ctx, `SELECT m.id`+contextSource+` AND (m.created_at,m.id)<(SELECT created_at,id FROM session_messages WHERE session_id=$1 AND id=$5) ORDER BY m.created_at DESC,m.id DESC LIMIT 1`, args...).Scan(&prev)
+		err = t.QueryRowContext(ctx, `SELECT m.id`+contextSource+` AND m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$5) ORDER BY m.position DESC LIMIT 1`, args...).Scan(&prev)
 		mustUnlessNoRows(err)
 		if prev != "" {
 			result["previous_message_id"] = prev
@@ -161,7 +161,7 @@ var contextSections = map[string]*regexp.Regexp{
 type contextRow struct {
 	id, role, text string
 	unanswered     bool
-	at             time.Time
+	position       int64
 	raw            json.RawMessage
 }
 
@@ -201,13 +201,13 @@ func (s contextSummary) add(row contextRow) {
 // transcript text in the cache; a missed checkpoint simply leaves the suffix live.
 type contextPlan struct {
 	user, base, through string
-	at                  time.Time
+	position            int64
 	ids                 []string
 	count               int
 }
 
 func (a *app) prepareContext(user, session, base string, older []contextRow) {
-	plan := &contextPlan{user: user, base: base, through: older[0].id, at: older[0].at, count: len(older)}
+	plan := &contextPlan{user: user, base: base, through: older[0].id, position: older[0].position, count: len(older)}
 	selected := contextSummary{}
 	first := ""
 	for _, r := range older {
@@ -232,10 +232,10 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	}
 	var cursor string
 	var snapshot []byte
-	var at time.Time
-	err := t.QueryRowContext(ctx, `SELECT h.id,h.created_at,m.queue_input->'context_snapshot' FROM session_messages m
+	var position int64
+	err := t.QueryRowContext(ctx, `SELECT h.id,h.position,m.queue_input->'context_snapshot' FROM session_messages m
  JOIN session_messages h ON h.session_id=m.session_id AND h.id=m.queue_input->>'context_cursor'
- WHERE m.session_id=$1 AND m.role='system' AND m.queue_input ? 'context_compaction' ORDER BY m.created_at DESC,m.id DESC LIMIT 1`, c.Session).Scan(&cursor, &at, &snapshot)
+ WHERE m.session_id=$1 AND m.role='system' AND m.queue_input ? 'context_compaction' ORDER BY m.position DESC LIMIT 1`, c.Session).Scan(&cursor, &position, &snapshot)
 	mustUnlessNoRows(err)
 	var refs map[string][]string
 	valid := json.Unmarshal(snapshot, &refs) == nil && len(refs) == len(contextSections)
@@ -252,14 +252,14 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 		plan := v.(*contextPlan)
 		if plan.user == c.Actor.UserID && plan.base == cursor {
 			valid = valid || cursor == ""
-			cursor, at, prepared = plan.through, plan.at, plan.count
+			cursor, position, prepared = plan.through, plan.position, plan.count
 			ids = append(ids, plan.ids...)
 		}
 	}
-	args := []any{c.Session, c.SourceMessageID, welcomeMessageID(c.Actor.UserID), c.Actor.UserID, at, cursor}
+	args := []any{c.Session, c.SourceMessageID, welcomeMessageID(c.Actor.UserID), c.Actor.UserID, position}
 	// The indexed suffix is the only uncompressed pool. Stream old imports rather
 	// than retaining a full session in RAM. A malformed snapshot replays its prefix.
-	query := `SELECT m.id,m.role,m.content,m.created_at,m.role='user' AND NOT ` + ownerExchangeComplete + contextSource + ` AND m.id<>$2 AND (m.created_at,m.id)>($5,$6) ORDER BY m.created_at DESC,m.id DESC`
+	query := `SELECT m.id,m.role,m.content,m.position,m.role='user' AND NOT ` + ownerExchangeComplete + contextSource + ` AND m.id<>$2 AND m.position>$5 ORDER BY m.position DESC`
 	rows, err := t.QueryContext(ctx, query, args...)
 	must(err)
 	defer rows.Close()
@@ -268,7 +268,7 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	through := cursor
 	scan := func(rows *sql.Rows) contextRow {
 		var r contextRow
-		must(rows.Scan(&r.id, &r.role, &r.text, &r.at, &r.unanswered))
+		must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.unanswered))
 		r.text = a.contextText(mask, r.text)
 		return r
 	}
@@ -330,12 +330,12 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	}
 	count += prepared
 	if cursor != "" {
-		q := `SELECT m.id,m.role,m.content,m.created_at,false` + contextSource + ` AND (m.created_at,m.id)<=($5,$6)`
+		q := `SELECT m.id,m.role,m.content,m.position,false` + contextSource + ` AND m.position<=$5`
 		if valid {
-			q += ` AND m.id=ANY($7)`
+			q += ` AND m.id=ANY($6)`
 			args = append(args, pq.Array(ids))
 		}
-		prior, e := t.QueryContext(ctx, q+` ORDER BY m.created_at DESC,m.id DESC`, args...)
+		prior, e := t.QueryContext(ctx, q+` ORDER BY m.position DESC`, args...)
 		must(e)
 		defer prior.Close()
 		for prior.Next() {

@@ -13,11 +13,14 @@ const assert = require("node:assert/strict");
 const {createServer} = require("node:http");
 const {once} = require("node:events");
 const {execFileSync} = require("node:child_process");
-const {mkdtempSync,realpathSync} = require("node:fs");
+const {mkdtempSync,realpathSync,readFileSync} = require("node:fs");
 const {resolve,join,sep} = require("node:path");
 const {chromium,_electron} = require("playwright");
 const {resolveDesktopTestUserData,assertDesktopUserData} = require("../../../desktop/test/auth-session-harness.cjs");
 
+const fixturePath=process.env.SKIFF_QA_HOST_FIXTURE;
+const extension=fixturePath ? JSON.parse(readFileSync(fixturePath,"utf8")) : null;
+const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const [platform,theme,size,lang,action] = process.argv.slice(2);
 const desktop = platform==="electron", width = Number(size), zh = lang==="zh";
 const t = (cn,en)=>zh?cn:en;
@@ -56,12 +59,17 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="device" || action==="thinking" || action==="steps") {
+if (action==="device" || action==="thinking" || action==="steps" || action==="order") {
   mine.content=t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
   chat.needs_you=false;
   messages.splice(1);
+}
+const historyReads=[], readThrough=[];
+if(action==="order") {
+  Object.assign(chat,{revision:4800,turn_revision:4799,next_before_cursor:"p4753",unread_count:0});
+  Object.assign(mine,{position:4800,quote:{message_id:"early",role:"assistant",content:t("上次整理的目录","Previous project index")}});
 }
 if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
 const other = {...chat,id:"other",is_main:false,topic_status:"active",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
@@ -102,9 +110,22 @@ const server = createServer(async (req,res)=>{
   const topics = action==="session"?[other]:[];
   if (path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:main,items:topics,has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
-  if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
-    if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
-      const node_id="pc-cloud";
+  if(action==="order" && path==="/api/v1/sessions/chat/messages") {
+    const params=new URL(req.url,"http://localhost").searchParams;
+    historyReads.push(Object.fromEntries(params));
+    const next=params.has("after_cursor");
+    const item=next ? row("later","user",t("把两个目录分开。","Keep the two folders separate."),{position:42})
+      : row("early","assistant",mine.quote.content,{position:41,thinking_ms:3100});
+    return json({items:[{...item,session_id:"chat"}],next_before_cursor:"p41",next_after_cursor:next?"p42":"p41"});
+  }
+  if(action==="order" && path==="/api/v1/sessions/chat/read") {
+    readThrough.push(new URL(req.url,"http://localhost").searchParams.get("through_revision"));
+    chat.unread_count=0;
+    return json({});
+  }
+  if (path===workspacePath || path===workspacePath+"/delta") {
+    if (action==="device" && extension && workspace.nodes.length===1) {
+      const node_id=extension.nodeId;
       workspace.nodes.push({...fixtures.managed.body.nodes[0],node_id,owned:true,is_cloud_pc:true,managed_models:true});
       workspace.onboarding.configured_host_node_ids.push(node_id);
       workspace.onboarding.ready_host_node_ids.push(node_id);
@@ -112,6 +133,8 @@ const server = createServer(async (req,res)=>{
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
     const sessions = [main,...topics];
+    if(action==="order" && path.endsWith("/delta"))
+      sessions[0]={...main,changed_message_ids:messages.map(m=>m.id)};
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
       tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
@@ -281,6 +304,43 @@ async function verify(page,shot) {
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
   }
+  if(action==="order") {
+    await loc(".stream-thinking").waitFor();
+    emit("chat.stream.start",{turn_revision:4799,seq:0,waiting_ms:4900,started_at:now});
+    await loc(".thinking-time").filter({hasText:t("已思考","Thinking")}).waitFor();
+    const answer=t("两个目录都找到了。","I found both folders.");
+    emit("chat.stream.delta",{turn_revision:4799,seq:1,thinking_ms:5100,delta:answer});
+    emit("chat.stream.start",{turn_id:"retired",turn_revision:1,seq:0});
+    emit("chat.stream.delta",{turn_id:"retired",turn_revision:1,seq:1,delta:"obsolete"});
+    await loc("[data-live-stream] .thinking-duration").filter({hasText:t("已思考 5 秒","Thought for 5s")}).waitFor();
+    await loc("[data-live-stream] .markdown").filter({hasText:answer}).waitFor();
+    await shot("stream");
+    await msg("mine").locator(".quote-link").click();
+    await highlight("early");
+    assert.equal(await loc("#message-mine,[data-live-stream]").count(),0);
+    assert.deepEqual(historyReads,[{message_limit:"48",message_id:"early"}]);
+    messages.push(row("done","assistant",answer,{position:4801,turn_id:"dispatch",thinking_ms:5100,reply_to_message_id:"mine"}));
+    Object.assign(chat,{active_turn_id:null,status:"idle",revision:4802,unread_count:1});
+    emit("chat.stream.end",{seq:2,status:"completed",turn_id:"dispatch",turn_revision:4799,message_id:"done"});
+    await loc(".history-latest").filter({hasText:"1"}).waitFor();
+    assert.ok(await loc(".history-return button").evaluateAll(row=>row.length===3 && row.every(el=>el.offsetWidth>=44 && el.offsetHeight>=44)));
+    await loc(".history-next").click();
+    await msg("later").waitFor();
+    assert.deepEqual(historyReads[1],{message_limit:"48",after_cursor:"p41"});
+    assert.equal(await loc("#message-done,#message-mine,[data-live-stream]").count(),0);
+    assert.deepEqual(readThrough,[]);
+    await shot("history");
+    await loc(".history-latest").click();
+    await msg("done").waitFor();
+    await page.waitForFunction(()=>!document.querySelector(".history-return"));
+    assert.equal(await loc("#message-early,#message-later,[data-live-stream]").count(),0);
+    assert.equal(await loc(".message-content").filter({hasText:answer}).count(),1);
+    assert.equal(await loc(".chat-inner").filter({hasText:"obsolete"}).count(),0);
+    assert.equal(historyReads.length,2,JSON.stringify(historyReads));
+    await shot("latest");
+    assert.deepEqual(readThrough,["4802"]);
+    return;
+  }
   if (action==="steps") {
     const dots=loc(".stream-thinking"),stop=loc(".stop-response");
     await dots.waitFor();
@@ -328,7 +388,7 @@ async function verify(page,shot) {
   }
   if (action==="device") {
     const dots=loc(".stream-thinking"),bubble=loc("[data-live-stream=true]"),stop=loc(".stop-response");
-    const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t("派派空间","PaiCo Space"):"MacBook Pro";
+    const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t(extension.zh,extension.en):"MacBook Pro";
     const work=loc(".composer-overlay [data-kind=device]");
     await dots.waitFor();
     await stop.waitFor();
@@ -639,7 +699,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

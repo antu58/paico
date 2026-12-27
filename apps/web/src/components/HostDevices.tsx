@@ -1,9 +1,10 @@
+import { cloudName } from "#workspace";
 import {ServiceMark} from "./ServiceMark";
 import { MonitorOff, WifiOff } from "lucide-react";
 import { RiverEmpty } from "./RiverEmpty";
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { api } from "../api";
-import { hostExtensions } from "../api/hostMode";
+import { hostExtensions } from "#host-mode";
 import type { HostSnapshot } from "../api/hostSnapshot";
 import type { Node } from "../api/models";
 import type { Lang } from "../preferences";
@@ -75,8 +76,8 @@ export function useHostBaseline() {
 
 export function hostDeviceName(node: Node, lang: Lang) {
   const zh = lang === "zh";
-  return node.alias?.trim() || node.name?.trim() || (node.device_type === "cloud" ? (zh ? "云电脑" : "Cloud Computer")
-    : node.device_type === "server" ? (zh ? "自建 Server" : "Server")
+  if (node.device_type === "cloud") return node.alias?.trim() || cloudName(lang,node.name);
+  return node.alias?.trim() || node.name?.trim() || (node.device_type === "server" ? (zh ? "自建 Server" : "Server")
     : node.device_type === "desktop" ? (zh ? "桌面电脑" : "Desktop")
     : (zh ? "设备" : "Device"));
 }
@@ -129,6 +130,7 @@ export function DeviceSummary({node,device,lang,mobile,children,connection}: {
   if (connection) return <>
     {heading}
     <DeviceNotice reason={connection} lang={lang}/>
+    {children}
     {device && <>
       {node.os_version && <span className="muted small">{node.os_version}</span>}
       <DeviceDisks node={node} lang={lang} pending={false} quiet/>

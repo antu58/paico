@@ -3,11 +3,16 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
+- [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。
+- [自动] `TestPublicReplyTiming` 同一轮首个可见字固定等待时长，断线快照、替换、确认与下一轮都不重置旧时钟。流式传输不写逐字历史。
+- [自动] `TestConversationBatches` 在多会话同时变动时验证消息和活动轮各一次批量读取，交换两列不匹配、删除留墓碑。
+- [自动] `TestConversationContextOrder`、`TestConversationSummary`、`TestInterruptedProgressBoundary`、`TestConversationOrder` 核对同时间、排队认领、同轮补发及延迟已读回执，旧响应不能清掉新未读。
+- [自动] `TestMessageWindow` 从 4800 条消息定位原卡，前后翻页不重复、不漏，跨话题、跨账号及不可见原件不泄露位置。
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs apps/desktop/test/package-win.test.cjs` 链接、行内代码、英文引号开头的正文提前出字；隐藏消息及包装工具参数不得流出，Windows 清单须含公开流模块。
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
 - [自动] `TestInterruptBlockedTool` 工具释放前历史接口已返回正式正文，新消息中止同轮回环工具连接，后继轮独立结算。
 - [自动] `TestRapidImageInterrupt` 真实附件上传和连续直发，两次按轮取消，最终宿主帧保留图片摘要、A/B 顺序并排除旧回复。
-- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、重放幂等和隐藏字段隔离。
+- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool`、`TestReplyDeltas` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、增量合批、改写与发送失败后按完整正文恢复、重放幂等和隐藏字段隔离。
 - [自动] `TestPiInterruptHTTP` 本地阻塞首字前与首字后请求，取消后 HTTP 断开且新轮可用。
 - [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。`TestHandoffHistoryBoundaries` 同会话直聊保留主人已发原文，不续传失败或中断的答复；设备交接仍只读完整问答。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。
@@ -16,7 +21,7 @@
 - [自动] `TestForegroundStopFencesCardAndDescendants` 停止后台协作轮时取消关联卡和设备，不暴露流式内部内容或中断片段。
 - [自动] `TestOutputReceiptWindow` 验证仅有候选回执时允许 `answer` 与 `reported_receipts` 终帧，同窗内本会话短回执只作不可信背景，原续轮照常结算，已汇报的普通结果不另发，续轮重要结项仍提醒，失败、未覆盖、迟到和跨会话结果不误吞。
 - [自动] `TestOutputJoin` 同会话两条后台结果在主人回复后按提交顺序一次入库，回滚不消费，跨话题隔离，输入租约过期后只释放一次。
-- [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，普通话题删除仍清理附件与画布。
+- [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，忙碌话题拒删，按原轮停止后再删日常话题，清理附件与画布。
 - [自动] `TestTopicLifecycle` 真实 Host 从授权目录用明确 ID 管理本派话题，归档和删除按卡逐项回执，拒绝、重放、跨派、主会话、在途和确认后变忙不写入，激活可恢复，消费 session.updated。`TestTopicLifecycleLegacyRoutes` 阻止旧关闭和同步、异步删除接口打断活跃话题。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：七次工具后正常答复；第八次完成后仅给一次无工具契约的最终答复，携带全部结果。继续请求工具则 CLI_INVALID_TOOL，不执行第九次、不误报 CLI_INCOMPLETE。
 - [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。
@@ -38,7 +43,7 @@
 
 ## 动态上下文
 
-- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
+- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查，个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
 
 - [自动] `TestContextSoft`、`TestContextCompaction`：预算 60% 后成功终帧才异步生成无正文候选，下一轮原子换段并且仅一次提示；95% 前不临场硬整理，95% 后直接重建。交接头明确纠偏、约束、待办和缺口。
 - [自动] `TestContextSearch` 和 `TestContextRead`：同一只读入口按关键词翻原话、按返回 ID 与码点位置回读；原话和命中信息不越会话、账号或来源边界。
@@ -53,6 +58,8 @@
 - [自动] `node --test runtime/bot-runtime/host*.test.mjs`、`TestTurnFinishUsage`、`TestHostUsage`、`TestPiHostUsage`：本机 Pi（含池化）、Codex、Claude、Gemini 逐调用合计实际输入、缓存与含思考输出；同一轮工具调用不漏不重，未知省略，失败不泄漏内容，过期和重放终帧不记账。
 
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs`：Pi 完整成功正文在退出前只发布一次；截断或包裹的 JSON 工具请求、推理块、异常、空回复、原生工具均不可见。首轮仅授权索引与核心契约；三次独立回放直调与查后调用，拒绝未授权发现、越权目标和记忆写入。
+- [自动] `TestTurnAdmissionSnapshot`、`TestForegroundPreferenceRace` 核对直发只读取目标宿主，其他设备损坏的旧目录不会阻塞。同连接同代次准备期间改选只重新确认一次，重复变更、迁移和撤权不落消息。
+- [自动] `TestPiPreferenceChange` 验证修改默认值时在跑的 Pi 回复自然完成，新轮启用新设置，显式停止仍立即撤销上游。
 - [自动] `TestPiHostPool`、`TestHostLoop` 与 `TestHostInvalidate`：同用户、派派、会话、权限、模型档位和工作区才复用 Pi，重置上下文；取消、超时、异常、撤权、删除与切换立即失效，空闲超期和容量淘汰必须清理进程与目录。
 
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-1`（需独立观测器）核验指定宿主引擎与模型的短问答结果与独立 `executions` 记录一致。

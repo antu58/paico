@@ -9,6 +9,8 @@
 - [自动] `NodeTelemetryTest#detailOrderDoesNotDependOnViewportOrTelemetryAvailability` 验证本人实体电脑的存储区紧跟设备信息，离线和无遥测仍保留不可用状态，云设备、浏览器和手机不套用该分组。
 - [实拍复核] `HostFlowUiTest#deviceDetailOrder` 手机与平板逐图核对设备信息、存储空间、多盘进度与图例、默认对话与默认执行、智能体、第三方工具和环境变量顺序，三个新增按钮同列且热区至少 48 dp。远端 Mac 不出现目录授权、本机清理和空更多菜单。
 - [实拍复核] `ModelPickerUiTest#registrationOnlyOnDesktop` 核对默认执行下方无独立登记行及分隔，只有已授权的桌面设备在默认执行弹层内可登记，默认对话、服务器不展示入口。空目录仍可添加渠道，撤权后关闭旧表单。
+- [自动] `HostSyncTest/managedWorkerSwitchKeepsAnExplicitFalse` 与 `ModelPickerUiTest/managedWorkerReconfirmsAReusedName` 验证托管执行明确关闭后仍保留原选择，同名新来源要手动重选，清空只恢复平台执行默认。
+
 - [自动] `HostSyncTest.nodeProgressKeepsDisplayWithoutReusingGrants` 与 `HostSyncTest.managedModelsKeepTheirGrantDuringSiblingUpdates` 验证下载进度不重挂视图且不复用旧代授权。
 - [自动] `SecretsApiTest`、`AgentConfigurationTest.managedCLITransitions` 与 `StorageBreakdownTest` 验证密钥条件新增 409、托管 CLI 四态转换与多盘占比核算。
 - [实拍复核] `HostFlowUiTest#deviceSecrets`、`ManageAgentsUiTest#managedCLI`、`DeviceToolsUiTest` 与 `ManagedLoginUiTest` 在手机与平板核对设备密钥空态/删空、智能体启停与工具授权界面。

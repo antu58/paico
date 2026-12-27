@@ -89,12 +89,16 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 
 test('Pi exposes the optional cwd only for device dispatch',t=>{
   for(const tool of ['dispatch_worker','ask_task']){
-    const opts=fixture(t,`end(prompt.contracts['cards.send'].local_path||'none')`,[tool]);
+    const opts=fixture(t,`const card=prompt.contracts['cards.send'];end([card.local_path,card.thinking].filter(Boolean).join(' ')||'none')`,[tool]);
     const r=spawnSync(process.execPath,[adapter],opts);
     assert.equal(r.status,0,r.stdout);
     const {text}=JSON.parse(r.stdout.split('\n')[0]);
-    if(tool==='dispatch_worker')assert.match(text,/optional.*cwd.*not a read boundary/i);
-    else assert.equal(text,'none');
+    if (tool === 'dispatch_worker') {
+      assert.match(text, /optional.*cwd.*not a read boundary/i);
+      assert.match(text, /thinking.*only this job.*level advertised for this source and model.*no fallback/i);
+    } else {
+      assert.equal(text, 'none');
+    }
   }
 });
 
@@ -322,4 +326,22 @@ end(results.length?'OK':JSON.stringify({tool:'resources.canvas',args:{title:'Mot
   assert.equal(call.tool,'publish_canvas');
   assert.equal(call.args.content,'<b>local</b>');
   assert.ok(!JSON.stringify(rest).includes('<b>'));
+});
+
+test('a burst preserves first and final text without emitting every prefix', t => {
+  const options = fixture(t, `
+    let text = '';
+    for (let i = 0; i < 128; i++) {
+      text += '字';
+      const partial = {role: 'assistant', content: [{type: 'text', text}]};
+      emit({type:'message_update', message:partial, assistantMessageEvent:{type:'text_delta',contentIndex:0,delta:'字',partial}});
+    }
+    end(text);`);
+  const result = spawnSync(process.execPath, [adapter], options);
+  assert.equal(result.status, 0);
+  const rows = result.stdout.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows[0], {type:'stream',text:'字'});
+  assert.deepEqual(rows.at(-2), {type:'stream',text:'字'.repeat(128)});
+  assert.equal(rows.at(-1).type, 'finish');
+  assert.ok(rows.length < 12, 'every growing prefix was serialized');
 });

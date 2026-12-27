@@ -103,7 +103,7 @@ final class AppState: ObservableObject {
     let scene = MobileSceneActivity()
     var sceneActive: Bool { scene.active }
     var sceneGeneration = 0
-    var pendingReadIDs = Set<String>()
+    var pendingReads: [String: Int] = [:]
     let networkMonitor = NWPathMonitor()
     @Published var networkAvailable: Bool? {
         didSet { if networkAvailable == false { liveChatStreams.pauseThinking() } }
@@ -145,7 +145,8 @@ final class AppState: ObservableObject {
                     structureChanged = true
                     continue
                 }
-                if old.ended != next.ended || old.visible != next.visible || old.showedBody != next.showedBody || old.thinking != next.thinking {
+                if old.ended != next.ended || old.visible != next.visible || old.showedBody != next.showedBody ||
+                    old.thinking != next.thinking || old.stream.thinking_ms != next.stream.thinking_ms {
                     structureChanged = true
                 } else if old.stream.text != next.stream.text {
                     next.signal.objectWillChange.send()
@@ -157,8 +158,7 @@ final class AppState: ObservableObject {
     func stopBlockedThinking() {
         for (id, entry) in liveChatStreams.entries where entry.thinking != nil {
             guard let chat = chatConversation(id) else { continue }
-            if hosts?.paiPresence[entry.stream.bot_id]?.offline == true || chat.history.blocking.contains(entry.stream.turn_id) || chat.executingWorkers ||
-                (!workspace.workers.isEmpty && !chat.backgroundWork(workspaceWorkers: workspace.workers, collaborations: []).workers.isEmpty) {
+            if hosts?.paiPresence[entry.stream.bot_id]?.offline == true || chat.history.blocking.contains(entry.stream.turn_id) {
                 liveChatStreams.stopThinking(id)
             }
         }
@@ -227,9 +227,10 @@ final class AppState: ObservableObject {
     @Published var uploadErrors: [String: String] = [:]
     @Published var attachmentBatch: UUID?
     @Published var pastedFiles: [PastedFile] = []
+    var readingEarlier = false
     @Published var activeConversation: String? {
         didSet {
-            if activeConversation != oldValue { chatVisit = UUID(); typingSession = nil }
+            if activeConversation != oldValue { chatVisit = UUID(); typingSession = nil; readingEarlier = false }
             if let oldValue, oldValue != activeConversation { flushDrafts() }
             reconcileCanvas()
             renewViewLease()
@@ -240,7 +241,7 @@ final class AppState: ObservableObject {
         base.sessions = conversations
         return base
     }
-    var loadingHistory = Set<String>()
+    var loadingHistory: [String: UUID] = [:]
     var conversationOwner: UUID?
     @Published var titleEdit: SessionTitleEdit? {
         didSet { oldValue?.cancel() }

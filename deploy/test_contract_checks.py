@@ -62,7 +62,7 @@ class HostContractTest(unittest.TestCase):
         self.assertIn(("POST", "/api/v1/sessions/{id}/title/generate", "generateChatSessionTitle"),
                       check.call_args.args[1])
 
-    def test_no_legacy_routes_or_memory_writer(self):
+    def test_no_legacy_routes_or_standalone_memory_access(self):
         for method, path in (
             ("POST", "/internal/tools/dispatch_worker"),
             ("GET", "/api/v1/projects/{id}/active-tasks"),
@@ -71,7 +71,9 @@ class HostContractTest(unittest.TestCase):
             ("GET", "/api/v1/admin/cloud-providers"),
             ("GET", "/api/v1/me/token-usage"),
             ("GET", "/api/v1/chat-resources"),
+            ("GET", "/api/v1/bots/{id}/memory"),
             ("PUT", "/api/v1/bots/{id}/memory"),
+            ("POST", "/api/v1/bots/{id}/memory/entries"),
         ):
             with self.subTest(path=path), self.assertRaisesRegex(SystemExit, "legacy operation"):
                 verify_host_contract({"business_routes": [{"operations": [

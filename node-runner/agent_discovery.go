@@ -26,6 +26,7 @@ type agentDiscovery struct {
 	toolStatus             string
 	toolSeq, toolPublished uint64
 	reportSeq              uint64
+	revision               string
 	detected               *[]string
 	probes                 *[]protocol.AgentProbeStatus
 }
@@ -74,9 +75,11 @@ func discoverExternalAgents(c config, localOnly bool) map[string]engine {
 }
 
 func (d *agentDiscovery) publish(seq uint64, detected *[]string, probes *[]protocol.AgentProbeStatus) {
+	revision := protocol.CatalogRevision(*probes)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if seq >= d.reportSeq {
+		d.revision = revision
 		d.reportSeq, d.detected, d.probes = seq, detected, probes
 	}
 }
@@ -88,9 +91,12 @@ func (d *agentDiscovery) applyLatest(m *protocol.Message) {
 		m.Tools = d.tools
 	}
 	if d.probes != nil {
-		m.DetectedEngines, m.AgentProbes = d.detected, d.probes
+		m.DetectedEngines, m.AgentProbes, m.CatalogRevision = d.detected, d.probes, d.revision
 		if d.box != nil {
 			d.box.applyProgress(m)
+			if m.AgentProbes != d.probes {
+				m.CatalogRevision = protocol.CatalogRevision(*m.AgentProbes)
+			}
 		}
 	}
 }

@@ -2,11 +2,47 @@ package com.paico.mobile
 
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class GlobalSearchTest {
+    @Test fun targetMessageNeedsOneBoundedRead() = runBlocking {
+        val calls = mutableListOf<String>()
+        val repo = Repository(object : Endpoint {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                calls += path
+                val target = json("session_id" to "s", "role" to "assistant", "id" to "target", "position" to 5)
+                val other = json("session_id" to "other", "role" to "assistant", "id" to "wrong")
+                return json("items" to listOf(target, other), "next_before_cursor" to "p5", "next_after_cursor" to "p7")
+            }
+        }, "fixture")
+        val page = repo.conversationHistory("s", through = "target")
+        assertEquals(listOf("/api/v1/sessions/s/messages?message_limit=48&message_id=target"), calls)
+        assertEquals(listOf("target"), page.messages.map { it.id })
+        assertEquals("p5", page.before)
+        assertEquals("p7", page.after)
+        try {
+            repo.conversationHistory("s", through = "wrong")
+            fail("A different session cannot satisfy the original target")
+        } catch (e: ApiFailure) { assertEquals(404, e.status) }
+    }
+
+    @Test fun readReceiptUsesTheRenderedRevision() = runBlocking {
+        val repo = Repository(object : Endpoint {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                assertEquals("POST", method)
+                assertEquals("/api/v1/sessions/s/read?through_revision=90", path)
+                return json("id" to "s", "bot_id" to "b", "revision" to 92, "unread_count" to 1)
+            }
+        }, "fixture")
+        val receipt = requireNotNull(repo.markRead("s", 90))
+        assertTrue(receipt.unread)
+        assertEquals(92L, receipt.revision)
+    }
+
     @Test fun queryLengthAndEncodingUseCodePointsAndLiteralTerms() {
         assertTrue(SearchOptions("　" + "😀".repeat(200) + "\u0085").valid)
         assertFalse(SearchOptions("😀".repeat(201)).valid)

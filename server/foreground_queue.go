@@ -60,7 +60,7 @@ func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map
 	must(json.Unmarshal(message, &row))
 	return map[string]any{
 		"session_id": j.session, "message_id": j.messageID, "queued": row.Status == "queued",
-		"session": one(ctx, q, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session),
+		"session": one(ctx, q, chatSessionSelect+`WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session),
 		"message": message,
 	}
 }
@@ -149,8 +149,18 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		mode = "direct"
 	}
 	preflight := a.offerHost(ctx, j, mode)
+	refresh := false
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		// Recheck before creating even an empty session. If preferences
+		// changed in flight, release the lock before a single fresh offer.
+		if preflight.code == "" {
+			preflight = a.recheckHost(ctx, t, j)
+			if preflight.code == "HOST_CHANGED" && !refresh {
+				refresh = true
+				return
+			}
+		}
 		if newSessionID != "" {
 			j.session = newSessionID
 			receipt.session = j.session
@@ -183,9 +193,6 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if preflight.code != "" {
 			panic(preflight)
-		}
-		if e := a.recheckHost(ctx, t, j); e.code != "" {
-			panic(e)
 		}
 		for idx, file := range localFiles {
 			require(file.NodeID == j.host.n.host.node && !j.host.n.TrustedCloud, 409, "HOST_CHANGED: file does not belong to this computer")
@@ -261,6 +268,10 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		accepted = a.chatAccepted(ctx, t, j)
 	}
 	tx(ctx, a.db, admit)
+	if refresh {
+		preflight = a.offerHost(ctx, j, mode)
+		tx(ctx, a.db, admit)
+	}
 	if launch {
 		a.finishStoppedChat(p, j.session, stopped)
 		if stopped.turn != "" {

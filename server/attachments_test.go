@@ -516,8 +516,12 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	rt.hold("cancelled-turn")
 	chat(cancelID, bot, owner, "cancelled-turn", []string{cancelImage.ID}, 202)
 	blocked := rt.next("cancelled-turn")
-	call("DELETE", "/api/v1/sessions/"+cancelID, "deleteChatSession", owner, nil, "", 204)
+	// A busy topic cannot be deleted as a side effect of interrupting a turn.
+	call("DELETE", "/api/v1/sessions/"+cancelID, "deleteChatSession", owner, nil, "", 409)
+	fixture.check(t, 4)
+	call("POST", "/api/v1/sessions/"+cancelID+"/stop", "stopChatSession", owner, bytes.NewReader(mustJSON(map[string]string{"turn_id": blocked.Turn})), "application/json", 200)
 	rt.aborted(blocked)
+	call("DELETE", "/api/v1/sessions/"+cancelID, "deleteChatSession", owner, nil, "", 204)
 	fixture.check(t, 3)
 	rt.release("cancelled-turn")
 	if exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1", cancelID) {

@@ -111,7 +111,7 @@ func TestLiveProgressWaitingQuestion(t *testing.T) {
 	if p.Phase != "waiting_user" || !strings.Contains(p.CurrentActivity, "请选择目录") || p.QueuePosition != 0 {
 		t.Fatal(p)
 	}
-	conn.finishWorker(id, "canceled", "取消")
+	conn.finishWorkerReport(id, "canceled", "取消", nil, nil)
 	requireFrame(t, frames, protocol.WorkerResult, id)
 	if conn.liveProgress.snapshot(id).Phase != "not_found" {
 		t.Fatal("terminal record retained")

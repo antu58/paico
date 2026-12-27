@@ -46,6 +46,7 @@ export type Node = {
   agent_probes?: AgentCapability[];
   tools?: DeviceTool[];
   default_worker_engine?: AgentKind | null;
+  worker_selection_required?: boolean;
   device_type?: DeviceType;
   os_version?: string;
   node_update?: {client_version?:string; compatibility:"compatible"|"update_available"|"update_required"; self_update?:boolean; result?:string};
@@ -105,6 +106,10 @@ export type RuntimeActivity = {
   queued_messages: number;
 };
 export type Session = ChatDefaults & {
+  revision?: number;
+  turn_revision?: number;
+  // Historical pages are separate from the live tail until the reader returns.
+  historyFocus?: {messages: Message[]; before?: string; after?: string};
   is_main?: boolean;
   topic_status?: "active" | "archived" | null;
   user_id?: string;
@@ -141,6 +146,7 @@ export type HandoffCard = {
   title?:string; from_bot_id?:string; to_bot_id?:string;
   from_name?:string; to_name?:string; from_kind:string; to_kind:string;
   status:string; outcome?:string; phase?:string; progress_note?:string;
+  model?:string; thinking?:string;
   created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;
   description:string; result_summary?:string; reason?:string; output_report_id?:string;
   attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
@@ -154,6 +160,8 @@ export type TopicSplit = {
 export type TopicContext = {source_session_id:string; proposal_id:string; context_summary:string};
 export type TopicMessage = {source_session_id:string; source_bot_id:string; ask:boolean; conclusion?:string | null};
 export type Message = {
+  position?: number;
+  thinking_ms?: number;
   topic_split?: TopicSplit | null;
   topic_context?: TopicContext | null;
   topic_message?: TopicMessage | null;
@@ -268,7 +276,8 @@ export type Worker = {
 };
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type TaskActivity = {
-  id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"needs_you"; status:string; summary:string;
+  id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"receipt"|"schedule"|"needs_you"; status:string; summary:string;
+  task_epoch?:number; reply_to_card_id?:string|null; source_bot_id?:string|null; source_bot_name?:string|null;
   task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; revision?:number|null; decision_id?:string|null; bot_id?:string|null; session_id?:string|null;
   node_id?:string|null; node_name?:string|null; node_alias?:string|null;
   target_bot_id?:string|null; target_bot_name?:string|null; updated_at:string;
@@ -407,7 +416,7 @@ export type Action =
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
   | { type: "session.close"; session_id: string }
-  | { type: "session.read"; session_id: string }
+  | { type: "session.read"; session_id: string; through_revision?: number }
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
@@ -453,14 +462,23 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { canCommit?:()=>boolean; receiptBot?:string; admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; historyId?: string; history?: { id: string; before?: string; through?: string } };
-export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
+export type WorkspaceSyncOptions = { canCommit?:()=>boolean; receiptBot?:string; admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; historyId?: string; history?: { id: string; before?: string; after?: string; through?: string; latest?: boolean } };
+export type ActiveChatStream = {
+  session_id: string;
+  bot_id: string;
+  turn_id: string;
+  turn_revision?: number;
+  seq: number;
+  text: string;
+  started_at?: string;
+  waiting_ms?: number;
+  thinking_ms?: number;
+};
 export type RunnerStartup = "pending" | "ready" | "failed";
 
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
-  readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
   mcp: import("./mcp").McpClient;

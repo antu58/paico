@@ -1,4 +1,4 @@
-import {modelSpeed} from "./agentModels";
+import {declaredLevels,modelSpeed} from "./agentModels";
 const slots = ["host_acquisition","node_detail","node.list.banner","account_extensions","operations_panels"] as const;
 const capabilities = ["chat","memory_read","worker","manage_cli","probe_agents","configure_agents","configure_chat","register_models","move"] as const;
 const states = ["ready","host_offline","host_initializing","storage_unavailable","agent_unavailable","model_unavailable","moving"] as const;
@@ -91,7 +91,7 @@ export function modelOption(value:unknown):ModelOption {
       const p=row(v);
       return {key:required(p.key),label:required(p.label),label_en:required(p.label_en),default:p.default===true};
     })}),
-    thinking_levels:unique(list(m.thinking_levels,required)),speed_levels:unique(list(m.speed_levels ?? [],required)).some(v=>modelSpeed(v)==="fast") ? ["standard","fast"] : [],
+    thinking_levels:declaredLevels(unique(list(m.thinking_levels,required))),speed_levels:unique(list(m.speed_levels ?? [],required)).some(v=>modelSpeed(v)==="fast") ? ["standard","fast"] : [],
     supports_chat:flag(m.supports_chat),supports_worker:flag(m.supports_worker)};
 }
 function catalog(value: unknown): ModelOption[] | null | undefined {
@@ -137,7 +137,7 @@ function bot(value: unknown) {
 function model(value: unknown) {
   const m = row(value);
   return {id:required(m.id), name:string(m.name ?? ""), is_default:m.is_default === true,
-    supported_thinking_levels:list(m.supported_thinking_levels ?? [],required), default_thinking:string(m.default_thinking ?? "")};
+    supported_thinking_levels:declaredLevels(list(m.supported_thinking_levels ?? [],required)), default_thinking:string(m.default_thinking ?? "")};
 }
 function agent(value: unknown) {
   const a = row(value);
@@ -193,6 +193,7 @@ function node(value: unknown) {
     host_bot_ids:n.host_bot_ids === undefined ? undefined : unique(list(n.host_bot_ids,id)),
     supports_file_transfer:n.supports_file_transfer === true, supports_terminal:n.supports_terminal === true,
     supports_remote_desktop:n.supports_remote_desktop === true, supports_agents:n.supports_agents === true,
+    worker_selection_required:!cloud && n.worker_selection_required===true,
     default_worker_engine:n.default_worker_engine == null || cloud ? null : string(n.default_worker_engine),
     name:string(n.alias ?? "").trim() || string(n.name ?? ""),
     host_revision:attached ? required(n.host_revision) : null, host_attached:attached, host_configured:configured,
@@ -264,4 +265,10 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   else check(!o.first_bot_id && o.stage===(configured.size ? "first_pai_required" : "host_required"));
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
   return {cursor,onboarding:o,nodes,bots};
+}
+
+// An authorized attempt may still be rejected as offline by Core.
+export function canSubmitChat(hosts:HostSnapshot|undefined, bot:string) {
+  const pai=hosts?.bots.find(b=>b.id===bot);
+  return !!pai && (!pai.setup_status || pai.setup_status==="ready") && hosts?.nodes.some(n=>n.node_id===pai.host_node_id && n.capabilities.chat)===true;
 }

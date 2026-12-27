@@ -88,3 +88,6 @@
 
 - [实拍复核] `PaiCoTests/HostSetupTests/testContextCompactionScroll` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦略深，全程无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 - [实拍复核] `PaiCoTests/HostSetupTests/testThinkingAppearance` 读取服务端默认艾拉照片，比较静止、另一话题执行、恢复静止三帧，核对同一 3D 形象。
+
+- [自动] `WorkspaceDeltaStreamTests.testConversationOrder`、`testThinkingScope`、`testDeviceWork` 覆盖未见旧轮、重连等待采样、后台设备不遮挡前台、跨轮原卡、按服务端位置排序、旧摘要与终态竞争、停止后不复活。
+- [自动] `GlobalSearchTests.testAuthenticatedSearchAndUnloadedHistoryWireContract` 检查按原消息 ID 定位，窗口与最新消息独立，返回前不清除最新消息的未读标记。

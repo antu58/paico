@@ -7,6 +7,9 @@ const fs=require("node:fs");
 const http=require("node:http");
 const v=require("../../../../packages/protocol/testdata/host-v1/http.json");
 const sse=require("../../../../packages/protocol/testdata/host-v1/sse.json");
+const fixturePath=process.env.SKIFF_QA_HOST_FIXTURE;
+const extension=fixturePath ? JSON.parse(fs.readFileSync(fixturePath,"utf8")) : null;
+const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const out=fs.realpathSync(process.env.SKIFF_QA_DIR);
 assert(out.startsWith(fs.realpathSync("../../tests/.runs")+sep));
 const site=fs.realpathSync(join(out,"site"));
@@ -36,6 +39,7 @@ function switchTo(key,guide=false){
   if(key==="first")state.nodes=[{...v.node.body,host_bot_ids:[]}];
   if(key==="managed")state.nodes[0].owned=true;
   if(state.onboarding.first_bot_id)state.sessions=[{id:session,bot_id:bot,title:"Weekly notes",status:"idle",
+    is_main:true,topic_status:null,user_id:account.user_id,
     updated_at:new Date().toISOString(),last_message_at:new Date().toISOString(),unread_count:0,messages:[]}];
 }
 function frame(type) {
@@ -102,10 +106,10 @@ const server=http.createServer(async(req,res)=>{
     return send({node_id:node.node_id,tools:node.tools,...(connected?{tool:"github",status:"completed",session_id:action}:{})});
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
-  if(resume && space && path==="/api/v1/pc")return send(space);
+  if(resume && space && path===extension.detailPath)return send(space);
   if((toolbox || storage || resume || process.argv.includes("--device-detail")) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
   if(path==="/api/me")return send(account);
-  if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
+  if(path===workspacePath || path===workspacePath+"/delta"){
     if(holdSnapshot)await holdSnapshot;
     if(noticeTarget){
       const query=new URL(req.url,"http://127.0.0.1").searchParams;
@@ -174,7 +178,7 @@ const server=http.createServer(async(req,res)=>{
     switchTo("first");
     return send({});
   }
-  if(path===v.memory.path){reads++;return send({...v.memory.body,content:"Private fixture 713 / "+reads});}
+  if(path.endsWith("/memory")){reads++;return send({},404);}
   if(req.method==="PATCH" && path===v.bot.path){
     if(JSON.parse(body).avatar){
       assert.deepEqual(Object.keys(JSON.parse(body)),["avatar"]);
@@ -185,7 +189,7 @@ const server=http.createServer(async(req,res)=>{
     patches.push([JSON.parse(body),req.headers["x-pai-host-epoch"],req.headers["x-pai-host-revision"]]);
     if(Object.hasOwn(patches.at(-1)[0],"chat_model")){
       const choice=patches.at(-1)[0].chat_model;
-      Object.assign(state.bots[0],{chat_model:choice,effective_chat_model:{...choice,reasoning_effort:choice.thinking,inherited:false}});
+      Object.assign(state.bots[0],{chat_model:choice,effective_chat_model:choice && {...choice,reasoning_effort:choice.thinking,inherited:false}});
       return send(state.bots[0]);
     }
     state.bots[0]=structuredClone(v.choose_chat.body);
@@ -247,7 +251,7 @@ async function audit(origin,electron) {
   const errors=[];
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
-    if(path===v.create_first.path || path===v.memory.path)errors.push(path);
+    if(path===v.create_first.path || path.endsWith("/memory"))errors.push(path);
     if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage|cloud-providers)(\/|$)/.test(path))errors.push(path);
   });
   page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
@@ -898,6 +902,7 @@ async function audit(origin,electron) {
   try {
     if(resume){
       const managed=process.argv.includes("--managed");
+      if(managed)assert(extension,"Set SKIFF_QA_HOST_FIXTURE for managed device details");
       const stress=async(label,selectors)=>{
         for(const selector of selectors)await visible(selector);
         await page.waitForTimeout(450);
@@ -937,7 +942,7 @@ async function audit(origin,electron) {
           failSnapshot=i===3;
           const failed=failSnapshot && page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.status()===503);
           const updated=page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.ok());
-          const quota=label.endsWith("-space") && page.waitForResponse(r=>r.url().endsWith("/api/v1/pc"));
+          const quota=label.endsWith("-space") && page.waitForResponse(r=>r.url().endsWith(extension.detailPath));
           online=false;
           try {
             if(i%3===2)for(const stream of streams)stream.end();
@@ -985,18 +990,20 @@ async function audit(origin,electron) {
         if(electron)await page.addInitScript(rows=>{window.catalog=rows;},desk.agent_probes);
         state.sessions[0].messages=[{id:"2".repeat(32),role:"assistant",content:en?"Ready to review":"请查阅本周笔记",created_at:new Date().toISOString()}];
         await go(en);
+        if(width<768)await page.locator(".sidebar-pai-main").first().click();
         const draft=page.locator(".chat-area textarea").last();
         await draft.fill("draft 844");
         await stress(label+"-chat",[".app-shell",".assistant-message",".chat-area textarea",".send-button:enabled"]);
         assert.equal(await draft.inputValue(),"draft 844");
+        if(width<768)await page.locator(".mobile-list-button").click();
         await button(en?"Devices":"设备").click();
-        if(managed)await visible(".cloud-banner");
-        if(width<768 && managed)await stress(label+"-banner",[".device-node-card",".cloud-banner"]);
+        if(managed)await visible(extension.banner);
+        if(width<768 && managed)await stress(label+"-banner",[".device-node-card",extension.banner]);
         await page.locator(".device-node-card").first().click();
         await visible(".device-secrets");
         await visible(".agent-quota-line");
         await page.locator(".device-models .model-row").first().click();
-        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768?[".device-node-card"]:[]),...(width>=768&&managed?[".cloud-banner"]:[])]);
+        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768?[".device-node-card"]:[]),...(width>=768&&managed?[extension.banner]:[])]);
         await page.keyboard.press("Escape");
         desk.metrics.cpu_percent=73;
         await afterSync(()=>emit("node.updated"));
@@ -1005,20 +1012,20 @@ async function audit(origin,electron) {
         await shot(label+"-changed");
         if(managed){
           switchTo("complete");
-          const node_id="pc-cloud";
+          const node_id=extension.nodeId;
           state.nodes.push({...v.managed.body.nodes[0],node_id,name:"Space",owned:true,managed_models:true,
             is_cloud_pc:true,model_catalog:[],tools:desk.tools});
           state.onboarding.configured_host_node_ids.push(node_id);
           state.onboarding.ready_host_node_ids.push(node_id);
           Object.assign(state.onboarding.extensions,{node_detail:true,"node.list.banner":true});
-          space={node_id,enabled:true,owner:account.user_id,plan_tier:"tier_20",model_catalog:[],
+          space={...extension.detail,node_id,enabled:true,owner:account.user_id,model_catalog:[],
             storage_quota_bytes:5*gib,storage_used_bytes:gib,storage_pai_bytes:gib/2,extensions:state.onboarding.extensions};
           await go(en);
           await button(en?"Devices":"设备").click();
-          await page.locator(".device-node-card").filter({hasText:en?"PaiCo Space":"派派空间"}).first().click();
+          await page.locator(".device-node-card").filter({hasText:en?extension.en:extension.zh}).first().click();
           const add=page.locator(".device-secrets .node-add-agent");
           await add.waitFor();
-          assert.equal(await add.innerText(),en?"Add":"添加");
+          assert.equal(await add.getAttribute("aria-label"),en?"Add environment variable":"添加环境变量");
           await stress(label+"-space",[".storage-meter",".storage-bar",".storage-legend",".device-models .model-row",
             ".device-secrets .node-add-agent",".device-secrets .agent-help"]);
           await add.click();
@@ -1041,7 +1048,6 @@ async function audit(origin,electron) {
         else await page.setViewportSize({width,height:844});
         switchTo("complete");
         patches=[];
-        Object.assign(state.sessions[0],{is_main:true,topic_status:null,user_id:account.user_id});
         const node=state.nodes[0],pai=state.bots[0],prefix=[managed?"managed":"physical",electron?"desktop":"web",en?"en":"zh"].join("-");
         if(managed){
           Object.assign(node,{device_type:"cloud",is_cloud_pc:true,managed_models:true,default_chat_engine:"managed"});
@@ -1051,14 +1057,19 @@ async function audit(origin,electron) {
         const base={provider:"openai",...(!managed && {engine:"codex"}),model:"gpt-6.3-astra"};
         const choice={...base,thinking:"medium",speed:"standard"};
         const effective={...choice,reasoning_effort:"medium",inherited:true,inherited_from:managed?"platform":"device"};
-        const option={...base,agent:managed?"pi-agent":undefined,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",thinking_levels:["medium","high"],
+        const option={...base,agent:managed?"pi-agent":undefined,provider_label:"OpenAI",model_label:"GPT-6.3 Astra",
+          thinking_levels:["low","medium","high","xhigh","max","ultra","persistent","next_v1","next_v2"],
           speed_levels:["priority","fast"],supports_chat:true,supports_worker:true};
-        Object.assign(node,{model_catalog:[option],default_chat_model:choice,effective_chat_model:effective,default_worker_model:choice});
+        Object.assign(node,{model_catalog:[option],default_chat_model:managed?null:choice,effective_chat_model:managed?null:effective,default_worker_model:choice});
         Object.assign(pai,{chat_model:null,effective_chat_model:effective});
         await go(en);
         await paiStatus.waitFor();
         if(width===390)await page.locator(".sidebar-pai-main").first().click();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
+        const memory=page.locator(".host-profile .host-origin").filter({hasText:/长期记忆|Long-term memory/});
+        await memory.getByText(/2026/).waitFor();
+        assert.equal(await memory.locator("a,button,input,textarea,[role=button]").count(),0);
+        assert.equal(reads,0);
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
         const fields=[managed?"Pi":"Codex",option.model_label,en?"Medium":"中"];
         const fastSwitch=page.locator(".model-fields [role=switch]");
@@ -1134,15 +1145,26 @@ async function audit(origin,electron) {
         await page.locator(".model-fields").evaluate(el=>el.querySelectorAll("label,select").forEach(node=>node.style.fontSize="22px"));
         await fastSwitch.click();
         await shot(prefix+"-large");
-        await page.locator("dialog:has(.model-fields) header button").click();
+        const levels=selects.nth(2);
+        assert.deepEqual(await levels.locator("option").evaluateAll(ns=>ns.slice(-2).map(n=>n.text)),["next_v1","next_v2"]);
+        await levels.selectOption("next_v2");
+        await save.click();
+        await row.getByText("next_v2").waitFor();
+        assert.equal(patches[1][0].chat_model.thinking,"next_v2");
+        await shot(prefix+"-future");
         node.model_catalog=[];
         node.default_chat_model=node.effective_chat_model=pai.effective_chat_model=null;
         await afterSync(()=>emit("node.updated"));
-        await row.getByText(en?"No models available":"没有可用模型").click();
+        await row.getByText(en?"Unavailable":"不可用").click();
         assert.equal(await selects.count(),0);
         assert(await save.isDisabled());
-        assert.equal(patches.length,1);
-        console.log(prefix,"saved, fell back and rejected empty catalog");
+        await shot(prefix+"-unavailable");
+        await page.locator(".model-reset").click();
+        assert.equal(patches.length,2);
+        await save.click();
+        await row.getByText(en?"No models available":"没有可用模型").waitFor();
+        assert.deepEqual(patches.slice(2),[[{chat_model:null},"1","r1"]]);
+        console.log(prefix,"saved future effort, withdrew unavailable override");
       }
       return;
     }
@@ -1872,7 +1894,7 @@ async function audit(origin,electron) {
     await newPai.click();await form.waitFor();
     await form.locator("input").fill("Temporary long name for an assistant");
     state.nodes[0].name="Example device with a very long name for a small viewport";
-    const updated=page.waitForResponse(r=>r.url().includes("/api/v1/workspace/delta"));
+    const updated=page.waitForResponse(r=>r.url().includes(workspacePath+"/delta"));
     emit("node.updated");await updated;
     assert.equal(await form.locator("input").inputValue(),"Temporary long name for an assistant");
     await shot("phone-first");
@@ -1961,7 +1983,7 @@ async function audit(origin,electron) {
     await visible('.member-avatar-button [data-avatar-id="mascot:design"]');
     assert.equal(await button("长期记忆").count(),0);
     await page.locator(".host-profile").getByText("长期记忆").waitFor();await shot("web-memory");
-    emit("bot.memory.changed");
+    emit("bot.updated");
     online=false;for(const stream of streams)stream.end();
     await page.locator(".host-profile").getByText("暂不可用",{exact:true}).first().waitFor();await shot("web-disconnect");
     online=true;await afterSync(()=>{for(const stream of streams)stream.end();});
@@ -1987,7 +2009,7 @@ async function audit(origin,electron) {
     await page.locator('.rail button[aria-label="设备"]').click();
     await visible(".device-node-card");
     assert.equal(await page.locator(".device-sidebar .host-action-row").count(),0);
-    await page.locator(".device-node-card").filter({hasText:"云电脑"}).click();
+    await page.locator(".device-node-card").filter({hasNotText:"Home Server"}).click();
     await page.locator(".node-detail-main").getByText(state.nodes[0].agents[0].name).waitFor();
     assert.equal(await page.locator(".node-detail-main .agent-compact-row").count(),1);
     await shot("web-managed");
@@ -2029,7 +2051,6 @@ async function audit(origin,electron) {
     await form.waitFor({state:"detached"});
     await visible(".host-options");
     assert.equal(await composer.count(),0);
-    assert(await page.evaluate(()=>![JSON.stringify(sessionStorage),JSON.stringify(localStorage)].some(v=>v.includes("Private fixture 713"))));
     await shot("web-switch");
     account=v.identity.body;
   } catch(error) {

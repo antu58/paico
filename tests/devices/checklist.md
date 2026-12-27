@@ -2,7 +2,9 @@
 
 - [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestDeviceWork` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
-- [自动] `TestDeviceWork` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。
+- [自动] `TestDeviceWork` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。暂停前后均不能通过旧接口读写记忆。
+- [自动] `TestNodeAgentWorkerDefaults` 暂停前签发的执行卡在暂停时提交即失效，恢复后重放也不派工。带单次模型覆盖的请求同样拒绝，恢复后原默认选择不变。
+- [自动] `TestWorkerCodexDeliveryEvidence`、`TestWorkerPermissionBoundary`、`TestWorkerPermissionLifecycle`、`TestPermissionStopsWithTool` 和 `TestWorkerDecisionConversationLifecycle` 验证无关警告不改成功、失败进程不留待批卡，原生批准须绑定有效期内的原进程、原请求和原连接。
 - [自动] `TestHostModelSelection`、`TestNativePermissionCodex`、`TestNativePermissionClaude`、`TestHostWorkerNative/permissions`、`TestWorkerDecisionConversationLifecycle`：按探测保存实体执行权限，对话、未知模式和丢失能力不放宽。原生请求只在当前连接、当前作业的原卡允许本次或拒绝，不重启执行；拒绝后不得另弹系统目录权限卡；取消、超时及断线不留进程或可重放授权。
 - [人工必核] Web、桌面、iOS 和 Android 用相同目录切换引擎与用途，权限仅列所选执行适配器声明的档位，保存重开一致；检查深浅色、窄屏、长名和原卡命令与路径。
 
@@ -11,6 +13,7 @@
 - [自动] `TestWorkerExecutionTimeout`：实体执行的标准输出、错误流或心跳事件持续到达时跨越空闲阈值仍成功；静默 10 分钟或累计 1 小时均以 execution_timeout 结束，节点在线不替子进程续期。
 - [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
 - [自动] `TestHostDispatchRoute`：多设备无偏好泛指 device 返回 select_node、仅候选 node_id 和名称，不建单或猜设备；精确 ID 和别名可派发，错名与缺原生能力分别报 permission_denied 和 device_update_required，诊断不含设备名和参数。
+- [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。
 - [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到记忆和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
@@ -25,6 +28,8 @@
 - [自动] `tests/devices/api/secrets_cases.py` 经 `python3 tests/run.py api --case S-3` 与 `--case S-4` 验证同名替换、删除不回显及删后派工返回 202 但设备以缺失代号拒绝执行。
 - [自动] `tests/devices/api/test_secret_replay.py` 加载脱敏回放样本 `tests/devices/fixtures/secret-masking-replay.json` 验证无合成金丝雀原文回流、响应头含 `no-store` 及删后终态为 `failed`。
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
+- [自动] `TestCodexChatProbeCache` 计数同一安装的版本、帮助、功能进程，冷启动 3 次，热态 0 次。登录与权限仍实时查询，槽切换、文件替换、失权及版本回退拒用旧证明。
+- [自动] `TestAgyProbeNetworkFailureKeepsLocalReadiness` 区分目录读取超时、一般失败和明确要求重新登录。前两者保留本地就绪，要求登录时立即停用，均不影响其他引擎。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；账号切换销毁热进程。
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
 - [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
@@ -72,10 +77,16 @@
 
 ### 智能体与模型
 - [自动] `ModelPicker.test.tsx` 验证默认执行和对话保存时，自己的登记回推不报「设置已变化」；真实外部版本冲突阻止覆盖。见[选模清单](../chat/checklist.md)。
-- [自动] `ModelPicker.test.tsx -t unified` 同智能体单来源直列，多来源按稳定来源 ID 分组，同名模型按来源保存，改名保持身份，失效来源禁止提交。云端目录声明的智能体可见，纯对话无执行权限，切换模型按能力刷新思考、快速与权限。
+- [自动] `TestDeclaredThinking`、`TestModelCatalogArguments`、`TestNodeModelCapabilities`、`TestCodexMaxExec`、`TestNativePermissionCodex`：只认具体来源、模型和用途上报的档位。七档、未知合法标识与 CLI 启动参数逐字相同，超长、过量、注入、跨来源、跨用途及未声明的档位不能通过。真实回环 exec、resume、原生审批的上游请求均须为所选 max，不能降档。
+- [自动] `TestNodeAgentWorkerDefaults`、`TestHostModelSelection`：仅从未选过且本人启用的就绪候选唯一才自动选。明确选择的引擎或来源失效后保留意图，原卡拒绝换设备、引擎、来源、模型、档位或权限，恢复原选择或由主人重选才可用。单次换引擎、来源和模型不改默认或权限，非法组合不建作业。
+- [自动] `ModelPicker.test.tsx -t unified` 同智能体单来源直列，多来源按稳定来源 ID 分组，同名模型按来源保存，改名保持身份，失效来源禁止提交。云端目录声明的智能体可见，纯对话无执行权限，切换模型按能力刷新思考、快速与权限。已知档位翻译，合法新档位按标识区分，隐藏非法选项。云端只编辑默认执行。派派原有覆盖能恢复为平台或设备默认，目录移除后仍能撤回。失效执行来源保留原名并提示重选，显式清空后不改投。预览和正式界面同验。iOS `testDeclaredEffortsAndStaleApproval` 和 `ModelSettingsTests`，Android `AgentConfigurationTest` 和 `ModelPickerTest` 同验失效与重选。
 - [人工必核] 四端深浅色及窄屏逐一查看实体、无头及云端设备和派派详情。核对智能体彩标、长模型名、仅歧义显示来源、非默认强度及快速闪电。工具与环境变量均为加号且读屏可辨。切换宿主、继承和覆盖后核对回读与实际路由，来源删除不得换账号，能力缺失不得扩大权限。
 
 ## Linux 无头 Server
 
 - [自动] `TestServerSessionProcess` 用回环身份与节点服务验证首次登录、重启、续期轮换、换包后同一账号和节点恢复、并发排他、暂时断网、撤销、登出及重置。输出不含验证码或票据。
 - [自动] `TestServerSessionFiles` 验证服务账号独占目录、文件类型、权限、属主、链接、损坏、中断及原子替换失败。
+
+- [自动] `TestWorkerEnginePriority`、`TestExecutionRoutePreference`、`TestWorkerSelectionIntent`、`TestNodeAgentWorkerDefaults` 覆盖未选、手动清空、唯一与多个候选、失效重连、旧卡变更、明确重选后的回执。`TestDispatchReadinessBatch` 对照多引擎的 SQL 次数，旧连接或未经授权的引擎不入选。
+- [自动] `TestManagedChatNeverUsesNodeDefault` 校验托管对话只取派派覆盖和平台默认，忽略存量节点偏好。个人设备与无头服务器仍可使用设备默认。
+- [自动] `TestCatalogHeartbeat`、`TestCatalogWrites`、`TestCatalogDelivery` 计数真实连接中的目录与 PG16 列更新。重连、登录变化、显式空目录各发送一次，重复与乱序快照不重写；失败未送达的目录可重试，伪造修订不能隐藏退出，心跳仍续期并上报活跃作业。

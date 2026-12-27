@@ -31,13 +31,11 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         private set
     private var connected = false
     private var foreground = false
-    private var connection = 0L
-    private var invalidations by mutableStateOf(emptyMap<String, Long>())
     private var confirmed by mutableStateOf(false)
     private var change = 0L
     private var pending by mutableStateOf(emptyMap<String, Long>())
     private var leases by mutableStateOf(emptyMap<String, Long>())
-    // Keep the last confirmed device display, never its command or memory lease.
+    // Keep the last confirmed device display, never its command grants.
     private var presented by mutableStateOf(false)
     val deviceDisplay by derivedStateOf { baseline?.takeIf { presented } }
     val current by derivedStateOf {
@@ -118,7 +116,6 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         baseline = null
         offlineHosts = emptyMap()
         forceFull = true
-        invalidations = emptyMap()
         pending = emptyMap()
     }
 
@@ -138,18 +135,12 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
 
     fun connectionReady(ready: Boolean) {
         connected = ready
-        connection++
         invalidate()
     }
 
     /** Called by the authenticated SSE subscription. Payloads can revoke, never grant. */
     fun event(event: WorkspaceEvent) {
         when (event.type) {
-            "bot.memory.changed" -> {
-                val id = event.resourceId
-                if (current?.bots?.containsKey(id) == true)
-                    invalidations = invalidations + (id to ((invalidations[id] ?: 0L) + 1L))
-            }
             "profile.updated" -> invalidate()
             "bot.created", "bot.updated", "bot.deleted", "node.registered", "node.updated", "node.agent.updated", "node.deleted" -> {
                 val node = event.type.startsWith("node.")
@@ -159,9 +150,8 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
                 pending = pending + ((if (node) "n:$id" else "b:$id") to version)
                 val page = baseline ?: return
                 if (node && id in page.nodes) leases = leases + (id to version)
-                val affected = page.bots.filterValues { if (node) it.hostId == id else it.id == id }.keys
-                invalidations = invalidations + affected.associateWith { version }
                 if (event.type.endsWith(".deleted")) {
+                    val affected = page.bots.filterValues { if (node) it.hostId == id else it.id == id }.keys
                     request = null
                     baseline = page.copy(nodes = if (node) page.nodes - id else page.nodes, bots = page.bots - affected)
                     offlineHosts = offlineHosts - affected
@@ -209,7 +199,6 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
             return if (reply != null && ticket.cursor != null) HostResult.Resync else HostResult.Failed
         }
         forceFull = false
-        invalidations = invalidations.filterKeys { it in snapshot.bots }
         if (reply.has("onboarding")) projection++
         val previous = baseline
         baseline = snapshot
@@ -228,16 +217,5 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         val host = current?.nodes?.get(node.node_id) ?: return null
         return lease(host.id)?.takeIf { host.owned && host.online && host.deviceType == node.device_type &&
             node.owned == true && node.online && !node.isTemporary }
-    }
-
-    fun memoryLease(paiId: String, entryId: String?): MemoryLease? {
-        val snapshot = current ?: return null
-        val pai = snapshot.bots[paiId] ?: return null
-        val host = snapshot.nodes[pai.hostId] ?: return null
-        if (!host.owned || !pai.hostOnline || !host.capabilities.memoryRead ||
-            pai.availability !in setOf(PaiAvailability.ready, PaiAvailability.agent_unavailable, PaiAvailability.model_unavailable) ||
-            (entryId != null && !entryId.matches(hostRecordId) && !entryId.matches(Regex("m_[a-f0-9]{6,16}")))) return null
-        return MemoryLease(account, paiId, host.id, pai.epoch, host.revision, connection,
-            generation, invalidations[paiId] ?: 0L, entryId, pai.memorySummary)
     }
 }

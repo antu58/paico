@@ -162,7 +162,7 @@ func hostWorkerNative(t *testing.T, engine string, blocked bool) {
 		// The CLI may finish before the dispatching turn commits.
 		a.recoverDispatchTasks(ctx)
 		if !exists(ctx, a.db, `SELECT FROM workers w JOIN items i ON i.id=w.task_id
-			WHERE w.bot_id=$1 AND w.log_summary LIKE '%[execution_failed]%' AND i.status='blocked'
+			WHERE w.bot_id=$1 AND w.failure->>'code'='execution_failed' AND i.status='blocked'
 			AND NOT EXISTS (SELECT FROM task_events e WHERE e.task_id=i.id AND e.event_type='task.done')`, bot) {
 			t.Fatal("blocked result did not settle correctly")
 		}

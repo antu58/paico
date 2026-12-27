@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -151,7 +152,8 @@ func TestMemoryCardCommit(t *testing.T) {
 				return "已核对", nil
 			}}
 			frames := make(chan protocol.Message, 4)
-			k, err := host.NewKernel(t.Context(), t.TempDir(), "test", j.User, "fixture-host", start.ConnectionID, rt, func(m protocol.Message) error { frames <- m; return nil })
+			root := t.TempDir()
+			k, err := host.NewKernel(t.Context(), root, "test", j.User, "fixture-host", start.ConnectionID, rt, func(m protocol.Message) error { frames <- m; return nil })
 			must(err)
 			defer k.Close()
 			take := func(kind string) protocol.Message {
@@ -186,11 +188,9 @@ func TestMemoryCardCommit(t *testing.T) {
 			must(start.send(wrong))
 			must(start.send(changed))
 			must(start.send(changed))
-			k.Handle(hostEnvelope(protocol.MemoryRead, start.Message, protocol.MemoryReadPayload{}))
-			var page protocol.MemoryResultPayload
-			must(json.Unmarshal(take(protocol.MemoryResult).Payload, &page))
-			if page.Content == nil || !strings.Contains(*page.Content, "项目约定") || strings.Contains(*page.Content, "交付前") || page.MemoryChange == nil {
-				t.Fatal("bad committed projection")
+			page, err := os.ReadFile(filepath.Join(root, "hosts", digest("test\x00"+j.User+"\x00fixture-host"), j.Bot, "MEMORY.md"))
+			if err != nil || !strings.Contains(string(page), "项目约定") || !strings.Contains(string(page), "交付前") {
+				t.Fatal("missing committed multiline fact", err)
 			}
 			queueEventually(t, func() bool {
 				return exists(f.ctx, f.a.db, `SELECT FROM bots b JOIN session_messages m ON m.session_id=$2 JOIN event_outbox e ON e.resource_id=m.id AND e.type='message.created'

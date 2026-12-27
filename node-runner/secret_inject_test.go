@@ -19,7 +19,7 @@ import (
 )
 
 func TestSealedWorkerRules(t *testing.T) {
-	if workerFailureClass(t.Context(), approvalFailure) != failureApproval {
+	if environmentFailure("approval denied") != "approval_required" {
 		t.Fatal("engine approval classification")
 	}
 	rules := executionRules(true)
@@ -140,10 +140,13 @@ printf '%s\n' "$M4_ENV" >&2
 			if mode == "exit" && (result.Failure == nil || result.Failure.ExitCode != 7 || strings.Contains(result.Log, "M4_ENV")) {
 				t.Fatal("missing exit code or leaked secret handle")
 			}
-			if mode == "codex-approval" && (result.Log != approvalFailure || result.Failure == nil || result.Failure.Code != "approval_required" || !strings.Contains(diagnostics.String(), "class="+failureApproval+" ")) {
+			if mode == "codex-approval" && (result.Failure == nil || result.Log != result.Failure.Reason || result.Failure.Code != "approval_required" || !strings.Contains(diagnostics.String(), "class="+approvalFailure+" ")) {
 				t.Fatal("incorrect engine approval outcome")
 			}
-			if class := map[string]string{"suspend": failurePermission, "question": failureModelQuestion, "codex-permission": failurePermission, "codex-question": failureModelQuestion}[mode]; class != "" && (!strings.Contains(diagnostics.String(), "class="+class+" ") || result.Log != retryWithCredentials) {
+			if (mode == "suspend" || mode == "codex-permission") && (result.Failure == nil || result.Failure.Code != "access_denied" || result.Failure.SuggestedAction == "") {
+				t.Fatal("missing terminal access denial")
+			}
+			if class := map[string]string{"suspend": "access_denied", "question": "confirmation_unavailable", "codex-permission": "access_denied", "codex-question": "confirmation_unavailable"}[mode]; class != "" && (!strings.Contains(diagnostics.String(), "class="+class+" ") || result.Log != retryWithCredentials) {
 				t.Fatal("wrong sealed failure classification", mode)
 			}
 			live, _ := json.Marshal(conn.liveProgress.snapshot(j.ID))

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { previewSeed } from "../api/seed";
 import type { TaskStatus } from "../api/models";
-import { TaskCard } from "./Tasks";
+import { TaskCard, taskAttention } from "./Tasks";
 
 it("shows only the matching nonempty terminal note distinct from the summary",()=>{
   const state=previewSeed();
@@ -19,4 +19,27 @@ it("shows only the matching nonempty terminal note distinct from the summary",()
   expect(detail("canceled")).not.toContain("交付清单");
   for(const text of [detail("blocked"),detail("done","  "),detail("canceled",""," 已核对 ")])
     expect(text).not.toMatch(/完成说明|取消原因|需求变更|交付清单/);
+});
+
+it("distinguishes a handoff, its receipt and a single live decision",()=>{
+  const state=previewSeed();
+  const bot=state.bots[0];
+  const common={bot_id:bot.bot_id,session_id:"origin",updated_at:"2026-01-05T10:00:00Z",summary:"",task_epoch:2};
+  const task={id:"t",code:"T-002",title:"Check",description:"",created_at:"",updated_at:"",status:"doing" as const,epoch:2,summary:"",
+    activities:[
+      {...common,id:"send",activity_type:"collaboration" as const,status:"completed",target_bot_name:"小满",summary:"已校对"},
+      {...common,id:"received",activity_type:"receipt" as const,status:"queued",source_bot_name:"小满",reply_to_card_id:"send"},
+      {...common,id:"laptop",activity_type:"device_run" as const,status:"waiting_user",node_name:"Desk"},
+      {...common,id:"old",activity_type:"needs_you" as const,status:"needs-you",task_epoch:1},
+      {...common,id:"decision",activity_type:"needs_you" as const,status:"needs-you",message_id:"original",summary:"确认校对范围"}
+    ]};
+  const host=document.createElement("div");
+  host.innerHTML=renderToStaticMarkup(<TaskCard task={task} state={state} lang="zh" close={()=>{}} openTask={()=>{}} mutate={async()=>true}/>);
+  expect(host.querySelector(".task-current")?.textContent).toContain("1 项待确认");
+  expect(host.querySelector(".task-current")?.textContent).toContain("1 项交接中");
+  expect(host.textContent).toContain("小满 的回执");
+  expect(host.textContent).not.toContain("节点完成");
+  expect(host.querySelectorAll(".task-timeline [data-tone=waiting]")).toHaveLength(1);
+  expect(taskAttention([task],"zh")).toBe("待你处理");
+  expect(taskAttention([{...task,activities:task.activities.slice(0,4)}],"zh")).toBeUndefined();
 });

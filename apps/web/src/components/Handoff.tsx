@@ -1,3 +1,4 @@
+import { thinkingLabel } from "../api/agentModels";
 import { useEffect, useState } from "react";
 import type { Bot, HandoffCard, SkiffApi } from "../api/models";
 import { Bot as BotIcon, Monitor } from "lucide-react";
@@ -120,6 +121,7 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
       icon={computer ? <Monitor size={16}/> : peer ? <Avatar bot={peer} size={16}/> : <BotIcon size={16}/>}
       heading={[action,source?card.task_code:title || (computer && active && card.progress_note)].filter(Boolean).join(" · ")} status={normalized} lang={lang} openTask={openTask}>
       {title && <strong>{title}</strong>}
+      {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
       {!receipt && <span>{markdownSummary(card.description)}</span>}
       {active && (!computer || title) && card.progress_note && <span>{markdownSummary(card.progress_note)}</span>}
       {reference ? <><span>{hint}</span><ReferenceDetail {...{card,api,lang}}/></> : <>

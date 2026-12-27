@@ -250,14 +250,14 @@ func TestManageNodeCLI(t *testing.T) {
 	if !strings.Contains(res.Body.String(), `"bytes":25`) {
 		t.Fatal("missing progress")
 	}
-	// Host v1 retains the default until a probe confirms removal.
+	// A confirmed uninstall also leaves the selection visible for recovery.
 	if !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine='codex'", user) {
 		t.Fatal("cleared default before removal")
 	}
 	probes[0] = protocol.AgentProbeStatus{Engine: "codex", Managed: true, Status: "not_installed"}
 	must(ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes}))
-	if readAgentProbeFrame(t, ws).Type != "heartbeat" || !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine IS NULL", user) {
-		t.Fatal("removed default retained")
+	if readAgentProbeFrame(t, ws).Type != "heartbeat" || !exists(ctx, f.a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='desktop' AND default_worker_engine='codex'", user) {
+		t.Fatal("lost default on confirmed removal")
 	}
 }
 

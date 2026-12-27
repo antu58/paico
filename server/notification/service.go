@@ -82,7 +82,7 @@ func (h *Hub) remove(user string, client chan eventbus.Event) {
 
 func (h *Hub) deliver(e eventbus.Event) {
 	if e.Type == "bot.memory.changed" {
-		e.Payload = json.RawMessage("{}")
+		return // Older publishers sent a second event for the retired memory page.
 	}
 	h.Push.Enqueue(e)
 	if strings.HasPrefix(e.Type, "presence.browser.") {

@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "internal/push/summary_test.go": "../../tests/workspace/fixtures/testdata/summary_test.go"
+  }
+}

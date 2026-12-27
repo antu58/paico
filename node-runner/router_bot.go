@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -293,6 +294,7 @@ var questionMarker = regexp.MustCompile(`"type"\s*:\s*"(?:device|worker)_questio
 
 func validatedWorkerQuestion(q protocol.WorkerQuestionPayload, cleanText func(string) string) *protocol.WorkerQuestionPayload {
 	q.LiveRequest = "" // Only the adapter may bind an in-flight native RPC.
+	q.ExpiresAt = time.Time{}
 	if cleanText != nil {
 		q = cleanWorkerQuestionText(q, cleanText)
 	}
@@ -340,47 +342,14 @@ func macPrivacyPath(path string) bool {
 	return false
 }
 
-// Diagnostics are never forwarded verbatim to the server. Only a fixed
-// structured permission card is synthesized.
-func permissionQuestion(diagnostic, fallback string) *protocol.WorkerQuestionPayload {
+// Classify only a failed operation. Paths are used locally to distinguish
+// a macOS privacy restriction and are never attached to a failure frame.
+func accessFailure(diagnostic string) string {
 	if !hasPermissionError(diagnostic) {
-		return nil
+		return ""
 	}
-	blocked := extractBlockedPath(diagnostic, fallback)
-	summary := "本机执行器访问目标目录时被操作系统权限拦截。"
-	if blocked != "" {
-		summary = fmt.Sprintf("本机执行器无法访问 %s（系统权限受限）。", blocked)
+	if runtime.GOOS == "darwin" && macPrivacyPath(extractBlockedPath(diagnostic, "")) {
+		return "workspace_permission_denied"
 	}
-	guide := "请检查本机操作系统对目标目录的访问权限，放行后点击重试。"
-	if blocked != "" {
-		guide = fmt.Sprintf("请检查本机系统是否允许访问 %s，放行后点击重试。", blocked)
-	}
-	if runtime.GOOS == "darwin" {
-		if !macPrivacyPath(blocked) {
-			return nil
-		}
-		guide = "请在本机打开「系统设置 → 隐私与安全性 → 文件与文件夹」，允许「派派协作（PaiCo）」访问对应目录（如桌面、文稿或外置卷），完成后点击下方重试。"
-	}
-	return &protocol.WorkerQuestionPayload{
-		Kind: "permission", Title: "需要本机目录访问权限", Summary: summary, BlockedPath: blocked,
-		Guide:   guide,
-		Options: []protocol.WorkerOption{{ID: "retry", Label: "我已授权，重试执行", Style: "primary"}, {ID: "cancel", Label: "取消任务", Style: "danger"}},
-	}
-}
-
-// Bounded diagnostic collector; only used to classify a failed process.
-type workerDiagnostic struct{ text []byte }
-
-func (d *workerDiagnostic) Write(p []byte) (int, error) {
-	n := len(p)
-	const limit = 16 << 10
-	if len(p) >= limit {
-		d.text = append(d.text[:0], p[len(p)-limit:]...)
-		return n, nil
-	}
-	if len(d.text)+len(p) > limit {
-		d.text = append(d.text[:0], d.text[len(d.text)+len(p)-limit:]...)
-	}
-	d.text = append(d.text, p...)
-	return n, nil
+	return "access_denied"
 }

@@ -38,3 +38,6 @@
 - [自动] `npm --prefix apps/web test -- PaiMotion` 核验执行与协作先于所属话题到达时仍展示本派派工作状态。已明确属于其他账号或其他派派的会话不得参与，单独等待决定不触发。
 - [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
 - [人工必核] 大屏从非首页或聊天草稿打开通知和我的，一级点空白退出，二级点空白保持，返回恢复页面、侧栏、选中话题、滚动与草稿。切换二级项目不重复移动，处理待办直达原卡。核对深浅色、中英文、大字、窄分屏及设备、模型、派派详情的操作与确认。
+
+- [自动] `python3 -B scripts/sync-platform-base.py --check` 校验平台快照。用 `go -C platform/push-platform test -overlay ../../tests/workspace/fixtures/apns.json ./internal/push -run '^TestSummaryAlert$'` 验证派派推送的标题、正文和原会话深链完整进入 APNs 载荷。
+- [自动] `TestRedisPublisher` 验证连续 100 次发布只建一条连接，订阅独立。失败丢弃坏连接，未确认事件保留原重放语义，取消等待不发布。

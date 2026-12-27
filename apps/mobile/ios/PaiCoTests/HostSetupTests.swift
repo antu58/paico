@@ -338,7 +338,7 @@ extension HostSetupTests {
         var row = try XCTUnwrap((page["bots"] as? [[String: Any]])?.first)
         let model = ModelSelection(provider: "openai", model: "gpt-6.3-astra", thinking: "medium", speed: "standard", engine: "codex")
         let directory: [String: Any] = ["engine":"codex", "provider":"openai", "provider_label":"OpenAI",
-            "model": model.model, "model_label":model.model, "thinking_levels":["medium","high"], "speed_levels":["priority","fast","standard"],
+            "model": model.model, "model_label":model.model, "thinking_levels":["low","medium","high","xhigh","max","ultra","persistent","future_v2"], "speed_levels":["priority","fast","standard"],
             "supports_chat":true, "supports_worker":true]
         let effective: [String: Any] = ["provider":"openai", "model":model.model, "engine":"codex", "reasoning_effort":"medium",
                                         "speed":"standard", "inherited":true, "inherited_from":"device"]
@@ -350,8 +350,8 @@ extension HostSetupTests {
         for language in [Language.zh, .en] {
             p.language = language
             XCTAssertEqual(keys.map { levelLabel($0, p) }.joined(separator: ","), p.text(
-                "关闭,极低,低,中,高,极高,最大,无,自动,快速,快速,标准,标准,标准,弹性,批量,极速,其他",
-                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other"))
+                "关闭,极低,低,中,高,极高,最大,无,自动,快速,快速,标准,标准,标准,弹性,批量,极速,unknown",
+                "Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,unknown"))
             window.overrideUserInterfaceStyle = p.chinese == (UIDevice.current.userInterfaceIdiom == .pad) ? .dark : .light
             hosts.reset(HostExample.account)
             _ = hosts.receive(.ready, from: HostExample.account)
@@ -367,11 +367,12 @@ extension HostSetupTests {
             var writes = [ModelSelection?]()
             hosts.modelWriter = { _ in { writes.append($0) } }
             func render(_ editing: Bool, _ name: String) async throws {
+                let current = try XCTUnwrap(hosts.modelContext("desk", target))
                 let view = NavigationStack {
                     BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
                         .navigationTitle(p.text("派派详情", "Pai Details")).navigationBarTitleDisplayMode(.inline)
                         .background(ProfileStyle.canvas.ignoresSafeArea())
-                }.sheet(isPresented: .constant(editing)) { ModelPicker(hosts: hosts, context: context) }
+                }.sheet(isPresented: .constant(editing)) { ModelPicker(hosts: hosts, context: current) }
                 window.rootViewController = UIHostingController(rootView: view.environmentObject(p).environmentObject(app).environment(\.locale, p.locale))
                 window.makeKeyAndVisible()
                 try await screenshot(window, "model-\(language.rawValue)-\(name)")
@@ -398,6 +399,16 @@ extension HostSetupTests {
             app.workspace = try await HostExample.install(page, on: hosts)
             XCTAssertEqual(hosts.modelContext("desk", target)?.initial?.speed, "standard")
             try await render(false, "standard")
+            row["effective_chat_model"] = NSNull()
+            page["bots"] = [row]
+            app.workspace = try await HostExample.install(page, on: hosts)
+            let removed = try XCTUnwrap(hosts.modelContext("desk", target))
+            XCTAssertTrue(removed.unavailable)
+            XCTAssertTrue(removed.accepts(nil))
+            try await render(false, "unavailable")
+            try await render(true, "reset")
+            try await hosts.saveModel(nil, in: removed)
+            XCTAssertEqual(writes, [changed, nil])
             row["effective_chat_model"] = effective
         }
     }
@@ -473,8 +484,7 @@ extension HostSetupTests {
             page["bots"] = [row]
             app.workspace = try await HostExample.install(page, on: hosts)
             let bot = try XCTUnwrap(app.workspace.bots.first)
-            let scope = try XCTUnwrap(hosts.memoryScope(botID: bot.id))
-            let summary = try XCTUnwrap(hosts.memorySummary(scope))
+            let summary = try XCTUnwrap(hosts.deviceDisplay?.memorySummary(for: bot.id))
             XCTAssertEqual(summary.updated_at, p.chinese ? "2026-05-08T07:30:00Z" : nil)
             let device = try XCTUnwrap(app.workspace.nodes.first)
             try await render("device", NavigationStack { NodeDetail(node: device) })

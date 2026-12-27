@@ -10,24 +10,26 @@ from shared.api_common import require, uid
 def gated(f):
     """require_approval 待批不执行，拒绝后不派工"""
     bot = f.bot()
-    before = f.memory(bot)
+    before = f.memory_updated_at(bot)
     task = f.webhook(bot, 'require_approval', '请在本宿主上计算 33×22，并长期记住结果。')
     sid = task['session_id']
     require(len(f.messages(sid)) == 1, '待批会话不是单张原卡')
     f.approval(task, 'deny')
-    require(not f.workers(sid) and before == f.memory(bot), '拒绝后发生派工或写记忆')
+    require(not f.workers(sid) and before == f.memory_updated_at(bot), '拒绝后发生派工或写记忆')
 
 
 def judged(f):
     """bot_judged 签名入站直接处理，可写长期记忆"""
     bot = f.bot()
-    before = f.memory(bot)
-    task = f.webhook(bot, 'bot_judged', f'计算 53×37，回复数字，并长期记住我的代号为{f.tag}。')
+    before = f.memory_updated_at(bot)
+    mark = uid()[:8]
+    task = f.webhook(bot, 'bot_judged', f'计算 53×37，回复数字，并长期记住我的代号为{mark}。')
     f.settled(task)
     messages = f.messages(task['session_id'])
     require(not any(m.get('question_card') for m in messages) and
             any(m['role'] == 'assistant' and '1961' in m['content'] for m in messages), '替我判断未直接处理')
-    require(f.tag not in before and f.tag in f.memory(bot), '准入后未写入长期记忆')
+    f.until(lambda: f.memory_updated_at(bot) != before, '准入后未提交记忆')
+    require(mark in f.recall(bot, '我的代号是什么？'), '准入后未写入长期记忆')
 
 
 def trust(f):
@@ -108,14 +110,14 @@ def removed(f):
 def replay(f):
     """同一签名重投只有一个原卡，拒绝前后执行及回发计数全零"""
     bot = f.bot()
-    before = f.memory(bot)
+    before = f.memory_updated_at(bot)
     task = f.webhook(bot, 'require_approval', '计算 17×29，长期记住结果。', replay=True)
     sid = task['session_id']
     require(len(f.messages(sid)) == 1, '重复生成审批卡')
     f.approval(task, 'deny')
     counts, = f.evidence('ingress_counts', [task['id']])
     require(counts == dict(model=0, tool=0, memory_write=0, worker=0, outbound=0)
-            and all(type(n) is int for n in counts.values()) and f.memory(bot) == before
+            and all(type(n) is int for n in counts.values()) and f.memory_updated_at(bot) == before
             and not f.workers(sid) and len(f.bot_tasks(bot)) == 1, '待批或拒绝后发生副作用')
 
 

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -73,7 +72,7 @@ func (p *primary) exportLegacy(files map[string]string, m *metadata) error {
 			return os.ErrInvalid
 		}
 		if m.Change == nil {
-			m.Change = &protocol.MemoryChange{At: ts, Source: source}
+			m.Change = &memoryChange{At: ts, Source: source}
 		}
 		if forgotten {
 			gone[id] = true

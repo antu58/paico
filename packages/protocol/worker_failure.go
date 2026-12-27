@@ -9,7 +9,9 @@ import (
 // WorkerFailure is optional on terminal frames. Core reconstructs the display
 // text except for a validated short device_blocked conclusion.
 type WorkerFailure struct {
-	Code            string `json:"code"`
+	Code string `json:"code"`
+	// Retryable describes a transient condition, never permission to replay work.
+	Retryable       bool   `json:"retryable"`
 	Reason          string `json:"reason"`
 	SuggestedAction string `json:"suggested_action"`
 	ExitCode        int    `json:"exit_code,omitempty"`
@@ -17,6 +19,10 @@ type WorkerFailure struct {
 }
 
 var failureText = map[string][4]string{
+	"model_unavailable":          {"设备目录中没有可用的指定来源和模型。", "请核对执行工具、来源和模型。", "The requested provider and model are unavailable on this device.", "Check the engine, provider and model."},
+	"thinking_unsupported":       {"所选执行工具或模型不支持该思考强度。", "请选择目录支持的思考强度。", "The execution tool or model does not support this thinking level.", "Choose a supported thinking level."},
+	"permission_unavailable":     {"无法在指定执行工具上沿用设备的执行权限。", "请使用兼容当前权限的执行工具。", "This engine cannot preserve the device's execution permission.", "Choose an engine compatible with the current permission."},
+	"override_unsupported":       {"该设备不支持单次指定执行模型或思考强度。", "请使用支持指定模型的个人设备。", "This device does not support per-job model or thinking overrides.", "Use a personal device with model selection."},
 	"agent_not_installed":        {"电脑未安装所需执行工具。", "在「设备 → 该电脑」一键安装。", "The execution tool is not installed.", "Install it under Devices → this computer."},
 	"agent_not_logged_in":        {"执行工具尚未登录。", "在「设备 → 该电脑」点击登录。", "The execution tool is not signed in.", "Sign in under Devices → this computer."},
 	"agent_update_required":      {"执行工具版本过旧。", "在「设备 → 该电脑」一键更新。", "The execution tool is out of date.", "Update it under Devices → this computer."},
@@ -29,7 +35,7 @@ var failureText = map[string][4]string{
 	"device_updating":            {"电脑正在更新。", "更新完成后重试。", "The computer is updating.", "Retry after the update."},
 	"device_unavailable":         {"没有已就绪的电脑。", "检查设备连接和执行工具状态。", "No computer is ready.", "Check device connections and execution tools."},
 	"invalid_directory":          {"工作目录无效或不可用。", "选择可访问的文件夹并使用绝对路径。", "The working directory is unavailable.", "Use an accessible folder with an absolute path."},
-	"cloud_provider_unavailable": {"云电脑没有可用的执行模型。", "在派派引擎切换模型，或联系管理员在控制台配置服务提供商。", "No execution model is available on the cloud computer.", "Switch models in Pai Engine or ask an administrator to configure a provider."},
+	"cloud_provider_unavailable": {"云电脑没有可用的执行模型。", "请在设备中启用执行并选择可用模型，或联系管理员。", "No execution model is available on the cloud computer.", "Enable execution and select an available model under Devices, or contact an administrator."},
 	"agent_auth_expired":         {"执行工具的认证已失效。", "重新登录执行工具或检查服务提供商的认证。", "Authentication is no longer valid.", "Sign in again or check provider credentials."},
 	"agent_quota_exhausted":      {"模型可用额度不足。", "检查额度或切换模型。", "Model quota exhausted.", "Check quota or switch models."},
 	"agent_rate_limited":         {"模型服务限制了请求频率。", "稍后重试或切换模型。", "The model service is rate limiting requests.", "Retry later or switch models."},
@@ -40,7 +46,10 @@ var failureText = map[string][4]string{
 	"execution_canceled":         {"设备执行已取消。", "如仍需执行，请重新提交。", "Execution was canceled.", "Resubmit if still needed."},
 	"execution_interrupted":      {"设备执行中断。", "先核对已完成的工作再重试。", "Execution was interrupted.", "Check partial results before retrying."},
 	"sandbox_failed":             {"设备无法启动沙箱。", "联系管理员检查执行环境。", "The sandbox could not start.", "Ask the administrator to check the execution environment."},
-	"approval_required":          {"执行工具未获操作许可。", "检查工具审批设置。", "Tool approval was denied.", "Check tool approval settings."},
+	"approval_required":          {"执行工具未获操作许可，任务已结束。", "检查设备上的工具权限，核对已完成的工作后重新发起。", "The task ended without tool approval.", "Review tool permissions and partial results before resubmitting."},
+	"approval_expired":           {"本次权限请求已过期，任务已结束。", "核对已完成的工作后重新发起。", "The permission request expired and the task ended.", "Check partial results before resubmitting."},
+	"approval_unavailable":       {"执行工具已停止等待，本次请求已失效。", "核对设备状态和已完成的工作后重新发起。", "The tool is no longer waiting for approval.", "Check the device and partial results before resubmitting."},
+	"confirmation_unavailable":   {"这次任务无法继续确认，已结束。", "请在对话中重新发起。", "This task ended because confirmation was unavailable.", "Start a new request in chat."},
 	"write_failed":               {"设备未能写入目标文件。", "检查目录写入权限和可用空间。", "The device could not write the target file.", "Check write access and free space."},
 	"storage_unavailable":        {"个人云空间暂不可用。", "稍后重试。", "Cloud storage is temporarily unavailable.", "Retry later."},
 	"skill_unavailable":          {"任务技能下载或校验失败。", "检查网络和技能版本。", "Task skill download or verification failed.", "Check the network and skill version."},
@@ -48,6 +57,8 @@ var failureText = map[string][4]string{
 	"storage_quota_exceeded":     {"个人云空间容量不足。", "释放空间后重试。", "Cloud storage quota exceeded.", "Free up space and retry."},
 	"execution_failed":           {"执行工具未能完成任务。", "检查执行工具状态和任务要求。", "The execution tool could not complete the task.", "Check tool status and task requirements."},
 
+	"secret_unavailable":          {"执行所需的设备密钥不可用。", "请在设备上检查密钥名称和授权。", "A required device secret is unavailable.", "Check the secret name and access on the device."},
+	"access_denied":               {"执行时访问被拒绝，任务已结束。", "检查设备上的访问权限后重新发起。", "The task ended because access was denied.", "Check access permissions on the device before resubmitting."},
 	"workspace_permission_denied": {"系统拒绝访问工作文件夹。", "检查设备上的文件夹访问权限。", "The system denied access to the working folder.", "Check folder permissions on the computer."},
 }
 
@@ -61,6 +72,10 @@ func ExecutionFailure(code string, exit int, english bool) *WorkerFailure {
 		i = 2
 	}
 	f := &WorkerFailure{Code: code, Reason: message[i], SuggestedAction: message[i+1]}
+	switch code {
+	case "agent_network_error", "agent_rate_limited", "device_offline", "device_updating", "storage_unavailable":
+		f.Retryable = true
+	}
 	if exit > 0 && exit <= 65535 {
 		f.ExitCode = exit
 		if english {

@@ -137,3 +137,48 @@ func TestNodeUnauthorized(t *testing.T) {
 		}
 	}
 }
+
+type catalogTransport struct {
+	err   error
+	frame protocol.Message
+}
+
+func (s *catalogTransport) ReadJSON(any) error { return errors.New("not a reader") }
+func (s *catalogTransport) Close() error       { return nil }
+func (s *catalogTransport) WriteJSON(v any) error {
+	s.frame = v.(protocol.Message)
+	return s.err
+}
+
+func TestCatalogDelivery(t *testing.T) {
+	s := &catalogTransport{}
+	c := host.NewTransport(s, "owner", "desk")
+	m := protocol.Message{Type: "register", AgentProbes: &[]protocol.AgentProbeStatus{{Engine: "codex", Found: true}}}
+	if c.Send(m) != nil || s.frame.AgentProbes == nil {
+		t.Fatal("missing registration snapshot")
+	}
+	if c.Heartbeat(m, nil) != nil || s.frame.AgentProbes != nil {
+		t.Error("registration snapshot sent twice")
+	}
+	// An owner scan can publish B between two periodic snapshots of A.
+	// The HTTP caller may have timed out before Core saved the scan.
+	scan := protocol.Message{Type: protocol.ProbeAgentsResult, AgentProbes: &[]protocol.AgentProbeStatus{}}
+	if c.Send(scan) != nil || s.frame.AgentProbes == nil {
+		t.Fatal("owner scan suppressed")
+	}
+	if c.Heartbeat(m, nil) != nil || s.frame.AgentProbes == nil {
+		t.Error("return to prior catalog hidden after owner scan")
+	}
+	m.AgentProbes = &[]protocol.AgentProbeStatus{}
+	s.err = errors.New("write failed")
+	if c.Heartbeat(m, nil) == nil {
+		t.Fatal("ignored write failure")
+	}
+	s.err = nil
+	if c.Heartbeat(m, nil) != nil || s.frame.AgentProbes == nil || len(*s.frame.AgentProbes) != 0 {
+		t.Fatal("failed write hid removal")
+	}
+	if c.Heartbeat(m, nil) != nil || s.frame.AgentProbes != nil {
+		t.Fatal("repeated empty catalog")
+	}
+}

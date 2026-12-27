@@ -180,6 +180,7 @@ export function AllSessions({
                       void mutate({
                         type: "session.read",
                         session_id: s.session_id,
+                        through_revision: s.revision,
                       })
                     }
                   >

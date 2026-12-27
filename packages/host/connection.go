@@ -45,6 +45,8 @@ type Connection struct {
 	userID, nodeID                   string
 	nativeRequired, nativeNegotiated bool
 	mu                               sync.Mutex
+	catalogRevision                  string
+	tools                            []protocol.DeviceTool
 	active, canceled                 map[string]bool
 	unsent                           map[string]protocol.Message
 	queued                           []protocol.Job
@@ -63,7 +65,43 @@ func NewTransport(ws Transport, userID, nodeID string) *Connection {
 func (c *Connection) Close() error { return c.ws.Close() }
 
 func (c *Connection) sendLocked(m protocol.Message) error {
-	return c.ws.WriteJSON(m)
+	if m.Type != "register" && m.Type != "heartbeat" && m.Type != protocol.ProbeAgentsResult {
+		return c.ws.WriteJSON(m)
+	}
+	if m.AgentProbes != nil && m.CatalogRevision == "" {
+		m.CatalogRevision = protocol.CatalogRevision(*m.AgentProbes)
+	}
+	if m.Type == "heartbeat" {
+		if m.CatalogRevision != "" && m.CatalogRevision == c.catalogRevision {
+			m.AgentProbes, m.DetectedEngines = nil, nil
+		}
+		if slices.Equal(m.Tools, c.tools) {
+			m.Tools = nil
+		}
+	}
+	// The active set, quota and lease are independent. Advance the baseline
+	// only after a successful write, scoped to this connection.
+	if err := c.ws.WriteJSON(m); err != nil {
+		return err
+	}
+	if m.Type == protocol.ProbeAgentsResult {
+		// An owner scan always returns its full snapshot. Its HTTP request
+		// may expire before persistence, so confirm changes by heartbeat.
+		if m.AgentProbes != nil && m.CatalogRevision != c.catalogRevision {
+			c.catalogRevision = ""
+		}
+		if len(m.Tools) > 0 && !slices.Equal(m.Tools, c.tools) {
+			c.tools = nil
+		}
+		return nil
+	}
+	if m.AgentProbes != nil || m.DetectedEngines != nil {
+		c.catalogRevision = m.CatalogRevision
+	}
+	if len(m.Tools) != 0 {
+		c.tools = slices.Clone(m.Tools)
+	}
+	return nil
 }
 
 func (c *Connection) Send(m protocol.Message) error { return c.SendLatest(m, nil) }

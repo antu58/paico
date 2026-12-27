@@ -71,7 +71,10 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 		if c, ok := row["chat_model"].(protocol.ModelSelection); ok {
 			override = &c
 		}
-		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", override); resolved != nil {
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(who(r).UserID, row["host_node_id"].(string))]
+		a.nodesMu.Unlock()
+		if resolved := n.managedResolution(r.Context(), "chat", override); resolved != nil {
 			row["inherited"] = resolved.Source != "bot"
 			row["effective_chat_model"] = effectiveModel(*resolved)
 		}
@@ -124,7 +127,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	jsonOut(w, 201, row)
 }
 func validateThinking(v string) {
-	require(v == "" || strings.Contains("|off|minimal|low|medium|high|xhigh|max|", "|"+v+"|") && !strings.Contains(v, "|"), 400, "invalid thinking level")
+	require(v == "" || protocol.ValidThinkingLevel(v), 400, "invalid thinking level")
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
@@ -211,11 +214,4 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 	}
 	a.deleteMember(ctx, p, key, nil)
 	w.WriteHeader(204)
-}
-func (a *app) memory(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
-	w.Header().Set("Cache-Control", "private, no-store")
-	a.readHostMemory(w, r, p, bot)
 }

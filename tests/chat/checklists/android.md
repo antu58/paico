@@ -30,7 +30,7 @@
 - [实拍复核] 隔离包 `MemoryUpdateUiTest#conversationPills` 在窄屏与宽屏、深浅色中英文和大字下逐图核对「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、柔灰居中，无数字、头像、时间、操作、动画、进度、Toast 或遮挡。`MemoryUpdateUiTest#contextPosition` 检查长历史在底部与中途插入后阅读位置、焦点和草稿稳定。
 - [自动] `(cd apps/mobile/android && ./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.MemoryUpdateTest)` 验证空正文系统消息按添加、更正、移除顺序显示净数量，省零，三类汇总；拒绝异常、无变化、失败、旧保存事件和串会话数据。重复、乱序、分页、切号和重连回读均不重复、不改变预览或未读，不结束流式回复。同一时刻有记忆消息时整组按消息 ID 排序，其余同刻保持原序。空系统消息不留横线，单独插入记忆消息不触发滚底。
 - [实拍复核] 独立测试包在手机和宽屏分栏运行 `MemoryUpdateUiTest#conversationPills`，逐张核对浅深色、中英和大字下胶囊相对聊天列居中、窄列自动汇总及换行、读屏保留明细，切会话后无残留，流式正文完整，无操作入口、顶部提示或 Toast。
-- [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对 14 种必需事件均存在且允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，授权后的记忆列表及单条回读可用。
+- [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对设备、派派、账号和流式消息的必需事件，允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，记忆只从派派资料读取最后更新时间。
 
 ## 文件引用卡异地预览与下载
 
@@ -86,3 +86,7 @@
 - [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 用服务端默认头像核对静止、工作、恢复静止，保留非默认头像。
 
 - [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦仅加深细边，框外不投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
+
+- [自动] `NotificationsTest`、`SyncDeltaTest` 验证未见旧轮、重连等待采样、后台设备与前台交错、按服务端位置排序、停止后不复活，`GlobalSearchTest` 验证按原消息 ID 定位，历史窗口与未读互不覆盖。
+- [实拍复核] `ThinkingTimeUiTest#messageWindowKeepsLiveTail` 在真实列表来回跳转，历史前后各加载一页后回到最新，确认只发三次定位与翻页请求，原有最新消息仍在。
+- [自动] `SyncDeltaTest#activitySnapshotOutranksALateWorker` 和 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 区分原会话活动与旧设备列表，检查主会话、最近话题、并行未读与运行、待确认、详情标读、固定标签与深浅主题。外部来信不充当内部话题。

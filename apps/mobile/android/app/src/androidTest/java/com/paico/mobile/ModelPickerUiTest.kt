@@ -40,6 +40,36 @@ class ModelPickerUiTest {
         captureUxScreenshot("model-$id")
     }
 
+    @Test fun managedWorkerReconfirmsAReusedName() {
+        val source = item.copy(engine = null, agent = "pi-agent", thinking = "high")
+        val saved = initial.copy(engine = null, speed = "standard")
+        val writes = mutableListOf<ModelSelection?>()
+        compose.setContent {
+            LinearTheme(en) {
+                Column(Modifier.systemBarsPadding()) {
+                    ModelRow(en, listOf(source), saved, true, worker = true, deviceType = "cloud",
+                        workerEnabled = true) { writes.add(it) }
+                }
+            }
+        }
+        tag("model-chat").assertDoesNotExist()
+        val row = tag("model-worker")
+        row.assert(hasContentDescription(if (en) "Unavailable" else "不可用", substring = true))
+        row.performClick()
+        tag("model-save").assertIsNotEnabled()
+        shot("source-changed")
+        choose("agent", 0)
+        choose("name", 0)
+        tag("model-save").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(saved), writes)
+        row.performClick()
+        tag("model-reset").performScrollTo().performClick()
+        tag("model-save").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(saved, null), writes)
+    }
+
     @Test fun registrationOnlyOnDesktop() {
         val type = mutableStateOf("server")
         compose.setContent {
@@ -101,10 +131,11 @@ class ModelPickerUiTest {
                     val cloud = host.value == "cloud"
                     val catalog = if (cloud) listOf(astra.copy(engine = null, agent = "pi-agent")) else listOf(
                         source.value, astra.copy(engine = "codex"), astra, astra.copy(model = sol.model))
-                    val save: suspend (Boolean, ModelSelection) -> Unit = { _, update -> chat.value = update }
-                    if (cloud) ModelDefaults(en, catalog, chat.value, worker.copy(engine = null), true,
-                        "", false, false, true, true, null, null, save)
-                    else ModelDefaults(en, catalog, chat.value, worker, true, deviceType = host.value, save = save)
+                    ModelDefaults(en, catalog, if (cloud) null else chat.value, if (cloud) chat.value else worker, true,
+                        deviceType = host.value) { execution, update ->
+                        assertEquals(cloud, execution)
+                        chat.value = update
+                    }
                 }
             }
         }
@@ -148,16 +179,18 @@ class ModelPickerUiTest {
             chat.value = worker.copy(engine = null)
         }
         tag("model-save").assertDoesNotExist()
-        row.assertContentDescriptionEquals("Pi · gpt-6.3-astra · $high")
+        row.assertDoesNotExist()
+        val cloudRow = tag("model-worker")
+        cloudRow.assertContentDescriptionEquals("Pi · gpt-6.3-astra · $high")
         shot("cloud")
-        row.performClick()
+        cloudRow.performClick()
         channel.assertContentDescriptionEquals("Pi")
         shot("cloud-editor")
         tag("model-speed").performClick()
         tag("model-save").performClick()
         compose.waitForIdle()
         assertEquals(false, chat.value.wire().has("engine"))
-        row.assertContentDescriptionEquals("Pi · gpt-6.3-astra · $high · $fast")
+        cloudRow.assertContentDescriptionEquals("Pi · gpt-6.3-astra · $high · $fast")
         shot("cloud-fast")
     }
 
@@ -168,16 +201,16 @@ class ModelPickerUiTest {
         var writes = 0
         compose.setContent {
             LinearTheme(en) {
-                ModelDefaults(en, entries.value, selected, selected, true) { _, _ -> writes++ }
+                ModelDefaults(en, entries.value, null, selected, true, deviceType = "cloud", allowWorker = false) { _, _ -> writes++ }
             }
         }
-        tag("model-chat").performClick()
+        tag("model-worker").performClick()
         tag("model-speed").performClick()
         tag("model-save").assertIsNotEnabled()
         compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()
         for (invalid in listOf(listOf(cloud, cloud), listOf(item))) {
             compose.runOnIdle { entries.value = invalid }
-            tag("model-chat").performClick()
+            tag("model-worker").performClick()
             tag("model-agent").assertDoesNotExist()
             tag("model-save").assertIsNotEnabled()
             compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()

@@ -587,11 +587,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     internal fun settleProposal(main: Conversation, result: TopicCard.Split): Boolean {
         val current = book.sessions.singleOrNull { it.id == main.id && it.botId == main.botId && it.isMain == true } ?: return false
-        val card = current.messages.singleOrNull { it.id == result.proposal }?.topicCard as? TopicCard.Split ?: return false
+        val card = current.message(result.proposal)?.topicCard as? TopicCard.Split ?: return false
         if (card.status != "pending") return card.status == result.status && card.sessionId == result.sessionId
         actionRevision++
-        book = book.messages(current.id, current.messages.map {
-            if (it.id == result.proposal) it.copy(topicCard = result) else it
+        book = book.copy(sessions = book.sessions.map { row ->
+            if (row.id != current.id) row else row.updateCards {
+                if (it.id == result.proposal) it.copy(topicCard = result) else it
+            }
         })
         return true
     }
@@ -715,15 +717,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         val session = repo.memberSessions(botId).find { it.id == sessionId && it.botId == botId }
                             ?: throw ApiFailure(404)
                         val messageId = (hit as? SearchHit.MessageHit)?.id
-                        val (messages, drafts, before) = repo.conversationHistory(sessionId, through = messageId)
-                        if (messageId != null && messages.none { it.id == messageId }) throw ApiFailure(404)
-                        val member = repo.searchMember(botId)
+                        val page = repo.conversationHistory(sessionId, through = messageId)
+                        val member = workspace.bots.firstOrNull { it.id == botId && it.deletingAt.isEmpty() } ?: repo.searchMember(botId)
                         if (member.id != botId) throw ApiFailure(404)
                         if (repository !== repo) throw CancellationException("Workspace changed")
                         if (!allowConversation()) return@withLock
-                        val loaded = session.copy(messages = messages, draft_attachments = drafts, beforeCursor = before)
-                            .mergeTopicState(book.sessions.find { it.id == sessionId })
-                            .mergeResources(book.sessions.find { it.id == sessionId })
+                        val previous = book.sessions.find { it.id == sessionId && it.botId == botId }
+                        val source = if (session.olderThan(previous)) requireNotNull(previous) else session
+                        val loaded = if (messageId != null && (page.before.isNotEmpty() || page.after.isNotEmpty())) {
+                            source.copy(messages = previous?.messages.orEmpty(), beforeCursor = previous?.beforeCursor,
+                                draft_attachments = previous?.draft_attachments.orEmpty(),
+                                window = MessageWindow(page.messages, page.before, page.after))
+                        } else source.copy(messages = page.messages, draft_attachments = page.drafts,
+                            beforeCursor = page.before, window = null).mergeTopicState(previous).mergeResources(previous)
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
                         book = book.copy(sessions = book.sessions.filterNot { it.id == sessionId } + loaded)
@@ -980,7 +986,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             do {
                 val locked = getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false
                 val session = if (foreground && windowFocused && !locked && page == Page.Bots &&
-                    !globalSearchOpen && railMenu == null && taskDetail == null) viewedConversation else ""
+                    viewingLatest(viewedConversation)) viewedConversation else ""
                 try { stream.reportView(session, session == typingSession && android.os.SystemClock.elapsedRealtime() - typingUpdated < 4000) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 if (session.isEmpty()) return@launch
                 delay(12_000)
@@ -1001,7 +1007,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var pendingStreams = false
     private var pendingIdentity = false
     private var pendingSessionIds = emptySet<String>()
-    private val pendingReadIds = mutableSetOf<String>()
+    private val pendingReads = mutableMapOf<String, Long>()
+    private var readingEarlier = false
+    private val historyRequests = mutableMapOf<String, Any>()
     private var sceneGeneration = 0
     internal var taskHistoryRevision by mutableStateOf(0L)
         private set
@@ -1018,6 +1026,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val visible = entry.stream.text.isNotBlank()
         val showedBody = entry.showedBody
         val thinkingSince = entry.thinkingSince
+        val thinkingMillis = entry.stream.thinkingMillis
         var text by mutableStateOf(entry.stream.text)
     }
     private val streamRows = mutableStateMapOf<String, StreamRow>()
@@ -1030,7 +1039,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 val row = streamRows[id]
                 if (row == null || row.turn != entry.stream.turnId || row.ended != entry.ended ||
                     row.visible != entry.stream.text.isNotBlank() || row.showedBody != entry.showedBody ||
-                    row.thinkingSince != entry.thinkingSince)
+                    row.thinkingSince != entry.thinkingSince || row.thinkingMillis != entry.stream.thinkingMillis)
                     streamRows[id] = StreamRow(entry)
                 else row.text = entry.stream.text
             }
@@ -1379,7 +1388,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         cancelResourceJobs()
         zoneJob?.cancel()
         deviceTools.detach()
-        pendingReadIds.clear()
+        pendingReads.clear(); historyRequests.clear(); readingEarlier = false
         push.abandon(); pushLinks.clear()
         pushSequence++; pushNavigationJob?.cancel(); pushNavigationJob = null
         stopRealtime()
@@ -1480,12 +1489,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 if (current() && foreground) {
                     syncWorkspace(repo, background = true)
                     if (current() && foreground && (!busy || liveChatInFlight)) {
-                        for (id in pendingReadIds.toList()) {
+                        for (id in pendingReads.keys.toList()) {
                             try { recordRead(repo, id) }
                             catch (e: CancellationException) { throw e }
                             catch (e: SessionExpired) { throw e }
                             catch (e: IOException) { throw e }
-                            catch (_: Exception) { pendingReadIds.remove(id) }
+                            catch (e: ApiFailure) {
+                                if (e.status == 429 || e.status >= 500) throw e
+                                pendingReads.remove(id)
+                                if (e.status != 404) error = e
+                            }
                         }
                     }
                 }
@@ -1517,6 +1530,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             canvasFor(viewedConversation)?.invalidate(event)
                             return@subscribe
                         }
+                        if (event == null) usageRefresh++ // Ready can follow missed usage events.
                         if (event?.type == "token_usage.updated") { usageRefresh++; return@subscribe }
                         if (event?.type == "cloud_storage.updated") return@subscribe
                         event?.let(::receiveNotification)
@@ -1570,17 +1584,23 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val turn = event.payload.str("turn_id")
         val messageId = event.payload.str("message_id").ifBlank { null }
         val previous = liveChatStreams.entries[id]
-        if (previous?.stream?.turnId != turn && book.sessions.find { it.id == id }?.messages?.persistedTurn(turn, messageId) == true) return
-        val hadStream = previous != null
-        val updated = liveChatStreams.accept(event, thinkingNow())
-        if (updated == liveChatStreams) return
+        val chat = book.sessions.find { it.id == id }
+        val turnChanged = previous?.stream?.turnId != turn
+        if (turnChanged && chat?.messages?.persistedTurn(turn, messageId) == true) return
+        val updated = liveChatStreams.accept(event, thinkingNow(), chat)
+        if (updated === liveChatStreams) return
         liveChatStreams = updated
         if (event.type == "chat.stream.end") {
             requestWorkspaceSync(refreshIdentity = true, sessionIds = setOf(id))
-        } else if (!hadStream || event.type == "chat.stream.start" || updated.entries[id]?.needsRecovery == true) {
-            book = book.status(id, "running")
+            return
+        }
+        val gap = updated.entries[id]?.needsRecovery == true && (turnChanged || previous?.needsRecovery != true)
+        if (turnChanged || gap) {
+            book = book.copy(sessions = book.sessions.map {
+                if (it.id == id) it.copy(activeTurnId = turn, status = "running") else it
+            })
             updateSessionShelf(sessionShelf.reconcile(book.sessions))
-            requestWorkspaceSync(recoverStreams = updated.entries[id]?.needsRecovery == true, sessionIds = setOf(id))
+            requestWorkspaceSync(recoverStreams = gap, sessionIds = setOf(id))
         }
     }
 
@@ -1609,7 +1629,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 val before = liveChatStreams.entries
                 val activeStreams = repo.activeChatStreams()
                 if (repository !== repo) return@withLock
-                liveChatStreams = liveChatStreams.restore(activeStreams, before)
+                liveChatStreams = liveChatStreams.restore(activeStreams, before, thinkingNow())
                 recovered = before.filterValues { it.pausedMillis != null && it.stream in activeStreams }
                 sessionIds = sessionIds + before.keys + activeStreams.map { it.sessionId }
             }
@@ -1637,8 +1657,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
             liveChatStreams = liveChatStreams.reconcile(next.sessions, ended,
                 if (next.cursor == null) emptyMap() else checkedTurns, next.sessionChanges, recovered, thinkingNow()) { chat ->
-                next.bots.find { it.id == chat.botId }?.let { hosts?.sync?.isOffline(it) } == true ||
-                    chat.workerRows(next.workers.associateBy { it.id }).values.any { it.active }
+                next.bots.find { it.id == chat.botId }?.let { hosts?.sync?.isOffline(it) } == true
             }
             applyWorkspace(next, repo, baseTools)
             val client = hosts
@@ -1676,7 +1695,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 .filter { session -> next.bots.any { it.id == session.botId } }
                 .sortedWith(compareByDescending<Conversation> { it.latest }.thenBy { it.id })
         } ?: next.sessions
-        val projectedSessions = incoming.map { it.mergeTopicState(known[it.id]).mergeResources(known[it.id]) }.filterNot { row ->
+        val projectedSessions = incoming.map { row ->
+            val saved = known[row.id]
+            if (row.olderThan(saved)) requireNotNull(saved) else row.mergeTopicState(saved).mergeResources(saved)
+        }.filterNot { row ->
             sameAccount && outbox.rows.any { it.first != null && it.id == row.id && !it.matches(row) }
         }
         val removedSessions = book.sessions.map { it.id }.toSet() - projectedSessions.map { it.id }.toSet()
@@ -1693,6 +1715,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
         if (previousUserId != null && !sameAccount) {
+            pendingReads.clear()
+            historyRequests.clear()
+            readingEarlier = false
             liveChatStreams = LiveChatStreams()
             topics = TopicDirectory(this)
             selection = Selection()
@@ -1748,7 +1773,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         } else nodeOperations?.reconcileRegistration(next.nodes)
         hosts?.updateGuide(page == Page.Bots && !globalSearchOpen && !notificationOpen && taskDetail == null)
         val nextBook = SessionBook(projectedSessions.map { session ->
-            if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
+            val live = liveChatStreams.entryFor(session)
+            if (live != null && !live.ended) session.copy(status = "running", activeTurnId = live.stream.turnId) else session
         })
         val priorTopic = book.sessions.find { it.id == selection.conversation }
         if (book != nextBook) book = nextBook
@@ -1778,36 +1804,77 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         reconcileSelection()
         syncViewed(repo)
     }
-    internal suspend fun loadEarlier(id: String, cursor: String, target: String? = null) {
+    // A historical page is independent of the newest messages. A slow page fetch must
+    // not hold the workspace lock or undo a newer jump, account switch, or receipt.
+    internal suspend fun loadHistory(id: String, before: String = "", after: String = "", target: String? = null, latest: Boolean = false) {
         val repo = repository ?: return
+        val original = book.sessions.find { it.id == id } ?: return
+        if (target == null && !latest) {
+            if (id in historyRequests) return
+            if (before.isNotEmpty() && before != original.earlierCursor) return
+            if (after.isNotEmpty() && after != original.window?.after) return
+        }
+        val request = Any()
+        historyRequests[id] = request
         try {
+            val page = if (latest && original.beforeCursor != null) null else repo.conversationHistory(id, before, target, after)
             snapshotLock.withLock {
-                val session = book.sessions.firstOrNull { it.id == id } ?: return
-                if (repository !== repo || session.beforeCursor != cursor || cursor.isEmpty()) return
-                val page = repo.conversationHistory(id, cursor, target)
-                if (repository !== repo) return
-                book = book.copy(sessions = book.sessions.map { row ->
-                    if (row.id != id) row else {
-                        val ids = row.messages.mapTo(mutableSetOf()) { it.id }
-                        row.copy(messages = page.messages.filterNot { it.id in ids } + row.messages, beforeCursor = page.before)
+                if (repository !== repo || historyRequests[id] !== request) return
+                val row = book.sessions.find { it.id == id && it.botId == original.botId } ?: return
+                val next = when {
+                    page == null -> row.copy(window = null)
+                    latest -> row.copy(window = null, messages = page.messages, beforeCursor = page.before, draft_attachments = page.drafts)
+                    target != null -> row.copy(window = MessageWindow(page.messages, page.before, page.after))
+                    row.window != original.window -> return
+                    else -> row.extendHistory(page, newer = after.isNotEmpty())
+                }
+                book = book.copy(sessions = book.sessions.map { if (it.id == id) next else it })
+                if (viewedConversation == id) {
+                    if (latest) {
+                        readingEarlier = false
+                        searchMessageTarget = null
+                        reconcileDrafts(book.sessions)
                     }
-                })
+                    renewView()
+                }
             }
+            if (latest && viewingLatest(id) && book.sessions.any { it.id == id && it.unread }) markReadSilently(repo, id)
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (repository === repo) error = e }
+        catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
+        catch (e: Exception) {
+            if (repository === repo && historyRequests[id] === request && viewedConversation == id) {
+                if (target != null && searchMessageTarget?.messageId == target) searchMessageTarget = null
+                error = e
+            }
+        } finally {
+            if (historyRequests[id] === request) historyRequests.remove(id)
+        }
     }
+
+    private fun viewingLatest(id: String) = id.isNotBlank() && viewedConversation == id && active && !readingEarlier &&
+        !globalSearchOpen && railMenu == null && taskDetail == null && searchMessageTarget?.sessionId != id &&
+        book.sessions.any { it.id == id && it.window == null && (preview || it.beforeCursor != null) }
+
+    internal fun setReadingEarlier(id: String, value: Boolean) {
+        if (id != viewedConversation || value == readingEarlier) return
+        readingEarlier = value
+        renewView()
+        if (viewingLatest(id) && book.sessions.any { it.id == id && it.unread }) markRead(id)
+    }
+
     private suspend fun syncViewed(repo: Repository) {
         val id = viewedConversation
         val current = book.sessions.firstOrNull { it.id == id }
-        if (current != null && current.beforeCursor == null && !preview) {
+        if (current != null && current.beforeCursor == null && current.window == null && !preview) {
             val (messages, drafts, before) = repo.conversationHistory(id)
             if (repository !== repo) return
             book = book.copy(sessions = book.sessions.map { row ->
                 if (row.id == id) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeTopicState(row).mergeResources(row) else row
             })
             reconcileDrafts(book.sessions)
+            renewView()
         }
-        if (active && railMenu == null && id.isNotBlank() && id !in pendingReadIds && book.sessions.firstOrNull { it.id == id }?.unread == true) {
+        if (viewingLatest(id) && id !in pendingReads && book.sessions.firstOrNull { it.id == id }?.unread == true) {
             markReadSilently(repo, id)
         }
     }
@@ -1866,19 +1933,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val session = activity.session_id ?: return
         fun locate() {
             val chat = book.sessions.find { it.id == session && it.botId == bot } ?: throw ApiFailure(404)
-            val time = runCatching { java.time.Instant.parse(activity.updated_at).toEpochMilli() }.getOrNull()
             val anchor = activity.message_id ?: chat.messages.lastOrNull { message ->
                 message.id == activity.id || message.task_card?.id == activity.id || message.question_card?.activity_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
-            }?.id ?: time?.let { target ->
-                chat.messages.mapNotNull { message ->
-                    runCatching { kotlin.math.abs(java.time.Instant.parse(message.createdAt).toEpochMilli() - target) to message.id }.getOrNull()
-                }.minByOrNull { it.first }?.second
-            } ?: activity.activity_id ?: activity.id
+            }?.id
             taskDetail = null
             globalSearchOpen = false
             if (page != Page.Bots || selection.conversation != session) openChat(bot, session)
-            searchMessageTarget = SearchMessageTarget(session, anchor, ++searchTargetSequence)
+            searchMessageTarget = anchor?.let { SearchMessageTarget(session, it, ++searchTargetSequence) }
         }
         if (book.sessions.any { it.id == session && it.botId == bot }) locate()
         else launchAction {
@@ -1987,6 +2049,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             invalidateChatUpload()
         }
         if (foreground && id.isEmpty()) canvasWindow = null
+        if (id != viewedConversation) {
+            historyRequests.remove(viewedConversation)
+            readingEarlier = false
+        }
         viewedConversation = id
         prepareCanvas()
         renewView()
@@ -1999,10 +2065,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val id = viewedConversation
         pendingConversationView = false
         val current = book.sessions.firstOrNull { it.id == id } ?: return
-        if (current.beforeCursor != null && !current.unread) return
+        if (current.window != null || current.beforeCursor != null && !current.unread) return
         launchAction(retryAutomatic = {
             if (viewedConversation == id) {
-                pendingReadIds += id
                 requestWorkspaceSync(sessionIds = setOf(id))
             }
         }) {
@@ -2018,43 +2083,54 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     private suspend fun recordRead(repo: Repository, id: String) {
         if (repository !== repo) return
-        repo.markRead(id)
-        if (repository === repo) {
-            pendingReadIds.remove(id)
-            book = book.read(id)
+        val row = book.sessions.find { it.id == id }
+        val pending = pendingReads[id]
+        if (row == null) { pendingReads.remove(id); return }
+        if (pending != null && pending != (row.revision ?: 0)) {
+            pendingReads.remove(id)
+            if (!row.unread || !viewingLatest(id)) return
         }
+        val receipt = repo.markRead(id, row.revision)
+        if (repository !== repo) return
+        pendingReads.remove(id, row.revision ?: 0)
+        val current = book.sessions.find { it.id == id && it.botId == row.botId } ?: return
+        if (current.revision != row.revision) return
+        if (row.revision != null && (receipt == null || receipt.id != id || receipt.botId != row.botId ||
+            receipt.unread || receipt.revision == null || receipt.revision - row.revision !in 0L..1L)) {
+            requestWorkspaceSync(sessionIds = setOf(id))
+            return
+        }
+        book = book.copy(sessions = book.sessions.map {
+            if (it.id == id) it.copy(unreadCount = 0, revision = receipt?.revision ?: it.revision) else it
+        })
     }
 
     private suspend fun markReadSilently(repo: Repository, id: String) {
-        if (!foreground) {
-            pendingReadIds += id
-            return
+        val row = book.sessions.find { it.id == id } ?: return
+        fun retry() {
+            if (repository === repo && book.sessions.any { it.id == id && it.revision == row.revision }) {
+                pendingReads[id] = row.revision ?: 0
+                invalidations.request()
+            }
         }
+        if (!foreground) { retry(); return }
         try { recordRead(repo, id) }
         catch (e: SessionExpired) { throw e }
-        catch (e: CancellationException) {
-            if (repository === repo) {
-                pendingReadIds += id
-                invalidations.request()
-            }
-            throw e
+        catch (e: CancellationException) { retry(); throw e }
+        catch (_: IOException) { retry() }
+        catch (e: ApiFailure) {
+            if (e.status == 429 || e.status >= 500) retry()
+            else if (e.status != 404) throw e
         }
-        catch (_: IOException) {
-            if (repository === repo) {
-                pendingReadIds += id
-                invalidations.request()
-            }
-        }
-        catch (_: ApiFailure) { /* A stale/removed session may no longer be marked read. */ }
     }
 
     fun markRead(id: String) {
         val repo = repository ?: return
         viewModelScope.launch {
             try { markReadSilently(repo, id) }
-            catch (e: SessionExpired) {
-                if (repository === repo) { resetWorkspace(); error = e }
-            }
+            catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { if (repository === repo) { resetWorkspace(); error = e } }
+            catch (e: Exception) { if (repository === repo) error = e }
         }
     }
     fun resetConversation(id: String, idle: Boolean = false, clearNeeds: Boolean = false) =
@@ -2140,8 +2216,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val repo = repository ?: return
         val client = repo.resources ?: return
         val key = session to card.id
-        if (key in resourceJobs || book.sessions.find { it.id == session }?.messages
-                ?.singleOrNull { it.id == card.id }?.resource != card) return
+        if (key in resourceJobs || book.sessions.find { it.id == session }?.message(card.id)?.resource != card) return
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 block(client)
@@ -2170,10 +2245,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             currentCoroutineContext().ensureActive()
             if (newer.id != card.id || newer.rev <= card.rev || newer.kind != "transfer") return@resourceRequest
             fun replace(rows: List<Conversation>) = rows.map { row ->
-                if (row.id != session) row else row.copy(messages = row.messages.map { message ->
+                if (row.id != session) row else row.updateCards { message ->
                     if (message.id == card.id && message.resource?.kind == newer.kind && message.resource.rev < newer.rev)
                         message.copy(resource = newer) else message
-                })
+                }
             }
             book = book.copy(sessions = replace(book.sessions))
             workspace = workspace.copy(sessions = replace(workspace.sessions))
@@ -2183,9 +2258,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun settleDecision(sessionId: String, taskId: String, activityId: String, status: String) {
         if (taskId.isBlank() || activityId.isBlank()) return
         fun settle(rows: List<Conversation>) = rows.map { session ->
-            if (session.id != sessionId) session else session.copy(messages = session.messages.map { message ->
+            if (session.id != sessionId) session else session.updateCards { message ->
                 message.settleDecision(taskId, activityId, status)
-            })
+            }
         }
         val settled = settle(book.sessions)
         if (settled == book.sessions) return
@@ -2197,7 +2272,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal suspend fun refreshApproval(id: String, message: Message) {
         val repo = repository ?: return
         try {
-            val row = repo.conversationMessages(id).firstOrNull { it.id == message.id && it.decisionTaskId == message.decisionTaskId }
+            val row = repo.conversationHistory(id, through = message.id).messages.firstOrNull { it.id == message.id && it.decisionTaskId == message.decisionTaskId }
             if (repository === repo && row != null) settleDecision(id, row.decisionTaskId.orEmpty(), row.id, row.card_status.orEmpty())
         } catch (e: CancellationException) { throw e }
         catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
@@ -2207,7 +2282,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     internal fun answerApproval(id: String, message: Message, decision: String) {
         val repo = repository ?: return
-        val current = book.sessions.firstOrNull { it.id == id }?.messages?.firstOrNull { it.id == message.id } ?: return
+        val current = book.sessions.firstOrNull { it.id == id }?.message(message.id) ?: return
         if (id.isBlank() || current.question_card != message.question_card ||
             current.approvalState(approvalsOnline, current.id in approvalRequests) != ApprovalState.Pending) return
         approvalRequests += current.id
@@ -2231,14 +2306,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     fun submitWorkerDecision(sessionId: String, message: Message, optionId: String, customInput: String = "") {
         val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
-        if (!message.bound || session.messages.none { it.id == message.id && it.pendingWorkerDecision && it.question_card == message.question_card }) return
+        val current = session.message(message.id) ?: return
+        if (!message.bound || !current.pendingWorkerDecision || current.question_card != message.question_card) return
         mutate { submitWorkerDecision(sessionId, message, optionId, customInput) }
     }
     internal fun answerWorkspaceAction(repo: Repository?, sessionId: String, message: Message, choice: String) {
         if (repo == null || repository !== repo || sessionId != viewedConversation ||
             !message.pendingWorkspaceAction || message.id in workspaceActionsInFlight) return
         val session = book.sessions.singleOrNull { it.id == sessionId } ?: return
-        if (session.messages.singleOrNull { it.id == message.id } != message) return
+        if (session.message(message.id) != message) return
         val card = message.question_card ?: return
         val action = card.workspace_action ?: return
         val key = action.proposal_id to card.revision
@@ -2924,7 +3000,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     private fun attachmentSession(attachment: Attachment): String? =
-        book.sessions.firstOrNull { session -> session.messages.any { message -> message.attachments.any { it.id == attachment.id } } }?.id
+        book.sessions.firstOrNull { session -> session.visibleMessages.any { message -> message.attachments.any { it.id == attachment.id } } }?.id
             ?: outbox.rows.firstOrNull { turn -> turn.attachments.any { it.id == attachment.id } }?.id
             ?: attachmentDrafts.entries.firstOrNull { (_, entries) -> entries.any { it.attachment?.id == attachment.id } }?.key
     suspend fun attachmentBytes(attachment: Attachment): ByteArray? {
@@ -3003,10 +3079,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val base = current ?: checkNotNull(sessionDraft(turn.target)?.let { projection ?: it.render() })
         check(turn.admit(message))
         val liveTurn = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
-        val summary = projection?.takeUnless { current != null && current.updatedAt > it.updatedAt } ?: base
+        val stale = projection != null && projection.olderReceiptThan(base)
+        val summary = projection?.takeUnless { stale } ?: base
         val known = base.messages.any { it.id == message.id || it.role == "user" && it.clientMessageId == turn.key }
-        val stale = projection != null && base.updatedAt > projection.updatedAt
         val used = if (known || stale && message.status == "queued") base else base.copy(
+            revision = summary.revision, turnRevision = summary.turnRevision, updatedAt = summary.updatedAt,
             runtimeActivity = summary.runtimeActivity,
             needsYou = summary.needsYou,
             messages = base.messages.withReceipt(message),
@@ -3230,7 +3307,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private fun receiveRuntimeActivity(event: WorkspaceEvent) {
         val activity = event.runtimeActivity ?: return
         book = book.copy(sessions = book.sessions.map {
-            if (it.id == event.resourceId) it.copy(runtimeActivity = activity) else it
+            if (it.id == event.resourceId && it.revision == null) it.copy(runtimeActivity = activity) else it
         })
     }
 
@@ -3244,15 +3321,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val live = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
             if (live != null && live != observed.activeTurnId) return@withLock
             if (current.activeTurnId != null && current.activeTurnId != observed.activeTurnId) return@withLock
-            if (runCatching { java.time.Instant.parse(current.updatedAt) > java.time.Instant.parse(summary.updatedAt) }
-                    .getOrDefault(false)) return@withLock
+            if (summary.olderReceiptThan(current)) return@withLock
             if (summary.activeTurnId == null) liveChatStreams = liveChatStreams.retire(id)
             val stopped = all && summary.runtimeActivity?.running == false
             val messages = summary.messages.ifEmpty {
                 current.messages.filterNot { stopped && it.role == "user" && it.status == "queued" }
             }
             book = book.copy(sessions = book.sessions.map {
-                if (it.id == id) summary.copy(messages = messages, beforeCursor = it.beforeCursor).mergeTopicState(it).mergeResources(it) else it
+                if (it.id == id) summary.copy(messages = messages, beforeCursor = it.beforeCursor, window = it.window).mergeTopicState(it).mergeResources(it) else it
             })
         }
 
@@ -3278,7 +3354,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         chatControl(sessionId, messageId) { repo -> repo.interruptQueuedMessage(sessionId, messageId) }
 
     fun retryMessage(sessionId: String, messageId: String) = chatControl(sessionId, messageId) { repo ->
-        if (book.sessions.find { it.id == sessionId && it.topicStatus != "archived" }?.messages?.any { it.id == messageId && it.allowsRetry } == true)
+        if (book.sessions.find { it.id == sessionId && it.topicStatus != "archived" }?.message(messageId)?.allowsRetry == true)
             repo.retryMessage(sessionId, messageId)
     }
     override fun onCleared() {

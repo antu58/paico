@@ -107,7 +107,7 @@ internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
                             { draft = chosen.copy(model = it, thinking = "") }, mark = { agentModelMark(chosen.engine, it) })
                         if (levels.isNotEmpty()) Choice(model.t("思考", "Thinking"), chosen.thinking,
                             listOf("" to model.t("选择强度", "Choose effort")) +
-                                thinkingOptions(model.display.english()).filter { it.first in levels },
+                                declaredLevels(levels).map { it to thinkingLabel(it, en) },
                             { draft = chosen.copy(thinking = it) }, optionEnabled = { it.isNotEmpty() })
                     }
                 }

@@ -134,7 +134,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
 
-模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 映射为 `xhigh`。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，使用 `--print=<prompt>`。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
+模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 仅在模型目录声明支持时可选，普通执行、恢复和原生审批均原样传递。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，使用 `--print=<prompt>`。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
 
 ## 第三方工具
 

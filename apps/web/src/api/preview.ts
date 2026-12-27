@@ -5,7 +5,7 @@ import { nodeDisplayName, aliasValidationError } from "./nodeNames";
 import { RemoteRequestError } from "./remote";
 import { hasPendingCard, needsAttention } from "./attention";
 import { publicWorkspace } from "./publicWorkspace";
-import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, skillScope, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type Agent, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
+import { type Action, type Bot, type Task, type TaskActivity, type Collaboration, type Attachment, type AttachmentContext, type SkiffApi, type Session, type Skill, skillScope, type RecommendedSkill, type Workspace, type Message, type ActiveChatStream, type SendMessage, isWorkerCancellation, type AgentKind, type ScheduledTask, type UserProfile, maxLocalFiles, now, uid } from "./models";
 import { sha256 as hashSha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -22,7 +22,7 @@ import {
 import { previewAttachmentIds, previewBlobStore, releasePreviewAttachments, type PreviewWorkspace } from "./previewAttachments";
 import { attachmentErrorMessage, imageMimeTypes, maxAttachmentBytes, maxMessageAttachments, maxMessageImageBytes } from "./attachments";
 import {canonicalAvatarId, jellyImage, ellaAvatarId, mascotAvatars, unusedAvatar} from "./avatars";
-import {previewAgentProbes, supportedAgents} from "./agentModels";
+import {previewAgentProbes, supportedAgents, supportedLevels} from "./agentModels";
 import { previewSeed, previewRecommendedSkills, previewReferenceContent, nextPreviewRun } from "./seed";
 import { validWorkspaceAction } from "./workspaceAction";
 import { validTopicTitle } from "./topics";
@@ -32,11 +32,7 @@ import { executionIntent, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
 import { parsePaiCreationMessage } from "./paiCreation";
-const thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const supportedEngine = (value: string) => supportedAgents.some(({engine}) => engine === value);
-const retainDefault = (node: Workspace["nodes"][number], agents: Agent[]) =>
-  node.default_worker_engine && agents.some(a => a.kind === node.default_worker_engine && a.enabled)
-    ? node.default_worker_engine : null;
 function upsert<T>(list: T[], value: T, id: keyof T): T[] {
   return list.some((x) => x[id] === value[id])
     ? list.map((x) => (x[id] === value[id] ? value : x))
@@ -217,7 +213,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {
         ...s,
         sessions: s.sessions.map((x) =>
-          x.session_id === a.session_id
+          x.session_id === a.session_id && (a.through_revision===undefined || a.through_revision===x.revision)
             ? {
                 ...x,
                 unread_count: 0,
@@ -381,8 +377,11 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       if(!session||!bot||!session.needs_you||!route)throw Error("无待确认任务");
       if(a.confirm===false)return cancelCard(s,session.session_id,pending!.message_id,"已取消提交任务。");
       const node=a.node_id||route.node_id;
-      const ready=previewRoute(s,bot,node);
-      if(ready.status!=="ready"){
+      const ready=previewRoute(s,bot,route.status==="ready" ? route.node_id : node);
+      const matches=route.status==="ready"
+        ? route.node_id===node && route.engine===ready.engine && route.model===ready.model && route.thinking===ready.thinking
+        : route.options?.some(o=>o.id===node && o.online && o.engines.length===1 && o.engines[0]===ready.engine);
+      if(ready.status!=="ready" || !matches){
         const replacement = uid("msg");
         const timestamp=now();
         return {...s,sessions:s.sessions.map(x=>x.session_id===session.session_id?{...x,needs_you:true,status:"idle",last_message_at:timestamp,updated_at:timestamp,last_message_preview:ready.message,messages:[...x.messages.map(m=>m===pending?{...m,card_status:"expired" as const}:m),{message_id:replacement,role:"assistant",content:ready.message,created_at:timestamp,execution_route:{...ready,task_id:a.task_id,activity_id:replacement}}]}:x)};
@@ -435,24 +434,27 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const node=editableDevice(a.node_id);
       if(a.engine && !node.agents.some(agent=>agent.kind===a.engine&&agent.enabled))
         throw Error("请选择该设备已启用的 Agent");
-      return {...s,nodes:s.nodes.map(n=>n===node?{...n,default_worker_engine:a.engine}:n)};
+      return {...s,nodes:s.nodes.map(n=>n===node?{...n,default_worker_engine:a.engine,worker_selection_required:!a.engine}:n)};
     }
     case "node.agent.enable": {
       const node=editableDevice(a.node_id);
       const existing=node.agents.find(agent=>agent.kind===a.engine);
       const agents=existing?node.agents.map(agent=>agent===existing?{...agent,enabled:a.enabled}:agent):a.enabled?[...node.agents,{agent_id:uid("agent"),kind:a.engine,enabled:true}]:node.agents;
-      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
+      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents}:n)};
     }
     case "node.agent.save": {
       const node=editableDevice(a.node_id);
-      if (!thinkingLevels.includes(a.agent.thinking||"")) throw Error("思考强度无效");
+      const probe=node.agent_probes?.find(p=>p.engine===a.agent.kind);
+      const model=probe?.models?.find(m=>m.id===(a.agent.model || probe.default_model));
+      if(a.agent.model && !model)throw Error("模型不可用，请重新选择");
+      if(a.agent.thinking && !supportedLevels(model).includes(a.agent.thinking))throw Error("该模型不支持此思考强度");
       const agents=upsert(node.agents,a.agent,"agent_id");
-      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
+      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents}:n)};
     }
     case "node.agent.delete": {
       const node=editableDevice(a.node_id);
       const agents=node.agents.filter(x=>x.agent_id!==a.agent_id);
-      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents,default_worker_engine:retainDefault(n,agents)}:n)};
+      return {...s,nodes:s.nodes.map(n=>n===node?{...n,agents}:n)};
     }
     case "session.retry": {
       const session=s.sessions.find(x=>x.session_id===a.session_id),message=session?.messages.find(m=>m.message_id===a.message_id&&m.status==="failed");
@@ -567,9 +569,11 @@ export function createPreviewApi(
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
             const agents = node.type==="cloud" ? [] : node.agents.filter(agent => supportedEngine(agent.kind));
+            const selected=node.type!=="cloud" && node.default_worker_engine && supportedEngine(node.default_worker_engine) ? node.default_worker_engine : null;
             return {
               ...example, ...node,
-              default_worker_engine: retainDefault(node, agents),
+              default_worker_engine:selected,
+              worker_selection_required:node.worker_selection_required || !!node.default_worker_engine && !selected,
               agent_probes: node.type==="cloud" ? [] : (node.agent_probes ?? (node.supports_agents ? previewAgentProbes : undefined))?.filter(probe => supportedEngine(probe.engine)),
               agents: agents.map(agent=>{
                 const quota=example?.agents.find(a=>a.agent_id===agent.agent_id&&a.kind===agent.kind)?.quota;

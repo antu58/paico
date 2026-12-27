@@ -6,7 +6,7 @@ func TestNormalizeAgyPreference(t *testing.T) {
 	p := AgentProbeStatus{Engine: "agy", Models: []AgentModelCapability{
 		{ID: "gemini-4-neon", SupportedThinkingLevels: []string{"low", "high"}},
 		{ID: "gemini-pro-orchestrator-high"},
-		{ID: "gpt-fixture", SupportedThinkingLevels: AgentThinkingLevels("agy")},
+		{ID: "gpt-fixture", SupportedThinkingLevels: AgyVariantLevels()},
 		{ID: "other", SupportedThinkingLevels: []string{"low", "high"}},
 		{ID: "other-high", SupportedThinkingLevels: []string{"high"}},
 	}}

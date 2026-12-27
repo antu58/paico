@@ -38,7 +38,12 @@ struct AgentModelCatalog {
         var is_default: Bool? = nil
         var supported_thinking_levels: [String]? = nil
         var default_thinking: String? = nil
-        var levels: [String] { (supported_thinking_levels ?? []).filter { NodeAgent.thinkingLevels.contains($0) && !$0.isEmpty } }
+        var levels: [String] { NodeAgent.declaredLevels(supported_thinking_levels ?? []) }
+        func supports(_ level: String?) -> Bool {
+            let values = levels
+            if values.isEmpty { return (supported_thinking_levels ?? []).isEmpty && (level ?? "").isEmpty }
+            return values.contains(level ?? "")
+        }
         func resolvedThinking(_ previous: String?, fallback: String? = nil) -> String {
             if let previous, levels.contains(previous) { return previous }
             if let default_thinking, levels.contains(default_thinking) { return default_thinking }
@@ -56,7 +61,9 @@ struct AgentModelCatalog {
         let selected = configured == nil ? effectiveDefault : models.first { $0.id == configured }
         guard let selected else { return updated }
         updated.model = selected.id
-        updated.thinking = selected.resolvedThinking(agent.thinking, fallback: default_thinking)
+        if (agent.thinking ?? "").isEmpty {
+            updated.thinking = selected.resolvedThinking(nil, fallback: default_thinking)
+        }
         return updated
     }
 }
@@ -337,6 +344,7 @@ struct Node: Codable, Identifiable, Equatable {
     var kind: String? = nil
     var metrics: NodeMetrics? = nil
     var default_worker_engine: String? = nil
+    var worker_selection_required: Bool? = nil
     var ephemeral: Bool? = nil
     var agent_probes: [AgentProbe]? = nil
     var tools: [DeviceTool]? = nil
@@ -344,7 +352,7 @@ struct Node: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, accepting_work, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
-        case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
+        case kind, metrics, default_worker_engine, worker_selection_required, ephemeral, agent_probes, tools
         case osVersion = "os_version"
         case node_update, update_status
     }
@@ -374,9 +382,11 @@ struct Node: Codable, Identifiable, Equatable {
     var visibleAgents: [NodeAgent] { registeredAgents.filter(\.enabled) }
     var defaultWorkerCandidates: [NodeAgent] { visibleAgents }
     var readyWorkerEngine: String? {
-        let ready = engines.filter { AgentProbe.supportedEngines.contains($0) }
-        if let preferred = default_worker_engine, ready.contains(preferred) { return preferred }
-        return ready.count == 1 ? ready.first : nil
+        let ready = visibleAgents.filter { $0.ready && engines.contains($0.engine) }
+        if let preferred = default_worker_engine {
+            return ready.contains { $0.engine == preferred } ? preferred : nil
+        }
+        return worker_selection_required != true && ready.count == 1 ? ready[0].engine : nil
     }
     func probe(_ engine: String) -> AgentProbe? { agent_probes?.first { $0.engine == engine } }
     func availability(_ engine: String) -> AgentProbe.Availability { probe(engine)?.availability ?? .notInstalled }
@@ -538,7 +548,19 @@ struct NodeAgent: Codable, Identifiable, Equatable {
         result["engine"] = engine; result["name"] = name; result["enabled"] = enabled
         return result
     }
-    static let thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    static func validLevel(_ key: String) -> Bool {
+        key.utf8.count <= 32 && key.wholeMatch(of: #/[a-z][a-z0-9_-]{0,31}/#) != nil
+    }
+
+    static func declaredLevels(_ ids: [String]) -> [String] {
+        var levels = [String]()
+        for key in ids where validLevel(key) && !levels.contains(key) {
+            levels.append(key)
+            if levels.count == 32 { break }
+        }
+        return levels
+    }
+
     static func thinkingLabel(_ value: String, chinese: Bool) -> String {
         switch value {
         case "off": chinese ? "关闭" : "Off"
@@ -548,7 +570,9 @@ struct NodeAgent: Codable, Identifiable, Equatable {
         case "high": chinese ? "高" : "High"
         case "xhigh": chinese ? "极高" : "Extra High"
         case "max": chinese ? "最大" : "Max"
-        default: ""
+        case "ultra": chinese ? "超高" : "Ultra"
+        case "persistent": chinese ? "持续" : "Persistent"
+        default: validLevel(value) ? value : ""
         }
     }
 }
@@ -874,6 +898,16 @@ struct TaskActivity: Codable, Identifiable, Equatable {
     var expires_at: String?
     var revision: Int?
     var decision_id: String?
+    var task_epoch: Int?
+    var source_bot_id: String?
+    var source_bot_name: String?
+    var reply_to_card_id: String?
+
+    func current(in task: WorkspaceTask) -> Bool { task_epoch == nil || task_epoch == task.epoch }
+    func reviewable(in task: WorkspaceTask) -> Bool {
+        current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+            !(bot_id ?? "").isEmpty && !(session_id ?? "").isEmpty && id != task.id
+    }
     var uniqueKey: String { activity_type + ":" + (activity_id ?? id) }
     var isActive: Bool { ["queued", "running", "waiting_user", "needs-you"].contains(status) }
 
@@ -892,6 +926,10 @@ struct TaskActivity: Codable, Identifiable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         message_id = try c.decodeIfPresent(String.self, forKey: .message_id)
         action_title = try c.decodeIfPresent(String.self, forKey: .action_title)
+        task_epoch = try c.decodeIfPresent(Int.self, forKey: .task_epoch)
+        source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
+        source_bot_name = try c.decodeIfPresent(String.self, forKey: .source_bot_name)
+        reply_to_card_id = try c.decodeIfPresent(String.self, forKey: .reply_to_card_id)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -943,6 +981,7 @@ struct WorkspaceTask: Codable, Identifiable, Equatable {
         return note
     }
     var isActive: Bool { status != "done" && status != "canceled" }
+    var reviews: [TaskActivity] { activities.filter { $0.reviewable(in: self) } }
     var isPlanned: Bool { status == "planned" }
     var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }
     func matches(_ query: String) -> Bool {
@@ -996,7 +1035,9 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
     func includes(_ task: WorkspaceTask) -> Bool {
         if self == .open { return task.isActive }
-        if task.status == "blocked" { return self == .needsYou }
+        if task.status == "blocked" || (task.isActive && task.activities.contains { $0.reviewable(in: task) }) {
+            return self == .needsYou
+        }
         return task.status == rawValue
     }
 
@@ -1008,7 +1049,7 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
 extension Array where Element == WorkspaceTask {
     var planQueue: [WorkspaceTask] {
-        filter(\.isPlanned).sorted {
+        filter { TaskFilter.planned.includes($0) }.sorted {
             (Conversation.parseDate($0.created_at), $0.id) < (Conversation.parseDate($1.created_at), $1.id)
         }
     }
@@ -1529,6 +1570,12 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     var need_callback: Bool; var attachments: [FileRef]?
     var reason: String?
     var output_report_id: String?
+    var model, thinking: String?
+    func executionLabel(chinese: Bool) -> String? {
+        guard let model, !model.isEmpty else { return nil }
+        guard let thinking, !thinking.isEmpty else { return model }
+        return model + " · " + NodeAgent.thinkingLabel(thinking, chinese: chinese)
+    }
     var title: String?
     var from_bot_id: String?
     var to_bot_id: String?
@@ -1589,7 +1636,7 @@ struct ReplyTarget: Codable, Equatable {
     }
 
     func source(in session: Conversation) -> ChatMessage? {
-        guard let row = session.history.byID[id], row.replyTarget == self else { return nil }
+        guard let row = session.message(id), row.replyTarget == self else { return nil }
         return row
     }
 }
@@ -1654,6 +1701,8 @@ struct TranscriptRow: Decodable {
 }
 
 struct ChatMessage: Codable, Identifiable, Equatable {
+    var position: Int?
+    var thinking_ms: Int?
     var topic_split: TopicSplit?
     var topic_context: TopicContext?
     var topic_message: TopicMessage?
@@ -1747,20 +1796,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
               (activity_turn_id ?? "").isEmpty else { return false }
         return (turn != nil && turn_id == turn) || (owner != nil && reply_to_message_id == owner) || id == messageID
     }
-    fileprivate var timelineMicros: Int64 {
-        guard let raw = created_at else { return 0 }
-        // Older Foundation parsers round fractions to milliseconds. Parse the
-        // offset-aware whole second separately and truncate to PostgreSQL precision.
-        var seconds = raw
-        var micros: Int64 = 0
-        if let dot = raw.firstIndex(of: ".") {
-            let digits = raw[raw.index(after: dot)...].prefix(while: \.isNumber)
-            micros = Int64((digits + "000000").prefix(6)) ?? 0
-            seconds.removeSubrange(dot..<digits.endIndex)
-        }
-        guard let instant = try? Date.ISO8601FormatStyle().parse(seconds) else { return 0 }
-        return Int64(instant.timeIntervalSince1970) * 1_000_000 + micros
-    }
+    fileprivate var timelineMicros: Int64 { Conversation.timestampMicros(created_at) }
     var timestamp: Date? {
         guard !system, let created_at, !created_at.isEmpty else { return nil }
         // Avoid creating an ISO8601DateFormatter for each row on every chat update.
@@ -1773,7 +1809,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
 }
 extension Array where Element == ChatMessage {
-    fileprivate func validatingNotices(in sessionID: String) -> [ChatMessage] {
+    func validatingNotices(in sessionID: String) -> [ChatMessage] {
         guard contains(where: { $0.isSystemNotice || ($0.system && $0.content.isEmpty) }) else { return self }
         var seen = Set<String>()
         return compactMap { row in
@@ -1789,6 +1825,7 @@ extension Array where Element == ChatMessage {
             notice.session_id = sessionID
             notice.status = "sent"
             notice.created_at = row.created_at
+            notice.position = row.position
             notice.memory_update = row.memory_update
             if row.memory_update == nil { notice.context_compaction = row.context_compaction }
             return notice
@@ -1844,7 +1881,7 @@ final class ChatHistory: Equatable {
         return (quote.message_id, row)
     }, uniquingKeysWith: { first, _ in first })
     lazy var blocking = Set(messages.filter {
-        $0.pendingCard || ($0.activity_turn_id != nil && $0.role == "assistant" && $0.question_card == nil &&
+        $0.pendingCard || $0.task_card?.kind == "request" || ($0.activity_turn_id != nil && $0.role == "assistant" && $0.question_card == nil &&
             $0.task_card == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }.flatMap { [$0.turn_id, $0.activity_turn_id].compactMap { $0 } })
     private lazy var completed: Set<String> = {
@@ -1875,11 +1912,15 @@ final class ChatHistory: Equatable {
         var seen = Set<String>()
         var keys = Set<String>()
         var updateTimes = Set<Int64>()
-        let rows = messages.filter {
+        let visible = messages.filter {
             guard seen.insert($0.id).inserted, !$0.system || $0.engine_switch == nil else { return false }
             if $0.user, let key = $0.client_message_id, !key.isEmpty { return keys.insert(key).inserted }
             return true
-        }.map { row in
+        }
+        if visible.allSatisfy({ ($0.position ?? 0) > 0 }) {
+            return visible.sorted { ($0.position ?? 0) < ($1.position ?? 0) }
+        }
+        let rows = visible.map { row in
             let micros = row.timelineMicros
             if row.isSystemNotice { updateTimes.insert(micros) }
             return (row, micros)
@@ -1899,6 +1940,10 @@ final class ChatHistory: Equatable {
     }
     private func arrange(_ live: ChatMessage?) -> [ChatMessage] {
         var rows = ordered
+        if rows.allSatisfy({ ($0.position ?? 0) > 0 }) {
+            if let live, live.turn_id.map({ persisted($0) }) != true { rows.append(live) }
+            return rows
+        }
         var users: [String: Int] = [:], turns: [String: Int] = [:], nextUser: [Int: Int] = [:]
         var previous: Int?
         for (index, row) in rows.enumerated() where row.user {
@@ -1941,6 +1986,35 @@ final class ChatHistory: Equatable {
 }
 
 struct Conversation: Codable, Identifiable, Equatable {
+    var revision: Int?
+    var turn_revision: Int?
+    // A historical window never displaces the live tail or its pending cards.
+    struct Window: Equatable {
+        let history: ChatHistory
+        let before: String?
+        let after: String?
+    }
+    var window: Window?
+    var visibleHistory: ChatHistory { window?.history ?? history }
+    var olderCursor: String? { window == nil ? next_before_cursor : window?.before }
+    func message(_ key: String) -> ChatMessage? { history.byID[key] ?? window?.history.byID[key] }
+    // A settled card may be visible in both the original page and the live tail.
+    mutating func updateCards(_ change: (inout [ChatMessage]) -> Void) {
+        var latest = messages
+        change(&latest)
+        if latest != messages { messages = latest }
+        if let page = window {
+            var copy = page.history.messages
+            change(&copy)
+            if copy != page.history.messages {
+                window = Window(history: ChatHistory(copy), before: page.before, after: page.after)
+            }
+        }
+    }
+    func older(than prior: Conversation) -> Bool {
+        guard id == prior.id, bot_id == prior.bot_id, let saved = prior.revision else { return false }
+        return (revision ?? -1) < saved
+    }
     var is_main: Bool?
     var topic_status: String?
     var user_id: String?
@@ -1985,9 +2059,10 @@ struct Conversation: Codable, Identifiable, Equatable {
         messages.filter { $0.pendingCard && $0.workerDecision == nil && $0.workspaceAction == nil }
     }
     func pendingDecision(_ messageID: String?, kind: String) -> ChatMessage? {
-        let candidates = pendingStandardCards.filter {
-            ($0.execution_route != nil ? "execution-route" : $0.question_card?.kind) == kind &&
-            (messageID == nil || $0.id == messageID)
+        let cards = messageID.map { [message($0)].compactMap { $0 } } ?? messages
+        let candidates = cards.filter {
+            $0.pendingCard && $0.workerDecision == nil && $0.workspaceAction == nil &&
+            ($0.execution_route != nil ? "execution-route" : $0.question_card?.kind) == kind
         }
         guard candidates.count == 1 else { return nil }
         return candidates.first
@@ -2039,8 +2114,11 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     func displayTitle(chinese: Bool) -> String {
         if is_main == true { return chinese ? "主会话" : "Main" }
-        if topic_status != nil { return title }
-        return title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            (topic_status == nil && (title == "新会话" || title == "New conversation")) {
+            return chinese ? "新会话" : "New conversation"
+        }
+        return title
     }
     var unread: Bool { unread_count > 0 }
     var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
@@ -2056,7 +2134,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
+        case revision, turn_revision, is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -2064,6 +2142,8 @@ struct Conversation: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         bot_id = try c.decode(String.self, forKey: .bot_id)
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision)
+        turn_revision = try c.decodeIfPresent(Int.self, forKey: .turn_revision)
         is_main = try? c.decodeIfPresent(Bool.self, forKey: .is_main)
         topic_status = try? c.decodeIfPresent(String.self, forKey: .topic_status)
         user_id = try c.decodeIfPresent(String.self, forKey: .user_id)
@@ -2106,12 +2186,26 @@ struct Conversation: Codable, Identifiable, Equatable {
         guard let value = raw else { return .distantPast }
         return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains(".")).parse(value)) ?? .distantPast
     }
-    static func ordered(_ list: [Self]) -> [Self] {
+    fileprivate static func timestampMicros(_ raw: String?) -> Int64 {
+        guard let raw else { return 0 }
+        // Older Foundation parsers round fractions to milliseconds. Parse the
+        // offset-aware whole second separately and truncate to PostgreSQL precision.
+        var seconds = raw
+        var micros: Int64 = 0
+        if let dot = raw.firstIndex(of: ".") {
+            let digits = raw[raw.index(after: dot)...].prefix(while: \.isNumber)
+            micros = Int64((digits + "000000").prefix(6)) ?? 0
+            seconds.removeSubrange(dot..<digits.endIndex)
+        }
+        guard let instant = try? Date.ISO8601FormatStyle().parse(seconds) else { return 0 }
+        return Int64(instant.timeIntervalSince1970) * 1_000_000 + micros
+    }
+    static func ordered(_ list: [Self], byPriority: Bool = true) -> [Self] {
         guard list.count > 1 else { return list }
-        return list.map { (row: $0, date: $0.lastMessageDate) }.sorted {
+        return list.map { (row: $0, date: timestampMicros($0.last_message_at ?? $0.updated_at ?? $0.created_at)) }.sorted {
             let a = $0.row, b = $1.row
-            if a.priority != b.priority { return a.priority < b.priority }
-            if a.needs_you && a.unread != b.unread { return a.unread }
+            if byPriority, a.priority != b.priority { return a.priority < b.priority }
+            if byPriority, a.needs_you && a.unread != b.unread { return a.unread }
             if $0.date != $1.date { return $0.date > $1.date }
             return a.id < b.id
         }.map(\.row)
@@ -2131,7 +2225,9 @@ struct Conversation: Codable, Identifiable, Equatable {
         if let needsYou { needs_you = needsYou }
     }
     mutating func applyMessageChanges(to previous: Conversation?) {
+        if let previous, older(than: previous) { self = previous; return }
         guard let ids = changed_message_ids else { return }
+        window = previous?.window
         changed_message_ids = nil
         next_before_cursor = previous?.next_before_cursor
         history_pending = previous == nil || previous?.history_pending == true ? true : nil
@@ -2144,17 +2240,22 @@ struct Conversation: Codable, Identifiable, Equatable {
         let changed = Set(ids)
         let incoming = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var remaining = Set(incoming.keys)
-        let retained = old.compactMap { message -> ChatMessage? in
+        func edited(_ message: ChatMessage) -> ChatMessage? {
             guard changed.contains(message.id) else { return message }
             remaining.remove(message.id)
             let update = incoming[message.id]
             return message.status == "sent" && update?.status == "queued" ? message : update
         }
-        messages = retained + messages.filter { remaining.contains($0.id) }
+        if let oldWindow = window {
+            window = Window(history: ChatHistory(oldWindow.history.messages.compactMap(edited)),
+                            before: oldWindow.before, after: oldWindow.after)
+        }
+        let retained = old.compactMap(edited)
+        messages = retained + messages.filter { remaining.contains($0.id) && changed.contains($0.id) }
     }
 
     var waitingQueue: [ChatMessage] { history.waitingQueue }
-    func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] { history.timeline(live) }
+    func messagesWithLiveReply(_ live: ChatMessage?) -> [ChatMessage] { visibleHistory.timeline(window == nil ? live : nil) }
 
     mutating func markRead() { unread_count = 0; last_read_at = Self.now() }
     mutating func receive(_ text: String, isVisible: Bool) {
@@ -2170,6 +2271,7 @@ struct Conversation: Codable, Identifiable, Equatable {
 struct ItemsPage<T: Decodable>: Decodable {
     var items: [T]
     var next_before_cursor: String? = nil
+    var next_after_cursor: String? = nil
     var draft_attachments: [Attachment]? = nil
 }
 struct BotDetails: Equatable {

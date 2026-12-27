@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -21,12 +20,4 @@ func normalizePreferenceRow(row map[string]json.RawMessage, p protocol.AgentProb
 	if m != model || t != thinking {
 		row[prefix+"model"], row[prefix+"thinking"] = mustJSON(m), mustJSON(t)
 	}
-}
-
-func normalizeNodePreference(ctx context.Context, q querier, user, node, engine, model, thinking string) (string, string) {
-	if engine != "agy" {
-		return model, thinking
-	}
-	p, _, _ := agentProbeFor(ctx, q, user, node, engine)
-	return protocol.NormalizeAgyPreference(p, model, thinking)
 }

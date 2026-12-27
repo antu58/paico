@@ -1145,6 +1145,7 @@ class HostFlowUiTest {
                     rows("bots").singleOrNull()?.apply {
                         addProperty("name", name)
                         addProperty("setup_status", setup)
+                        addProperty("memory_updated_at", "2026-04-07T12:30:00Z")
                         if (setup == "failed") addProperty("setup_error", "设备存储空间不足")
                         add("effective_chat_model", json("provider" to "Example", "model" to "Orbit 1",
                             "reasoning_effort" to "high", "speed" to "fast", "inherited" to true, "inherited_from" to "device"))
@@ -1156,7 +1157,7 @@ class HostFlowUiTest {
                 else -> preview.request(path, method, body)
             }
         }
-        val model = restoredModel(endpoint, HostExtensions(memorySummary = { json("updated_at" to "2026-04-07T12:30:00Z") }))
+        val model = restoredModel(endpoint)
         render(model) { AuthStateContent(model) }
         connect()
         fun tag(key: String) = compose.onNodeWithTag(key)
@@ -1258,7 +1259,7 @@ class HostFlowUiTest {
         val session = snapshot.obj("onboarding")!!.str("first_session_id")
         val node = snapshot.rows("nodes").single()
         val initial = ModelSelection("openai", "gpt-6.3-astra", "medium", "standard", "codex")
-        val option = ModelOption("openai", "OpenAI", initial.model, initial.model, listOf("medium","high"),
+        val option = ModelOption("openai", "OpenAI", initial.model, initial.model, listOf("medium","high","ultra","persistent","next_v1","next_v2"),
             listOf("priority","fast","standard"), true, true, "codex")
         val choices = listOf(option, ModelOption("google", "Google", "neon", "Neon", listOf("high"), emptyList(), true, true, "agy"))
         node.add("model_catalog", gson.toJsonTree(choices))
@@ -1274,16 +1275,17 @@ class HostFlowUiTest {
         resolve(initial, true)
         snapshot.add("sessions", gson.toJsonTree(listOf(Conversation(session, id, "Notes").wire())))
         val preview = PreviewEndpoint(false)
-        val writes = mutableListOf<ModelSelection>()
+        val writes = mutableListOf<ModelSelection?>()
         val endpoint = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when (path.substringBefore('?')) {
                 "/api/v1/workspace", "/api/v1/workspace/delta" -> snapshot.deepCopy()
                 "/api/v1/bots/$id" -> {
                     check(method == "PATCH")
-                    val choice = requireNotNull(body?.selection("chat_model"))
+                    check(body?.has("chat_model") == true)
+                    val choice = body?.selection("chat_model")
                     writes += choice
-                    bot.add("chat_model", choice.wire())
-                    resolve(choice, false)
+                    bot.add("chat_model", choice?.wire() ?: com.google.gson.JsonNull.INSTANCE)
+                    if (choice == null) resolve(initial, true) else resolve(choice, false)
                     bot.deepCopy()
                 }
                 "/api/v1/bots/$id/connectors" -> com.google.gson.JsonArray()
@@ -1359,11 +1361,18 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel == null }
-        tag("host-chat").assertTextContains("No models available")
+        tag("host-chat").assertContentDescriptionEquals("Codex · " + initial.model + " · Unavailable")
         tag("host-chat").performClick()
         tag("model-agent").assertDoesNotExist()
         tag("model-save").assertIsNotEnabled()
+        tag("model-reset").performScrollTo()
+        shot("model-removed")
+        tag("model-reset").performClick()
         assertEquals(1, writes.size)
+        tag("model-save").assertIsEnabled().performClick()
+        compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value == initial }
+        assertEquals(listOf(changed, null), writes)
+        tag("host-chat").assertContentDescriptionEquals("Codex · " + initial.model)
     }
 
     @Test fun chatIdentity() {

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 var proxyEnvKeys = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
@@ -57,24 +59,12 @@ func validModelArg(model string) bool {
 	return len(model) <= 200 && !strings.HasPrefix(model, "-") && strings.IndexFunc(model, unicode.IsControl) == -1
 }
 
-func validThinking(thinking string) bool {
-	switch thinking {
-	case "off", "minimal", "low", "medium", "high", "xhigh", "max":
-		return true
-	default:
-		return false
-	}
-}
-
 func codexThinking(thinking string) string {
-	switch thinking {
-	case "off":
+	if thinking == "off" {
 		return "none"
-	case "max":
-		return "xhigh"
-	case "minimal", "low", "medium", "high", "xhigh":
-		return thinking
-	default:
-		return ""
 	}
+	if protocol.ValidThinkingLevel(thinking) {
+		return thinking
+	}
+	return ""
 }

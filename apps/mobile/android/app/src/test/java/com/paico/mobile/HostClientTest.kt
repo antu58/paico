@@ -188,8 +188,6 @@ class HostClientTest {
                 path == "/api/me" -> identity.toString()
                 path == "/api/v1/workspace" -> hostBody("complete").toString()
                 path == "/api/v1/workspace/delta" -> hostBody("resync").toString()
-                path == hostCase("memory").str("path") && it.requestHeaders.getFirst("Cache-Control") == "no-store" ->
-                    hostBody("memory").toString()
                 else -> ""
             }.toByteArray()
             it.responseHeaders.set("Content-Type", if (stream) "text/event-stream" else "application/json")
@@ -201,7 +199,7 @@ class HostClientTest {
             val client = client(Gateway("http://127.0.0.1:" + server.address.port))
             val repo = Repository(client.endpoint,"test").apply { hostClient = { client } }
             val initial = repo.load()
-            assertNull(client.sync.memoryLease(bot,null))
+            assertNull(client.sync.current)
             val seen = CompletableDeferred<Unit>()
             val stream = launch {
                 WorkspaceNotifications(client.endpoint as AuthClient,owner).subscribe(client.sync::connectionReady,
@@ -211,10 +209,9 @@ class HostClientTest {
             assertNull(client.sync.current)
             client.sync.connectionReady(true)
             repo.load(repo.load(initial))
-            val lease = client.sync.memoryLease(bot,null)!!
-            assertTrue(lease.content(client.endpoint.request(lease.path).asJsonObject).isNotBlank())
+            assertEquals("2026-12-22T03:00:00Z", client.sync.deviceDisplay?.memorySummary(bot)?.updatedAt)
             client.sync.connectionReady(false)
-            assertNull(client.sync.memoryLease(bot,null))
+            assertNull(client.sync.current)
         } finally { server.stop(0) }
     }
 

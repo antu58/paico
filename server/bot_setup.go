@@ -59,7 +59,7 @@ func (a *app) startSetup(w http.ResponseWriter, r *http.Request, i input, bot st
 				panic(hostError{"setup_not_failed", node, false})
 			}
 		}
-		h = a.hosts(ctx, t, p)[node]
+		h = a.hosts(ctx, t, p, node)[node]
 		if h == nil || !h.Owned {
 			panic(hostError{"HOST_NOT_FOUND", node, false})
 		}
@@ -127,7 +127,7 @@ func (a *app) runSetup(p actor, h *hostSnapshot, bot, attempt, name, purpose str
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p) && exists(ctx, t, "SELECT FROM bots WHERE user_id=$1 AND id=$2 AND setup_attempt=$3 AND setup_status='initializing' AND deleting_at IS NULL FOR UPDATE", p.UserID, bot, attempt), 409, "setup no longer active")
-		current := a.hosts(ctx, t, p)[h.NodeID]
+		current := a.hosts(ctx, t, p, h.NodeID)[h.NodeID]
 		require(current != nil && current.conn == h.conn && current.readyForBots(), 409, "host changed")
 		// A stale or untrusted host can only select IDs offered in this attempt and still eligible.
 		exec(ctx, t, `INSERT INTO bot_skills SELECT user_id,$2,id FROM skills WHERE `+personalPaiSkills+`

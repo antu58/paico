@@ -87,6 +87,9 @@ CREATE TABLE agent_nodes (
     CONSTRAINT agent_nodes_pkey PRIMARY KEY (user_id, id)
 );
 
+-- Clearing a choice requires reselection. Only a never-configured device can auto-select.
+ALTER TABLE agent_nodes ADD COLUMN worker_selection_required boolean NOT NULL DEFAULT false;
+
 CREATE TABLE node_agents (
     user_id text NOT NULL,
     node_id text NOT NULL,
@@ -103,7 +106,7 @@ CREATE TABLE node_agents (
     CONSTRAINT node_agents_engine_check CHECK (engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
-    CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
+    CONSTRAINT node_agents_thinking_check CHECK (thinking='' OR thinking COLLATE "C" ~ '^[a-z][a-z0-9_-]{0,31}$'),
     CONSTRAINT node_agents_pkey PRIMARY KEY (user_id, node_id, id),
     CONSTRAINT node_agents_user_id_node_id_engine_key UNIQUE (user_id, node_id, engine)
 );
@@ -293,6 +296,8 @@ CREATE TABLE bot_sessions (
     attachment_only boolean NOT NULL DEFAULT false,
     im_chat_type text,
     im_last_activity_at timestamptz,
+    revision bigint NOT NULL DEFAULT 1,
+    turn_revision bigint NOT NULL DEFAULT 0,
 
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
@@ -321,6 +326,7 @@ CREATE TABLE session_messages (
     engine_switch jsonb,
     history_audience text NOT NULL DEFAULT '',
     important boolean NOT NULL DEFAULT false,
+    position bigint NOT NULL,
     CONSTRAINT session_messages_attachment_count_check CHECK (((attachment_count >= 0) AND (attachment_count <= 5))),
     CONSTRAINT session_messages_interrupted_role_check CHECK ((NOT interrupted OR role = 'assistant')),
     CONSTRAINT session_messages_queue_check CHECK ((status <> 'queued' OR (role = 'user' AND turn_id IS NULL))),
@@ -433,6 +439,24 @@ CREATE INDEX card_origin ON task_cards(user_id,origin_session_id,status);
 CREATE INDEX card_branch ON task_cards(user_id,parent_id,status);
 CREATE INDEX card_budget ON task_cards(user_id,root_id);
 CREATE INDEX card_timeline ON task_cards(user_id,task_id,created_seq DESC);
+
+-- Only device callbacks issued together in one owner's turn share a wake.
+-- A later request on the same task remains independent, as does every grant.
+CREATE VIEW device_receipt_peers AS
+SELECT r.user_id,r.id AS receipt_id,peer.status AS execution_status,
+       other.id AS peer_id,other.status AS peer_status,other.created_seq>r.created_seq AS later
+FROM task_cards r
+JOIN task_cards src ON (src.user_id,src.id)=(r.user_id,r.reply_to_card_id)
+JOIN session_messages a ON (a.session_id,a.id)=(r.target_session_id,src.origin_message_id)
+JOIN task_cards peer ON (peer.user_id,peer.task_id,peer.task_epoch,peer.from_bot_id,peer.origin_session_id)=
+                        (r.user_id,r.task_id,r.task_epoch,r.to_bot_id,r.target_session_id)
+ AND peer.parent_id IS NOT DISTINCT FROM r.parent_id AND peer.origin=r.origin AND peer.grant_ref IS NULL
+ AND peer.to_kind='device' AND peer.need_callback AND peer.id<>src.id
+JOIN session_messages b ON (b.session_id,b.id)=(r.target_session_id,peer.origin_message_id)
+ AND b.queue_input->>'activity_turn_id'=a.queue_input->>'activity_turn_id'
+LEFT JOIN task_cards other ON (other.user_id,other.reply_to_card_id)=(peer.user_id,peer.id)
+WHERE r.kind='receipt' AND r.from_kind='device' AND r.status='pending'
+  AND r.origin='owner_workbench' AND r.grant_ref IS NULL;
 
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration_source FOREIGN KEY (user_id,source_bot_id)
     REFERENCES bots(user_id,id) ON DELETE SET NULL (source_bot_id);
@@ -736,10 +760,17 @@ CREATE TABLE workers (
     task_description text DEFAULT ''::text NOT NULL,
     started_at timestamptz,
     permission text NOT NULL DEFAULT '',
+    failure jsonb,
+    CONSTRAINT workers_failure_check CHECK (failure IS NULL OR (
+        status IN ('failed','canceled') AND jsonb_typeof(failure)='object'
+        AND failure ?& ARRAY['code','retryable','reason','suggested_action']
+        AND jsonb_typeof(failure->'retryable')='boolean'
+        AND jsonb_typeof(failure->'code')='string' AND jsonb_typeof(failure->'reason')='string'
+        AND jsonb_typeof(failure->'suggested_action')='string')),
     CONSTRAINT workers_pending_question_check CHECK ((status='waiting_user')=(pending_question_id IS NOT NULL) AND pending_question_id ~ '^[a-f0-9]{32}$'),
     CONSTRAINT workers_resume_history_check CHECK ((jsonb_typeof(resume_history) = 'array'::text)),
     CONSTRAINT workers_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'waiting_user'::text, 'succeeded'::text, 'failed'::text, 'canceled'::text]))),
-    CONSTRAINT workers_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
+    CONSTRAINT workers_thinking_check CHECK (thinking='' OR thinking COLLATE "C" ~ '^[a-z][a-z0-9_-]{0,31}$'),
     CONSTRAINT workers_pkey PRIMARY KEY (user_id, id)
 );
 
@@ -1150,15 +1181,6 @@ CREATE INDEX workers_session_status ON workers USING btree (user_id, session_id,
 
 -- Business invariants and transactionally committed events.
 
-CREATE FUNCTION clear_node_default_worker() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'DELETE' OR NEW.engine IS DISTINCT FROM OLD.engine OR NOT NEW.enabled THEN
-        UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL
-        WHERE user_id=OLD.user_id AND id=OLD.node_id AND default_worker_engine=OLD.engine;
-    END IF;
-    RETURN NULL;
-END $$;
-
 CREATE FUNCTION enqueue_attachment_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     row_data jsonb;
@@ -1231,7 +1253,7 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF row_data = before_row THEN RETURN NEW; END IF;
         -- Private housekeeping watermarks have no client-visible state.
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'im_chat_type' - 'im_last_activity_at' = before_row - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
+        IF TG_TABLE_NAME='bot_sessions' AND row_data - '{im_chat_type,im_last_activity_at,revision}'::text[] = before_row - '{im_chat_type,im_last_activity_at,revision}'::text[] THEN RETURN NEW; END IF;
     END IF;
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
@@ -1368,7 +1390,6 @@ $$;
 -- Triggers.
 
 CREATE TRIGGER bot_webhook_delivery_event AFTER INSERT OR UPDATE ON bot_webhook_deliveries FOR EACH ROW EXECUTE FUNCTION enqueue_bot_webhook_event();
-CREATE TRIGGER clear_node_default_worker AFTER DELETE OR UPDATE OF engine, enabled ON node_agents FOR EACH ROW EXECUTE FUNCTION clear_node_default_worker();
 CREATE TRIGGER connector_schedule_webhook AFTER INSERT OR UPDATE ON user_notifications FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER connector_worker_webhook AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER filter_workspace_event BEFORE INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION filter_workspace_event();
@@ -1479,6 +1500,14 @@ CREATE INDEX connector_inbox_delivery ON connector_inbox(user_id,connector_id,ex
 -- Native model turns retain the engine and directory generation admitted with
 -- their lease, even when the conversation changes its next-turn configuration.
 
+CREATE FUNCTION advance_session_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := OLD.revision + 1;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER advance_session_revision BEFORE UPDATE ON bot_sessions
+    FOR EACH ROW EXECUTE FUNCTION advance_session_revision();
+
 CREATE FUNCTION snapshot_chat_turn_engine() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.active_turn_id IS DISTINCT FROM OLD.active_turn_id THEN
@@ -1487,6 +1516,7 @@ BEGIN
             NEW.active_turn_engine := NULL;
             NEW.active_turn_generation := NULL;
         ELSE
+            NEW.turn_revision := NEW.revision;
             NEW.active_turn_engine := nullif(NEW.chat_engine, '');
             NEW.active_turn_generation := NEW.engine_generation;
             IF NEW.engine_handoff IS NOT NULL THEN
@@ -1770,7 +1800,20 @@ CREATE TRIGGER activate_session BEFORE UPDATE OF title,source_bot_id,connector_i
         (OLD.title,OLD.source_bot_id,OLD.connector_id)) EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT OR DELETE ON session_attachments FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON user_notifications FOR EACH ROW WHEN (NEW.resource_type='session') EXECUTE FUNCTION activate_session();
-CREATE TRIGGER activate_session AFTER INSERT ON session_messages FOR EACH ROW EXECUTE FUNCTION activate_session();
+-- Serialize entries on their own session, including ties in created_at.
+-- A queued input joins the conversation on claim. Edits retain their place.
+CREATE FUNCTION place_session_message() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='UPDATE' AND NOT (OLD.status='queued' AND NEW.status IN ('sent','sending')) THEN
+        RETURN NEW;
+    END IF;
+    UPDATE bot_sessions SET activated_at=coalesce(activated_at,now()),attachment_only=false
+        WHERE id=NEW.session_id RETURNING revision INTO NEW.position;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER place_session_message BEFORE INSERT OR UPDATE OF status ON session_messages
+    FOR EACH ROW EXECUTE FUNCTION place_session_message();
+CREATE UNIQUE INDEX session_message_position ON session_messages(session_id,position);
 CREATE TRIGGER activate_session AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();

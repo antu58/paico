@@ -201,7 +201,8 @@ extension AppState {
 
         pendingPush = nil; pushNavigationRevision += 1
         pushRetryTask?.cancel(); pushRetryTask = nil
-        pendingReadIDs.removeAll()
+        pendingReads.removeAll()
+        loadingHistory.removeAll()
         initialTransferRefresh?.cancel(); initialTransferRefresh = nil
         pushRegistrationToken = nil
         pushScope = nil; pushClient = nil; pushRegistration?.cancel(); pushRegistration = nil; pushSigningOut = false

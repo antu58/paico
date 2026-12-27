@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-
 	"path"
 	"slices"
 	"strconv"
@@ -68,8 +67,9 @@ type nodeConn struct {
 	steerSupported        bool
 	disconnected          bool
 	engines               map[string]bool
-	// Only the socket read loop accesses the previous explicit missing set.
-	missingWorkers []string
+	// The socket read loop owns both baselines for this generation.
+	catalogRevision string
+	missingWorkers  []string
 }
 
 func (n *nodeConn) send(m any) error {
@@ -217,7 +217,14 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
-		reportedEngines:       reported, registrationDone: make(chan struct{}),
+		reportedEngines:       reported,
+		registrationDone:      make(chan struct{}),
+		catalogRevision:       protocol.CatalogRevision(probes),
+	}
+	if n.resolveModels {
+		n.catalogRevision = m.CatalogRevision
+	} else if m.AgentProbes == nil {
+		n.catalogRevision = "legacy:" + n.catalogRevision
 	}
 	if m.HostProtocol != 0 {
 		if m.HostProtocol != protocol.HostProtocol || !personal && !trusted {
@@ -287,7 +294,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 			refreshExternalAgentReadiness(ctx, t, p.UserID, nid, seen)
 			if personal && n.host != nil {
-				a.reconcileDefaults(ctx, t, p, a.hosts(ctx, t, p)[nid])
+				a.reconcileDefaults(ctx, t, p, a.hosts(ctx, t, p, nid)[nid])
 			}
 			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 				notifyDeviceJoined(ctx, t, p.UserID, nid)
@@ -297,7 +304,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 
 			// A reconnect cannot adopt another connection's in-flight tasks.
-			failures = failNodeWorkers(ctx, t, p.UserID, nid, "device reconnected", nil)
+			failures = failNodeWorkers(ctx, t, p.UserID, nid, "execution_interrupted", "device reconnected", nil)
 			if personal {
 				// Pending resumes can predate the handshake. An ACK clears the payload;
 				// the runner still checks its durable copy before starting it.
@@ -308,7 +315,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
                     OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution, n.workerPermissions), &stale))
 				for _, w := range stale {
 					job := workerJob{Job: protocol.Job{ID: w.ID, NodeID: nid, UserID: p.UserID}}
-					stopWorkerTx(ctx, t, job, "", id(), localized(userLanguage(ctx, t, p.UserID), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request."))
+					stopWorkerTx(ctx, t, job, "", id(), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request.")
 					failures = append(failures, w.ID)
 				}
 			}
@@ -365,7 +372,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				must(err)
 				if count > 0 {
 					exec(ctx, t, "UPDATE node_agents SET ready=false WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
-					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device disconnected or connection timed out", nil)
+					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device_offline", "device disconnected or connection timed out", nil)
 					enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.offline")
 					disconnected = true
 				}
@@ -546,6 +553,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				return
 			}
 			status, summary := "running", ""
+			var failure *protocol.WorkerFailure
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
@@ -553,43 +561,39 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				}
 				status = m.Status
 				summary = protocol.BoundWorkerSummary(m.Log)
-				status, summary = normalizeWorkerResult(status, summary)
+				if m.Failure != nil && status == "succeeded" {
+					status = "failed"
+				} else {
+					status, summary = normalizeWorkerResult(status, summary)
+				}
 				if status == "failed" || status == "canceled" {
-					lang := userLanguage(ctx, a.db, p.UserID)
-					english := strings.HasPrefix(lang, "en")
-					switch {
-					case status == "canceled":
-						summary = failureSummary(protocol.ExecutionFailure("execution_canceled", 0, english))
-					case m.Status == "failed":
-						var failure *protocol.WorkerFailure
-						if m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked {
-							failure = protocol.BlockedFailure(m.Failure.Reason, english)
-						} else if m.Failure != nil {
-							failure = protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, english)
-						} else {
-							failure = protocol.LegacyFailure(summary, english)
-						}
-						summary = failureSummary(failure)
-					case m.Status == "succeeded" && protocol.SafeFailureConclusion(summary):
-						summary = deviceFailure(lang, summary)
-					default:
-						summary = failureSummary(protocol.LegacyFailure(summary, english))
+					failure = terminalFailure(m, summary, userLanguage(ctx, a.db, p.UserID))
+					failure.Reason = a.receiptSafeText(failure.Reason)
+					summary = failure.Reason
+					// Older devices put the conclusion in a single success line.
+					// Preserve it for existing clients while retaining the typed cause.
+					if m.Status != "succeeded" || m.Failure != nil {
+						summary += "\n" + failure.SuggestedAction
 					}
 				}
 			}
 			verified := terminal && uploads.finish(m)
 			var preference nodePreference
-			var session sql.NullString
+			var session string
+			var accepted bool
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
+				if failure == nil {
+					summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
+				}
 				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m))) {
 					// An unavailable attachment must not rewrite the execution outcome.
 					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
 					if status == "succeeded" {
 						summary = protocol.BoundWorkerSummary(note + "\n" + summary)
 					} else {
+						failure.SuggestedAction += " " + note
 						summary += "\n" + note
 					}
 				}
@@ -597,40 +601,46 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				// can retire a live question. A late success never implies approval.
 				retire := m.Type == protocol.WorkerResult && (status == "failed" || status == "canceled")
 				if retire {
-					var sid, activity string
-					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+					var sid, activity, closure string
+					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id,CASE WHEN d.expires_at<=clock_timestamp() THEN 'expired' ELSE 'canceled' END FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
                          JOIN agent_nodes n ON n.user_id=w.user_id AND n.id=w.node_id
-                         WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='waiting_user' AND n.connection_id=$4 FOR UPDATE OF d`, p.UserID, nid, m.WorkerID, n.generation).Scan(&sid, &activity)
+                         WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='waiting_user' AND n.connection_id=$4 FOR UPDATE OF d`, p.UserID, nid, m.WorkerID, n.generation).Scan(&sid, &activity, &closure)
 					if err != sql.ErrNoRows {
 						must(err)
-						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
+						settleDecision(ctx, t, p.UserID, sid, activity, closure, nil)
 					}
 				}
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, retire)
+				var task string
+				var detail any
+				if failure != nil {
+					detail = string(mustJSON(failure))
+				}
+				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,failure=$8,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
+                    pending_question_id=NULL,updated_at=clock_timestamp()
+                    WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user'))
+                    AND EXISTS(SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$6)
+                    RETURNING coalesce(session_id,''),coalesce(task_id,''),bot_id,engine,updated_at`,
+					p.UserID, nid, m.WorkerID, status, summary, n.generation, retire, detail).
+					Scan(&session, &task, &preference.bot, &preference.engine, &preference.completed)
+				if err == sql.ErrNoRows {
+					return // Late result or replaced connection. No side effects.
+				}
 				must(err)
-				count, err := res.RowsAffected()
-				must(err)
-				if count > 0 && !terminal {
+				accepted = true
+				if !terminal {
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
-				if count > 0 && terminal {
-					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
-					if status == "succeeded" {
-						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
-						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
-					}
-				}
-				if count > 0 {
-					syncWorker(ctx, t, p.UserID, m.WorkerID)
-				}
+				syncWorkerActivity(ctx, t, p.UserID, m.WorkerID, session, status, task)
 			})
-			if terminal {
-				a.cleanupDeletedSkills(ctx, p.UserID)
+			if !terminal || !accepted {
+				continue
 			}
-			if session.Valid {
+			a.cleanupDeletedSkills(ctx, p.UserID)
+			if session != "" {
 				a.collaborationDispatcher().signal()
 			}
-			if preference.bot != "" {
+			if status == "succeeded" {
+				preference.user, preference.node, preference.worker = p.UserID, nid, m.WorkerID
 				a.queuePreference(preference)
 			}
 		default:
@@ -648,7 +658,7 @@ func (a *app) finalizeFailedWorkers(user string, failures []string) {
 	}
 }
 
-func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, missing []string) []string {
+func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, code, reason string, missing []string) []string {
 	if missing == nil {
 		cancelLivePermissions(ctx, t, user, node)
 	}
@@ -659,12 +669,14 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 	if missing != nil {
 		pending += " AND c.delivered_at IS NULL"
 	}
-	query := `UPDATE workers SET status='failed',log_summary=$3,updated_at=now()
+	lang := userLanguage(ctx, t, user)
+	summary := deviceFailure(lang, reason)
+	query := `UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now()
 		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
         AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND ` + pending + `)`
-	args := []any{user, node, deviceFailure(userLanguage(ctx, t, user), reason)}
+	args := []any{user, node, summary, workerFailureJSON(code, summary, lang)}
 	if missing != nil {
-		query += ` AND id=ANY($4) AND updated_at <= now()-interval '45 seconds'`
+		query += ` AND id=ANY($5) AND updated_at <= now()-interval '45 seconds'`
 		args = append(args, pq.Array(missing))
 	}
 	rows, err := t.QueryContext(ctx, query+" RETURNING id", args...)
@@ -690,23 +702,41 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		!n.TrustedCloud && (slices.Contains(m.Engines, protocol.ManagedEngine) || m.Capabilities != nil && m.Capabilities.DeviceType == "cloud") {
 		return false
 	}
-	detected, valid := detectedEngines(m.DetectedEngines)
-	if !valid {
-		return false
-	}
 	a.nodesMu.Lock()
 	engines := n.engines
 	a.nodesMu.Unlock()
 	personal := !n.TrustedCloud && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
-	configured := engines
-	if personal && m.AgentProbes == nil && n.reportedEngines != nil {
-		configured = n.reportedEngines
-		detected = legacyPersonalDetection(detected, configured)
+	var probes []protocol.AgentProbeStatus
+	revision := n.catalogRevision
+	if n.resolveModels {
+		// The managed catalog stays with its owner. A new revision only
+		// invalidates client projections and never grants an engine.
+		if m.CatalogRevision != "" {
+			revision = m.CatalogRevision
+		}
+	} else if m.AgentProbes != nil || m.DetectedEngines != nil {
+		detected, valid := detectedEngines(m.DetectedEngines)
+		if !valid {
+			return false
+		}
+		configured := engines
+		if personal && m.AgentProbes == nil && n.reportedEngines != nil {
+			configured = n.reportedEngines
+			detected = legacyPersonalDetection(detected, configured)
+		}
+		probes, valid = nodeAgentProbes(m.AgentProbes, detected, configured)
+		if !valid {
+			return false
+		}
+		// A supplied hash is never proof of availability. Compare only what
+		// the server validated, including replies from older runners.
+		revision = protocol.CatalogRevision(probes)
+		if m.AgentProbes == nil {
+			revision = "legacy:" + revision
+		}
 	}
-	probes, valid := nodeAgentProbes(m.AgentProbes, detected, configured)
-	if !valid {
-		return false
-	}
+	catalogChanged := revision != n.catalogRevision
+	cloudChanged := n.TrustedCloud && m.Engines != nil && engines[protocol.ManagedEngine] != (len(m.Engines) > 0)
 	var active []string
 	if m.ActiveWorkerIDs != nil {
 		active = *m.ActiveWorkerIDs
@@ -748,19 +778,19 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if n.toolSupported {
 			storeDeviceTools(ctx, t, user, node, m.Tools)
 		}
-		if m.DetectedEngines != nil || m.AgentProbes != nil {
+		if cloudChanged || n.resolveModels && catalogChanged {
+			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
+		}
+		if catalogChanged && !n.resolveModels {
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", user, node, probeJSON(probes))
 		}
-		if n.TrustedCloud && m.Engines != nil || personal && (m.AgentProbes != nil || m.DetectedEngines != nil) {
+		if cloudChanged || personal && catalogChanged {
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
 			next := probeReadyEngines(probes)
 			if n.TrustedCloud {
 				if len(m.Engines) != 0 {
 					next[protocol.ManagedEngine] = true
-				}
-				if engines[protocol.ManagedEngine] != next[protocol.ManagedEngine] {
-					exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
 				}
 			}
 			if personal && m.AgentProbes != nil {
@@ -778,7 +808,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if personal && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
 		}
-		if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
+		if catalogChanged && !n.resolveModels && m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 			notifyDeviceJoined(ctx, t, user, node)
 		}
 		if m.ActiveWorkerIDs == nil {
@@ -810,10 +840,13 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		rows.Close()
 		must(err)
 		if len(consecutive) > 0 {
-			failures = failNodeWorkers(ctx, t, user, node, "task no longer reported by the device", consecutive)
+			failures = failNodeWorkers(ctx, t, user, node, "execution_interrupted", "task no longer reported by the device", consecutive)
 		}
 		n.missingWorkers = missing
 	})
+	if updated {
+		n.catalogRevision = revision
+	}
 	a.finalizeFailedWorkers(user, failures)
 	return updated
 }
@@ -877,6 +910,7 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 
 type dispatchOrigin struct {
 	Session, Turn, Activity string
+	expected                *executionRoute
 	historyAudience         string
 	replayed                *bool
 }
@@ -903,13 +937,10 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	require(permission == "full" || permission == "plain_chat" && issued, 403, "read-only context cannot submit tasks")
 	require(p.Expires.After(time.Now()), 401, "expired initiating user")
 	started := time.Now()
-	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
+	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot)}
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil && i["permission"] == nil, 400, "unsupported delivery option")
-	job.Task = i.raw("task")
-	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
-	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	refs := secretReferences(i)
 	if len(refs) > 0 {
 		require(permission == "full" || pass.internal && call.RootOrigin == originOwner, 403, "owner approval required to use secrets")
@@ -917,7 +948,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	}
 	var node *nodeConn
 	receipt := toolIntent(ctx)
-	replayed := false
+	bindings := a.managedWorkers(ctx, p, i.str("node_id"))
+	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if issued {
@@ -935,26 +967,44 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			replayed = true
 			return
 		}
-		sourceSession := ""
+		var origin dispatchOrigin
 		if len(origins) > 0 {
-			sourceSession = origins[0].Session
+			origin = origins[0]
 		}
-		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
-		call.checkIngressTarget(job.TaskID)
-		route := a.routeExecution(ctx, t, p, bot, i.str("node_id"))
+		sourceSession := origin.Session
+		explicit := i.str("node_id")
+		job.Task = i.raw("task")
+		if origin.Activity != "" {
+			var proposal executionState
+			lockProposal(ctx, t, p.UserID, sourceSession, "execution-route", i, &proposal)
+			job.Task = proposal.Task
+			origin.expected = &proposal.Route
+			explicit = firstConfigured(explicit, proposal.Route.NodeID)
+			require(explicit != "", 400, "select a device")
+		}
+		route := a.routeWorker(ctx, t, p, bot, explicit, workerOverride(i), bindings)
+		if origin.expected != nil && !origin.expected.approves(explicit, route) {
+			if origin.Activity != "" {
+				settleDecision(ctx, t, p.UserID, sourceSession, origin.Activity, "expired", nil)
+			}
+			stale = true
+			return
+		}
 		if route.Status == devicePausedCode {
 			panic(devicePaused(route.NodeName))
 		}
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
+		require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
+		title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
+		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
+		call.checkIngressTarget(job.TaskID)
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
+		job.SelectionRevision = route.SelectionRevision
 		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
-		a.nodesMu.Lock()
-		node = a.nodes[nodeKey(p.UserID, job.NodeID)]
-		a.nodesMu.Unlock()
-		require(node != nil, 409, "device offline")
+		node = route.conn
 		job.NativeExecution = node.nativeExecution
 		job.Permission = route.Permission
 		require(job.Permission == "" || node.workerPermissions, 409, "update the device for native permissions")
@@ -966,14 +1016,14 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		var sessionID, messageID any
 		if len(origins) > 0 {
-			origin := origins[0]
 			message := id()
 			// Publish the initiating message before the Worker can run. The
 			// worker/session association and pending-state change commit together.
 			if permission == "plain_chat" {
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
+				a.sealDispatchPrefix(ctx, t, p.UserID, origin.Session, origin.Turn)
 			} else {
-				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
+				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND (active_turn_id=$4 OR ($6 AND active_turn_id IS NULL)) AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"), origin.Activity != "")
 				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)
 				if origin.Activity != "" {
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed", nil)
@@ -1037,26 +1087,15 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
 		}
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
-		syncWorker(ctx, t, p.UserID, job.ID)
-		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
-		must(err)
-		for rows.Next() {
-			var s protocol.Skill
-			var refs []byte
-			must(rows.Scan(&s.ID, &s.Name, &s.Description, &s.Version, &s.Hash, &refs))
-			must(json.Unmarshal(refs, &s.References))
-			job.Skills = append(job.Skills, s)
-		}
-		e := rows.Err()
-		rows.Close()
-		must(e)
-		for _, s := range job.Skills {
-			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
-		}
+		syncWorkerActivity(ctx, t, p.UserID, job.ID, sourceSession, "queued", job.TaskID)
+		job.Skills = bindWorkerSkills(ctx, t, p.UserID, bot, job.ID)
 		requireNotDraining(ctx, t, p.UserID, job.NodeID, job.NodeID)
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
 	})
+	if stale {
+		fail(409, "ROUTE_CHANGED: "+localized(userLanguage(ctx, a.db, p.UserID), "设备或执行配置已变化，请重新选择后发起。", "Device or execution settings changed. Choose again and resubmit."))
+	}
 	if len(origins) == 1 {
 		o := origins[0]
 		if o.replayed != nil {
@@ -1079,7 +1118,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		failed := false
 		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {
 			userLock(context.WithoutCancel(ctx), t, p.UserID)
-			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary=$3,updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID, localized(userLanguage(ctx, t, p.UserID), "设备连接中断，任务未送达", "The device disconnected before receiving the task."))
+			lang := userLanguage(ctx, t, p.UserID)
+			summary := localized(lang, "设备连接中断，任务未送达", "The device disconnected before receiving the task.")
+			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID, summary, workerFailureJSON("device_offline", summary, lang))
 			must(err)
 			count, err := res.RowsAffected()
 			must(err)
@@ -1104,11 +1145,38 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	return job
 }
 
+// The exact versions we send are the ones pinned by this statement. A
+// concurrent edit cannot change a reference manifest after selection.
+func bindWorkerSkills(ctx context.Context, t *sql.Tx, user, bot, worker string) []protocol.Skill {
+	rows, err := t.QueryContext(ctx, `WITH selected AS MATERIALIZED (
+        SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s
+        JOIN bot_skills b ON (b.user_id,b.skill_id)=(s.user_id,s.id)
+        JOIN LATERAL (SELECT version,content_hash,references_manifest FROM skill_versions
+            WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true
+        WHERE s.user_id=$1 AND b.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both')
+    ), pinned AS (
+        INSERT INTO worker_skills(user_id,worker_id,skill_id,version)
+        SELECT $1,$3,id,version FROM selected RETURNING skill_id)
+    SELECT s.* FROM selected s JOIN pinned p ON p.skill_id=s.id ORDER BY s.id`, user, bot, worker)
+	must(err)
+	defer rows.Close()
+	skills := []protocol.Skill{}
+	for rows.Next() {
+		var s protocol.Skill
+		var refs []byte
+		must(rows.Scan(&s.ID, &s.Name, &s.Description, &s.Version, &s.Hash, &refs))
+		must(json.Unmarshal(refs, &s.References))
+		skills = append(skills, s)
+	}
+	must(rows.Err())
+	return skills
+}
+
 func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	a.requireOwner(r)
 	i := readInput(w, r)
-	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
+	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "provider", "model", "thinking", "local_path", "secret_refs")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
 	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed, "permission": job.Permission})
 }
@@ -1130,8 +1198,8 @@ func deviceDirectoryPath(value string) (string, bool) {
 	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
 }
 
-const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
- x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
+const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,x.failure,
+ x.created_at,x.updated_at,x.provider,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
  COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
 
 func (a *app) workers(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 点派派头像或名称打开主会话，下方显示最近四个活跃话题。顶部话题标签可左右滑动，关闭标签会保留会话和草稿。
-- 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。长期记忆仅显示摘要中的更新时间，设备离线或授权失效后隐藏时间。切到「话题」可打开、新建、改名、归档或重新激活话题。
+- 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。主人在对话中让派派维护记忆。信息页仅显示最后更新时间，设备离线或授权失效后隐藏时间。切到「话题」可打开、新建、改名、归档或重新激活话题。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」直接显示并预选生效的对话模型，改选保存只影响该派派。思考强度和速度只在模型提供相应档位时显示。
 - 账号级 MCP 服务与技能并列，无需云节点。手机从「我的 → 扩展」进入，平板宽屏从主导航进入。
 - 自动同步系统时区，已建定时任务保留原时区。
@@ -125,7 +125,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 首次教学只读工作台顶层布尔值 `show_onboarding_guide`。接入设备后，等设备满足建派条件再显示「使用教学」。仅主动退出或成功创建后提交 `PATCH /api/v1/workspace/onboarding`。单测选 `HostClientTest.guideRequiresExplicitBooleanAndNeverReopensFromOlderReads` 和 `HostClientTest.guideDismissalIsSingleFlightAndScopedToItsLogin`，覆盖缺字段、离线云电脑、迟到快照、账号隔离、写入去重和重登回读。
 
-沿用上面的唯一隔离设备、临时存储和截图步骤。定向选 `HostFlowUiTest` 中的 `workspaceBeforeDevicesAndNoGuessedGuide`、`dismissGuideAndReenter`、`cloudInviteAndRemoteCreation`、`remoteDismissalWinsAcrossReconnect`、`closeWhileCreatingNeverNavigates` 和 `creationEventBeforeResponseKeepsSetup`，检查注册慢和读取失败时仍能切页、返回和退出、跨端收起教学、迟到回调不抢导航，以及建派事件先于请求回执时继续跟踪初始化。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，按共享 HTTP 样本注入工作台和连接状态。核对接入后确认建派、新建完成直达会话、离线拒收与手动重发、模型菜单、断流隐藏记忆时间及英文深色设备接入，截图见 `<viewport>-host-flow-*.png`。另选 `HostFlowUiTest#paiLifecycle`，用回环事件验证空态引导、设备排序、动态选择、重复提交、失败重试、重连、取消删除、删除失败和删完最后一位派派。用 `HostSyncTest#setupNeedsLiveOwnedDeviceAndReadyStatus` 和 `HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 验证迟到结果、显式拒绝和只读摘要。上述合成场景不代表真实宿主联验。
+沿用上面的唯一隔离设备、临时存储和截图步骤。定向选 `HostFlowUiTest` 中的 `workspaceBeforeDevicesAndNoGuessedGuide`、`dismissGuideAndReenter`、`cloudInviteAndRemoteCreation`、`remoteDismissalWinsAcrossReconnect`、`closeWhileCreatingNeverNavigates` 和 `creationEventBeforeResponseKeepsSetup`，检查注册慢和读取失败时仍能切页、返回和退出、跨端收起教学、迟到回调不抢导航，以及建派事件先于请求回执时继续跟踪初始化。选 `HostFlowUiTest#firstPaiThenMemoryAndDevices`，按共享 HTTP 样本注入工作台和连接状态。核对接入后确认建派、新建完成直达会话、离线拒收与手动重发、模型菜单、断流保留已确认的记忆时间及英文深色设备接入，截图见 `<viewport>-host-flow-*.png`。另选 `HostFlowUiTest#paiLifecycle`，用回环事件验证空态引导、设备排序、动态选择、重复提交、失败重试、重连、取消删除、删除失败和删完最后一位派派。用 `HostSyncTest#setupNeedsLiveOwnedDeviceAndReadyStatus` 和 `HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 验证迟到结果和显式拒绝。用 `HostAccessUiTest#memorySummaryRequiresLivePermission` 验证时间行不可点击、撤权后隐藏时间。上述合成场景不代表真实宿主联验。
 
 设备接入界面改动时，手机和宽屏分别选 `HostAccessUiTest#guideAndRefresh`、`HostAccessUiTest#extensionRequiresLiveGrant`、`HostFlowUiTest#nodeListBanner`。校验引导原生行与内缩分隔、空态、设备列表的手动入口和可选扩展行、撤权和空实现无占位。接入回调另选 `HostFlowUiTest#acquireAfterSseKeepsNameDraft` 和 `HostFlowUiTest#bannerWaitsForExactNodeAndHonorsNavigation`，检查切页失效与迟到回调去重。用 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 比对 `first-preview`、`jelly-pai` 与 `jelly-draft` 三张截图，首建静态图来自共享资源 `packages/jelly-avatar/first-pai.png`，未拍照时不向创建请求写入头像字段。
 

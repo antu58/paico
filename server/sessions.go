@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,24 +19,22 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
-const chatSessionColumns = `id,user_id,bot_id,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
-    CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
-      SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id
-        AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
-      SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND
-        ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
-    THEN 'running' ELSE status END AS status,chat_engine,chat_provider,chat_model,chat_thinking,
+const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+    ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
-    last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
+    last_message_preview,created_at,updated_at,live.runtime_activity,
     ` + sessionDraftAttachments
 
-const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
+const chatSessionFrom = eventbus.SessionFromSQL
+const chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
+
+const publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
     m.queue_input->'topic_split' AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
-    m.thinking,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
+    '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,m.attachment_count,
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
     m.queue_input->'canvas_ack' AS canvas_ack,
@@ -92,7 +91,7 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
 	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
 	if r.Method == http.MethodGet {
-		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND bot_id=$3`+visibleChatSessionSQL("bot_sessions")+chatSessionRecent, p.UserID, p.Subject, bot)})
+		jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, chatSessionSelect+`WHERE `+chatSessionOwner+` AND bot_id=$3`+visibleChatSessionSQL("bot_sessions")+chatSessionRecent, p.UserID, p.Subject, bot)})
 		return
 	}
 	i := readInput(w, r)
@@ -106,19 +105,25 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 				require(exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE id=$1 AND activated_at IS NULL`, key), 409, sessionIDConflict)
 				status = http.StatusOK
 			}
-			result = one(ctx, t, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
+			result = one(ctx, t, chatSessionSelect+`WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
 		})
 		jsonOut(w, status, result)
 		return
 	}
 	key := a.createChatSession(ctx, a.db, p, bot, i.str("title"))
-	jsonOut(w, 201, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
+	jsonOut(w, 201, one(ctx, a.db, chatSessionSelect+`WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || query.Has("client_message_id") && (query.Has("message_limit") || query.Has("before_cursor")) {
+	modes := 0
+	for _, name := range []string{"client_message_id", "message_id", "before_cursor", "after_cursor"} {
+		if query.Has(name) {
+			modes += len(query[name])
+		}
+	}
+	if err != nil || modes > 1 || len(query["message_limit"]) > 1 || query.Has("client_message_id") && query.Has("message_limit") {
 		jsonOut(w, 400, map[string]string{"code": protocol.CodeInvalidInput, "error": "invalid message query"})
 		return
 	}
@@ -137,20 +142,40 @@ func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"items": items, "has_more": false})
 		return
 	}
+	limit := messageLimit(r)
+	if modes == 1 {
+		if limit == 0 {
+			limit = 48
+		}
+		page := readMessageWindow(ctx, a.db, p, key, limit, query)
+		jsonOut(w, 200, page)
+		return
+	}
 	a.chatSessionBot(ctx, a.db, p, key)
-	if limit := messageLimit(r); limit > 0 {
-		items, next := historyPage(ctx, a.db, p.UserID, key, limit, r.URL.Query().Get("before_cursor"))
+	if limit > 0 {
+		items, next := historyPage(ctx, a.db, p.UserID, key, limit)
 		jsonOut(w, 200, map[string]any{"items": items, "has_more": next != "", "next_before_cursor": next, "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 		return
 	}
-	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.created_at ASC,m.id ASC`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
+	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.position`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 }
 
 func (a *app) readChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
-	changed(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
-	jsonOut(w, 200, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
+	var revision any
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	require(err == nil, 400, "invalid through_revision")
+	if values, ok := query["through_revision"]; ok {
+		v, err := strconv.ParseInt(values[0], 10, 64)
+		require(len(values) == 1 && err == nil && v > 0, 400, "invalid through_revision")
+		revision = v
+	}
+	// A late read receipt cannot acknowledge a message that arrived after the
+	// client rendered the conversation. Return the newer state on a mismatch.
+	exec(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+`
+       AND id=$3 AND ($4::bigint IS NULL OR revision=$4) AND (unread_count>0 OR last_read_at IS NULL)`, p.UserID, p.Subject, key, revision)
+	jsonOut(w, 200, one(ctx, a.db, chatSessionSelect+`WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 type plainSessionPatch struct {
@@ -198,7 +223,7 @@ func (a *app) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			refreshSessionNeedsYou(ctx, t, p.UserID, key)
 		}
 	})
-	jsonOut(w, 200, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
+	jsonOut(w, 200, one(ctx, a.db, chatSessionSelect+`WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
 func (a *app) deleteChatSession(w http.ResponseWriter, r *http.Request) {
@@ -302,11 +327,13 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 					stored, committed = true, replyID
 					return
 				}
-				if host != nil && (!a.hostOwns(ctx, t, host.n, host.frame) || !host.live(ctx, t)) {
+				if host != nil && !host.live(ctx, t) {
 					return
 				}
 				if !succeeded {
 					handoff = exists(ctx, t, deviceHandoff, key, turn)
+				} else if host != nil {
+					reply.Text = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(reply.Text))
 				}
 				stored, committed = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 			})
@@ -444,7 +471,9 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 
 	// A receipt or pending owner decision supersedes the dispatching turn's progress.
-	if content != "" && exists(ctx, t, supersededProgress, key, turn, p.UserID) {
+	if content != "" && (exists(ctx, t, supersededProgress, key, turn, p.UserID) ||
+		exists(ctx, t, `SELECT FROM session_messages m WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2
+        AND m.queue_input ? 'step_source' AND m.content=$3 AND EXISTS(SELECT 1`+dispatchCard+`)`, key, turn, content)) {
 		content = ""
 	}
 	important := false
@@ -453,7 +482,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		if reply.settleDevice != nil && reply.settleDevice() {
 			important = true
 		}
-		if reply.background && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
+		if reply.background && !reply.streamed && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
 			if !exists(ctx, t, `SELECT FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id
@@ -480,7 +509,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	if n != 0 {
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
 		if strings.TrimSpace(content) != "" {
-			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7)`, replyID, key, content, thinking, turn, reply.historyAudience, important)
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS)
 		} else {
 			replyID = ""
 		}
@@ -494,7 +523,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 func (a *app) writeChatModelReply(w http.ResponseWriter, ctx context.Context, p actor, key, messageID, replyID, text, thinking string, attachments []attachmentMetadata) {
 	response := map[string]any{"text": text, "thinking": thinking, "session_id": key, "message_id": messageID,
 		"attachments": attachments,
-		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.created_at,m.id`, p.UserID, key, messageID, replyID)}
+		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.position`, p.UserID, key, messageID, replyID)}
 	var pending sql.NullString
 	if err := a.db.QueryRowContext(ctx, `SELECT `+publicQuestion+` FROM decisions d WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3`, p.UserID, key, replyID).Scan(&pending); err == nil && pending.Valid {
 		response["question_card"] = json.RawMessage(pending.String)

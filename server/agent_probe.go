@@ -102,18 +102,16 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 			p.InteractiveApproval = true
 		}
 	}
-	levels := protocol.AgentThinkingLevels(p.Engine)
-	cleanThinking := func(level string) string {
-		if slices.Contains(levels, level) {
-			return level
-		}
-		return ""
+	if protocol.ValidThinkingLevel(input.DefaultThinking) {
+		p.DefaultThinking = input.DefaultThinking
 	}
-	p.DefaultThinking = cleanThinking(input.DefaultThinking)
 	seen := map[string]bool{}
 	multi := p.Engine == "pi-agent" || p.Engine == "opencode"
 	qualified := false
 	for _, model := range input.Models {
+		if model.Engine != "" && model.Engine != p.Engine {
+			continue
+		}
 		if model.ID == "" {
 			model.ID, model.Name = model.Model, model.ModelLabel
 			if multi {
@@ -138,6 +136,9 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		m := protocol.AgentModelCapability{ID: model.ID, Name: firstConfigured(model.Name, model.ModelLabel)}
 		m.Provider, m.ProviderLabel, m.CustomProvider = model.Provider, model.ProviderLabel, model.CustomProvider
 		m.Thinking, m.Speed = model.Thinking, model.Speed
+		legacy := model.Engine == "" && !model.SupportsChat && !model.SupportsWorker
+		m.SupportsChat = p.SupportsChat && (legacy || model.SupportsChat)
+		m.SupportsWorker = p.Runnable && (legacy || model.SupportsWorker)
 		m.ContextWindow = protocol.CleanContextWindow(model.ContextWindow)
 		if len(m.Name) > 128 || m.Name == "" || strings.ContainsAny(m.Name, "/\\\x00\r\n\t") {
 			m.Name = m.ID
@@ -149,13 +150,13 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 			model.SupportedThinkingLevels = model.ThinkingLevels
 		}
 		for _, level := range model.SupportedThinkingLevels {
-			if slices.Contains(levels, level) && !slices.Contains(m.SupportedThinkingLevels, level) {
-				m.SupportedThinkingLevels = append(m.SupportedThinkingLevels, level)
+			m.SupportedThinkingLevels = protocol.AppendThinkingLevel(m.SupportedThinkingLevels, level)
+			if len(m.SupportedThinkingLevels) == protocol.MaxThinkingLevels {
+				break
 			}
 		}
-		m.DefaultThinking = cleanThinking(model.DefaultThinking)
-		if !slices.Contains(m.SupportedThinkingLevels, m.DefaultThinking) {
-			m.DefaultThinking = ""
+		if slices.Contains(m.SupportedThinkingLevels, model.DefaultThinking) {
+			m.DefaultThinking = model.DefaultThinking
 		}
 		p.Models = append(p.Models, m)
 		if model.IsDefault && p.DefaultModel == "" {
@@ -174,7 +175,9 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	// Older multi-provider runners only understand a qualified model ID.
 	// Never send them a bare model with a provider field they would ignore.
 	if !multi || qualified {
-		p.PopulateModels()
+		for i := range p.Models {
+			p.Models[i].PopulateOption(p.Engine)
+		}
 	}
 	return p
 }

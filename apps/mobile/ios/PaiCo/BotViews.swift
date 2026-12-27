@@ -157,7 +157,12 @@ private final class ChatBottomScroll {
         guard readingHistory, let readingAnchor else { return }
         inspectorPosition = (readingAnchor, readingPoint, viewportWidth)
     }
-    private var follow = ChatTimelineFollow()
+    var readingChanged: ((String, Bool) -> Void)?
+    private var follow = ChatTimelineFollow() {
+        didSet {
+            if let sessionID, oldValue.follows != follow.follows { readingChanged?(sessionID, !follow.follows) }
+        }
+    }
     private var task: Task<Void, Never>?
 
     func open(_ id: String, followLatest: Bool) {
@@ -381,7 +386,7 @@ struct BotChat: View {
             }
             Group {
                 if let current {
-                    if !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                    if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
                         CenteredPanel {
@@ -402,6 +407,31 @@ struct BotChat: View {
             }
             .overlay(alignment: .bottom) {
                 if Self.showsComposer(for: current) { activityOverlay }
+            }
+            if let current, let window = current.window {
+                HStack(spacing: 8) {
+                    if let before = window.before, !before.isEmpty {
+                        Button(p.text("更早", "Earlier")) { page(current.id, before: before) }
+                            .frame(minWidth: 52, minHeight: 44)
+                    }
+                    if let after = window.after, !after.isEmpty {
+                        Button(p.text("后续", "Newer")) { page(current.id, after: after) }
+                            .frame(minWidth: 52, minHeight: 44)
+                    }
+                    Button {
+                        Task {
+                            do {
+                                try await state.showLatest(current.id)
+                                if selected == current.id { revealLatestReply() }
+                            } catch is CancellationError { return }
+                            catch { state.error = error }
+                        }
+                    } label: {
+                        Text(p.text("回到最新", "Back to latest") + (current.unread ? " · " + String(current.unread_count) : ""))
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("skiff-history-latest")
+                }
+                .font(.footnote).buttonStyle(.borderless)
             }
             if let current, current.archived {
                 ArchivedTopicBar(row: current).id(current.id)
@@ -620,7 +650,10 @@ struct BotChat: View {
     private func activateIfVisible(_ id: String) {
         Task {
             guard visible, !obscured, selected == id, phase == .active else { return }
-            await state.activateConversation(id, owner: activationOwner)
+            bottomScroll.readingChanged = { [weak state, activationOwner] session, earlier in
+                state?.setReadingEarlier(earlier, session: session, owner: activationOwner)
+            }
+            await state.activateConversation(id, owner: activationOwner, readingEarlier: bottomScroll.sessionID == id && bottomScroll.readingHistory)
         }
     }
     private func add(_ files: [AppState.UploadInput], picked: AppState.UploadSelection) async {
@@ -686,7 +719,7 @@ struct BotChat: View {
 
     @ViewBuilder private func questionBadge(_ message: ChatMessage, in session: Conversation) -> some View {
         if message.replyQuestion, message.card_status == "confirmed" {
-            let answer = session.history.answers[message.id]
+            let answer = session.visibleHistory.answers[message.id]
             Button {
                 if let answer { state.searchMessageJump = .init(sessionID: session.id, messageID: answer.id) }
             } label: {
@@ -699,15 +732,17 @@ struct BotChat: View {
 
     private func quoteLine(_ quote: MessageQuote, session: Conversation, editing: Bool = false) -> some View {
         let author = quote.role == "user" ? p.text("我", "Me") : bot.displayName(chinese: p.chinese)
-        let jump = quote.available && (session.history.byID[quote.message_id] != nil || session.next_before_cursor?.isEmpty == false)
+        let jump = quote.available && (session.visibleHistory.byID[quote.message_id] != nil || !state.preview)
         return HStack(spacing: 0) {
             Button {
                 Task {
-                    if !session.messages.contains(where: { $0.id == quote.message_id }), let before = session.next_before_cursor {
-                        try? await state.loadHistory(session.id, before: before, through: quote.message_id)
+                    if session.visibleHistory.byID[quote.message_id] == nil {
+                        do { try await state.loadHistory(session.id, through: quote.message_id) }
+                        catch is CancellationError { return }
+                        catch { state.error = error; return }
                     }
                     guard state.activeConversation == session.id,
-                          state.chatConversation(session.id)?.messages.contains(where: { $0.id == quote.message_id }) == true else { return }
+                          state.chatConversation(session.id)?.visibleHistory.byID[quote.message_id] != nil else { return }
                     state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
                 }
             } label: {
@@ -749,17 +784,26 @@ struct BotChat: View {
         .background(editing ? SkiffTheme.card : .clear, in: RoundedRectangle(cornerRadius: 11))
     }
 
+    private func page(_ id: String, before: String = "", after: String = "") {
+        Task {
+            do { try await state.loadHistory(id, before: before, after: after) }
+            catch is CancellationError { return }
+            catch { if selected == id { state.error = error } }
+        }
+    }
+
     private func messageList(_ session: Conversation) -> some View {
-        let entry = state.liveChatStreams.entries[session.id]
+        let entry = session.window == nil ? state.liveChatStreams.entry(for: session) : nil
         let live = entry.flatMap { entry -> ChatMessage? in
             guard entry.visible else { return nil }
             var row = ChatMessage(id: "stream-" + entry.stream.turn_id, user: false, content: "")
             row.turn_id = entry.stream.turn_id
+            row.thinking_ms = entry.stream.thinking_ms
             return row
         }
-        let outbox = state.outbox(for: session)
-        let workers = runningWork.workers
-        let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session, deviceRunning: !workers.isEmpty) : nil
+        let outbox = session.window == nil ? state.outbox(for: session) : []
+        let workers = session.window == nil ? runningWork.workers : []
+        let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
         let queued = Set(session.waitingQueue.map(\.id))
         let local = outbox.filter { $0.failed || !$0.explicitQueue }
         let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
@@ -773,7 +817,7 @@ struct BotChat: View {
         let history = timeline.dropLast(tail.count)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
-        let standalone = workers.filter { !handedOff.contains($0.id) }
+        let standalone = workers.filter { $0.task_id == nil && !handedOff.contains($0.id) }
         let updates = messages.reduce(0) { $0 + ($1.isSystemNotice ? 1 : 0) }
         let rows = messages.count - updates + standalone.count
         let lastRowID = standalone.last.map { "run-" + $0.id } ?? messages.last?.timelineKey
@@ -828,6 +872,9 @@ struct BotChat: View {
                             quoteLine(quote, session: session)
                         } else if let reply = local?.reply {
                             quoteLine(reply.quote(in: session), session: session)
+                        }
+                        if let ms = message.thinking_ms, let duration = ChatThinking.elapsed(.milliseconds(ms), chinese: p.chinese, complete: true) {
+                            Text(duration).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
                         }
                         if message.id == waiting?.id {
                             HStack(spacing: 8) {
@@ -989,8 +1036,8 @@ struct BotChat: View {
                     bottomScroll.open(session.id, followLatest: state.searchMessageJump?.sessionID != session.id)
                     bottomScroll.update(layout, session: session.id, scroll: scroll)
                     if bottomScroll.readingHistory, layout.contentHeight - layout.bottomY < 60,
-                       let before = session.next_before_cursor, !before.isEmpty {
-                        Task { try? await state.loadHistory(session.id, before: before) }
+                       let before = session.olderCursor, !before.isEmpty {
+                        page(session.id, before: before)
                     }
                 }
             }
@@ -1429,7 +1476,11 @@ struct BotChat: View {
         mention = nil
         revealLatestReply()
         Task {
-            await state.deliver(send)
+            if await state.deliver(send), let current, current.id == send.sessionID, current.window != nil {
+                do { try await state.showLatest(current.id); revealLatestReply() }
+                catch is CancellationError { return }
+                catch { state.error = error }
+            }
         }
     }
 
@@ -1522,12 +1573,12 @@ private struct ThinkingTime: View {
 }
 
 enum ChatThinking {
-    static func elapsed(_ duration: Duration, chinese: Bool) -> String? {
+    static func elapsed(_ duration: Duration, chinese: Bool, complete: Bool = false) -> String? {
         let seconds = duration.components.seconds
         guard seconds >= 3 else { return nil }
         let units = chinese ? [" 小时", " 分", " 秒"] : ["h", "m", "s"]
         let values = [seconds / 3600, seconds / 60 % 60, seconds % 60]
-        return (chinese ? "已思考 " : "Thinking · ") + zip(values, units)
+        return (chinese ? "已思考 " : complete ? "Thought for " : "Thinking · ") + zip(values, units)
             .compactMap { $0 > 0 ? "\($0)\($1)" : nil }.joined(separator: " ")
     }
 
@@ -2650,6 +2701,7 @@ struct HandoffRow: View {
                                status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask,
                                stop: card.active && !incoming ? stop : nil) {
                 if !title.isEmpty { Text(title).fontWeight(.medium) }
+                if let label = card.executionLabel(chinese: p.chinese) { Text(label) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
                     if let note = card.progress_note, !note.isEmpty, note != suffix { Text(NativeMarkdown.summary(note)) }

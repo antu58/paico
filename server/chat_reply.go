@@ -18,6 +18,8 @@ func chatFailureReason(err error, fallback string) string {
 }
 
 type chatModelReply struct {
+	thinkingMS      *int64
+	streamed        bool
 	settleDevice    func() bool
 	historyAudience string
 	background      bool

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -169,10 +168,7 @@ func TestDeviceAliasTaskSSE(t *testing.T) {
 		return platformObject(t, callPlatform(t, a, "GET", path, op, "", false, 200))
 	}
 	cursor := get("/api/v1/workspace", "workspaceSnapshot")["cursor"].(string)
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-device-alias:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-device-alias:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	for !hub.Ready() {

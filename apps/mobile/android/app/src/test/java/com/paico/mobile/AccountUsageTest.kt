@@ -25,6 +25,26 @@ class AccountUsageTest {
         assertThrows(ArithmeticException::class.java) { PeriodUsage(Long.MAX_VALUE, 1, emptyMap()) }
     }
 
+    @Test fun aConfirmedReadIsReusedUntilNewUsageOrReconnect() = runBlocking {
+        val summary = UsageRead<Int>()
+        var calls = 0
+        summary.load(this, { true }) { ++calls }
+        summary.pause()
+        summary.load(this, { true }) { ++calls }
+        assertEquals(1, calls)
+        assertEquals(1, summary.result?.getOrThrow())
+        val stale = CompletableDeferred<Int>()
+        summary.load(this, { true }, revision = 1) { stale.await() }
+        summary.pause()
+        summary.load(this, { true }, revision = 1) { ++calls }
+        stale.complete(99)
+        yield()
+        assertEquals(2, summary.result?.getOrThrow())
+        summary.pause()
+        summary.load(this, { true }, revision = 1) { ++calls }
+        assertEquals(2, calls)
+    }
+
     @Test fun gateCoalescingFailureAndLateCompletion() = runBlocking {
         var calls = 0
         val read = UsageRead<Int>()

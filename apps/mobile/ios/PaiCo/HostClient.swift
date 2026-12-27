@@ -208,7 +208,7 @@ struct HostChoice: Equatable {
         guard let probe = node.chatProbes.first(where: { $0.engine == engine }) else { return false }
         if model.isEmpty { return thinking.isEmpty }
         guard let chosen = probe.models?.first(where: { $0.id == model }) else { return false }
-        return (chosen.supported_thinking_levels ?? []).isEmpty ? thinking.isEmpty : chosen.levels.contains(thinking)
+        return chosen.supports(thinking)
     }
 }
 
@@ -276,12 +276,6 @@ extension AppState {
         hosts.requireFull()
         requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
     }
-
-    func readHostMemory(_ path: String) async throws -> Data {
-        let (data, response) = try await auth.binary(path)
-        guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
-        return data
-    }
 }
 
 extension AppState {
@@ -291,7 +285,7 @@ extension AppState {
         switch context.target {
         case .pai(let id):
             guard node.capabilities?.configure_chat == true, node.capabilities?.chat == true,
-                  current.bots[id]?.availability.memoryAvailable == true else { return nil }
+                  current.bots[id]?.availability.storageReady == true else { return nil }
         case .chat, .worker:
             guard node.device_type != "cloud", context.target == .worker ?
                 node.capabilities?.configure_agents == true : node.canConfigureChat else { return nil }
@@ -315,7 +309,7 @@ extension AppState {
 }
 
 extension ModelContext {
-    private func matches(_ receipt: ModelSelection?, _ value: ModelSelection?) -> Bool {
+    func matches(_ receipt: ModelSelection?, _ value: ModelSelection?) -> Bool {
         var saved = receipt
         if value?.thinking == nil, saved?.thinking == "off" { saved?.thinking = nil }
         if value?.speed == nil, saved?.speed == "standard" { saved?.speed = nil }

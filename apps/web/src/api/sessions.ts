@@ -55,7 +55,7 @@ export function canHideEmptyChat(s:Session):boolean {
 export function recentSessions<
   T extends Pick<Session, "last_message_at" | "session_id">,
 >(sessions: readonly T[]): T[] {
-  return sessions.map(row => ({row, time: Date.parse(row.last_message_at)}))
+  return sessions.map(row => ({row, time: timestamp(row.last_message_at)}))
     .sort((a, b) => b.time - a.time || a.row.session_id.localeCompare(b.row.session_id))
     .map(({row}) => row);
 }
@@ -154,11 +154,13 @@ export function activeOutgoingCollaborations(sessionId: string, collaborations: 
 
 // PostgreSQL timestamps can differ below millisecond precision. Stable sort
 // preserves the server order for ties (and interrupted replies in old caches).
-function messageTime(message: Message) {
-  const ms = Date.parse(message.created_at);
-  const fraction = message.created_at?.match(/\.(\d+)/)?.[1] ?? "";
+function timestamp(value: string) {
+  const ms = Date.parse(value);
+  const fraction = value?.match(/\.(\d+)/)?.[1] ?? "";
   return Number.isFinite(ms) ? ms * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6)) : 0;
 }
+
+const messageTime = (message: Message) => timestamp(message.created_at);
 
 export function isSystemNote(m: Message) {
   return m.role === "system" && !!(m.memory_update || m.context_compaction);
@@ -166,6 +168,13 @@ export function isSystemNote(m: Message) {
 
 export function chatMessages(messages: readonly Message[], liveReply?: Message): Message[] {
   const rows = messages.filter(m => m.role !== "system" || !m.engine_switch);
+  // Only old caches need to reconstruct the boundary between two turns.
+  if (rows.every(m => Number.isSafeInteger(m.position) && m.position! > 0)) {
+    rows.sort((a, b) => a.position! - b.position!);
+    if (liveReply) rows.push(liveReply);
+    return rows;
+  }
+
   // Replayed updates may share a timestamp with ordinary rows. Break the
   // entire tie by ID, preserving legacy turn order at other timestamps.
   const updates = new Set(rows.filter(isSystemNote).map(messageTime));

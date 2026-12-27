@@ -773,8 +773,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
         val preference = method == "PATCH" && (path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
-        val memoryRead = method == "GET" && path.startsWith("/api/v1/bots/") && path.substringBefore('?').endsWith("/memory")
-        val hostRequest = memoryRead || path.registersModel(method) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
+        val hostRequest = path.registersModel(method) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
         val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
             (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
         val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel || path.endsWith("/workspace-action")) ownerGeneration else null

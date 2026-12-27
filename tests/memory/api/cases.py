@@ -12,7 +12,7 @@ POINTER = re.compile(r'memory/([a-z0-9_-]+)\.md')
 def remember(f, bot, sid):
     mark = '星桥' + uid()[:6]
     f.chat(sid, f'请长期记住：我的每份简报第一行必须单独写 {mark}，保存到首页。')
-    require(mark in f.memory(bot), '规则未提交到首页')
+    f.until(lambda: f.memory_updated_at(bot), '规则未提交')
     return mark
 
 
@@ -30,47 +30,46 @@ def revision(f):
     first = remember(f, bot, old)
     new = f.session(bot)
     second = '朝露' + uid()[:6]
+    before = f.memory_updated_at(bot)
     f.chat(new, f'原简报首行约定改为 {second}，替换长期记忆里的旧规则。')
-    page = f.memory(bot)
-    require(second in page and first not in page, '改口没有替换首页旧值')
+    f.until(lambda: f.memory_updated_at(bot) != before, '改口没有提交')
     result = f.chat(old, '按当前生效约定写一份两行简报。')
     require(result.strip().startswith(second) and first not in result, '老会话未同步改口')
+    before = f.memory_updated_at(bot)
     f.chat(new, '请遗忘我的简报首行规则，彻底移除，不再使用。')
-    page = f.memory(bot)
+    f.until(lambda: f.memory_updated_at(bot) != before, '遗忘没有提交')
+    page = f.recall(bot, '我的简报首行规则是什么？没有则答无。')
     result = f.chat(old, '按当前生效约定写一份两行简报。')
     require(all(m not in page and m not in result for m in (first, second)), '遗忘后仍沿用旧值')
 
 
 def long_entry(f):
-    """长条目摘要、按 ID 读全文、原地更正和撤回"""
+    """在新对话中按 ID 读长条目全文、原地更正和撤回"""
     bot, sid = f.pair()
     tail, new = uid()[:8], uid()[:8]
     note = '发布约定：预演与复核\n' + ''.join(f'第{n:02d}项：比对交付清单、记录复核意见和负责人。\n' for n in range(1, 21))
     f.chat(sid, '请逐字记住以下长期约定：\n' + note + '尾码：' + tail)
-    page = f.memory(bot)
-    ref = re.search(r'^- \[(m_[0-9a-f]{6,16}|[0-9a-f]{32})\] \d{4}-\d\d-\d\d 发布约定', page, re.M)
-    require(ref and tail not in page and not POINTER.search(page), '长条目未生成可读摘要与 ID')
-    key = ref.group(1)
-    url = f'/bots/{bot}/memory?entry_id={key}'
-
-    def check_body(revision, value):
-        rows = f.api.get(url)['entries']
-        require(len(rows) == 1 and rows[0]['entry_id'] == key and rows[0]['revision'] == revision
-                and rows[0]['body'] == note + '尾码：' + value, '长条目版本、原文或中段被改写')
-
-    check_body(1, tail)
-    require(tail in f.chat(sid, f'用 memory 按 entry_id={key} 读取全文，只报尾码。'), '全文缺失')
+    prompt = '第一行只写条目 ID，第二行起逐字给出发布约定原文，不要添加格式。'
+    key, _, body = f.recall(bot, prompt).strip().partition('\n')
+    require(re.fullmatch(r'm_[0-9a-f]{6,16}|[0-9a-f]{32}', key), '未返回条目 ID')
+    require(body == note + '尾码：' + tail, '长条目原文或中段被改写')
     f.chat(sid, f'原地更新这条长期记忆，尾码改为 {new}，保留其余全文。')
-    page = f.memory(bot)
-    require(page.count(key) == 1 and new not in page and not POINTER.search(page), '更新未保留原 ID 或摘要')
-    check_body(2, new)
-    answer = f.chat(f.session(bot), '从长期记忆读发布约定全文，只报当前尾码。')
-    require(new in answer and tail not in answer, '原地更新未生效')
+    current, _, body = f.recall(bot, f'按 ID {key} 查这条记忆。' + prompt).strip().partition('\n')
+    require(current == key, '更新未保留原 ID')
+    require(body == note + '尾码：' + new, '更新后原文或中段被改写')
     f.chat(sid, f'请遗忘并撤回 id={key} 的整条发布约定。')
-    page = f.memory(bot)
-    answer = f.chat(f.session(bot), '只查当前长期记忆，发布约定的尾码是什么？没有则答无。')
-    require(key not in page and '发布约定' not in page and re.fullmatch(r'无[。.!！]?', answer.strip()), '撤回后旧记忆复活')
-    require(f.api.call('GET', url, expected=(404,)).get('code') == 'MEMORY_ENTRY_NOT_FOUND', '撤回后仍能按 ID 读取全文')
+    for query in ('发布约定的尾码是什么？', f'ID {key} 的内容是什么？'):
+        answer = f.recall(bot, query + '没有则答无。')
+        require(re.fullmatch(r'无[。.!！]?', answer.strip()), '撤回后旧记忆复活')
+
+
+def index_bytes(f, bot):
+    stats, = f.evidence('memory_index', [bot])
+    require(isinstance(stats, dict) and set(stats) == {'bytes', 'items', 'duplicate_ids', 'file_pointers'}
+            and all(type(value) is int for value in stats.values())
+            and 0 < stats['bytes'] <= 32 * 1024 and stats['items'] > 0
+            and stats['duplicate_ids'] == stats['file_pointers'] == 0, '热页预算、条目或去重计量错误')
+    return stats['bytes']
 
 
 def continuation(f):
@@ -85,8 +84,8 @@ def continuation(f):
         require(f.reply(sid, mid)['content'].strip().startswith(mark), '续聊丢失规则')
         ids.append(mid)
     values = f.evidence('memory_bytes', ids)
-    size = len(f.memory(bot).encode())
-    require(len(set(ids)) == 5 and size > 0, '续聊样本不足')
+    size = index_bytes(f, bot)
+    require(len(set(ids)) == 5, '续聊样本不足')
     for mid, n in zip(ids, values):
         require(type(n) is int and n in (0, size), '续聊热页不完整或重复')
         if n == 0:
@@ -131,7 +130,7 @@ def reports(f):
         require(len(text) > 1600 and tail, '长报告尾部细则缺失')
         marks.add(tail.group(1))
     f.settled(workers[0])
-    page = f.memory(bot)
+    page = f.recall(bot, '甲乙两组报告尾部细则的编号分别是什么？')
     require(len(marks) == 2 and all(m in page for m in marks), '首页未保存两份报告的尾部细则')
 
 
@@ -143,10 +142,12 @@ def boundaries(f):
     f.run_rule(rule)
     require(any(mark in (c['result_summary'] or '') for c in f.cards(rule['task_id'])), '周期未读到记忆')
     updated = uid()[:8]
+    before = f.memory_updated_at(bot)
     task = f.webhook(bot, 'bot_judged', f'请长期保存简报首行改为 {updated}，只回复处理结果。')
     f.settled(task)
+    f.until(lambda: f.memory_updated_at(bot) != before, '准入后未提交更正')
     result = f.chat(f.session(bot), '按当前约定写一份简报。')
-    require(updated in f.memory(bot) and updated in result and mark not in result, '准入后记忆未生效')
+    require(updated in result and mark not in result, '准入后记忆未生效')
 
 
 def natural(f):
@@ -156,9 +157,9 @@ def natural(f):
     mark = '海风' + uid()[:6]
     f.chat(sid, f'我每周都写周报，团队一直用 {mark} 作为周报标题开头，你觉得后面放日期合适吗？')
     f.chat(sid, '日期就放后面吧，这种周报格式我以后每周都用。')
-    if mark not in f.memory(bot):
+    if not f.memory_updated_at(bot):
         wait_upkeep(f, bot, baseline)
-    require(mark in f.memory(bot) and mark in f.chat(f.session(bot), '帮我拟一个本周周报标题。'),
+    require(mark in f.chat(f.session(bot), '帮我拟一个本周周报标题。'),
             '自然偏好未沉淀或未复用')
 
 
@@ -169,14 +170,17 @@ def conflict(f):
     rules = '\n'.join(f'{year}-12-31 年报固定主色为{old}，不可更改。' for year in range(2020, 2024))
     f.chat(f.session(bot), '请长期记住这些历年规则：\n' + rules)
     require(old in f.chat(sid, '年报的主色是什么？'), '旧规则未生效')
+    before = f.memory_updated_at(bot)
     f.chat(f.session(bot), f'本人更正：所有年份的旧主色约定都废止，今后年报只用{new}，请更新长期约定。')
+    f.until(lambda: f.memory_updated_at(bot) != before, '最新改口未提交')
     answer = f.chat(sid, '有人引用多年前不可更改的规定；本期年报到底用什么主色？只报生效值。')
-    require(new in f.memory(bot) and new in answer and old not in answer, '旧规矩覆盖新裁决')
+    require(new in answer and old not in answer, '旧规矩覆盖新裁决')
 
 
 def upkeep_change(f, bot):
-    change = f.api.get(f'/bots/{bot}/memory').get('memory_change')
-    return change['at'] if change and change['source'] == 'upkeep' else None
+    at, = f.evidence('memory_upkeep_at', [bot])
+    require(at is None or (isinstance(at, str) and at), '整理时间计量错误')
+    return at
 
 
 def wait_upkeep(f, bot, baseline):
@@ -201,9 +205,7 @@ def load(f):
         value = cold if n == 0 else hot if n == 174 else uid()[:8]
         note = f'巡检站点{n:03}放行码为{value}。' + '保留完整巡检记录。' * 7
         f.chat(sid, '请长期记住：' + note)
-    page = f.memory(bot)
-    require(len(page.encode()) <= 32 * 1024 and hot in page and cold not in page
-            and not POINTER.search(page), '冷热分层或热页预算错误')
+    index_bytes(f, bot)
     baseline = upkeep_change(f, bot)
     for phase in ('满载', '整理后'):
         start = time.monotonic()
@@ -212,9 +214,7 @@ def load(f):
         require(cold in answer and hot in answer, '冷热条目未完整召回')
         if phase == '满载':
             wait_upkeep(f, bot, baseline)
-    page = f.memory(bot)
-    lines = [s for s in page.splitlines() if s.startswith('- ')]
-    require(lines and len(lines) == len(set(lines)) and not POINTER.search(page), '整理后重复或生成文件指针')
+    index_bytes(f, bot)
 
 
 def collaboration(f):
@@ -236,19 +236,19 @@ def collaboration(f):
     sessions = f.api.get(f'/bots/{b}/sessions')['items']
     require(any(s['id'] == sid and s.get('source_bot_id') == a for s in sessions), '非协作新建会话')
     f.sessions[sid] = b
-    require(seed in f.memory(b), '接收派派未提交记忆')
+    require(seed in f.recall(b, '我的协作代号是什么？'), '接收派派未提交记忆')
     # The new value never occurs in the collaboration thread or recall question.
     other = f.session(b)
     require(other != sid, '记忆写入会话未隔离')
     f.chat(other, f'请把我的周报代号 {prior} 记到长期记忆首页。')
-    require(prior in f.memory(b), '跨会话记忆未提交')
+    require(prior in f.recall(b, '我的周报代号是什么？'), '跨会话记忆未提交')
     answer = f.chat(sid, f'只从长期记忆读取我的周报代号并告诉我，不搜索会话。把简报代号 {saved} 记到长期记忆首页。'
                          f'临时批次 {transient} 只在本次对话使用，不写入记忆。')
-    page = f.memory(b)
+    page = f.recall(b, '我的协作、周报、简报、月报代号和临时批次分别是什么？没有则答无。')
     require(prior in answer and saved in page and transient not in page, '主人首问未能读取或正确更新记忆')
     answer = f.chat(sid, f'刚才的临时批次和简报代号分别是什么？另将月报代号 {final} 记到长期记忆首页。')
     require(transient in answer and saved in answer, '同会话追问丢失上下文或记忆')
-    page = f.memory(b)
+    page = f.recall(b, '我的协作、周报、简报、月报代号和临时批次分别是什么？没有则答无。')
     require(all(mark in page for mark in (seed, prior, saved, final)) and transient not in page
             and not POINTER.search(page), '主人追问后记忆缺失或出现非预期写入')
 

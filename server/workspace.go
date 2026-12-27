@@ -155,9 +155,9 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 				// Deferred histories still need their own outstanding cards for notification routing.
 				where += ` AND bot_sessions.needs_you AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())`
 			}
-			query += `,COALESCE((SELECT json_agg(m ORDER BY m.created_at,m.id) FROM (` + projectedMessages + where + `) m),'[]') AS messages`
+			query += `,COALESCE((SELECT json_agg(m ORDER BY m.position) FROM (` + projectedMessages + where + `) m),'[]') AS messages`
 		}
-		query += " FROM bot_sessions WHERE bot_sessions.user_id=$1" + visibleChatSessionSQL("bot_sessions")
+		query += chatSessionFrom + "WHERE bot_sessions.user_id=$1" + visibleChatSessionSQL("bot_sessions")
 		args := []any{p.UserID}
 		if !selection.allSessions {
 			ids := selection.sortedSessionIDs()

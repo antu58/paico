@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,7 +57,7 @@ func TestChatStreamBatchingSnapshotAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := &chatStreamRegistry{}
-	s := registry.start(bus, "alice", "bot", "session", "turn")
+	s := registry.start(bus, "alice", "bot", "session", "turn", 1)
 	defer registry.finish("alice", "session", "turn", "canceled", "")
 	if p := waitChatStream(t, ch, "chat.stream.start"); p.Seq != 0 || p.TurnID != "turn" {
 		t.Fatal(p)
@@ -113,7 +112,7 @@ func (b *slowStreamBus) Publish(ctx context.Context, e eventbus.Event) error {
 func TestChatStreamSlowPublisherDoesNotBlockProducer(t *testing.T) {
 	bus := &slowStreamBus{entered: make(chan struct{}), release: make(chan struct{})}
 	registry := &chatStreamRegistry{}
-	s := registry.start(bus, "alice", "bot", "session", "turn")
+	s := registry.start(bus, "alice", "bot", "session", "turn", 1)
 	select {
 	case <-bus.entered:
 	case <-time.After(time.Second):
@@ -142,10 +141,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	a := platformTestApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-chat-stream:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-chat-stream:")
 	a.liveBus = bus
 	ch, err := bus.Subscribe(ctx)
 	if err != nil {

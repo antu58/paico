@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
 
 type executionNode struct {
 	Paused              bool                     `json:"paused,omitempty"`
+	SelectionRevision   string                   `json:"selection_revision,omitempty"`
 	UpdateRequired      bool                     `json:"update_required,omitempty"`
 	Draining            bool                     `json:"draining,omitempty"`
 	ID                  string                   `json:"id"`
@@ -23,27 +25,34 @@ type executionNode struct {
 	DefaultWorkerEngine *string                  `json:"default_worker_engine,omitempty"`
 	DefaultWorkerModel  *protocol.ModelSelection `json:"default_worker_model,omitempty"`
 	Recommended         bool                     `json:"recommended,omitempty"`
+	Selection           *protocol.ModelSelection `json:"selection,omitempty"`
+
+	facts  hostFacts
+	status string
+	conn   *nodeConn
 }
 type executionCandidate struct {
 	Engine string `json:"engine"`
 	Name   string `json:"name"`
 }
 type executionRoute struct {
-	Reasoning     string               `json:"reasoning,omitempty"`
-	InheritedFrom string               `json:"inherited_from,omitempty"`
-	Provider      string               `json:"provider,omitempty"`
-	Permission    string               `json:"permission,omitempty"`
-	Speed         string               `json:"speed,omitempty"`
-	Status        string               `json:"status"`
-	NodeID        string               `json:"node_id,omitempty"`
-	NodeName      string               `json:"node_name,omitempty"`
-	Engine        string               `json:"engine,omitempty"`
-	Model         string               `json:"model,omitempty"`
-	Thinking      string               `json:"thinking,omitempty"`
-	Message       string               `json:"message"`
-	Options       []executionNode      `json:"options"`
-	Candidates    []executionCandidate `json:"candidates,omitempty"`
-	CanAssociate  bool                 `json:"can_associate,omitempty"`
+	SelectionRevision string               `json:"selection_revision,omitempty"`
+	Reasoning         string               `json:"reasoning,omitempty"`
+	InheritedFrom     string               `json:"inherited_from,omitempty"`
+	Provider          string               `json:"provider,omitempty"`
+	Permission        string               `json:"permission,omitempty"`
+	Speed             string               `json:"speed,omitempty"`
+	Status            string               `json:"status"`
+	NodeID            string               `json:"node_id,omitempty"`
+	NodeName          string               `json:"node_name,omitempty"`
+	Engine            string               `json:"engine,omitempty"`
+	Model             string               `json:"model,omitempty"`
+	Thinking          string               `json:"thinking,omitempty"`
+	Message           string               `json:"message"`
+	Options           []executionNode      `json:"options"`
+	Candidates        []executionCandidate `json:"candidates,omitempty"`
+	CanAssociate      bool                 `json:"can_associate,omitempty"`
+	conn              *nodeConn
 }
 
 type executionRouteError struct {
@@ -51,22 +60,18 @@ type executionRouteError struct {
 	failure *protocol.WorkerFailure
 }
 
-// Prefer the node's own default. A single ready engine is unambiguous.
+// Keep a binding even when unavailable, so the owner can repair or change it.
 func readyExecutionEngine(node executionNode) string {
 	if node.DefaultWorkerModel != nil {
 		return node.DefaultWorkerModel.Engine
 	}
-	var preferred string
 	if node.DefaultWorkerEngine != nil {
-		preferred = *node.DefaultWorkerEngine
+		return *node.DefaultWorkerEngine
 	}
-	if slices.Contains(node.Engines, preferred) {
-		return preferred
-	}
-	if len(node.Engines) == 1 {
+	if !node.facts.WorkerSelectionRequired && len(node.Engines) == 1 {
 		return node.Engines[0]
 	}
-	return preferred
+	return ""
 }
 
 func firstConfigured(values ...string) string {
@@ -107,7 +112,7 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 		}
 		return executionNode{}, "select_node"
 	}
-	if len(nodes) == 1 {
+	if remembered == "" && len(nodes) == 1 {
 		return nodes[0], "ready"
 	}
 	for _, n := range nodes {
@@ -117,150 +122,270 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	}
 	return executionNode{}, "select_node"
 }
-func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
-	lang := userLanguage(ctx, q, p.UserID)
-	var last sql.NullString
-	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
-	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,NOT n.accepting_work AS paused,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.default_worker_model,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,CASE WHEN n.managed_models THEN '["managed"]'::json ELSE COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') END AS engines FROM agent_nodes n WHERE n.user_id=$1 AND (n.supports_agents OR NOT n.accepting_work) AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
-	// The live connection is authoritative; an enabled registration alone
-	// cannot make an external engine runnable.
-	for idx := range nodes {
-		if nodes[idx].Online && nodes[idx].DeviceType != "cloud" {
-			a.nodesMu.Lock()
-			n := a.nodes[nodeKey(p.UserID, nodes[idx].ID)]
-			a.nodesMu.Unlock()
-			if n != nil && !n.nativeExecution {
-				nodes[idx].UpdateRequired = true
-			}
+
+// Ask before taking the account write lock. Bind the answer to the exact
+// transport: a reconnect cannot inherit a previous connection's authority.
+func (a *app) managedWorkers(ctx context.Context, p actor, explicit string) map[*nodeConn]*protocol.ModelResolution {
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, explicit)]
+	a.nodesMu.Unlock()
+	if n != nil {
+		if !n.resolveModels {
+			return nil
 		}
-		if nodes[idx].Paused || nodes[idx].UpdateRequired || nodes[idx].Draining {
-			nodes[idx].Engines = nil
+		return map[*nodeConn]*protocol.ModelResolution{n: n.managedResolution(ctx, "worker", nil)}
+	}
+	var choices map[*nodeConn]*protocol.ModelResolution
+	for _, h := range a.userHosts(p) {
+		if h.resolveModels {
+			if choices == nil {
+				choices = make(map[*nodeConn]*protocol.ModelResolution)
+			}
+			choices[h] = h.managedResolution(ctx, "worker", nil)
+		}
+	}
+	return choices
+}
+
+func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
+	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{}, a.managedWorkers(ctx, p, explicit))
+}
+
+func workerOverride(i input) protocol.ModelSelection {
+	var c protocol.ModelSelection
+	for key, dest := range map[string]*string{"engine": &c.Engine, "provider": &c.Provider, "model": &c.Model, "thinking": &c.Thinking} {
+		if i[key] != nil {
+			*dest = configString(i, key)
+			require(*dest != "", 400, "invalid "+key)
+		}
+	}
+	require((c.Engine == "" || validAgentKind(c.Engine)) && (c.Provider == "" || protocol.ValidProvider(c.Provider)) && (c.Model == "" || protocol.ValidAgentModelID(c.Model)), 400, "invalid execution model")
+	validateThinking(c.Thinking)
+	return c
+}
+
+// Read registrations and capabilities in the same snapshot. A live socket
+// must still own the exact generation before those facts can admit a job.
+func (a *app) executionNodes(ctx context.Context, q querier, p actor) []executionNode {
+	rows, err := q.QueryContext(ctx, `SELECT n.id,NOT n.accepting_work,coalesce(nullif(n.alias,''),n.name),n.device_type,n.default_worker_engine,
+ n.default_worker_model,n.worker_selection_required,n.online,n.connection_id,n.managed_models,n.agent_probes,
+ coalesce(n.metrics#>>'{node_update,compatibility}'='update_required',false),
+ coalesce(n.metrics->>'update_status' IN ('draining','installing'),false),
+ coalesce((SELECT json_agg(json_build_object('engine',engine,'name',name,'model',model,'thinking',thinking,
+   'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine)
+   FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]')
+ FROM agent_nodes n WHERE n.user_id=$1 AND (n.supports_agents OR NOT n.accepting_work) AND n.device_type IN ('cloud','desktop','server')
+ ORDER BY n.name,n.id`, p.UserID)
+	must(err)
+	defer rows.Close()
+	var nodes []executionNode
+	for rows.Next() {
+		var node executionNode
+		h := &node.facts
+		var model, probes, agents []byte
+		must(rows.Scan(&node.ID, &node.Paused, &node.Name, &node.DeviceType, &node.DefaultWorkerEngine, &model, &h.WorkerSelectionRequired,
+			&node.Online, &h.ConnectionID, &h.ManagedModels, &probes, &node.UpdateRequired, &node.Draining, &agents))
+		h.DeviceType = node.DeviceType
+		if node.DefaultWorkerEngine != nil {
+			h.DefaultWorkerEngine = *node.DefaultWorkerEngine
+		}
+		must(json.Unmarshal(agents, &h.Agents))
+		must(json.Unmarshal(probes, &h.Probes))
+		if model != nil {
+			must(json.Unmarshal(model, &h.DefaultWorkerModel))
+			h.nativeModel(h.DefaultWorkerModel)
+			node.DefaultWorkerModel = h.DefaultWorkerModel
+		}
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(p.UserID, node.ID)]
+		live := node.Online && n != nil && n.generation == h.ConnectionID && n.expiresAt.Load() > time.Now().UnixNano()
+		cloud := live && n.TrustedCloud && n.engines[protocol.ManagedEngine]
+		a.nodesMu.Unlock()
+		if live && node.DeviceType != "cloud" && !n.nativeExecution {
+			node.UpdateRequired = true
+		}
+		node.Engines = []string{}
+		if !live || node.Paused || node.Draining || node.UpdateRequired {
+			nodes = append(nodes, node)
 			continue
 		}
-		available := []string{}
-		for _, kind := range nodes[idx].Engines {
-			if nodes[idx].Online && a.agentReady(ctx, q, p.UserID, nodes[idx].ID, kind, true) {
-				available = append(available, kind)
+		node.conn = n
+		switch {
+		case node.DeviceType == "cloud":
+			enabled := h.ManagedModels || slices.ContainsFunc(h.Agents, func(v hostAgent) bool {
+				return v.Engine == protocol.ManagedEngine && v.Enabled && v.Ready && v.Authorized
+			})
+			if cloud && enabled {
+				node.Engines = []string{protocol.ManagedEngine}
+			}
+		case !n.TrustedCloud:
+			for _, v := range h.Agents {
+				if !v.Enabled || !v.Ready || !v.Authorized || !allowedEngine[v.Engine] {
+					continue
+				}
+				for _, probe := range h.Probes {
+					if probe.Engine == v.Engine && probe.Found && (probe.Available || probe.Runnable) {
+						node.Engines = append(node.Engines, v.Engine)
+						break
+					}
+				}
 			}
 		}
-		nodes[idx].Engines = available
+		nodes = append(nodes, node)
 	}
-	// Offer only online nodes with a ready engine.
-	options := make([]executionNode, 0, len(nodes))
-	for _, n := range nodes {
-		for _, engine := range n.Engines {
-			if engine == readyExecutionEngine(n) {
-				options = append(options, n)
+	must(rows.Err())
+	return nodes
+}
+
+// The selection on a choice card is also the exact selection the owner can
+// later approve. Bare legacy adapters have no provider or model directory.
+func (n executionNode) worker(override protocol.ModelSelection) (protocol.ModelSelection, string) {
+	engine := firstConfigured(override.Engine, readyExecutionEngine(n))
+	c := protocol.ModelSelection{Engine: engine}
+	h := n.facts
+	var probe protocol.AgentProbeStatus
+	for _, p := range h.Probes {
+		if p.Engine == engine {
+			probe = p
+			break
+		}
+	}
+	if n.DefaultWorkerModel != nil && n.DefaultWorkerModel.Engine == engine {
+		c = *n.DefaultWorkerModel
+	} else {
+		for _, agent := range h.Agents {
+			if agent.Engine == engine {
+				c.Model, c.Thinking = protocol.NormalizeAgyPreference(probe, agent.Model, agent.Thinking)
 				break
 			}
 		}
 	}
+	if !slices.Contains(n.Engines, engine) {
+		return c, "agent_unavailable"
+	}
+	if override != (protocol.ModelSelection{}) {
+		if h.ManagedModels || n.DeviceType == "cloud" {
+			return c, "override_unsupported"
+		}
+		override.Engine = engine
+		chosen, why := h.workerSelection(override)
+		if why != "" {
+			return c, why
+		}
+		c = *chosen
+	} else if c.Provider == "" && len(probe.Models) > 0 {
+		h.DefaultWorkerEngine = engine
+		chosen := h.resolveDefault(nil, false)
+		if chosen == nil {
+			return c, "model_unavailable"
+		}
+		c = *chosen
+	}
+	if c.Provider != "" && !h.supports(c, false) || c.Provider == "" && c.Thinking != "" {
+		return c, "agent_unavailable"
+	}
+	return c, "ready"
+}
+
+func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit string, override protocol.ModelSelection, managed map[*nodeConn]*protocol.ModelResolution) executionRoute {
+	lang := userLanguage(ctx, q, p.UserID)
+	var last sql.NullString
+	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
+	nodes := a.executionNodes(ctx, q, p)
+	options := make([]executionNode, 0, len(nodes))
+	for idx := range nodes {
+		n := &nodes[idx]
+		c, status := n.worker(override)
+		if status == "ready" && n.facts.ManagedModels {
+			m := managed[n.conn]
+			if m == nil {
+				status = "cloud_agent_setup_required"
+			} else {
+				c = m.ModelSelection
+				c.Engine = protocol.ManagedEngine
+				n.SelectionRevision = m.SelectionRevision
+			}
+		}
+		n.Selection = &c
+		n.status = status
+		if status == "ready" {
+			options = append(options, *n)
+		}
+	}
 	candidates := nodes
-	if explicit == "" {
+	if explicit == "" && last.String == "" {
 		candidates = options
 		if len(options) == 0 {
-			if len(nodes) == 1 {
-				candidates = nodes
-			} else {
+			if len(nodes) != 1 {
 				return executionRoute{Status: "agent_unavailable", Message: localized(lang, "当前没有在线且执行引擎就绪的设备。", "No device is online with a ready execution engine."), Options: options}
 			}
+			candidates = nodes
 		}
 	}
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
 	if status != "ready" {
-		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
+		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备，成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
 	}
 	if selected.Paused {
 		return executionRoute{Status: devicePausedCode, NodeID: selected.ID, NodeName: selected.Name, Message: devicePaused(selected.Name).message(lang), Options: options}
 	}
-	if selected.Online && selected.UpdateRequired {
-		return executionRoute{Status: "update_required", NodeID: selected.ID, Message: localized(lang, "设备版本过低，请先更新。", "Update this device before starting new work."), Options: options}
+	c, status := *selected.Selection, selected.status
+	route := executionRoute{Status: status, NodeID: selected.ID, NodeName: selected.Name, Engine: c.Engine, Provider: c.Provider, Model: c.Model,
+		Thinking: c.Thinking, Speed: c.Speed, Permission: c.Permission, Options: options, conn: selected.conn, SelectionRevision: selected.SelectionRevision}
+	if m := managed[selected.conn]; m != nil && selected.SelectionRevision != "" {
+		route.InheritedFrom = m.Source
 	}
-	if selected.Online && selected.Draining {
-		return executionRoute{Status: "updating", NodeID: selected.ID, Message: localized(lang, "设备正在更新。", "Device updating."), Options: options}
-	}
-	selectedEngine := readyExecutionEngine(selected)
-	route := executionRoute{Status: "ready", NodeID: selected.ID, NodeName: selected.Name, Engine: selectedEngine}
-	if !selected.Online {
+	switch {
+	case !selected.Online:
 		route.Status = "node_offline"
-		route.Options = options
-		route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 不在线；请检查设备或明确选择其他设备。", " is offline. Check the device or choose another.")
-		return route
-	}
-	var agents []struct {
-		Engine   string `json:"engine"`
-		Name     string `json:"name"`
-		Model    string `json:"model"`
-		Thinking string `json:"thinking"`
-	}
-	must(json.Unmarshal(many(ctx, q, `SELECT engine,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 ORDER BY engine`, p.UserID, selected.ID), &agents))
-	ready := map[string]bool{}
-	for _, kind := range selected.Engines {
-		ready[kind] = true
-	}
-	selectedName := selectedEngine
-	for _, agent := range agents {
-		if agent.Engine == selectedEngine {
-			selectedName = agent.Name
-			route.Model = agent.Model
-			route.Thinking = agent.Thinking
-			continue
-		}
-		if ready[agent.Engine] {
-			route.Candidates = append(route.Candidates, executionCandidate{agent.Engine, agent.Name})
-		}
-	}
-	if !ready[selectedEngine] {
-		route.Status = "agent_unavailable"
-		route.Options = options
-		if len(selected.Engines) == 0 {
-			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 没有已启用且就绪的执行引擎。", " has no enabled and ready execution engine.")
-		} else if selectedEngine == "" {
-			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 尚未配置默认智能体，请先配置设备。", " has no default agent. Configure one first.")
-		} else {
-			if selectedName != selectedEngine {
-				selectedName += "（" + selectedEngine + "）"
+		route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 不在线，请检查设备或明确选择其他设备。", " is offline. Check the device or choose another.")
+	case selected.UpdateRequired:
+		route.Status = "update_required"
+		route.Message = localized(lang, "设备版本过低，请先更新。", "Update this device before starting new work.")
+	case selected.Draining:
+		route.Status = "updating"
+		route.Message = localized(lang, "设备正在更新。", "Device updating.")
+	case status == "cloud_agent_setup_required":
+		route.Message = protocol.ExecutionFailure("cloud_provider_unavailable", 0, lang == "en").SuggestedAction
+	case status == "agent_unavailable":
+		name := c.Engine
+		for _, agent := range selected.facts.Agents {
+			if agent.Engine == c.Engine {
+				name = agent.Name
+			} else if slices.Contains(selected.Engines, agent.Engine) {
+				route.Candidates = append(route.Candidates, executionCandidate{agent.Engine, agent.Name})
 			}
-			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 的目标智能体 ", ": agent ") + selectedName + localized(lang, " 不可用。请选择其他设备，或检查当前设备配置。", " is unavailable. Check settings or choose another device.")
 		}
-		return route
-	}
-	if c := selected.DefaultWorkerModel; c != nil {
-		h := a.hosts(ctx, q, p)[selected.ID]
-		if h != nil {
-			h.nativeModel(c)
+		if c.Engine != "" {
+			route.Message = localized(lang, "设备 ", "Device ") + selected.Name + localized(lang, " 上选择的 ", ": ") + name + localized(lang, " 不可用，请检查配置或重新选择。", " is unavailable. Check settings or choose again.")
+		} else {
+			route.Message = localized(lang, "请先在设备设置中选择执行引擎。", "Select an execution engine in device settings.")
 		}
-		if h == nil || !h.supports(*c, false) {
-			return executionRoute{Status: "agent_unavailable", NodeID: selected.ID, Message: localized(lang, "默认执行模型不可用。", "Default execution model unavailable.")}
-		}
-		route.Permission = c.Permission
-		route.Provider, route.Model, route.Thinking, route.Speed = c.Provider, c.Model, c.Thinking, c.Speed
+	case status != "ready":
+		route.Message = protocol.ExecutionFailure(status, 0, lang == "en").Reason
+	default:
+		validateWorkerModel(c.Model)
+		validateThinking(c.Thinking)
+		route.Options = nil
+		route.Message = localized(lang, "已锁定设备 ", "Selected device: ") + selected.Name + " · " + c.Engine
 	}
-	validateWorkerModel(route.Model)
-	validateThinking(route.Thinking)
-	if selectedEngine == "agy" {
-		route.Model, route.Thinking = normalizeNodePreference(ctx, q, p.UserID, selected.ID, selectedEngine, route.Model, route.Thinking)
-	}
-	route.Candidates = nil
-	route.Message = localized(lang, "已锁定设备 ", "Selected device: ") + selected.Name + " · " + route.Engine
 	return route
 }
 
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
-	q := strictQuery(r, "node_id", "engine", "model", "thinking")
-	route := a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id"))
-	if route.Status == "ready" {
-		if route.Engine == protocol.ManagedEngine {
-			if v := a.managedResolution(r.Context(), p, route.NodeID, "worker", nil); v != nil {
-				route.Provider, route.Model, route.Thinking, route.Speed, route.InheritedFrom = v.Provider, v.Model, v.Thinking, v.Speed, v.Source
-			}
+	q := strictQuery(r, "node_id", "engine", "provider", "model", "thinking")
+	fields := input{}
+	for k := range q {
+		if k != "node_id" {
+			fields[k] = mustJSON(q.Get(k))
 		}
-		if route.Provider != "" {
-			route.Reasoning = firstConfigured(route.Thinking, "off")
-			route.Speed = firstConfigured(route.Speed, "standard")
-		}
+	}
+	node := q.Get("node_id")
+	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), node, workerOverride(fields), a.managedWorkers(r.Context(), p, node))
+	if route.Status == "ready" && route.Provider != "" {
+		route.Reasoning = firstConfigured(route.Thinking, "off")
+		route.Speed = firstConfigured(route.Speed, "standard")
 	}
 	jsonOut(w, 200, route)
 }
@@ -296,7 +421,7 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 		if i["account_id"] != nil {
 			args["account_id"] = i["account_id"]
 		}
-		job := a.dispatch(ctx, p, bot, args, "full", dispatchOrigin{Session: key, Turn: turn})
+		job := a.dispatch(ctx, p, bot, args, "full", dispatchOrigin{Session: key, Turn: turn, expected: &route})
 		return true, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")}
 	}
 	if route.Status != "select_node" || len(route.Options) == 0 {
@@ -316,6 +441,28 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 	})
 	return true, map[string]any{"text": content, "session_id": key, "execution_route": json.RawMessage(routeJSON)}
 }
+
+// A choice may name only one of the devices displayed on the original card.
+// Old, unbound options cannot authorize a device chosen by today's defaults.
+func (r executionRoute) approves(node string, current executionRoute) bool {
+	if current.Status != "ready" || current.NodeID != node || current.Engine == "" {
+		return false
+	}
+	chosen := protocol.ModelSelection{Engine: current.Engine, Provider: current.Provider, Model: current.Model, Thinking: current.Thinking, Speed: current.Speed, Permission: current.Permission}
+	switch r.Status {
+	case "ready":
+		saved := protocol.ModelSelection{Engine: r.Engine, Provider: r.Provider, Model: r.Model, Thinking: r.Thinking, Speed: r.Speed, Permission: r.Permission}
+		return node == r.NodeID && saved == chosen && r.SelectionRevision == current.SelectionRevision
+	case "select_node":
+		for _, opt := range r.Options {
+			if opt.ID == node {
+				return opt.Selection != nil && *opt.Selection == chosen && opt.SelectionRevision == current.SelectionRevision
+			}
+		}
+	}
+	return false
+}
+
 func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	lang := userLanguage(ctx, a.db, p.UserID)
@@ -324,62 +471,9 @@ func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {
 		a.cancelSessionConfirmation(w, r, p, key, "execution-route", localized(lang, "已取消本次执行。", "Execution canceled."), i)
 		return
 	}
+	scheduleFields(i, "task_id", "activity_id", "expected_version", "confirm", "node_id", "local_path", "account_id")
 	require(i.yes("confirm"), 400, "explicit execution confirmation required")
-	var state executionState
-	var bot string
-	turn := id()
-	tx(ctx, a.db, func(t *sql.Tx) {
-		userLock(ctx, t, p.UserID)
-		bot = a.chatSessionBot(ctx, t, p, key)
-		lockProposal(ctx, t, p.UserID, key, "execution-route", i, &state)
-		changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=$3 WHERE user_id=$1 AND id=$2", p.UserID, key, turn)
-	})
-	finished := false
-	defer func() {
-		if !finished {
-			a.finishPlainChat(p, key, turn, "", "", false)
-		}
-	}()
-	explicit := i.def("node_id", state.Route.NodeID)
-	route := a.routeExecution(ctx, a.db, p, bot, explicit)
-	var job protocol.Job
-	if route.Status == "ready" {
-		func() {
-			defer func() {
-				if v := recover(); v != nil {
-					if changedRoute, ok := v.(executionRouteError); ok {
-						route = changedRoute.route
-						return
-					}
-					panic(v)
-				}
-			}()
-			args := input{"task": jsonString(state.Task), "node_id": jsonString(route.NodeID), "local_path": jsonString(i.str("local_path"))}
-			args["task_id"] = i["task_id"]
-			if i["account_id"] != nil {
-				args["account_id"] = i["account_id"]
-			}
-			job = a.dispatch(ctx, p, bot, args, "full", dispatchOrigin{Session: key, Turn: turn, Activity: i.str("activity_id")})
-		}()
-	}
-	if route.Status != "ready" {
-		// A user choosing a node or confirming after an Agent disconnect sees
-		// the actual unavailable target and fresh alternatives in the conversation.
-		state.Route = route
-		var routeJSON json.RawMessage
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			changed(ctx, t, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL,unread_count=unread_count+1,last_message_at=now(),last_message_preview=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id=$3", p.UserID, key, turn, route.Message)
-			var standalone bool
-			must(t.QueryRowContext(ctx, `SELECT coalesce(payload_json#>>'{card,decision_only}'='true',false) FROM decisions WHERE id=$1 AND session_id=$2 AND user_id=$3 AND status='pending'`, i.str("activity_id"), key, p.UserID).Scan(&standalone))
-			card := map[string]any{"kind": "execution-route", "title": localized(lang, "确认执行设备", "Confirm device"), "decision_only": standalone}
-			routeJSON = insertDecision(ctx, t, p.UserID, key, turn, i.str("task_id"), id(), route.Message, card, state, route)
-			settleDecision(ctx, t, p.UserID, key, i.str("activity_id"), "expired", nil)
-		})
-		finished = true
-		jsonOut(w, 409, map[string]any{"error": route.Message, "code": strings.ToUpper(route.Status), "execution_route": json.RawMessage(routeJSON)})
-		return
-	}
-	finished = true
-	jsonOut(w, 202, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "已提交任务，设备：", "Submitted to ") + route.NodeName + localized(lang, "。", ".")})
+	bot := a.chatSessionBot(ctx, a.db, p, key)
+	job := a.dispatch(ctx, p, bot, i, "full", dispatchOrigin{Session: key, Turn: id(), Activity: safeID(i.str("activity_id"))})
+	jsonOut(w, 202, map[string]any{"session_id": key, "worker_id": job.ID, "worker_ids": []string{job.ID}, "text": localized(lang, "任务已提交。", "Task submitted.")})
 }

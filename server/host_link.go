@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/antu58/paico/server/eventbus"
 )
 
 type hostWait struct {
@@ -166,7 +165,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 }
 func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
+	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
 	default:
 		return false
 	}
@@ -217,7 +216,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			a.markHostReady(ctx, t, p, l.node)
 			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`, p.UserID, l.node)
 		})
-	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.TurnFinish:
+	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.TurnFinish:
 		l.mu.Lock()
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()
@@ -230,7 +229,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			}
 		}
 	case protocol.MemoryChanged:
-		var changed bool
+		// The bot.updated event already carries the timestamp invalidation.
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			if !a.hostOwns(ctx, t, n, m) {
@@ -240,11 +239,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 				return
 			}
 			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
-			changed = true
 		})
-		if changed && a.liveBus != nil {
-			_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
-		}
 	case protocol.UpkeepContext:
 		if !n.paused.Load() && a.hostOwns(ctx, a.db, n, m) {
 			a.hostUpkeep(ctx, n, m)
@@ -317,11 +312,11 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		if n.paused.Load() || !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
-		h := a.hosts(ctx, t, n.host.actor)[n.host.node]
+		h := a.hosts(ctx, t, n.host.actor, n.host.node)[n.host.node]
 		if h == nil {
 			return
 		}
-		chat, status := h.choose(hostChat{})
+		chat, status := h.effective(hostChat{})
 		if status != "ready" {
 			return
 		}
@@ -362,12 +357,4 @@ func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) 
 	if exists(ctx, t, `SELECT FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN ('queued','running','waiting_user')`, user, node, engine) {
 		panic(hostError{"ACTIVE_WORKERS_EXIST", node, false})
 	}
-	if key != "" {
-		detachWorkerEngine(ctx, t, user, node, engine)
-	}
-}
-
-// Detach before the disable trigger runs. The pinned model remains unavailable until the owner reselects it or restores the agent.
-func detachWorkerEngine(ctx context.Context, t *sql.Tx, user, node, engine string) {
-	exec(ctx, t, `UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3`, user, node, engine)
 }

@@ -6,14 +6,16 @@ extension AppState {
     func settleDecision(sessionID: String, task: String, activity: String, status: String) {
         guard !task.isEmpty, !activity.isEmpty,
               let c = conversations.firstIndex(where: { $0.id == sessionID }),
-              let m = conversations[c].messages.firstIndex(where: {
-                  $0.id == activity && $0.activityID == activity && $0.decisionTaskID == task && $0.settledCardStatus == nil
-              }) else { return }
-        let approval = conversations[c].messages[m].isApproval
-        guard (approval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"]).contains(status)
-                else { return }
+              let message = conversations[c].message(activity), message.activityID == activity,
+              message.decisionTaskID == task, message.settledCardStatus == nil else { return }
+        let allowed = message.isApproval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"]
+        guard allowed.contains(status) else { return }
         revision += 1 // Discard any in-flight delta that still shows this card as pending.
-        conversations[c].messages[m].card_status = status
+        conversations[c].updateCards { rows in
+            if let index = rows.firstIndex(where: { $0.id == activity && $0.decisionTaskID == task }) {
+                rows[index].card_status = status
+            }
+        }
         endpoint.didSettle(self, sessionID: sessionID, task: task, activity: activity, status: status)
     }
 
@@ -22,7 +24,7 @@ extension AppState {
         defer {
             if session == account { requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [sessionID]) }
         }
-        guard let page: ItemsPage<ChatMessage> = try? await repository.get(sessionPath(sessionID, suffix: "/messages")),
+        guard let page = try? await historyPage(sessionID, through: message.id),
               account == session, let row = page.items.first(where: {
                   $0.id == message.id && $0.decisionTaskID == task && $0.question_card?.approval_id == message.question_card?.approval_id
               }),
@@ -32,7 +34,7 @@ extension AppState {
 
     func answerApproval(sessionID: String, message: ChatMessage, decision: String) async {
         guard !sessionID.isEmpty, ["allow", "deny"].contains(decision),
-              let current = conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == message.id }),
+              let current = chatConversation(sessionID)?.message(message.id),
               current.question_card == message.question_card,
               current.approvalState(online: approvalsOnline, submitting: approvalRequests.contains(message.id)) == .pending,
               let task = current.decisionTaskID, let approval = current.question_card?.approval_id else { return }
@@ -61,7 +63,7 @@ extension AppState {
     func answerWorkspaceAction(sessionID: String, messageID: String, action: WorkspaceAction, choice: String) async -> String? {
         guard ["confirm", "cancel"].contains(choice), !workspaceActionsInFlight.contains(messageID) else { return nil }
         guard let conversation = conversations.first(where: { $0.id == sessionID }),
-              let message = conversation.history.byID[messageID], message.pendingCard, message.workspaceAction == action,
+              let message = conversation.message(messageID), message.pendingCard, message.workspaceAction == action,
               let task = message.decisionTaskID, (try? message.decisionFields([:])) != nil else {
             return preferences.workspaceActionError(SkiffError.http(409, "conflict"))
         }
@@ -122,15 +124,13 @@ extension AppState {
         }
         for i in conversations.indices {
             var conversation = conversations[i]
-            let affected = conversation.id == sessionID ||
-                conversation.messages.contains { $0.task_card?.id == workerID || $0.workerDecision?.worker_id == workerID }
-            guard affected else { continue }
-            for m in conversation.messages.indices {
-                if conversation.messages[m].task_card?.id == workerID {
-                    conversation.messages[m].task_card?.status = "canceled"
-                }
-                if conversation.messages[m].workerDecision?.worker_id == workerID, conversation.messages[m].pendingCard {
-                    conversation.messages[m].card_status = "canceled"
+            let related: (ChatMessage) -> Bool = { $0.task_card?.id == workerID || $0.workerDecision?.worker_id == workerID }
+            guard conversation.id == sessionID || conversation.messages.contains(where: related) ||
+                    conversation.window?.history.messages.contains(where: related) == true else { continue }
+            conversation.updateCards { rows in
+                for m in rows.indices where related(rows[m]) {
+                    if rows[m].task_card?.id == workerID { rows[m].task_card?.status = "canceled" }
+                    if rows[m].workerDecision?.worker_id == workerID, rows[m].pendingCard { rows[m].card_status = "canceled" }
                 }
             }
             let otherWorkers = workspace.workers.filter { $0.session_id == conversation.id }
@@ -147,7 +147,7 @@ extension AppState {
     func answerWorkerDecision(sessionID: String, messageID: String, decision: WorkerDecision, optionID: String, customInput: String = "") async -> Bool {
         await perform {
             guard let c = conversations.firstIndex(where: { $0.id == sessionID }),
-                  let message = conversations[c].pendingWorkerDecisions.first(where: { $0.id == messageID }),
+                  let message = conversations[c].message(messageID), message.pendingCard,
                   let current = message.workerDecision,
                   current == decision, !current.worker_id.isEmpty, !current.question_id.isEmpty else { throw SkiffError.http(409, "WORKER_DECISION_EXPIRED") }
             let chosen = current.optionsIncludingCancellation(cancelLabel: preferences.text("取消任务", "Cancel task"))

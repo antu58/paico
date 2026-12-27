@@ -42,10 +42,15 @@ class HostPrivacyTest {
             val id = index.toString()
             val frame = SseFrame(type, id, json("event_id" to id, "type" to type, "user_id" to "owner",
                 "resource_id" to "s", "payload" to payload).toString())
-            val event = cursor.accept(frame)!!
+            val event = cursor.accept(frame)
             assertFalse(frame.toString().contains(marker))
-            assertFalse(event.toString().contains(marker))
-            if (type != "bot.updated") assertNull(cursor.lastEventId)
+            if (type == "bot.memory.changed") {
+                assertNull(event)
+                assertNull(cursor.lastEventId)
+            } else {
+                assertEquals(id, cursor.lastEventId)
+                assertTrue(requireNotNull(event).payload.entrySet().isEmpty())
+            }
         }
     }
 }

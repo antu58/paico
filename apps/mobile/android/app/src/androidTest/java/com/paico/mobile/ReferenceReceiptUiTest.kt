@@ -30,7 +30,7 @@ class ReferenceReceiptUiTest {
         val request = HandoffCard("receive", "request", "T-137", "task", "艾拉", "开发派派", "pai", "pai", null,
             "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary,
             null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2")
-        val run = request.copy(id = "run", to_kind = "device", to_bot_id = null, to_name = "MacBook Pro",
+        val run = request.copy(id = "run", to_kind = "device", model = "gpt-6.3-astra", thinking = "max", to_bot_id = null, to_name = "MacBook Pro",
             title = "整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", description = "正在核对更新记录，检查各端发布说明。")
         fun messages(vararg cards: HandoffCard) = cards.map {
             json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it, "created_at" to "2026-12-17T03:30:00Z")
@@ -78,6 +78,7 @@ class ReferenceReceiptUiTest {
             toggle("run").assertTextContains(if (zh) "调用 MacBook Pro" else "Using MacBook Pro", substring = true)
             if (actions) {
                 toggle("run").performClick()
+                compose.onNodeWithText(if (zh) "gpt-6.3-astra · 最大" else "gpt-6.3-astra · Max").performScrollTo().assertIsDisplayed()
                 val details = compose.onNodeWithTag("activity-task-run").performScrollTo()
                 captureUxScreenshot("$scene-execution")
                 val stop = compose.onNodeWithTag("activity-stop-run").assertTouchTarget()

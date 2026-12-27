@@ -331,7 +331,7 @@ func TestHostValidationRoutes(t *testing.T) {
 	f := newCollaborationFixture(t)
 	m, next := f.startOwnerTurn("validation")
 	const marker = "synthetic-private"
-	const device = "Allowed fields: to, description, task_id, task_code, title, local_path, need_callback, secret_refs, attachments"
+	const device = "Allowed fields: to, description, task_id, task_code, title, local_path, engine, provider, model, thinking, need_callback, secret_refs, attachments"
 	const owner = "Allowed fields: to, description, task_id, task_code, expected_version, options, need_callback, recommended"
 	const pai = "Allowed fields: to, description, task_id, task_code, title, target_task_id, need_callback, attachments"
 	for _, tc := range []struct{ tool, args, reason, field string }{
@@ -348,6 +348,8 @@ func TestHostValidationRoutes(t *testing.T) {
 		{"update_task", `{"task_code":"T-1","status":"synthetic-private"}`, "invalid_enum", "status"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", device},
 		{"dispatch_worker", `{"to":"device:desk"}`, "missing_field", "description"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","thinking":"--ultra"}`, "invalid_field", "thinking"},
+		{"send_to_bot", `{"to":"pai:desk","description":"test","thinking":"max"}`, "forbidden_field", pai},
 		{"update_self_profile", `{}`, "invalid_combination", ""},
 		{"update_self_profile", `{"bot_id":"synthetic-private","summary":"wrong"}`, "unknown_field", "description_en, description_zh, persona, summary"},
 		{"update_self_profile", `{"summary":" "}`, "invalid_field", "summary"},
@@ -412,7 +414,7 @@ func TestHostCardCorrection(t *testing.T) {
 	}
 	// The last callback proves that the executable consumed both corrections.
 	auditHost(t, m, next, `
- const fields="to, description, task_id, task_code, title, local_path, need_callback, attachments";
+ const fields="to, description, task_id, task_code, title, local_path, engine, provider, model, thinking, need_callback, attachments";
  const last=results.at(-1);
  if(results.length===3)return;
  if(contracts["cards.send"].properties.secret_refs || last && (last.code!=="invalid_arguments" ||
@@ -431,7 +433,7 @@ func TestCardCorrectionGrant(t *testing.T) {
 			grant []string
 			want  string
 		}{
-			{"device", []string{"dispatch_worker"}, "to, description, task_id, task_code, title, local_path, need_callback, attachments"},
+			{"device", []string{"dispatch_worker"}, "to, description, task_id, task_code, title, local_path, engine, provider, model, thinking, need_callback, attachments"},
 			{"device", []string{"list_secrets"}, ""},
 			{"owner", []string{"dispatch_worker"}, ""},
 			{"synthetic-private", nil, ""},

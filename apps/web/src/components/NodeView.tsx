@@ -26,7 +26,7 @@ import { authGeneration } from "../api/auth";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
-import { hostExtensions } from "../api/hostMode";
+import { hostExtensions } from "#host-mode";
 import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
 import { DeviceDisks } from "./StorageMeter";
@@ -49,7 +49,9 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   // The snapshot only keeps the mounted section in place. Requests require a live grant.
   const cloud = node.device_type==="cloud" && baseline?.device_type==="cloud" && baseline.owned &&
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
-    api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
+    (!connection || connection !== "denied" && node.owned && !node.ephemeral && !baseline.ephemeral) &&
+    api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang,
+      owner:state.account?.user_id,createdAt:node.created_at,readOnly:!!connection});
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
   const cached = canManageDevice(node,baseline) ? baseline : undefined;
   const physical = offline ? undefined : cached;
@@ -409,11 +411,10 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
   const reason=!node.online?t("设备离线","Device offline"):!agent.enabled?t("未启用","Disabled"):agent.runnable===false?t("不可用","Unavailable"):agent.ready===false||agent.auth_status==="unauthenticated"?(agent.auth_status==="unauthenticated"?t("尚未登录","Sign-in required"):t("尚未就绪","Not ready")):undefined;
   const probe=node.agent_probes?.find(p=>p.engine===agent.kind);
   const capabilities=probeCatalog(probe);
-  const config=effectiveConfig(agent,capabilities||{data:[]});
-  const knownModel=capabilities?.data.some(model=>model.id===config.model);
+  const config=effectiveConfig(agent,capabilities);
   const current=node.default_worker_engine===agent.kind;
   const close=()=>setOpen(false);
-  const model = config.model.trim() ? config.model+((knownModel||agent.thinking)?" · "+thinkingLabel(knownModel?config.thinking:agent.thinking||"off",lang):"") : "";
+  const model=[config.model,config.thinking && thinkingLabel(config.thinking,lang)].filter(Boolean).join(" · ");
   return <div className="agent-compact-row">
     <div className="agent-card-header">
       <ServiceMark engine={agent.kind}/>
@@ -440,19 +441,28 @@ export function AgentConfigDialog({agent,lang,close,save,probe,pending}:{
  const catalog=probeCatalog(probe);
  const [draft,setDraft]=useState(()=>({model:agent.model||"",thinking:agent.thinking||""}));
  const [saving,setSaving]=useState(false);
- const config=effectiveConfig(draft,catalog||{data:[]});
- const available=Boolean(catalog?.data.some(m=>m.id===config.model));
- const levels=config.levels.length?config.levels:["off"];
- return <Modal className="agent-model-modal" title={t("模型设置","Model")} close={close} closeLabel={t("关闭","Close")} onSubmit={async e=>{e.preventDefault();if(pending||saving||!available)return;setSaving(true);try{if(await save({...agent,model:config.model,thinking:config.thinking}))close();}finally{setSaving(false);}}}>
+ const config=effectiveConfig(draft,catalog);
+ const available=catalog.data.some(m=>m.id===config.model);
+ const levels=config.levels;
+ const withdrawn=!!config.thinking && !levels.includes(config.thinking);
+ const disabled=pending || saving || !available || withdrawn;
+ return <Modal className="agent-model-modal" title={t("模型设置","Model")} close={close} closeLabel={t("关闭","Close")} onSubmit={async e=>{e.preventDefault();if(disabled)return;setSaving(true);try{if(await save({...agent,model:config.model,thinking:config.thinking || undefined}))close();}finally{setSaving(false);}}}>
   <Field label={t("模型","Model")}>
-    <select className="brand-select" data-mark={agentModelMark(agent.kind,config.model)} aria-label={t("模型","Model")} value={config.model} disabled={!catalog?.data.length} onChange={e=>{const next=effectiveConfig({model:e.target.value,thinking:config.thinking},catalog!);setDraft({model:next.model,thinking:next.thinking});}}>
+    <select className="brand-select" data-mark={agentModelMark(agent.kind,config.model)} aria-label={t("模型","Model")} value={config.model} disabled={!catalog?.data.length} onChange={e=>setDraft({model:e.target.value,thinking:""})}>
       {config.model&&!available&&<option value={config.model} disabled>{config.model}</option>}
       {catalog?.data.map(m=><option data-mark={agentModelMark(agent.kind,m.id)} key={m.id} value={m.id}>{m.name||m.id}</option>)}
     </select>
   </Field>
-  <Field label={t("思考","Thinking")}><select aria-label={t("思考","Thinking")} disabled={!available||levels.length===1} value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>{levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}</select></Field>
+  {(levels.length>0 || withdrawn) && <Field label={t("思考","Thinking")}>
+    <select aria-label={t("思考","Thinking")} disabled={!available || (!withdrawn && levels.length===1)}
+      value={config.thinking} onChange={e=>setDraft({model:config.model,thinking:e.target.value})}>
+      {withdrawn && <option disabled value={config.thinking}>{thinkingLabel(config.thinking,lang)} · {t("不可用","Unavailable")}</option>}
+      {!levels.length && <option value="">{t("使用模型默认值","Use model default")}</option>}
+      {levels.map(level=><option key={level} value={level}>{thinkingLabel(level,lang)}</option>)}
+    </select>
+  </Field>}
   {!catalog.data.length&&<p className="section-empty">{t("暂无可用模型","No models available")}</p>}
-  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={pending||saving||!available}>{t("保存","Save")}</button></DialogActions>
+  <DialogActions><button type="button" className="secondary ghost" onClick={close}>{t("取消","Cancel")}</button><button className="primary" disabled={disabled}>{t("保存","Save")}</button></DialogActions>
  </Modal>;
 }
 

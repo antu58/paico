@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -23,11 +24,17 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		return false
 	}
 	q.Title = a.collaborationSummary(q.Title, 120)
-	if q.LiveRequest != "" {
-		if !validID.MatchString(q.LiveRequest) || q.Kind != "permission" || q.AllowCustomInput || len(q.Summary) > 1200 || q.Summary != a.receiptSafeText(q.Summary) {
+	live := q.LiveRequest != ""
+	if live {
+		now := time.Now()
+		if !validID.MatchString(q.LiveRequest) || q.Kind != "permission" || q.AllowCustomInput ||
+			!q.ExpiresAt.After(now) || q.ExpiresAt.After(now.Add(protocol.LivePermissionTimeout)) ||
+			len(q.Options) != 2 || q.Options[0].ID != "allow" || q.Options[1].ID != "deny" ||
+			len(q.Summary) > 1200 || q.Summary != a.receiptSafeText(q.Summary) {
 			return false
 		}
 	} else {
+		q.ExpiresAt = time.Time{}
 		q.Summary = a.collaborationSummary(q.Summary, 1200)
 	}
 	q.QuestionID = id()
@@ -41,35 +48,53 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		var session, turn sql.NullString
+		var connectionExpiry sql.NullTime
 		var rounds int
 		var path, task, bot string
-		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path,coalesce(w.task_id,''),w.bot_id,
+		err := t.QueryRowContext(ctx, `SELECT w.session_id,COALESCE(NULLIF(n.alias, ''), n.name),jsonb_array_length(w.resume_history),w.local_path,coalesce(w.task_id,''),w.bot_id,n.connection_expires_at,
 			(SELECT queue_input->>'activity_turn_id' FROM session_messages WHERE session_id=w.session_id AND id=w.message_id)
 			FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			WHERE w.user_id=$1 AND w.id=$2 AND w.node_id=$3 AND w.status IN ('queued','running')
-			AND n.online AND n.connection_id=$4 AND $4<>'' AND ($5='' OR w.permission<>'') FOR UPDATE OF w`, user, worker, node, generation, q.LiveRequest).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot, &turn)
+			AND n.online AND n.connection_id=$4 AND $4<>'' AND (NOT $5 OR w.permission<>'' AND n.connection_expires_at>clock_timestamp()) FOR UPDATE OF w`, user, worker, node, generation, live).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot, &connectionExpiry, &turn)
 		if err == sql.ErrNoRows {
 			return
 		}
 		must(err)
+		if live && (!q.ExpiresAt.After(time.Now()) || !connectionExpiry.Valid) {
+			return
+		}
 		markWorkerResumeStarted(ctx, t, user, node, worker, "", "")
-		if !session.Valid || rounds >= 32 {
-			summary := localized(userLanguage(ctx, t, user), "任务需要用户确认，请从对话中重新提交。", "This task needs confirmation. Resubmit it in chat.")
+		lang := userLanguage(ctx, t, user)
+		if !session.Valid || rounds >= 32 || q.Kind == "permission" && !live {
+			code := "confirmation_unavailable"
+			summary := localized(lang, "任务需要用户确认，请从对话中重新提交。", "This task needs confirmation. Resubmit it in chat.")
 			if rounds >= 32 {
-				summary = localized(userLanguage(ctx, t, user), "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
+				summary = localized(lang, "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
 			}
-			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
+			if q.Kind == "permission" && !live {
+				code = "approval_unavailable"
+				summary = protocol.ExecutionFailure(code, 0, lang == region.English).Reason
+			}
+			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,failure=$5,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef, workerFailureJSON(code, summary, lang))
 			syncWorker(ctx, t, user, worker)
-			{
-				job := workerJob{Job: protocol.Job{ID: worker, UserID: user, NodeID: node, Path: path}}
-				storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, q.QuestionID, nil)
-			}
+			job := workerJob{Job: protocol.Job{ID: worker, UserID: user, NodeID: node, Path: path}}
+			storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, q.QuestionID, nil)
 			stored = true
 			terminal = true
 			return
 		}
-		lang := userLanguage(ctx, t, user)
-		if q.LiveRequest != "" {
+		var receiver any
+		var deadline time.Time
+		if live {
+			// The original connection and nonce are private. Older clients
+			// need only a nonempty live_request to render a permission.
+			receiver = map[string]string{"connection_id": generation, "request_id": q.LiveRequest}
+			deadline = q.ExpiresAt
+			if connectionExpiry.Time.Before(deadline) {
+				deadline = connectionExpiry.Time
+			}
+			q.ExpiresAt = time.Time{}
+			q.LiveRequest = "active"
 			must(t.QueryRowContext(ctx, "SELECT name FROM bots WHERE user_id=$1 AND id=$2", user, bot).Scan(&q.Title))
 			for i, o := range q.Options {
 				if region.Language(lang) == region.English && protocol.PublicLabel(o.LabelEN) {
@@ -92,7 +117,10 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			}{worker, q},
 		}
 		changed(ctx, t, `UPDATE workers SET status='waiting_user',pending_question_id=$3,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, q.QuestionID, sessionRef)
-		insertDecision(ctx, t, user, session.String, "", task, id(), q.Summary, card, nil, nil)
+		if live {
+			card["expires_at"] = deadline.UTC()
+		}
+		insertDecision(ctx, t, user, session.String, "", task, id(), q.Summary, card, receiver, nil)
 		syncWorker(ctx, t, user, worker)
 		if turn.Valid {
 			onTransactionCommit(t, func() { a.chatStreams.finish(user, session.String, turn.String, "completed", "") })
@@ -116,6 +144,43 @@ func cancelLivePermissions(ctx context.Context, t *sql.Tx, user, node string) {
 	for _, v := range live {
 		settleDecision(ctx, t, v.User, v.Session, v.Activity, "canceled", nil)
 		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL WHERE user_id=$1 AND id=$2", v.User, v.Worker)
+	}
+}
+
+// Normally the adapter reports timeout itself. If that frame is lost but
+// heartbeats continue, retire the exact request and stop only its worker.
+func (a *app) expireWorkerPermissions(ctx context.Context) {
+	defer func() {
+		if v := recover(); v != nil {
+			log.Printf("worker permission expiry deferred: %T", v)
+		}
+	}()
+	var due []struct{ User, Activity string }
+	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "User",id AS "Activity" FROM decisions
+        WHERE kind='worker-decision' AND status='pending' AND expires_at<=now()
+        ORDER BY expires_at LIMIT 32`), &due))
+	for _, d := range due {
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, d.User)
+			var session, question string
+			var j workerJob
+			j.UserID = d.User
+			err := t.QueryRowContext(ctx, `SELECT w.id,w.node_id,w.local_path,w.session_id,w.pending_question_id
+                FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+                WHERE w.user_id=$1 AND d.id=$2 AND w.status='waiting_user' AND d.expires_at<=now()
+                FOR UPDATE OF w,d`, d.User, d.Activity).Scan(&j.ID, &j.NodeID, &j.Path, &session, &question)
+			if err == sql.ErrNoRows {
+				return
+			}
+			must(err)
+			settleDecision(ctx, t, d.User, session, d.Activity, "expired", nil)
+			failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, d.User) == region.English)
+			changed(ctx, t, `UPDATE workers SET status='failed',pending_question_id=NULL,failure=$3,log_summary=$4,
+                updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, d.User, j.ID, string(mustJSON(failure)), failure.Reason)
+			syncWorker(ctx, t, d.User, j.ID)
+			storeWorkerCommand(ctx, t, j, protocol.WorkerCancel, question, nil)
+			onTransactionCommit(t, func() { a.workerCanceled(ctx, j.UserID, j.NodeID) })
+		})
 	}
 }
 
@@ -191,11 +256,12 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) (string, string) {
 	var job workerJob
-	var status, questionID string
+	var status, questionID, generation, request string
 	var question, history []byte
 	job.ID, job.UserID, job.TaskID = worker, p.UserID, task
-	err := t.QueryRowContext(ctx, `SELECT w.bot_id,node_id,engine,local_path,task,model,thinking,provider,speed,permission,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
-			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.Permission, &status, &questionID, &question, &history, &job.SessionRef)
+	err := t.QueryRowContext(ctx, `SELECT w.bot_id,node_id,engine,local_path,task,model,thinking,provider,speed,permission,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref,
+            coalesce(d.payload_json#>>'{proposal,connection_id}',''),coalesce(d.payload_json#>>'{proposal,request_id}','')
+			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.Permission, &status, &questionID, &question, &history, &job.SessionRef, &generation, &request)
 	require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 	must(err)
 	require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
@@ -250,15 +316,17 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 		return "canceled", ""
 	}
-	if q.LiveRequest != "" {
+	if q.Kind == "permission" {
+		require(q.LiveRequest != "" && validID.MatchString(request), 409, "permission expired")
 		a.nodesMu.Lock()
 		node := a.nodes[nodeKey(p.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
-		require(node != nil && node.workerPermissions && exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND connection_id=$3", p.UserID, job.NodeID, node.generation), 409, "device disconnected")
+		require(node != nil && node.workerPermissions && node.generation == generation && exists(ctx, t, `SELECT FROM agent_nodes
+            WHERE user_id=$1 AND id=$2 AND online AND connection_id=$3 AND connection_expires_at>clock_timestamp()`, p.UserID, job.NodeID, generation), 409, "device disconnected")
 		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, worker)
 		syncWorker(ctx, t, p.UserID, worker)
 		onTransactionCommit(t, func() {
-			if err := node.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: worker, RequestID: q.LiveRequest, Status: chosen.ID}); err != nil && err != errDevicePaused {
+			if err := node.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: worker, RequestID: request, Status: chosen.ID}); err != nil && err != errDevicePaused {
 				node.ws.Close()
 			}
 		})
@@ -266,7 +334,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
-	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,local_path=$6,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking, job.Path)
+	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,local_path=$4,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Path)
 	syncWorker(ctx, t, p.UserID, worker)
 	a.resumeWorker(ctx, t, job, decision)
 	return "queued", ""
@@ -276,8 +344,7 @@ func (a *app) blockLegacyResume(ctx context.Context, t *sql.Tx, job workerJob, s
 	if !exists(ctx, t, `SELECT FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID) {
 		return ""
 	}
-	reason := localized(userLanguage(ctx, t, job.UserID), "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
-	stopWorkerTx(ctx, t, job, session, qid, reason)
+	reason := stopWorkerTx(ctx, t, job, session, qid, "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
 	onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
 	return reason
 }
@@ -328,9 +395,11 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 // Both entry points commit terminal state, card updates and the outbox command
 // before sending anything to the node.
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
-	stopWorkerTx(ctx, t, job, session, decisionID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
+	stopWorkerTx(ctx, t, job, session, decisionID, "用户取消任务", "Task canceled by user")
 }
-func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, reason string) {
+func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, zh, en string) string {
+	lang := userLanguage(ctx, t, job.UserID)
+	reason := localized(lang, zh, en)
 	if session != "" {
 		var activity string
 		err := t.QueryRowContext(ctx, `SELECT d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
@@ -340,10 +409,11 @@ func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisi
 			settleDecision(ctx, t, job.UserID, session, activity, "canceled", nil)
 		}
 	}
-	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason)
+	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now()
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason, workerFailureJSON("execution_canceled", reason, lang))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
+	return reason
 }
 
 func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {

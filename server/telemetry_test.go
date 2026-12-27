@@ -372,3 +372,63 @@ func TestServerDiskInventory(t *testing.T) {
 		t.Fatal("inventory exposed to non-owner")
 	}
 }
+
+func TestCatalogWrites(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	ctx, db := t.Context(), f.a.db
+	exec(ctx, db, `CREATE TABLE catalog_writes(node text);
+CREATE FUNCTION count_catalog_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO catalog_writes VALUES (new.id); RETURN new; END $$;
+CREATE TRIGGER count_catalog AFTER UPDATE OF agent_probes ON agent_nodes FOR EACH ROW EXECUTE FUNCTION count_catalog_writes()`)
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true, Version: "0.180.0"}, {Engine: "gemini", Found: true, Available: true}}
+	ws := f.connect("desk", true, nil, nil, &probes)
+	check := func(want int, stage string) {
+		t.Helper()
+		var count int
+		must(db.QueryRowContext(ctx, `SELECT count(*) FROM catalog_writes WHERE node='desk'`).Scan(&count))
+		t.Logf("%s: catalog updates=%d", stage, count)
+		if count != want {
+			t.Errorf("%s: want %d updates", stage, want)
+		}
+	}
+	check(1, "registration")
+	var last time.Time
+	beat := func(rows []protocol.AgentProbeStatus) {
+		t.Helper()
+		payload := map[string]any{"type": "heartbeat", "active_worker_ids": []string{}, "catalog_revision": strings.Repeat("a", 64)}
+		if rows != nil {
+			payload["agent_probes"] = rows
+		}
+		must(ws.WriteJSON(payload))
+		if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+			t.Fatal("missing heartbeat")
+		}
+		var at time.Time
+		must(db.QueryRowContext(ctx, `SELECT last_seen FROM agent_nodes WHERE id='desk' AND online`).Scan(&at))
+		if !at.After(last) {
+			t.Fatal("liveness did not advance")
+		}
+		last = at
+	}
+	beat(nil)
+	for range 5 {
+		beat(probes)
+	}
+	beat([]protocol.AgentProbeStatus{probes[1], probes[0]})
+	check(1, "steady")
+	probes[0].Available = false
+	beat(probes)
+	if exists(ctx, db, `SELECT FROM node_agents WHERE node_id='desk' AND engine='codex' AND ready`) {
+		t.Fatal("forged revision hid logout")
+	}
+	check(2, "logout")
+	beat([]protocol.AgentProbeStatus{})
+	beat([]protocol.AgentProbeStatus{})
+	check(3, "empty")
+	if exists(ctx, db, `SELECT FROM node_agents WHERE node_id='desk' AND ready`) || !exists(ctx, db, `SELECT FROM agent_nodes WHERE id='desk' AND agent_probes='[]'`) {
+		t.Fatal("explicit empty snapshot ignored")
+	}
+	ws = f.connect("desk", true, nil, nil, &[]protocol.AgentProbeStatus{})
+	beat(nil)
+	check(4, "reconnected")
+}

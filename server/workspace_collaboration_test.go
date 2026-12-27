@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +19,7 @@ func TestCollaborationOutboxToNotificationStream(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 	defer cancel()
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-collaboration:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-collaboration:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	for !hub.Ready() {
@@ -103,7 +99,7 @@ func TestSessionWorkersUseWorkspaceProjection(t *testing.T) {
 		}
 	}
 	for index, row := range []json.RawMessage{
-		one(f.ctx, f.a.db, "SELECT "+chatSessionColumns+" FROM bot_sessions WHERE id=$1", f.origin),
+		one(f.ctx, f.a.db, chatSessionSelect+"WHERE id=$1", f.origin),
 		one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, message),
 	} {
 		var data map[string]json.RawMessage

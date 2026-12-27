@@ -1458,3 +1458,47 @@ describe("Pai profile and skill edits",()=>{
     expect(writes).toEqual([["POST","/api/v1/bots/pai%2Fa/skills",{skill_id:"b"}]]);
   });
 });
+
+it("conversation order jumps to an exact visible ID with one bounded read and returns to the independent tail",async()=>{
+ const auth=JSON.stringify({token:"fixture",name:"Pai",expiresAt:Date.now()+900_000});
+ vi.stubGlobal("sessionStorage",{getItem:(k:string)=>k==="skiff.auth.session"?auth:null});
+ const row=(id:string,position:number)=>({id,session_id:"s",role:"assistant",content:id,position,thinking_ms:3210});
+ let snapshots=0;
+ const calls:URLSearchParams[]=[],marks:string[]=[];
+ const sessions=[{id:"s",bot_id:"b",revision:5001,turn_revision:4999,next_before_cursor:"p4753",messages:[row("latest",4800)]}];
+ vi.stubGlobal("fetch",async(raw:string)=>{
+   const {pathname,searchParams}=new URL(raw,"https://example.test");
+   if(pathname==="/api/me")return Response.json({user_id:"u",subject:"s",name:"Pai"});
+   if(pathname==="/api/v1/bot-avatars")return Response.json([]);
+   if(pathname.startsWith("/api/v1/workspace")){snapshots++;return Response.json({cursor:"first",bots:[{id:"b",kind:"member"}],sessions});}
+   if(pathname.endsWith("/s/read")){marks.push(raw);return Response.json({...sessions[0],revision:5002,messages:[],unread_count:0});}
+   if(!pathname.endsWith("/s/messages"))throw Error(raw);
+   calls.push(searchParams);
+   const wanted=searchParams.get("message_id");
+   if(wanted==="missing")return Response.json({items:[{...row("missing",7),session_id:"other"}]});
+   if(wanted)return Response.json({items:[row("a+b",31)],next_before_cursor:"p31",next_after_cursor:"p31"});
+   if(searchParams.has("after_cursor"))return Response.json({items:[row("later",35)],next_after_cursor:"p35"});
+   return Response.json({items:[row("earlier",21)],next_before_cursor:"p21"});
+ });
+ const api=(await import("./remote")).createRemoteApi("");
+ const first=(await api.load()).sessions[0];
+ expect(first).toMatchObject({revision:5001,turn_revision:4999,messages:[{position:4800,thinking_ms:3210}]});
+ const sync=async(options:Record<string,unknown>)=>(await api.sync!({history:{id:"s",...options}})).sessions[0];
+ const focused=await sync({through:"a+b"});
+ expect(calls.map(p=>Object.fromEntries(p))).toEqual([{message_limit:"48",message_id:"a+b"}]);
+ expect(focused.messages).toEqual(first.messages);
+ expect(focused.historyFocus).toMatchObject({messages:[{message_id:"a+b"}],before:"p31",after:"p31"});
+ await sync({before:"p31"});
+ const later=await sync({after:"p31"});
+ expect(later.historyFocus?.messages.map(m=>m.message_id)).toEqual(["earlier","a+b","later"]);
+ expect(later.historyFocus).toMatchObject({before:"p21",after:"p35"});
+ const back=await sync({latest:true});
+ expect(back.historyFocus).toBeUndefined();
+ expect(back.messages).toEqual(first.messages);
+ expect(calls).toHaveLength(3);
+ await expect(sync({through:"missing"})).rejects.toMatchObject({status:404});
+ const read=await api.mutate({type:"session.read",session_id:"s",through_revision:5001});
+ expect(read.sessions[0].messages).toEqual(first.messages);
+ expect(snapshots).toBe(1);
+ expect(marks).toEqual(["/api/v1/sessions/s/read?through_revision=5001"]);
+});

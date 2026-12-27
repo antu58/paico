@@ -154,7 +154,7 @@ final class PreviewRepository: WorkspaceRepository {
         state.markReadLocally(id)
     }
 
-    func recordRead(_ state: AppState, id: String) async throws {}
+    func recordRead(_ state: AppState, id: String, through revision: Int?) async throws -> Conversation? { nil }
 
     func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String {
         try await Task.sleep(for: .seconds(3))
@@ -447,8 +447,17 @@ final class PreviewRepository: WorkspaceRepository {
             state.settleDecision(sessionID: sessionID, task: task, activity: pendingMessage.id, status: "canceled")
             return
         }
-        let route = previewRoute(state, bot: bot, nodeID: nodeID)
-        if route.status != "ready" {
+        guard let original = pendingMessage.execution_route else { throw SkiffError.invalidInput }
+        let requested = nodeID ?? original.node_id
+        let route = previewRoute(state, bot: bot, nodeID: original.status == "ready" ? original.node_id : requested)
+        let matches: Bool
+        if original.status == "ready" {
+            matches = original.node_id == requested && original.engine == route.engine &&
+                original.model == route.model && original.thinking == route.thinking
+        } else {
+            matches = original.options?.contains { $0.id == requested && $0.online && $0.engines.count == 1 && $0.engines.first == route.engine } == true
+        }
+        if route.status != "ready" || !matches {
             state.settleDecision(sessionID: sessionID, task: task, activity: pendingMessage.id, status: "expired")
             appendPreviewRoute(state, route, to: index, taskID: task)
             throw SkiffError.executionRoute(route)
@@ -566,6 +575,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func defaultWorker(_ state: AppState, nodeID: String, index: Int, value: String?) async throws {
         state.workspace.nodes[index].default_worker_engine = value
+        state.workspace.nodes[index].worker_selection_required = value == nil
     }
 
     func manageCLI(_ state: AppState, nodeID: String, engine: String, action: String) async throws {
@@ -596,7 +606,6 @@ final class PreviewRepository: WorkspaceRepository {
         if enabled, !state.workspace.nodes[index].engines.contains(engine) {
             state.workspace.nodes[index].engines.append(engine)
         }
-        state.clearInvalidDefaultWorker(index)
     }
 
     func credits(_ state: AppState, nodeID: String, agentID: String, agent: NodeAgent) async throws -> CodexResetCredits {
@@ -642,7 +651,7 @@ final class PreviewRepository: WorkspaceRepository {
     }
 
     func deleteAgent(_ state: AppState, nodeID: String, index: Int, agent: NodeAgent) async throws {
-        state.workspace.nodes[index].agents?.removeAll { $0.id == agent.id }; state.clearInvalidDefaultWorker(index)
+        state.workspace.nodes[index].agents?.removeAll { $0.id == agent.id }
     }
 
     // MARK: - Skills
@@ -844,14 +853,16 @@ final class PreviewRepository: WorkspaceRepository {
         func available(_ node: Node) -> [NodeAgent] {
             node.visibleAgents.filter { $0.ready && node.engines.contains($0.engine) }
         }
-        let options = nodes.filter { node in node.online && available(node).contains { $0.engine == node.readyWorkerEngine } }
-            .map { ExecutionRoute.Option(id: $0.id, name: $0.displayName, online: $0.online, engines: available($0).map(\.engine)) }
+        let options = nodes.compactMap { node -> ExecutionRoute.Option? in
+            guard node.online, let engine = node.readyWorkerEngine else { return nil }
+            return .init(id: node.id, name: node.displayName, online: true, engines: [engine])
+        }
         let selected = nodeID.flatMap { id in nodes.first { $0.id == id } }
             ?? (nodeID == nil ? (nodes.count == 1 ? nodes.first : nodes.first { $0.id == bot.last_node_id }) : nil)
         guard let node = selected else {
             return .init(status: "select_node", message: state.preferences.text("请选择本次设备。", "Select a device for this task."), options: options)
         }
-        let engine = node.readyWorkerEngine
+        let engine = node.default_worker_engine ?? node.readyWorkerEngine
         let candidates = available(node)
         let chosen = candidates.first { $0.engine == engine }
         let status = !node.online ? "node_offline" : chosen == nil ? "agent_unavailable" : "ready"

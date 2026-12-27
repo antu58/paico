@@ -22,7 +22,7 @@ SUITES = {'memory': (memory, 'M', 10), 'tasks': (tasks, 'T', 12),
           'platform': (platform, 'P', 4)}
 
 
-MEASURED = {'M-4', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}
+MEASURED = {'M-4', 'M-7', 'M-9', 'T-3', 'MCP-1', 'Q-1', 'Q-3', 'I-6'}
 
 
 class Parser(argparse.ArgumentParser):
@@ -66,7 +66,7 @@ def contracts():
     source = (ROOT / 'server/main.go').read_text(encoding='utf-8')
     routes = set(re.findall(r'add\("(\w+)", (?:base\+"|"/api/v1)(/[^"]+)"', source))
     for method, paths in {
-        'GET': ['/search', '/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/bots/{id}/memory', '/sessions/{id}/messages', '/tasks',
+        'GET': ['/search', '/nodes/{nodeId}', '/mcp-servers', '/bots/{id}/skills', '/workspace/delta', '/workspace', '/bots/{id}/connectors', '/sessions/{id}/messages', '/tasks',
                 '/workers', '/workers/{id}', '/nodes', '/collaborations', '/schedules',
                 '/me/memory-upkeep', '/nodes/{nodeId}/secrets', '/bots/{id}/sessions'],
         'POST': ['/tasks', '/tasks/{id}/start', '/tasks/{id}/reopen', '/nodes/register-device', '/nodes/{nodeId}/update', '/mcp-servers', '/bots/{id}/skills', '/bots/{id}/sessions', '/bots/{id}/chat', '/sessions/{id}/stop',
@@ -82,8 +82,8 @@ def contracts():
     admin = (ROOT / 'server/admin_auth.go').read_text(encoding='utf-8')
     require('/cloud-' not in admin and not any(
         path.startswith(('/cloud/', '/chat-resources', '/me/token-usage')) or
-        path == '/bots/{id}/memory' and method != 'GET' for method, path in routes),
-        '开源宿主契约不允许云管理或记忆写入')
+        path.startswith('/bots/{id}/memory') for _, path in routes),
+        '开源宿主契约不允许云管理或独立记忆接口')
     require(all(fragment in source for fragment in (
         '"bots"', '"skills"', 'add("PATCH", path+"/{id}", "update_"', 'add("POST", path, "create_"', 'add("GET", path+"/{id}", "get_"',
         'add("DELETE", path+"/{id}", "delete_"', '"/notifications/stream"'))

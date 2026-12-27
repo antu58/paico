@@ -11,6 +11,75 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SyncDeltaTest {
+    @Test fun activitySnapshotOutranksALateWorker() {
+        val idle = RuntimeActivity(false, false, 0, 0, 0, 0)
+        val session = Conversation("s", "bot", revision = 12, unreadCount = 1, runtimeActivity = idle)
+        val stale = Workspace(workers = listOf(Worker("w", "bot", "", "running", "", "", session_id = "s")))
+        assertEquals(SessionRingState.CompletedUnread, sidebarRingState(session, stale))
+        val busy = session.copy(runtimeActivity = idle.copy(running = true, running_workers = 1))
+        assertEquals(SessionRingState.Running, sidebarRingState(busy, Workspace()))
+        assertEquals(SessionRingState.NeedsYou, sidebarRingState(busy.copy(needsYou = true), stale))
+    }
+
+    @Test fun conversationOrder() {
+        val newer = session("s").apply { addProperty("revision", 8); addProperty("title", "now") }
+        val old = session("s").apply { addProperty("revision", 4); addProperty("title", "before") }
+        val initial = Workspace(sessions = listOf(Conversation.from(newer)))
+        assertEquals("now", mergeWorkspace(initial, json("sessions" to listOf(old))).sessions.single().title)
+        fun row(id: String, position: Long) = Message.from(json("role" to if (id == "question") "user" else "assistant",
+            "id" to id, "position" to position))
+        assertEquals(listOf("question", "reply"), chatTimeline(listOf(row("reply", 4), row("question", 2)), null).map { it.id })
+    }
+
+    @Test fun aChangedCardDoesNotMoveTheLiveTailOrReopenAnOldDecision() {
+        val target = Message("assistant", "Confirm", "target", position = 3)
+        val tail = Message("assistant", "Latest", "latest", position = 3000)
+        val window = MessageWindow(listOf(target), "p2", "p6")
+        val session = Conversation("s", "b", messages = listOf(tail), window = window, revision = 3020)
+        fun delta(before: Conversation, revision: Long, rows: List<Message>): Conversation {
+            val patch = before.copy(messages = rows, revision = revision).wire()
+            patch.add("changed_message_ids", gson.toJsonTree(listOf("target")))
+            return mergeWorkspace(Workspace(sessions = listOf(before)), json("sessions" to listOf(patch))).sessions.single()
+        }
+        val settled = delta(session, 3021, listOf(target.copy(card_status = "denied")))
+        assertEquals("denied", settled.message("target")?.card_status)
+        assertEquals(listOf(tail), settled.messages)
+        assertEquals(settled, delta(settled, 3020, listOf(target)))
+        assertTrue(delta(settled, 3022, emptyList()).visibleMessages.isEmpty())
+    }
+
+    @Test fun oldStreamsCannotReplaceTheCurrentTurn() {
+        val start = event("start", 0).apply { payload.addProperty("turn_revision", 8); payload.addProperty("waiting_ms", 4400) }
+        val active = LiveChatStreams().accept(start, 20_000)
+        assertEquals(15_600L, active.entries["s"]?.thinkingSince)
+        val restored = requireNotNull(LiveChatStream.from(start.payload))
+        assertEquals(15_600L, LiveChatStreams().restore(listOf(restored), emptyMap(), 20_000).entries["s"]?.thinkingSince)
+        assertNull(LiveChatStream.from(start.payload.deepCopy().apply { addProperty("waiting_ms", -1) }))
+        val stale = event("snapshot", 12, text = "old", turn = "old").apply { payload.addProperty("turn_revision", 4) }
+        val other = event("start", 0, turn = "next").apply { payload.addProperty("turn_revision", 9); payload.addProperty("bot_id", "other") }
+        for (frame in listOf(stale, other, event("start", 0, turn = "legacy"))) assertEquals(active, active.accept(frame))
+        val live = active.accept(event("delta", 1, "body").apply {
+            payload.addProperty("turn_revision", 8)
+            payload.addProperty("thinking_ms", 4600)
+        })
+        assertEquals("4600", live.message("s")?.wire()?.str("thinking_ms"))
+        val end = event("end", 2).apply {
+            payload.addProperty("turn_revision", 8)
+            payload.addProperty("status", "completed")
+            payload.addProperty("message_id", "reply")
+        }
+        val chat = Conversation("s", "b", turnRevision = 8, activeTurnId = "t")
+        assertEquals("body", live.accept(end).entryFor(chat)?.stream?.text)
+        assertNull(live.accept(end).foregroundTurn(chat))
+        val closed = Conversation.from(session("s").apply { addProperty("turn_revision", 8) })
+        assertNull(live.reconcile(listOf(closed), emptyMap()).message("s"))
+        val canceled = live.accept(event("end", 2).apply {
+            payload.addProperty("turn_revision", 8)
+            payload.addProperty("status", "canceled")
+        })
+        assertNull(canceled.accept(start).message("s"))
+    }
+
     @Test fun windowedDeltaPreservesHistoryAndRemovesOnlyExplicitIds() {
         val sent = Message("user", "Hi", "sent", turnId = "claimed")
         val row = Conversation("s", "b", messages = listOf(sent), beforeCursor = "older")
@@ -164,35 +233,37 @@ class SyncDeltaTest {
         val card = Message("assistant", "", "confirm", QuestionCard("item-decision", "", "", "", emptyList()), activityTurnId = "t")
         var state = LiveChatStreams().accept(event("snapshot", 1, text = " "))
         val step = chat.copy(messages = listOf(Message("assistant", "first", "one", activityTurnId = "t")))
-        assertNull(state.waitingRow(step, deviceRunning = false))
+        assertNull(state.waitingRow(step))
         assertEquals("t", state.foregroundTurn(step))
-        assertNull(state.waitingRow(chat.copy(messages = listOf(card)), deviceRunning = false))
-        assertNotNull(state.waitingRow(chat, deviceRunning = false))
-        assertNull(state.waitingRow(chat, deviceRunning = true))
+        assertNull(state.waitingRow(chat.copy(messages = listOf(card))))
+        val unrelated = Message.from(json("role" to "assistant", "id" to "handoff", "activity_turn_id" to "previous",
+            "task_card" to json("id" to "w", "kind" to "request", "to_kind" to "device", "status" to "running")))
+        assertNotNull(state.waitingRow(chat.copy(messages = listOf(unrelated))))
+        assertNull(state.waitingRow(chat.copy(messages = listOf(unrelated.copy(activityTurnId = "t")))))
         assertEquals("t", state.foregroundTurn(chat))
         state = state.accept(event("delta", 2, "正文"))
         assertEquals(" 正文", state.message("s")?.text)
         state = state.restore(emptyList(), state.entries)
         assertNull(state.foregroundTurn(chat))
-        assertNotNull(state.waitingRow(chat.copy(activeTurnId = "receipt"), deviceRunning = false))
-        assertNull(state.waitingRow(Conversation("other", "b"), deviceRunning = false))
+        assertNotNull(state.waitingRow(chat.copy(activeTurnId = "receipt")))
+        assertNull(state.waitingRow(Conversation("other", "b")))
     }
 
     @Test fun firstDeltaWithoutStartReplacesWaitingRow() {
         val chat = Conversation("s", "b", activeTurnId = "t")
         var state = LiveChatStreams()
-        val waiting = requireNotNull(state.waitingRow(chat, deviceRunning = false))
+        val waiting = requireNotNull(state.waitingRow(chat))
         assertEquals("assistant", waiting.role)
         state = state.accept(event("delta", 1, "好"))
         assertEquals(waiting.id, state.message("s")?.id)
         assertEquals("好", state.message("s")?.text)
         assertFalse(state.entries.getValue("s").needsRecovery)
-        assertNull(state.waitingRow(chat, deviceRunning = false))
+        assertNull(state.waitingRow(chat))
         state = state.accept(event("snapshot", 2, text = ""))
-        assertNull(state.waitingRow(chat, deviceRunning = false))
+        assertNull(state.waitingRow(chat))
         state = state.accept(event("end", 3))
         assertNull(state.foregroundTurn(chat))
-        assertNull(state.waitingRow(chat, deviceRunning = false))
+        assertNull(state.waitingRow(chat))
     }
 
     @Test fun streamRecoveryAndAuthoritativeReplacementAreOrderedAndDeduplicated() {

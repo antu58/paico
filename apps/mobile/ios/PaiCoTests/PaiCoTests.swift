@@ -345,6 +345,11 @@ final class ChatCardSummaryTests: XCTestCase {
         var owner = device
         owner.from_kind = "owner"
         XCTAssertFalse(owner.isReference)
+        device.model = "gpt-6.3-astra"
+        device.thinking = "max"
+        XCTAssertEqual(device.executionLabel(chinese: true), "gpt-6.3-astra · 最大")
+        XCTAssertEqual(device.executionLabel(chinese: false), "gpt-6.3-astra · Max")
+        XCTAssertNil(peer.executionLabel(chinese: true))
         for language in [Language.zh, .en] {
             prefs.language = language
             peer.reason = prefs.text("没有访问权限", "Permission denied")
@@ -5963,6 +5968,59 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(deleted.status, "deleted")
     }
 
+    @MainActor func testDeclaredEffortsAndStaleApproval() async throws {
+        let levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent", "new_v1", "new_v2"]
+        let invalid = ["-flag", "é", "a b", "x\\n", String(repeating: "x", count: 33), "new_v2"]
+        let model = AgentModelCatalog.Model(id: "one", supported_thinking_levels: levels + invalid, default_thinking: "new_v1")
+        let catalog = AgentModelCatalog(models: [model], default_model: "one")
+        XCTAssertEqual(model.levels, levels)
+        XCTAssertEqual(AgentModelCatalog.Model(id: "two", supported_thinking_levels: (0...32).map { "x" + String($0) }).levels.count, 32)
+        XCTAssertEqual(levels.suffix(4).map { NodeAgent.thinkingLabel($0, chinese: true) }, ["超高", "持续", "new_v1", "new_v2"])
+        XCTAssertEqual(catalog.resolve(NodeAgent(model: "one", thinking: "new_v2")).thinking, "new_v2")
+        XCTAssertEqual(catalog.resolve(NodeAgent(model: "one", thinking: "retired")).thinking, "retired")
+
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
+        await app.startPreview()
+        let index = try XCTUnwrap(app.workspace.nodes.firstIndex { $0.id == "preview-mac" })
+        let node = app.workspace.nodes[index]
+        var missing = node
+        missing.engines = ["agy"]
+        XCTAssertNil(missing.readyWorkerEngine)
+        missing.default_worker_engine = nil
+        XCTAssertEqual(missing.readyWorkerEngine, "agy")
+        let old = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
+        var wrong = old
+        wrong.model = "codex-standard"
+        wrong.thinking = "xhigh"
+        let accepted = await app.saveAgent(nodeID: node.id, agent: wrong)
+        XCTAssertFalse(accepted)
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let created = await app.newConversation(bot.id)
+        let session = try XCTUnwrap(created)
+        let sent = await app.send(bot: bot, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: node.id, engine: "codex"))
+        XCTAssertTrue(sent)
+        let card = try XCTUnwrap(app.conversations.first { $0.id == session }?.pendingCard)
+        XCTAssertEqual(card.execution_route?.engine, "codex")
+        let disabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: false)
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(app.workspace.nodes[index].default_worker_engine, "codex")
+        XCTAssertNil(app.workspace.nodes[index].readyWorkerEngine)
+        let switched = await app.setDefaultWorker(nodeID: node.id, engine: "agy")
+        XCTAssertTrue(switched)
+        let count = app.workspace.workers.count
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: node.id, messageID: card.id)
+        XCTAssertFalse(confirmed)
+        XCTAssertEqual(app.workspace.workers.count, count)
+        let conversation = try XCTUnwrap(app.conversations.first { $0.id == session })
+        XCTAssertEqual(conversation.messages.first { $0.id == card.id }?.card_status, "expired")
+        XCTAssertEqual(conversation.pendingCard?.execution_route?.engine, "agy")
+        let cleared = await app.setDefaultWorker(nodeID: node.id, engine: nil)
+        XCTAssertTrue(cleared)
+        app.workspace.nodes[index].engines = ["agy"]
+        XCTAssertNil(app.workspace.nodes[index].readyWorkerEngine)
+    }
+
     @MainActor func testStage3ModelCompatibilityAndAgentAvailability() async throws {
         let key = "skiff.stage3." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!
@@ -7801,7 +7859,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
-        var chat = Conversation(id: "review", botID: bot.id, status: "running")
+        var chat = Conversation(id: "review", botID: bot.id, title: "图片核对", status: "running")
         chat.active_turn_id = "review-turn"
         var source = ChatMessage(id: "source", user: true, content: "帮我检查这两张图的尺寸。")
         source.turn_id = chat.active_turn_id
@@ -7814,7 +7872,7 @@ final class PaiCoTests: XCTestCase {
         app.conversations = [chat]
         app.workspace.sessions = [chat]
         app.liveChatStreams = LiveChatStreams()
-        XCTAssertNil(app.liveChatStreams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(app.liveChatStreams.waitingRow(in: chat))
         XCTAssertEqual(app.activeReply(in: chat), chat.active_turn_id)
         try await chatScreenshots(app, p, bot, chat, "steps")
     }
@@ -7826,7 +7884,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
-        var chat = Conversation(id: "review", botID: bot.id, status: "running")
+        var chat = Conversation(id: "review", botID: bot.id, title: p.text("项目检查", "Project review"), status: "running")
         let task = p.text("检查项目目录", "Check project folder")
         chat.messages = [ChatMessage(id: "source", user: true, content: task)]
         func stage(_ name: String, _ turn: String?, _ count: Int, _ dots: Bool, _ text: String = "") async throws {
@@ -7841,16 +7899,18 @@ final class PaiCoTests: XCTestCase {
             app.workspace.sessions = [chat]
             app.liveChatStreams = LiveChatStreams()
             if let turn, !text.isEmpty {
-                app.liveChatStreams.restore([.init(session_id: chat.id, bot_id: bot.id, turn_id: turn, seq: 1, text: text)], previous: [:])
+                app.liveChatStreams.restore([.init(session_id: chat.id, bot_id: bot.id, turn_id: turn, seq: 1, text: text, thinking_ms: 5200)], previous: [:])
             }
             let work = chat.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: [])
+            XCTAssertEqual(work.workers.count, count)
             XCTAssertEqual(app.activeReply(in: chat), turn)
-            XCTAssertEqual(app.liveChatStreams.waitingRow(in: chat, deviceRunning: !work.workers.isEmpty) != nil, dots)
+            XCTAssertEqual(app.liveChatStreams.waitingRow(in: chat) != nil, dots)
             try await chatScreenshots(app, p, bot, chat, name)
         }
         try await stage("thinking", "dispatch", 0, true)
         for i in 0..<2 {
             var row = ChatMessage(id: "card-\(i)", user: false, content: "")
+            row.activity_turn_id = "dispatch"
             row.task_card = .previewDevice("mac-\(i)", task: task, status: "running")
             row.task_card?.to_name = "Mac \(i + 1)"
             chat.messages.append(row)
@@ -7865,7 +7925,11 @@ final class PaiCoTests: XCTestCase {
         try await stage("reply", "receipt", 0, false, result)
         chat.messages.append(ChatMessage(id: "final", user: false, content: result))
         chat.status = "idle"
+        chat.messages[chat.messages.count - 1].thinking_ms = 5200
         try await stage("final", nil, 0, false)
+        chat.unread_count = 1
+        chat.window = .init(history: ChatHistory([chat.messages[0], chat.messages.last!]), before: "p2", after: "p4")
+        try await stage("history", nil, 0, false)
     }
 
     @MainActor func testReplyFailureScreenshots() async throws {
@@ -8297,13 +8361,18 @@ final class PaiCoTests: XCTestCase {
     }
 
     func testConversationOrderAcrossTimeZonesAndPrecision() {
-        let times = ["invalid", "2026-01-01T09:00:00+09:00", "2026-01-01T00:00:00.001Z", "2026-01-01T00:00:00Z"]
+        var untitled = Conversation(id: "untitled", botID: "b")
+        untitled.topic_status = "active"
+        XCTAssertEqual(untitled.displayTitle(chinese: true), "新会话")
+        XCTAssertEqual(untitled.displayTitle(chinese: false), "New conversation")
+        let times = ["invalid", "2026-01-01T09:00:00+09:00", "2026-01-01T00:00:00.001Z", "2026-01-01T00:00:00Z",
+                     "2026-01-01T00:00:00.000001Z", "2026-01-01T00:00:00.000002Z"]
         let rows = times.enumerated().map { index, time in
             var row = Conversation(id: String(index), botID: "b")
             row.last_message_at = time
             return row
         }
-        XCTAssertEqual(Conversation.ordered(rows.reversed()).map(\.id), ["2", "1", "3", "0"])
+        XCTAssertEqual(Conversation.ordered(rows.reversed()).map(\.id), ["2", "5", "4", "1", "3", "0"])
     }
 
     func testStableOrderForOldHistoryWithEqualTimestamps() {
@@ -9473,6 +9542,67 @@ extension XCTestCase {
 }
 
 final class WorkspaceDeltaStreamTests: XCTestCase {
+    @MainActor func testCompletedBubbleStaysUntilItsMessageIsInstalled() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        var row = Conversation(id: "s", botID: "b", status: "running")
+        row.turn_revision = 8
+        row.active_turn_id = "turn"
+        app.conversations = [row]
+        var body = try streamEvent("snapshot", 1, text: "Answer")
+        body.payload.turn_revision = 8
+        body.payload.thinking_ms = 5400
+        var end = try streamEvent("end", 2, status: "completed")
+        end.payload.turn_revision = 8
+        end.payload.message_id = "result"
+        await app.receiveWorkspaceEvent(body)
+        await app.receiveWorkspaceEvent(end)
+        let current = try XCTUnwrap(app.chatConversation("s"))
+        XCTAssertNil(app.activeReply(in: current))
+        XCTAssertEqual(app.liveChatStreams.entry(for: current)?.stream.text, "Answer")
+        XCTAssertEqual(app.liveChatStreams.entry(for: current)?.stream.thinking_ms, 5400)
+        row.active_turn_id = nil
+        row.messages = [ChatMessage(id: "result", user: false, content: "Answer")]
+        app.liveChatStreams.reconcile([row])
+        XCTAssertNil(app.liveChatStreams.entry(for: row))
+    }
+
+    func testConversationOrder() throws {
+        func chat(_ revision: Int, _ turn: String?) throws -> Conversation {
+            let rows: [[String: Any]] = [
+                ["id": "new", "role": "assistant", "content": "done", "position": 3],
+                ["id": "question", "role": "user", "content": "check", "position": 2]
+            ]
+            var raw: [String: Any] = ["id":"s", "bot_id":"b", "revision":revision, "turn_revision":min(8, revision),
+                                      "title":"v\(revision)", "messages":rows]
+            raw["active_turn_id"] = turn
+            return try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(raw))
+        }
+        func stream(_ revision: Int, _ turn: String, _ bot: String = "b") throws -> LiveChatStream {
+            let raw: [String: Any] = ["session_id":"s","bot_id":bot,"turn_id":turn,"seq":0,"text":"",
+                                      "turn_revision":revision, "waiting_ms":4700]
+            return try JSONDecoder().decode(LiveChatStream.self, from: MockProtocol.json(raw))
+        }
+        let latest = try chat(9, "now")
+        XCTAssertEqual(latest.messagesWithLiveReply(nil).map(\.id), ["question", "new"])
+        var older = try chat(5, "old")
+        older.applyMessageChanges(to: latest)
+        XCTAssertEqual(older, latest)
+        var streams = LiveChatStreams()
+        streams.restore([try stream(8, "now")], previous: [:])
+        if case .running(let since) = streams.entries["s"]?.thinking {
+            XCTAssertGreaterThanOrEqual(ContinuousClock.now - since, .milliseconds(4700))
+        } else { XCTFail("A waiting sample must survive reconnect") }
+        for late in [try stream(5, "old"), try stream(10, "other", "wrong")] {
+            streams.restore([late], previous: streams.entries)
+            XCTAssertEqual(streams.foregroundTurn(in: latest), "now")
+        }
+        streams.reconcile([try chat(5, "old")], checkedTurns: streams.activeTurns)
+        XCTAssertEqual(streams.entries["s"]?.stream.turn_id, "now")
+        streams.reconcile([try chat(10, nil)])
+        XCTAssertNil(streams.entries["s"])
+    }
+
     func testThinkingTime() throws {
         let start = ContinuousClock.now
         var streams = LiveChatStreams()
@@ -9552,7 +9682,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         await app.receiveWorkspaceEvent(try streamEvent("start", 0, turn: "device"))
         app.workspace.workers = [Worker(id: "w", bot_id: "b", task: "", status: "running", node_id: "n", engine: "", log_summary: "", session_id: "s")]
         app.workspace.workers = []
-        XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
+        XCTAssertNotNil(app.liveChatStreams.entries["s"]?.thinking)
         await app.receiveWorkspaceEvent(try streamEvent("start", 0, turn: "last"))
         await app.setSceneActive(false)
         guard case .paused = app.liveChatStreams.entries["s"]?.thinking else { return XCTFail("Background must pause") }
@@ -9924,44 +10054,43 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         var step = ChatMessage(id: "one", user: false, content: "first")
         step.activity_turn_id = "turn"
         chat.messages = [step]
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
         XCTAssertEqual(streams.foregroundTurn(in: chat), "turn")
         var card = ChatMessage(id: "confirm", user: false, content: "")
         card.question_card = .init(kind: "item-decision", title: "", name: "", description: "", fields: [])
         card.activity_turn_id = "turn"
         chat.messages = [card]
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
         chat.messages = []
         XCTAssertTrue(streams.event(try streamEvent("snapshot", 1, text: " ")))
-        XCTAssertNotNil(streams.waitingRow(in: chat, deviceRunning: false))
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: true))
+        XCTAssertNotNil(streams.waitingRow(in: chat))
         XCTAssertEqual(streams.foregroundTurn(in: chat), "turn")
         XCTAssertTrue(streams.event(try streamEvent("delta", 2, delta: "正文")))
         XCTAssertEqual(streams.message(for: "s")?.content, " 正文")
         streams.restore([], previous: streams.entries)
         XCTAssertNil(streams.foregroundTurn(in: chat))
         chat.active_turn_id = "receipt"
-        XCTAssertNotNil(streams.waitingRow(in: chat, deviceRunning: false))
-        XCTAssertNil(streams.waitingRow(in: Conversation(id: "other", botID: "b"), deviceRunning: false))
+        XCTAssertNotNil(streams.waitingRow(in: chat))
+        XCTAssertNil(streams.waitingRow(in: Conversation(id: "other", botID: "b")))
     }
 
     func testFirstDeltaWithoutStartReplacesWaitingRow() throws {
         var chat = Conversation(id: "s", botID: "b")
         var streams = LiveChatStreams()
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
         chat.active_turn_id = "turn"
-        let waiting = try XCTUnwrap(streams.waitingRow(in: chat, deviceRunning: false))
+        let waiting = try XCTUnwrap(streams.waitingRow(in: chat))
         XCTAssertFalse(waiting.user)
         XCTAssertTrue(streams.event(try streamEvent("delta", 1, delta: "好")))
         XCTAssertEqual(streams.message(for: "s")?.id, waiting.id)
         XCTAssertEqual(streams.message(for: "s")?.content, "好")
         XCTAssertEqual(streams.entries["s"]?.needsRecovery, false)
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
         XCTAssertTrue(streams.event(try streamEvent("snapshot", 2, text: "")))
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
         XCTAssertTrue(streams.event(try streamEvent("end", 3)))
         XCTAssertNil(streams.foregroundTurn(in: chat))
-        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertNil(streams.waitingRow(in: chat))
     }
 
     @MainActor func testBodyOnlyDeltasDoNotPublishWorkspace() async throws {
@@ -10327,18 +10456,24 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         for _ in 0..<60 where app.workspace.cursor != "c2" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(app.workspace.cursor, "c2")
         XCTAssertEqual(Set(app.conversations.map(\.id)), ["s", "other"])
-        await app.receiveWorkspaceEvent(try streamEvent("start", 0))
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0, bot: "other"))
+        XCTAssertNil(app.liveChatStreams.entries["s"])
+        var foreign = try streamEvent("start", 0, bot: HostExample.bot)
+        foreign.user_id = "other"
+        await app.receiveWorkspaceEvent(foreign)
+        XCTAssertNil(app.liveChatStreams.entries["s"])
+        await app.receiveWorkspaceEvent(try streamEvent("start", 0, bot: HostExample.bot))
         for _ in 0..<60 where app.workspace.cursor != "c3" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.status, "running")
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.chatEngine, "agy")
-        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "hello "))
-        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world"))
-        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world"))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 1, delta: "hello ", bot: HostExample.bot))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world", bot: HostExample.bot))
+        await app.receiveWorkspaceEvent(try streamEvent("delta", 2, delta: "world", bot: HostExample.bot))
         try await Task.sleep(for: .milliseconds(350))
         XCTAssertEqual(app.liveChatStreams.message(for: "s")?.content, "hello world")
         XCTAssertEqual(lock.withLock { requests.filter { $0 == "/api/v1/workspace/streams" }.count }, 1)
         XCTAssertEqual(lock.withLock { requests.filter { $0.hasPrefix("/api/v1/workspace") }.count }, 4)
-        await app.receiveWorkspaceEvent(try streamEvent("end", 3))
+        await app.receiveWorkspaceEvent(try streamEvent("end", 3, bot: HostExample.bot))
         for _ in 0..<60 where app.workspace.cursor != "c4" { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(app.liveChatStreams.message(for: "s"))
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.map(\.content), ["hello world"])
@@ -10539,6 +10674,69 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(app.conversations.count, before)
     }
 
+    @MainActor func testMessageWindowAndReadReceipt() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let gateway = try Gateway(Gateway.local, clientID: Gateway.localClientID)
+        let store = MemoryStore()
+        store.session = .init(token: "fixture", email: "", expiresAt: .distantFuture, origin: gateway.origin)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                           transport: MockProtocol.session(), notificationTransport: MockProtocol.session(), storage: storage)
+        app.session = try await app.auth.restore()
+        var chat = Conversation(id: "s", botID: "b", unread: 1)
+        chat.revision = 10
+        app.conversations = [chat]
+        app.activeConversation = "s"
+        let lock = NSLock()
+        var unavailable = true
+        var reads: [String] = []
+        MockProtocol.respond = { request in
+            let params = query(request.url?.query ?? "")
+            if request.url?.path == "/api/v1/sessions/s/read" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                lock.withLock { reads.append(params["through_revision"] ?? "") }
+                return (200, MockProtocol.json(["id":"s", "bot_id":"b", "revision":11, "last_read_at":"2026-01-01T12:00:00Z"]))
+            }
+            XCTAssertEqual(request.url?.path, "/api/v1/sessions/s/messages")
+            XCTAssertEqual(params["message_limit"], "48")
+            let id: String
+            var page: [String:Any] = [:]
+            if params["message_id"] == "target" {
+                id = "target"
+                page["next_before_cursor"] = "p3"
+                page["next_after_cursor"] = "p9"
+            } else if params["before_cursor"] == "p3" {
+                id = "earlier"
+            } else if params["after_cursor"] == "p9" {
+                id = "newer"
+            } else {
+                XCTAssertEqual(params.count, 1)
+                if lock.withLock({ unavailable }) { return (503, Data()) }
+                id = "latest"
+            }
+            page["items"] = [["id":id, "session_id":"s", "role":"assistant", "content":id],
+                             ["id":"wrong", "session_id":"other", "role":"assistant", "content":"wrong"]]
+            return (200, MockProtocol.json(page))
+        }
+        defer { MockProtocol.respond = nil }
+        try await app.loadHistory("s", through: "target")
+        try await app.loadHistory("s", before: "p3")
+        try await app.loadHistory("s", after: "p9")
+        XCTAssertEqual(app.conversations.first?.visibleHistory.messages.map(\.id), ["earlier","target","newer"])
+        XCTAssertTrue(app.conversations.first?.messages.isEmpty == true)
+        do { try await app.showLatest("s"); XCTFail("A failed load must preserve the current page") }
+        catch SkiffError.http(503, _) {}
+        XCTAssertNotNil(app.conversations.first?.window)
+        XCTAssertTrue(lock.withLock { reads.isEmpty })
+        lock.withLock { unavailable = false }
+        try await app.showLatest("s")
+        XCTAssertNil(app.conversations.first?.window)
+        XCTAssertEqual(app.conversations.first?.messages.map(\.id), ["latest"])
+        XCTAssertEqual(lock.withLock { reads }, ["10"])
+        XCTAssertEqual(app.conversations.first?.revision, 11)
+        XCTAssertEqual(app.conversations.first?.last_read_at, "2026-01-01T12:00:00Z")
+        XCTAssertFalse(app.conversations.first?.unread == true)
+    }
+
     @MainActor func testAuthenticatedSearchAndUnloadedHistoryWireContract() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -10600,7 +10798,9 @@ final class GlobalSearchTests: XCTestCase {
             case "/api/v1/bots/" + botID + "/sessions":
                 return (200, MockProtocol.json(["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode([closed]))]))
             case "/api/v1/sessions/" + sessionID + "/messages":
-                let gone = lock.withLock { historyReads += 1; return deleted }
+                let (read, gone) = lock.withLock { historyReads += 1; return (historyReads, deleted) }
+                let expected = read <= 2 ? ["message_limit":"48","message_id":messageID] : ["message_limit":"48"]
+                XCTAssertEqual(query(request.url?.query ?? ""), expected)
                 if gone { return (404, MockProtocol.json(["error":"not found"])) }
                 return (200, MockProtocol.json(["items":try JSONSerialization.jsonObject(with: JSONEncoder().encode([message]))]))
             case "/api/v1/tasks":
@@ -11067,6 +11267,7 @@ final class ApprovalContractTests: XCTestCase {
                     "approval_id": "a\(writes)", "status": writes == 1 ? "allowed" : "denied"]))
             case "/api/v1/sessions/s/messages":
                 reads += 1
+                XCTAssertEqual(query(request.url?.query ?? "")["message_id"], "m3")
                 var updated = cards[2]; updated["card_status"] = "expired"
                 return (200, MockProtocol.json(["items": [updated]]))
             default: XCTFail("Unexpected path: " + path); return (500, Data())
@@ -11095,6 +11296,13 @@ final class ApprovalContractTests: XCTestCase {
         await app.receiveWorkspaceEvent(event)
         XCTAssertEqual(app.conversations.first(where: { $0.id == "s" })?.messages.last?.card_status, "denied")
         XCTAssertTrue(app.approvalRequests.isEmpty)
+        let index = try XCTUnwrap(app.conversations.firstIndex(where: { $0.id == "s" }))
+        let earlier = try XCTUnwrap(chat.messages.last)
+        app.conversations[index].messages.removeLast()
+        app.conversations[index].window = .init(history: ChatHistory([earlier]), before: "p6", after: "p7")
+        await app.receiveWorkspaceEvent(event)
+        XCTAssertEqual(app.conversations[index].message(earlier.id)?.card_status, "denied")
+        XCTAssertEqual(app.conversations[index].messages.count, 3)
         let message = try XCTUnwrap(app.conversations.first { $0.id == "other" }?.pendingCard)
         var settled = message
         settled.card_status = "confirmed"
@@ -11108,6 +11316,18 @@ final class ApprovalContractTests: XCTestCase {
 }
 
 final class TaskCodesTests: XCTestCase {
+    func testActionableHandoffs() {
+        var question = TaskActivity(id: "decision", activity_type: "needs_you", status: "needs-you", bot_id: "b", session_id: "s")
+        question.message_id = "card"
+        let device = TaskActivity(id: "run", activity_type: "device_run", status: "waiting_user")
+        var task = WorkspaceTask(id: "t", title: "Review", status: "doing", activities: [question, device])
+        XCTAssertTrue(TaskFilter.needsYou.includes(task))
+        XCTAssertFalse(TaskFilter.doing.includes(task))
+        question.status = "expired"
+        task.activities = [question, device]
+        XCTAssertTrue(TaskFilter.doing.includes(task))
+    }
+
     @MainActor func testTimelineStatesAndWrapping() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -11131,9 +11351,13 @@ final class TaskCodesTests: XCTestCase {
             failed.session_id = nil
             failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
             failed.summary = prefs.text("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + String(repeating: "longtext", count: 7)
-            let decision = TaskActivity(id: "question", activity_type: "needs_you", status: "waiting_user",
-                                           summary: prefs.text("是否继续执行？", "Continue the review?"), updated_at: done.updated_at)
-            task.activities = [done, failed, decision]
+            let decision = TaskActivity(id: "question", activity_type: "needs_you", status: "needs-you",
+                                        summary: prefs.text("是否继续执行？", "Continue the review?"),
+                                        bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
+            var receipt = TaskActivity(id: "return", activity_type: "receipt", status: "queued",
+                                       bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
+            receipt.source_bot_name = prefs.text("小满", "Robin")
+            task.activities = [done, failed, decision, receipt]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let root = ScrollView { TaskCardView(task: task).padding(10).frame(maxWidth: 740) }

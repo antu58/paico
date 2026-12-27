@@ -61,6 +61,13 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.querySelector(".activity-content")).toBeNull();
 });
 
+it("discloses the dispatched model and native effort only on expansion",async()=>{
+  act(()=>root.render(<Handoff card={{...card,model:"fixture",thinking:"max"}} lang="zh" api={{attachmentContent:vi.fn()}}/>));
+  expect(host.textContent).not.toContain("fixture · 最大");
+  await toggle();
+  expect(host.textContent).toContain("fixture · 最大");
+});
+
 it("keeps details usable while stopping only the expanded request once", async()=>{
   let finish!: (ok:boolean)=>void;
   const stop=vi.fn(()=>new Promise<boolean>(resolve=>{finish=resolve}));

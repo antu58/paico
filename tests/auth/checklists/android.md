@@ -14,6 +14,8 @@
 
 ## Token 用量显示
 
+- [自动] `AccountUsageTest/aConfirmedReadIsReusedUntilNewUsageOrReconnect`、`HostFlowUiTest#accountUsage` 核对同一登录下往返页面、切换周期和权限复核不重取成功结果。收到用量变更或通知连接重新就绪后，当前展示项各补读一次。失联时保留同账号成功值，旧请求迟到和撤权后不能回填。
+
 - [自动] `AccountUsageTest`：瞬时 502、断网按退避重读，失败不占用成功缓存；离开、撤权或切号不接收迟到读数。
 
 - [自动] `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.AccountUsageTest --tests com.paico.mobile.TokenUsageTest` 验证原数汇总、空值与溢出保护。999 保留整数，1000、1050、999949、999950、1050000 依次显示 1.0K、1.1K、999.9K、1.0M、1.1M，大值仍用 M。

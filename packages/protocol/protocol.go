@@ -3,9 +3,12 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -187,7 +190,11 @@ type WorkerOption struct {
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
+// A native permission exists only while the underlying RPC can be answered.
+const LivePermissionTimeout = 3 * time.Minute
+
 type WorkerQuestionPayload struct {
+	ExpiresAt        time.Time      `json:"expires_at,omitzero"`
 	LiveRequest      string         `json:"live_request,omitempty"`
 	SessionRef       string         `json:"session_ref,omitempty"`
 	QuestionID       string         `json:"question_id,omitempty"`
@@ -215,6 +222,8 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
+	SelectionRevision string `json:"selection_revision,omitempty"`
+
 	ImageSession    string                  `json:"image_session,omitempty"`
 	Images          []json.RawMessage       `json:"images,omitempty"`
 	Permission      string                  `json:"permission,omitempty"`
@@ -425,26 +434,6 @@ func ExternalEngines() []string {
 // Bound each engine's contribution to the node WebSocket snapshot.
 const MaxAgentModelCapabilities = 512
 
-func AgentThinkingLevels(engine string) []string {
-	switch engine {
-	case "codex":
-		return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
-	case "gemini":
-		return []string{"low", "medium", "high"}
-	case "pi-agent", "opencode":
-		return []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-	case "copilot", "cursor", "kimi", "qwen":
-		// Native model defaults; no portable effort flag across account models.
-		return []string{}
-	case "claude", "zcode":
-		return []string{"off", "low", "medium", "high", "max"}
-	case "agy":
-		return []string{"low", "medium", "high", "xhigh", "max"}
-	default:
-		return nil
-	}
-}
-
 func ManagedCLI(name string) bool {
 	switch name {
 	case "codex", "claude", "gemini", "agy", "pi-agent", "opencode", "qwen", "kimi":
@@ -497,6 +486,19 @@ type AgentProbeStatus struct {
 	Models              []AgentModelCapability `json:"models,omitempty"`
 	DefaultModel        string                 `json:"default_model,omitempty"`
 	DefaultThinking     string                 `json:"default_thinking,omitempty"`
+}
+
+// CatalogRevision identifies a complete discovery result. Adapter enumeration
+// order is immaterial. Keep the declared display order of models and levels.
+func CatalogRevision(probes []AgentProbeStatus) string {
+	rows := slices.Clone(probes)
+	slices.SortFunc(rows, func(a, b AgentProbeStatus) int { return strings.Compare(a.Engine, b.Engine) })
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		panic(err)
+	} // AgentProbeStatus contains only JSON value types.
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 const NodeProtocol = 1
@@ -563,6 +565,7 @@ type Message struct {
 	Tools           []DeviceTool           `json:"tools,omitempty"`
 	Tool            string                 `json:"tool,omitempty"`
 	ToolLogin       *DeviceToolLogin       `json:"tool_login,omitempty"`
+	CatalogRevision string                 `json:"catalog_revision,omitempty"`
 	AgentProbes     *[]AgentProbeStatus    `json:"agent_probes,omitempty"`
 	Question        *WorkerQuestionPayload `json:"question,omitempty"`
 	Decision        *WorkerDecisionPayload `json:"decision,omitempty"`

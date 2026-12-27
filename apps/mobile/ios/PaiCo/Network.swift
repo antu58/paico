@@ -298,7 +298,6 @@ struct HTTPClient {
         var req = URLRequest(url: url)
         let release = url.path == "/release/v1/public/apps/paico/check"
         let mcp = pathParts.prefix(3) == ["api", "v1", "mcp-servers"]
-        let memory = url.path.hasPrefix("/api/v1/bots/") && url.path.hasSuffix("/memory")
         let route = SeatAdmission.Request(method, path, subscriptions: SeatAccess.subscriptionRequests)
         let epoch = try await seats.begin(route)
         if route == .subscription {
@@ -306,7 +305,7 @@ struct HTTPClient {
                 throw SkiffError.invalidResponse
             }
         }
-        let protected = route == .seat || route == .subscription || path == "/api/me" || secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || memory || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
+        let protected = route == .seat || route == .subscription || path == "/api/me" || secretAccess != nil || titleEdit || canvasChat || ChatRecovery.canvasLookup || url.path == "/api/v1/bots" || url.path.hasSuffix("/retry-setup") || deviceTools || models || release || mcp || resourceLimit != nil
         if protected {
             if deviceTools && (url.query != nil || url.fragment != nil) { throw SkiffError.invalidResponse }
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -412,7 +411,6 @@ struct HTTPClient {
         guard (200..<300).contains(http.statusCode) else {
             struct Failure: Decodable { var error: String?; var error_description: String?; var code: String?; var status: String?; var bots: [NamedRef]?; var execution_route: ExecutionRoute?; var session_id: String?; var message_id: String? }
             let failure = try? JSONDecoder().decode(Failure.self, from: data)
-            if memory { throw SkiffError.http(http.statusCode, "") }
             if mcp || titleEdit || resourceLimit != nil { throw SkiffError.http(http.statusCode, failure?.code ?? "") }
             if deviceTools {
                 if http.statusCode == 401 { throw SkiffError.http(401, "") }
@@ -1014,10 +1012,7 @@ struct Repository {
                     let changed = Set(session_ids).union(sessions.map(\.id))
                     w.sessions.removeAll { changed.contains($0.id) }
                     w.sessions.append(contentsOf: sessions)
-                    w.sessions.sort {
-                        let a = $0.last_message_at ?? "", b = $1.last_message_at ?? ""
-                        return a == b ? $0.id < $1.id : a > b
-                    }
+                    w.sessions = Conversation.ordered(w.sessions, byPriority: false)
                 } else { w.sessions = sessions }
             }
             if let notifications { w.notifications = notifications }

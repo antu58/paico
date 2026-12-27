@@ -102,7 +102,8 @@ func TestAuditCoreSessionClosure(t *testing.T) {
 		})
 	}
 	send(member, session, "执行任务", true)
-	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"remote","engine":"codex","model":"discarded"}`), 202)
+	invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"remote","engine":"codex","model":"discarded"}`), 400)
+	confirm := invoke(a.confirmExecution, "POST", session, decisionInput(db, session, `{"confirm":true,"node_id":"remote"}`), 202)
 	worker := confirm["worker_id"].(string)
 	var frame protocol.Message
 	must(ws.ReadJSON(&frame))

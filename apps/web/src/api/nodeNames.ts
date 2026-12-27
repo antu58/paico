@@ -1,14 +1,15 @@
+import { cloudName } from "#workspace";
 import type { Node } from "./models";
 
 /** A user nickname never replaces the device-reported name. */
 export function nodeDisplayName(node: Pick<Node, "alias" | "name" | "type">, lang?: "zh" | "en"): string {
-  if (node.type === "cloud") return lang === "en" ? "Cloud Computer" : "云电脑";
+  if (node.type === "cloud") return cloudName(lang ?? "zh");
   const alias = node.alias?.trim();
   return alias || node.name;
 }
 
 export function nodeNameForId(nodes: readonly Node[], id: string | undefined, fallback: string, lang?: "zh" | "en"): string {
-  if (id === "cloud") return lang === "en" ? "Cloud Computer" : "云电脑";
+  if (id === "cloud") return cloudName(lang ?? "zh");
   const node = nodes.find(n => n.node_id === id);
   return node ? nodeDisplayName(node, lang) : fallback;
 }

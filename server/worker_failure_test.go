@@ -105,7 +105,7 @@ func Test671BackgroundFailureReceipt(t *testing.T) {
 			if !f.a.collaborationDispatcher().saveOutcome(parent, chatModelReply{}, nil) {
 				t.Fatal("did not park parent")
 			}
-			exec(f.ctx, f.a.db, "UPDATE workers SET status='failed',log_summary=$2 WHERE id=$1", worker, failureSummary(protocol.ExecutionFailure("agent_rate_limited", 0, true)))
+			exec(f.ctx, f.a.db, "UPDATE workers SET status='failed',log_summary=$2 WHERE id=$1", worker, "Rate limited.\n[agent_rate_limited] Retry later.")
 			wake, _ := f.claim()
 			if wake.WorkerID != worker || wake.Session != parent.Session || !strings.Contains(wake.Prompt, `"code":"agent_rate_limited"`) || !strings.Contains(wake.Prompt, `"suggested_action":"Retry later`) {
 				t.Fatal("background receipt lost failure or session")
@@ -152,7 +152,7 @@ func Test671FailureReceipt(t *testing.T) {
 				case "unsafe":
 					code, reason = protocol.DeviceBlocked, "/Users/private"
 				}
-				frame["failure"] = map[string]any{"code": code, "reason": reason, "suggested_action": "private"}
+				frame["failure"] = map[string]any{"code": code, "reason": reason, "suggested_action": "private", "engine": "private", "retryable": true}
 				if tc.name == "exit" {
 					frame["failure"].(map[string]any)["exit_code"] = 23
 				}
@@ -165,9 +165,9 @@ func Test671FailureReceipt(t *testing.T) {
 			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
 			if tc.name == "timeout" {
 				f.fact(`SELECT FROM (`+chatCardProjection+`) h JOIN (`+cardProjection+` WHERE c.id=$4) d USING(id)
-					WHERE h.id=$4 AND h.task_id=$1 AND h.from_kind=$2 AND d.description LIKE $3
+					WHERE h.id=$4 AND h.task_id=$1 AND h.from_kind=$2 AND length(d.description)>0 AND d.description NOT LIKE $3
 					AND position(h.reason in d.description)=0 AND h.reason||chr(10)||d.description=(SELECT description FROM task_cards WHERE id=h.id)`,
-					out["task_id"], "device", "[execution_timeout] %", wake.ID)
+					out["task_id"], "device", "%[execution_timeout]%", wake.ID)
 			}
 			if wake.WorkerID != job.ID || wake.Kind != "receipt" {
 				t.Fatal("wrong receipt")
@@ -182,10 +182,44 @@ func Test671FailureReceipt(t *testing.T) {
 				if tc.name == "exit" && !strings.Contains(body, `"exit_code":23`) {
 					t.Fatal("missing exit code")
 				}
-				if !strings.Contains(body, `"code":"`+tc.code+`"`) || !strings.Contains(body, `"suggested_action":`) || strings.Contains(body, "private") || strings.Contains(wake.Prompt, "private") {
+				if !strings.Contains(body, `"retryable":false`) || !strings.Contains(body, `"code":"`+tc.code+`"`) || !strings.Contains(body, `"suggested_action":`) || strings.Contains(body, "private") || strings.Contains(wake.Prompt, "private") {
 					t.Fatalf("unsafe or incomplete failure: %s", body)
 				}
 			}
 		})
 	}
+}
+
+func TestWorkerFailureFacts(t *testing.T) {
+	f, _, _ := personalFixture(t)
+	ctx, db := f.ctx, f.a.db
+	connect, closeSocket := reauditSocket(t, f.a, f.p, "codex")
+	ws := connect("fixture")
+	defer closeSocket(ws, "fixture")
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'fixture',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", f.p.UserID, id())
+	params := map[string]any{"to": "device:fixture", "description": "fixture"}
+	out := f.action(f.sender, "cards.send", params, 202)
+	job := readSharedDispatch(t, ws).Job
+	must(ws.WriteJSON(map[string]any{"type": "worker_result", "worker_id": job.ID, "status": "failed", "log": "private", "failure": map[string]any{
+		"code": "agent_rate_limited", "exit_code": 17, "reason": "private", "suggested_action": "private", "engine": "private", "retryable": false}}))
+	reauditHeartbeat(t, ws)
+	// Presentation is independently editable. It must never change the failure.
+	exec(ctx, db, `UPDATE workers SET log_summary=E'退出码 7\n[agent_auth_expired] private' WHERE id=$1`, job.ID)
+	args := map[string]any{"worker_id": job.ID}
+	list := f.direct(f.sender, "list_workers", args, 200)
+	other := f.a.createChatSession(ctx, db, f.p, f.bots[0], "Other")
+	invisible := f.direct(f.cap(f.p, f.bots[0], other, id()), "list_workers", args, 200)
+	if r := invisible["items"].([]any)[0].(map[string]any); r["failure"] != nil || r["log_summary"] != nil {
+		t.Fatal("terminal details leaked to another session")
+	}
+	progress := f.direct(f.sender, "inspect_worker_progress", args, 200)
+	tasks := f.action(f.sender, "tasks.list", map[string]any{"task_id": out["task_id"]}, 200)
+	exec(ctx, db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	wake, _ := f.claim()
+	for key, raw := range map[string]string{"list": string(mustJSON(list)), "progress": string(mustJSON(progress)), "tasks": string(mustJSON(tasks)), "receipt": wake.Prompt} {
+		if !strings.Contains(raw, `"code":"agent_rate_limited"`) || !strings.Contains(raw, `"exit_code":17`) || !strings.Contains(raw, `"retryable":true`) || strings.Contains(raw, "private") || strings.Contains(raw, "agent_auth_expired") {
+			t.Errorf("%s lost the trusted failure or leaked a diagnostic", key)
+		}
+	}
+	f.fact(`SELECT FROM workers w WHERE w.id=$1 AND w.failure @> '{"code":"agent_rate_limited","retryable":true,"exit_code":17}' AND w.failure::text NOT LIKE '%private%'`, job.ID)
 }

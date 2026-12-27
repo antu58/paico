@@ -25,6 +25,68 @@ class ThinkingTimeUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun messageWindowKeepsLiveTail() {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        var dark by mutableStateOf(false)
+        val fixture = PreviewEndpoint(true)
+        val pages = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+                if (path.startsWith("/api/v1/sessions/s-1/messages?")) {
+                    pages.add(path.substringAfter('?'))
+                    val id = when {
+                        path.endsWith("&message_id=target") -> "target"
+                        path.endsWith("&before_cursor=p4") -> "earlier"
+                        path.endsWith("&after_cursor=p6") -> "later"
+                        else -> error("Unexpected history request")
+                    }
+                    val row = json("session_id" to "s-1", "id" to id, "role" to "assistant", "content" to "Row $id")
+                    return json("items" to listOf(row), "next_before_cursor" to if (id == "target") "p4" else "",
+                        "next_after_cursor" to if (id == "target") "p6" else "")
+                }
+                return fixture.request(path, method, body).also { response ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        val row = response.asJsonObject.rows("sessions").single { it.str("id") == "s-1" }
+                        row.addProperty("bot_id", "secretary")
+                        row.addProperty("next_before_cursor", "p4000")
+                        row.addProperty("title", "Review")
+                        row.addProperty("unread_count", 0)
+                        row.add("messages", gson.toJsonTree(listOf(Message("assistant", "Latest update", "latest").wire())))
+                    }
+                }
+            }
+        }
+        compose.setContent {
+            SideEffect {
+                val window = compose.activity.window
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+            }
+            LinearTheme(dark) { AuthStateContent(model) }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.en); model.openChat("secretary", "s-1") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
+        compose.runOnIdle { model.locateMessage("target") }
+        fun visible(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        visible("Row target")
+        compose.onNodeWithText("Latest update", useUnmergedTree = true).assertDoesNotExist()
+        captureUxScreenshot("history-light")
+        visible("Earlier").performClick()
+        visible("Row earlier")
+        visible("Newer").performClick()
+        visible("Row later")
+        compose.runOnIdle { dark = true }
+        compose.waitForIdle()
+        visible("Row later")
+        captureUxScreenshot("history-dark")
+        compose.onNodeWithTag("chat-latest").performClick()
+        visible("Latest update")
+        compose.onNodeWithTag("chat-latest").assertDoesNotExist()
+        assertEquals(listOf("message_limit=48&message_id=target", "message_limit=48&before_cursor=p4",
+            "message_limit=48&after_cursor=p6"), pages)
+    }
+
     @Test fun headerMotion() {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val fixture = PreviewEndpoint(false)
@@ -173,7 +235,8 @@ class ThinkingTimeUiTest {
         compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
         fun stream(type: String, seq: Int, delta: String = "") = compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.$type", "s-1",
-                json("session_id" to "s-1", "bot_id" to "secretary", "turn_id" to "turn", "seq" to seq, "delta" to delta)))
+                json("session_id" to "s-1", "bot_id" to "secretary", "turn_id" to "turn", "seq" to seq, "delta" to delta,
+                    "thinking_ms" to if (type == "delta") 5100 else null)))
         }
         val dots = compose.onNodeWithTag("chat-thinking", useUnmergedTree = true)
         val timer = compose.onNodeWithTag("chat-thinking-time", useUnmergedTree = true)
@@ -202,6 +265,7 @@ class ThinkingTimeUiTest {
         captureUxScreenshot("thinking-large")
         val reply = "Here are the meeting notes."
         stream("delta", 1, reply)
+        compose.onNodeWithText("Thought for 5s", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText(reply, substring = true, useUnmergedTree = true).assertIsDisplayed()
         timer.assertDoesNotExist()
         dots.assertDoesNotExist()

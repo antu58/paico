@@ -43,6 +43,12 @@ describe("core components", () => {
       expect(html).not.toMatch(/<progress|65%/);
     }
   });
+  it("conversation order keeps the unread mark inside a running ring",()=>{
+    const html=renderToStaticMarkup(<SessionStatusRing session={{status:"running",unread_count:2,needs_you:false}}/>);
+    expect(html).toContain('data-status="running"');
+    expect(html).toContain("有未读消息");
+    expect(html.match(/<circle/g)).toHaveLength(2);
+  });
   it("only hides the running indicator when the active sidebar ring is visible", () => {
     const status = {status: "running" as const, needs_you: false, unread_count: 0};
     expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning />)).toBe("");

@@ -169,9 +169,11 @@ class Stage3Test {
         assertEquals("medium", effectiveThinking(catalog, first, null))
         assertEquals(listOf("低", "中", "高", "极高"), supportedThinking(catalog, first, false).map { it.second })
         assertEquals(listOf("Low", "Medium"), supportedThinking(catalog, "gpt-5.4-mini", true).map { it.second })
-        assertEquals("low", effectiveThinking(catalog, "gpt-5.4-mini", "xhigh"))
-        assertEquals(listOf("关闭", "极低", "低", "中", "高", "极高", "最大"), thinkingOptions(false).map { it.second })
-        assertEquals(listOf("Off", "Minimal", "Low", "Medium", "High", "Extra High", "Max"), thinkingOptions(true).map { it.second })
+        assertEquals("xhigh", effectiveThinking(catalog, "gpt-5.4-mini", "xhigh"))
+        assertEquals("low", effectiveThinking(catalog, "gpt-5.4-mini", null))
+        val known = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+        assertEquals(listOf("关闭", "极低", "低", "中", "高", "极高", "最大"), known.map { thinkingLabel(it, false) })
+        assertEquals(listOf("Off", "Minimal", "Low", "Medium", "High", "Extra High", "Max"), known.map { thinkingLabel(it, true) })
         val before = calls.size
         assertTrue(runCatching { repo.configureAgent(node.copy(owned = false), agent, "gpt-5.4-mini", "low") }
             .exceptionOrNull() is IllegalArgumentException)

@@ -115,6 +115,7 @@ def verify(owner, other, node):
     opened = request(path + "/reopen", "POST", {"expected_version":closed["version"]})
     assert opened["code"] == task["code"] and opened["epoch"] == closed["epoch"] + 1
     request(path, "PATCH", {"status":"canceled", "expected_version":opened["version"]})
+    request("/bots/"+member["id"]+"/memory",expected=404)
     other.request(BASE+"/bots/"+member["id"]+"/memory",expected=404)
     lookup = request("/bots/"+member["id"]+"/collaborators")
     assert lookup["resolved_scope"] == "global" and peer["id"] in {b["bot_id"] for b in lookup["items"]}

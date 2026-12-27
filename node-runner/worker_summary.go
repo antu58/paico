@@ -203,8 +203,7 @@ func (s *workerSummary) toolOutcome(key, diagnostic string, failed bool) {
 	// A later operation supersedes the hint, even when the command changed.
 	s.lastToolPermission = ""
 	if failed {
-		text := strings.Join(permissionErrorLines(diagnostic), "\n")
-		s.lastToolPermission = s.redactCredentials(text[:min(len(text), 4096)])
+		s.lastToolPermission = accessFailure(s.redactCredentials(diagnostic))
 	}
 }
 

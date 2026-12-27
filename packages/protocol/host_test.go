@@ -38,7 +38,7 @@ func TestHostV1Frames(t *testing.T) {
 	payloads := map[string]any{
 		HostSync: HostSyncPayload{}, HostState: HostStatePayload{}, PaiPrepare: PaiPreparePayload{}, PaiPrepared: PaiPreparedPayload{},
 		TurnOffer: TurnOfferPayload{}, TurnReady: TurnReadyPayload{}, TurnStart: TurnStartPayload{}, TurnCancel: TurnCancelPayload{}, TurnStream: TurnStreamPayload{}, TurnFinish: TurnFinishPayload{}, TurnCommitted: TurnCommittedPayload{},
-		HostToolCall: ToolCallPayload{}, HostToolResult: ToolResultPayload{}, MemoryRead: MemoryReadPayload{}, MemoryResult: MemoryResultPayload{}, MemoryChanged: MemoryChangedPayload{}, UpkeepContext: UpkeepContextPayload{}, UpkeepResult: UpkeepResultPayload{},
+		HostToolCall: ToolCallPayload{}, HostToolResult: ToolResultPayload{}, MemoryChanged: MemoryChangedPayload{}, UpkeepContext: UpkeepContextPayload{}, UpkeepResult: UpkeepResultPayload{},
 	}
 	var frames []json.RawMessage
 	hostSample(t, "frames", &frames)
@@ -89,7 +89,7 @@ func TestHostV1Frames(t *testing.T) {
 
 func TestHostV1Errors(t *testing.T) {
 	codes := map[int][]string{
-		400: {CodeInvalidInput, CodeInvalidClientMessageID}, 404: {CodeHostNotFound, CodeMemoryEntryNotFound}, 504: {CodeHostTimeout},
+		400: {CodeInvalidInput, CodeInvalidClientMessageID}, 404: {CodeHostNotFound}, 504: {CodeHostTimeout},
 		409: {CodePaiHostOffline, CodeHostInitializing, CodeHostStorageUnavailable, CodeHostAgentUnavailable, CodeHostModelUnavailable, CodeHostMoving, CodeHostChanged, CodeHostInUse, CodeHostUnsupported, CodeHostManaged, CodeHostMoveRequired, CodeFirstPaiExists, CodeFirstPaiRequired, CodeActiveTurnsExist, CodeActiveWorkersExist, CodeVersionConflict, CodeIntentConflict, CodeIntentCanceled, CodeSessionIDConflict},
 	}
 	var cases []struct {
@@ -123,23 +123,18 @@ func TestHostV1Errors(t *testing.T) {
 
 func TestHostV1HTTP(t *testing.T) {
 	var cases map[string]struct {
-		Method, Path    string
-		Status          int
-		Headers         map[string]string
-		Request, Body   json.RawMessage
-		ResponseHeaders map[string]string `json:"response_headers"`
+		Method, Path  string
+		Status        int
+		Headers       map[string]string
+		Request, Body json.RawMessage
 	}
 	hostSample(t, "http", &cases)
-	for _, name := range strings.Fields("zero attached first offline managed complete zero_agents disabled unknown_extension removed unchanged resync create_first replay_first create_pai bots bot sessions nodes hosts node agents enable disable remove_agent set_default probe cli install choose_chat follow update chat queue exact miss history retry memory entry streams stop remove_queued interrupt execution worker_decision workspace_action approval task identity") {
+	for _, name := range strings.Fields("zero attached first offline managed complete zero_agents disabled unknown_extension removed unchanged resync create_first replay_first create_pai bots bot sessions nodes hosts node agents enable disable remove_agent set_default probe cli install choose_chat follow update chat queue exact miss history retry streams stop remove_queued interrupt execution worker_decision workspace_action approval task identity") {
 		c := cases[name]
 		if !strings.HasPrefix(c.Path, "/api/") || c.Status < 200 || c.Status >= 300 || (c.Status == 204) != (c.Body == nil) || (c.Method == "GET" && c.Request != nil) {
 			t.Fatal(name)
 		}
-		if name == "memory" || name == "entry" {
-			if c.ResponseHeaders["Cache-Control"] != "private, no-store" || !bytes.Contains(c.Body, []byte(`"host_revision"`)) {
-				t.Fatal(name)
-			}
-		} else if bytes.Contains(c.Body, []byte(`"memory"`)) || bytes.Contains(c.Body, []byte(`"memory_change"`)) || bytes.Contains(c.Body, []byte(`"last_memory_upkeep_at"`)) {
+		if strings.Contains(c.Path, "/memory") || bytes.Contains(c.Body, []byte(`"memory"`)) || bytes.Contains(c.Body, []byte(`"memory_change"`)) || bytes.Contains(c.Body, []byte(`"last_memory_upkeep_at"`)) {
 			t.Fatal(name)
 		}
 		if name == "choose_chat" || name == "follow" {
@@ -189,11 +184,11 @@ func TestHostV1SSE(t *testing.T) {
 		if e.ID == "" || e.Data["type"] != e.Event || e.Data["event_id"] != e.ID || e.Data["resource_id"] == nil {
 			t.Fatal(e)
 		}
-		if e.Event == "bot.memory.changed" && len(e.Data["payload"].(map[string]any)) != 0 {
-			t.Fatal("nonempty invalidation")
+		if e.Event == "bot.memory.changed" {
+			t.Fatal("obsolete standalone memory event")
 		}
 	}
-	for _, event := range strings.Fields("node.registered node.updated node.deleted node.agent.updated bot.created bot.updated bot.deleted bot.memory.changed profile.updated chat.stream.start chat.stream.delta chat.stream.snapshot chat.stream.end message.created") {
+	for _, event := range strings.Fields("node.registered node.updated node.deleted node.agent.updated bot.created bot.updated bot.deleted profile.updated chat.stream.start chat.stream.delta chat.stream.snapshot chat.stream.end message.created") {
 		if !seen[event] {
 			t.Fatal(event)
 		}

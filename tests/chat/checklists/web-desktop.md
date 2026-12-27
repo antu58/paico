@@ -32,7 +32,7 @@
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐张检查 Chrome 与 Electron 浅深、中英文、分栏与窄列大字。胶囊相对聊天列居中，前后留白，单类、双类按添加、更正、移除排列，三类或宽度不足显示合计，读屏含完整分类。文字自然换行，无裁切、图标、操作栏或重复提示。
 - [自动] `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'context compaction'` 只接受本会话明确 system、sent 且 context_compaction.summarized_messages 为正整数的消息。缺失、null、未知字段、零、负数、小数、字符串、布尔、数组、对象错型和正文相同的普通消息均不误显。SSE 仅触发回读，历史、工作台、增量和重连按消息 ID 去重，同数不同 ID 分开、同刻按 ID 排序。切号切会话不串数据，保留记忆、流式气泡、思考计时、预览、未读、焦点及阅读位置，不弹提示。
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐图检查 Chrome 和 Electron 主会话、话题、中英文深浅色与窄宽大字。「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、同色、相对聊天列居中，不裁切，只有静态文字，无数量、时间、头像、动画、操作或加载态。长历史底部和阅读中插入均不抢焦点或主动滚动。
-- [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆变化仍使旧的详情读取失效。
+- [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆提交后随派派资料刷新时间，信息页不请求正文。
 
 ## 文件引用卡异地预览与下载
 
@@ -96,3 +96,6 @@
 
 - [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦只加深边色，两态均无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 读取服务端默认艾拉照片，比较静止、另一话题执行、恢复静止三帧，核对同一 3D 形象。
+
+- [自动] `npm --prefix apps/web test -- chatStreams.test.ts workspaceSync.test.ts remote.test.ts BotView.test.tsx -t 'conversation order'` 覆盖乱序重连、未见过的旧轮、后到的发送与已读回执、后台任务与前台等待并行。用原消息标识直接打开上下文，前后翻页并回到最新。旧窗口不能清掉新消息未读，也不允许把未加载区间伪装成连续对话。
+- [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh order`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en order` 用本地合成接口插入从未见过的旧轮、首字计时和跨页引用。原文高亮尚未结束时收到终答再点回到最新，不可又跳回旧页。已读仅提交实际显示的版本。

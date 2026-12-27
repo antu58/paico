@@ -157,10 +157,29 @@ func TestMemoryUpdateHistory(t *testing.T) {
  HAVING count(*)=1`, user, key, f.origin, net)
 }
 
+func assertNoMemoryRoutes(t *testing.T, a *app, p actor, bot, marker string) {
+	t.Helper()
+	mux := http.NewServeMux()
+	for _, r := range a.routes() {
+		mux.HandleFunc(r.Method+" "+r.Path, r.Handler)
+	}
+	for _, suffix := range []string{"/memory", "/memory?entry_id=" + id(), "/memory/entries"} {
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"} {
+			body := bytes.NewReader(mustJSON(map[string]string{"content": marker}))
+			req := httptest.NewRequest(method, "/api/v1/bots/"+bot+suffix, body)
+			w := httptest.NewRecorder()
+			recoverHTTP(mux).ServeHTTP(w, req.WithContext(context.WithValue(t.Context(), contextKey{}, p)))
+			if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), marker) {
+				t.Errorf("%s memory route returned %d or exposed private content", method, w.Code)
+			}
+		}
+	}
+}
+
 func TestWorkspaceMemoryBoundary(t *testing.T) {
 	f := newCollaborationFixture(t)
 	a, bot := f.a, f.bots[0]
-	marker := "仅用于记忆页的标记" + bot
+	marker := "只留在派派记忆里的标记" + bot
 	check := func(raw []byte) {
 		t.Helper()
 		for _, field := range []string{marker, `"memory":`, `"memory_change":`, `"last_memory_upkeep_at":`, `"memory_entries":`, `"memory_url":`, `"memory_hash":`} {
@@ -188,12 +207,16 @@ func TestWorkspaceMemoryBoundary(t *testing.T) {
 	must(err)
 	defer res.Body.Close()
 	f.tool(f.sender, "remember_fact", map[string]any{"fact": marker}, 403)
-	must(bus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: f.p.UserID, ResourceType: "bot", ResourceID: bot, OccurredAt: time.Now().UTC(), Payload: json.RawMessage("{}")}))
+	must(bus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: f.p.UserID, ResourceType: "bot", ResourceID: bot, OccurredAt: time.Now().UTC(), Payload: mustJSON(map[string]string{"summary": marker})}))
+	must(bus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.updated", UserID: f.p.UserID, ResourceType: "bot", ResourceID: bot, OccurredAt: time.Now().UTC(), Payload: json.RawMessage("{}")}))
 	scan := bufio.NewScanner(res.Body)
 	seen := false
 	for scan.Scan() {
 		check(scan.Bytes())
-		if scan.Text() == "event: bot.memory.changed" && scan.Scan() {
+		if scan.Text() == "event: bot.memory.changed" {
+			t.Fatal("obsolete memory event reached a client")
+		}
+		if scan.Text() == "event: bot.updated" && scan.Scan() {
 			check(scan.Bytes())
 			if bytes.Contains(scan.Bytes(), []byte(`"summary":`)) {
 				t.Error("free text in save status")
@@ -203,12 +226,10 @@ func TestWorkspaceMemoryBoundary(t *testing.T) {
 		}
 	}
 	if !seen {
-		t.Fatal("missing memory SSE")
+		t.Fatal("missing bot update")
 	}
 	get := hostRead(t, a)
-	if !bytes.Contains(get(f.p, "bots/"+bot+"/memory", 200), []byte(marker)) {
-		t.Fatal("missing control marker")
-	}
+	assertNoMemoryRoutes(t, a, f.p, bot, marker)
 	snapshot := get(f.p, "workspace?message_limit=1&history_id="+f.origin, 200)
 	var full struct{ Cursor string }
 	must(json.Unmarshal(snapshot, &full))

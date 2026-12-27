@@ -3,7 +3,12 @@
   "version": "1.0.2",
   "private": true,
   "type": "module",
-  "imports": { "#network-base/push-client": "./src/vendor/network-base-push/index.ts" },
+  "imports": {
+    "#network-base/push-client": "./src/vendor/network-base-push/index.ts",
+    "#host-mode": "./src/api/hostMode.ts",
+    "#workspace": "./src/api/workspace.ts",
+    "#identity-page": "./src/operations/IdentityPage.tsx"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

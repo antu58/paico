@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -11,6 +12,9 @@ import (
 
 // Only advertise effort and service tier IDs actually listed for this model.
 func (d *modelDiscovery) codexModels(raw any, only string) {
+	if d.efforts == nil {
+		d.efforts = make(map[string]string)
+	}
 	rows, _ := raw.([]any)
 	for _, r := range rows {
 		m, _ := r.(map[string]any)
@@ -25,8 +29,15 @@ func (d *modelDiscovery) codexModels(raw any, only string) {
 		if label := field(m, "display_name"); label != "" {
 			d.addNamed(id, label)
 		}
-		if id != "" && d.defaultThinking == "" && (id == d.defaultModel || d.defaultModel == "" && len(d.models) == 1) {
-			d.defaultThinking = field(m, "default_reasoning_level")
+		if !slices.Contains(d.models, id) {
+			continue
+		}
+		effort := field(m, "default_reasoning_level")
+		if effort == "none" {
+			effort = "off"
+		}
+		if protocol.ValidThinkingLevel(effort) {
+			d.efforts[id] = effort
 		}
 		for _, k := range []string{"supported_reasoning_levels", "service_tiers", "additional_speed_tiers"} {
 			vals, _ := m[k].([]any)
@@ -39,9 +50,7 @@ func (d *modelDiscovery) codexModels(raw any, only string) {
 					if s == "none" {
 						s = "off"
 					}
-					if slices.Contains(protocol.AgentThinkingLevels("codex"), s) && !slices.Contains(d.thinking[id], s) {
-						d.thinking[id] = append(d.thinking[id], s)
-					}
+					d.thinking[id] = protocol.AppendThinkingLevel(d.thinking[id], s)
 				} else if protocol.ModelSpeed(s) == "fast" {
 					d.speeds[id] = []string{"fast"}
 				}
@@ -81,9 +90,10 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 		var reply struct {
 			Data struct {
 				Models []struct {
-					Provider, ID, Name string
-					ContextWindow      any
-					ThinkingLevelMap   map[string]*string
+					Provider, ID, Name      string
+					ContextWindow           any
+					ThinkingLevelMap        map[string]*string
+					SupportedThinkingLevels []string
 				}
 			}
 		}
@@ -99,10 +109,15 @@ func (d *modelDiscovery) piModels(ctx context.Context, e engine) {
 			if !reasoning[id] {
 				continue
 			}
-			for _, level := range protocol.AgentThinkingLevels("pi-agent") {
-				value, set := m.ThinkingLevelMap[level]
-				if set && value != nil || !set && level != "xhigh" && level != "max" {
-					d.thinking[id] = append(d.thinking[id], level)
+			levels := m.SupportedThinkingLevels
+			if levels == nil {
+				// Older Pi RPC versions return a sparse map. Null removes a
+				// built-in effort, explicit keys can declare additional levels.
+				levels = append([]string{"off", "minimal", "low", "medium", "high"}, slices.Sorted(maps.Keys(m.ThinkingLevelMap))...)
+			}
+			for _, level := range levels {
+				if value, set := m.ThinkingLevelMap[level]; !set || value != nil {
+					d.thinking[id] = protocol.AppendThinkingLevel(d.thinking[id], level)
 				}
 			}
 		}
@@ -136,8 +151,8 @@ func (d *modelDiscovery) openCodeModels(ctx context.Context, e engine, cfg map[s
 			return false
 		}
 		d.add(id)
-		if slices.Contains(protocol.AgentThinkingLevels("opencode"), variant) && !slices.Contains(d.thinking[id], variant) {
-			d.thinking[id] = append(d.thinking[id], variant)
+		if variant != "" {
+			d.thinking[id] = protocol.AppendThinkingLevel(d.thinking[id], variant)
 		}
 		return true
 	}

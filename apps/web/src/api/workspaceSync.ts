@@ -48,8 +48,14 @@ export function shareRows<T>(before:T[],after:T[],key:(row:T)=>string) {
 export function reconcileWorkspace(previous:Workspace|null,next:Workspace,deviceStore=false):Workspace {
  next=cleanWorkspace(next);
  if(!previous)return next;
- if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions)
-   next={...next,sessions:reconcileResources(previous.sessions,next.sessions)};
+ if(previous.account && previous.account.user_id===next.account?.user_id && previous.sessions!==next.sessions){
+   const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
+   const rows=next.sessions.map(row=>{
+     const saved=known.get(row.session_id);
+     return saved && isOlder(row,saved) ? saved : row;
+   });
+   next={...next,sessions:reconcileResources(previous.sessions,rows)};
+ }
  // Device details subscribe directly to the committed probes. Do not repaint
  // conversations for telemetry when membership and all other facts are equal.
  if(deviceStore && previous.nodes!==next.nodes && previous.nodes.length===next.nodes.length &&
@@ -60,19 +66,34 @@ export function reconcileWorkspace(previous:Workspace|null,next:Workspace,device
  return next;
 }
 
+function isOlder(next:Session, current:Session) {
+  return next.bot_id === current.bot_id && current.revision !== undefined &&
+    (next.revision === undefined || next.revision < current.revision);
+}
+
 export function mergeMessageChanges(old: Session | undefined, row: Session, changed?: string[]): Session {
- if (!changed) return row;
- const base = old?.messages ?? [];
- const updates = new Map(row.messages.map(m => [m.message_id,m]));
- const removed = new Set(changed);
- const messages = !changed.length ? base : base.flatMap(m => {
-   if (!removed.has(m.message_id)) return [m];
-   const update = updates.get(m.message_id);
-   updates.delete(m.message_id);
-   if (m.status==="sent" && update?.status==="queued") return [m];
-   return update ? [update] : [];
- }).concat([...updates.values()]);
- return {...row, messages, history_pending:old ? old.history_pending : true, next_before_cursor:old?.next_before_cursor};
+  if (old && isOlder(row, old)) return old;
+  if (!changed) return row;
+  const updates = new Map(row.messages.map(m => [m.message_id, m]));
+  const changedIds = new Set(changed);
+  const loaded = new Set<string>();
+  function update(page: Message[]) {
+    if (!changedIds.size) return page;
+    return page.flatMap(message => {
+      if (!changedIds.has(message.message_id)) return [message];
+      loaded.add(message.message_id);
+      const edit = updates.get(message.message_id);
+      if (message.status === "sent" && edit?.status === "queued") return [message];
+      return edit ? [edit] : [];
+    });
+  }
+  const focus = old?.historyFocus;
+  const historyFocus = focus && {...focus, messages:update(focus.messages)};
+  const messages = update(old?.messages ?? []);
+  for (const [id, message] of updates) {
+    if (!loaded.has(id) && changedIds.has(id)) messages.push(message);
+  }
+  return {...row, messages, historyFocus, history_pending:old ? old.history_pending : true, next_before_cursor:old?.next_before_cursor};
 }
 
 /** A targeted delta can explicitly invalidate a session without a replacement row. */
@@ -84,9 +105,10 @@ export function mergeSessionDelta(previous:Session[], rows:Session[]|undefined, 
 /** A receipt is durable, but a later SSE transcript always wins. */
 export function mergeChatReceipt(state:Workspace, authoritative:Session, message?:Message):Workspace {
  const existing=state.sessions.find(s=>s.session_id===authoritative.session_id);
- if(existing&&(existing.messages.some(m=>m.message_id===message?.message_id||
+ if(existing&&(existing.bot_id!==authoritative.bot_id || isOlder(authoritative,existing) ||
+   existing.messages.some(m=>m.message_id===message?.message_id||
    message?.role==="user"&&message.client_message_id&&m.role==="user"&&m.client_message_id===message.client_message_id)||
-   Date.parse(existing.updated_at)>Date.parse(authoritative.updated_at)))return state;
+   existing.revision===undefined && Date.parse(existing.updated_at)>Date.parse(authoritative.updated_at)))return state;
  const messages=existing?.messages??authoritative.messages.filter(m=>m.message_id!==message?.message_id);
  const answered=message?.role==="user" && message.quote?.answered && message.quote.message_id;
  const history=answered ? messages.map(m=>m.message_id===answered && m.reply_kind==="question" && !m.card_status

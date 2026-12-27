@@ -99,7 +99,7 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		writeAgentFixture(t, home, file, content, 0600)
 	}
 	rows := check("available")
-	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+	defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", ""}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-fixture", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 	for _, p := range rows {
 		if !p.Found {
 			continue
@@ -109,10 +109,16 @@ func TestProbeAgentThreeStatesAndCapabilities(t *testing.T) {
 		}
 		count := 0
 		for _, m := range p.Models {
-			levels, effort := protocol.AgentThinkingLevels(p.Engine), p.DefaultThinking
+			var levels []string
+			effort := p.DefaultThinking
 			switch p.Engine {
-			case "codex":
-				levels = nil // no published capabilities in this cache
+			case "agy":
+				levels = protocol.AgyVariantLevels()
+			case "zcode":
+				levels = []string{"off", "low", "medium", "high", "max"}
+				if !m.IsDefault {
+					effort = "medium"
+				}
 			case "claude":
 				switch m.ID {
 				case "sonnet":
@@ -267,7 +273,7 @@ esac
 				t.Fatal(m)
 			}
 		case "gpt-fixture":
-			if m.Name != "GPT Fixture" || !slices.Equal(m.SupportedThinkingLevels, protocol.AgentThinkingLevels("agy")) {
+			if m.Name != "GPT Fixture" || !slices.Equal(m.SupportedThinkingLevels, protocol.AgyVariantLevels()) {
 				t.Fatal(m)
 			}
 		case "gemini-pro-orchestrator-neon":
@@ -401,7 +407,7 @@ printf '%s %s\n' "$0" "$1" >> "$HOME/probe-calls"
 	}
 	check := func(rows []protocol.AgentProbeStatus) {
 		t.Helper()
-		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", "medium"}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
+		defaults := map[string][2]string{"copilot": {"gpt-mini", ""}, "cursor": {"auto", ""}, "kimi": {"kimi-code/flash", ""}, "gemini": {"gemini-3-flash", ""}, "codex": {"codex-fixture", ""}, "claude": {"opus", "max"}, "agy": {"gemini-local", "xhigh"}, "zcode": {"zcode-fixture", "high"}}
 		modelCounts := map[string]int{"copilot": 2, "cursor": 2, "kimi": 2, "gemini": 2, "codex": 2, "claude": 3, "agy": 1, "zcode": 2}
 		if len(rows) != len(externalEngines) {
 			t.Fatalf("expected all engines: %+v", rows)
@@ -491,14 +497,18 @@ func TestAgyProbeNetworkFailureKeepsLocalReadiness(t *testing.T) {
 		name, models string
 		available    bool
 	}{
-		{"timeout", "/bin/sleep 5", true},
+		{"timeout", "exec /bin/sleep 5", true},
 		{"failure", "exit 1", true},
 		{"loginError", "printf 'please log in\\n' >&2; exit 1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeAgentFixture(t, home, "agy", "#!/bin/sh\nif [ \"$1\" = models ]; then "+tc.models+"; fi\n", 0700)
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-			defer cancel()
+			ctx := t.Context()
+			if tc.name == "timeout" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 150*time.Millisecond)
+				defer cancel()
+			}
 			rows := probeAgents(ctx, nil, true, false)
 			codex, agy := rows[0], rows[2]
 			if !codex.Available || codex.DefaultModel != "codex-local" {

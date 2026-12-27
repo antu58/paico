@@ -23,16 +23,21 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	}
 	ingressOutcome(ctx, t, session, stopped.turn, "", "stopped")
 	partial := ""
+	var thinkingMS *int64
 	if stream := a.chatStreams.get(p.UserID, session, stopped.turn); stream != nil {
 		partial = stream.freeze()
+		if strings.TrimSpace(partial) != "" {
+			ms := stream.markBody()
+			thinkingMS = &ms
+		}
 		onTransactionRollback(t, stream.unfreeze)
 	}
 	expireApprovals(ctx, t, session, stopped.turn)
 	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, stopped.turn)
 	if strings.TrimSpace(partial) != "" {
 		stopped.replyID = id()
-		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,interrupted,created_at)
-			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp())`, stopped.replyID, session, partial, stopped.turn)
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,interrupted,created_at,queue_input)
+			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('thinking_ms',$5::bigint)))`, stopped.replyID, session, partial, stopped.turn, thinkingMS)
 	}
 
 	if card := turnCollaboration(ctx, t, p.UserID, session, stopped.turn); card != "" {
@@ -188,7 +193,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 		a.removeQueuedMessage(ctx, conn, p, session, key)
 	}
 	jsonOut(w, 200, map[string]any{
-		"session":         one(ctx, conn, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, p.UserID, session),
+		"session":         one(ctx, conn, chatSessionSelect+`WHERE user_id=$1 AND id=$2`, p.UserID, session),
 		"stopped_turn_id": stopped.turn, "interrupted_message_id": stopped.replyID, "canceled_queued": len(ids), "canceled_workers": canceledWorkers,
 	})
 }
@@ -228,11 +233,11 @@ func (a *app) removeQueuedMessage(ctx context.Context, conn *sql.Conn, p actor, 
 		// The canceled message may have supplied the conversation's most
 		// recent preview. Reproject it from remaining authoritative messages.
 		exec(cleanup, t, `UPDATE bot_sessions SET updated_at=now(),
-			last_message_at=coalesce((SELECT m.created_at FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 1),created_at),
+			last_message_at=coalesce((SELECT m.created_at FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.position DESC LIMIT 1),created_at),
 			last_message_preview=coalesce((SELECT left(coalesce(
 				CASE WHEN m.role='assistant' AND m.status='failed' THEN nullif(btrim(m.error),'') END,nullif(btrim(m.content),''),
 				(SELECT filename FROM session_attachments a WHERE a.session_id=$2 AND a.message_id=m.id AND NOT a.deleting ORDER BY a.created_at,a.id LIMIT 1),''),160)
-				FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.created_at DESC,m.id DESC LIMIT 1),'')
+				FROM session_messages m WHERE m.session_id=$2 AND m.role IN ('user','assistant') ORDER BY m.position DESC LIMIT 1),'')
 			WHERE user_id=$1 AND id=$2`, p.UserID, session)
 	})
 }

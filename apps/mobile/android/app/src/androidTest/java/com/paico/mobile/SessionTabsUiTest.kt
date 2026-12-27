@@ -686,170 +686,112 @@ class SessionTabsUiTest {
         assertNotEquals("s-1", model.selection.conversation)
     }
 
-    @Test fun ringRowsAndViewportSpecificSessionTabs() {
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+    // External messages in the general preview are deliberately not internal topics.
+    private fun startTopics(): AppModel {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.runOnIdle {
-            model.changeLanguage(Language.en)
-            model.changeAppearance(Appearance.dark)
-        }
-        // Keep this layout fixture independent of other previews that add priority rows.
-        // More than four priority sessions hide the ordinary read conversation being measured.
         val preview = PreviewEndpoint(english = true)
+        val mains = listOf("bot-1", "bot-2", "bot-3", "secretary").map {
+            Conversation("main-$it", it, userId = "preview", isMain = true, beforeCursor = "")
+        }
+        val topics = listOf("Planning", "Review", "Notes", "Delivery").mapIndexed { i, title ->
+            Conversation("t$i", "bot-1", title, userId = "preview", isMain = false, topicStatus = "active",
+                needsYou = i == 1, status = if (i == 2) "running" else "idle", unreadCount = if (i == 0) 0 else 1,
+                messages = listOf(Message("assistant", "Update $i", id = "message-$i")), revision = 8, beforeCursor = "")
+        }.toMutableList()
         val fixture = object : Endpoint by preview {
-            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
-                val result = preview.request(path, method, body)
-                if (path.substringBefore('?') == "/api/v1/workspace") {
-                    val sessions = result.asJsonObject.getAsJsonArray("sessions")
-                    val ids = setOf("s-1", "s-2", "s-3", "s-4", "s-5")
-                    for (i in sessions.size() - 1 downTo 0) {
-                        if (sessions[i].asJsonObject.str("id") !in ids) sessions.remove(i)
-                    }
+            override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+                if (path.contains("/topics?")) {
+                    val bot = path.split('/')[4]
+                    val rows = topics.filter { it.botId == bot && path.contains("status=active") }
+                    return json("main_session" to mains.single { it.botId == bot }.wire(),
+                        "items" to rows.map { it.wire() }, "has_more" to false)
                 }
-                return result
+                if (path.startsWith("/api/v1/sessions/t") && path.contains("/read")) {
+                    require(path.endsWith("through_revision=8") && method == "POST")
+                    val index = topics.indexOfFirst { it.id == path.split('/')[4] }
+                    topics[index] = topics[index].copy(revision = 9, unreadCount = 0)
+                    return topics[index].wire()
+                }
+                return preview.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace")
+                        it.asJsonObject.add("sessions", gson.toJsonTree((mains + topics).map { row -> row.wire() }))
+                }
             }
         }
+        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
-        fun screenshot(scene: String) {
-            compose.waitForIdle()
-            // Wait for real-device ink/ripple drawing on RenderThread to settle.
-            Thread.sleep(350)
-            captureUxScreenshot(scene)
-        }
-        fun ready(predicate: () -> Boolean = { true }) = compose.waitUntil(10_000) { !model.busy && predicate() }
-        ready { model.signedIn && model.preview }
-        val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(10_000) { model.memberShortcuts("bot-1").size == 4 && !model.busy }
+        return model
+    }
+
+    @Test fun ringRowsAndViewportSpecificSessionTabs() {
+        val model = startTopics()
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        val wide = compose.onAllNodesWithTag("rail-Bots").fetchSemanticsNodes().isNotEmpty()
         when (InstrumentationRegistry.getArguments().getString("viewport")) {
-            "tablet" -> assertTrue("Tablet must display the tab bar", wide)
-            "phone" -> assertFalse("Phone must never display the tab bar", wide)
+            "tablet" -> assertTrue(wide)
+            "phone" -> assertFalse(wide)
         }
-        val list = compose.onNodeWithTag("member-list")
-        fun row(id: String) = hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag("member-list"))
-        fun reveal(matcher: SemanticsMatcher) {
-            list.performScrollToNode(matcher)
-        }
-        fun member(id: String) {
-            reveal(hasTestTag("member-row-$id"))
-            compose.onNodeWithTag("member-row-$id").assertHasClickAction()
-        }
-        fun clickRow(id: String) {
-            reveal(row(id))
-            compose.onNode(row(id)).performClick()
-            ready { model.selection.conversation == id }
-        }
-        fun ring(id: String) = compose.onNode(hasTestTag("session-ring-$id") and hasAnyAncestor(row(id)), useUnmergedTree = true)
-
-
-        reveal(hasTestTag("member-row-secretary"))
-        compose.onNodeWithTag("member-row-secretary").assertTextContains("Ella")
-        compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("new-chat-secretary").assertDoesNotExist()
-        reveal(hasTestTag("member-row-bot-1"))
-        compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true)
-            .assertDoesNotExist()
-        compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
-            (hasText("ⓘ") or hasContentDescription("Pai Details:", substring = true)),
-            useUnmergedTree = true).assertCountEquals(0)
-        member("bot-1")
-        member("bot-2")
-        compose.onNodeWithTag("member-tree-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-tree-bot-2", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-bot-2", useUnmergedTree = true).assertDoesNotExist()
-        reveal(hasTestTag("member-row-bot-1"))
-        compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
-        val firstRow = compose.onNode(row("s-2"))
-        assertTrue(compose.onNodeWithTag("member-row-bot-1").fetchSemanticsNode().boundsInRoot.bottom <=
-            firstRow.fetchSemanticsNode().boundsInRoot.top)
-        val pen = compose.onNodeWithTag("compose-bot-1").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp).fetchSemanticsNode().boundsInRoot
-        val plus = compose.onNodeWithTag("create-pai").fetchSemanticsNode().boundsInRoot
-        val trailing = if (wide) compose.onNodeWithTag("conversation-list-toggle").fetchSemanticsNode().boundsInRoot else plus
-        if (wide) assertTrue(plus.right <= trailing.left)
-        assertEquals(pen.center.x, trailing.center.x, 1f)
-        assertEquals(pen.width, plus.width, 1f)
-        compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
-            (hasText("Unread") or hasText("Recent") or hasText("Running") or hasText("Completed, read") or hasText("Completed, unread") or hasText("Needs you") or
-                hasText("Chat history")), useUnmergedTree = true).assertCountEquals(0)
-        for ((id, label, title, state) in listOf(
-            RingFixture("s-2", "Needs you", "Requirements review", SessionRingState.NeedsYou),
-            RingFixture("s-3", "Running", "Review in progress", SessionRingState.Running),
-            RingFixture("s-1", "Completed, read", "Mobile planning", SessionRingState.CompletedRead))) {
-            reveal(row(id))
-            val text = compose.onNode(hasText(title) and hasAnyAncestor(row(id)), useUnmergedTree = true)
-            val avatar = compose.onNodeWithTag("pai-avatar-bot-1", useUnmergedTree = true)
-            assertEquals(avatar.fetchSemanticsNode().boundsInRoot.left, text.fetchSemanticsNode().boundsInRoot.left, 2f)
-            val slot = compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertEquals(pen.width, slot.width, 1f)
-            assertEquals(pen.center.x, slot.center.x, 1f)
-            if (state == SessionRingState.CompletedRead) {
-                ring(id).assertDoesNotExist()
-            } else {
-                val status = ring(id).assertIsDisplayed().assertContentDescriptionEquals(label)
-                assertTrue(status.fetchSemanticsNode().boundsInRoot.left >= text.fetchSemanticsNode().boundsInRoot.right)
-                assertEquals(pen.center.x, status.fetchSemanticsNode().boundsInRoot.center.x, 1f)
-                assertSidebarColor(status, state, LinearDark)
+        tag("member-row-secretary").assertHasClickAction().assertTextContains("Ella")
+        tag("member-row-bot-1").assertHasClickAction()
+        tag("new-chat-bot-1").assertDoesNotExist()
+        tag("compose-bot-1").assertDoesNotExist()
+        tag("create-pai").assertTouchTarget()
+        tag("member-fold-count-bot-1").assertDoesNotExist()
+        val avatar = compose.onNodeWithTag("pai-avatar-bot-1", useUnmergedTree = true)
+        avatar.assertWidthIsEqualTo(30.dp).assertHeightIsEqualTo(30.dp)
+        val heading = tag("member-row-bot-1").fetchSemanticsNode().boundsInRoot
+        assertTrue(heading.bottom <= tag("conversation-row-t0").fetchSemanticsNode().boundsInRoot.top)
+        for ((theme, palette) in listOf(Appearance.dark to LinearDark, Appearance.light to LinearLight)) {
+            compose.runOnIdle { model.changeAppearance(theme) }
+            compose.waitForIdle()
+            android.os.SystemClock.sleep(350)
+            val states = listOf(SessionRingState.CompletedRead, SessionRingState.NeedsYou,
+                SessionRingState.Running, SessionRingState.CompletedUnread)
+            for ((i, state) in states.withIndex()) {
+                val row = hasTestTag("conversation-row-t$i")
+                tag("member-list").performScrollToNode(row)
+                val text = compose.onNode(hasText(model.memberShortcuts("bot-1")[i].title) and hasAnyAncestor(row), useUnmergedTree = true)
+                assertEquals(avatar.fetchSemanticsNode().boundsInRoot.right + 7 * compose.density.density,
+                    text.fetchSemanticsNode().boundsInRoot.left, 2f)
+                val mark = compose.onNode(hasTestTag("session-ring-t$i") and hasAnyAncestor(row), useUnmergedTree = true)
+                if (state == SessionRingState.CompletedRead) {
+                    mark.assertDoesNotExist()
+                    continue
+                }
+                mark.assertIsDisplayed()
+                if (state == SessionRingState.NeedsYou) mark.assertTextEquals("Needs you")
+                else mark.assertContentDescriptionEquals(if (i == 2) "Running, unread" else "Completed, unread")
+                assertTrue(mark.fetchSemanticsNode().boundsInRoot.left >= text.fetchSemanticsNode().boundsInRoot.right)
+                assertSidebarColor(mark, state, palette)
+                if (i == 2) assertColor(mark, palette.success)
             }
+            captureUxScreenshot("rings-$theme")
         }
-        reveal(row("s-1"))
-        reveal(hasTestTag("member-row-bot-1"))
-        screenshot("rings-dark")
-        compose.runOnIdle { model.changeAppearance(Appearance.light) }
-        for ((id, state) in listOf("s-2" to SessionRingState.NeedsYou, "s-3" to SessionRingState.Running, "s-1" to SessionRingState.CompletedRead)) {
-            reveal(row(id))
-            if (state == SessionRingState.CompletedRead) ring(id).assertDoesNotExist()
-            else assertSidebarColor(ring(id), state, LinearLight)
-        }
-        reveal(hasTestTag("member-row-bot-1"))
-        screenshot("rings-light")
-        clickRow("s-1")
+        tag("conversation-row-t0").performClick()
+        compose.waitUntil(10_000) { model.selection.conversation == "t0" }
         assertCompactComposer()
-
-        if (!wide) {
-            compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
-            compose.onNodeWithTag("tablet-new-chat").assertDoesNotExist()
-            compose.onNodeWithTag("tablet-member-details").assertDoesNotExist()
-            compose.onNodeWithTag("member-list-divider").assertDoesNotExist()
-            compose.onNodeWithTag("member-details-divider").assertDoesNotExist()
-            compose.onNodeWithTag("member-details-top-bar").assertDoesNotExist()
-            compose.onNodeWithText("Details").assertIsDisplayed()
-            compose.onNodeWithContentDescription("New conversation").assertIsDisplayed()
-            screenshot("chat-light")
-            compose.runOnIdle { model.changeAppearance(Appearance.dark) }
-            screenshot("chat-dark")
-            compose.onNodeWithText("Details").performClick()
-            compose.onNodeWithContentDescription("Back").assertIsDisplayed()
-            compose.onNodeWithTag("member-details").assertIsDisplayed()
-            compose.onNodeWithText("Info").assertIsSelected()
-            compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
-            return
+        assertEquals(listOf("main-bot-1", "t0", "t1", "t2", "t3"), model.sessionTabs.entries.map { it.conversation })
+        tag("session-tab-t0").assertIsSelected()
+        tag("session-tab-close-main-bot-1").assertDoesNotExist()
+        compose.onAllNodes(hasTestTag("session-ring-t0") and hasAnyAncestor(hasTestTag("session-tabs-scroll")),
+            useUnmergedTree = true).assertCountEquals(0)
+        if (wide) assertTabletPaneLayout(expanded = false)
+        else {
+            tag("tablet-member-details").assertDoesNotExist()
+            tag("phone-member-details").assertTouchTarget()
+            tag("primary-bottom-nav").assertDoesNotExist()
         }
-
-        fun tab(id: String) = compose.onNodeWithTag("session-tab-$id")
-        fun closeTab(id: String): SemanticsNodeInteraction {
-            tab(id).performTouchInput { longClick() }
-            return compose.onNodeWithTag("session-tab-close-$id")
-        }
-        val details = compose.onNodeWithTag("tablet-member-details").assertIsDisplayed()
-        tab("s-1").assertIsSelected()
-        assertTabletPaneLayout(expanded = false)
-        assertEquals(model.memberShortcuts("bot-1").map { it.id }, model.sessionTabs.entries.map { it.conversation })
-        assertTrue(model.sessionTabs.entries.map { it.conversation }.containsAll(listOf("s-1", "s-2", "s-3")))
-        clickRow("s-5")
-        tab("s-5").assertIsSelected()
-        tab("s-1").assertDoesNotExist()
-        clickRow("s-1")
-        details.performClick()
-        compose.onNodeWithText("Topics").performClick()
-        compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
-        assertTabletPaneLayout(expanded = true)
-        compose.onNode(hasTestTag("conversation-row-s-4") and hasAnyAncestor(hasTestTag("member-details-sidebar")))
-            .performScrollTo().performClick()
-        ready { model.selection.conversation == "s-4" }
-        tab("s-4").assertIsSelected()
-        closeTab("s-4").performClick()
-        ready { "s-4" in model.sessionShelf.hidden }
-        tab("s-4").assertDoesNotExist()
+        compose.openChatHistory()
+        if (wide) assertTabletPaneLayout(expanded = true)
+        tag("member-details").assertIsDisplayed()
+        compose.closeChatMemberDetails()
+        tag("session-tab-t0").performTouchInput { longClick() }
+        tag("session-tab-close-t0").performClick()
+        compose.waitUntil(10_000) { model.selection.conversation == "main-bot-1" }
+        tag("session-tab-t0").assertDoesNotExist()
+        assertEquals("t0", model.memberShortcuts("bot-1").first().id)
     }
 
     private fun assertCompactComposer() {
@@ -1015,148 +957,30 @@ class SessionTabsUiTest {
     }
 
     @Test fun fourRingsOnMemberRowsDetailsAndTabletTabs() {
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
-        compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.runOnIdle {
-            model.changeLanguage(Language.en)
-            model.changeAppearance(Appearance.dark)
-        }
-        val preview = PreviewEndpoint(english = true)
-        val unread = preview.receivePreviewIM("c-1", "unread-test", "Review finished")
-        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
-        fun ready(predicate: () -> Boolean = { true }) = compose.waitUntil(10_000) { !model.busy && predicate() }
-        ready { model.signedIn && model.preview }
-        val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
-        fun session(id: String) = model.book.sessions.single { it.id == id }
-
-        compose.runOnIdle { model.selectSession("bot-1", "s-1") }
-        // Pin the read fixture in the shortlist alongside the preview's other priority rows.
-        compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-1"), "Planning notes") }
-        ready { session(unread).unread && !session(unread).needsYou && session(unread).status != "running" }
-        ready { model.selection.conversation == "s-1" && (!wide || model.viewedConversation == "s-1") }
-
-        val fixtures = listOf(
-            unread to SessionRingState.CompletedUnread,
-            "s-2" to SessionRingState.NeedsYou,
-            "s-3" to SessionRingState.Running,
-            "s-1" to SessionRingState.CompletedRead
-        )
-        val list = compose.onNodeWithTag("member-list")
-        fun row(id: String, container: String) = hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag(container))
-        fun reveal(id: String) = list.performScrollToNode(row(id, "member-list"))
-        fun ring(id: String, ancestor: SemanticsMatcher) =
-            compose.onNode(hasTestTag("session-ring-$id") and hasAnyAncestor(ancestor), useUnmergedTree = true)
-        fun assertRings(container: String, palette: LinearPalette, english: Boolean) {
-            for ((id, state) in fixtures) {
-                val ancestor = if (container == "session-tab-bar") {
-                    val tab = hasTestTag("session-tab-$id")
-                    compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(tab)
-                    tab
-                } else {
-                    val item = row(id, container)
-                    if (container == "member-list") reveal(id) else compose.onNode(item).performScrollTo()
-                    item
-                }
-                val node = ring(id, ancestor)
-                if (state == SessionRingState.CompletedRead) {
-                    node.assertDoesNotExist()
-                    if (container == "session-tab-bar") {
-                        compose.onNode(ancestor).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state.label(english)))
-                    }
-                    continue
-                }
-                node.assertIsDisplayed().assertContentDescriptionEquals(state.label(english))
-                if (container == "member-list") {
-                    val pen = compose.onNodeWithTag("compose-bot-1").fetchSemanticsNode().boundsInRoot
-                    assertEquals(pen.center.x, node.fetchSemanticsNode().boundsInRoot.center.x, 1f)
-                    assertSidebarColor(node, state, palette)
-                } else assertColor(node, state.color(palette))
-            }
-        }
-        fun screenshot(name: String) {
-            compose.waitForIdle()
-            Thread.sleep(350)
-            captureUxScreenshot(name)
-        }
-        fun switchTheme(language: Language, appearance: Appearance) {
-            compose.runOnIdle {
-                model.changeLanguage(language)
-                model.changeAppearance(appearance)
-            }
-            compose.waitForIdle()
-        }
-
-        list.performScrollToNode(hasTestTag("member-row-bot-1"))
-        val member = compose.onNodeWithTag("member-row-bot-1")
-        val aggregate = compose.onNodeWithTag("pai-aggregate-bot-1", useUnmergedTree = true)
-        val avatar = compose.onNodeWithTag("pai-avatar-bot-1", useUnmergedTree = true)
-        for (language in listOf(Language.en, Language.zh)) for (appearance in listOf(Appearance.dark, Appearance.light)) {
-            switchTheme(language, appearance)
-            val palette = if (appearance == Appearance.dark) LinearDark else LinearLight
-            val suffix = "${language.name}-${appearance.name}"
-            list.performScrollToNode(hasTestTag("member-row-bot-1"))
-            fun assertCleanPaiRow() {
-                aggregate.assertDoesNotExist()
-                val avatarSize = 30.dp
-                avatar.assertWidthIsEqualTo(avatarSize).assertHeightIsEqualTo(avatarSize)
-                compose.onNodeWithTag("member-indicator-bot-1", useUnmergedTree = true).assertDoesNotExist()
-                compose.onNodeWithText(model.workspace.bots.single { it.id == "bot-1" }.summary, useUnmergedTree = true)
-                    .assertDoesNotExist()
-                val statusLabels = SessionRingState.entries.map { it.label(language == Language.en) }
-                statusLabels.forEach { label ->
-                    compose.onAllNodes(hasContentDescription(label) and hasAnyAncestor(hasTestTag("member-row-bot-1")),
-                        useUnmergedTree = true).assertCountEquals(0)
-                }
-                compose.onNodeWithTag("compose-bot-1").assertIsDisplayed()
-            }
-            assertCleanPaiRow()
-            compose.onNodeWithTag("member-fold-count-bot-1", useUnmergedTree = true)
-                .assertDoesNotExist()
-            member.assertHasClickAction()
-            assertRings("member-list", palette, english = language == Language.en)
-            list.performScrollToNode(hasTestTag("member-row-bot-1"))
-            screenshot("flat-$suffix")
-        }
-        switchTheme(Language.en, Appearance.dark)
-        fun clickRow(id: String) {
-            reveal(id)
-            compose.onNode(row(id, "member-list")).performClick()
-            ready { model.selection.conversation == id }
-        }
-        if (wide) {
-            clickRow("s-3")
-            clickRow("s-2")
-        }
-        clickRow("s-1")
-        if (wide) {
-            assertRings("session-tab-bar", LinearDark, english = true)
-            // Show the unread indicator alongside a read tab with only its title.
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$unread"))
-            screenshot("four-rings-tabs-dark")
-            switchTheme(Language.zh, Appearance.light)
-            assertRings("session-tab-bar", LinearLight, english = false)
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$unread"))
-            screenshot("four-rings-tabs-light")
-            switchTheme(Language.en, Appearance.dark)
-        }
-
+        val model = startTopics()
+        compose.onNodeWithTag("conversation-row-t0").performClick()
         compose.openChatHistory()
-        assertRings("member-details", LinearDark, english = true)
-        compose.onNode(row(unread, "member-details")).performScrollTo()
-        screenshot("four-rings-details-dark")
-        // Settings are outside the conversation screen: dismiss details before changing language.
-        compose.closeChatMemberDetails()
-        switchTheme(Language.zh, Appearance.light)
-        compose.openChatHistory("详情")
-        assertRings("member-details", LinearLight, english = false)
-        compose.onNode(row(unread, "member-details")).performScrollTo()
-        screenshot("four-rings-details-light")
-        // The exact same ring changes to gray as soon as its reply is marked read.
-        compose.onNode(hasText("已读") and hasAnyAncestor(row(unread, "member-details"))).performClick()
-        ready { !session(unread).unread }
-        compose.onNode(row(unread, "member-details")).performScrollTo()
-        assertColor(ring(unread, row(unread, "member-details")).assertContentDescriptionEquals("已完成，已读"),
-            LinearLight.completedRead)
+        fun row(id: String) = hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag("member-details"))
+        fun mark(id: String) = compose.onNode(hasTestTag("session-ring-$id") and hasAnyAncestor(row(id)), useUnmergedTree = true)
+        fun read(id: String) {
+            compose.onNode(row(id)).performScrollTo()
+            compose.onNodeWithTag("session-actions-$id").performClick()
+            compose.onNodeWithText("Mark read").performClick()
+            compose.waitUntil(10_000) { model.topics.session(id)?.unread == false }
+        }
+        mark("t0").assertDoesNotExist()
+        mark("t1").assertContentDescriptionEquals("Needs you")
+        mark("t2").assertContentDescriptionEquals("Running, unread")
+        mark("t3").assertContentDescriptionEquals("Completed, unread")
+        captureUxScreenshot("rings-details")
+        read("t3")
+        mark("t3").assertDoesNotExist()
+        read("t2")
+        mark("t2").assertContentDescriptionEquals("Running")
+        read("t1")
+        mark("t1").assertContentDescriptionEquals("Needs you")
+        assertEquals("t0", model.selection.conversation)
+        assertEquals(listOf("t0", "t1", "t2", "t3"), model.memberShortcuts("bot-1").map { it.id })
     }
 
     private fun assertSidebarColor(node: SemanticsNodeInteraction, state: SessionRingState, palette: LinearPalette) {
@@ -1184,5 +1008,4 @@ class SessionTabsUiTest {
         assertTrue("Status ring must actually draw the expected color, found $colored pixels", colored > 12)
     }
 
-    private data class RingFixture(val id: String, val label: String, val title: String, val state: SessionRingState)
 }

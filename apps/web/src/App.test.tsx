@@ -3756,9 +3756,9 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     const change={...event("start",0),type:"message.created",resource_type:"message",resource_id:"memory",
       payload:{session_id:streamID,operation:"insert",role:"system",created_at:memory.created_at,memory_update:memory.memory_update}};
     const pills=()=>host.querySelectorAll(".memory-update");
-    await f.sendEvent({...change,type:"bot.memory.changed",resource_type:"bot",resource_id:"bot-orange"},150);
+    await f.sendEvent({...change,type:"bot.updated",resource_type:"bot",resource_id:"bot-orange",payload:{}},150);
     expect(pills()).toHaveLength(0);
-    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:["bots"],sessionIds:[]}));
+    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:expect.arrayContaining(["bots"]),sessionIds:[]}));
     f.revise({messages:[user,memory]});
     await f.sendEvent(change,150);
     expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({sessionIds:[streamID]}));
@@ -3829,7 +3829,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(event("end",3,{status:"completed",message_id:"live-assistant"}),150);
     expect(host.querySelectorAll(".assistant-message")).toHaveLength(1);expect(f.load).toHaveBeenCalledTimes(1);
   });
-  it("hides only empty thinking during device work, then resumes on a new turn", async()=>{
+  it("conversation order keeps unrelated devices out of the foreground, and retires waiting at its own handoff", async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const worker={...previewSeed().workers[0],session_id:streamID,status:"running" as const};
     const update=async (workers:Workspace["workers"],active_turn_id:string|null)=>{
@@ -3840,10 +3840,14 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await update([{...worker,session_id:"elsewhere"}],turn);
     expect(host.querySelector(".stream-thinking")).toBeTruthy();
     await update([worker,{...worker,worker_id:"two"}],turn);
-    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
     expect(host.querySelector(".stop-response")).toBeTruthy();
     await update([worker,{...worker,worker_id:"two",status:"canceled"}],turn);
     expect(host.querySelector(".composer-overlay [data-kind=device]")?.textContent).toContain("1");
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    const card={id:"one",kind:"request",from_kind:"pai",to_kind:"device",status:"running",description:"Inspect",created_at:at(),created_seq:1,need_callback:true} as const;
+    f.revise({messages:[userMessage(),{...finalMessage(),turn_id:undefined,content:"",task_card:card,activity_turn_id:turn}]});
+    await f.sendEvent(event("start",0),150);
     expect(bubbles()).toHaveLength(0);
     await f.sendEvent(event("delta",1,{delta:"Checking"}));
     expect(bubbles()[0].textContent).toContain("Checking");
@@ -4753,7 +4757,7 @@ describe("tasks and workspace configuration",()=>{
     await typeText(list().querySelector("input")!,"T-002");
     await click(list().querySelector<HTMLButtonElement>(".structured-task-link")!);
     expect(host.querySelector(".task-detail")).not.toBeNull();
-    const other={...state.tasks.find(t=>t.code==="T-002")!,title:"另一个账号",status:"doing" as const};
+    const other={...state.tasks.find(t=>t.code==="T-002")!,title:"另一个账号",status:"doing" as const,activities:[]};
     state={...state,account:{...state.account!,user_id:"other"},tasks:[other]};
     await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
     expect(host.querySelector(".task-detail")).toBeNull();
@@ -4856,7 +4860,7 @@ describe("tasks and workspace configuration",()=>{
     await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
     await click(card(host,task.id).querySelector<HTMLButtonElement>(".structured-task-link")!);
     const rows=[...document.querySelectorAll<HTMLElement>(".task-timeline li")];
-    expect(rows.map(r=>r.dataset.tone)).toEqual(["neutral","running","running","neutral","completed","waiting","failed"]);
+    expect(rows.map(r=>r.dataset.tone)).toEqual(["neutral","running","running","neutral","completed","neutral","failed"]);
     expect(rows.map(r=>r.querySelector(".timeline-body")?.textContent)).toEqual([
       undefined,run.summary,collab.summary,"排队中","检查完成","确认继续？","未连上设备",
     ]);

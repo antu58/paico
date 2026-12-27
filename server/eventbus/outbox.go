@@ -17,8 +17,10 @@ func DispatchBatch(ctx context.Context, db *sql.DB, bus Bus) (int, error) {
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `SELECT event_id::text,type,user_id,resource_type,resource_id,occurred_at,
 		CASE WHEN type='session.updated' THEN payload-'has_unread' || coalesce((
-			SELECT jsonb_build_object('runtime_activity',`+SessionActivitySQL+`)
-			FROM bot_sessions WHERE user_id=event_outbox.user_id AND id=event_outbox.resource_id
+			SELECT jsonb_build_object('runtime_activity',live.runtime_activity,'status',`+SessionStatusSQL+`,
+                'revision',revision,'turn_revision',turn_revision,'active_turn_id',active_turn_id,
+                'unread_count',unread_count,'needs_you',needs_you)
+            `+SessionFromSQL+`WHERE user_id=event_outbox.user_id AND id=event_outbox.resource_id
 		),'{}'::jsonb) ELSE payload END
 		FROM event_outbox WHERE payload IS NOT NULL ORDER BY event_id LIMIT 100 FOR UPDATE SKIP LOCKED`)
 	if err != nil {

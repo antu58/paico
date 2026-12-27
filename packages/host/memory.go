@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
@@ -47,6 +46,12 @@ type primary struct {
 	file   os.FileInfo
 	unsafe func(string) bool
 	zone   *time.Location
+	cached *memoryView
+}
+
+type memoryChange struct {
+	At     time.Time `json:"at"`
+	Source string    `json:"source"`
 }
 
 type metadata struct {
@@ -55,7 +60,7 @@ type metadata struct {
 	Epoch   int64                         `json:"epoch"`
 	Last    string                        `json:"last_upkeep_date"`
 	Cursor  protocol.UpkeepContextPayload `json:"cursor"`
-	Change  *protocol.MemoryChange        `json:"memory_change,omitempty"`
+	Change  *memoryChange                 `json:"memory_change,omitempty"`
 	Entries map[string]version            `json:"entries"`
 }
 
@@ -298,6 +303,7 @@ func (p *primary) publish(files map[string]string) error {
 	return p.root.Remove(".pending")
 }
 func (p *primary) save(files map[string]string, m metadata) error {
+	p.cached = nil
 	files[stateFile] = string(marshal(m))
 	if err := p.atomic(".pending", string(marshal(files))); err != nil {
 		return err
@@ -356,18 +362,6 @@ func (f fact) line() string {
 var factPattern = regexp.MustCompile(`^- \[(` + entryPattern + `)\] (\d{4}-\d\d-\d\d) (.+)$`)
 var entryID = regexp.MustCompile(`^(` + entryPattern + `)$`)
 
-func factIndex(facts []fact) string {
-	var page strings.Builder
-	for _, f := range facts {
-		f.body, _, _ = strings.Cut(f.body, "\n")
-		if r := []rune(f.body); len(r) > 256 {
-			f.body = string(r[:256]) + "…"
-		}
-		page.WriteString(f.line())
-	}
-	return page.String()
-}
-
 func parseFacts(page string) ([]fact, error) {
 	var facts []fact
 	if page == "" {
@@ -410,45 +404,6 @@ func pages(facts []fact) (string, string) {
 		}
 	}
 	return page.String(), archive.String()
-}
-
-func (p *primary) read(entry string) (out protocol.MemoryResultPayload, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.available() {
-		return out, os.ErrNotExist
-	}
-	m, err := p.meta()
-	if err != nil {
-		return out, err
-	}
-	out.MemoryChange = m.Change
-	out.LastUpkeepDate = m.Last
-	for _, name := range []string{hot, cold} {
-		body, e := p.load(name)
-		if e != nil {
-			return out, e
-		}
-		facts, e := parseFacts(body)
-		if e != nil {
-			return out, e
-		}
-		if entry == "" {
-			body = factIndex(facts)
-			out.Content = &body
-			out.ContentHash = checksum(body)
-			return out, nil
-		}
-		for _, f := range facts {
-			if f.id == entry {
-				v := m.Entries[entry]
-				out.Entries = []protocol.MemoryEntry{{EntryID: entry, Body: f.body, Revision: int64(max(1, v.Revision)), OwnerLocked: v.Locked}}
-				return out, nil
-			}
-		}
-	}
-	out.Code = protocol.CodeMemoryEntryNotFound
-	return out, nil
 }
 
 type Change struct {
@@ -504,171 +459,6 @@ func (p *primary) commit(ctx context.Context, operation string, changes []Change
 	return &m.net, nil
 }
 
-func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[string]string, metadata, error) {
-	m, err := p.meta()
-	if err != nil {
-		return nil, m, err
-	}
-	if !p.available() {
-		return nil, m, os.ErrNotExist
-	}
-	now := time.Now()
-	if p.zone != nil {
-		now = now.In(p.zone)
-	}
-	day, source := now.Format(time.DateOnly), "chat"
-	if night != nil {
-		if night.day <= m.Last || json.Unmarshal(night.next, &m.Cursor) != nil {
-			return nil, m, errConflict
-		}
-		day, source, m.Last = night.day, "upkeep", night.day
-	}
-	page, err := p.load(hot)
-	if err != nil {
-		return nil, m, err
-	}
-	archive, err := p.load(cold)
-	if err != nil {
-		return nil, m, err
-	}
-	deleted, err := p.load(tomb)
-	if err != nil {
-		return nil, m, err
-	}
-	facts, err := parseFacts(page + archive)
-	if err != nil {
-		return nil, m, err
-	}
-	files := map[string]string{}
-	before := map[string]string{}
-	for _, f := range facts {
-		if _, ok := before[f.id]; ok {
-			return nil, m, os.ErrInvalid
-		}
-		before[f.id] = f.body
-		v := m.Entries[f.id]
-		if v.Revision == 0 {
-			v.Revision = 1
-			v.Hashes = []string{fingerprint(f.body)}
-			m.Entries[f.id] = v
-		}
-	}
-	for i, c := range changes {
-		if !workerID.MatchString(c.Evidence) {
-			return nil, m, memoryDenied("missing active memory evidence")
-		}
-		if !c.Forget {
-			c.Body = strings.TrimSpace(normalizeLF.Replace(c.Body))
-			switch {
-			case c.Body == "" || !utf8.ValidString(c.Body) || strings.ContainsRune(c.Body, 0):
-				return nil, m, invalidMemory("fact or replacement must be non-empty UTF-8 text without NUL")
-			case len(c.Body) > factLimit:
-				return nil, m, invalidMemory(fmt.Sprintf("fact or replacement exceeds %d UTF-8 bytes", factLimit))
-			case !p.safe(c.Body):
-				return nil, m, errSensitiveMemory
-			}
-		}
-		if c.Journal {
-			if night == nil || c.Locked || !strings.HasPrefix(c.Body, day[:7]) || strings.Contains(c.Body, "\n") {
-				return nil, m, invalidMemory("journal requires upkeep, an unlocked single line and the current month")
-			}
-			name := "memory/journal/" + day[:7] + ".md"
-			body, ok := files[name]
-			if !ok {
-				body, err = p.load(name)
-				if err != nil && !os.IsNotExist(err) {
-					return nil, m, err
-				}
-			}
-			parts := strings.SplitN(c.Body, " | ", 3)
-			if _, err := time.Parse(time.DateOnly, parts[0]); err != nil || len(parts) != 3 || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
-				return nil, m, invalidMemory("journal requires YYYY-MM-DD | event | outcome")
-			}
-			if len(body)+len(c.Body) >= 128<<10 {
-				return nil, m, memoryDenied("monthly journal exceeds 128 KiB")
-			}
-			if h := fingerprint(parts[2]); strings.Contains(deleted, h) || m.superseded(h, "") {
-				return nil, m, errForgotten
-			}
-			if !strings.Contains(body, c.Body+"\n") {
-				files[name] = body + c.Body + "\n"
-			}
-			continue
-		}
-		if c.Entry == "" {
-			if c.Revision != 0 || c.Forget {
-				return nil, m, os.ErrInvalid
-			}
-			c.Entry = "m_" + checksum(fmt.Sprintf("%s:%d", op, i))[:12]
-			h := fingerprint(c.Body)
-			if slices.ContainsFunc(facts, func(f fact) bool { return f.id == c.Entry || fingerprint(f.body) == h }) {
-				continue
-			}
-		} else {
-			v := m.Entries[c.Entry]
-			idx := slices.IndexFunc(facts, func(f fact) bool { return f.id == c.Entry })
-			if idx < 0 || c.Revision < 1 || v.Revision != c.Revision || c.Hash != "" && c.Hash != checksum(facts[idx].line()) {
-				return nil, m, errConflict
-			}
-			if !c.Forget && facts[idx].body == c.Body {
-				continue
-			}
-			if c.Forget {
-				if night != nil {
-					return nil, m, memoryDenied("upkeep cannot withdraw facts")
-				}
-				for _, h := range append(v.Hashes, fingerprint(facts[idx].body)) {
-					if !strings.Contains(deleted, h) {
-						deleted += c.Entry + " " + h + "\n"
-					}
-				}
-				files[tomb] = deleted
-				delete(m.Entries, c.Entry)
-			}
-			facts = slices.Delete(facts, idx, idx+1)
-			if c.Forget {
-				continue
-			}
-		}
-		if night != nil && c.Locked {
-			return nil, m, memoryDenied("upkeep cannot lock facts")
-		}
-		f := fact{c.Entry, day, c.Body}
-		if err = remember(m, f, deleted, night); err != nil {
-			return nil, m, err
-		}
-		if c.Locked {
-			v := m.Entries[c.Entry]
-			v.Locked = true
-			m.Entries[c.Entry] = v
-		}
-		facts = append([]fact{f}, facts...)
-	}
-	for _, f := range facts {
-		if prior, ok := before[f.id]; !ok {
-			m.net.Added++
-		} else if prior != f.body {
-			m.net.Edited++
-		}
-		delete(before, f.id)
-	}
-	m.net.Removed = len(before)
-	if night == nil && len(files) == 0 && m.net == (protocol.MemoryChangedPayload{}) {
-		return files, m, nil
-	}
-	current, rest := pages(facts)
-	if current != page {
-		files[hot] = current
-	}
-	if rest != archive {
-		files[cold] = rest
-	}
-	if len(files) > 0 {
-		m.Change = &protocol.MemoryChange{At: time.Now().UTC(), Source: source}
-	}
-	return files, m, nil
-}
-
 // A correction fences older fingerprints against replay. An explicit
 // same-entry correction may restore one; upkeep cannot do that.
 func (m metadata) superseded(hash, restore string) bool {
@@ -679,25 +469,6 @@ func (m metadata) superseded(hash, restore string) bool {
 		}
 	}
 	return false
-}
-
-func remember(m metadata, f fact, deleted string, night *checkpoint) error {
-	v := m.Entries[f.id]
-	if night != nil && v.Locked {
-		return memoryDenied("upkeep cannot change locked facts")
-	}
-	h := fingerprint(f.body)
-	restore := ""
-	if night == nil {
-		restore = f.id
-	}
-	if strings.Contains(deleted, f.id+" ") || strings.Contains(deleted, h) || m.superseded(h, restore) {
-		return errForgotten
-	}
-	v.Revision++
-	v.Hashes = append(v.Hashes, h)
-	m.Entries[f.id] = v
-	return nil
 }
 
 var note = regexp.MustCompile(`^memory/(?:[\pL\pN_-][\pL\pN_.-]{0,100}|journal/\d{4}-(?:0[1-9]|1[012]))\.md$`)

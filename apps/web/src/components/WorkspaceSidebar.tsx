@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import {HostExtension} from "./HostExtensions";
-import {hostExtensions} from "../api/hostMode";
+import {hostExtensions} from "#host-mode";
 import { api } from "../api";
 import type {
   Bot,
@@ -68,9 +68,10 @@ function ListRow({
 export function nodeListName(node: Node, lang: "zh" | "en") {
   return hostDeviceName(node,lang);
 }
-function SidebarStatus({status, lang}: {
+function SidebarStatus({status, lang, unread}: {
   status: SidebarSessionStatus;
   lang: "zh" | "en";
+  unread: number;
 }) {
   if (status === "complete-read") return <span className="sidebar-status-slot" aria-hidden="true"/>;
   const labels = {
@@ -79,7 +80,9 @@ function SidebarStatus({status, lang}: {
     "complete-unread": {zh: "完成（未读）", en: "Completed (unread)"},
   };
   const label = labels[status][lang];
-  return <span className="sidebar-status-slot" role="img" aria-label={label} title={label}>
+  const withUnread=status==="running" && unread>0;
+  return <span className="sidebar-status-slot" role="img" aria-label={label} title={label}
+    aria-description={withUnread ? (lang==="zh"?"有未读消息":"Unread messages") : undefined}>
     <span className="sidebar-status-mark" data-status={status} aria-hidden="true">{status==="attention" && label}</span>
   </span>;
 }
@@ -182,7 +185,7 @@ export function WorkspaceSidebar({
             disabled={Boolean(b.deleting_at)}
           >
             {identity}
-            {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} lang={lang}/>}
+            {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} unread={main.unread_count} lang={lang}/>}
           </button>
         </div>
         {!setup && topics.length > 0 && (
@@ -204,7 +207,7 @@ export function WorkspaceSidebar({
                   <SessionSource sourceId={s.source_bot_id} bots={state.bots} lang={lang}/>
                 </span>
                 <SessionChannel session={s} lang={lang}/>
-                <SidebarStatus status={status} lang={lang}/>
+                <SidebarStatus status={status} unread={s.unread_count} lang={lang}/>
               </button>
               <SessionMore session={s} lang={lang}/>
               </div>;

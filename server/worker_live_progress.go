@@ -115,6 +115,9 @@ type workerProgressRow struct {
 	NodeID          string                       `json:"node_id"`
 	NodeName        string                       `json:"node_name"`
 	Engine          string                       `json:"engine"`
+	Provider        string                       `json:"provider,omitempty"`
+	Model           string                       `json:"model,omitempty"`
+	Thinking        string                       `json:"thinking,omitempty"`
 	Status          string                       `json:"status"`
 	TaskSummary     string                       `json:"task_summary"`
 	LogSummary      string                       `json:"log_summary"`
@@ -135,20 +138,21 @@ const pendingWorkerDecision = `(d.user_id,d.session_id,d.task_id,d.task_epoch,d.
 func (a *app) workerProgressRow(ctx context.Context, call callContext, worker string) (row workerProgressRow) {
 	// Identical account and Pai ownership to list_workers (including the
 	// receiving Pai in an authorized collaboration turn).
-	err := a.db.QueryRowContext(ctx, `SELECT w.id,w.task_id,w.session_id,w.node_id,COALESCE(NULLIF(n.alias,''),n.name),w.engine,w.status,left(w.task,240),
-		w.log_summary,COALESCE((d.payload_json#>'{card,worker_decision}')-'worker_id','null'::jsonb),w.started_at,
+	var failure []byte
+	err := a.db.QueryRowContext(ctx, `SELECT w.id,w.task_id,w.session_id,w.node_id,COALESCE(NULLIF(n.alias,''),n.name),w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240),
+		w.log_summary,w.failure,COALESCE((d.payload_json#>'{card,worker_decision}')-'worker_id','null'::jsonb),w.started_at,
 		greatest(0,floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint,
 		n.online,COALESCE(n.connection_id,'')
 		FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-		LEFT JOIN decisions d ON `+pendingWorkerDecision+`
+		LEFT JOIN decisions d ON `+pendingWorkerDecision+` AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND w.id=$3`, call.Actor.UserID, call.Bot, worker).
-		Scan(&row.WorkerID, &row.TaskID, &row.SessionID, &row.NodeID, &row.NodeName, &row.Engine, &row.Status, &row.TaskSummary, &row.LogSummary, &row.PendingQuestion, &row.StartedAt, &row.ElapsedSeconds, &row.online, &row.generation)
+		Scan(&row.WorkerID, &row.TaskID, &row.SessionID, &row.NodeID, &row.NodeName, &row.Engine, &row.Provider, &row.Model, &row.Thinking, &row.Status, &row.TaskSummary, &row.LogSummary, &failure, &row.PendingQuestion, &row.StartedAt, &row.ElapsedSeconds, &row.online, &row.generation)
 	require(!errors.Is(err, sql.ErrNoRows), 403, "task access denied")
 	must(err)
 	row.LiveSource = "database"
 	row.TaskSummary = a.receiptSafeText(row.TaskSummary)
 	row.LogSummary = a.receiptSafeText(row.LogSummary)
-	row.Failure = storedFailure(row.Status, row.LogSummary)
+	row.Failure = readWorkerFailure(failure, row.Status, row.LogSummary)
 	if row.Failure != nil {
 		row.LogSummary = row.Failure.Reason
 	}

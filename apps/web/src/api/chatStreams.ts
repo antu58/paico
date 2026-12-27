@@ -1,10 +1,9 @@
 import type { ActiveChatStream, Session, Workspace } from "./models";
-import {isActiveWorker, sessionWorkers} from "./sessions";
 import type { WorkspaceEvent } from "./notifications";
 
 export type LiveChat = ActiveChatStream & {
   startedAt: string;
-  // Only an observed start supplies an origin. Snapshot dates are receipt times.
+  // Monotonic client time relative to a live start or a server wait sample.
   thinking?: {since:number} | {elapsed:number; restored:boolean};
   ended?: boolean;
   closed?: boolean;
@@ -45,12 +44,27 @@ export class LiveChatStore {
       const old=previous.get(id);
       if(row===old)continue;
       if(old?.turn_id!==row.turn_id || old.ended!==row.ended || old.closed!==row.closed ||
-          old.thinking!==row.thinking ||
+          old.thinking!==row.thinking || old.thinking_ms!==row.thinking_ms ||
           old.showedBody!==row.showedBody || !!old.text.trim()!==!!row.text.trim()) structural=true;
       else if(old.text!==row.text)this.listeners.get(JSON.stringify([id,row.turn_id]))?.forEach(notify=>notify());
     }
     return structural;
   }
+}
+
+function duration(value:unknown): value is number {
+  return typeof value==="number" && Number.isSafeInteger(value) && value>=0;
+}
+
+// Delivery order, clocks and even turn IDs cannot order two simultaneous
+// subscriptions. Only a newer turn of this Pai may replace the current one.
+function acceptsTurn(current: LiveChat|undefined, row:ActiveChatStream) {
+  if(row.turn_revision!==undefined && (!duration(row.turn_revision) || !row.turn_revision))return false;
+  if(!current)return true;
+  if(current.bot_id!==row.bot_id || current.retired?.includes(row.turn_id))return false;
+  if(current.turn_revision===undefined)return true;
+  if(row.turn_revision===undefined)return false;
+  return current.turn_id===row.turn_id ? current.turn_revision===row.turn_revision : current.turn_revision<row.turn_revision;
 }
 
 export function streamEvent(event: WorkspaceEvent): LiveChat | undefined {
@@ -61,9 +75,13 @@ export function streamEvent(event: WorkspaceEvent): LiveChat | undefined {
     ||typeof p.seq!=="number"||!Number.isSafeInteger(p.seq)||p.seq<0)return;
   if(event.type==="chat.stream.delta"&&typeof p.delta!=="string")return;
   if(event.type==="chat.stream.snapshot"&&typeof p.text!=="string")return;
+  if(p.turn_revision!==undefined && !duration(p.turn_revision))return;
   return {session_id:p.session_id,bot_id:p.bot_id,turn_id:p.turn_id,seq:p.seq,
+    turn_revision:p.turn_revision,
+    ...(duration(p.thinking_ms)?{thinking_ms:p.thinking_ms}:{}),
+    ...(duration(p.waiting_ms)?{waiting_ms:p.waiting_ms}:{}),
     text:event.type==="chat.stream.delta"?p.delta as string:event.type==="chat.stream.snapshot"?p.text as string:"",
-    startedAt:event.occurred_at,ended:event.type==="chat.stream.end",canceled:event.type==="chat.stream.end"&&p.status==="canceled",
+    startedAt:typeof p.started_at==="string"?p.started_at:event.occurred_at,ended:event.type==="chat.stream.end",canceled:event.type==="chat.stream.end"&&p.status==="canceled",
     ...(event.type==="chat.stream.end" ? {endStatus: typeof p.status==="string"?p.status:"unknown",
       completedAt:p.status==="completed"?Date.now():undefined} : {}),
     ...(event.type==="chat.stream.delta"&&p.delta ? {firstDeltaAt:Date.now()} : {}),
@@ -74,7 +92,7 @@ function put(chats: LiveChats, next: LiveChat): LiveChats {
   const previous=chats.get(next.session_id);
   if(previous&&previous.turn_id!==next.turn_id)
     next={...next,retired:[...(previous.retired??[]),previous.turn_id].slice(-128)};
-  if (!next.closed && (next.text.trim() || (previous?.turn_id === next.turn_id && previous.showedBody)))
+  if (!next.closed && (next.text.trim() || next.thinking_ms!==undefined || (previous?.turn_id === next.turn_id && previous.showedBody)))
     next = {...next, showedBody: true};
   if(next.thinking && (next.showedBody || next.ended || next.gap ||
     (previous?.turn_id===next.turn_id && next.seq>previous.seq+1)))
@@ -102,6 +120,7 @@ export function applyStreamEvent(chats: LiveChats, event: WorkspaceEvent, connec
   const next=streamEvent(event);
   if(!next)return chats;
   const existing=chats.get(next.session_id);
+  if(!acceptsTurn(existing,next))return chats;
   if(existing?.turn_id===next.turn_id){
     if(next.seq<existing.seq)return chats;
     // The transcript can settle before the explicit end event. Record its
@@ -114,16 +133,19 @@ export function applyStreamEvent(chats: LiveChats, event: WorkspaceEvent, connec
     if(event.type==="chat.stream.snapshot")return put(chats,{...existing,...next,startedAt:existing.startedAt,gap:(existing.highestSeq??0)>next.seq});
     if(event.type!=="chat.stream.delta"||next.seq<=existing.seq)return chats;
     if(next.seq!==existing.seq+1)return existing.highestSeq!==undefined&&next.seq<=existing.highestSeq?chats:put(chats,{...existing,gap:true,highestSeq:next.seq});
-    return put(chats,{...existing,text:existing.text+next.text,firstDeltaAt:existing.firstDeltaAt??(!existing.text?next.firstDeltaAt:undefined),seq:next.seq,gap:(existing.highestSeq??0)>next.seq});
+    return put(chats,{...existing,text:existing.text+next.text,thinking_ms:existing.thinking_ms??next.thinking_ms,
+      firstDeltaAt:existing.firstDeltaAt??(!existing.text?next.firstDeltaAt:undefined),seq:next.seq,gap:(existing.highestSeq??0)>next.seq});
   }
   // A late end/delta carries its own arrival timestamp, not its turn's
   // start time. Never let a different turn finish or replace this prefix.
   // A new start or an authenticated stream snapshot can advance the turn.
-  if(existing?.retired?.includes(next.turn_id)||event.type==="chat.stream.end")return chats;
-  if(existing&&!existing.ended&&!existing.closed&&event.type!=="chat.stream.start")return chats;
-  if(existing&&Date.parse(next.startedAt)<Date.parse(existing.startedAt))return chats;
+  if(event.type==="chat.stream.end")return chats;
+  if(existing && next.turn_revision===undefined) {
+    if(!existing.ended&&!existing.closed&&event.type!=="chat.stream.start")return chats;
+    if(Date.parse(next.startedAt)<Date.parse(existing.startedAt))return chats;
+  }
   if(event.type==="chat.stream.delta"&&next.seq!==1)return put(chats,{...next,seq:0,text:"",firstDeltaAt:undefined,gap:true,highestSeq:next.seq});
-  if(connected && event.type==="chat.stream.start" && next.seq===0)next.thinking={since:performance.now()};
+  if(connected && event.type==="chat.stream.start" && next.seq===0)next.thinking={since:performance.now()-(next.waiting_ms??0)};
   return put(chats,next);
 }
 
@@ -137,17 +159,22 @@ export function applyActiveStreams(chats:LiveChats, before:LiveChats, snapshots:
       typeof row.turn_id!=="string"||!row.turn_id||!Number.isSafeInteger(row.seq)||row.seq<0||typeof row.text!=="string")continue;
     seen.add(row.session_id);
     const existing=next.get(row.session_id);
+    if(!acceptsTurn(existing,row))continue;
     if(existing?.turn_id===row.turn_id){
       if(existing.closed||existing.ended||row.seq<existing.seq)continue;
-    }else if(existing&&(existing!==before.get(row.session_id)||existing.retired?.includes(row.turn_id)))continue;
+    }else if(existing && row.turn_revision===undefined && existing!==before.get(row.session_id))continue;
     const highestSeq=existing?.turn_id===row.turn_id?existing.highestSeq:undefined;
     const same=existing?.turn_id===row.turn_id && existing.bot_id===row.bot_id && row.seq===existing.seq;
     let thinking=same?existing.thinking:undefined;
     // A matching stream alone cannot rule out a pending decision. Wait for
     // the session refresh scheduled after this snapshot before resuming.
-    if(connected && thinking && "elapsed" in thinking && existing===before.get(row.session_id))
+    if(connected && duration(row.waiting_ms) && row.thinking_ms===undefined && !row.text.trim())
+      thinking={since:performance.now()-row.waiting_ms};
+    else if(connected && thinking && "elapsed" in thinking && existing===before.get(row.session_id))
       thinking={...thinking,restored:true};
-    next=put(next,{...row,thinking,retired:existing?.turn_id===row.turn_id?existing.retired:undefined,startedAt:existing?.turn_id===row.turn_id?existing.startedAt:at,firstDeltaAt:existing?.turn_id===row.turn_id?existing.firstDeltaAt:undefined,highestSeq,gap:(highestSeq??0)>row.seq});
+    const prior=existing?.turn_id===row.turn_id ? existing : undefined;
+    next=put(next,{...row,thinking,retired:prior?.retired,startedAt:prior?.startedAt??row.started_at??at,
+      thinking_ms:prior?.thinking_ms??row.thinking_ms,firstDeltaAt:prior?.firstDeltaAt,highestSeq,gap:(highestSeq??0)>row.seq});
   }
   for(const [id,old] of before){
     if(!seen.has(id)&&!old.closed&&!old.ended&&next.get(id)===old)next=put(next,{...old,ended:true,gap:false});
@@ -181,7 +208,14 @@ export function suppressWaitingRow(session:Session, turn:string) {
   return session.messages.some(m=>
     (m.activity_turn_id===turn && m.role==="assistant" && !m.question_card && !m.task_card && !!m.content.trim()) ||
     ((m.turn_id===turn || m.activity_turn_id===turn) && !m.card_status &&
-      (m.execution_route || (m.question_card && m.question_card.kind!=="bot-collaboration"))));
+      (m.execution_route || m.task_card?.kind==="request" || (m.question_card && m.question_card.kind!=="bot-collaboration"))));
+}
+
+function superseded(session:Session, stream:LiveChat) {
+  if(stream.bot_id!==session.bot_id)return true;
+  if(session.turn_revision===undefined || stream.turn_revision===undefined)return false;
+  return session.turn_revision>stream.turn_revision ||
+    session.turn_revision===stream.turn_revision && session.active_turn_id!==stream.turn_id;
 }
 
 // Once an authoritative refresh fences the stream, drop its text and keep only
@@ -190,17 +224,18 @@ export function suppressWaitingRow(session:Session, turn:string) {
 export function settleLiveChats(chats:LiveChats, before:LiveChats, workspace:Workspace):LiveChats {
   if(workspace.offline)return chats;
   let result=chats;
+  const sessions=new Map(workspace.sessions.map(s=>[s.session_id,s]));
   for(const [id,stream] of chats){
     if(stream.closed)continue;
-    const session=workspace.sessions.find(s=>s.session_id===id);
+    const session=sessions.get(id);
+    if(session?.bot_id===stream.bot_id && (session.turn_revision??0)<(stream.turn_revision??0))continue;
     const observed=before.get(id);
     const requested=observed?.turn_id===stream.turn_id;
-    if(persistedTurn(session,stream)||(requested&&(!session||observed?.ended||
+    if((session && superseded(session,stream)) || persistedTurn(session,stream)||(requested&&(!session||observed?.ended||
       (session.active_turn_id!==undefined&&session.active_turn_id!==stream.turn_id))))
       result=put(result,{...stream,text:"",ended:true,closed:true,gap:false});
     else if(stream.thinking && session) {
-      if(suppressWaitingRow(session,stream.turn_id) ||
-        sessionWorkers(session,workspace.workers).some(w=>isActiveWorker(w.status) || w.status==="waiting_user"))
+      if(suppressWaitingRow(session,stream.turn_id))
         result=put(result,{...stream,thinking:undefined});
       else if(observed===stream && "elapsed" in stream.thinking && stream.thinking.restored && session.active_turn_id===stream.turn_id)
         result=put(result,{...stream,thinking:{since:performance.now()-stream.thinking.elapsed}});
@@ -212,21 +247,22 @@ export function settleLiveChats(chats:LiveChats, before:LiveChats, workspace:Wor
 export function visibleChat(chats:LiveChats, session?:Session):LiveChat|undefined {
   if(!session)return;
   const stream=chats.get(session.session_id);
-  return stream&&!stream.closed&&!persistedTurn(session,stream)?stream:undefined;
+  return stream&&!stream.closed&&!superseded(session,stream)&&!persistedTurn(session,stream)?stream:undefined;
 }
 
 // The session summary can precede the start frame or lag behind the end.
 export function conversationReply(chats: LiveChats, session?: Session) {
-  if (!session) return;
+  if (!session || session.historyFocus) return;
   const stream = visibleChat(chats, session);
   const active = session.active_turn_id;
   if (stream && (!stream.ended || !active || active === stream.turn_id)) {
     return {session_id: session.session_id, turn_id: stream.turn_id, ended: stream.ended,
-      reply: stream.text, showedBody: stream.showedBody,
+      reply: stream.text, showedBody: stream.showedBody, thinkingMs:stream.thinking_ms,
       thinkingSince: active===stream.turn_id && stream.bot_id===session.bot_id && stream.thinking && "since" in stream.thinking
         ? stream.thinking.since : undefined};
   }
   const last = chats.get(session.session_id);
   if (!active || last?.turn_id === active || last?.retired?.includes(active) || persistedTurn(session, {turn_id: active})) return;
+  if(session.turn_revision!==undefined && !session.messages.some(m=>m.role==="user" && m.turn_id===active))return;
   return {session_id: session.session_id, turn_id: active, reply: ""};
 }

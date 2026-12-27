@@ -13,8 +13,8 @@ import {levelLabel} from "../api/agentModels";
 vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn(),registerModel:vi.fn()}}}));
 it("localizes every model level, including future unknowns",()=>{
   const keys="off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ");
-  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 其他".split(" "));
-  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,Other");
+  expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 unknown".split(" "));
+  expect(keys.map(k=>levelLabel(k,"en")).join(",")).toBe("Off,Minimal,Low,Medium,High,Extra High,Max,None,Auto,Fast,Fast,Standard,Standard,Standard,Flex,Batch,Turbo,unknown");
 });
 const base={provider:"one",engine:"codex",model:"a"};
 const option:ModelOption={...base,provider_label:"Example",model_label:"A",thinking_levels:["high","low"],speed_levels:["standard","fast"],
@@ -89,7 +89,8 @@ it("follows the effective Pai model and blocks when the saved model leaves the c
   expect(rows()[0].textContent).toContain('claude-sonnet-4-6');
   draw();
   expect(rows()[0].querySelector(".model-source")).toBeNull();
-  expect(rows()[0].textContent).toContain('未设置');
+  expect(rows()[0].textContent).toContain('gpt-4o');
+  expect(rows()[0].textContent).toContain('不可用');
 });
 
 it("shows a bolt only for supported fast mode in both device defaults",()=>{
@@ -216,7 +217,7 @@ it("preselects the concrete default, saves only changed fields and follows the n
   await click(save());
   expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",{...base,model:"b",thinking:"high"},expect.any(AbortSignal));
   draw(changed,[]);
-  expect(rows()[0].textContent).toContain("没有可用模型");
+  expect(rows()[0].textContent).toContain("不可用");
   await click(rows()[0]);
   expect(fields()).toHaveLength(0);
   expect(save().disabled).toBe(true);
@@ -345,7 +346,8 @@ it("switches Agent on host change and preserves the managed choice on save",asyn
     expect(row.title).toBe("Pi · Same");
     expect(row.getAttribute("aria-label")).toContain(row.title);
   }
-  await click(rows()[1]);
+  expect(rows()).toHaveLength(1);
+  await click(rows()[0]);
   expect(fields()).toHaveLength(3);
   expect(fields()[0].value).toBe("pi-agent");
   expect(fields()[0].dataset.mark).toBe("pi");
@@ -569,11 +571,92 @@ it("unified groups identical models by stable source and saves the selected sour
 });
 it("unified managed agent, single source and safe chat controls",async()=>{
   const managed={...option,engine:undefined,agent:"pi-agent",thinking:"high",permissions:[{key:"x",label:"X",label_en:"X"}]};
-  act(()=>root.render(<DeviceModels {...props} device_type="cloud" managed_models model_catalog={[managed]}
-    default_chat_model={{...base,engine:undefined,thinking:"high",speed:"standard"}}/>));
-  expect(rows()[0].getAttribute("aria-label")).toBe("Default chat: Pi · A");
+  const sample=http.complete.body;
+  const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],device_type:"cloud",managed_models:true,model_catalog:[managed]}],
+    bots:[{...sample.bots[0],chat:null,effective_chat:null,chat_model:{...base,engine:undefined,thinking:"high",speed:"standard"}}]});
+  act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>));
+  expect(rows()[0].getAttribute("aria-label")).toBe("Chat model: Pi · A");
   await click(rows()[0]);
   expect(fields()[1].querySelector("optgroup")).toBeNull();
   expect(document.querySelector("dialog")!.textContent).not.toContain("Permissions");
   expect(document.querySelector('[role=switch]')).toBeTruthy();
+});
+
+it("unified worker keeps the missing choice visible and saves future levels verbatim",async()=>{
+  const {nodes}=http.complete.body;
+  const value={...base,model:"retired",engine:"agy"};
+  const write=vi.fn();
+  const levels=["low","medium","high","xhigh","max","ultra","persistent","new_v1","new_v2","<bad>"];
+  const state=decodeHosts({...http.complete.body,nodes:[{...nodes[0],default_worker_model:value,model_catalog:[{...option,thinking_levels:levels}]}]});
+  act(()=>root.render(<DeviceModels {...props} {...state.nodes[0]} onSave={write}/>));
+  expect(rows()[1].title).toContain("Agy");
+  expect(rows()[1].textContent).toContain("retired");
+  expect(rows()[1].textContent).toContain("Unavailable");
+  await click(rows()[1]);
+  expect(document.querySelector("dialog")?.textContent).toContain("retired");
+  expect(save().disabled).toBe(true);
+  pick(0,1);
+  pick(1,1);
+  expect([...fields()[2].options].slice(1).map(o=>o.text)).toEqual(["Low","Medium","High","Extra High","Max","Ultra","Persistent","new_v1","new_v2"]);
+  pick(2,9);
+  await click(save());
+  expect(write).toHaveBeenCalledWith("worker",{...base,thinking:"new_v2",speed:"standard"},expect.any(AbortSignal));
+});
+
+it.each(["desktop","cloud"])("unified %s Pai can withdraw an unavailable override without registering a fallback",async type=>{
+  const sample=http.complete.body;
+  const cloud=type==="cloud";
+  const write=vi.fn(async()=>{});
+  vi.spyOn(api.hostCommands!,"chooseModel").mockImplementation(write);
+  const saved={provider:"one",model:"saved",...(!cloud && {engine:"agy"})};
+  const draw=(chat_model:unknown)=>{
+    const state=decodeHosts({...sample,
+      nodes:[{...sample.nodes[0],device_type:type,managed_models:cloud,model_catalog:[],default_chat_model:{...saved,model:"old-node"}}],
+      bots:[{...sample.bots[0],chat:null,effective_chat:null,chat_model}]});
+    act(()=>root.render(<RefreshHostContext.Provider value={async()=>{}}>
+      <ModelWriters.Provider value={{scope:"one",pai:()=>write}}>
+        <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
+      </ModelWriters.Provider>
+    </RefreshHostContext.Provider>));
+  };
+  draw(saved);
+  await click(rows()[0]);
+  const clear=document.querySelector<HTMLButtonElement>("dialog .model-reset")!;
+  expect(clear?.textContent).toBe(cloud ? "Use platform default" : "Use device default");
+  await click(clear);
+  expect(write).not.toHaveBeenCalled();
+  await click(save());
+  expect(write).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledWith(...(cloud ? [] : [expect.anything(),"r1"]),null,expect.any(AbortSignal));
+  draw(null);
+  expect(rows()[0].title).not.toContain("saved");
+  if(cloud)expect(rows()[0].title).not.toContain("old-node");
+  await click(rows()[0]);
+  expect(document.querySelector("dialog .model-reset")).toBeNull();
+});
+
+it("unified cloud exposes only execution and never reads the old chat default",()=>{
+  const cloud={...option,engine:undefined,agent:"pi-agent",model:"worker"};
+  act(()=>root.render(<DeviceModels {...props} device_type="cloud" managed_models model_catalog={[cloud]}
+    default_worker_model={cloud} default_chat_model={{provider:"one",model:"old-node"}}/>));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].textContent).toContain("Default execution");
+  expect(document.body.textContent).not.toContain("old-node");
+});
+
+it("does not mistake a reissued catalog entry for the previously authorized source", async()=>{
+  const write=vi.fn();
+  const value={provider:"one",model:"a",thinking:"high",speed:"standard"};
+  const catalog=[{...option,engine:undefined,agent:"pi-agent",thinking:"high"}];
+  act(()=>root.render(<DeviceModels {...props} device_type="cloud" managed_models model_catalog={catalog}
+    default_worker_model={value} effective_worker_model={null} onSave={write}/>));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].textContent).toContain("Unavailable");
+  await click(rows()[0]);
+  expect(document.querySelector("dialog")?.textContent).toContain("Choose again");
+  expect(save().disabled).toBe(true);
+  pick(0,1);
+  pick(1,1);
+  await click(save());
+  expect(write).toHaveBeenCalledWith("worker",value,expect.any(AbortSignal));
 });

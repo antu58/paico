@@ -445,7 +445,7 @@ private fun SidebarIndicator(
             state == SessionRingState.NeedsYou -> Text(state.label(model.display.english()),
                 mark.padding(horizontal = 8.dp).background(linear.dangerSurface, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                 maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.danger)
-            state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, mark)
+            state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, mark, unread = session.unread)
             !selected && session.isMain == false && session.id in model.textDraftIds ->
                 Text(model.t("草稿", "Draft"), Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight(550), color = linear.draftPrefix)
@@ -480,7 +480,7 @@ internal fun ConversationRow(
                     fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal
                 )
                 ConnectorSource(model, session)
-                if (session.unread || session.needsYou || session.status == "running") SessionStatusRing(model, session)
+                if (session.ringState() != SessionRingState.CompletedRead) SessionStatusRing(model, session)
                 messageTime(session.lastMessageAt, today = LocalDate.now(), compact = true)?.let {
                     Text(it.substringBefore(' '), style = MaterialTheme.typography.labelSmall, color = linear.muted)
                 }
@@ -526,8 +526,12 @@ internal fun ConversationRow(
     }
 }
 
-internal fun sessionTitle(model: AppModel, s: Conversation) =
-    if (s.isMain == true) model.t("主会话", "Main") else if (s.topicStatus != null) s.title else if (s.title.isBlank() || s.title in listOf("新会话", "当前会话", "New conversation")) model.t("新会话", "New conversation") else s.title
+internal fun sessionTitle(model: AppModel, s: Conversation) = when {
+    s.isMain == true -> model.t("主会话", "Main")
+    s.title.isBlank() || s.topicStatus == null && s.title in listOf("新会话", "当前会话", "New conversation") ->
+        model.t("新会话", "New conversation")
+    else -> s.title
+}
 
 @Composable
 private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, back: (() -> Unit)?, onDetails: (() -> Unit)?) {
@@ -578,26 +582,32 @@ private fun Chat(
         if (highlighted != null) {
             delay(650)
             highlightPulse.animateTo(0f, tween(850))
+            highlighted = null
         }
     }
-    val slot = conversation?.id?.let(model::streamRow)
+    val window = conversation?.window
+    val slot = conversation?.takeIf { window == null }?.let { chat ->
+        model.streamRow(chat.id)?.takeIf { model.liveChatStreams.entryFor(chat) != null }
+    }
     val live = remember(slot) {
-        slot?.takeIf { it.visible }?.let { Message("assistant", "", "stream-${it.turn}", turnId = it.turn) }
+        slot?.takeIf { it.visible }?.let { Message("assistant", "", "stream-${it.turn}", turnId = it.turn, thinkingMillis = it.thinkingMillis) }
     }
     val tasksById = remember(model.workspace.workers) { model.workspace.workers.associateBy { it.id } }
-    val workerRows = remember(conversation, tasksById) { conversation?.workerRows(tasksById).orEmpty() }
-    val local = conversation?.let(model::localSends).orEmpty().filter {
+    val workerRows = remember(conversation, tasksById) {
+        conversation?.takeIf { window == null }?.workerRows(tasksById).orEmpty()
+    }
+    val local = conversation?.takeIf { window == null }?.let(model::localSends).orEmpty().filter {
         it.failed || !it.explicitQueue
     }
-    val waiting = remember(slot, conversation, workerRows) {
+    val waiting = remember(slot, conversation) {
         if (live == null && conversation != null)
-            model.liveChatStreams.waitingRow(conversation, deviceRunning = workerRows.values.any { it.canCancel })
+            model.liveChatStreams.waitingRow(conversation)
         else null
     }
     val reserved = local.filter { it.canvas != null }.map { it.key }
-    val messages = remember(conversation?.messages, conversation?.activeTurnId, live, waiting, reserved) {
+    val messages = remember(conversation?.visibleMessages, conversation?.activeTurnId, live, waiting, reserved) {
         val queued = conversation?.waitingQueue.orEmpty().mapTo(mutableSetOf()) { it.id }
-        chatTimeline(conversation?.messages.orEmpty(), live ?: waiting).filterNot { it.id in queued || it.role == "user" && it.clientMessageId in reserved }
+        chatTimeline(conversation?.visibleMessages.orEmpty(), live ?: waiting).filterNot { it.id in queued || it.role == "user" && it.clientMessageId in reserved }
     }
     val answers = remember(messages) {
         messages.filter { it.role == "user" && it.quote?.content != null }
@@ -614,7 +624,7 @@ private fun Chat(
             task.node_id == decision.node_id && task.task == decision.title && task.log_summary.isBlank()
         ) linkedWorkerIds += worker.id
     }
-    val unlinkedWorkers = workerRows.values.filterNot { it.id in linkedWorkerIds }
+    val unlinkedWorkers = workerRows.values.filter { it.task_id == null && it.id !in linkedWorkerIds }
     val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
@@ -623,12 +633,18 @@ private fun Chat(
             ?: unlinkedWorkers.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }?.plus(messages.size)
     } ?: -1
     var followBottom by rememberSaveable(conversation?.id) { mutableStateOf(searchTarget == null) }
-    LaunchedEffect(list, conversation?.id, conversation?.beforeCursor, searchTarget) {
+    LaunchedEffect(list, conversation?.id, conversation?.earlierCursor, searchTarget) {
         val row = conversation ?: return@LaunchedEffect
-        val before = row.beforeCursor?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
-        if (searchTarget != null && searchIndex < 0) model.loadEarlier(row.id, before, searchTarget.messageId)
-        else snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex == 0 }
-            .collect { if (it) model.loadEarlier(row.id, before) }
+        if (searchTarget != null) {
+            if (searchIndex < 0) model.loadHistory(row.id, target = searchTarget.messageId)
+            return@LaunchedEffect
+        }
+        val before = row.earlierCursor?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex == 0 }
+            .collect { if (it) model.loadHistory(row.id, before = before) }
+    }
+    LaunchedEffect(conversation?.id, followBottom, window != null, searchTarget) {
+        conversation?.let { model.setReadingEarlier(it.id, !followBottom || window != null || searchTarget != null) }
     }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
@@ -636,8 +652,6 @@ private fun Chat(
             highlighted = null
             list.animateScrollToItem(searchIndex)
             highlighted = searchTarget.messageId
-            delay(1500)
-            if (highlighted == searchTarget.messageId) highlighted = null
             model.consumeSearchMessageTarget(searchTarget)
         }
     }
@@ -681,7 +695,7 @@ private fun Chat(
             }
             return@Column
         }
-        val history = @Composable {
+        val transcript = @Composable {
             if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
                 EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
@@ -765,6 +779,9 @@ private fun Chat(
                                             return@AssistantMessageContent
                                         }
                                         message.quote?.let { QuoteLink(model, it, session = conversation) }
+                                        message.thinkingMillis?.let { thinkingLabel(it, model.display.english(), complete = true) }?.let {
+                                            Text(it, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                                        }
                                         if (message.id == waiting?.id) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                                 ChatThinkingLabel(model.t("正在思考", "Thinking"))
@@ -835,16 +852,39 @@ private fun Chat(
                 }
             }
         }
+        fun latest() {
+            searchTarget?.let(model::consumeSearchMessageTarget)
+            highlighted = null
+            scope.launch {
+                if (window != null) model.loadHistory(conversation.id, latest = true)
+                if (model.viewedConversation != conversation.id || model.book.sessions.any { it.id == conversation.id && it.window != null }) return@launch
+                followBottom = true
+                list.requestScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
+            }
+        }
+        val history = @Composable {
+            if (window == null) transcript() else Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { transcript() }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    if (window.before.isNotEmpty()) TextButton({
+                        scope.launch { model.loadHistory(conversation.id, before = window.before) }
+                    }) { Text(model.t("更早", "Earlier")) }
+                    if (window.after.isNotEmpty()) TextButton({
+                        scope.launch { model.loadHistory(conversation.id, after = window.after) }
+                    }) { Text(model.t("后续", "Newer")) }
+                    TextButton(::latest, Modifier.testTag("chat-latest")) {
+                        val count = if (conversation.unread) " · " + conversation.unreadCount else ""
+                        Text(model.t("回到最新", "Back to latest") + count)
+                    }
+                }
+            }
+        }
         CanvasOverlay(model, conversation)
         CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground)) {
             if (conversation.topicStatus == "archived") {
                 Box(Modifier.fillMaxWidth().weight(1f)) { history() }
                 ArchivedTopicFooter(model, conversation)
-            } else ChatComposer(model, conversation, drafts, history) {
-                searchTarget?.let(model::consumeSearchMessageTarget)
-                highlighted = null
-                followBottom = true
-            }
+            } else ChatComposer(model, conversation, drafts, history, ::latest)
         }
     }
 }
@@ -882,7 +922,7 @@ private fun LiveReply(row: AppModel.StreamRow) {
 internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier = Modifier, session: Conversation? = null) {
     val editing = session == null
     val available = quote.content != null && quote.role != null &&
-        (session == null || !session.beforeCursor.isNullOrEmpty() || session.messages.any { it.id == quote.message_id })
+        (session == null || session.window != null || !session.beforeCursor.isNullOrEmpty() || session.message(quote.message_id) != null)
     val speaker = if (quote.role == "user") model.t("我", "Me") else model.memberName(model.selection.bot)
     val text = when {
         !available -> model.t("原文不可用", "Original unavailable")
@@ -1687,6 +1727,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
                 if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
             }) else null) {
             if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
+            card.executionLabel(model.display.english())?.let { Text(it) }
             if (!card.receipt) {
                 Text(remember(card.description) { markdownSummary(card.description) })
                 card.progress_note?.takeIf { it.isNotBlank() && it != suffix }?.let { Text(remember(it) { markdownSummary(it) }) }
@@ -1810,7 +1851,7 @@ private fun WorkStatusLabel(status: String, label: String) {
     }, color = color, style = MaterialTheme.typography.labelSmall)
 }
 
-internal fun thinkingLabel(elapsed: Long, english: Boolean): String? {
+internal fun thinkingLabel(elapsed: Long, english: Boolean, complete: Boolean = false): String? {
     val seconds = elapsed / 1000
     if (seconds < 3) return null
     val time = buildList {
@@ -1818,7 +1859,11 @@ internal fun thinkingLabel(elapsed: Long, english: Boolean): String? {
         if (seconds / 60 % 60 != 0L) add("${seconds / 60 % 60}" + if (english) "m" else " 分")
         if (seconds % 60 != 0L) add("${seconds % 60}" + if (english) "s" else " 秒")
     }.joinToString(" ")
-    return if (english) "Thinking · $time" else "已思考 $time"
+    return when {
+        !english -> "已思考 $time"
+        complete -> "Thought for $time"
+        else -> "Thinking · $time"
+    }
 }
 
 @Composable

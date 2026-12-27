@@ -65,6 +65,7 @@ const hasDetail = `c.description ~ '\n[[:space:]]*[^[:space:]]'`
 const safeResultLine = resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'`
 const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
     THEN coalesce(nullif(original.result_summary,''),c.description)
+    WHEN ` + deviceFailureReceipt + ` AND w.failure IS NOT NULL THEN w.failure->>'suggested_action'
     WHEN ` + deviceFailureReceipt + ` AND ` + hasDetail + ` AND ` + safeResultLine + ` THEN substr(c.description,strpos(c.description,chr(10))+1)
     ELSE c.description END`
 
@@ -75,14 +76,14 @@ const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_cod
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
     c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
     CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
-    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,w.status AS phase,`
+    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,CASE WHEN c.kind='request' THEN w.status END AS phase,w.model,w.thinking,`
 const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
     LEFT JOIN decisions owner ON c.kind='decision' AND (owner.user_id,owner.session_id,owner.id)=(c.user_id,c.origin_session_id,c.id)
-    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
+    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,coalesce(c.reply_to_card_id,c.id))`
 
 const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_history->-1 ? 'guidance' THEN left(w.log_summary,240) ELSE c.progress_note END`
 
@@ -96,7 +97,8 @@ const chatCardProjection = cardFields + `
     CASE WHEN ` + referenceCard + ` THEN '' ELSE left(c.description,1600) END AS description,
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
-    CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
+    CASE WHEN ` + chatResult + ` AND w.failure IS NOT NULL THEN w.failure->>'reason'
+    WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
         AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)
         AND ` + safeResultLine + `
         THEN ` + resultLine + ` END AS reason,
@@ -104,26 +106,35 @@ const chatCardProjection = cardFields + `
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
          AND r.connection_id IS NULL) END AS output_report_id` + cardTables
 
-const taskActivities = `SELECT c.id,c.task_id,coalesce(c.from_bot_id,c.to_bot_id) AS bot_id,coalesce(c.origin_session_id,c.target_session_id) AS session_id,
-    CASE WHEN c.to_kind='device' THEN 'device_run' WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
+// A receipt is a separate handoff. Its anchor lives in the receiver's
+// conversation. Keep the result on the original request, once.
+const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
+    CASE WHEN c.kind='receipt' THEN c.to_bot_id ELSE coalesce(c.from_bot_id,c.to_bot_id) END AS bot_id,
+    CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
+    CASE WHEN c.kind='receipt' THEN 'receipt' WHEN c.to_kind='device' THEN 'device_run'
+         WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
-    coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) AS summary,
-    c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
+    CASE WHEN c.kind='receipt' THEN c.progress_note
+         ELSE coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
+    c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
+    c.updated_at,c.origin_message_id AS message_id,c.title AS action_title,w.failure
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
-    WHERE c.user_id=$1 AND c.kind='request'`
+    LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
+    WHERE c.user_id=$1 AND (c.kind='request' OR (` + referenceCard + `))`
 
 const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (
-	 SELECT id,id AS activity_id,task_id,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
+	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
-	 UNION ALL SELECT d.id,d.id,i.id,'needs_you',coalesce(` + publicCardStatus + `,'needs-you'),
+	 UNION ALL SELECT d.id,d.id,i.id,d.task_epoch,NULL,NULL,NULL,'needs_you',
+        CASE WHEN d.status='pending' AND d.expires_at<=now() THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
-        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,
+        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
@@ -195,7 +206,9 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 		after, err := strconv.ParseInt(q.Get("after"), 10, 64)
 		require(err == nil && after >= 0, 400, "invalid event cursor")
 		require(exists(ctx, a.db, "SELECT FROM items WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "task not found")
-		jsonOut(w, 200, map[string]any{"events": many(ctx, a.db, `SELECT task_id,seq,epoch,activity_id,activity_type,actor_kind,actor_id,event_type,summary,evidence_ref,created_at FROM task_events WHERE user_id=$1 AND task_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, p.UserID, key, after)})
+		jsonOut(w, 200, map[string]any{"events": many(ctx, a.db, `SELECT task_id,seq,epoch,activity_id,activity_type,actor_kind,actor_id,event_type,summary,
+			CASE WHEN event_type IN ('wait.pending','wait.claimed') THEN '' ELSE evidence_ref END AS evidence_ref,created_at
+			FROM task_events WHERE user_id=$1 AND task_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, p.UserID, key, after)})
 		return
 	}
 	jsonOut(w, 200, a.taskList(ctx, p.UserID, q.Get("bot_id"), q.Get("session_id"), q.Get("status"), i))
@@ -239,8 +252,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		for _, value := range task["activities"].([]any) {
 			row := value.(map[string]any)
 			if row["activity_type"] == "device_run" && (row["status"] == "failed" || row["status"] == "canceled") {
-				f := storedFailure(row["status"].(string), row["summary"].(string))
-				row["failure"], row["summary"] = f, f.Reason
+				row["summary"] = workerResultText(row, row["summary"].(string))
 			}
 		}
 	}
@@ -361,8 +373,11 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	// An explicit decision to keep work open takes precedence even when
 	// setting doing again would not change the task version.
 	if !reopen && (status == "doing" || status == "planned" || status == "todo" || i["done_means"] != nil) {
-		exec(ctx, t, `UPDATE task_events e SET event_type='dispatch.managed' FROM items i
- WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch) AND i.user_id=$1 AND i.id=$2 AND e.event_type='dispatch.auto'`, user, key)
+		exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,actor_id,event_type)
+		 SELECT e.user_id,e.task_id,e.epoch,e.activity_id,CASE WHEN $3='' THEN 'owner' ELSE 'pai' END,coalesce(nullif($3,''),$1),'dispatch.managed'
+		 FROM items i JOIN task_events e ON (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+		 WHERE i.user_id=$1 AND i.id=$2 AND e.event_type='dispatch.auto'
+		 AND NOT EXISTS (SELECT FROM task_events m WHERE (m.user_id,m.task_id,m.epoch)=(i.user_id,i.id,i.epoch) AND m.event_type='dispatch.managed')`, user, key, bot)
 	}
 	if status != "" && status != current {
 		set("status", status)

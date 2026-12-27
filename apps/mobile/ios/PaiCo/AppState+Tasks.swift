@@ -22,22 +22,14 @@ extension AppState {
         guard let botID = activity.bot_id, !botID.isEmpty, let sessionID = activity.session_id, !sessionID.isEmpty else { return }
         do {
             try await prepareSearchTarget(.conversation(botID: botID, sessionID: sessionID, messageID: activity.message_id))
-            let messages = conversations.first(where: { $0.id == sessionID })?.realMessages ?? []
+            let messages = conversations.first(where: { $0.id == sessionID })?.visibleHistory.messages ?? []
             let message = messages.first { $0.id == activity.message_id } ?? messages.last { message in
                 message.id == activity.id || message.task_card?.id == activity.id ||
                 message.activityID == (activity.activity_id ?? activity.id) ||
                     message.workerDecision?.worker_id == activity.id ||
                     message.question_card?.collaboration?.id == activity.id
             }
-            let time = Conversation.parseDate(activity.updated_at)
-            var target = message?.id
-            if target == nil, time != .distantPast {
-                target = messages.filter { $0.created_at != nil }.min {
-                    abs(Conversation.parseDate($0.created_at).timeIntervalSince(time)) <
-                    abs(Conversation.parseDate($1.created_at).timeIntervalSince(time))
-                }?.id
-            }
-            searchMessageJump = target.map { .init(sessionID: sessionID, messageID: $0) }
+            searchMessageJump = message.map { .init(sessionID: sessionID, messageID: $0.id) }
             if source != sessionID { navigationRequest = Destination(id: botID, conversation: sessionID) }
         } catch { self.error = error }
     }

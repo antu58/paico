@@ -21,7 +21,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。`POST /bots` 也可从空工作台创建。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - 工具参数校验失败（400/422）返回 `invalid_arguments`（`pais.update_profile` 为 `INVALID_ARGUMENT`）。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。校验点直接给出分类。设备派工携带非空 `options` 返回 `forbidden_field`，附件类型错误可定位到 `attachments[0]`，长度或数量越界返回 `invalid_length`，枚举越界返回 `invalid_enum`。提示只含固定文案、契约字段和生成的数组下标。陌生字段报 `unknown_field`，提示列出当前契约对象的字段，不回显陌生键和值。`cards.send` 的这两类错误都只列出必填字段及匹配目标的字段，回调后端必须获本轮授权并匹配目标。没有 `list_secrets` 时隐藏 `secret_refs`。移除提示只能点名本轮公开的契约字段。未分类错误与原始错误响应统一返回 `invalid_input`。日志只记固定事件、错误码和分类。
-- `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
+- 主人在对话中让派派记住、查找、更正或忘掉。信息页只显示最后更新时间，不提供独立的记忆读写接口。个人记忆与夜间整理游标仅保存在[宿主](../node-runner/README.md#独立运行)。
 - 已准入轮次均可读写本派派记忆。宿主先暂存，Core 成功持久化回复或任务卡后以 `turn.committed` 确认消息或卡 ID 和 `memory_write:true`。宿主提交后回报净变更，Core 只更新一次时间与事件，不存正文。
 
 ### 设备与派派选模
@@ -30,7 +30,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 速度见[选模契约](../packages/protocol/README.md#宿主与执行设备)。缺省写入标准。历史快速别名仅在读入时兼容。非法速度返回 400，目标缺少所选能力或托管回执不匹配时返回 409。保存前复核宿主代次与版本。清空派派覆盖用 `chat_model: null`。
 
-桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。首次启用与目录变化时分别补齐并持久化默认。无效覆盖回退本机可用默认，读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
+桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行默认使用目标设备的 `default_worker_model`。首次启用与目录变化时补齐未绑定的默认；显式来源或档位失效停止派发。读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
 
 实体执行选项的 `permissions[]` 由适配器声明，含 `key,label,label_en,default`。仅 `default_worker_model.permission` 接受同一目录中的键；同引擎旧客户端省略时保留已选值。任务派发时冻结，能力缺失不降级。对话和云端不接受本机权限。带 `live_request` 的 `worker-decision` 原卡在当前设备连接上等待，主人答复提交后经 `worker_permission_result` 唤醒原调用，不创建恢复命令；取消或断线不放行。
 
@@ -57,9 +57,9 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 ## 工作台快照
 
-设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。读取宿主记忆不扫描 Core 文件目录。
+设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。
 
-`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。顶层 `tasks` 返回所有未完成任务；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
+`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，长期记忆只提供 `memory_updated_at`。顶层 `tasks` 返回所有未完成任务；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
 
 Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行。
 
@@ -84,7 +84,7 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 
 时间为 RFC3339；`closed_at` 与 `connector_kind` 可为 null。摘录与最近消息预览最多 160 Unicode 码点（摘录省略号计入长度）；`highlights` 是相对返回的 `snippet`（会话条目相对 `title`）的 `[{start,end}]`，从 0 开始、左闭右开，以 Unicode 码点计数。重叠区间合并，截断命中保留可见区间；例如 `😀飞书` 中「飞书」为 `{start:1,end:3}`。JS 使用 `Array.from(text)`、Swift 使用 `unicodeScalars`、Kotlin 使用 `offsetByCodePoints` 换算，不能直接用 UTF-16 或字形索引。命中与返回文本沿用凭据脱敏，脱敏占位符不参与检索，系统分割线、内部密钥、原生会话标识、排队数据、思考和附件正文不参与检索。
 
-消息跳转用 `bot_id/session_id/message_id`，读取 `GET /api/v1/bots/{id}/sessions` 和 `GET /api/v1/sessions/{id}/messages`，在消息列表中定位 ID；会话结果用 `bot_id/session_id`；任务按 `id` 用 `/tasks?status=all&task_id={id}` 复核。Web/Electron 也可对工作台增量接口按 `session_ids` 及 `domains` 主动补同步，读取同一权威投影并核对目标是否存在。搜索摘录不替代原消息或任务详情。
+消息跳转用 `bot_id/session_id/message_id`，用 `GET /api/v1/sessions/{id}/messages?message_id=…` 一次定位原件；会话结果用 `bot_id/session_id`；任务按 `id` 用 `/tasks?status=all&task_id={id}` 复核。Web/Electron 也可对工作台增量接口按 `session_ids` 及 `domains` 主动补同步，读取同一权威投影并核对目标是否存在。搜索摘录不替代原消息或任务详情。
 
 `search.workspace` 为只读动作，参数 `query,scope?,pai_id?,limit?`，默认及每组上限 10；返回同分组结构。仅主人直接手动会话的活动人工输入轮次可用，外部连接器、Webhook、转发、定时或后台协作轮次均返回 403。运行时额外脱敏改变高亮目标字符串时清空该项高亮。
 
@@ -124,7 +124,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 派派个人记忆
 
-每个派派的明文目录由 `packages/host` 管理。授权工作台、派派列表和详情的 `memory_updated_at` 为 RFC3339 时间或 `null`，通过 `bot.updated` 同步；展示更新时间无需拉取正文。在线本人读取返回 `memory_change`（时间与来源）和 `last_upkeep_date`，热页另带 `content_hash`，按 `entry_id` 可读热页或归档中的一条事实。Core 只保存整理偏好、提供获准的增量上下文并中转本人在线读请求。`bot.memory.changed` 只失效视图。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
+每个派派有独立的宿主目录。派派只在获准轮次读写自己的记忆，提交后通过 `bot.updated` 刷新派派资料。工作台、派派列表和详情只提供 `memory_updated_at`，值为 RFC3339 时间或 `null`。Core 保留整理偏好并提供获准的增量上下文，不保存或转发记忆主本。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
 
 ## 定时任务
 
@@ -151,7 +151,6 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | POST /bots/{id}/retry-setup | 仅 failed 原地重试，202 Bot。通过 bot.updated 回读 setup_status、setup_error、description、description_zh、description_en、mcp_server_ids |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
 | DELETE /bots/{id} | 204；含首派和最后一位，宿主离线则重连补清目录；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
-| GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
 | GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
 `bots.kind` 仅有 `secretary`（首派）和 `member`（普通派派）。
@@ -324,8 +323,9 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | GET /bots/{id}/sessions | `{items:BotSession[]}` |
 | POST /bots/{id}/sessions | `{title?,session_id?}`；可用 32 位小写十六进制会话 ID 单飞准备首个附件上传的会话；201 创建、200 同账户同派派纯空壳复用，其他 ID 占用返回 409 `SESSION_ID_CONFLICT` |
 | GET /sessions/{id}/messages | `{items:SessionMessage[],draft_attachments:Attachment[]}` |
-| GET /sessions/{id}/messages?client_message_id=… | 仅对账，返回 `{items:SessionMessage[],has_more:false}`（零或一条）。键为 1–128 字节，无首尾空白或 NUL；非法、重复或与 `before_cursor`、`message_limit` 同用返回 400。会话不存在或不可访问返回 404。未命中不自动重发。 |
-| POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
+| GET /sessions/{id}/messages?message_id=… | 原消息和相邻上下文。`message_limit` 默认 48，允许 1–100。用 `next_before_cursor` 或 `next_after_cursor` 向前后翻页，请求只传对应的 `before_cursor` 或 `after_cursor`。无权、隐藏、删除、跨话题或未命中统一返回 404。 |
+| GET /sessions/{id}/messages?client_message_id=… | 仅对账，返回 `{items:SessionMessage[],has_more:false}`（零或一条）。键为 1–128 字节，无首尾空白或 NUL；非法、重复或与定位、分页参数同用返回 400。会话不存在或不可访问返回 404。未命中不自动重发。 |
+| POST /sessions/{id}/read | 传 `through_revision` 仅确认已展示的版本。旧版本不清新未读，返回最新 BotSession。省略版本兼容旧端，保留 needs_you |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；标题仅本人显式保存（含确认 AI 回填），去首尾空白后 1–60 个 Unicode 码点，否则 400 INVALID_SESSION_TITLE。跨号改名或生成均 403 SESSION_ACCESS_DENIED。保存触发 `session.updated`，记忆整理不改名。状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | POST /sessions/{id}/title/generate | `{}`；仅返回 `{title}`，按当前语言用所属宿主总结近期有效对话，不带工具或记忆。取消请求中止独立轮次。不产生聊天记录或改名事件；422 INSUFFICIENT_CONTEXT、409 PAI_HOST_OFFLINE / HOST_MODEL_UNAVAILABLE / HOST_AGENT_UNAVAILABLE、429 CLI_QUOTA_EXHAUSTED、504 HOST_TIMEOUT、502 TITLE_GENERATION_FAILED |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
@@ -343,11 +343,11 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?,context_compaction?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,position,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?,context_compaction?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
-时间线按 `created_at`（保留微秒）稳定升序。同轮回复用 `reply_to_message_id`，动态卡用 `activity_turn_id` 对应用户消息的 `turn_id`。只有后续用户消息先于本轮产物落库时，才将跨过该消息的同轮产物按时间移到它之前；无轮次标识的旧设备或协作卡仅在跨队列回复区间推断归属。流式占位与中断回复遵循相同规则，独立回执不前移。
+每个话题独立按 `position` 升序展示，允许跳号。排队输入在实际认领时取得新位置，编辑内容保留原位。`revision` 表示当前话题版本，`turn_revision` 标记最近一次发轮，轮次结束后保留。消息时间只用于显示。同轮回复用 `reply_to_message_id`，活动卡用 `activity_turn_id` 对应用户消息的 `turn_id`。
 
 消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 
@@ -368,7 +368,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 首次成功或失败且 `need_callback=true` 时，同一事务插入一张反向回执。`reply_to_card_id` 在账号内唯一，回执不能要求回调。主人停止只取消对应分支，无回执；晚到结果不能覆盖终态。回执轮再委派继承原链，不能重访祖先；每条根链最多三层、16 张请求卡，超过 24 小时拒绝新委派。
 
-`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
+`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 指定 `device` 时可选 `engine`、`provider`、`model`、`thinking`（仅个人设备）。只传 `thinking` 沿用设备默认执行模型；换模型不指定档位时采用新模型的目录建议。仅本作业及其恢复生效，不改变设备、派派、在途作业或权限。来源、模型或档位不支持时拒绝，不降档。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
 
 `GET /api/v1/tasks?task_id=…&before_card=0` 返回最近 50 张卡；取最后一条 `created_seq` 作排他游标，或以 `card_id` 精确定位。主人凭任务 ID、`report_id` 和 `offset` 分块读取已提交报告，下一块使用 `next_offset`。消息的 `task_card` 来自只读投影，旧消息仍可读。只把引用写入卡，不复制报告正文、密钥或审批私有载荷。
 
@@ -541,15 +541,18 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 **对话实时分片契约**
 
 - 支持实时回复的客户端在 SSE 请求加入 `X-Skiff-Notification-Features: chat-stream-v1`；旧连接仍只接收持久业务失效通知及原有临时事件。
-- 支持流式响应的外部 CLI 的真实助手文本分片统一经内部 NDJSON 接口送入业务服务；脱敏投影保留可能跨分片的凭据/路径前缀，替换式原生消息使用 snapshot，忽略工具和思考诊断；引擎未提供中间文本时只提交权威结果。分片在业务服务中约 60 ms 合批直接发布 Redis，不进入 outbox 或增量索引（数据库约束拒绝 `chat.stream.*` 写入 outbox）；不等待网络或慢客户端完成。广播仅面向同一 `user_id` 的订阅者；外部 Webhook 对话在终态脱敏后才展示权威回复。
-- `chat.stream.start` / `chat.stream.delta` / `chat.stream.snapshot` / `chat.stream.end` 的 `resource_type=session`、`resource_id=session_id`，payload 包含 `session_id`、`bot_id`、`turn_id`、单调 `seq`。`start` 序号 0；`delta` 含 `delta` 文本；`snapshot` 含 `text` 完整前缀；`end` 含 `status`（`completed` / `failed` / `canceled`）及落库助手消息 ID（如有）。终态由权威会话和落库消息接管；停止或打断时仅清除 canceled 轮次的临时前缀，由实际存在的 interrupted 助手消息接管。
-- `GET /api/v1/workspace/streams` 返回 `{streams:[{session_id,bot_id,turn_id,seq,text}]}`，只包含当前账号活跃且未被删除/重置的 turn，供 SSE 建连或序号缺口恢复前缀；客户端按 turn 与序号合并，不在本地消息历史重复保存临时气泡。会话的 `active_turn_id` 对齐活跃 turn，结束后及时释放临时状态。
+- 支持流式响应的外部 CLI 的真实助手文本分片统一经内部 NDJSON 接口送入业务服务；脱敏投影保留可能跨分片的凭据/路径前缀，替换式原生消息使用 snapshot，忽略工具和思考诊断；引擎未提供中间文本时只提交权威结果。首字立即唤醒发布器，其余分片在业务服务中约 60 ms 合批直接发布 Redis，不进入 outbox 或增量索引（数据库约束拒绝 `chat.stream.*` 写入 outbox）；不等待网络或慢客户端完成。广播仅面向同一 `user_id` 的订阅者；外部 Webhook 对话在终态脱敏后才展示权威回复。
+- `chat.stream.start` / `chat.stream.delta` / `chat.stream.snapshot` / `chat.stream.end` 的 `resource_type=session`、`resource_id=session_id`，payload 包含 `session_id`、`bot_id`、`turn_id`、`turn_revision`、单调 `seq`。`start` 序号 0；`delta` 含 `delta` 文本；`snapshot` 含 `text` 完整前缀；`end` 含 `status`（`completed` / `failed` / `canceled`）及落库助手消息 ID（如有）。终态由权威会话和落库消息接管；停止或打断时仅清除 canceled 轮次的临时前缀，由实际存在的 interrupted 助手消息接管。
+- `GET /api/v1/workspace/streams` 返回 `{streams:[{session_id,bot_id,turn_id,turn_revision,seq,text,started_at,waiting_ms?,thinking_ms?}]}`，只包含当前账号活跃且未被删除/重置的 turn，供 SSE 建连或序号缺口恢复前缀；客户端按 turn 与序号合并，不在本地消息历史重复保存临时气泡。会话的 `active_turn_id` 对齐活跃 turn，结束后及时释放临时状态。
+
+- 先比较同话题的 `turn_revision`，仅在相同 `turn_id` 内比较 `seq`。流式载荷和恢复快照带服务端 `started_at`，首字前 `waiting_ms` 为已等毫秒数，首字后 `thinking_ms` 固定。此值衡量公开首字等待，不返回内部推理。
+- 工作台直发的设备回执只合并同轮、同话题、同派派、同任务代次与同父卡的分工。各自原卡独立更新，最后一份结果到齐时认领一次续答。对话中断后，下一轮可参考未完成的上文，独立于已确认问答、记忆材料和设备授权。
 
 <a id="成员个人记忆保存轻提示"></a>
 
 ### 派派个人记忆保存轻提示
 
-`bot.memory.changed` 只用于失效，事件不传原文。客户端撤下旧内容，按当前账号、宿主和派派重新读取。
+记忆提交后，信息页随派派资料刷新最后更新时间。原会话的 `message.created` 只带净变更计数，失败、零净变更和后台整理不生成提示。
 
 事件范例（空行结束帧）：
 
@@ -566,7 +569,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | node.agent.updated | node_agent | Agent 增改删、登录或就绪变化；node_id、engine、auth_status、ready |
 | notice.ready / notice.closed | session | 展示或关闭本地提醒，以 payload.notice_id 幂等；ready 另含 bot_id、session_id、title、body、needs_you |
 | task.updated | task | 任务增改删、关联动态变化，不新增离线推送 |
-| bot.created / bot.updated / bot.deleted | bot | 增改删、头像/技能挂载变更 |
+| bot.created / bot.updated / bot.deleted | bot | 增改删、头像、技能挂载或记忆更新时间变更 |
 | profile.updated | profile | 本人资料、头像更新/清空；operation；补同步 profile |
 | session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、unread_count、needs_you |
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |

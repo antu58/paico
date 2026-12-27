@@ -661,16 +661,19 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val bot = list("bots").first { it.str("id") == botId }
         val nodes = agents.filter { it.supports_agents && !it.isTemporary && it.device_type !in setOf("ios", "android") }
         fun ready(n: Node) = n.detailAgents.filter { n.online && it.ready && it.engine in n.engines }
-        val options = nodes.filter { n -> ready(n).any { it.engine == n.readyWorkerEngine } }
-            .map { RouteOption(it.node_id, it.displayName, it.online, ready(it).map(NodeAgent::engine)) }
+        val options = nodes.filter { it.online }.mapNotNull { node ->
+            val engine = node.readyWorkerEngine ?: return@mapNotNull null
+            RouteOption(node.node_id, node.displayName, true, listOf(engine))
+        }
         val node = (if (nodeId.isNotBlank()) nodes.firstOrNull { it.node_id == nodeId }
             else nodes.singleOrNull() ?: nodes.firstOrNull { it.node_id == bot.str("last_node_id") })
             ?: return ExecutionRoute("select_node", t("请选择本次设备。", "Choose the device."),
                 options = options)
-        val target = node.readyWorkerEngine
+        val target = node.default_worker_engine ?: node.readyWorkerEngine
         val configured = node.agents.find { it.engine == target }
         val route = ExecutionRoute("ready", t("已选设备", "Selected device") + " ${node.displayName}",
-            node.node_id, node.displayName, target, model = configured?.model, thinking = configured?.thinking)
+            node.node_id, node.displayName, target,
+            model = configured?.model?.ifBlank { null }, thinking = configured?.thinking?.ifBlank { null })
         if (!node.online) return route.copy(status = "node_offline", message = t("设备不在线。", "The device is offline."),
             options = options)
         if (ready(node).none { it.engine == target }) return route.copy(status = "agent_unavailable",
@@ -1463,8 +1466,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         return json("session_id" to id, "text" to reply, "canceled" to true)
                     }
                     val node = input.str("node_id", previous.node_id.orEmpty())
-                    val route = previewRoute(session.botId, node)
-                    if (route.status != "ready") {
+                    val route = previewRoute(session.botId, if (previous.status == "ready") previous.node_id.orEmpty() else node)
+                    val matches = if (previous.status == "ready") {
+                        node == previous.node_id && route.engine == previous.engine &&
+                            route.model == previous.model && route.thinking == previous.thinking
+                    } else previous.options?.any { it.online && it.id == node && it.engines.singleOrNull() == route.engine } == true
+                    if (route.status != "ready" || !matches) {
                         settleCard(id, message, "expired")
                         val next = Message("assistant", route.message, id = UUID.randomUUID().toString(),
                             execution_route = route.copy(task_id = message.decisionTaskId)).previewBinding()
@@ -1764,7 +1771,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     if (it != null && n.defaultWorkerCandidates.none { agent -> agent.engine == it }) throw ApiFailure(400)
                 }
             } else n.default_worker_engine
-            agents[index] = n.copy(default_worker_engine = target, alias = alias)
+            agents[index] = n.copy(default_worker_engine = target, alias = alias,
+                worker_selection_required = if (input.has("default_worker_engine")) target == null else n.worker_selection_required)
             return gson.toJsonTree(agents[index])
         }
         if (type == "bots" && sub == "skills") {
@@ -1803,8 +1811,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 }
             }
             val rows = n.agents.filterNot { it.id == old?.id } + listOfNotNull(updated)
-            agents[index] = n.copy(agents = rows, engines = rows.filter { it.enabled && it.ready }.map { it.engine }.distinct(), default_worker_engine = n.default_worker_engine
-                ?.takeIf { target -> rows.any { it.engine == target && it.enabled } })
+            agents[index] = n.copy(agents = rows, engines = rows.filter { it.enabled && it.ready }.map { it.engine }.distinct())
             return updated?.let { gson.toJsonTree(it) } ?: empty
         }
         if (type !in setOf("bots", "skills", "nodes", "workers", "connectors", "notifications", "schedules")) throw ApiFailure(404)

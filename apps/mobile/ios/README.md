@@ -71,7 +71,7 @@
 - `-only-testing:PaiCoTests/TopicsTests` 使用隔离服务响应验证主会话、话题分页、归档、拆分回执、跨端更新及换号。单跑 `testAppearance` 收集主会话、话题和卡片的中英深浅色截图。
 - `-only-testing:PaiCoTests/MemoryUpdateTests` 验证工作台、派派资料与通知不保留记忆正文和摘要，技能、会话与草稿不受影响。选测 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.memory857` 下检查会话内更新提示。
 - `-only-testing:PaiCoTests/ModelSettingsTests` 验证按来源和用途筛选目录、两项默认值互不覆盖、可选档位校验、恢复继承与派派请求版本。
-- `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、新建、配置重试、删除最后一位和回执丢失、草稿隔离、过期配置、只读记忆和扩展授权。宿主 WebSocket 帧由节点端验证。
+- `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、新建、配置重试、删除最后一位和回执丢失、草稿隔离、过期配置、扩展授权及记忆时间。信息页只显示记忆最后更新时间，主人在对话中让派派维护记忆。宿主 WebSocket 帧由节点端验证。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testPaiLifecycle` 使用独立预览数据，交互验证新建、进入会话、切换原生分段控件、取消删除、错误口令和确认删除。
 - 在 Debug 构建中同时传入 `--ui-testing-fresh --host-v1` 可使用隔离存储和当前网关的真实宿主请求。请只配置本地隔离网关与测试账号。正式存储和发行入口均不开启此路径。
 

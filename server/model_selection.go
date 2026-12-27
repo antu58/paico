@@ -12,16 +12,19 @@ import (
 
 // A live managed host resolves only public model metadata. Jobs still carry no
 // provider credentials or caller-selected execution override.
-func (a *app) managedResolution(ctx context.Context, p actor, node, kind string, override *protocol.ModelSelection) *protocol.ModelResolution {
-	a.nodesMu.Lock()
-	n := a.nodes[nodeKey(p.UserID, node)]
-	a.nodesMu.Unlock()
-	if n == nil || !n.resolveModels || n.expiresAt.Load() <= time.Now().UnixNano() {
+func (n *nodeConn) managedResolution(ctx context.Context, kind string, override *protocol.ModelSelection) *protocol.ModelResolution {
+	if n == nil || n.host == nil || !n.resolveModels || n.expiresAt.Load() <= time.Now().UnixNano() {
 		return nil
 	}
 	var out protocol.ModelResolution
 	code := n.askHost(ctx, protocol.Message{Type: protocol.ResolveModel, RequestID: id(), ConnectionID: n.generation, Payload: mustJSON(map[string]any{"kind": kind, "model": override})}, protocol.ModelResolved, 3*time.Second, &out)
-	if code != "" || out.Engine != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+	if code != "" || out.Engine != "" || out.Permission != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || out.Thinking != "" && !protocol.ValidThinkingLevel(out.Thinking) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+		return nil
+	}
+	if !approvalHash.MatchString(out.SelectionRevision) || kind == "worker" && out.Source == "bot" {
+		return nil
+	}
+	if kind == "chat" && override == nil && out.Source != "platform" {
 		return nil
 	}
 	out.Speed = protocol.ModelSpeed(out.Speed)
@@ -65,11 +68,24 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 	return &c
 }
 
+func (h hostFacts) enabledAgent(p protocol.AgentProbeStatus) *hostAgent {
+	if !p.Found || !p.Available || !p.Runnable {
+		return nil
+	}
+	for i := range h.Agents {
+		a := &h.Agents[i]
+		if a.Engine == p.Engine && a.Enabled && a.Ready && a.Authorized {
+			return a
+		}
+	}
+	return nil
+}
+
 // Both the projection and writes use the enabled, authenticated host snapshot.
 func (h hostFacts) catalog() []protocol.ModelOption {
 	out := []protocol.ModelOption{}
 	for _, p := range h.Probes {
-		if !p.Found || !p.Available || !p.Runnable || !slices.ContainsFunc(h.Agents, func(a hostAgent) bool { return a.Engine == p.Engine && a.Enabled && a.Ready && a.Authorized }) {
+		if h.enabledAgent(p) == nil {
 			continue
 		}
 		for _, m := range p.Models {
@@ -107,71 +123,122 @@ func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
 }
 
 func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
-	for _, m := range h.catalog() {
-		if m.Engine == c.Engine && m.Provider == c.Provider && m.Model == c.Model && (chat && m.SupportsChat || !chat && m.SupportsWorker) &&
-			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && m.SupportsSpeed(c.Speed) && (c.Permission == "" || !chat && protocol.HasPermission(m.Permissions, c.Permission)) {
-			return true
+	for _, p := range h.Probes {
+		if p.Engine != c.Engine || h.enabledAgent(p) == nil {
+			continue
+		}
+		if c.Permission != "" && (chat || h.ManagedModels || h.DeviceType == "cloud" || !protocol.HasPermission(p.Permissions, c.Permission)) {
+			return false
+		}
+		for _, m := range p.Models {
+			if m.Provider == c.Provider && m.Model == c.Model && m.Engine == c.Engine {
+				return (chat && m.SupportsChat || !chat && m.SupportsWorker) && m.SupportsThinking(c.Thinking) && m.SupportsSpeed(c.Speed)
+			}
 		}
 	}
 	return false
 }
 
-// Keep a valid explicit model. Otherwise prefer the configured agent and its
-// advertised default; never derive provider IDs from unqualified CLI names.
+// Resolve only within the selected engine and account. A new model gets its
+// own advertised effort, never an alias or a fallback to another model.
+func (h hostFacts) workerSelection(c protocol.ModelSelection) (*protocol.ModelSelection, string) {
+	base := h.DefaultWorkerModel
+	if base != nil && base.Engine != c.Engine && base.Permission != "" {
+		return nil, "permission_unavailable"
+	}
+	if base == nil || base.Engine != c.Engine {
+		h.DefaultWorkerEngine = c.Engine
+		h.WorkerSelectionRequired = false
+		base = h.resolveDefault(nil, false)
+	}
+	if base != nil {
+		c.Permission = base.Permission
+		c.Provider = firstConfigured(c.Provider, base.Provider)
+		if c.Provider == base.Provider {
+			c.Model = firstConfigured(c.Model, base.Model)
+		}
+	}
+	if c.Provider == "" || c.Model == "" {
+		return nil, "model_unavailable"
+	}
+	m := h.modelOption(c)
+	if !m.SupportsWorker {
+		return nil, "model_unavailable"
+	}
+	if !m.SupportsThinking(c.Thinking) {
+		return nil, "thinking_unsupported"
+	}
+	if base != nil && c.Provider == base.Provider && c.Model == base.Model {
+		c.Speed = base.Speed
+		c.Thinking = firstConfigured(c.Thinking, base.Thinking)
+	} else {
+		c.Thinking = firstConfigured(c.Thinking, m.Thinking)
+	}
+	h.nativeModel(&c)
+	return &c, ""
+}
+
+// A catalog refresh may fill a first choice, never replace one. An engine
+// binding still counts as a choice even on runners predating provider IDs.
 func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *protocol.ModelSelection {
-	var best *protocol.ModelSelection
-	score := -1
+	if old != nil {
+		c := *old
+		if c.Speed != "" {
+			c.Speed = protocol.ModelSpeed(c.Speed)
+		}
+		return &c
+	}
+	if !chat && h.WorkerSelectionRequired {
+		return nil
+	}
+	var choice *protocol.ModelSelection
 	for _, p := range h.Probes {
-		if !p.Found || !p.Available || !p.Runnable || chat && !p.SupportsChat {
+		if chat && !p.SupportsChat {
 			continue
 		}
-		idx := slices.IndexFunc(h.Agents, func(a hostAgent) bool { return a.Engine == p.Engine && a.Enabled && a.Ready && a.Authorized })
-		if idx < 0 {
+		if !chat && h.DefaultWorkerEngine != "" && h.DefaultWorkerEngine != p.Engine {
 			continue
 		}
-		a := h.Agents[idx]
-		for _, m := range p.Models {
+		agent := h.enabledAgent(p)
+		if agent == nil {
+			continue
+		}
+		model, thinking := protocol.NormalizeAgyPreference(p, agent.Model, agent.Thinking)
+		var candidate *protocol.AgentModelCapability
+		matches := 0
+		for i := range p.Models {
+			m := &p.Models[i]
 			if m.Provider == "" || m.Model == "" || chat && !m.SupportsChat || !chat && !m.SupportsWorker {
 				continue
 			}
-			rank := 0
-			if p.Engine == h.DefaultWorkerEngine {
-				rank += 4
-			}
-			if m.IsDefault || m.ID == p.DefaultModel {
-				rank++
-			}
-			if a.Model == m.ID {
-				rank += 2
-			}
-			thinking, speed := a.Thinking, ""
-			if old != nil && old.Engine == p.Engine && old.Model == m.Model && old.Provider == m.Provider {
-				if !m.SupportsSpeed(old.Speed) {
-					return old
-				}
-				rank = 8
-				speed = old.Speed
-				if old.Thinking == "" || slices.Contains(m.ThinkingLevels, old.Thinking) {
-					thinking = old.Thinking
-				}
-			}
-			if rank <= score {
+			if model != "" && model != m.ID {
 				continue
 			}
-			score = rank
-			best = &protocol.ModelSelection{Engine: p.Engine, Provider: m.Provider, Model: m.Model,
-				Thinking: protocol.SuggestedLevel(m.ThinkingLevels, "", thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
-				Speed:    protocol.ModelSpeed(speed)}
+			matches++
+			if candidate != nil {
+				if m.Provider != candidate.Provider || m.IsDefault && candidate.IsDefault {
+					return nil
+				}
+				if !m.IsDefault {
+					continue
+				}
+			}
+			candidate = m
 		}
-	}
-	if old != nil && (old.Provider != "" || old.Permission != "") {
-		// A missing account or permission is not consent to switch routes.
-		if score != 8 {
-			return old
+		if candidate == nil {
+			// A second, enabled legacy engine is also a candidate for execution.
+			if !chat && h.DefaultWorkerEngine == "" && len(p.Models) == 0 {
+				return nil
+			}
+			continue
 		}
-		best.Permission = old.Permission
+		if choice != nil || matches > 1 && !candidate.IsDefault || !candidate.SupportsThinking(thinking) {
+			return nil
+		}
+		choice = &protocol.ModelSelection{Engine: p.Engine, Provider: candidate.Provider, Model: candidate.Model,
+			Thinking: protocol.SuggestedLevel(candidate.ThinkingLevels, "", thinking, candidate.DefaultThinking, "medium"), Speed: "standard"}
 	}
-	return best
+	return choice
 }
 
 func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *hostSnapshot) {
@@ -183,14 +250,12 @@ func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *host
 	engine := h.DefaultWorkerEngine
 	if worker != nil {
 		engine = worker.Engine
-	} else if h.DefaultWorkerModel != nil {
-		engine = ""
 	}
 	if engine == h.DefaultWorkerEngine && sameModel(chat, h.DefaultChatModel) && sameModel(worker, h.DefaultWorkerModel) {
 		return
 	}
 	h.DefaultChatModel, h.DefaultWorkerModel, h.DefaultWorkerEngine = chat, worker, engine
-	exec(ctx, t, `UPDATE agent_nodes SET default_chat_model=nullif($3::jsonb,'null'),default_worker_model=nullif($4::jsonb,'null'),default_worker_engine=nullif($5,'') WHERE user_id=$1 AND id=$2`, p.UserID, h.NodeID, string(mustJSON(publicModel(chat))), string(mustJSON(publicModel(worker))), engine)
+	exec(ctx, t, `UPDATE agent_nodes SET default_chat_model=nullif($3::jsonb,'null'),default_worker_model=nullif($4::jsonb,'null'),default_worker_engine=nullif($5,'') WHERE user_id=$1 AND id=$2`, p.UserID, h.NodeID, string(mustJSON(chat)), string(mustJSON(worker)), engine)
 }
 
 func sameModel(x, y *protocol.ModelSelection) bool { return x == y || x != nil && y != nil && *x == *y }
@@ -258,7 +323,7 @@ func publicModel(c *protocol.ModelSelection) any {
 func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
 	require(a.owner(ctx, t, p), 403, "owner required")
 	require(i["default_worker_engine"] == nil, 400, "duplicate execution default")
-	h := a.hosts(ctx, t, p)[node]
+	h := a.hosts(ctx, t, p, node)[node]
 	require(h != nil && h.Online, 409, "host offline")
 	require(h.DeviceType == "desktop" || h.DeviceType == "server", 409, "use managed model directory")
 	for _, k := range []string{"default_chat_model", "default_worker_model"} {
@@ -279,12 +344,16 @@ func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string,
 		}
 		var value any
 		if c != nil {
-			value = string(mustJSON(publicModel(c)))
+			if k == "default_worker_model" && c.Thinking == "" {
+				m := h.modelOption(*c)
+				c.Thinking = protocol.SuggestedLevel(m.ThinkingLevels, "", m.Thinking)
+			}
+			value = string(mustJSON(c))
 		}
 		if k == "default_chat_model" {
 			exec(ctx, t, "UPDATE agent_nodes SET default_chat_model=$3 WHERE user_id=$1 AND id=$2", p.UserID, node, value)
 		} else {
-			exec(ctx, t, "UPDATE agent_nodes SET default_worker_model=$3,default_worker_engine=$3::jsonb->>'engine' WHERE user_id=$1 AND id=$2", p.UserID, node, value)
+			exec(ctx, t, "UPDATE agent_nodes SET default_worker_model=$3,default_worker_engine=$3::jsonb->>'engine',worker_selection_required=($3::jsonb IS NULL) WHERE user_id=$1 AND id=$2", p.UserID, node, value)
 		}
 	}
 }

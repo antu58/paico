@@ -268,10 +268,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 	must(json.Unmarshal(snapshot["cursor"], &cursor))
 	ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
 	defer cancel()
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-create-pai:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-create-pai:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	for !hub.Ready() {

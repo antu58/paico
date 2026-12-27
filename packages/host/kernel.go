@@ -272,7 +272,7 @@ func (k *Kernel) invalidate(bot, session string) {
 }
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
+	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.UpkeepResult:
 	default:
 		return false
 	}
@@ -325,16 +325,6 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		return true
 	}
 	switch m.Type {
-	case protocol.MemoryRead:
-		var r protocol.MemoryReadPayload
-		if json.Unmarshal(m.Payload, &r) != nil {
-			return true
-		}
-		v, err := p.read(r.EntryID)
-		if err != nil {
-			v = protocol.MemoryResultPayload{Code: protocol.CodeHostStorageUnavailable}
-		}
-		k.reply(m, protocol.MemoryResult, v)
 	case protocol.UpkeepResult:
 		k.applyNight(m, p)
 	case protocol.TurnOffer:
@@ -560,12 +550,25 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			filter.Clear()
 		}
 	}()
-	stream := func(s string) {
-		// Partial output can split a pasted value. Only publish the filtered final answer.
-		if !isolatedQuestion(d.Origin) && len(saved) == 0 && ctx.Err() == nil {
-			seq++
-			k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, Text: &s})
+	var previous string
+	stream := func(text string) {
+		// After a secret save even two innocent-looking fragments could
+		// combine to reveal the value. Wait for the filtered final answer.
+		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous {
+			return
 		}
+		seq++
+		frame := protocol.TurnStreamPayload{Seq: seq, Text: &text}
+		if previous != "" && strings.HasPrefix(text, previous) {
+			delta := text[len(previous):]
+			frame.Text, frame.Delta = nil, &delta
+		}
+		if err := k.reply(m, protocol.TurnStream, frame); err != nil {
+			// Only a full prefix can bridge this sequence gap.
+			previous = ""
+			return
+		}
+		previous = text
 	}
 	step := func(op, body string) error {
 		if t.memory != nil && body != "" {
@@ -581,6 +584,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			if _, err := hex.DecodeString(op); err != nil || len(op) != 64 {
 				return os.ErrInvalid
 			}
+			previous = ""
 			seq++
 			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil {
 				return err

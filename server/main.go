@@ -630,7 +630,6 @@ func (a *app) routes() []route {
 	add("PUT", base+"/nodes/{nodeId}/accepting-work", "setDeviceWork", a.setDeviceWork)
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
 	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
-	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)
 
 	add("GET", base+"/bots/{id}/skills", "listBotSkills", a.botSkills)
 	add("GET", base+"/skills/{id}/versions", "listSkillVersions", a.skillVersions)
@@ -771,10 +770,13 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	cancelLivePermissions(ctx, t, "", "")
+	zh := workerFailureJSON("execution_interrupted", "服务重启，任务中断", region.Chinese)
+	en := workerFailureJSON("execution_interrupted", "Task interrupted by a service restart.", region.English)
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
- log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
+ failure=CASE WHEN `+recoveryChinese+` THEN $2::jsonb ELSE $3::jsonb END,
+ log_summary=CASE WHEN `+recoveryChinese+` THEN $2::jsonb->>'reason' ELSE $3::jsonb->>'reason' END
  FROM users u
- WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale())
+ WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale(), zh, en)
 	if err != nil {
 		return err
 	}
@@ -865,7 +867,9 @@ func main() {
 	a.recoverDeletedSkills(ctx)
 	a.recoverWebhooks(ctx)
 	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
-		a.liveBus = eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
+		bus := &eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
+		defer bus.Close()
+		a.liveBus = bus
 		go eventbus.RunOutbox(ctx, db, a.liveBus)
 		go a.runBrowserPresence(ctx)
 	} else {

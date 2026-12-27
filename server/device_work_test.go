@@ -234,14 +234,17 @@ func TestDeviceWorkServerHost(t *testing.T) {
 	switchWork := func(value string) {
 		deviceWorkRequest(t, f.a, f.p, "PUT", "/nodes/fixture-host/accepting-work", "setDeviceWork", `{"accepting_work":`+value+"}", 200)
 	}
-	memory := func(status int) input {
-		return deviceWorkRequest(t, f.a, f.p, "GET", "/bots/"+f.bots[0]+"/memory", "getMemory", "", status)
+	ready := func() *nodeConn {
+		t.Helper()
+		conn, code := f.a.prepareTarget(f.ctx, f.a.db, f.p, "fixture-host")
+		if conn == nil || code != "" {
+			t.Fatal("host unavailable", code)
+		}
+		return conn
 	}
-	memory(200)
+	before := ready()
 	switchWork("false")
-	if got := memory(403); got.str("code") != devicePausedCode || got.str("message") == "" {
-		t.Fatal("memory gate")
-	}
+	assertNoMemoryRoutes(t, f.a, f.p, f.bots[0], id())
 	if conn, code := f.a.prepareTarget(f.ctx, f.a.db, f.p, "fixture-host"); conn != nil || code != devicePausedCode {
 		t.Fatal("accepted host request", code)
 	}
@@ -252,5 +255,8 @@ func TestDeviceWorkServerHost(t *testing.T) {
 		t.Fatal("unexpected paused host tool result", result.Code)
 	}
 	switchWork("true")
-	memory(200)
+	if ready() != before {
+		t.Fatal("resume changed host connection")
+	}
+	assertNoMemoryRoutes(t, f.a, f.p, f.bots[0], id())
 }

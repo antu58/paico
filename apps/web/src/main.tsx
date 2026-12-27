@@ -11,7 +11,7 @@ const login = location.pathname === "/login/";
 if (!operations && !login && location.hash === "#account") sessionStorage.setItem("paico.openAccount", "1");
 async function start() {
   if (operations || login) {
-    const { IdentityPage } = await import("./operations/IdentityPage");
+    const { IdentityPage } = await import("#identity-page");
     root.render(<IdentityPage login={login} />);
     return;
   }

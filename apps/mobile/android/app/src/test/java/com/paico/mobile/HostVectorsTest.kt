@@ -31,7 +31,7 @@ class HostVectorsTest {
         }
         assertEquals(HostResult.Applied, sync.finish(sync.begin(force = true)!!, offline))
         assertTrue(sync.current!!.canChat(id))
-        assertNull(sync.memoryLease(id, null))
+        assertNull(sync.current!!.memorySummary(id))
         assertTrue(sync.current!!.nodes.values.single().chatChoices.isEmpty())
         offline.rows("nodes").single().obj("capabilities")!!.addProperty("chat", false)
         assertFalse(offline.hostSnapshot(null, true, false).canChat(id))
@@ -97,7 +97,7 @@ class HostVectorsTest {
         sync.foreground(true)
         val events = vector("sse").asJsonObject.rows("events")
         val required = setOf("ready", "node.updated", "node.registered", "node.deleted", "node.agent.updated",
-            "bot.created", "bot.updated", "bot.deleted", "bot.memory.changed", "profile.updated",
+            "bot.created", "bot.updated", "bot.deleted", "profile.updated",
             "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end")
         assertTrue(events.map { it.str("event") }.containsAll(required))
         sync.connectionReady(events.first().obj("data")!!.hostStreamReady())
@@ -114,12 +114,6 @@ class HostVectorsTest {
             sync.event(event)
         }
         assertEquals(HostResult.Applied, sync.finish(sync.begin()!!, hostBody("complete")))
-        for (key in listOf("memory","entry")) {
-            val receipt = hostCase(key)
-            val id = receipt.str("path").substringAfter("entry_id=", "").ifBlank { null }
-            val lease = sync.memoryLease("b".repeat(32), id)!!
-            assertEquals(receipt.str("path"), lease.path)
-            assertTrue(lease.content(receipt.obj("body")!!).isNotEmpty())
-        }
+        assertEquals("2026-12-22T03:00:00Z", sync.current!!.memorySummary("b".repeat(32))?.updatedAt)
     }
 }

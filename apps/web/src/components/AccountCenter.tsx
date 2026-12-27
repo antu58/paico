@@ -292,7 +292,7 @@ function DeletionDialog({profile,t,request,close,deleted}:{profile:AccountProfil
     });
   }
   return <Modal className="account-deletion" title={t("注销账号","Delete Account")} close={close} closeLabel={t("关闭","Close")} dismissible={!busy}>
-    <p><strong>{t("注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。","Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone.")}</strong>
+    <p><strong>{t("注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云端文件等）将永久清除，无法恢复。","Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and files stored in the cloud. This can’t be undone.")}</strong>
       {t("你电脑上的本地项目文件不受影响。"," Local project files on your computer won’t be affected.")}</p>
     <p>{t("所有设备上的登录会话和个人访问令牌都将失效。","All sessions on all devices and all personal access tokens will be revoked.")}</p>
     <Field label={t("已验证邮箱或手机号","Verified email or phone")}><input disabled={busy} autoComplete="username" value={identifier} onChange={e=>{setIdentifier(e.target.value);setReceipt(undefined);setCode("");}}/></Field>

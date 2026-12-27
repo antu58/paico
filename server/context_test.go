@@ -363,7 +363,7 @@ func TestOwnerStepReplay(t *testing.T) {
 	send(3, second, "second complete")
 	// The host is still waiting for tool results. Read the same projection
 	// used by reconnecting clients, before the terminal commit exists.
-	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50, ""); return string(raw) }
+	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50); return string(raw) }
 	queueEventually(t, func() bool { return strings.Contains(history(), "second complete") })
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, frame.TurnID)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)
@@ -378,5 +378,27 @@ func TestOwnerStepReplay(t *testing.T) {
 	}
 	if strings.Contains(got, "duplicate") || strings.Contains(got, `"content":"second"`) {
 		t.Fatal("stale step")
+	}
+}
+
+func TestConversationContextOrder(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	a, b, turn := id(), id(), id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,queue_input,created_at)
+       VALUES($1,$3,'user','A','sent',$4,'{"owner_workbench":true}',now()-interval '3 seconds'),
+             ($2,$3,'user','B','queued',NULL,'{"owner_workbench":true}',now()-interval '2 seconds')`, a, b, f.origin, turn)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,created_at)
+        VALUES($1,$2,'assistant','reply-A',$3,$4,now()-interval '1 second')`, id(), f.origin, turn, a)
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET status='sent',turn_id=$2 WHERE id=$1", b, id())
+	d, finish := f.contextTurn("C")
+	defer finish()
+	var got []string
+	for _, raw := range d.History {
+		var row struct{ Content string }
+		must(json.Unmarshal(raw, &row))
+		got = append(got, row.Content)
+	}
+	if strings.Join(got, ",") != "A,reply-A,B" {
+		t.Errorf("model received %v instead of visible conversation order", got)
 	}
 }

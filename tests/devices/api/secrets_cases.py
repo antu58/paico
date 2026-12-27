@@ -40,7 +40,10 @@ def put(f, name, value, description=''):
 def audit(f, bot, sid, *values):
     tasks = f.tasks(sid)
     opaque([f.messages(sid), tasks, [f.cards(t['id']) for t in tasks], f.workers(sid),
-            listing(f), f.memory(bot), f.api.get('/workspace')], *values)
+            listing(f), f.api.get('/workspace')], *values)
+    if f.memory_updated_at(bot):
+        hits, = f.evidence('memory_canary_hits', [bot])
+        require(type(hits) is int and hits == 0, '长期记忆包含测试明文')
 
 
 def secure(f):

@@ -21,7 +21,7 @@ module.exports = async (page) => {
         name: "测试小秘书",
         avatar: "mascot:A1",
         persona: "测试",
-        memory: "# 测试记忆",
+        memory_updated_at: "2026-12-22T03:00:00Z",
         model: "mock",
         default_node_id: "fixture-host",
         default_engine: "codex",
@@ -258,7 +258,7 @@ module.exports = async (page) => {
           );
         }
       });
-      await run("会话 / 思考强度 / 默认 Agent / 只读记忆", async () => {
+      await run("会话 / 思考强度 / 默认 Agent / 记忆更新时间", async () => {
         await openPage("对话", /测试小秘书/);
         if (await btn("展开 派派详情").count())
           await click(btn("展开 派派详情"));
@@ -268,14 +268,10 @@ module.exports = async (page) => {
           await rect(l, name);
           assert((await l.locator("option").count()) > 0, "missing options");
         }
-        await click(btn("记忆", panel));
-        await panel
-          .getByRole("heading", { name: "MEMORY.md（只读）" })
-          .scrollIntoViewIfNeeded();
-        assert(
-          (await panel.getByRole("heading", {name:"MEMORY.md（只读）"}).count())===1 && (await panel.locator("textarea").count())===0,
-          "memory is not visibly read-only",
-        );
+        const memory = panel.locator(".host-origin").filter({ hasText: "长期记忆" });
+        await rect(memory, "记忆更新时间");
+        assert(await memory.locator("a,button,input,textarea,[role=button]").count() === 0,
+          "memory timestamp must not be interactive");
         if (await top().count()) await page.keyboard.press("Escape");
         await rect(detail().getByLabel("切换会话"), "切换会话");
       });

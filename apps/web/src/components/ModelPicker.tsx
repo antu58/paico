@@ -1,6 +1,6 @@
 import {createContext, useContext, useLayoutEffect, useRef, useState} from "react";
 import {ChevronRight,Zap} from "lucide-react";
-import {deviceEngineNames,levelLabel} from "../api/agentModels";
+import {deviceEngineNames,levelLabel,thinkingLabel} from "../api/agentModels";
 import {matchesOption,type HostSnapshot,type ModelOption,type ModelSelection,type EffectiveModel} from "../api/hostSnapshot";
 import {api} from "../api";
 import {authGeneration} from "../api/auth";
@@ -16,7 +16,7 @@ type Device = HostSnapshot["nodes"][number];
 type Pai = HostSnapshot["bots"][number];
 type Target = "chat" | "worker";
 type DeviceSave = (target:Target,value:ModelSelection,signal:AbortSignal)=>Promise<void>;
-type PaiSave = (value:ModelSelection,signal:AbortSignal)=>Promise<void>;
+type PaiSave = (value:ModelSelection|null,signal:AbortSignal)=>Promise<void>;
 
 // Provide only authorized writers, scoped to the signed-in account and confirmed revision.
 // Resolve after readback. Reject conflicts without replacing the confirmed value.
@@ -27,7 +27,17 @@ export const ModelWriters = createContext<{
 } | null>(null);
 
 type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {device_type?:string; managed_models?:boolean; lang:Lang; scope:string; pending?:boolean; host_revision?:string|null};
-type DeviceProps = Common & {registration?:Registration;capabilities?:Device["capabilities"];effective_chat_model?:EffectiveModel; effective_worker_model?:EffectiveModel} & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
+type DeviceProps = Common & Pick<Device,"default_worker_model"> & {
+  registration?:Registration;
+  capabilities?:Device["capabilities"];
+  effective_chat_model?:EffectiveModel;
+  // Explicit null means the saved source no longer resolves, even if its name was reused.
+  effective_worker_model?:EffectiveModel|null;
+  onResetWorker?:(signal:AbortSignal)=>Promise<void>;
+  default_worker_engine?:string|null;
+  worker_selection_required?:boolean;
+  onSave?:DeviceSave;
+};
 
 export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
   const commands=api.hostCommands;
@@ -61,27 +71,42 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
         }
       } : undefined;
     const chat=bot.chat_model;
-    const inherits=!chat;
+    const inherits=!chat && node.device_type!=="cloud";
+    const writer=canEdit && bot.availability!=="moving" ? save : undefined;
     return <ModelRow {...node} scope={scope} lang={lang} target="pai" pending={pending}
-      value={inherits ? node.default_chat_model : chat} effective={bot.effective_chat_model ?? (inherits ? node.effective_chat_model : undefined)}
-      onSave={canEdit && bot.availability!=="moving" ? save : undefined}/>;
+      value={inherits && node.model_catalog?.length ? node.default_chat_model : chat}
+      effective={bot.effective_chat_model ?? (inherits ? node.effective_chat_model : undefined)}
+      onSave={writer} onReset={chat && writer ? signal=>writer(null,signal) : undefined}/>;
   }
   const registration = node.device_type==="desktop" && canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled)
     ? {node,refresh} : undefined;
   return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} registration={registration} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
 }
 
-export function DeviceModels({onSave,default_worker_model,capabilities,registration,...props}:DeviceProps) {
+export function DeviceModels({onSave,onResetWorker,default_worker_model,default_worker_engine,worker_selection_required,capabilities,registration,...props}:DeviceProps) {
+  const cloud=props.device_type==="cloud";
+  const chat=onSave && (!capabilities || capabilities.configure_chat);
+  const worker=onSave && (!capabilities || (cloud ? capabilities.configure_chat : capabilities.configure_agents));
   return <div className="device-models">
-    {(["chat","worker"] as const).map(target=><ModelRow key={target} {...props} target={target} registration={target==="worker" ? registration : undefined}
-      effective={target==="chat" ? props.effective_chat_model : props.effective_worker_model}
-      value={target==="chat" ? props.default_chat_model : default_worker_model}
-      onSave={capabilities && !(target==="chat" || props.device_type==="cloud" ? capabilities.configure_chat : capabilities.configure_agents) ? undefined :
-        onSave && ((value,signal)=>onSave(target,value,signal))}/>)}
+    {!cloud && <ModelRow {...props} target="chat" value={props.default_chat_model} effective={props.effective_chat_model}
+      onSave={chat ? (value,signal)=>onSave("chat",value,signal) : undefined}/>}
+    <ModelRow {...props} target="worker" registration={registration} value={default_worker_model} effective={props.effective_worker_model}
+      selectedEngine={cloud ? null : default_worker_engine} needsSelection={worker_selection_required}
+      onReset={worker && default_worker_model ? onResetWorker : undefined}
+      onSave={worker ? (value,signal)=>onSave("worker",value,signal) : undefined}/>
   </div>;
 }
 
-type RowProps = Common & {registration?:Registration;target:Target|"pai";effective?:EffectiveModel;value?:ModelSelection|null;onSave?:PaiSave};
+type RowProps = Common & {
+  registration?:Registration;
+  target:Target|"pai";
+  effective?:EffectiveModel|null;
+  value?:ModelSelection|null;
+  selectedEngine?:string|null;
+  needsSelection?:boolean;
+  onSave?:(value:ModelSelection,signal:AbortSignal)=>Promise<void>;
+  onReset?:(signal:AbortSignal)=>Promise<void>;
+};
 function agentName(id:string|undefined,lang:Lang) {
   if(id==="pi-agent")return "Pi";
   return id && Object.hasOwn(deviceEngineNames,id) ? deviceEngineNames[id as keyof typeof deviceEngineNames] :
@@ -95,7 +120,7 @@ function concrete(value:ModelSelection,options:ModelOption[]):ModelSelection {
   const item=option(value,options);
   const {provider,engine,model,thinking,speed,permission}=value;
   return {provider,model,...(engine && {engine}),...(permission && {permission}),
-    ...(thinking && item?.thinking_levels.length!==0 && {thinking}),
+    ...(thinking && (thinking!=="off" || item?.thinking_levels.length!==0) && {thinking}),
     ...((item?.speed_levels.length!==0 || speed && speed!=="standard") && {speed:speed || "standard"})};
 }
 const agentOf=(m:ModelOption)=>m.engine ?? m.agent;
@@ -107,18 +132,19 @@ export function modelParts(value:ModelSelection,lang:Lang,item?:ModelOption,effe
   return {
     agent:engine && agentName(engine,lang),name,
     provider:ambiguous ? item?.provider_label.trim() || effective?.provider_label || value.provider : undefined,
-    thinking:value.thinking && value.thinking!==item?.thinking && item?.thinking_levels.includes(value.thinking) ? levelLabel(value.thinking,lang) : undefined,
+    thinking:value.thinking && value.thinking!==item?.thinking && item?.thinking_levels.includes(value.thinking) ? thinkingLabel(value.thinking,lang) : undefined,
     speed:value.speed==="fast" && item?.speed_levels.includes("fast")!==false ? levelLabel("fast",lang) : undefined
   };
 }
 
-export function ModelValue({value,parts,item}:{value:ModelSelection;item?:ModelOption;parts:ReturnType<typeof modelParts>}) {
+export function ModelValue({value,parts,item,unavailable}:{value:ModelSelection;item?:ModelOption;parts:ReturnType<typeof modelParts>;unavailable?:string}) {
   return <span className="model-value">
     {parts.agent && <ServiceMark engine={item ? agentOf(item) : value.engine}/>}
     <span className="model-name">{parts.name}</span>
     {parts.provider && <small className="model-source">{parts.provider}</small>}
     {parts.thinking && <small>{parts.thinking}</small>}
     {parts.speed && <Zap className="model-fast" size={14} fill="currentColor" aria-hidden/>}
+    {unavailable && <small>{unavailable}</small>}
   </span>;
 }
 
@@ -134,12 +160,20 @@ function ModelRow(props:RowProps) {
   const options=identities.size===catalog.length ? catalog.filter(m=>target==="worker" ? m.supports_worker : m.supports_chat) : [];
   const current=props.effective ?? value;
   const item=current ? option(current,options) : undefined;
-  const initial=current && (physical || current.engine===undefined) && (props.effective || item) ? concrete(current,options) : undefined;
-  const parts=initial && modelParts(initial,lang,item,props.effective,options);
-  const shown=parts ? Object.values(parts).filter(Boolean).join(" · ")
+  const initial=current && (physical || managed && !current.engine) ? concrete(current,options) : undefined;
+  const unavailable=zh?"不可用":"Unavailable";
+  const missing=props.effective===null || initial && model_catalog && !props.effective && (!item ||
+    initial.thinking && !item.thinking_levels.includes(initial.thinking) ||
+    initial.permission && !item.permissions?.some(p=>p.key===initial.permission) ||
+    initial.speed==="fast" && !item.speed_levels.includes("fast"));
+  const parts=initial && modelParts(initial,lang,item,props.effective ?? undefined,options);
+  const engine=props.selectedEngine;
+  const shown=parts ? [...Object.values(parts),missing && unavailable].filter(Boolean).join(" · ")
+    : engine ? [agentName(engine,lang),model_catalog && !options.some(m=>m.engine===engine) && unavailable].filter(Boolean).join(" · ")
+    : props.needsSelection ? (zh?"请选择":"Choose")
     : pai && model_catalog && !options.length ? (zh?"没有可用模型":"No models available") : (zh?"未设置":"Not set");
   const [open,setOpen]=useState<{scope:string;version:string;register?:boolean}>();
-  const version=JSON.stringify([props.host_revision,value,initial,model_catalog]);
+  const version=JSON.stringify([props.host_revision,value,initial,props.effective===null,engine,props.needsSelection,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[scope]);
   useLayoutEffect(()=>{if(open?.register && !props.registration)setOpen(undefined);},[open,props.registration]);
 
@@ -147,22 +181,24 @@ function ModelRow(props:RowProps) {
     <button type="button" className="model-row" aria-haspopup="dialog" title={shown} aria-label={title+": "+shown}
       onClick={()=>setOpen({scope,version})}>
       <span>{title}</span>
-      {initial && parts ? <ModelValue value={initial} parts={parts} item={item}/> : <span>{shown}</span>}
+      {initial && parts ? <ModelValue value={initial} parts={parts} item={item} unavailable={missing ? unavailable : undefined}/> : <span>{shown}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
     {open?.scope===scope && (open.register ? props.registration &&
       <RegisterEditor {...props.registration} lang={lang} pending={props.pending} title={channelTitle(lang)} close={()=>setOpen(undefined)}/> :
       <ModelEditor {...props} onRegister={props.registration && (()=>setOpen({...open,register:true}))}
-        physical={physical} conflict={open.version!==version} options={options} title={title} value={initial} close={()=>setOpen(undefined)}/>)}
+        physical={physical} conflict={open.version!==version} options={options} title={title} value={props.effective===null ? undefined : initial} close={()=>setOpen(undefined)}/>)}
   </>;
 }
 
 const channelTitle=(lang:Lang)=>lang==="zh"?"添加或重命名模型渠道":"Add or rename a model channel";
 
-function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave}:RowProps & {
+function ModelEditor({onRegister,target,effective,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave,onReset}:RowProps & {
   onRegister?:()=>void;physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
 }) {
   const zh=lang==="zh";
+  const [reset,setReset]=useState(false);
+  const resetLabel=physical ? (zh?"跟随设备默认":"Use device default") : (zh?"跟随平台默认":"Use platform default");
   const [draft,select]=useState(value);
   const [busy,save]=useState(false);
   const [error,fail]=useState("");
@@ -184,8 +220,11 @@ function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:ch
   const choose=zh?"请选择":"Choose";
   const unavailable=zh?"不可用":"Unavailable";
   const status=busy ? "" : conflict ? (zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review.") : !online ? (zh?"电脑离线":"Computer offline")
+    : reset ? resetLabel
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
+    : effective===null && !draft ? (zh?"原来源不可用，请重新选择。":"Source unavailable. Choose again.")
+    : draft && !model ? draft.model+" · "+(zh?"不可用，请重新选择。":"Unavailable. Choose again.")
     : draft?.speed && draft.speed!=="standard" && model && !model.speed_levels.includes(draft.speed)
       ? (zh?"当前速度不可用，请重新选择。":"Speed unavailable. Choose again.")
     : !options.length ? (zh?"没有可用模型":"No models available")
@@ -194,22 +233,25 @@ function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:ch
     (target==="worker" ? (!modes?.length || !!permission) && (!value?.permission || !!draft.permission) : !draft.permission);
   const changed=!value || !!draft &&
     (draft.engine!==value.engine || draft.provider!==value.provider || draft.model!==value.model || draft.thinking!==value.thinking || draft.speed!==value.speed || draft.permission!==value.permission);
-  const disabled=conflict || checking || busy || !online || !model_catalog || !onSave || !changed || !valid;
+  const disabled=conflict || checking || busy || !online || (reset ? !onReset : !model_catalog || !onSave || !changed || !valid);
   return <Modal title={title} close={close} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
     onSubmit={async event=>{
       event.preventDefault();
-      if(disabled || !onSave || !draft || pending.current)return;
+      if(disabled || pending.current)return;
       const controller=new AbortController();
       pending.current=controller;
       fail("");
       save(true);
       try {
-        await onSave(draft,controller.signal);
+        if(reset && onReset)await onReset(controller.signal);
+        else if(draft && onSave)await onSave(draft,controller.signal);
+        else throw Error("Model unavailable");
         if(!controller.signal.aborted)close();
       } catch(e) {
         if(!controller.signal.aborted) {
           const conflict=[409,412].includes((e as {status?:number})?.status ?? 0);
           if(conflict) {
+            setReset(false);
             const original=value && option(value,options);
             setAgent(original && agentOf(original));
             select(value);
@@ -221,8 +263,8 @@ function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:ch
         }
       }
     }} footer={<button className="primary" type="submit" disabled={disabled}>{busy ? (zh?"保存中…":"Saving…") : (zh?"保存":"Save")}</button>}>
-    <fieldset className="host-creation model-fields" disabled={busy || !online || !model_catalog} onChange={()=>fail("")}>
-      {!!options.length && <>
+    <fieldset className="host-creation model-fields" disabled={busy || !online} onChange={()=>fail("")}>
+      {!reset && !!options.length && <>
       <label>{zh?"智能体":"Agent"}
         <select ref={first} className="brand-select" value={chosen ?? ""} data-mark={chosen && engineMark(chosen)}
           onChange={e=>{setAgent(e.target.value);select(undefined);}}>
@@ -246,14 +288,16 @@ function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:ch
         </select>
       </label>
       </>}
-      {draft && model && <Levels lang={lang} model={model} draft={draft} select={select}/>}
-      {draft && !!modes?.length && <label>{zh?"权限":"Permissions"}
+      {!reset && draft && model && <Levels lang={lang} model={model} draft={draft} select={select}/>}
+      {!reset && draft && !!modes?.length && <label>{zh?"权限":"Permissions"}
         <select value={permission ?? ""} onChange={e=>select({...draft,permission:e.target.value})}>
           {!modes.some(m=>m.key===permission) && <option disabled value={permission ?? ""}>{unavailable}</option>}
           {modes.map(m=><option key={m.key} value={m.key}>{zh?m.label:m.label_en}</option>)}
         </select>
       </label>}
       {(error || status) && <p role="status">{error || status}</p>}
+      {onReset && <button type="button" className="text-button model-reset" disabled={conflict || checking}
+        onClick={()=>{fail("");setReset(!reset);}}>{reset ? (zh?"保留当前选择":"Keep current choice") : resetLabel}</button>}
     </fieldset>
     {onRegister && <button type="button" className="text-button model-register" disabled={busy || checking || conflict}
       onClick={onRegister}>{channelTitle(lang)}</button>}
@@ -266,7 +310,8 @@ function Levels({lang,model,draft,select}:{lang:Lang;model:ModelOption;draft:Mod
     const levels=k==="thinking" ? model.thinking_levels : model.speed_levels;
     if(k==="speed" && draft.speed==="fast" && !levels.includes("fast"))return <button key={k} type="button"
       onClick={()=>select({...draft,speed:undefined})}>{zh?"改用标准":"Use standard speed"}</button>;
-    if(!levels.length)return null;
+    if(!levels.length)return k==="thinking" && draft.thinking ? <button key={k} type="button"
+      onClick={()=>select({...draft,thinking:undefined})}>{zh?"使用模型默认值":"Use model default"}</button> : null;
     if(k==="speed")return levels.includes("fast") ? <div key={k} className="model-speed">
       <span>{zh?"快速模式":"Fast mode"}</span>
       <Toggle label={zh?"快速模式":"Fast mode"} checked={draft.speed==="fast"}
@@ -278,8 +323,8 @@ function Levels({lang,model,draft,select}:{lang:Lang;model:ModelOption;draft:Mod
       <span className="level-field">
         <select value={level ?? ""} onChange={e=>select({...draft,thinking:e.target.value})}>
           <option value="" disabled>{choose}</option>
-          {level && !levels.includes(level) && <option disabled value={level}>{levelLabel(level,lang)} · {unavailable}</option>}
-          {levels.map(v=><option key={v} value={v}>{levelLabel(v,lang)}</option>)}
+          {level && !levels.includes(level) && <option disabled value={level}>{thinkingLabel(level,lang)} · {unavailable}</option>}
+          {levels.map(v=><option key={v} value={v}>{thinkingLabel(v,lang)}</option>)}
         </select>
       </span>
     </label>;
