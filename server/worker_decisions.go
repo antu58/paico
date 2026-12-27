@@ -53,12 +53,13 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		}
 		must(err)
 		markWorkerResumeStarted(ctx, t, user, node, worker, "", "")
+		lang := userLanguage(ctx, t, user)
 		if !session.Valid || rounds >= 32 {
-			summary := localized(userLanguage(ctx, t, user), "任务需要用户确认，请从对话中重新提交。", "This task needs confirmation. Resubmit it in chat.")
+			summary := localized(lang, "任务需要用户确认，请从对话中重新提交。", "This task needs confirmation. Resubmit it in chat.")
 			if rounds >= 32 {
-				summary = localized(userLanguage(ctx, t, user), "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
+				summary = localized(lang, "交互确认次数已达上限，任务已自动结束", "The confirmation limit was reached. The task has ended.")
 			}
-			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef)
+			changed(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,failure=$5,pending_question_id=NULL,session_ref=COALESCE(NULLIF($4,''),session_ref),updated_at=now() WHERE user_id=$1 AND id=$2`, user, worker, summary, sessionRef, workerFailureJSON("confirmation_unavailable", summary, lang))
 			syncWorker(ctx, t, user, worker)
 			{
 				job := workerJob{Job: protocol.Job{ID: worker, UserID: user, NodeID: node, Path: path}}
@@ -68,7 +69,6 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			terminal = true
 			return
 		}
-		lang := userLanguage(ctx, t, user)
 		if q.LiveRequest != "" {
 			must(t.QueryRowContext(ctx, "SELECT name FROM bots WHERE user_id=$1 AND id=$2", user, bot).Scan(&q.Title))
 			for i, o := range q.Options {
@@ -275,8 +275,7 @@ func (a *app) blockLegacyResume(ctx context.Context, t *sql.Tx, job workerJob, s
 	if !exists(ctx, t, `SELECT FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID) {
 		return ""
 	}
-	reason := localized(userLanguage(ctx, t, job.UserID), "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
-	stopWorkerTx(ctx, t, job, session, qid, reason)
+	reason := stopWorkerTx(ctx, t, job, session, qid, "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
 	onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
 	return reason
 }
@@ -327,9 +326,11 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 // Both entry points commit terminal state, card updates and the outbox command
 // before sending anything to the node.
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
-	stopWorkerTx(ctx, t, job, session, decisionID, localized(userLanguage(ctx, t, job.UserID), "用户取消任务", "Task canceled by user"))
+	stopWorkerTx(ctx, t, job, session, decisionID, "用户取消任务", "Task canceled by user")
 }
-func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, reason string) {
+func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, zh, en string) string {
+	lang := userLanguage(ctx, t, job.UserID)
+	reason := localized(lang, zh, en)
 	if session != "" {
 		var activity string
 		err := t.QueryRowContext(ctx, `SELECT d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
@@ -339,10 +340,11 @@ func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisi
 			settleDecision(ctx, t, job.UserID, session, activity, "canceled", nil)
 		}
 	}
-	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason)
+	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now()
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason, workerFailureJSON("execution_canceled", reason, lang))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
+	return reason
 }
 
 func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {

@@ -103,13 +103,59 @@ func dispatchFailure(ctx context.Context, q querier, user string, route executio
 	return f
 }
 
-// The existing card trigger copies log_summary to both the immutable request
-// and its receipt. Keep the first line human-readable for the chat preview.
-func failureSummary(f *protocol.WorkerFailure) string {
-	return f.Reason + "\n[" + f.Code + "] " + f.SuggestedAction
+// Rebuild public fields at ingress. The adapter can report a bounded exit
+// code or a short blocked conclusion, never policy or arbitrary advice.
+func terminalFailure(m protocol.Message, summary, lang string) *protocol.WorkerFailure {
+	en := region.Language(lang) == region.English
+	switch {
+	case m.Status == "canceled":
+		return protocol.ExecutionFailure("execution_canceled", 0, en)
+	case m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked:
+		return protocol.BlockedFailure(m.Failure.Reason, en)
+	case m.Failure != nil:
+		return protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, en)
+	}
+	f := protocol.LegacyFailure(summary, en)
+	if m.Status == "succeeded" && protocol.SafeFailureConclusion(summary) {
+		f.Reason = deviceFailure(lang, summary)
+	}
+	return f
 }
 
-func storedFailure(status, summary string) *protocol.WorkerFailure {
+// Internal transitions already have an owner-safe, localized reason.
+func workerFailureJSON(code, reason, lang string) string {
+	f := protocol.ExecutionFailure(code, 0, lang == region.English)
+	f.Reason = reason
+	return string(mustJSON(f))
+}
+
+// Scan single rows without translating a failure back through its display text.
+func readWorkerFailure(raw []byte, status, summary string) *protocol.WorkerFailure {
+	if len(raw) == 0 {
+		return legacyWorkerFailure(status, summary)
+	}
+	var f protocol.WorkerFailure
+	must(json.Unmarshal(raw, &f))
+	return &f
+}
+
+// Lists and model inputs already have decoded fields. Keep the original
+// object and project only the public reason wherever a short summary is due.
+func workerResultText(row map[string]any, summary string) string {
+	if f, ok := row["failure"].(map[string]any); ok {
+		return f["reason"].(string)
+	}
+	delete(row, "failure")
+	status, _ := row["status"].(string)
+	if f := legacyWorkerFailure(status, summary); f != nil {
+		row["failure"] = f
+		return f.Reason
+	}
+	return summary
+}
+
+// Only rows written before workers.failure existed may encode facts in prose.
+func legacyWorkerFailure(status, summary string) *protocol.WorkerFailure {
 	if status == "canceled" {
 		return protocol.ExecutionFailure("execution_canceled", 0, !containsHan(summary))
 	}

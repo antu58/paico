@@ -258,9 +258,14 @@ func TestHandoffHistoryBoundaries(t *testing.T) {
 }
 
 func TestDispatchProgress(t *testing.T) {
+	replay := map[string]any{}
+	dispatchProgress(replay, "failed", "wrong\n[agent_auth_expired] text", mustJSON(protocol.ExecutionFailure("agent_rate_limited", 17, true)))
+	if f, ok := replay["failure"].(*protocol.WorkerFailure); !ok || f.Code != "agent_rate_limited" || !f.Retryable || f.ExitCode != 17 {
+		t.Fatal("lost structured result on replay")
+	}
 	for _, state := range []string{"queued", "", "unknown", "running", "waiting_user", "succeeded", "failed", "canceled"} {
 		r := map[string]any{"accepted": true}
-		dispatchProgress(r, state, "")
+		dispatchProgress(r, state, "", nil)
 		switch state {
 		case "queued", "", "unknown":
 			if r["status"] != nil {

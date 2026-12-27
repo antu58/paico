@@ -167,19 +167,20 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
                 FROM device_receipt_peers p WHERE (p.user_id,p.receipt_id)=($1,$2)
                     AND (c.user_id,c.id)=(p.user_id,p.peer_id) AND c.status='pending'
                 RETURNING c.created_seq,c.reply_to_card_id,c.description,c.attachments,p.execution_status)
-            SELECT reply_to_card_id,description,attachments,execution_status FROM consumed ORDER BY created_seq`, user, j.ID, preflight.code)
+            SELECT c.reply_to_card_id,c.description,c.attachments,c.execution_status,w.failure
+            FROM consumed c JOIN workers w ON (w.user_id,w.id)=($1,c.reply_to_card_id) ORDER BY c.created_seq`, user, j.ID, preflight.code)
 			must(err)
 			defer rows.Close()
 			for rows.Next() {
 				var activity, body, status string
 				var attachments json.RawMessage
-				must(rows.Scan(&activity, &body, &attachments, &status))
+				var raw []byte
+				must(rows.Scan(&activity, &body, &attachments, &status, &raw))
 				peer := map[string]any{"activity": activity, "status": status}
 				if len(attachments) > 2 {
 					peer["attachments"] = attachments
 				}
-				if status == "failed" {
-					failure := storedFailure(status, body)
+				if failure := readWorkerFailure(raw, status, body); failure != nil {
 					peer["failure"] = failure
 					body = failure.Reason
 				}
@@ -209,7 +210,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	mask := d.app.sourceMask(ctx, t, j.User)
 	if j.WorkerID != "" {
 		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
-   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,w.engine,w.provider,w.model,w.thinking,
+   coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,w.engine,w.provider,w.model,w.thinking,w.failure,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.received_bytes AS report_bytes,
    CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
    FROM workers w LEFT JOIN task_reports r ON (r.user_id,r.worker_id)=(w.user_id,w.id) AND r.connection_id IS NULL
@@ -230,12 +231,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		} else {
 			delete(event, "task_title")
 		}
-		output := j.Body
-		if event["status"] == "failed" {
-			failure := storedFailure("failed", output)
-			event["failure"] = failure
-			output = failure.Reason
-		}
+		output := workerResultText(event, j.Body)
 		if event["report_id"] == nil {
 			for _, key := range []string{"report_id", "report_chars", "report_bytes", "report_available"} {
 				delete(event, key)

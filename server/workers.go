@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-
 	"path"
 	"slices"
 	"strconv"
@@ -282,7 +281,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 
 			// A reconnect cannot adopt another connection's in-flight tasks.
-			failures = failNodeWorkers(ctx, t, p.UserID, nid, "device reconnected", nil)
+			failures = failNodeWorkers(ctx, t, p.UserID, nid, "execution_interrupted", "device reconnected", nil)
 			if personal {
 				// Pending resumes can predate the handshake. An ACK clears the payload;
 				// the runner still checks its durable copy before starting it.
@@ -293,7 +292,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
                     OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution, n.workerPermissions), &stale))
 				for _, w := range stale {
 					job := workerJob{Job: protocol.Job{ID: w.ID, NodeID: nid, UserID: p.UserID}}
-					stopWorkerTx(ctx, t, job, "", id(), localized(userLanguage(ctx, t, p.UserID), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request."))
+					stopWorkerTx(ctx, t, job, "", id(), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request.")
 					failures = append(failures, w.ID)
 				}
 			}
@@ -350,7 +349,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				must(err)
 				if count > 0 {
 					exec(ctx, t, "UPDATE node_agents SET ready=false WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
-					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device disconnected or connection timed out", nil)
+					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device_offline", "device disconnected or connection timed out", nil)
 					enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.offline")
 					disconnected = true
 				}
@@ -531,6 +530,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				return
 			}
 			status, summary := "running", ""
+			var failure *protocol.WorkerFailure
 			terminal := m.Type == protocol.WorkerResult || m.Type == "result"
 			if terminal {
 				if m.Status != "succeeded" && m.Status != "failed" && m.Status != "canceled" {
@@ -538,27 +538,19 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				}
 				status = m.Status
 				summary = protocol.BoundWorkerSummary(m.Log)
-				status, summary = normalizeWorkerResult(status, summary)
+				if m.Failure != nil && status == "succeeded" {
+					status = "failed"
+				} else {
+					status, summary = normalizeWorkerResult(status, summary)
+				}
 				if status == "failed" || status == "canceled" {
-					lang := userLanguage(ctx, a.db, p.UserID)
-					english := strings.HasPrefix(lang, "en")
-					switch {
-					case status == "canceled":
-						summary = failureSummary(protocol.ExecutionFailure("execution_canceled", 0, english))
-					case m.Status == "failed":
-						var failure *protocol.WorkerFailure
-						if m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked {
-							failure = protocol.BlockedFailure(m.Failure.Reason, english)
-						} else if m.Failure != nil {
-							failure = protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, english)
-						} else {
-							failure = protocol.LegacyFailure(summary, english)
-						}
-						summary = failureSummary(failure)
-					case m.Status == "succeeded" && protocol.SafeFailureConclusion(summary):
-						summary = deviceFailure(lang, summary)
-					default:
-						summary = failureSummary(protocol.LegacyFailure(summary, english))
+					failure = terminalFailure(m, summary, userLanguage(ctx, a.db, p.UserID))
+					failure.Reason = a.receiptSafeText(failure.Reason)
+					summary = failure.Reason
+					// Older devices put the conclusion in a single success line.
+					// Preserve it for existing clients while retaining the typed cause.
+					if m.Status != "succeeded" || m.Failure != nil {
+						summary += "\n" + failure.SuggestedAction
 					}
 				}
 			}
@@ -569,13 +561,16 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
+				if failure == nil {
+					summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
+				}
 				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m))) {
 					// An unavailable attachment must not rewrite the execution outcome.
 					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
 					if status == "succeeded" {
 						summary = protocol.BoundWorkerSummary(note + "\n" + summary)
 					} else {
+						failure.SuggestedAction += " " + note
 						summary += "\n" + note
 					}
 				}
@@ -593,12 +588,16 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 					}
 				}
 				var task string
-				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
+				var detail any
+				if failure != nil {
+					detail = string(mustJSON(failure))
+				}
+				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,failure=$8,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
                     pending_question_id=NULL,updated_at=clock_timestamp()
                     WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user'))
                     AND EXISTS(SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$6)
                     RETURNING coalesce(session_id,''),coalesce(task_id,''),bot_id,engine,updated_at`,
-					p.UserID, nid, m.WorkerID, status, summary, n.generation, retire).
+					p.UserID, nid, m.WorkerID, status, summary, n.generation, retire, detail).
 					Scan(&session, &task, &preference.bot, &preference.engine, &preference.completed)
 				if err == sql.ErrNoRows {
 					return // Late result or replaced connection. No side effects.
@@ -636,7 +635,7 @@ func (a *app) finalizeFailedWorkers(user string, failures []string) {
 	}
 }
 
-func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, missing []string) []string {
+func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, code, reason string, missing []string) []string {
 	if missing == nil {
 		cancelLivePermissions(ctx, t, user, node)
 	}
@@ -647,12 +646,14 @@ func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, 
 	if missing != nil {
 		pending += " AND c.delivered_at IS NULL"
 	}
-	query := `UPDATE workers SET status='failed',log_summary=$3,updated_at=now()
+	lang := userLanguage(ctx, t, user)
+	summary := deviceFailure(lang, reason)
+	query := `UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now()
 		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
         AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND ` + pending + `)`
-	args := []any{user, node, deviceFailure(userLanguage(ctx, t, user), reason)}
+	args := []any{user, node, summary, workerFailureJSON(code, summary, lang)}
 	if missing != nil {
-		query += ` AND id=ANY($4) AND updated_at <= now()-interval '45 seconds'`
+		query += ` AND id=ANY($5) AND updated_at <= now()-interval '45 seconds'`
 		args = append(args, pq.Array(missing))
 	}
 	rows, err := t.QueryContext(ctx, query+" RETURNING id", args...)
@@ -808,7 +809,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		rows.Close()
 		must(err)
 		if len(consecutive) > 0 {
-			failures = failNodeWorkers(ctx, t, user, node, "task no longer reported by the device", consecutive)
+			failures = failNodeWorkers(ctx, t, user, node, "execution_interrupted", "task no longer reported by the device", consecutive)
 		}
 		n.missingWorkers = missing
 	})
@@ -1084,7 +1085,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		failed := false
 		tx(context.WithoutCancel(ctx), a.db, func(t *sql.Tx) {
 			userLock(context.WithoutCancel(ctx), t, p.UserID)
-			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary=$3,updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID, localized(userLanguage(ctx, t, p.UserID), "设备连接中断，任务未送达", "The device disconnected before receiving the task."))
+			lang := userLanguage(ctx, t, p.UserID)
+			summary := localized(lang, "设备连接中断，任务未送达", "The device disconnected before receiving the task.")
+			res, err := t.ExecContext(context.WithoutCancel(ctx), "UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now() WHERE user_id=$1 AND id=$2 AND status='queued'", p.UserID, job.ID, summary, workerFailureJSON("device_offline", summary, lang))
 			must(err)
 			count, err := res.RowsAffected()
 			must(err)
@@ -1159,7 +1162,7 @@ func deviceDirectoryPath(value string) (string, bool) {
 	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
 }
 
-const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
+const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,x.failure,
  x.created_at,x.updated_at,x.provider,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
  COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
 

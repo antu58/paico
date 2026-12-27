@@ -9,7 +9,9 @@ import (
 // WorkerFailure is optional on terminal frames. Core reconstructs the display
 // text except for a validated short device_blocked conclusion.
 type WorkerFailure struct {
-	Code            string `json:"code"`
+	Code string `json:"code"`
+	// Retryable describes a transient condition, never permission to replay work.
+	Retryable       bool   `json:"retryable"`
 	Reason          string `json:"reason"`
 	SuggestedAction string `json:"suggested_action"`
 	ExitCode        int    `json:"exit_code,omitempty"`
@@ -44,7 +46,10 @@ var failureText = map[string][4]string{
 	"execution_canceled":         {"设备执行已取消。", "如仍需执行，请重新提交。", "Execution was canceled.", "Resubmit if still needed."},
 	"execution_interrupted":      {"设备执行中断。", "先核对已完成的工作再重试。", "Execution was interrupted.", "Check partial results before retrying."},
 	"sandbox_failed":             {"设备无法启动沙箱。", "联系管理员检查执行环境。", "The sandbox could not start.", "Ask the administrator to check the execution environment."},
-	"approval_required":          {"执行工具未获操作许可。", "检查工具审批设置。", "Tool approval was denied.", "Check tool approval settings."},
+	"approval_required":          {"执行工具未获操作许可，任务已结束。", "检查设备上的工具权限，核对已完成的工作后重新发起。", "The task ended without tool approval.", "Review tool permissions and partial results before resubmitting."},
+	"approval_expired":           {"本次权限请求已过期，任务已结束。", "核对已完成的工作后重新发起。", "The permission request expired and the task ended.", "Check partial results before resubmitting."},
+	"approval_unavailable":       {"执行工具已停止等待，本次请求已失效。", "核对设备状态和已完成的工作后重新发起。", "The tool is no longer waiting for approval.", "Check the device and partial results before resubmitting."},
+	"confirmation_unavailable":   {"这次任务无法继续确认，已结束。", "请在对话中重新发起。", "This task ended because confirmation was unavailable.", "Start a new request in chat."},
 	"write_failed":               {"设备未能写入目标文件。", "检查目录写入权限和可用空间。", "The device could not write the target file.", "Check write access and free space."},
 	"storage_unavailable":        {"个人云空间暂不可用。", "稍后重试。", "Cloud storage is temporarily unavailable.", "Retry later."},
 	"skill_unavailable":          {"任务技能下载或校验失败。", "检查网络和技能版本。", "Task skill download or verification failed.", "Check the network and skill version."},
@@ -65,6 +70,10 @@ func ExecutionFailure(code string, exit int, english bool) *WorkerFailure {
 		i = 2
 	}
 	f := &WorkerFailure{Code: code, Reason: message[i], SuggestedAction: message[i+1]}
+	switch code {
+	case "agent_network_error", "agent_rate_limited", "device_offline", "device_updating", "storage_unavailable":
+		f.Retryable = true
+	}
 	if exit > 0 && exit <= 65535 {
 		f.ExitCode = exit
 		if english {

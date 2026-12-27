@@ -65,6 +65,7 @@ const hasDetail = `c.description ~ '\n[[:space:]]*[^[:space:]]'`
 const safeResultLine = resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'`
 const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
     THEN coalesce(nullif(original.result_summary,''),c.description)
+    WHEN ` + deviceFailureReceipt + ` AND w.failure IS NOT NULL THEN w.failure->>'suggested_action'
     WHEN ` + deviceFailureReceipt + ` AND ` + hasDetail + ` AND ` + safeResultLine + ` THEN substr(c.description,strpos(c.description,chr(10))+1)
     ELSE c.description END`
 
@@ -96,7 +97,8 @@ const chatCardProjection = cardFields + `
     CASE WHEN ` + referenceCard + ` THEN '' ELSE left(c.description,1600) END AS description,
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
-    CASE WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
+    CASE WHEN ` + chatResult + ` AND w.failure IS NOT NULL THEN w.failure->>'reason'
+    WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
         AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)
         AND ` + safeResultLine + `
         THEN ` + resultLine + ` END AS reason,
@@ -115,7 +117,7 @@ const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.
     CASE WHEN c.kind='receipt' THEN c.progress_note
          ELSE coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
-    c.updated_at,c.origin_message_id AS message_id,c.title AS action_title
+    c.updated_at,c.origin_message_id AS message_id,c.title AS action_title,w.failure
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
@@ -126,13 +128,13 @@ const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE 
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (
-	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,
+	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
 	 UNION ALL SELECT d.id,d.id,i.id,d.task_epoch,NULL,NULL,NULL,'needs_you',
         CASE WHEN d.status='pending' AND d.expires_at<=now() THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
-        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,
+        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
@@ -250,8 +252,7 @@ func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[
 		for _, value := range task["activities"].([]any) {
 			row := value.(map[string]any)
 			if row["activity_type"] == "device_run" && (row["status"] == "failed" || row["status"] == "canceled") {
-				f := storedFailure(row["status"].(string), row["summary"].(string))
-				row["failure"], row["summary"] = f, f.Reason
+				row["summary"] = workerResultText(row, row["summary"].(string))
 			}
 		}
 	}

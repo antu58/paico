@@ -755,10 +755,13 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	cancelLivePermissions(ctx, t, "", "")
+	zh := workerFailureJSON("execution_interrupted", "服务重启，任务中断", region.Chinese)
+	en := workerFailureJSON("execution_interrupted", "Task interrupted by a service restart.", region.English)
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
- log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
+ failure=CASE WHEN `+recoveryChinese+` THEN $2::jsonb ELSE $3::jsonb END,
+ log_summary=CASE WHEN `+recoveryChinese+` THEN $2::jsonb->>'reason' ELSE $3::jsonb->>'reason' END
  FROM users u
- WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale())
+ WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale(), zh, en)
 	if err != nil {
 		return err
 	}

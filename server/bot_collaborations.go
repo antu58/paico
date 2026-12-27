@@ -79,7 +79,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		if worker != "" {
 			require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, safeID(worker)), 403, "task access denied")
 		}
-		items := many(ctx, a.db, `SELECT w.id AS worker_id,w.task_id,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN left(w.log_summary,1600) END AS log_summary,
+		items := many(ctx, a.db, `SELECT w.id AS worker_id,w.task_id,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN left(w.log_summary,1600) END AS log_summary,CASE WHEN w.session_id=$6 THEN w.failure END AS failure,
 			greatest(0, floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint AS elapsed_seconds,
 			w.status='waiting_user' AS needs_you,w.pending_question_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			WHERE w.user_id=$1 AND w.bot_id=$2 AND ($3='' OR w.session_id=$3) AND ($4='' OR w.id=$4) AND (NOT $5 OR w.status IN ('queued','running','waiting_user')) ORDER BY w.created_at DESC,w.id`, user, call.Bot, session, worker, i.yes("active_only"), call.Session)
@@ -89,13 +89,10 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 			if summary, ok := row["task_summary"].(string); ok {
 				row["task_summary"] = a.receiptSafeText(summary)
 			}
-			if row["session_id"] == call.Session && (row["status"] == "succeeded" || row["status"] == "failed" || row["status"] == "canceled") {
-				if s, ok := row["log_summary"].(string); ok {
-					row["log_summary"] = a.receiptSafeText(s)
-					if f := storedFailure(row["status"].(string), s); f != nil {
-						row["failure"], row["log_summary"] = f, f.Reason
-					}
-				}
+			if text, ok := row["log_summary"].(string); ok {
+				row["log_summary"] = a.receiptSafeText(workerResultText(row, text))
+			} else {
+				delete(row, "failure")
 			}
 		}
 		jsonOut(w, 200, map[string]any{"items": observed})

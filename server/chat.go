@@ -288,10 +288,16 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		job := a.dispatch(ctx, p, bot, i, call.Permission, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
 		if modelAction || call.host != nil || call.IngressID != "" {
 			var state, summary string
+			var failure []byte
 			var wake bool
-			err := a.db.QueryRowContext(ctx, `SELECT w.status,w.log_summary,c.need_callback AND c.status<>'canceled' FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &summary, &wake)
+			err := a.db.QueryRowContext(ctx, `SELECT w.status,
+                CASE WHEN w.failure IS NULL AND w.status IN ('failed','canceled') THEN w.log_summary ELSE '' END,
+                w.failure,c.need_callback AND c.status<>'canceled'
+                FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &summary, &failure, &wake)
 			if err != nil {
-				state, wake = "", false
+				// Dispatch has committed. Do not make a failed status read an invitation to resubmit.
+				log.Printf("worker status unavailable after dispatch: %T", err)
+				state, wake, failure = "", false, nil
 			}
 			message := "Submitted to device. Acceptance alone does not establish queue or running status. Execution may pause for owner confirmation or permission."
 			if wake {
@@ -301,7 +307,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			if err == nil {
 				receipt["automatic_receipt"] = wake
 			}
-			dispatchProgress(receipt, state, summary)
+			dispatchProgress(receipt, state, summary, failure)
 			jsonOut(w, 202, receipt)
 		} else {
 			jsonOut(w, 202, job)
@@ -312,11 +318,11 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 }
 
 // A queue observation can expire before the model even receives the result.
-func dispatchProgress(receipt map[string]any, state, summary string) {
+func dispatchProgress(receipt map[string]any, state, summary string, failure []byte) {
 	switch state {
 	case "running", "waiting_user", "succeeded", "failed", "canceled":
 		receipt["status"] = state
-		if f := storedFailure(state, summary); f != nil {
+		if f := readWorkerFailure(failure, state, summary); f != nil {
 			receipt["failure"] = f
 		}
 	}

@@ -368,7 +368,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "failed", Failure: protocol.ExecutionFailure("invalid_directory", 0, false)})
 	heartbeat()
-	wait("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='failed' AND w.log_summary LIKE '%[invalid_directory] %' AND w.pending_question_id IS NULL AND d.status='revoked' AND NOT s.needs_you", worker)
+	wait("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='invalid_directory' AND w.pending_question_id IS NULL AND d.status='revoked' AND NOT s.needs_you", worker)
 	// A 33rd question must terminate before it creates an unanswerable card.
 	session, turn, worker = dispatch("device")
 	read("dispatch")
