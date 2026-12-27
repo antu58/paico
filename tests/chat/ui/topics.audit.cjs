@@ -228,7 +228,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       const rect=s=>el.querySelector(s).getBoundingClientRect();
       const box=rect(".composer"),title=rect(".pai-motion");
       return Math.abs(rect(".assistant-message .message-content").left-box.left)<1 &&
-        Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-box.left-box.right)<2;
+        Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-innerWidth)<2;
     }));
     if(count === 1)assert(await loc(".session-tabs").evaluate(el=>{
       const {left,right}=el.getBoundingClientRect();

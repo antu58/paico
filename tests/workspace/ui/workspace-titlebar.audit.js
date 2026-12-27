@@ -14,6 +14,11 @@ module.exports = async page => {
     p.on("pageerror",e=>errors.push(name+": "+e.message));
     const loc=s=>p.locator(s);
     const rect=s=>loc(s).boundingBox();
+    const centeredPai=async()=>{
+      const face=await rect(".pai-motion");
+      assert(Math.abs(face.x+face.width/2-p.viewportSize().width/2)<=0.5,name+" window center");
+      assert(face.y+face.height<=(await rect(".session-tabs")).y);
+    };
     const shot=async label=>{
       if(!await menu.count())await p.mouse.move(3,120);
       await p.screenshot({path:output+"/"+name+"-"+label+".png",animations:"disabled"});
@@ -101,6 +106,7 @@ module.exports = async page => {
       }),["1px","10px","4px",theme==="light"?"rgb(232, 235, 239)":"rgb(32, 35, 41)"]);
       assert.equal(await loc(".composer").evaluate(el=>getComputedStyle(el).boxShadow),"none");
       assert.equal((await rect(".chat-area")).y,0);
+      await centeredPai();
       assert.equal((await rect(".rail")).width,60);
       const axis=await p.evaluate(()=>{
         const mid=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2;};
@@ -139,6 +145,7 @@ module.exports = async page => {
         const before=await toggle.boundingBox();
         await toggle.click();
         assert.deepEqual(await toggle.boundingBox(),before,"folded "+side+" anchor moved");
+        await centeredPai();
       }
       assert.equal(await loc(".bot-workspace > .bot-panel").count(),0);
       await shot("folded");

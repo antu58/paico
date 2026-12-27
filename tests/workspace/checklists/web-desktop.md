@@ -6,7 +6,7 @@
 
 - [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "workspace title bar|global notifications"` 验证网页分栏固定锚点、桌面保留窗口按钮、通知更新与待办跳转。我的菜单显示账号身份，退出须确认。通知项进入详情，待办直达原卡，重试与忽略沿用真实状态。
 - [自动] `node --test apps/desktop/test/window-chrome.test.cjs` 核对 44px 原生窗口栏、Mac 交通灯中心 y=22 和 Windows 系统操作桥。
-- [实拍复核] `tests/workspace/ui/workspace-titlebar.audit.js` 对比 Chrome 与 Electron 中英文深浅、长名、窄窗与大字。核左轨 60px、40px 热区、10px 间隔，搜索、两侧标题同轴。左轨、正文、并排详情浅色纯白、深色同一深底。仅展开的派派详情左缘有一条极淡短竖线，顶部与底部留白，不贯穿标题栏，收起或切换非聊天页面消失。收起锚点不移动，选中底和消息气泡清晰。通知与我的只悬停即打开入口旁的小菜单，斜跨到菜单不闪退，可切换入口、移出收起，支持键盘与触屏。点击普通条目仅显示居中卡片，Esc、外部点击和关闭后保留原话题、草稿、阅读位置与栏位，确认与编辑优先。
+- [实拍复核] `tests/workspace/ui/workspace-titlebar.audit.js` 对比 Chrome 与 Electron 中英文深浅、长名、窄窗与大字。核左轨 60px、40px 热区、10px 间隔，搜索、两侧标题同轴。桌面聊天顶部派派按整窗水平居中，开合任一侧栏、切换话题和缩放时保持在窗口中点，不与窗口按钮或话题栏重叠，正文和输入框仍按会话区对齐。左轨、正文、并排详情浅色纯白、深色同一深底。仅展开的派派详情左缘有一条极淡短竖线，顶部与底部留白，不贯穿标题栏，收起或切换非聊天页面消失。收起锚点不移动，选中底和消息气泡清晰。通知与我的只悬停即打开入口旁的小菜单，斜跨到菜单不闪退，可切换入口、移出收起，支持键盘与触屏。点击普通条目仅显示居中卡片，Esc、外部点击和关闭后保留原话题、草稿、阅读位置与栏位，确认与编辑优先。
 
 - [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "creates a hosted Pai without sending"` 新建普通派派时默认展示立体预览，未选择不提交头像，手动拍照后展示并提交所选照片。
 - [自动] `npm --prefix apps/web test -- avatars.test.ts` 逐款读取服务端默认成片，核对 Web 与桌面共享解码器、目录顺序和首派专属色。
