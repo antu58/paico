@@ -10,6 +10,8 @@
 
 在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$'`，核对临时派派的任务回收和普通派派的历史保护。
 
+在同一隔离条件下运行 `go test -count=1 ./server -run '^TestPaiReceiptOwnerExchange$'`，核对协作回执只带回本次交接的主人要求。
+
 ## 专属前置
 
 - 编号套件 `T-1`–`T-12` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与在线就绪独占宿主 `PAICO_E2E_HOST`）；`T-3` 需独立观测器提供 `remaining_processes`，`T-5` / `T-12` 需账号下另有已注册但离线的测试设备。

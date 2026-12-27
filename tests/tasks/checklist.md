@@ -69,6 +69,8 @@
 
 ## 协作话题
 
+- [自动] `TestPaiReceiptOwnerExchange` 主人指定简报范围再交给另一派核对，交接前后各插一句。接收派只见委托，原派处理回执时只读到这轮主人的要求和标为不可信的回执，不串前后轮次、不恢复敏感轮次，不增加工具权限。
+
 - [自动] `TestTopicsCollaboration` 主会话派工后双方各见自己的话题，原卡与回执保持原路。同任务追发不复制话题，忙时拒绝归档，接收方归档后拒绝追发，激活后可继续。
 - [自动] `TestTaskHandoff` 与 `TestCollaborationExpectReplyFollowUpAndIntent` 交接保留任务与权限边界，同操作重试只落一张卡。
 - [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 定向交接保留双方主会话，重试不复制话题，任务结束后双方可独立归档。
