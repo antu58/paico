@@ -14,6 +14,7 @@
 - [实拍复核] `ModelPickerUiTest#hostScope` 首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 - [自动] `HostClientTest#registerDeviceModel`、`#writesDeviceDefaultsIndependently` 以合成数据核对设备模型登记仅发送引擎、供应商键、公开名称、模型、实际可选的思考与速度。已启用引擎下允许键入尚未同步的来源键和模型 ID，不发空值、建议值或额外字段。拒绝路径穿越、地址、超长 ID、非法字符和分段渠道键，模型 ID 可以包含合法单斜线。禁止未授权、离线、非本人、陈旧、云端及能力不匹配请求，拒绝错名、错键、非 200 与过期响应，登记不写默认值。`HostClientTest#registerModelNeverReplays` 回环核对 503 且 Retry-After 0 仍只发一次。
 - [实拍复核] `ModelPickerUiTest#registerDeviceModel` 由合成快照赋予本人在线实体设备 configure_agents 和 register_models 两项能力，逐一撤销、遗漏或设为 false 时隐藏且旧表单失效。仅 custom_provider 严格为 true 的已有渠道能改名，同渠道跨模型名称一致，手填同键不得绕过内置渠道限制。逐图核对首层已有渠道及各引擎的新渠道、目录内改名及目录外手填。已知模型空能力显示只读关闭和标准，目录外未确认时不臆测，登记不传空值或空能力档位。授权缺失、撤销、离线或换到托管宿主时入口消失，七类错误中英可读且不显示内部原文，失败保留输入，成功后按 200 返回模型名、思考和速度回显，重读后名称更新且两项默认选择不变。
+- [自动] `HostSyncTest#effectiveModelIsReadOnlyAndMemoryNeverUsesPaiUpdateTime` 在目录未加载时，继承模型保留来源和旧版推理字段，摘要不臆测同名冲突或非默认档位，快速标记仍可见。
 - [自动] `ModelPickerTest#registrationReadback` 验证回显优先取设备建议，其次用已提交的值，缺失不猜。云端共享组件保留原位置参数调用，云端目录与摘要均显示实际智能体。
 - [自动] `ModelPickerUiTest#managedAuthorization` 保留托管共享组件的位置参数；无明确外层授权、重复目录或目录带引擎时不允许保存，不能取首条或发送引擎。
 - [自动] `apps/web/src/components/HostSetup.audit.cjs` 离线对照 Pi、Cursor、OpenCode、GitHub Copilot 和 Grok 的 96 像素原色图稿与本端 PNG，拒绝灰阶底色、白标消失、像素或透明度不一致。原生界面另做实拍复核。
