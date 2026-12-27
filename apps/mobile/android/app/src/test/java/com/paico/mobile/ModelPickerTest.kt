@@ -8,6 +8,19 @@ class ModelPickerTest {
     private val option = ModelOption("org", "Vendor", "m", "Model", listOf("high"), listOf("standard", "fast"), true, false, "codex")
     private val choice = ModelSelection("org", "m", "high", "fast", "codex")
 
+    @Test fun unknownEffortIsSavedAsDeclaredWithoutSpeedAliases() {
+        val levels = listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent", "new_v1", "priority")
+        val item = json("provider" to "org", "engine" to "codex", "model" to "m", "model_label" to "Model",
+            "thinking_levels" to levels + listOf("-flag", "x y"), "speed_levels" to listOf("standard", "fast"),
+            "supports_chat" to true, "supports_worker" to true).modelOption()
+        assertEquals(levels, item.thinking_levels)
+        assertFalse(item.accepts(choice.copy(thinking = "-flag")))
+        val value = choice.copy(thinking = "priority", speed = "standard")
+        assertTrue(item.accepts(value))
+        assertEquals("priority", value.wire().str("thinking"))
+        assertEquals("Model · priority", value.presentation(listOf(item), true, "desktop").text)
+    }
+
     @Test fun nativePermissions() {
         val model = option.copy(supports_worker = true, permissions = listOf(PermissionMode("custom", "甲", "A", true)))
         assertTrue(model.accepts(choice.copy(permission = "custom")))
@@ -26,8 +39,8 @@ class ModelPickerTest {
 
     @Test fun localizedLevelsAndEffectiveEngine() {
         val keys = "off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ")
-        assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 其他", keys.joinToString(" ") { levelLabel(it, false) })
-        assertEquals("Off Minimal Low Medium High Extra High Max None Auto Fast Fast Standard Standard Standard Flex Batch Turbo Other",
+        assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 unknown", keys.joinToString(" ") { levelLabel(it, false) })
+        assertEquals("Off Minimal Low Medium High Extra High Max None Auto Fast Fast Standard Standard Standard Flex Batch Turbo unknown",
             keys.joinToString(" ") { levelLabel(it, true) })
         val page = hostBody("complete")
         page.rows("bots").single().add("effective_chat_model", choice.wire().apply {

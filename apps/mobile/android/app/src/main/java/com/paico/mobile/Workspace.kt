@@ -129,7 +129,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
                 val alias: String = "", val tools: List<DeviceTool> = emptyList(),
-                val node_update: NodeUpdate? = null, val update_status: String? = null) {
+                val node_update: NodeUpdate? = null, val update_status: String? = null,
+                val worker_selection_required: Boolean = false) {
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
@@ -145,8 +146,9 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val detailAgents get() = externalRegistrations.filter { it.enabled }
     val defaultWorkerCandidates get() = detailAgents
     val readyWorkerEngine get(): String? {
-        val ready = engines.filter { engine -> externalAgents.any { it.first == engine } }
-        return default_worker_engine?.takeIf { it in ready } ?: ready.singleOrNull()
+        val ready = detailAgents.filter { it.ready && it.engine in engines }
+        if (default_worker_engine != null) return default_worker_engine.takeIf { id -> ready.any { it.engine == id } }
+        return if (worker_selection_required) null else ready.singleOrNull()?.engine
     }
     companion object {
         fun from(row: JsonObject): Node {
@@ -165,7 +167,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                     ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty(),
-                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null })
+                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null },
+                row.str("worker_selection_required") == "true")
         }
     }
 }

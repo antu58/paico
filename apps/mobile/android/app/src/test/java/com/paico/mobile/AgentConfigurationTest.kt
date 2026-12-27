@@ -103,7 +103,7 @@ class AgentConfigurationTest {
         assertTrue(node("demo-mac").detailAgents.any { it.engine == "codex" && it.ready })
     }
 
-    @Test fun nativeModelsDropStaleThinkingAndCanBeSaved() = runBlocking {
+    @Test fun nativeModelsRequireExplicitResetOfWithdrawnThinking() = runBlocking {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "preview")
         suspend fun mac() = repo.load().nodes.single { it.node_id == "demo-mac" }
@@ -113,7 +113,7 @@ class AgentConfigurationTest {
             val agent = requireNotNull(node.externalAgent(engine))
             val catalog = agentCatalog(node, agent)
             val model = if (engine == "kimi") "default" else "auto"
-            assertEquals(EffectiveAgentConfig(model, ""), effectiveAgentConfig(catalog, agent.copy(thinking = "high")))
+            assertEquals(EffectiveAgentConfig(model, "high"), effectiveAgentConfig(catalog, agent.copy(thinking = "high")))
             assertFalse(validAgentSelection(catalog, model, "high"))
             assertTrue(validAgentSelection(catalog, model, ""))
             repo.configureAgent(node, agent, model, "")
@@ -151,6 +151,41 @@ class AgentConfigurationTest {
         assertNull(json("id" to "w", "thinking" to null).decode<Worker>().thinking)
     }
 
+    @Test fun declaredThinkingIsModelLocalAndUnknownLabelsRemainDistinct() {
+        val levels = listOf("medium", "low", "high", "xhigh", "max", "ultra", "persistent", "new_v1", "new_v2")
+        val invalid = listOf("x y", "-flag", "upperCase", "x\n", "é", "a".repeat(33))
+        val models = listOf(ModelCapability("first", supported_thinking_levels = levels + invalid + levels),
+            ModelCapability("second", supported_thinking_levels = (0..32).map { "x" + it }))
+        val catalog = AgentModelCatalog(models.map { it.id }, "first", models, "medium")
+        assertEquals(levels, supportedThinking(catalog, "first", true).map { it.first })
+        assertEquals(32, supportedThinking(catalog, "second", true).size)
+        assertEquals(listOf("超高", "持续", "new_v1", "new_v2"), levels.takeLast(4).map { thinkingLabel(it, false) })
+        assertTrue(validAgentSelection(catalog, "first", "persistent"))
+        assertFalse(validAgentSelection(catalog, "second", "persistent"))
+        assertFalse(validAgentSelection(catalog, "second", "x32"))
+        invalid.forEach { assertFalse(validAgentSelection(catalog, "first", it)) }
+        assertEquals("retired", effectiveThinking(catalog, "first", "retired"))
+    }
+
+    @Test fun staleApprovalRequiresNewCardBeforeLaunching() = runBlocking {
+        val repo = Repository(RecordingEndpoint(), "preview")
+        val mac = repo.load().nodes.single { it.node_id == "demo-mac" }
+        val session = repo.createConversation("bot-1")
+        repo.chat("bot-1", "Run a check", session.id, true, selectedAgent(repo.load().agents, "demo-mac:codex"))
+        val old = repo.conversationMessages(session.id).last()
+        assertEquals("codex", old.execution_route?.engine)
+        repo.configureAgent(mac, requireNotNull(mac.externalAgent("codex")), "gpt-5.4", "xhigh")
+        val count = repo.load().workers.size
+        val retry = repo.confirmExecution(session.id, old, ExecutionConfirmation(mac.node_id))
+        assertEquals("xhigh", retry?.thinking)
+        assertEquals(count, repo.load().workers.size)
+        val refreshed = repo.conversationMessages(session.id)
+        assertEquals("expired", refreshed.single { it.id == old.id }.card_status)
+        assertNotEquals(old.id, refreshed.last().id)
+        assertNull(repo.confirmExecution(session.id, refreshed.last(), ExecutionConfirmation(mac.node_id)))
+        assertEquals(count + 1, repo.load().workers.size)
+    }
+
     @Test fun defaultWorkerUsesOnlyEnabledManualAgentsAndClearsWithExplicitNull() = runBlocking {
         val endpoint = RecordingEndpoint()
         val repo = Repository(endpoint, "test@preview")
@@ -165,11 +200,13 @@ class AgentConfigurationTest {
         repo.setDefaultWorker(node, "")
         assertEquals(Call("/api/v1/nodes/demo-mac", "PATCH", json("default_worker_engine" to null)), endpoint.lastWrite())
         assertNull(current().default_worker_engine)
+        assertNull(current().readyWorkerEngine)
         repo.setDefaultWorker(current(), "agy")
         val agy = current().agents.first { it.engine == "agy" }
         repo.saveAgent(node.node_id, agy.copy(enabled = false))
         node = current()
-        assertNull(node.default_worker_engine)
+        assertEquals("agy", node.default_worker_engine)
+        assertNull(node.readyWorkerEngine)
         assertFalse(node.defaultWorkerCandidates.any { it.engine == "agy" })
         assertTrue(runCatching { repo.setDefaultWorker(node, "agy") }.isFailure)
         repo.saveAgent(node.node_id, NodeAgent(engine = "claude", name = "Claude", model = "m", thinking = "low"))
@@ -274,7 +311,7 @@ class AgentConfigurationTest {
             json("confirm" to true, "node_id" to "demo-mac", "task_id" to message.decisionTaskId,
                 "activity_id" to message.id)), endpoint.lastWrite())
         assertEquals("agent_unavailable", route.status)
-        assertNull(route.engine)
+        assertEquals("codex", route.engine)
         assertNull(route.model)
         assertNull(route.thinking)
         val refreshed = repo.load().sessions.single { it.id == session.id }
@@ -284,6 +321,8 @@ class AgentConfigurationTest {
         assertNotEquals(message.id, refreshed.messages.last().id)
         repo.saveAgent(mac.node_id, codex.copy(model = "external/model", thinking = "off"))
         repo.setDefaultWorker(repo.load().nodes.single { it.node_id == mac.node_id }, "codex")
+        val retry = repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-mac"))
+        assertEquals("ready", retry?.status)
         assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last(), ExecutionConfirmation("demo-mac")))
         val final = repo.load()
         assertFalse(final.sessions.single { it.id == session.id }.needsYou)
@@ -303,6 +342,6 @@ class AgentConfigurationTest {
         assertEquals("demo-mac", endpoint.lastWrite().body!!.str("node_id"))
         val route = repo.conversationMessages(session.id).last().execution_route!!
         assertEquals("agent_unavailable", route.status)
-        assertNull(route.engine)
+        assertEquals("codex", route.engine)
     }
 }

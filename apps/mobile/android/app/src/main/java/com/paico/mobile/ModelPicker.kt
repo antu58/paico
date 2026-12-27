@@ -129,7 +129,7 @@ internal fun levelLabel(value: String, en: Boolean) = when (value) {
     "turbo" -> if (en) "Turbo" else "极速"
     "none" -> if (en) "None" else "无"
     "auto" -> if (en) "Auto" else "自动"
-    else -> thinkingLabel(value, en).takeUnless { it == "—" } ?: if (en) "Other" else "其他"
+    else -> thinkingLabel(value, en)
 }
 
 internal data class EffectiveModel(
@@ -154,6 +154,7 @@ internal fun levelText(value: String?, levels: List<String>?, fallback: String, 
     levels?.isEmpty() == true && (fallback == "off" || value == null || value == fallback) -> levelLabel(fallback, en)
     value.isNullOrBlank() -> if (en) "Unknown" else "未知"
     levels?.contains(value) == false -> if (en) "Unavailable" else "不可用"
+    fallback == "off" -> thinkingLabel(value, en)
     else -> levelLabel(value, en)
 }
 
@@ -216,7 +217,9 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
     key(client, host.id, host.deviceType, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false, host.deviceType), pai.chatModel, host.online, false,
-                deviceType = host.deviceType, pai = true, default = host.defaultChatModel, inherited = host.effectiveChatModel,
+                deviceType = host.deviceType, pai = true,
+                default = host.defaultChatModel.takeIf { physical(host.deviceType) },
+                inherited = host.effectiveChatModel.takeIf { physical(host.deviceType) },
                 effective = pai.effectiveChatModel, revision = host.revision, loading = !live,
                 failed = client.failed && !live, allowed = live && client.canEditModel(host, pai)) { value ->
                 try {
@@ -230,6 +233,7 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
             ModelDefaults(english, host.modelCatalog, host.defaultChatModel, host.defaultWorkerModel, host.online,
                 deviceType = host.deviceType, revision = host.revision, loading = !live, failed = client.failed && !live,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
+                selectedEngine = host.defaultWorkerEngine, needsSelection = host.workerSelectionRequired,
                 registrationEngines = host.registrationEngines,
                 register = if (!live || client.failed || client.sync.current == null) null else { choice, name ->
                     client.registerModel(host, choice, name).also { if (model.hosts === client) model.refreshHosts() }
@@ -249,29 +253,23 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
 internal fun ModelDefaults(
     english: Boolean, catalog: List<ModelOption>?, chat: ModelSelection?, worker: ModelSelection?, online: Boolean,
     revision: String = "", loading: Boolean = false, failed: Boolean = false,
-    allowChat: Boolean = false, allowWorker: Boolean = false,
-    effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
-    save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
-) = ModelDefaults(english, catalog, chat, worker, online, revision, loading, failed, allowChat, allowWorker,
-    effectiveChat, effectiveWorker, deviceType = "cloud", save = save)
-
-@Composable
-internal fun ModelDefaults(
-    english: Boolean, catalog: List<ModelOption>?, chat: ModelSelection?, worker: ModelSelection?, online: Boolean,
-    revision: String = "", loading: Boolean = false, failed: Boolean = false,
     allowChat: Boolean = true, allowWorker: Boolean = true,
     effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
     deviceType: String, registrationEngines: List<String> = emptyList(),
+    selectedEngine: String? = null, needsSelection: Boolean = false,
     register: (suspend (ModelSelection, String) -> ModelOption)? = null,
     save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
 ) {
     ProfileCard {
-        ModelRow(english, catalog?.forUse(false, deviceType), chat, online, false,
-            deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
-            save = save?.let { { choice -> it(false, requireNotNull(choice)) } })
-        ProfileDivider()
+        if (physical(deviceType)) {
+            ModelRow(english, catalog?.forUse(false, deviceType), chat, online, false,
+                deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
+                save = save?.let { { choice -> it(false, requireNotNull(choice)) } })
+            ProfileDivider()
+        }
         ModelRow(english, catalog?.forUse(true, deviceType), worker, online, true,
             deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
+            selectedEngine = selectedEngine?.takeIf { physical(deviceType) }, needsSelection = needsSelection,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
         if (deviceType == "desktop" && online && allowWorker && !loading && !failed && registrationEngines.isNotEmpty() && register != null) {
             ProfileDivider()
@@ -286,6 +284,7 @@ private fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
     deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
+    selectedEngine: String? = null, needsSelection: Boolean = false,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
     fun t(zh: String, english: String) = if (en) english else zh
@@ -296,13 +295,19 @@ private fun ModelRow(
         else -> t("默认对话", "Default chat")
     }
     val resolved = catalog.currentModel(value, effective, inherited, default)
-    val current = resolved?.value ?: value?.takeIf { options.option(it) != null }
+    val current = resolved?.value ?: value
     val item = options.option(current)
     val initial = current?.copy(
-        thinking = current.thinking.takeUnless { item?.thinking_levels?.isEmpty() == true },
+        thinking = current.thinking.takeUnless { it == "off" && item?.thinking_levels?.isEmpty() == true },
         speed = current.speed.takeUnless { it == "standard" && item?.speed_levels?.isEmpty() == true } ?: item?.initialSpeed())
     val empty = t("没有可用模型", "No models available")
+    val unavailable = t("不可用", "Unavailable")
+    val missing = initial != null && catalog != null && effective == null && item?.accepts(initial) != true
+    val shown = initial?.presentation(options, en, deviceType, resolved)
     val fallback = when {
+        selectedEngine != null -> listOfNotNull(agentLabel(selectedEngine),
+            unavailable.takeIf { catalog?.none { it.engine == selectedEngine } == true }).joinToString(" · ")
+        needsSelection -> t("请选择", "Choose")
         catalog?.isEmpty() == true -> empty
         value != null || default != null -> t("不可用", "Unavailable")
         else -> t("未设置", "Not set")
@@ -311,7 +316,7 @@ private fun ModelRow(
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved), fallback)
+        ModelValue(title, if (missing && shown != null) shown.copy(title = shown.title + " · " + unavailable, fast = false) else shown, fallback)
     }
     if (!open) return
     val original = remember { initial }
@@ -319,6 +324,8 @@ private fun ModelRow(
     val version = remember { revision }
     val initialOptions = remember { catalog }
     var draft by remember { mutableStateOf(initial) }
+    var reset by remember { mutableStateOf(false) }
+    val resetLabel = if (physical(deviceType)) t("跟随设备默认", "Use device default") else t("跟随平台默认", "Use platform default")
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
@@ -334,15 +341,14 @@ private fun ModelRow(
         loading -> if (catalog == null) t("正在加载…", "Loading…") else null
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
-        catalog?.isEmpty() == true -> empty
         !allowed || error == 403 -> t("没有修改权限", "You can’t edit this setting")
         version != revision || value != saved || initial != original || initialOptions != catalog || error in listOf(409, 412) ->
             t("设置已变化，请重新打开", "Settings changed. Reopen to continue.")
-        catalog == null -> t("无法加载模型", "Couldn’t load models")
         save == null -> t("暂时无法保存", "Saving unavailable")
         else -> null
     }
-    val enabled = !busy && !loading && valid && selected != original && blocked == null
+    val canReset = pai && saved != null && !loading && !busy && blocked == null
+    val enabled = if (reset) canReset else !busy && !loading && valid && selected != original && blocked == null
     ModalBottomSheet(onDismissRequest = { if (!busy) open = false }, sheetGesturesEnabled = !busy,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = linear.floating, tonalElevation = 0.dp) {
@@ -351,11 +357,11 @@ private fun ModelRow(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, color = linear.ink, style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                if (options.isNotEmpty() || selected != null) {
+                if (!reset && options.isNotEmpty()) {
                     val agents = options.mapNotNull { it.agentId }.distinct()
                     val groups = options.filter { it.agentId == agent }.groupBy { it.provider }
                     ModelField(t("智能体", "Agent"), "agent", agent, agents, null, !busy,
-                        { agentLabel(it) ?: it }, mark = { engineMark(it) }) {
+                        { agentLabel(it) ?: it }, mark = ::engineMark, description = ::agentLabel) {
                         if (it != agent) { agent = it; draft = null }
                     }
                     ModelField(t("模型", "Model"), "name", active, groups.values.flatten(),
@@ -382,12 +388,18 @@ private fun ModelRow(
                 }
                 val hint = blocked ?: when {
                     error != null -> t("保存失败，请重试", "Couldn’t save. Try again.")
+                    reset -> resetLabel
+                    catalog == null -> t("无法加载模型", "Couldn’t load models")
+                    options.isEmpty() -> if (selected == null) empty else selected.model + " · " + unavailable
                     original != null && original == selected && !valid ->
                         t("当前选择不可用，请重新选择", "This selection is unavailable. Choose again.")
                     else -> null
                 }
                 if (hint != null) Text(hint, Modifier.padding(vertical = 8.dp), color = linear.secondary,
                     style = MaterialTheme.typography.bodySmall)
+                if (canReset) LinearTextButton({ error = null; reset = !reset }, Modifier.testTag("model-reset")) {
+                    Text(if (reset) t("保留当前选择", "Keep current choice") else resetLabel)
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LinearTextButton({ open = false }, Modifier.heightIn(min = 48.dp), enabled = !busy) {
@@ -399,7 +411,7 @@ private fun ModelRow(
                     busy = true
                     scope.launch {
                         try {
-                            save(selected)
+                            save(if (reset) null else requireNotNull(selected))
                             coroutineContext.ensureActive()
                             open = false
                         } catch (e: CancellationException) {
@@ -419,8 +431,13 @@ private fun ModelRow(
 @Composable
 internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelection, enabled: Boolean, change: (ModelSelection) -> Unit) {
     if (active.thinking_levels.isNotEmpty()) ModelField(if (en) "Thinking" else "思考强度", "thinking", selected.thinking, active.thinking_levels,
-        levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { levelLabel(it, en) }) {
+        levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { thinkingLabel(it, en) }) {
         change(selected.copy(thinking = it))
+    } else if (selected.thinking != null) LinearTextButton({ change(selected.copy(thinking = null)) }, enabled = enabled) {
+        Text(if (en) "Use model default" else "使用模型默认值")
+    }
+    if ("fast" !in active.speed_levels && selected.speed == "fast") LinearTextButton({ change(selected.copy(speed = null)) }, enabled = enabled) {
+        Text(if (en) "Use standard speed" else "改用标准")
     }
     if ("fast" in active.speed_levels) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(if (en) "Fast mode" else "快速模式", Modifier.weight(1f))

@@ -204,9 +204,9 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             throw ApiFailure(409)
         require(host.online && canEditModel(host, pai))
         require(host.deviceType != "cloud" || value?.engine == null)
-        val options = requireNotNull(host.modelCatalog).forUse(false, host.deviceType)
         val model = value?.let { choice ->
-            require(options.singleOrNull { it.accepts(choice) } != null)
+            val options = requireNotNull(host.modelCatalog).forUse(false, host.deviceType)
+            require(choice.permission == null && options.singleOrNull { it.accepts(choice) } != null)
             choice.wire()
         }
         val saved = (endpoint as AuthClient).saveHostChat(pai, host.revision, json("chat_model" to model))

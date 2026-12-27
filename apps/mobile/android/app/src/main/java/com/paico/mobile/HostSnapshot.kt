@@ -42,7 +42,7 @@ internal data class HostNode(
     val defaultWorkerModel: ModelSelection? = null, val managedModels: Boolean = false,
     val cloud: Boolean = deviceType == "cloud", val readyForBots: Boolean? = null,
     val configuredAgent: Boolean? = null, val effectiveChatModel: EffectiveModel? = null,
-    val effectiveWorkerModel: EffectiveModel? = null
+    val effectiveWorkerModel: EffectiveModel? = null, val workerSelectionRequired: Boolean = false
 ) {
     val hasAgent get() = cloud || (configuredAgent ?: agents.any { it.enabled && it.ready &&
         it.authStatus in setOf("authenticated", "not_required") })
@@ -69,7 +69,7 @@ internal data class HostChat(val engine: String, val model: String, val thinking
         if (model.isEmpty()) return thinking.isEmpty()
         val entry = host.probes.single { it.engine == engine }.models.singleOrNull { it.id == model } ?: return false
         val levels = entry.supported_thinking_levels
-        return if (levels.isEmpty()) thinking.isEmpty() else thinking in levels && thinkingLabel(thinking, true) != "—"
+        return if (levels.isEmpty()) thinking.isEmpty() else thinking in declaredLevels(levels)
     }
 
     fun summary(host: HostNode, english: Boolean): String {
@@ -162,7 +162,7 @@ private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
 }
 
 internal fun JsonObject.modelOption() = ModelOption(text("provider"), optional("provider_label").orEmpty(),
-    text("model"), optional("model_label").orEmpty(), ids("thinking_levels"),
+    text("model"), optional("model_label").orEmpty(), declaredLevels(ids("thinking_levels")),
     if (has("speed_levels") && ids("speed_levels").any { modelSpeed(it) == "fast" }) listOf("standard", "fast") else emptyList(),
     flag("supports_chat"), flag("supports_worker"), optional("engine"), optional("thinking"), modelSpeed(optional("speed")),
     allows("custom_provider"), get("permissions")?.asJsonArray?.map {
@@ -225,7 +225,7 @@ private fun JsonObject.hostNode(): HostNode {
         if (has("ready_for_bots")) flag("ready_for_bots") else null,
         if (has("has_configured_agent")) flag("has_configured_agent") else null,
         if (caps != null) effectiveModel("effective_chat_model") else null,
-        if (caps != null) effectiveModel("effective_worker_model") else null).also { node ->
+        if (caps != null) effectiveModel("effective_worker_model") else null, allows("worker_selection_required")).also { node ->
         if (type == "cloud") require(node.modelCatalog.orEmpty().none { it.engine != null } &&
             node.defaultChatModel?.engine == null && node.defaultWorkerModel?.engine == null)
     }
