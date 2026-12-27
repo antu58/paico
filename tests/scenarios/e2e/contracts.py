@@ -37,9 +37,26 @@ def output(*args, env=None):
     return sp.check_output(args, cwd=ROOT, env=env, stderr=sp.DEVNULL, text=True, timeout=90).strip()
 
 
-def export(src, sha, files):
+def export(src, sha, files, result):
     src.mkdir()
-    with sp.Popen(['git', 'archive', sha, *files.split()], cwd=ROOT, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
+    env = os.environ | {'GIT_NO_LAZY_FETCH': '1'}
+    if 'merge_with' in result:
+        # Keep the synthetic tree objects outside the shared repository, even on conflicts.
+        objects = src.parent / 'objects'
+        objects.mkdir()
+        env.update(GIT_OBJECT_DIRECTORY=str(objects),
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=output('git', 'rev-parse', '--path-format=absolute',
+                                                         '--git-path', 'objects'))
+        try:
+            sha = output('git', 'merge-tree', '--write-tree', '--no-messages', sha, result['merge_with'], env=env)
+        except sp.CalledProcessError:
+            print('BLOCKED 两个提交无法直接合并，未执行候选代码')
+            raise
+        if not re.fullmatch('[a-f0-9]{40}', sha):
+            raise OSError
+        result['tree'] = sha
+    with sp.Popen(['git', 'archive', sha, *files.split()], cwd=ROOT, env=env,
+                  stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
         with tarfile.open(fileobj=proc.stdout, mode='r|') as archive:
             archive.extractall(src, filter='data')
         if proc.wait():
@@ -51,7 +68,7 @@ def run_server(tmp, sha, selected, containers, result):
             'docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}').startswith('unix://'):
         raise OSError
     src = tmp / 'src'
-    export(src, sha, 'go.mod go.sum server node-runner packages third_party runtime tests/fixtures skills deploy/events')
+    export(src, sha, 'go.mod go.sum server node-runner packages third_party runtime tests/fixtures skills deploy/events', result)
     for scenes, name in [({'S01', 'revision'}, 'owner_canvas'), ({'S02', 'S03'}, 'pai_receipt')]:
         if scenes.intersection(selected):
             test = Path('server') / (name + '_test.go')
@@ -146,13 +163,15 @@ def main(args):
     selection.add_argument('--scene', '--case', dest='case', action='append', choices=CONTRACTS)
     selection.add_argument('--all', action='store_true')
     parser.add_argument('--ref', default='HEAD', help='当前提交或 8 至 40 位本地提交号')
+    parser.add_argument('--merge-with', help='在临时对象库试合一个本地候选提交，不切换分支')
     parser.add_argument('--web', action='store_true', help='仅 S08，离线构建 Web 并比较有无后台作业的等待画面')
     opts = parser.parse_args(args)
     selected = opts.case or list(CONTRACTS)
     if opts.web and selected != ['S08']:
         parser.error('--web 仅支持 --scene S08')
-    if not re.fullmatch('HEAD|[a-fA-F0-9]{8,40}', opts.ref) or len(selected) != len(set(selected)):
-        parser.error('指定单一本地提交，场景不可重复')
+    if (not re.fullmatch('HEAD|[a-fA-F0-9]{8,40}', opts.ref) or len(selected) != len(set(selected))
+            or opts.merge_with is not None and not re.fullmatch('[a-fA-F0-9]{8,40}', opts.merge_with)):
+        parser.error('需本地提交号，场景不可重复')
     folder = Path(os.getenv('RUN_DIR', ''))
     if (folder.resolve() != folder or ROOT / 'tests/.runs' not in folder.parents
             or not any((p / '.engineering-test-active').is_file() for p in (folder, folder.parent))):
@@ -164,11 +183,13 @@ def main(args):
         if os.getenv('PAICO_E2E_ISOLATED') != '1' or os.getenv('PAICO_E2E_AUTH_FILE'):
             raise OSError
         result['revision'] = output('git', 'rev-parse', '--verify', opts.ref + '^{commit}')
+        if opts.merge_with:
+            result['merge_with'] = output('git', 'rev-parse', '--verify', opts.merge_with + '^{commit}')
         with tempfile.TemporaryDirectory(dir='/tmp', prefix='paperboat-local-') as path:
             tmp = Path(path).resolve()
             if opts.web:
                 from waiting import replay
-                export(tmp / 'src', result['revision'], 'apps/web packages')
+                export(tmp / 'src', result['revision'], 'apps/web packages', result)
                 status = replay(tmp, output('npm', 'config', 'get', 'cache'), result)
             else:
                 status = run_server(tmp, result['revision'], selected, handles, result)

@@ -46,6 +46,7 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03 --ref e2f978ef
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S13 --scene S14
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene revision --scene S02 --scene cleanup --merge-with "$CANDIDATE_SHA"
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --all
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S08 --ref e2f978ef
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S08
@@ -60,6 +61,8 @@ S05 的[超时回执](e2e/testdata/paperboat_test.go)在临时导出副本通过
 S02、S03 共用[发起派的回执上下文反例](../../server/pai_receipt_test.go)。在委托前后插入无关轮次，用真实宿主授权检查交接双方分别拿到什么。只有发起派能在处理回执时恢复本轮主人要求，敏感原文不得恢复。记录测试文件摘要，避免把拿到原要求和模型最终照做混为一谈。
 
 S01 的[连续改稿反例](../../server/owner_canvas_test.go)可单独用 `--local --scene revision` 检查。下一轮主人只说改哪里，作品编号和当前版本必须能从授权输入找到，原 HTML 必须能按需分段读取并提交下一版。其他话题、敏感输入和过期编号均拒绝。此子集不需要候选分支的独立画布入口，完整 S01 仍检查该入口与真实样板操作。
+
+可选的 `--merge-with` 接受本地候选提交号。先用 `--ref "$CANDIDATE_SHA"` 单测候选，再用 `--merge-with "$CANDIDATE_SHA"` 测当前提交加候选的组合。合成对象只写入临时目录，记录两边提交与合并树编号，冲突则返回 `BLOCKED`。这不改变任何工作树、索引或分支。各候选单独通过不能证明它们合在一起也通过。
 
 ## 证据与复验
 

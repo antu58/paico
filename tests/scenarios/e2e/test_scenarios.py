@@ -17,6 +17,13 @@ from shared.api_common import Blocked, Check, Partial, require, uid
 
 
 class Selection(unittest.TestCase):
+    def test_no_ref_expressions_or_remote_inputs_for_trial_merge(self):
+        with patch('contracts.output') as run, contextlib.redirect_stderr(io.StringIO()):
+            for candidate in ('HEAD', '../branch', 'abc', 'f' * 41, 'HEAD~1', 'a1234567:server'):
+                with self.assertRaises(SystemExit):
+                    verify.main(['--local', '--scene', 'revision', '--merge-with', candidate])
+            run.assert_not_called()
+
     def test_preview_and_invalid_arguments_never_authorize(self):
         with patch.object(verify, 'authorize') as auth, contextlib.redirect_stderr(io.StringIO()):
             for args in ('--list', '--dry-run --all'):
