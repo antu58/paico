@@ -345,3 +345,14 @@ test('a burst preserves first and final text without emitting every prefix', t =
   assert.equal(rows.at(-1).type, 'finish');
   assert.ok(rows.length < 12, 'every growing prefix was serialized');
 });
+
+test('Pi web contracts are direct only when granted, with no native file or clone tools', t=>{
+  for(const name of ['web_search','fetch_content']){
+    const opts=fixture(t,`if(prompt.results.length)end("done");else if(Object.keys(prompt.contracts).join() === '${name}')end(JSON.stringify({tool:'${name}',args:{${name==='web_search'?'query':'url'}:'example'}}));`,[name]);
+    const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n'});
+    assert.equal(r.status,0,r.stdout);
+    assert.equal(JSON.parse(r.stdout.split('\n')[0]).tool,name);
+    const denied=spawnSync(process.execPath,[adapter],fixture(t,`end(JSON.stringify({tool:'${name}',args:{}}))`));
+    assert.equal(JSON.parse(denied.stdout).code,'CLI_INVALID_TOOL');
+  }
+});

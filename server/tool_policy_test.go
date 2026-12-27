@@ -30,7 +30,7 @@ func TestToolPolicyHostProjection(t *testing.T) {
 			t.Errorf("%s has no policy grant for %s", name, backend)
 		}
 		switch backend {
-		case "read_memory_index", "remember_fact", "forget_fact", "list_mcp_actions", "call_mcp_tool",
+		case "web_search", "fetch_content", "read_memory_index", "remember_fact", "forget_fact", "list_mcp_actions", "call_mcp_tool",
 			"lookup_nodes", "lookup_bots", "list_tasks", "create_pai":
 			// Native routes do not use the generic action envelope.
 		default:
@@ -112,5 +112,26 @@ func TestToolGrantCeiling(t *testing.T) {
 				t.Fatal("duplicate operation")
 			}
 		})
+	}
+}
+
+func TestPiWebPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		origin, mode       string
+		scheduled, allowed bool
+	}{
+		{originOwner, "direct", false, true}, {originSchedule, "continuation", true, true},
+		{originSchedule, "", true, false}, {originIM, "ingress", false, false}, {originWebhook, "direct", false, false}, {originMemory, "", false, false},
+	} {
+		c := callContext{Permission: "plain_chat", Session: id(), Turn: id(), RootOrigin: tc.origin, WorkspaceWriteMode: tc.mode, Scheduled: tc.scheduled}
+		for _, ready := range []bool{true, false} {
+			hints := map[string]any{"pi_web_access": ready}
+			c.issueTools(hints)
+			for _, name := range []string{"web_search", "fetch_content"} {
+				if slices.Contains(hints["allowed_tools"].([]string), name) != (tc.allowed && ready) {
+					t.Errorf("%s ready=%v %s", tc.origin, ready, name)
+				}
+			}
+		}
 	}
 }

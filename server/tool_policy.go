@@ -8,7 +8,7 @@ import (
 
 // Snapshot volatile facts at issue time. A callback can lose, not gain, tools.
 type toolFacts struct {
-	connectors, received, topics, main bool
+	connectors, received, topics, main, pi bool
 }
 
 type toolRule struct {
@@ -34,6 +34,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	}
 	return []toolRule{
 		memory, cancel,
+		{p.internal && f.pi, false, []string{"web_search", "fetch_content"}},
 		{p.direct, false, []string{"save_secret", "read_context", "publish_canvas"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic", "manage_topics"}},
 		{p.direct && f.main, false, []string{"suggest_topic_split"}},
@@ -57,7 +58,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 
 func (c *callContext) issueTools(payload map[string]any) {
 	c.mcpResults = new(sync.Map)
-	c.Tools = &toolFacts{connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
+	c.Tools = &toolFacts{pi: payload["pi_web_access"] == true, connectors: payload["has_connectors"] == true, received: payload["has_received_collaborations"] == true,
 		topics: payload["internal_chat"] == true, main: payload["is_main"] == true}
 	names := []string{}
 	for _, rule := range policyMatrix(*c, *c.Tools) {

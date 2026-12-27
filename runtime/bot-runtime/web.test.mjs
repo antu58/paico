@@ -12,7 +12,7 @@ import { discovery } from "./mcp.fixture.mjs";
 import webExtension, { proxyEnv, webConfig } from "./web/extension.mjs";
 import { publicFetch, publicURL } from "./web/network.mjs";
 
-const internal=["127.0.0.1:8090","127.1","2130706433","0x7f000001","[::1]","[::ffff:127.0.0.1]",
+const internal=["127.0.0.1:8090","127.255.0.3","127.1","168.63.129.16","2130706433","0x7f000001","[::1]","[::ffff:127.0.0.1]",
   "[64:ff9b::a00:1]","[fc00::1]","[fe80::1]","localhost.","x.localhost","10.0.0.1","172.16.0.1",
   "172.31.255.255","192.168.31.151","169.254.169.254","100.64.0.1","skiff-server:8080","identity-provider",
   "gateway","postgres","redis","skiff-bot-runtime","host.docker.internal"];
@@ -90,7 +90,7 @@ test("sandboxed Pi: proxy pins public IP, redirects cannot reach MCP, cache is t
       const raw=chunk.toString(),path=raw.split(" ")[1];
       assert.doesNotMatch(raw,/authorization:|cookie:|fixture-private/i);
       paths.push(path);
-      if(path==="/redirect")return socket.end("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\nContent-Length: 0\r\n\r\n");
+      if(path==="/redirect"||path==="/metadata")return socket.end("HTTP/1.1 302 Found\r\nLocation: http://"+(path==="/redirect"?"127.0.0.1":"169.254.169.254")+"/\r\nContent-Length: 0\r\n\r\n");
       const html="<article><h1>Public article</h1><p>"+"A public article about testing cached results. ".repeat(40)+"</p></article>";
       socket.end("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: "+html.length+"\r\n\r\n"+html);
     });
@@ -123,7 +123,10 @@ test("sandboxed Pi: proxy pins public IP, redirects cannot reach MCP, cache is t
     }else if(calls.length===3){
       assert.match(last.content,/testing cached results/);
       delta=invoke("fetch_content",{url:origin+"/redirect"});
-    }else if(calls.length===5)delta=invoke("get_search_content",{responseId,urlIndex:0});
+    }else if(calls.length===4){
+      assert.match(last.content,/blocked or unavailable/);
+      delta=invoke("fetch_content",{url:origin+"/metadata"});
+    }else if(calls.length===6)delta=invoke("get_search_content",{responseId,urlIndex:0});
     else{
       assert.match(last.content,/blocked or unavailable/);
       delta={content:"OK"};
@@ -164,7 +167,7 @@ test("sandboxed Pi: proxy pins public IP, redirects cannot reach MCP, cache is t
     if(!turn)assert.ok((await readdir(join(web,"cache"))).includes("web-search-cache"));
     await rm(join(home,"agent"),{recursive:true});
   }
-  assert.equal(calls.length,6);
-  assert.deepEqual(paths,["/probe","/article","/redirect"]);
+  assert.equal(calls.length,7);
+  assert.deepEqual(paths,["/probe","/article","/redirect","/metadata"]);
   assert.deepEqual(tunnels,paths.map(()=>ip+":80"));
 });

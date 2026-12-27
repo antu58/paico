@@ -58,11 +58,13 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 受限聊天仅使用已就绪且通过能力探测的托管 CLI。对话最低版本为 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。体检与启动对话时都核对实际可执行文件的版本和必需参数。探测失败或缺少参数时不声明 `supports_chat`，不影响已就绪的任务执行，也不改用 PATH 或别的引擎。
 
+Pi 的联网插件随宿主交付。独立 Server 用 Node 24 在 `runtime/bot-runtime` 运行 `npm ci --include=dev --ignore-scripts` 和 `node bundle-web.mjs "$STAGE/runtime/bot-runtime/web"`，连同同版宿主脚本、`actions/catalog.json` 部署到只读目录。新装、升级、回退或已有槽位下次启动均从这里挂载，无需联网安装，不写现有个人配置。低于最低版本须先升级 Pi。节点注册按实际加载结果上报 `pi_web_access`，缺包时不授予联网能力，修复同版套件后重连。离线时搜索和读取返回不可用，不影响其他工具。
+
 Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重验。受限对话按需启动 RPC，单个节点进程最多保留两个热进程，优先回收最久未用的空闲进程。默认空闲 12 分钟，可用 `PAICO_PI_IDLE_TTL` 设置正时长（如 `10m`）。按账号、派派、会话、权限、模型档位与工作区隔离；取消、失败或撤权即销毁。复用进程不复用对话记录，每个独立上下文只注入一份获准的当前记忆热页和固定规则。
 
 [设备双默认与派派选模](../server/README.md#设备与派派选模)固定引擎、供应商和模型。Pi 用隔离的 `PI_CODING_AGENT_DIR` 读取已登录模型，`--list-models` 与只读 RPC 的 `thinkingLevelMap` 共同决定思考档位；对话和任务均传 `--provider`、`--model` 及可选 `--thinking`。OpenCode 只列本机已连接供应商的 `provider/model`，有明确变体才传 `#variant`。Codex 只按模型目录中声明的档位传 `model_reasoning_effort` 和 `service_tier`，不把“标准”拼成未经支持的 CLI 参数。
 
-Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 禁用工具与扩展。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。
+Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 对话禁用原生工具和扩展发现，通过宿主调用获准的联网工具。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。
 
 本机控制通道使用 `files` 请求与 `SKIFF_FILES` 回包，只接受 `select`、`check` 和 `reveal`。选择绑定文件身份，不授权父目录。定位票据限 15 秒内使用一次。
 
@@ -92,7 +94,7 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 
 | 工具 | 登录与模型 | 任务执行 |
 | --- | --- | --- |
-| [Pi Agent](https://github.com/earendil-works/pi) · `pi-agent` | 输入 `/login deepseek`，选择 API Key，再用 `/model` 选 DeepSeek 模型。其他提供商可用 OAuth；自定义兼容端点见 [models.json](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)，目录 `.pi/agent/`。 | `--mode json --print`，仅启用 read、edit、write、grep、find、ls，禁用扩展、MCP 和项目配置。无原生路径沙箱。与云端 `pi` 不共用凭据或适配器。 |
+| [Pi Agent](https://github.com/earendil-works/pi) · `pi-agent` | 输入 `/login deepseek`，选择 API Key，再用 `/model` 选 DeepSeek 模型。其他提供商可用 OAuth；自定义兼容端点见 [models.json](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md)，目录 `.pi/agent/`。 | `--mode json --print`，保留 read、edit、write、bash、grep、find、ls，额外挂载受控联网扩展，禁用自动发现、MCP 和项目指令。无原生路径沙箱。与云端 `pi` 不共用凭据或适配器。 |
 | [OpenCode](https://github.com/anomalyco/opencode) · `opencode` | 托管终端打开 `auth login`，选择 DeepSeek 和 API Key，按提示保存；支持 OAuth 的提供商可改选 OAuth。在 `.config/opencode/opencode.json` 将 `model` 设为实际可用的 `deepseek/<模型 ID>`。自建端点按[官方提供商配置](https://opencode.ai/docs/providers/)填写 `providers`，凭据由登录命令保存至 `.local/share/opencode/`，不用系统后台服务。 | `run --standalone --format json`，不传 `--auto`。权限规则不是系统沙箱。 |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) · `qwen` | `/auth` 选择订阅账号或 API Key；体检读取 `.qwen/settings.json` 的认证选择和本地密钥，或相应 OAuth 文件。 | `--safe-mode --approval-mode default`，macOS 显式 `--sandbox sandbox-exec`，其他系统不自动运行容器。 |
 | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | 2.11.0 起使用 `-p --stdin --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |

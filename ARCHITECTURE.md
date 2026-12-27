@@ -74,7 +74,7 @@
 | 原设计设想 | 以 CLI 功能开关的探测结果判断模型看不到原生工具。 |
 | 真实代价 | Codex 0.180.0 的模型预设仍在 `additional_tools` 声明执行与协作工具，调用会中断对话。 |
 | 现行红线 | 对话按指定模型隔离工具配置，以实际模型请求验证可见工具，意外原生事件仍拒绝（铁律 1、3）。 |
-| 证据 | [带图回环](runtime/bot-runtime/host-images.test.mjs) |
+| 证据 | [带图回环](runtime/bot-runtime/host-images.test.mjs) · [#999 托管 Pi 联网实载、调用与回读](runtime/bot-runtime/managed-web.test.mjs) |
 | 编号与状态 | `AL-016 · Superseded` |
 | 原设计设想 | 用派工时的排队状态描述当前进度，靠任务描述传递对话里已看过的图片。 |
 | 真实代价 | 设备启动后仍回复排队，执行器收不到原图。 |

@@ -263,3 +263,35 @@ func TestPiPreferenceChange(t *testing.T) {
 		t.Fatal("old reply lost or process reused after changing model")
 	}
 }
+
+func TestPiWeb(t *testing.T) {
+	c, _ := piFixture(t)
+	c.web = c.openPiWeb(t.Context())
+	if c.web == nil {
+		t.Fatal("Pi web unavailable")
+	}
+	bad := c
+	bad.HostModule = filepath.Join(t.TempDir(), "host.mjs")
+	if bad.openPiWeb(t.Context()) != nil {
+		t.Fatal("reported missing web plugin as available")
+	}
+	home := c.toolbox.engine("pi-agent", c.toolbox.root).home
+	writeAgentFixture(t, home, ".pi/agent/settings.json", `{"packages":["existing"]}`, 0600)
+	for _, login := range []bool{true, false} {
+		args := []string{}
+		if !login {
+			args = executionArguments(protocol.Job{Engine: "pi-agent"}, engine{})
+		}
+		args, env := c.piWeb(args, nil)
+		if !strings.Contains(strings.Join(args, " "), "--extension "+filepath.Join(filepath.Dir(c.HostModule), "web", "device.mjs")) || !strings.Contains(strings.Join(env, " "), "PAICO_WEB_NODE="+c.HostNode) {
+			t.Fatal(args, env)
+		}
+		if !strings.Contains(strings.Join(args, " "), "web_search,fetch_content") {
+			t.Fatal(args)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".pi/agent/settings.json"))
+	if err != nil || string(data) != `{"packages":["existing"]}` {
+		t.Fatal("settings changed")
+	}
+}

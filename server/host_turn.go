@@ -269,6 +269,7 @@ func (a *app) startHost(j *foregroundJob) {
 		if pass.direct && hints["internal_chat"] == true && hints["is_main"] != true {
 			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
 		}
+		hints["pi_web_access"] = x.n.piWebAccess && (data.Engine == "pi-agent" || data.Engine == protocol.ManagedEngine)
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		if slices.Contains(data.AllowedTools, "remember_fact") {

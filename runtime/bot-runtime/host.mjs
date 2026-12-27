@@ -498,7 +498,7 @@ async function run({executable,script,turn,memory,codex}){
   const pi=turn.engine==='pi-agent';
   const core={};
   if(pi){
-    for(const name of ['memory','memory.remember','memory.forget','suggest_topic_split'])
+    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
     if(contracts['resources.canvas']){
       const {description,required}=contracts['resources.canvas'];

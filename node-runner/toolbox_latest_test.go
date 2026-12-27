@@ -130,14 +130,14 @@ func TestManagedCLIPiChatCapabilities(t *testing.T) {
 	if err := os.Mkdir(b.engine("pi-agent", b.root).home, 0700); err != nil {
 		t.Fatal(err)
 	}
-	flags := "  --mode <mode>\n  --print, -p\n  --offline\n  --no-session\n  --no-tools, -nt\n  --no-extensions\n  --no-mcp\n  --no-skills\n  --no-prompt-templates\n  --no-context-files\n  --no-themes\n  --no-approve"
+	flags := "  --mode <mode>\n  --print, -p\n  --offline\n  --no-session\n  --no-tools, -nt\n  --extension, -e\n  --tools\n  --no-extensions\n  --no-mcp\n  --no-skills\n  --no-prompt-templates\n  --no-context-files\n  --no-themes\n  --no-approve"
 	for _, tc := range []struct {
 		version, help string
 		chat          bool
 	}{
 		{"1.11.0", flags, true}, {"1.12.1", flags, true},
 		{"2.0.0", strings.Replace(flags, "--no-tools,", "--no-tools-ui,", 1) + "\npi --no-tools", false},
-		{"1.12.2", strings.Replace(flags, "--no-mcp", "", 1), false}, {"1.12.2", "", false},
+		{"1.12.2", strings.Replace(flags, "--no-mcp", "", 1), false}, {"1.12.2", "", false}, {"1.12.2", strings.Replace(flags, "--extension,", "--extension-list,", 1), false},
 	} {
 		writeManagedFixture(t, b, "pi-agent", fmt.Sprintf(`#!/bin/sh
 case "$1" in

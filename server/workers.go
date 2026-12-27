@@ -33,6 +33,7 @@ type deviceUsage struct {
 type nodeConn struct {
 	seatID                string
 	resolveModels         bool
+	piWebAccess           bool
 	TrustedCloud          bool
 	host                  *hostLink
 	workerImages          bool
@@ -206,6 +207,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	n := &nodeConn{
 		name: firstConfigured(m.Name, nid),
 		ws:   ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
+		piWebAccess:           m.PiWebAccess,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		steerSupported:        m.WorkerSteerSupported,
 		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),

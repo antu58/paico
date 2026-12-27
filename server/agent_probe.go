@@ -75,6 +75,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 			case "ready", "update_available":
 				if input.Available && input.Runnable {
 					p.Status, p.Available = input.Status, true
+					p.PiWebAccess = p.Engine == "pi-agent" && p.SupportsChat && input.PiWebAccess
 				}
 			case "needs_login", "update_required":
 				p.Status = input.Status

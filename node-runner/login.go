@@ -83,7 +83,11 @@ func (d *deviceOperations) runLogin(ctx context.Context, input <-chan protocol.M
 		out.stream = matcher.Stream(&out)
 	}
 	defer clear(env)
-	err = runPTY(ctx, input, m.Rows, m.Cols, out.write, e.Executable, progressFirst(e.home, managedHome()), e.commandArgs(managedTools[m.Tool].login), env)
+	args := managedTools[m.Tool].login
+	if m.Tool == "pi-agent" {
+		args, env = d.config.piWeb(args, env)
+	}
+	err = runPTY(ctx, input, m.Rows, m.Cols, out.write, e.Executable, progressFirst(e.home, managedHome()), e.commandArgs(args), env)
 	if out.stream != nil && err == nil {
 		err = out.stream.Finish()
 	}

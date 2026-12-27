@@ -6,7 +6,7 @@ import { Agent, ProxyAgent, fetch, interceptors } from "undici";
 
 function checkAddress(address){
   const ip=ipaddr.parse(address);
-  if(ip.range()!=="unicast"||ip.kind()==="ipv6"&&!ip.match(ipaddr.parse("2000::"),3))
+  if(address==="168.63.129.16"||ip.range()!=="unicast"||ip.kind()==="ipv6"&&!ip.match(ipaddr.parse("2000::"),3))
     throw new Error("Blocked non-public address");
 }
 
@@ -31,9 +31,11 @@ export async function publicFetch(input,init={},resolve=lookup){
 
 export async function pinnedFetch(url,init,resolve=lookup){
   const uri=getProxyForUrl(url);
+  if(!resolve&&(!uri||url.protocol!=="https:"||url.port))throw new Error("Expected tenant HTTPS tunnel");
   const requestTls=isIP(url.hostname.replace(/^\[|\]$/g,""))?undefined:{servername:url.hostname};
   const agent=uri?new ProxyAgent({uri,proxyTunnel:true,requestTls}):new Agent();
-  const dispatcher=agent.compose(interceptors.dns({lookup(origin,_,done){
+  // Tenant containers have no DNS. Their guarded CONNECT broker checks all answers and dials the checked IP.
+  const dispatcher=!resolve ? agent : agent.compose(interceptors.dns({lookup(origin,_,done){
     resolve(origin.hostname.replace(/^\[|\]$/g,""),{all:true,order:"ipv4first"}).then(records=>{
       for(const {address} of records)checkAddress(address);
       return records;
