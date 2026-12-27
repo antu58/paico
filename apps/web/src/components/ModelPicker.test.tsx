@@ -633,3 +633,20 @@ it("unified cloud exposes only execution and never reads the old chat default",(
   expect(rows()[0].textContent).toContain("Default execution");
   expect(document.body.textContent).not.toContain("old-node");
 });
+
+it("does not mistake a reissued catalog entry for the previously authorized source", async()=>{
+  const write=vi.fn();
+  const value={provider:"one",model:"a",thinking:"high",speed:"standard"};
+  const catalog=[{...option,engine:undefined,agent:"pi-agent",thinking:"high"}];
+  act(()=>root.render(<DeviceModels {...props} device_type="cloud" managed_models model_catalog={catalog}
+    default_worker_model={value} effective_worker_model={null} onSave={write}/>));
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].textContent).toContain("Unavailable");
+  await click(rows()[0]);
+  expect(document.querySelector("dialog")?.textContent).toContain("Choose again");
+  expect(save().disabled).toBe(true);
+  pick(0,1);
+  pick(1,1);
+  await click(save());
+  expect(write).toHaveBeenCalledWith("worker",value,expect.any(AbortSignal));
+});

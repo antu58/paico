@@ -30,7 +30,9 @@ type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {devi
 type DeviceProps = Common & Pick<Device,"default_worker_model"> & {
   capabilities?:Device["capabilities"];
   effective_chat_model?:EffectiveModel;
-  effective_worker_model?:EffectiveModel;
+  // Explicit null means the saved source no longer resolves, even if its name was reused.
+  effective_worker_model?:EffectiveModel|null;
+  onResetWorker?:(signal:AbortSignal)=>Promise<void>;
   default_worker_engine?:string|null;
   worker_selection_required?:boolean;
   onSave?:DeviceSave;
@@ -82,7 +84,7 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
   </>;
 }
 
-export function DeviceModels({onSave,default_worker_model,default_worker_engine,worker_selection_required,capabilities,...props}:DeviceProps) {
+export function DeviceModels({onSave,onResetWorker,default_worker_model,default_worker_engine,worker_selection_required,capabilities,...props}:DeviceProps) {
   const cloud=props.device_type==="cloud";
   const chat=onSave && (!capabilities || capabilities.configure_chat);
   const worker=onSave && (!capabilities || (cloud ? capabilities.configure_chat : capabilities.configure_agents));
@@ -91,13 +93,14 @@ export function DeviceModels({onSave,default_worker_model,default_worker_engine,
       onSave={chat ? (value,signal)=>onSave("chat",value,signal) : undefined}/>}
     <ModelRow {...props} target="worker" value={default_worker_model} effective={props.effective_worker_model}
       selectedEngine={cloud ? null : default_worker_engine} needsSelection={worker_selection_required}
+      onReset={worker && default_worker_model ? onResetWorker : undefined}
       onSave={worker ? (value,signal)=>onSave("worker",value,signal) : undefined}/>
   </div>;
 }
 
 type RowProps = Common & {
   target:Target|"pai";
-  effective?:EffectiveModel;
+  effective?:EffectiveModel|null;
   value?:ModelSelection|null;
   selectedEngine?:string|null;
   needsSelection?:boolean;
@@ -159,18 +162,18 @@ function ModelRow(props:RowProps) {
   const item=current ? option(current,options) : undefined;
   const initial=current && (physical || managed && !current.engine) ? concrete(current,options) : undefined;
   const unavailable=zh?"不可用":"Unavailable";
-  const missing=initial && model_catalog && !props.effective && (!item ||
+  const missing=props.effective===null || initial && model_catalog && !props.effective && (!item ||
     initial.thinking && !item.thinking_levels.includes(initial.thinking) ||
     initial.permission && !item.permissions?.some(p=>p.key===initial.permission) ||
     initial.speed==="fast" && !item.speed_levels.includes("fast"));
-  const parts=initial && modelParts(initial,lang,item,props.effective,options);
+  const parts=initial && modelParts(initial,lang,item,props.effective ?? undefined,options);
   const engine=props.selectedEngine;
   const shown=parts ? [...Object.values(parts),missing && unavailable].filter(Boolean).join(" · ")
     : engine ? [agentName(engine,lang),model_catalog && !options.some(m=>m.engine===engine) && unavailable].filter(Boolean).join(" · ")
     : props.needsSelection ? (zh?"请选择":"Choose")
     : pai && model_catalog && !options.length ? (zh?"没有可用模型":"No models available") : (zh?"未设置":"Not set");
   const [open,setOpen]=useState<{scope:string;version:string}>();
-  const version=JSON.stringify([props.host_revision,value,initial,engine,props.needsSelection,model_catalog]);
+  const version=JSON.stringify([props.host_revision,value,initial,props.effective===null,engine,props.needsSelection,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[scope]);
   return <>
     <button type="button" className="model-row" aria-haspopup="dialog" title={shown} aria-label={title+": "+shown}
@@ -179,11 +182,11 @@ function ModelRow(props:RowProps) {
       {initial && parts ? <ModelValue value={initial} parts={parts} item={item} unavailable={missing ? unavailable : undefined}/> : <span>{shown}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
-    {open?.scope===scope && <ModelEditor {...props} physical={physical} conflict={open.version!==version} options={options} title={title} value={initial} close={()=>setOpen(undefined)}/>}
+    {open?.scope===scope && <ModelEditor {...props} physical={physical} conflict={open.version!==version} options={options} title={title} value={props.effective===null ? undefined : initial} close={()=>setOpen(undefined)}/>}
   </>;
 }
 
-function ModelEditor({target,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave,onReset}:RowProps & {
+function ModelEditor({target,effective,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave,onReset}:RowProps & {
   physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
 }) {
   const zh=lang==="zh";
@@ -213,6 +216,7 @@ function ModelEditor({target,physical,lang,online,conflict,pending:checking,titl
     : reset ? resetLabel
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
+    : effective===null && !draft ? (zh?"原来源不可用，请重新选择。":"Source unavailable. Choose again.")
     : draft && !model ? draft.model+" · "+(zh?"不可用，请重新选择。":"Unavailable. Choose again.")
     : draft?.speed && draft.speed!=="standard" && model && !model.speed_levels.includes(draft.speed)
       ? (zh?"当前速度不可用，请重新选择。":"Speed unavailable. Choose again.")
