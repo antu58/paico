@@ -103,7 +103,7 @@ func TestSessionWorkersUseWorkspaceProjection(t *testing.T) {
 		}
 	}
 	for index, row := range []json.RawMessage{
-		one(f.ctx, f.a.db, "SELECT "+chatSessionColumns+" FROM bot_sessions WHERE id=$1", f.origin),
+		one(f.ctx, f.a.db, chatSessionSelect+"WHERE id=$1", f.origin),
 		one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, message),
 	} {
 		var data map[string]json.RawMessage

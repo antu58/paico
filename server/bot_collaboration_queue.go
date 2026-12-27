@@ -32,6 +32,7 @@ func (d *collaborationDispatcher) signal() {
 
 type collaborationJob struct {
 	hostJob                                                 *foregroundJob
+	peers                                                   []map[string]any
 	ID, User, Collaboration, Kind, Body, Session, Bot, Turn string
 	Prompt, TargetTask                                      string
 	Actor                                                   actor
@@ -102,6 +103,8 @@ const runnableCollaborationTurns = ` FROM task_cards q
  AND b.deleting_at IS NULL AND b.deleted_at IS NULL
  AND NOT EXISTS(SELECT FROM task_cards dep WHERE dep.user_id=q.user_id AND dep.id=q.depends_on_id AND dep.status IN ('pending','running'))
  AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=q.user_id AND i.id=q.task_id AND i.epoch<>q.task_epoch)
+ AND NOT EXISTS(SELECT FROM device_receipt_peers p WHERE (p.user_id,p.receipt_id)=(q.user_id,q.id)
+   AND (p.execution_status IN ('pending','running') OR p.peer_status='pending' AND p.later))
  AND (q.grant_ref IS NULL OR EXISTS(SELECT FROM ` + executableIngress + ` g WHERE g.user_id=q.user_id AND g.grant_id=q.grant_ref)) AND ` + readyOccurrence
 
 // Count only actual model leases, including resumed receipt turns. Apply
@@ -156,6 +159,35 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		if preflight.code == "" {
 			preflight = d.app.recheckHost(ctx, t, candidate)
 		}
+		if j.WorkerID != "" {
+			// The last eligible receipt owns the lease. Consume its pending
+			// siblings atomically and leave each execution's outcome intact.
+			rows, err := t.QueryContext(ctx, `WITH consumed AS (
+                UPDATE task_cards c SET status=CASE WHEN $3='' THEN 'done' ELSE 'failed' END
+                FROM device_receipt_peers p WHERE (p.user_id,p.receipt_id)=($1,$2)
+                    AND (c.user_id,c.id)=(p.user_id,p.peer_id) AND c.status='pending'
+                RETURNING c.created_seq,c.reply_to_card_id,c.description,c.attachments,p.execution_status)
+            SELECT reply_to_card_id,description,attachments,execution_status FROM consumed ORDER BY created_seq`, user, j.ID, preflight.code)
+			must(err)
+			defer rows.Close()
+			for rows.Next() {
+				var activity, body, status string
+				var attachments json.RawMessage
+				must(rows.Scan(&activity, &body, &attachments, &status))
+				peer := map[string]any{"activity": activity, "status": status}
+				if len(attachments) > 2 {
+					peer["attachments"] = attachments
+				}
+				if status == "failed" {
+					failure := storedFailure(status, body)
+					peer["failure"] = failure
+					body = failure.Reason
+				}
+				peer["untrusted_device_output"] = d.app.receiptSafeText(body)
+				j.peers = append(j.peers, peer)
+			}
+			must(rows.Err())
+		}
 		// An offline card is terminal, never a pending retry on reconnect.
 		if preflight.code != "" {
 			changed(ctx, t, "UPDATE task_cards SET status='running',turn_id=$3 WHERE user_id=$1 AND id=$2 AND status='pending'", user, j.ID, candidate.turn)
@@ -187,6 +219,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		var event map[string]any
 		must(json.Unmarshal(mask.json(meta), &event))
 		event["source"] = "device_tool"
+		if len(j.peers) > 0 {
+			event["prior_device_results"] = mask.json(mustJSON(j.peers))
+		}
 		if j.Attachments != "" && j.Attachments != "[]" {
 			event["attachments"] = mask.json(json.RawMessage(j.Attachments))
 		}
@@ -313,7 +348,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		userLock(ctx, t, j.User)
 		if _, fromHost := runErr.(turnFailure); runErr == nil || fromHost {
 			h := j.hostJob.host
-			if !d.app.hostOwns(ctx, t, h.n, h.frame) || !h.live(ctx, t) {
+			if !h.live(ctx, t) {
 				return
 			}
 		}
@@ -365,6 +400,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		category := failureClass(runErr)
 		// Keep the sanitized source intact. Activity lists and chat previews
 		// have their own bounds; they must never become continuation input.
+		if j.From == "device" {
+			reply.Text = d.app.searchRedact(d.app.sourceMask(ctx, t, j.User).text(reply.Text))
+		}
 		summary := d.app.receiptSafeText(reply.Text)
 		// Keep intermediate summaries on their cards. Recheck the closure
 		// under the account lock before publishing the original, uncut reply.

@@ -51,8 +51,8 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 				wantStatus = "running"
 			}
 			f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL AND status=$2`, f.origin, wantStatus)
-			f.fact(`SELECT 1 FROM (SELECT `+chatSessionColumns+` FROM bot_sessions WHERE id=$1 OR id=$2) s WHERE id=$1 AND status=$3`, f.origin, target, wantStatus)
-			f.fact(`SELECT 1 FROM (SELECT `+chatSessionColumns+` FROM bot_sessions WHERE id=$1) s WHERE status='running'`, target)
+			f.fact(`SELECT 1 FROM (SELECT `+chatSessionColumns+chatSessionFrom+`WHERE id=$1 OR id=$2) s WHERE id=$1 AND status=$3`, f.origin, target, wantStatus)
+			f.fact(`SELECT 1 FROM (SELECT `+chatSessionColumns+chatSessionFrom+`WHERE id=$1) s WHERE status='running'`, target)
 			j, receiving := f.claim()
 			if j.Collaboration != key || d.claim(f.ctx) != nil {
 				t.Fatal("dependency ran before its prerequisite")

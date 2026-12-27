@@ -112,7 +112,7 @@ func TestConversationBatches(t *testing.T) {
 		} // Crossed pairs must fail even if both columns independently match.
 		session := row["id"]
 		changes.messageIDs[session] = []string{messages[k]}
-		f.a.chatStreams.start(nil, f.p.UserID, f.bots[0], session, turns[k])
+		f.a.chatStreams.start(nil, f.p.UserID, f.bots[0], session, turns[k], 1)
 		defer f.a.chatStreams.finish(f.p.UserID, session, turns[k], "canceled", "")
 	}
 	q := &readCounter{querier: f.a.db}

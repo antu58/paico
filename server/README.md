@@ -542,9 +542,12 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 **对话实时分片契约**
 
 - 支持实时回复的客户端在 SSE 请求加入 `X-Skiff-Notification-Features: chat-stream-v1`；旧连接仍只接收持久业务失效通知及原有临时事件。
-- 支持流式响应的外部 CLI 的真实助手文本分片统一经内部 NDJSON 接口送入业务服务；脱敏投影保留可能跨分片的凭据/路径前缀，替换式原生消息使用 snapshot，忽略工具和思考诊断；引擎未提供中间文本时只提交权威结果。分片在业务服务中约 60 ms 合批直接发布 Redis，不进入 outbox 或增量索引（数据库约束拒绝 `chat.stream.*` 写入 outbox）；不等待网络或慢客户端完成。广播仅面向同一 `user_id` 的订阅者；外部 Webhook 对话在终态脱敏后才展示权威回复。
-- `chat.stream.start` / `chat.stream.delta` / `chat.stream.snapshot` / `chat.stream.end` 的 `resource_type=session`、`resource_id=session_id`，payload 包含 `session_id`、`bot_id`、`turn_id`、单调 `seq`。`start` 序号 0；`delta` 含 `delta` 文本；`snapshot` 含 `text` 完整前缀；`end` 含 `status`（`completed` / `failed` / `canceled`）及落库助手消息 ID（如有）。终态由权威会话和落库消息接管；停止或打断时仅清除 canceled 轮次的临时前缀，由实际存在的 interrupted 助手消息接管。
-- `GET /api/v1/workspace/streams` 返回 `{streams:[{session_id,bot_id,turn_id,seq,text}]}`，只包含当前账号活跃且未被删除/重置的 turn，供 SSE 建连或序号缺口恢复前缀；客户端按 turn 与序号合并，不在本地消息历史重复保存临时气泡。会话的 `active_turn_id` 对齐活跃 turn，结束后及时释放临时状态。
+- 支持流式响应的外部 CLI 的真实助手文本分片统一经内部 NDJSON 接口送入业务服务；脱敏投影保留可能跨分片的凭据/路径前缀，替换式原生消息使用 snapshot，忽略工具和思考诊断；引擎未提供中间文本时只提交权威结果。首字立即唤醒发布器，其余分片在业务服务中约 60 ms 合批直接发布 Redis，不进入 outbox 或增量索引（数据库约束拒绝 `chat.stream.*` 写入 outbox）；不等待网络或慢客户端完成。广播仅面向同一 `user_id` 的订阅者；外部 Webhook 对话在终态脱敏后才展示权威回复。
+- `chat.stream.start` / `chat.stream.delta` / `chat.stream.snapshot` / `chat.stream.end` 的 `resource_type=session`、`resource_id=session_id`，payload 包含 `session_id`、`bot_id`、`turn_id`、`turn_revision`、单调 `seq`。`start` 序号 0；`delta` 含 `delta` 文本；`snapshot` 含 `text` 完整前缀；`end` 含 `status`（`completed` / `failed` / `canceled`）及落库助手消息 ID（如有）。终态由权威会话和落库消息接管；停止或打断时仅清除 canceled 轮次的临时前缀，由实际存在的 interrupted 助手消息接管。
+- `GET /api/v1/workspace/streams` 返回 `{streams:[{session_id,bot_id,turn_id,turn_revision,seq,text,started_at,waiting_ms?,thinking_ms?}]}`，只包含当前账号活跃且未被删除/重置的 turn，供 SSE 建连或序号缺口恢复前缀；客户端按 turn 与序号合并，不在本地消息历史重复保存临时气泡。会话的 `active_turn_id` 对齐活跃 turn，结束后及时释放临时状态。
+
+- 先比较同话题的 `turn_revision`，仅在相同 `turn_id` 内比较 `seq`。流式载荷和恢复快照带服务端 `started_at`，首字前 `waiting_ms` 为已等毫秒数，首字后 `thinking_ms` 固定。此值衡量公开首字等待，不返回内部推理。
+- 工作台直发的设备回执只合并同轮、同话题、同派派、同任务代次与同父卡的分工。各自原卡独立更新，最后一份结果到齐时认领一次续答。对话中断后，下一轮可参考未完成的上文，独立于已确认问答、记忆材料和设备授权。
 
 <a id="成员个人记忆保存轻提示"></a>
 

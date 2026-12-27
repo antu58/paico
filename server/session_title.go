@@ -37,7 +37,7 @@ func (a *app) titleHistory(ctx context.Context, user, session string) []json.Raw
 		JOIN bot_sessions s ON s.id=m.session_id
 		JOIN session_messages origin ON origin.session_id=s.id AND origin.id=coalesce(m.reply_to_message_id,m.id)
 		WHERE s.user_id=$1 AND s.id=$2 AND `+workbenchSession+` AND `+historyMessage+` AND `+ownerHistory+`
-		AND length(trim(m.content)) BETWEEN 1 AND 16384 ORDER BY m.created_at DESC,m.id DESC LIMIT 12`, user, session)
+		AND length(trim(m.content)) BETWEEN 1 AND 16384 ORDER BY m.position DESC LIMIT 12`, user, session)
 	must(err)
 	defer rows.Close()
 	var history []json.RawMessage

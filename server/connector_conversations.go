@@ -149,5 +149,5 @@ func (a *app) closeChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		closeSessionTx(ctx, t, p.UserID, session)
 	})
-	jsonOut(w, http.StatusOK, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session))
+	jsonOut(w, http.StatusOK, one(ctx, a.db, chatSessionSelect+`WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session))
 }

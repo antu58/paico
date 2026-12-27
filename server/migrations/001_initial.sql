@@ -436,6 +436,24 @@ CREATE INDEX card_branch ON task_cards(user_id,parent_id,status);
 CREATE INDEX card_budget ON task_cards(user_id,root_id);
 CREATE INDEX card_timeline ON task_cards(user_id,task_id,created_seq DESC);
 
+-- Only device callbacks issued together in one owner's turn share a wake.
+-- A later request on the same task remains independent, as does every grant.
+CREATE VIEW device_receipt_peers AS
+SELECT r.user_id,r.id AS receipt_id,peer.status AS execution_status,
+       other.id AS peer_id,other.status AS peer_status,other.created_seq>r.created_seq AS later
+FROM task_cards r
+JOIN task_cards src ON (src.user_id,src.id)=(r.user_id,r.reply_to_card_id)
+JOIN session_messages a ON (a.session_id,a.id)=(r.target_session_id,src.origin_message_id)
+JOIN task_cards peer ON (peer.user_id,peer.task_id,peer.task_epoch,peer.from_bot_id,peer.origin_session_id)=
+                        (r.user_id,r.task_id,r.task_epoch,r.to_bot_id,r.target_session_id)
+ AND peer.parent_id IS NOT DISTINCT FROM r.parent_id AND peer.origin=r.origin AND peer.grant_ref IS NULL
+ AND peer.to_kind='device' AND peer.need_callback AND peer.id<>src.id
+JOIN session_messages b ON (b.session_id,b.id)=(r.target_session_id,peer.origin_message_id)
+ AND b.queue_input->>'activity_turn_id'=a.queue_input->>'activity_turn_id'
+LEFT JOIN task_cards other ON (other.user_id,other.reply_to_card_id)=(peer.user_id,peer.id)
+WHERE r.kind='receipt' AND r.from_kind='device' AND r.status='pending'
+  AND r.origin='owner_workbench' AND r.grant_ref IS NULL;
+
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration_source FOREIGN KEY (user_id,source_bot_id)
     REFERENCES bots(user_id,id) ON DELETE SET NULL (source_bot_id);
 ALTER TABLE bot_sessions ADD CONSTRAINT session_collaboration FOREIGN KEY (user_id,collaboration_id)

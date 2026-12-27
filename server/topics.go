@@ -18,7 +18,7 @@ const topicBusy = "TOPIC_BUSY: active work or pending decision"
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
 const mainProtected = "MAIN_SESSION_FIXED: main session cannot be archived or deleted"
 const topicState = `CASE WHEN is_main THEN NULL WHEN closed_at IS NULL THEN 'active' ELSE 'archived' END AS topic_status`
-const topicSelect = `SELECT ` + chatSessionColumns + `,` + topicState + ` FROM bot_sessions WHERE user_id=$1 AND id=$2`
+const topicSelect = `SELECT ` + chatSessionColumns + `,` + topicState + chatSessionFrom + `WHERE user_id=$1 AND id=$2`
 
 func requireNotMain(ctx context.Context, q querier, user, key string) {
 	require(!exists(ctx, q, `SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND is_main`, user, key), 409, mainProtected)
@@ -83,7 +83,7 @@ func (a *app) topics(w http.ResponseWriter, r *http.Request) {
 		offset, e2 := strconv.Atoi(firstConfigured(q.Get("offset"), "0"))
 		require(e == nil && e2 == nil && limit > 0 && limit <= 100 && offset >= 0, 400, "INVALID_TOPIC_PAGE: limit 1–100 and offset >= 0 required")
 		var items []json.RawMessage
-		raw := many(ctx, t, `SELECT `+chatSessionColumns+`,`+topicState+` FROM bot_sessions WHERE id IN (
+		raw := many(ctx, t, `SELECT `+chatSessionColumns+`,`+topicState+chatSessionFrom+`WHERE id IN (
    SELECT s.id FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND NOT s.is_main AND (s.closed_at IS NOT NULL)=$3 AND `+internalTopic+chatSessionRecent+` LIMIT $4 OFFSET $5)`+chatSessionRecent, p.UserID, bot, archived, limit+1, offset)
 		must(json.Unmarshal(raw, &items))
 		result = map[string]any{"main_session": one(ctx, t, topicSelect, p.UserID, main), "items": items[:min(limit, len(items))], "has_more": len(items) > limit}
@@ -169,7 +169,7 @@ func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 		}
 		changed(ctx, t, `UPDATE session_messages SET content=$3,queue_input=queue_input||jsonb_build_object('topic_split',$4::jsonb,'decided_at',clock_timestamp()) WHERE session_id=$1 AND id=$2`, main, proposal, text, string(mustJSON(card)))
 		exec(ctx, t, `UPDATE bot_sessions SET last_message_preview=$3,updated_at=now() WHERE id=$1 AND
-          (SELECT id FROM session_messages WHERE session_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1)=$2`, main, proposal, textPreview(text, 160))
+          (SELECT id FROM session_messages WHERE session_id=$1 ORDER BY position DESC LIMIT 1)=$2`, main, proposal, textPreview(text, 160))
 		result["topic_split"] = card
 	})
 	jsonOut(w, 200, result)

@@ -157,7 +157,7 @@ func (a *app) readWorkspaceDomains(ctx context.Context, t *sql.Tx, p actor, sele
 			}
 			query += `,COALESCE((SELECT json_agg(m ORDER BY m.position) FROM (` + projectedMessages + where + `) m),'[]') AS messages`
 		}
-		query += " FROM bot_sessions WHERE bot_sessions.user_id=$1" + visibleChatSessionSQL("bot_sessions")
+		query += chatSessionFrom + "WHERE bot_sessions.user_id=$1" + visibleChatSessionSQL("bot_sessions")
 		args := []any{p.UserID}
 		if !selection.allSessions {
 			ids := selection.sortedSessionIDs()

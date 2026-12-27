@@ -60,7 +60,7 @@ func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map
 	must(json.Unmarshal(message, &row))
 	return map[string]any{
 		"session_id": j.session, "message_id": j.messageID, "queued": row.Status == "queued",
-		"session": one(ctx, q, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session),
+		"session": one(ctx, q, chatSessionSelect+`WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session),
 		"message": message,
 	}
 }

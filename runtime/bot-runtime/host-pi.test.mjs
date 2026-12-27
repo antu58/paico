@@ -311,3 +311,21 @@ test('Pi discovers topics.manage and consumes mixed owner-approved results',t=>{
   assert.equal(stream.text,'One archived, one busy.');
   assert.equal(finish.type,'finish');
 });
+
+test('a burst preserves first and final text without emitting every prefix', t => {
+  const options = fixture(t, `
+    let text = '';
+    for (let i = 0; i < 128; i++) {
+      text += '字';
+      const partial = {role: 'assistant', content: [{type: 'text', text}]};
+      emit({type:'message_update', message:partial, assistantMessageEvent:{type:'text_delta',contentIndex:0,delta:'字',partial}});
+    }
+    end(text);`);
+  const result = spawnSync(process.execPath, [adapter], options);
+  assert.equal(result.status, 0);
+  const rows = result.stdout.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows[0], {type:'stream',text:'字'});
+  assert.deepEqual(rows.at(-2), {type:'stream',text:'字'.repeat(128)});
+  assert.equal(rows.at(-1).type, 'finish');
+  assert.ok(rows.length < 12, 'every growing prefix was serialized');
+});

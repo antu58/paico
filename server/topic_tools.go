@@ -40,7 +40,7 @@ const topicHistory = ` FROM session_messages m JOIN session_messages origin ON o
  AND length(m.content) BETWEEN 1 AND 16384`
 
 func (a *app) topicExcerpts(ctx context.Context, t *sql.Tx, user, session string) []json.RawMessage {
-	raw := many(ctx, t, `SELECT m.role,m.content FROM bot_sessions s JOIN LATERAL (SELECT m.role,m.content,m.created_at,m.id`+topicHistory+` ORDER BY m.created_at DESC,m.id DESC LIMIT 6) m ON true WHERE s.user_id=$1 AND s.id=$2 ORDER BY m.created_at,m.id`, user, session)
+	raw := many(ctx, t, `SELECT m.role,m.content FROM bot_sessions s JOIN LATERAL (SELECT m.role,m.content,m.position`+topicHistory+` ORDER BY m.position DESC LIMIT 6) m ON true WHERE s.user_id=$1 AND s.id=$2 ORDER BY m.position`, user, session)
 	var rows []struct{ Role, Content string }
 	must(json.Unmarshal(raw, &rows))
 	mask := a.sourceMask(ctx, t, user)
@@ -54,8 +54,8 @@ func (a *app) topicExcerpts(ctx context.Context, t *sql.Tx, user, session string
 func (a *app) topicDirectory(ctx context.Context, t *sql.Tx, p actor, bot, title string, offset int) []map[string]any {
 	a.mainSession(ctx, t, p, bot)
 	raw := many(ctx, t, `SELECT s.id AS session_id,s.title,s.is_main,`+topicState+`,
- (SELECT m.content`+topicHistory+` AND m.role='user' ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS question,
- (SELECT m.content`+topicHistory+` AND m.role='assistant' ORDER BY m.created_at DESC,m.id DESC LIMIT 1) AS answer
+ (SELECT m.content`+topicHistory+` AND m.role='user' ORDER BY m.position DESC LIMIT 1) AS question,
+ (SELECT m.content`+topicHistory+` AND m.role='assistant' ORDER BY m.position DESC LIMIT 1) AS answer
  FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND `+internalTopic+` AND strpos(lower(s.title),lower($3))>0
  ORDER BY s.is_main DESC,s.last_message_at DESC,s.id LIMIT 12 OFFSET $4`, p.UserID, bot, title, offset)
 	var items []map[string]any

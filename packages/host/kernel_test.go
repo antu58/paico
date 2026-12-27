@@ -558,3 +558,49 @@ func TestPublicStepBeforeTool(t *testing.T) {
 		t.Fatal("incomplete")
 	}
 }
+
+func TestReplyDeltas(t *testing.T) {
+	turn := &localTurn{frame: protocol.Message{TurnID: "stream"}}
+	k := Kernel{turns: map[string]*localTurn{"stream": turn}}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, send func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		for i := 1; i <= 128; i++ {
+			send(strings.Repeat("字", i))
+		}
+		send(strings.Repeat("字", 128))
+		send("改写")
+		send("改写后")
+		return "改写后", nil
+	}
+	calls, snapshots, chars := 0, 0, 0
+	var body string
+	k.send = func(m protocol.Message) error {
+		if m.Type != protocol.TurnStream {
+			return nil
+		}
+		var v protocol.TurnStreamPayload
+		if json.Unmarshal(m.Payload, &v) != nil || (v.Delta == nil) == (v.Text == nil) {
+			t.Fatal("malformed frame")
+		}
+		calls++
+		if calls == 2 {
+			return os.ErrDeadlineExceeded
+		}
+		if v.Text != nil {
+			body = *v.Text
+			chars += len([]rune(body))
+			snapshots++
+		} else {
+			if calls == 3 {
+				t.Fatal("delta followed a failed send")
+			}
+			body += *v.Delta
+			chars += len([]rune(*v.Delta))
+		}
+		return nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench"}, "")
+	t.Logf("128 growing prefixes, one dropped frame, rewrite: %d snapshots, %d public characters", snapshots, chars)
+	if body != "改写后" || snapshots != 3 || calls != 130 || chars > 135 {
+		t.Error("repeated prefixes or lost recovery")
+	}
+}

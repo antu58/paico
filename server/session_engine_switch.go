@@ -63,8 +63,8 @@ func (a *app) handoffPrompt(ctx context.Context, q querier, call callContext, pr
 		AND ($7='' OR EXISTS (
 			SELECT FROM session_messages origin WHERE origin.session_id=s.id AND origin.turn_id=$7
             AND NOT (origin.queue_input ? 'sensitive') AND origin.history_audience=$6 AND origin.status='sent'
-            AND `+ownerInput+` AND (m.turn_id=$7 AND coalesce(m.reply_to_message_id,m.id)=origin.id OR $8 AND m.created_at<origin.created_at)))
-		ORDER BY m.created_at DESC,m.id DESC LIMIT $9`, call.Actor.UserID, call.Bot, call.Session, call.Turn,
+            AND `+ownerInput+` AND (m.turn_id=$7 AND coalesce(m.reply_to_message_id,m.id)=origin.id OR $8 AND m.position<origin.position)))
+		ORDER BY m.position DESC LIMIT $9`, call.Actor.UserID, call.Bot, call.Session, call.Turn,
 		call.SourceMessageID, call.historyAudience, dispatchTurn, cold, handoffMaxMessages+1, welcomeMessageID(call.Actor.UserID))
 	must(err)
 	defer rows.Close()

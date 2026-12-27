@@ -58,7 +58,7 @@ func TestChatStreamBatchingSnapshotAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry := &chatStreamRegistry{}
-	s := registry.start(bus, "alice", "bot", "session", "turn")
+	s := registry.start(bus, "alice", "bot", "session", "turn", 1)
 	defer registry.finish("alice", "session", "turn", "canceled", "")
 	if p := waitChatStream(t, ch, "chat.stream.start"); p.Seq != 0 || p.TurnID != "turn" {
 		t.Fatal(p)
@@ -113,7 +113,7 @@ func (b *slowStreamBus) Publish(ctx context.Context, e eventbus.Event) error {
 func TestChatStreamSlowPublisherDoesNotBlockProducer(t *testing.T) {
 	bus := &slowStreamBus{entered: make(chan struct{}), release: make(chan struct{})}
 	registry := &chatStreamRegistry{}
-	s := registry.start(bus, "alice", "bot", "session", "turn")
+	s := registry.start(bus, "alice", "bot", "session", "turn", 1)
 	select {
 	case <-bus.entered:
 	case <-time.After(time.Second):

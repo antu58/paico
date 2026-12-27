@@ -2,14 +2,16 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。
+- [自动] `TestPublicReplyTiming` 同一轮首个可见字固定等待时长，断线快照、替换、确认与下一轮都不重置旧时钟。流式传输不写逐字历史。
 - [自动] `TestConversationBatches` 在多会话同时变动时验证消息和活动轮各一次批量读取，交换两列不匹配、删除留墓碑。
-- [自动] `TestConversationOrder` 核对同时间、排队认领、同轮补发及延迟已读回执，旧响应不能清掉新未读。
+- [自动] `TestConversationContextOrder`、`TestConversationSummary`、`TestInterruptedProgressBoundary`、`TestConversationOrder` 核对同时间、排队认领、同轮补发及延迟已读回执，旧响应不能清掉新未读。
 - [自动] `TestMessageWindow` 从 4800 条消息定位原卡，前后翻页不重复、不漏，跨话题、跨账号及不可见原件不泄露位置。
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs apps/desktop/test/package-win.test.cjs` 链接、行内代码、英文引号开头的正文提前出字；隐藏消息及包装工具参数不得流出，Windows 清单须含公开流模块。
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
 - [自动] `TestInterruptBlockedTool` 工具释放前历史接口已返回正式正文，新消息中止同轮回环工具连接，后继轮独立结算。
 - [自动] `TestRapidImageInterrupt` 真实附件上传和连续直发，两次按轮取消，最终宿主帧保留图片摘要、A/B 顺序并排除旧回复。
-- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、重放幂等和隐藏字段隔离。
+- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool`、`TestReplyDeltas` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、增量合批、改写与发送失败后按完整正文恢复、重放幂等和隐藏字段隔离。
 - [自动] `TestPiInterruptHTTP` 本地阻塞首字前与首字后请求，取消后 HTTP 断开且新轮可用。
 - [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。`TestHandoffHistoryBoundaries` 同会话直聊保留主人已发原文，不续传失败或中断的答复；设备交接仍只读完整问答。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。

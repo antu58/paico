@@ -29,7 +29,7 @@ func TestDeviceHandoffPendingDecision(t *testing.T) {
 			bus := &eventbus.Memory{}
 			events, err := bus.Subscribe(t.Context())
 			must(err)
-			stream := a.chatStreams.start(bus, user, f.bots[0], f.origin, f.turn)
+			stream := a.chatStreams.start(bus, user, f.bots[0], f.origin, f.turn, 1)
 			defer a.chatStreams.finish(user, f.origin, f.turn, "canceled", "")
 			const text = "Still processing"
 			stream.append(text, false)

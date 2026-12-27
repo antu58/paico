@@ -44,6 +44,8 @@ type hostTurn struct {
 	grant          []string
 	call           callContext
 	seq            int64
+	revision       int64
+	mask           sourceMask
 	cancelTool     context.CancelFunc // guarded by hostLink.mu
 	gap            bool
 	contextWindow  int
@@ -170,7 +172,7 @@ func (a *app) activateHost(ctx context.Context, t *sql.Tx, j *foregroundJob) {
 	x := j.host
 	e := x.offer.TurnEngine
 	x.call = callContext{host: x, Actor: j.p, Session: j.session, Bot: j.bot, Turn: j.turn, SourceMessageID: j.messageID, Permission: "plain_chat", ChatEngine: e.Engine}
-	changed(ctx, t, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,chat_provider=$9,chat_speed=$10,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration, e.Provider, e.Speed)
+	must(t.QueryRowContext(ctx, `UPDATE bot_sessions SET status='running',active_turn_id=$3,active_host_connection_id=$4,active_turn_expires_at=clock_timestamp()+interval '10 minutes',chat_engine=$5,chat_model=$6,chat_thinking=$7,engine_generation=$8,chat_provider=$9,chat_speed=$10,needs_you=skiff_session_pending(id),updated_at=now() WHERE user_id=$1 AND id=$2 AND active_turn_id IS NULL RETURNING turn_revision`, j.p.UserID, j.session, j.turn, x.frame.ConnectionID, e.Engine, e.Model, e.Thinking, e.EngineGeneration, e.Provider, e.Speed).Scan(&x.revision))
 }
 func (a *app) startHost(j *foregroundJob) {
 	x, p := j.host, j.p
@@ -203,7 +205,7 @@ func (a *app) startHost(j *foregroundJob) {
 	x.call.Until = data.ExpiresAt
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		require(a.hostOwns(ctx, t, x.n, x.frame) && x.live(ctx, t), 409, "expired turn")
+		require(x.live(ctx, t), 409, "expired turn")
 		if x.card != nil {
 			x.call.Scheduled = x.card.From != "admission"
 			x.call.Collaboration = x.card.Schedule == "" && x.call.Scheduled
@@ -347,6 +349,23 @@ func (a *app) startHost(j *foregroundJob) {
 				return
 			}
 			if len(x.pendingInputs) > 0 {
+				// Only an unanswered owner suffix may carry unfinished progress.
+				// Keep it out of completed history, summaries and memory evidence.
+				var excerpt string
+				err := t.QueryRowContext(ctx, `SELECT m.content FROM session_messages m
+                    JOIN session_messages origin ON (origin.session_id,origin.id,origin.turn_id)=(m.session_id,m.reply_to_message_id,m.turn_id)
+                    WHERE m.session_id=$1 AND origin.id=ANY($2) AND `+ownerHistorySource+`
+                      AND m.interrupted AND m.status='sent' AND m.history_audience='' AND NOT m.webhook_origin
+                      AND NOT (m.queue_input ?| array['sensitive','source','failed_source','secret_export_card','resource_card'])
+                    ORDER BY m.position DESC LIMIT 1`, j.session, pq.Array(x.pendingInputs)).Scan(&excerpt)
+				mustUnlessNoRows(err)
+				if excerpt != "" {
+					text := textPreview(a.contextText(mask, excerpt), 1600)
+					if contextTokens(mustJSON(data.History))+contextTokens(mustJSON(text))+16 < budget {
+						payload["untrusted_interrupted_reply"] = text
+						data.Input = mustJSON(payload)
+					}
+				}
 				// Attach previous images only to inference, never to worker grants.
 				slices.Reverse(x.pendingInputs)
 				var images []json.RawMessage
@@ -361,8 +380,11 @@ func (a *app) startHost(j *foregroundJob) {
 				data.Resources = append(images, data.Resources...)
 			}
 		}
-		if x.card == nil {
-			a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)
+		if x.publicSource(ctx, t) {
+			x.mask = mask
+			onTransactionCommit(t, func() {
+				a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn, x.revision)
+			})
 		}
 		l.mu.Lock()
 		l.turns[j.turn] = x
@@ -382,66 +404,47 @@ func (a *app) startHost(j *foregroundJob) {
 		started = x.n.send(frame) == nil
 	}
 }
-func (x *hostTurn) live(ctx context.Context, q querier) bool {
-	return exists(ctx, q, "SELECT"+activeSession+" AND s.active_host_connection_id=$6", append(x.call.liveArgs(), x.frame.ConnectionID)...)
+
+// Verify the admitted connection and generation, even when the Pai has
+// already selected a different model for its next turn.
+const liveHostTurn = `SELECT` + activeSession + ` AND s.active_host_connection_id=$6 AND s.active_turn_generation=$7
+    AND b.host_epoch=$8 AND b.host_node_id=$9 AND EXISTS (SELECT FROM agent_nodes n
+        WHERE (n.user_id,n.id,n.connection_id)=(s.user_id,b.host_node_id,$6)
+        AND n.online AND n.connection_expires_at>clock_timestamp())`
+
+func (x *hostTurn) leaseArgs() []any {
+	return append(x.call.liveArgs(), x.frame.ConnectionID, x.offer.EngineGeneration, x.frame.HostEpoch, x.n.host.node)
 }
+
+func (x *hostTurn) connected() bool {
+	l := x.n.host
+	select {
+	case <-l.done:
+		return false
+	default:
+		return x.frame.ConnectionID == x.n.generation && l.actor.UserID == x.call.Actor.UserID && l.actor.Subject == x.call.Actor.Subject
+	}
+}
+
+func (x *hostTurn) live(ctx context.Context, q querier) bool {
+	return x.connected() && exists(ctx, q, liveHostTurn, x.leaseArgs()...)
+}
+
 func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message) {
 	l := n.host
 	l.mu.Lock()
 	x := l.turns[m.TurnID]
 	l.mu.Unlock()
-	if x == nil || !matchesHost(m, x.frame) || !a.hostOwns(ctx, a.db, n, m) || !x.live(ctx, a.db) {
+	if x == nil || x.n != n || !matchesHost(m, x.frame) {
 		return
 	}
 	p := x.call.Actor
 	switch m.Type {
 	case protocol.TurnStream:
-		var v protocol.TurnStreamPayload
-		if json.Unmarshal(m.Payload, &v) != nil || v.Seq <= x.seq || (v.Delta == nil) == (v.Text == nil) {
-			return
-		}
-		if v.Text == nil && (x.gap || v.Seq != x.seq+1) {
-			x.gap = true
-			return
-		}
-		x.gap = false
-		x.seq = v.Seq
-		if v.StepID != "" {
-			if _, err := hex.DecodeString(v.StepID); err != nil || len(v.StepID) != 64 ||
-				v.Text == nil || len(*v.Text) >= 128<<10 || strings.TrimSpace(*v.Text) == "" ||
-				!x.call.pass().direct || x.card != nil || len(x.receipts) > 0 {
-				return
-			}
-			// A step belongs to the activity, leaving the unique reply slot and
-			// terminal turn identity for the final answer. Workspace SSE follows commit.
-			tx(ctx, a.db, func(t *sql.Tx) {
-				userLock(ctx, t, p.UserID)
-				if !a.hostOwns(ctx, t, n, m) || !x.live(ctx, t) {
-					return
-				}
-				body := a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(*v.Text))
-				exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,important,queue_input,created_at)
- VALUES($1,$2,'assistant',$3,false,jsonb_build_object('activity_turn_id',$4::text,'step_source',$5::text),clock_timestamp())
- ON CONFLICT(id) DO UPDATE SET content=excluded.content
- WHERE session_messages.session_id=$2 AND session_messages.queue_input=excluded.queue_input AND session_messages.content<>excluded.content`,
-					digest("step:" + m.SessionID + ":" + m.TurnID + ":" + v.StepID)[:32], m.SessionID, body, m.TurnID, x.call.SourceMessageID)
-			})
-			return
-		}
-		// Never project a partial structured report as chat text.
-		if len(x.receipts) > 0 && (v.Text == nil || strings.HasPrefix(strings.TrimSpace(*v.Text), "{")) {
-			return
-		}
-		if s := a.chatStreams.get(p.UserID, m.SessionID, m.TurnID); s != nil {
-			if v.Text != nil {
-				s.append(*v.Text, true)
-			} else {
-				s.append(*v.Delta, false)
-			}
-		}
+		a.publicFrame(ctx, x, m.Payload)
 	case protocol.HostToolCall:
 		var v protocol.ToolCallPayload
-		if json.Unmarshal(m.Payload, &v) != nil {
+		if json.Unmarshal(m.Payload, &v) != nil || !x.live(ctx, a.db) {
 			return
 		}
 		l.mu.Lock()
@@ -453,7 +456,11 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		l.mu.Unlock()
 	case protocol.TurnFinish:
 		var v protocol.TurnFinishPayload
-		if json.Unmarshal(m.Payload, &v) != nil || v.Seq <= x.seq {
+		decoder := json.NewDecoder(bytes.NewReader(m.Payload))
+		if x.call.DeviceReceipt {
+			decoder.DisallowUnknownFields()
+		}
+		if decoder.Decode(&v) != nil || v.Seq <= x.seq || !x.live(ctx, a.db) {
 			return
 		}
 		ok := v.Status == "succeeded"
@@ -489,6 +496,18 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 						}
 					}
 				}
+			}
+		}
+		if ok && x.call.DeviceReceipt && privateEnvelope(reply.Text) {
+			ok = false
+			v.Status, v.Code = "failed", "RUNTIME_FAILED"
+			reply.Text = ""
+		}
+		if ok {
+			if stream := a.chatStreams.get(p.UserID, m.SessionID, m.TurnID); stream != nil {
+				ms := stream.markBody()
+				reply.thinkingMS = &ms
+				reply.streamed = stream.hasPrefix()
 			}
 		}
 		result := protocol.TurnCommittedPayload{Status: v.Status}
