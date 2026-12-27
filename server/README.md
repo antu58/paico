@@ -147,10 +147,10 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
 | GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at`；`kind=secretary` 标识首派 |
-| POST /bots | 提交 `{name,purpose,host_node_id,idempotency_key,avatar?}`；201 Bot（setup_status=initializing），同键同内容 200；冲突、node_offline、host_not_ready 为 409 |
+| POST /bots | 提交 `{name,purpose,host_node_id,idempotency_key,avatar?,temporary?}`。仅创建时可传布尔值 `temporary`，默认 false。201 Bot（setup_status=initializing），同键同内容 200，更换保留策略、node_offline、host_not_ready 为 409 |
 | POST /bots/{id}/retry-setup | 仅 failed 原地重试，202 Bot。通过 bot.updated 回读 setup_status、setup_error、description、description_zh、description_en、mcp_server_ids |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；含首派和最后一位，宿主离线则重连补清目录；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
+| DELETE /bots/{id} | 204，含首派和最后一位。宿主离线则重连补清目录。存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST。未完成任务须先完成或取消，否则 409。删除会话后普通派派保留历史，仅创建时指定 `temporary:true` 的派派一并清除所属已结束任务和动态，编号不复用。 |
 | GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
 | GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
