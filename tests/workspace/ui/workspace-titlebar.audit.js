@@ -16,7 +16,9 @@ module.exports = async page => {
     const rect=s=>loc(s).boundingBox();
     const centeredPai=async()=>{
       const face=await rect(".pai-motion");
-      assert(Math.abs(face.x+face.width/2-p.viewportSize().width/2)<=0.5,name+" window center");
+      const chat=await rect(".chat-area");
+      const center=web ? chat.x+chat.width/2 : p.viewportSize().width/2;
+      assert(Math.abs(face.x+face.width/2-center)<=0.5,name+" Pai center");
       assert(face.y+face.height<=(await rect(".session-tabs")).y);
     };
     const shot=async label=>{

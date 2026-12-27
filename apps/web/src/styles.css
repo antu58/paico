@@ -3878,12 +3878,13 @@ button.runtime-title:hover { color:var(--text); }
     --pane-heading: 62px;
     grid-template-rows: minmax(0, 1fr);
   }
-  .chat-shell.sidebar-folded { --sidebar-width: 0px; }
-  .chat-shell .compact-chat-heading {
+  .chat-shell:not(.browser-shell).sidebar-folded { --sidebar-width: 0px; }
+  .chat-shell:not(.browser-shell) .compact-chat-heading {
     justify-content: flex-start;
     padding-left: calc(50vw - var(--rail-width) - var(--sidebar-width));
   }
-  .chat-shell .chat-heading { flex: none; translate: -50% 0; }
+  .chat-shell:not(.browser-shell) .chat-heading { flex: none; translate: -50% 0; }
+  .chat-shell:not(.browser-shell) .session-tabs { justify-content: flex-start; }
   .browser-shell > .rail { padding-top: calc(var(--pane-top) + 11px); }
   .chat-shell:not(.browser-shell) > .main-area:not(.offline-main) { grid-column: -2 / -1; grid-row: 1 / -1; }
   .app-shell > .context-sidebar, .bot-workspace > .bot-panel {

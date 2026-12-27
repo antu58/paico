@@ -228,9 +228,12 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       const rect=s=>el.querySelector(s).getBoundingClientRect();
       const box=rect(".composer"),title=rect(".pai-motion");
       return Math.abs(rect(".assistant-message .message-content").left-box.left)<1 &&
-        Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-innerWidth)<2;
+        Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-(el.closest(".browser-shell") ? box.left+box.right : innerWidth))<2;
     }));
-    if(count === 1)assert(await loc(".session-tabs").evaluate(el=>{
+    if(count && !mobile && platform==="electron"){
+      const main=await mainTab.boundingBox(),area=await loc(".chat-area").boundingBox();
+      assert.equal(main.x-area.x,10);
+    }else if(count === 1)assert(await loc(".session-tabs").evaluate(el=>{
       const {left,right}=el.getBoundingClientRect();
       const first=el.querySelector(".session-tab"),last=el.querySelector(".topic-tabs .session-tab");
       return Math.abs(first.getBoundingClientRect().left+last.getBoundingClientRect().right-left-right)<2;
@@ -718,6 +721,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
     await editor.close();
     assert.match(portrait,/^jelly:1:393878:1:/);
     for(const platform of ["chrome","electron"])await check(platform,1291,"light","zh",chrome,4,portrait);
+    for(const platform of ["chrome","electron"])await check(platform,1291,"dark","en",chrome,1);
     await check("chrome",960,"dark","en",chrome,4);
     for (const width of [1360,360]) {
       await check("chrome",width,"light","zh",chrome);
