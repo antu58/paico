@@ -362,260 +362,260 @@
   ],
   "files": {
     "png-256/00-ella.png": {
-      "bytes": 3868,
-      "sha256": "bee7bfe63467db97f4520ba992f1a5e27d60e47501a5706bdfb3b50ac0d3160a"
+      "bytes": 40500,
+      "sha256": "7a7199179ac5b6f3c78991efa9068106c3c21bfcbee891c6567d6d9543e29eae"
     },
     "png-512/00-ella.png": {
-      "bytes": 8004,
-      "sha256": "a7fe86d3e58e5515c39a321e43751f26201d36f8199aaafdfee67c9d65c8d180"
+      "bytes": 120761,
+      "sha256": "e25f2c73cb6ecfac22679da7e7f9470aaae88ee724f8e648a4a82a94fd255c50"
     },
     "png-256/01-product.png": {
-      "bytes": 3781,
-      "sha256": "6c85d73a1aadd8b0a166fad37e38ba05838d225da53bc5eb24c8689f040511bc"
+      "bytes": 38321,
+      "sha256": "23f901921d677f26846c382aa128b555d486f4d6a14a5c8cb8b5864070d7e453"
     },
     "png-512/01-product.png": {
-      "bytes": 7916,
-      "sha256": "2557de436a3c58dfdc793bf20362c9cec78b4a3ffd4287013ad6036127234c15"
+      "bytes": 112278,
+      "sha256": "84a5d51d4e43bb549a81ce6b784a3ac118d12b2a4df1f5915682752e7d56793d"
     },
     "png-256/02-design.png": {
-      "bytes": 3864,
-      "sha256": "9c9ebdf6b22f2bd52c9a4dfa9ea6600a5e4889582b5a7a146fb4d08a91320cba"
+      "bytes": 37190,
+      "sha256": "78a60b71dc823829e6db1ef63afcd7bbdda2600dd5d10b1f560f2b75ef509701"
     },
     "png-512/02-design.png": {
-      "bytes": 7950,
-      "sha256": "f490068c6226ba2b97e1e0c5150cac6e9dd31b5e80a64629f2d5c5a8b90740b0"
+      "bytes": 110768,
+      "sha256": "322aecc64fb4bb91772b6568c647fe3c9c49d7f885699a8dea716f21983c9e3d"
     },
     "png-256/03-development.png": {
-      "bytes": 3850,
-      "sha256": "f53745a63d2c7752344ec86906a6ac339596ff0f5d879b61493fd036a8c1348c"
+      "bytes": 39972,
+      "sha256": "5710239d5a594597d5dee7817e30d7538569661f8b4bed2e8677d37c9ff515f0"
     },
     "png-512/03-development.png": {
-      "bytes": 8091,
-      "sha256": "1b2772956dd0a87ef9fea06ee4356e00303dc706ec0e99b3100fd51027a85cbc"
+      "bytes": 119355,
+      "sha256": "edec9725f64ab364802606825cb7b29681d487195b9e8a58e25c1682143c3f4f"
     },
     "png-256/04-operations.png": {
-      "bytes": 3918,
-      "sha256": "aa1952002214743ca5813d4cb85812b03b86fa43248e0b7171b3486766849bb4"
+      "bytes": 38905,
+      "sha256": "c54fd5f070cd97b9658dbd7be2909a69fa7652b7d788f7b52e5b08dcc0503f5b"
     },
     "png-512/04-operations.png": {
-      "bytes": 8068,
-      "sha256": "2a2f98ef2797073338450753d6bd24181b6c7ff5ec56205115ed37d1afdbd1ab"
+      "bytes": 114462,
+      "sha256": "6cf8089ff4d5f238bb0ec518833d4a06e7a6723780c54c6d8c1468ab47febaa7"
     },
     "png-256/05-data.png": {
-      "bytes": 3933,
-      "sha256": "c78cac13703ddaac39c7bab41a030acdc41591fd1926c8382f5d90fbf5917415"
+      "bytes": 38201,
+      "sha256": "5cdff9f82e31542d4a932f463f60a01002a02b0662a1c074bf9dde3b3657bd08"
     },
     "png-512/05-data.png": {
-      "bytes": 8233,
-      "sha256": "1fc487b8717e3ad85d747240e72a136456f67f1309708e7d6b1675cb7cc4f2cc"
+      "bytes": 113334,
+      "sha256": "6db7df73826d65f3d33f41f10b48d3bd03e896fef70d2f8a2ea2f8ec7c38b277"
     },
     "png-256/06-content.png": {
-      "bytes": 3926,
-      "sha256": "d96c9ebd0d208c3f9c63015f09d040ca7cc65c3ac7288118c3b75bbfd9b0a072"
+      "bytes": 39883,
+      "sha256": "a4e9187c5b2bbb2edb7582229de7b48b549c88cd312d85d04b1892987ef17df0"
     },
     "png-512/06-content.png": {
-      "bytes": 8160,
-      "sha256": "5f44f94a9dc1ede72fe47e2c1c800650f27956353a1b109c2699eb1541e09dd2"
+      "bytes": 118374,
+      "sha256": "d7b105742377210e4aada182e4a3473d8c107d137c6b16f3f423694caddaa0a8"
     },
     "png-256/08-video.png": {
-      "bytes": 3751,
-      "sha256": "a001618c865881ef566f45df6482ceec6996ee5b621a8bf7e5d5fc81d994c10a"
+      "bytes": 39560,
+      "sha256": "d5df9be40d4d15b60337d5b423695409d5bddfb7a60a10277d7f68d82a561e8f"
     },
     "png-512/08-video.png": {
-      "bytes": 7840,
-      "sha256": "57e0c106b7155c03c08c806ee0b04be6c34e0a4bbcfe27d83ce33021e4f5199d"
+      "bytes": 115184,
+      "sha256": "d36a2564dee4437f0123a1f1abc527240bccd18d7ebccf463193ca090c3beea9"
     },
     "png-256/01-cloudlet.png": {
-      "bytes": 3848,
-      "sha256": "f8732eba1250ded750602bf91b756a5ce6e2ab8f5407a7a0ddc9e03456c90be0"
+      "bytes": 39888,
+      "sha256": "1ed2659fdc67bc2eed048b4561e413f1e8159d01c075fa064d18cba2af0c7018"
     },
     "png-512/01-cloudlet.png": {
-      "bytes": 8016,
-      "sha256": "c13d04bb144aa1aa0c1d0fe6293b71f8bca081e12d1f15c87af551da3d1b8b9e"
+      "bytes": 117952,
+      "sha256": "cd7f317b930211df87b232b3bf4bc609d7b1981615f26d9c088dde845da65cd0"
     },
     "png-256/04-crescent.png": {
-      "bytes": 4811,
-      "sha256": "71927975347550d5b94dbdbdc0e6f7e39363375c0991dd3bdade6d32fd737f3f"
+      "bytes": 40920,
+      "sha256": "b53ed676e11c4f6d3adc17d3b8e154b1278c9f59183218140f27f322a6e0061f"
     },
     "png-512/04-crescent.png": {
-      "bytes": 9908,
-      "sha256": "f7489e7abb9b5b4041fb12e96bf3051789127d91530e4846954f74ace6fff949"
+      "bytes": 121478,
+      "sha256": "fc355e08f450fd7add62f4d3ea18de844e5ef74fe84c1dc9f4454e935d74f9df"
     },
     "png-256/05-bellflower.png": {
-      "bytes": 5632,
-      "sha256": "da3f723063226a529800b2bb21e9db090749fee72798a1c0af6a528b9863929b"
+      "bytes": 44259,
+      "sha256": "400f95130a27039ec4b790a1f0976a25512d8ae82eff751eb5bd754302dcb8eb"
     },
     "png-512/05-bellflower.png": {
-      "bytes": 11912,
-      "sha256": "71e1a055832bd080debc11ac87268d39468726d3177b5bd9c50537cf75be2e51"
+      "bytes": 131135,
+      "sha256": "284a6ca45fafcf655af967b261b4df03154050b1fe6ba6faf25ab582a89737e0"
     },
     "png-256/06-snowpuff.png": {
-      "bytes": 3792,
-      "sha256": "5187cab94e7646c7b458cdd101a556c7c9aece9b50f430fe7536c41a14266fea"
+      "bytes": 37744,
+      "sha256": "03f0936ccbda19d24b0748ebf5bb4d37577fe3657c3451396f4d249684a259d9"
     },
     "png-512/06-snowpuff.png": {
-      "bytes": 7924,
-      "sha256": "4b6e7b2d9bbf416edc42c5f559600d9d6498a1d202c85080b19cdb0ffffc8a1a"
+      "bytes": 108828,
+      "sha256": "b80ca62ea57e10b5354ce72c603f1926a9f59f28e15d879a9a4205eb33b62349"
     },
     "png-256/08-cactus.png": {
-      "bytes": 3881,
-      "sha256": "41c29cfe427f29bd1fd91327d8b28956f1a9883c19a8147bcf63d1b336f686b1"
+      "bytes": 39924,
+      "sha256": "1a20c0f83580bbff9832ac79b3153684afa1d1e70536904036ef5926771661f3"
     },
     "png-512/08-cactus.png": {
-      "bytes": 8122,
-      "sha256": "4140200db7f0fdedd4c6ab45d311e405522937c5017a50b6b2cf7ef0fa60b8d4"
+      "bytes": 118463,
+      "sha256": "a9592001d25a5bc9f7ced4a6f5438b834ddda4a0f42a5fb7d163143380c7f616"
     },
     "png-256/09-visual-orange.png": {
-      "bytes": 3793,
-      "sha256": "a2b3d8250d88a65ecdfe83e7e2b4e29930b0659d5bab50f32d333d6b10cd3d52"
+      "bytes": 38963,
+      "sha256": "248ad70ca401d659d4afea0ecf5a75c68f5fe8ba97499bc58a42046c909f3981"
     },
     "png-512/09-visual-orange.png": {
-      "bytes": 7894,
-      "sha256": "814de2f0414866e8a8139f81df0d0d9a47107dc00769f1b592cdd19b92b6c0a9"
+      "bytes": 115397,
+      "sha256": "58fceccd10cf81f23e10a1b83641429eab16275709d055f34c525bc0e5b2f863"
     },
     "png-256/10-narwhal.png": {
-      "bytes": 4803,
-      "sha256": "47982453f6b653c80f307d5f24fa4f0a9b2c487f880db45324722f9de2d1e846"
+      "bytes": 43112,
+      "sha256": "95589e096428956a8b818d8c6b6bdd2eeba062a9fdfd1724cb8839e285533a48"
     },
     "png-512/10-narwhal.png": {
-      "bytes": 9828,
-      "sha256": "a75ce97d5ca3f3655b3c738e4597b97cd278adc1595da09f37b76502c03a8310"
+      "bytes": 128806,
+      "sha256": "9b7e2b9ec1ca8a6c2b507596920316bf00137b27a425b6d53350dab71ce2771e"
     },
     "png-256/11-dino.png": {
-      "bytes": 7425,
-      "sha256": "f8af93a0a40f531959517079bc34a2b1bf2b814ef670dab7f73069c011c248e2"
+      "bytes": 48969,
+      "sha256": "cc7504113eab6caad8c1579b997834b8173c8d51edc115af29d3ae3d18efe825"
     },
     "png-512/11-dino.png": {
-      "bytes": 15441,
-      "sha256": "f3a6a776f01458bc0774c12a09741828fa01833da815cfec3133d31fdc06f532"
+      "bytes": 145671,
+      "sha256": "bbede1a73ec7a288f770b81de49f45bad97085510433c740f81d7c3216ab838d"
     },
     "png-256/12-axolotl.png": {
-      "bytes": 5802,
-      "sha256": "9625173b6a6ac9c55990c2cf408b4fd33d304ac55dd56d1af8e6919a03f9eef6"
+      "bytes": 43640,
+      "sha256": "af849ee85564f60a67ce50b8fcecab9909cc04f7551aa5b02dfc7b15df675983"
     },
     "png-512/12-axolotl.png": {
-      "bytes": 12075,
-      "sha256": "50fd7f132fec226890737ef32b3d9935fe86da098d90bf4b674749373395feb4"
+      "bytes": 126477,
+      "sha256": "78577309117950a2184d5514233bcb1ce4b061a2c85c5e38fc5e1cdd6b08b99d"
     },
     "png-256/13-starling.png": {
-      "bytes": 5484,
-      "sha256": "5f76062cf2515d7d9f98962511d9b619ec65721ac559ce8a17ad76591bcef496"
+      "bytes": 42950,
+      "sha256": "87d2838126ebe0fd22b56bf88aabbe0299166738cd9c20189500401284dcdbec"
     },
     "png-512/13-starling.png": {
-      "bytes": 11235,
-      "sha256": "b4dff134a41126e8231cea0d4c96ae69615fb8b577e99f231428892a9f789c19"
+      "bytes": 127268,
+      "sha256": "b4fd4ed3c38f329f22bb6b5d7a6474d1d92811faaf8ef75a7330d1c95b145fd9"
     },
     "png-256/14-sproutling.png": {
-      "bytes": 5510,
-      "sha256": "5690eaaf6bed63477df6583ac77cea3605c7a544f04d0d84a67e5de9716ed981"
+      "bytes": 43535,
+      "sha256": "9148d9eb5690d2a19410541a53c210c69dd4ee12fd22bfb2c9267edf13c76224"
     },
     "png-512/14-sproutling.png": {
-      "bytes": 11644,
-      "sha256": "b60d5333e5e367c1c97ba97fb4760bdc2f38fa3693821f4aabbc62e6d993e579"
+      "bytes": 127252,
+      "sha256": "1e39447c7892b37644b4cdd3d818833690e3a48d4483451cf72a4075f59910c7"
     },
     "png-256/15-ember.png": {
-      "bytes": 4725,
-      "sha256": "fb017c797634b0adf1eabab63863e02958cd04e921db35cf8e68ed1c67aeb642"
+      "bytes": 41140,
+      "sha256": "b09ea94fbb105cb51a8b2f06e72a4b152b4035c2d1f50d102dbb329a93ea29ed"
     },
     "png-512/15-ember.png": {
-      "bytes": 9538,
-      "sha256": "bb663242499edda655629eaa4bfee52caf39e23cd95d6124a1dfa9c9e1370fe0"
+      "bytes": 121616,
+      "sha256": "ccb2e766fa11f26f0f773f221a2391038b70b1b2f15eeead744823fca33c4912"
     },
     "png-256/18-cat.png": {
-      "bytes": 7362,
-      "sha256": "25f26aa1b0e950ea307646b3f94b102f8be4222ab69e8653b904006f4d7105c5"
+      "bytes": 48368,
+      "sha256": "a869be94aef04c3ae806e09445b2ed4257a1704d5d754d6a84ae47aff33cafd7"
     },
     "png-512/18-cat.png": {
-      "bytes": 15236,
-      "sha256": "af719f1be0e900c9bc207b0b3d783f008493de929b77d216d1f18b668ce4d5b2"
+      "bytes": 143876,
+      "sha256": "3293a0c711539ef808cf7809bb4f22a2b580c69927b0e4715c76d6af797134e8"
     },
     "png-256/19-jellyfish.png": {
-      "bytes": 4854,
-      "sha256": "88699e21e39bd79e23b601dba62396215f1cd4b4052ecbb04a575113944efd0d"
+      "bytes": 41871,
+      "sha256": "c62dd5c85a67b4cc9573c202d5729a896fbb348b9e5a3d4aa5313b2202f8d9f2"
     },
     "png-512/19-jellyfish.png": {
-      "bytes": 9933,
-      "sha256": "008aa5b59ab762e6ed2557025a762e598345316bf19e2063dbb0c3008b244452"
+      "bytes": 124805,
+      "sha256": "4b4d88b28d3c166c9e0a99d3ae2c8ba43c58bfc2e800d517ab1b9102a1bf94e6"
     },
     "png-256/20-rabbit.png": {
-      "bytes": 4672,
-      "sha256": "92f6e23cd283dab447a7797bfbd08409f490228868b65823ed7e052fcc941108"
+      "bytes": 41052,
+      "sha256": "04915ddbf18d55313629e86ffb5414369c0921c8a1cac9996c9508b33010ebd0"
     },
     "png-512/20-rabbit.png": {
-      "bytes": 9520,
-      "sha256": "d4f24766a00882db13e0c975888dd450b7a962776bd7d170623d933732a82156"
+      "bytes": 117874,
+      "sha256": "2a36345d2b7235a2d74fd353bf15fe6b3913c38ea91036cf286ea0dacf3a17f4"
     },
     "png-256/21-octopus.png": {
-      "bytes": 5724,
-      "sha256": "b155453bf8919e0a98fce09764ecaf9d1a44a2682dd1c1518e5ddcf7613c1029"
+      "bytes": 45451,
+      "sha256": "8626c9397fa018ecc68d7c0574e370bcd00f17fe1088348c22c3986e99af50d7"
     },
     "png-512/21-octopus.png": {
-      "bytes": 12046,
-      "sha256": "526ae381e567d9102647b7733ee6e6e8cc4c3c8c26c5dbd29122b77520c40578"
+      "bytes": 134966,
+      "sha256": "27ff0b323822e5f421238cb30cdd6cb4a4f0deb2769cab684b2adb2a2709f6ae"
     },
     "png-256/22-lion.png": {
-      "bytes": 4798,
-      "sha256": "6048af394bc300aa000550a190f62e29f5ec4aedac08aabb22ba626648b1901e"
+      "bytes": 43335,
+      "sha256": "f984409996b8983adfb32328be4f26d7e0a35990b7fad6bebaf618ad5691ebe5"
     },
     "png-512/22-lion.png": {
-      "bytes": 9893,
-      "sha256": "17d3c2b6fd320dc5ab3965132938294042eea30f2e058213073130fa7460f119"
+      "bytes": 129498,
+      "sha256": "7d05dd1140f08b3dc31e510c04f49e0d994f3ec1289d879b2187efb750ce29f0"
     },
     "png-256/23-hamster.png": {
-      "bytes": 5779,
-      "sha256": "94aa8c0f863cfab88fcfda8755f4ffdcd2e13bc1521a9f93e29d32089e85b388"
+      "bytes": 44170,
+      "sha256": "3c9128688ef10a74e0d404946a214e282e36cc0e60fb9f16e89f038aa8a9bae0"
     },
     "png-512/23-hamster.png": {
-      "bytes": 12038,
-      "sha256": "9b5bab03e7daf6086c1702298e779b57b6d7935f329e4bb5d1606dc05d5c0888"
+      "bytes": 130513,
+      "sha256": "adfc756213447ac1d294c5e8b6148265758ef3666f3c1be59fac0b6927e34165"
     },
     "png-256/24-panda.png": {
-      "bytes": 7348,
-      "sha256": "9a409cbabe2772ea857e9cce29a08754992db0e7710feeacc990c2711e30eaa8"
+      "bytes": 49216,
+      "sha256": "8a2ed4934d08fd256a08c356eee91e589cba19fe8c7ca3da97a46b79748ad1c4"
     },
     "png-512/24-panda.png": {
-      "bytes": 15234,
-      "sha256": "1554c94550743afb402451ca2f5bff3874a8bef550290cc598605c18915eaf74"
+      "bytes": 146217,
+      "sha256": "b786410768944a940e5a76dd9513c0276ad5b9a6dec054e412f8bbead7d311dd"
     },
     "png-256/02-scallop.png": {
-      "bytes": 5581,
-      "sha256": "b12142bca1fcdc501dd66aea40bc386be23aea06e948d9e081bc729dca38fa29"
+      "bytes": 42288,
+      "sha256": "f6356015c3391102c1c1caae6fc88146b9f43fc27c6a2c63584c85f752e134d1"
     },
     "png-512/02-scallop.png": {
-      "bytes": 11683,
-      "sha256": "475febce394b6b9a385052ed865d888227a1ff9031ef3423b56de97b1f6bc930"
+      "bytes": 125765,
+      "sha256": "9642651e776dd5ff842691cdcb7b8a8186bb38b313f048326cb33917e538cbfe"
     },
     "png-256/03-shroom.png": {
-      "bytes": 5609,
-      "sha256": "c9eb4fb074bcdbc44c25a2d99ee3c9468f618272a7b6bfb8a2fb4e75963c1037"
+      "bytes": 47003,
+      "sha256": "6fae13b79c1f3e2c7e6c83e4c9fb6db5a5ce4e8d5255e5a2fdfee0d568d5e025"
     },
     "png-512/03-shroom.png": {
-      "bytes": 11636,
-      "sha256": "e23b0ec4e382ee0d5f1edb91c4f4bf267556db1c193b462f4b7b364313070500"
+      "bytes": 140659,
+      "sha256": "d37e4c60b3c4b4459f43e61abf8f2d45c071ff7e267881f45b763a766e83a34d"
     },
     "png-256/07-flutter.png": {
-      "bytes": 4771,
-      "sha256": "cb1b8fb30b730ccea4afb580d73d8583ba13b45fec82c7bf7b08e592f1fd24bb"
+      "bytes": 42895,
+      "sha256": "e0d62f70e2cfc3a5cba41bbc23e98f5f8366ffe7f48e9516fbfe50df546653ba"
     },
     "png-512/07-flutter.png": {
-      "bytes": 9700,
-      "sha256": "b8e26ae15d150c8775477d6be2ab3fa961c7a9ef6645817e387bae733ac57638"
+      "bytes": 126390,
+      "sha256": "3873126e1d9329522f0f5c249f4e9e73d6f578828b72659d1589250de53017ec"
     },
     "png-256/16-wisp.png": {
-      "bytes": 5509,
-      "sha256": "0ed2fb2a3649741563499b5dd3a4ba17ed25bfffc8bb0027e45d5365707d51dc"
+      "bytes": 43935,
+      "sha256": "df3e420f5709d3f75bf66abc57307c4331e83530d35b26fce67de993927ba1d7"
     },
     "png-512/16-wisp.png": {
-      "bytes": 11320,
-      "sha256": "53d508a1b0fab070e03a247301efc16e18383871442d8bf7f6962032743a85ac"
+      "bytes": 128449,
+      "sha256": "d93f1bc41649dffc190780a8249d412c31487e1bc57daf10060b46259da674ee"
     },
     "png-256/17-seraph.png": {
-      "bytes": 4863,
-      "sha256": "dbd60609630827cbc46e9f9e30fe72d898cbf2805745c402884570f28615f7f8"
+      "bytes": 40379,
+      "sha256": "61242d3bfc3733f2f31e46dbef698a73eeedd1914a20a2860d1dc681c16f6a0f"
     },
     "png-512/17-seraph.png": {
-      "bytes": 9938,
-      "sha256": "59bd05f27c9ced44751095aa1ebe2b1049f09f858b16a09bb4b66d6ed6173bbd"
+      "bytes": 120162,
+      "sha256": "d621afab587ff05fe77544a08b1df91539b67e2a4cb1e0d3ea7c637dee99c448"
     }
   }
 }

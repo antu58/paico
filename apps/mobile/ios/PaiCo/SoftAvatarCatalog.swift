@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import ImageIO
-import CryptoKit
 
 struct SoftAvatarPulse: Equatable {
     let turn: String
@@ -29,73 +28,73 @@ enum SoftAvatarState: Int, CaseIterable {
     }
 }
 
-/// Legacy IDs and filenames still resolve to the same flat portraits.
-struct SoftAvatar: Decodable, Equatable {
-    let id, png, png512: String
-    var canonicalID: String { "mascot:" + id }
-}
-
 final class SoftAvatarCatalog {
-    private struct Manifest: Decodable { let avatars: [SoftAvatar] }
     private struct FlatAvatar: Decodable {
-        let id, name, nameEn, group, png256, png512: String
+        let id, name, nameEn, group, color, png256, png512: String
         let ornament: Int
         var canonicalID: String { "mascot:" + id }
     }
     private struct FlatManifest: Decodable {
+        struct File: Decodable { let sha256: String }
+        let files: [String: File]
         let avatars, retiredAvatars: [FlatAvatar]
         let exclusiveAvatar: FlatAvatar
         let paiScale, headphoneScale: CGFloat
     }
     private struct Mapping: Decodable {
-        let defaultId: String
-        let ids: [String]
         let legacyToCanonical: [String: String]
     }
 
     static let shared = SoftAvatarCatalog()
     static let defaultID = "mascot:cloudlet"
     static let ellaID = "mascot:ella"
-    let avatars: [SoftAvatar]
     let legacyMapping: [String: String]
-    private let root: URL?
     private let flatRoot: URL?
     private let flatByID: [String: FlatAvatar]
-    private let choiceIDs: [String]
+    let assets: [AvatarAsset]
     private let paiScale, headphoneScale: CGFloat
-    private let byID: [String: SoftAvatar]
     private let images = NSCache<NSString, UIImage>()
 
     init(bundle: Bundle = .main) {
         let root = bundle.resourceURL?.appendingPathComponent("SoftAvatars", isDirectory: true)
-        self.root = root
         let flatRoot = bundle.resourceURL?.appendingPathComponent("FlatAvatars", isDirectory: true)
         self.flatRoot = flatRoot
         let flat = flatRoot.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
             .flatMap { try? JSONDecoder().decode(FlatManifest.self, from: $0) }
         let choices = flat.map { [$0.exclusiveAvatar] + $0.avatars } ?? []
-        choiceIDs = choices.map(\.canonicalID)
+        assets = choices.compactMap { item in
+            guard let digest = flat?.files[item.png256]?.sha256 else { return nil }
+            return AvatarAsset(id: item.canonicalID, file_id: item.canonicalID,
+                               filename: item.id + "-" + digest + ".png", protected: false,
+                               exclusive_to: item.canonicalID == Self.ellaID ? "ella" : nil)
+        }
         flatByID = Dictionary(uniqueKeysWithValues: (choices + (flat?.retiredAvatars ?? [])).map { ($0.canonicalID, $0) })
         paiScale = flat?.paiScale ?? 1
         headphoneScale = flat?.headphoneScale ?? paiScale
-        let manifest = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
-            .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
         let mapping = root.flatMap { try? Data(contentsOf: $0.appendingPathComponent("legacy-mapping.json")) }
             .flatMap { try? JSONDecoder().decode(Mapping.self, from: $0) }
-        avatars = manifest?.avatars ?? []
         legacyMapping = mapping?.legacyToCanonical ?? [:]
-        byID = Dictionary(avatars.map { ($0.canonicalID, $0) }, uniquingKeysWith: { first, _ in first })
         images.totalCostLimit = 32 * 1024 * 1024
     }
 
-    func normalize(_ id: String?, ella: Bool = false) -> String {
-        let fallback = ella ? Self.ellaID : Self.defaultID
-        guard let id else { return fallback }
-        let mapped = legacyMapping[id] ?? id
-        return flatByID[mapped] != nil ? mapped : fallback
+    private func preset(_ id: String?, filename: String?) -> FlatAvatar? {
+        if let id, let item = flatByID[legacyMapping[id] ?? id] { return item }
+        // Old snapshots can carry just a content-addressed filename. Never display those bytes.
+        guard let filename, BotAvatarCache.validFilename(filename), let dash = filename.lastIndex(of: "-") else { return nil }
+        let key = "mascot:" + filename[..<dash]
+        return flatByID[legacyMapping[key] ?? key]
     }
 
-    func avatar(_ id: String?) -> SoftAvatar? { byID[normalize(id)] }
+    func normalize(_ id: String?, ella: Bool = false, filename: String? = nil) -> String {
+        preset(id, filename: filename)?.canonicalID ?? (ella ? Self.ellaID : Self.defaultID)
+    }
+
+    func animation(for bot: Bot, activity: HeaderMotion) -> HeaderMotion? {
+        guard let item = preset(bot.avatar, filename: bot.avatar_filename) else { return nil }
+        if item.canonicalID == Self.ellaID { return bot.protected ? activity : nil }
+        guard activity == .work, let rgb = Int(item.color.dropFirst(), radix: 16) else { return nil }
+        return .customWork(rgb: rgb, ornament: item.ornament)
+    }
 
     func name(_ id: String, chinese: Bool = true) -> String {
         guard let item = flatByID[normalize(id)] else { return id }
@@ -103,11 +102,6 @@ final class SoftAvatarCatalog {
     }
 
     func hasOrnament(_ id: String) -> Bool { (flatByID[normalize(id)]?.ornament ?? 0) > 0 }
-
-    func data(_ id: String?, highResolution: Bool = false) -> Data? {
-        guard let avatar = avatar(id), let root else { return nil }
-        return try? Data(contentsOf: root.appendingPathComponent(highResolution ? avatar.png512 : avatar.png))
-    }
 
     func isPai(_ id: String) -> Bool { flatByID[id]?.group == "pai" }
 
@@ -118,42 +112,36 @@ final class SoftAvatarCatalog {
         return flatByID[normalize(id)]?.ornament == 1 ? headphoneScale : paiScale
     }
 
-    func flatData(_ id: String?, highResolution: Bool = false) -> Data? {
+    func data(_ id: String?, highResolution: Bool = false) -> Data? {
         guard let flatRoot, let avatar = flatByID[normalize(id)] else { return nil }
         return try? Data(contentsOf: flatRoot.appendingPathComponent(highResolution ? avatar.png512 : avatar.png256))
     }
 
+    private func thumbnail(_ id: String) -> UIImage? {
+        guard let url = flatRoot?.appendingPathComponent("fallback.json"),
+              let bytes = try? Data(contentsOf: url),
+              let entries = try? JSONDecoder().decode([String: String].self, from: bytes),
+              let encoded = entries[id]?.split(separator: ",").last,
+              let data = Data(base64Encoded: String(encoded)) else { return nil }
+        return UIImage(data: data)
+    }
+
     func image(_ id: String?, highResolution: Bool = false) -> UIImage? {
-        cachedImage(id, highResolution: highResolution, flat: false)
-    }
-
-    func flatImage(_ id: String?, highResolution: Bool = false) -> UIImage? {
-        cachedImage(id, highResolution: highResolution, flat: true)
-    }
-
-    private func cachedImage(_ id: String?, highResolution: Bool, flat: Bool) -> UIImage? {
-        let key = ((flat ? "flat:" : "soft:") + normalize(id) + (highResolution ? ":512" : ":256")) as NSString
+        let id = normalize(id)
+        let key = (id + (highResolution ? ":512" : ":256")) as NSString
         if let image = images.object(forKey: key) { return image }
-        guard let data = flat ? flatData(id, highResolution: highResolution) : data(id, highResolution: highResolution),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
-            return highResolution ? cachedImage(id, highResolution: false, flat: flat) : nil
+        func png(_ large: Bool) -> UIImage? {
+            guard let data = data(id, highResolution: large),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            else { return nil }
+            return UIImage(cgImage: image)
         }
-        let image = UIImage(cgImage: decoded)
-        images.setObject(image, forKey: key, cost: (highResolution ? 512 * 512 : 256 * 256) * 4)
+        guard let image = png(highResolution) ?? png(!highResolution) ?? thumbnail(id) ?? UIImage(named: "first-pai")
+        else { return nil }
+        images.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height) * 4)
         return image
     }
-
-    /// Local choices are available offline. The server assigns its file ID on save.
-    lazy var assets: [AvatarAsset] = {
-        choiceIDs.compactMap { id in
-            guard let bytes = flatData(id) else { return nil }
-            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-            return AvatarAsset(id: id, file_id: id,
-                               filename: id.dropFirst(7) + "-" + digest + ".png", protected: false,
-                               exclusive_to: id == Self.ellaID ? "ella" : nil)
-        }
-    }()
 
     func choices(ella: Bool, pool: [AvatarAsset] = []) -> [AvatarAsset] {
         let remote = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -197,8 +185,9 @@ enum JellyPhoto {
 
 extension Bot {
     func animation(for activity: HeaderMotion) -> HeaderMotion? {
-        if protected && avatar == SoftAvatarCatalog.ellaID { return activity }
-        guard let avatar, JellyPhoto.image(avatar, ella: protected) != nil else { return nil }
+        guard let avatar, JellyPhoto.image(avatar, ella: protected) != nil else {
+            return SoftAvatarCatalog.shared.animation(for: self, activity: activity)
+        }
         if avatar.hasPrefix("jelly:1:6068DE:0:-3300:-1600:") { return activity }
         guard activity == .work else { return nil }
         let fields = avatar.split(separator: ":", maxSplits: 4)
@@ -263,12 +252,14 @@ actor HeaderFrames {
         let delay: Duration
     }
     nonisolated let count: Int
+    private let pixelWidth: Int
     private let source: CGImageSource
     private let motion: HeaderMotion
     private var frames: [Int: Frame] = [:]
     private var sheet: CGImage?
 
-    init?(_ motion: HeaderMotion) {
+    init?(_ motion: HeaderMotion, pixelWidth: Int = 144) {
+        self.pixelWidth = pixelWidth
         guard let url = Bundle.main.url(forResource: motion.resource, withExtension: "webp", subdirectory: "motion"),
               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         self.motion = motion
@@ -285,7 +276,7 @@ actor HeaderFrames {
     // Tint one lossless sheet off the main thread. G is body shading, B is the highlight.
     // CGContext premultiplies both channels by alpha, so the result must be capped at alpha too.
     private func tint(_ rgb: Int) -> CGImage? {
-        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == 864, image.height == 432,
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == 288 * 8, image.height == 192 * 6,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                       bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
@@ -310,7 +301,7 @@ actor HeaderFrames {
         if let cached = frames[index] { return cached }
         if case .customWork(let rgb, _) = motion {
             if sheet == nil { sheet = tint(rgb) }
-            let rect = CGRect(x: index % 8 * 108, y: index / 8 * 72, width: 108, height: 72)
+            let rect = CGRect(x: index % 8 * 288, y: index / 8 * 192, width: 288, height: 192)
             guard let image = sheet?.cropping(to: rect) else { return nil }
             let frame = Frame(image: image, delay: .seconds(1.0 / 12))
             frames[index] = frame
@@ -318,14 +309,14 @@ actor HeaderFrames {
         }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 144,
+            kCGImageSourceThumbnailMaxPixelSize: pixelWidth,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
         let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
         let delay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double ?? 1 / 24
         let result = Frame(image: image, delay: .seconds(max(0.03, delay)))
-        frames[index] = result
+        if motion != .idle { frames[index] = result }
         return result
     }
 

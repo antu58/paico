@@ -88,8 +88,13 @@ class ThinkingTimeUiTest {
         }
         compose.waitUntil(6_000) { model.workspaceBots.first { it.id == "secretary" }.avatarId == "mascot:lion" }
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
-        compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
-        captureUxScreenshot("motion-custom")
+        await("Work", "legacy-lion")
+        for (preset in listOf("product", "design")) {
+            compose.runOnIdle { worker = false; avatar = "mascot:$preset"; model.refresh() }
+            idle("legacy-$preset")
+            compose.runOnIdle { worker = true; model.refresh() }
+            await("Work", "legacy-$preset-working")
+        }
 
         val custom = defaultPhoto("mascot:panda")
         check(custom.startsWith("jelly:1:388DE4:1:"))

@@ -41,17 +41,21 @@ class GatewayAvatarSource(private val auth: AuthClient) : AvatarSource {
 internal const val MAX_AVATAR_SIZE = 4 * 1024 * 1024
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 
+private val pngPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*-([a-f0-9]{64})\\.png")
+private val webpPattern = Regex("[A-Z][0-9]+-([a-f0-9]{64})\\.webp")
+internal fun avatarFileDigest(filename: String): String? =
+    if (filename.length > 255) null else (if (filename.endsWith(".png")) pngPattern else webpPattern)
+        .matchEntire(filename)?.groupValues?.get(1)
+
 /** File name is the immutable content key. Tickets exist only inside fetch(). */
 class AvatarCache(private val root: File) {
     private val memory = object : LinkedHashMap<String, ByteArray>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 24
     }
     private val locks = ConcurrentHashMap<String, Mutex>()
-    private val pngPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*-([a-f0-9]{64})\\.png")
-    private val webpPattern = Regex("[A-Z][0-9]+-([a-f0-9]{64})\\.webp")
     suspend fun load(fileId: String, filename: String, source: AvatarSource): ByteArray? {
         val png = filename.endsWith(".png")
-        val digest = (if (png) pngPattern else webpPattern).matchEntire(filename)?.groupValues?.get(1) ?: return null
+        val digest = avatarFileDigest(filename) ?: return null
         val minSize = if (png) 8 else 12
         return withContext(Dispatchers.IO) {
             locks.getOrPut(filename) { Mutex() }.withLock {

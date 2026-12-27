@@ -1,5 +1,5 @@
 /* Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v24";
+const CACHE = "skiff-shell-v25";
 self.addEventListener("install", (event) =>
   event.waitUntil(
     caches
@@ -11,14 +11,14 @@ self.addEventListener("install", (event) =>
           "./icon-maskable-192-dark.png", "./icon-maskable-512-dark.png", "./icon-maskable-192-light.png", "./icon-maskable-512-light.png", "./manifest.webmanifest", "./theme-init.js"]),
       )
       .then(async () => {
-        // Precache both PNG sizes from the packaged catalogue, including avatars
-        // the user has not selected yet. All paths are relative to the scope.
+        // Keep all presets usable offline. Fetch larger images only as needed.
         const cache = await caches.open(CACHE);
-        const manifest = await fetch(new URL("./flat-avatars/manifest.json", self.registration.scope));
+        const manifest = await fetch(new URL("./flat-avatars/manifest.json", self.registration.scope), {cache:"reload"});
         if (!manifest.ok) throw Error("Avatar catalogue unavailable");
         const catalogue = await manifest.json();
         await cache.addAll(["./jelly-avatar/editor.html", "./jelly-avatar/first-pai.png", "./flat-avatars/manifest.json",
-          ...[...catalogue.avatars, ...catalogue.retiredAvatars, catalogue.exclusiveAvatar].flatMap(avatar => ["./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512])]);
+          ...Object.keys(catalogue.files).filter(path => path.startsWith("png-256/"))
+            .map(path => "./flat-avatars/" + path + "?v=" + catalogue.files[path].sha256)]);
       })
       .then(() => self.skipWaiting()),
   ),

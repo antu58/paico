@@ -29,9 +29,6 @@ import kotlinx.coroutines.withContext
 
 internal enum class PaiMotion { Work, Ponder, Nap }
 
-internal fun Bot.canAnimate() = protected && avatarId == SoftAvatarCatalog.ELLA_ID ||
-    jellyPhoto(avatarId, ella = protected) != null
-
 internal fun paiMotion(
     bot: String, owner: String?, sessions: List<Conversation>, workspace: Workspace,
     replying: (String) -> Boolean
@@ -66,13 +63,12 @@ internal fun paiMotion(
 }
 
 @Composable
-internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, model.workspaceAccount?.user_id, member.id, member.avatarId, member.protected) {
+internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, model.workspaceAccount?.user_id, member.id, member.avatar, member.avatar_filename, member.protected) {
     val context = LocalContext.current
     val name = model.memberName(member)
     val focused = LocalWindowInfo.current.isWindowFocused
-    val original = member.protected && (member.avatarId == SoftAvatarCatalog.ELLA_ID ||
-        member.avatarId.startsWith("jelly:1:6068DE:0:-3300:-1600:"))
-    val allowed = remember { member.canAnimate() &&
+    val appearance = remember { model.softAvatarCatalog.appearance(member) }
+    val allowed = remember { appearance != null &&
         context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true }
     val active = allowed && model.foreground && focused && model.hosts?.sync?.isOffline(member) != true &&
         !model.globalSearchOpen && model.taskDetail == null && model.railMenu == null
@@ -82,7 +78,7 @@ internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, m
     }
     Box(Modifier.size(84.dp, 56.dp).testTag("pai-header").paiStatus(model, member)
         .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
-        val animation = if (enabled) {
+        val animation = if (enabled && appearance != null) {
             val activity by remember {
                 derivedStateOf {
                     paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) {
@@ -90,8 +86,8 @@ internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, m
                     }
                 }
             }
-            if (!original) {
-                if (activity == PaiMotion.Work) WorkPortrait(context.assets, member.avatarId) { Avatar(model, member, 48.dp) }
+            if (!appearance.original) {
+                if (activity == PaiMotion.Work) WorkPortrait(context.assets, appearance) { Avatar(model, member, 48.dp) }
                 else Avatar(model, member, 48.dp)
                 return@Box
             }
@@ -149,27 +145,32 @@ internal fun workPixel(pixel: Int, rgb: Int): Int {
     return (pixel and -0x1000000) or channel(16) or channel(8) or channel(0)
 }
 
-private fun workAtlas(assets: AssetManager, avatar: String): ImageBitmap? {
-    // This path is reached only for a validated version-one jelly photo.
-    val (_, _, hex, accessory) = avatar.split(':', limit = 5)
-    val rgb = hex.toInt(16)
+private const val FRAME_WIDTH = 288
+private const val FRAME_HEIGHT = 192
+
+private fun workAtlas(assets: AssetManager, appearance: WorkAppearance): ImageBitmap? {
+    val (rgb, accessory) = appearance
     val options = BitmapFactory.Options().apply { inMutable = true; inPremultiplied = false }
     val image = assets.open("motion/work-$accessory.webp").use { BitmapFactory.decodeStream(it, null, options) } ?: return null
     val w = image.width
     val h = image.height
-    if (w != 864 || h != 432) return null
-    val pixels = IntArray(w * h)
-    image.getPixels(pixels, 0, w, 0, 0, w, h)
-    for (i in pixels.indices) pixels[i] = workPixel(pixels[i], rgb)
-    image.setPremultiplied(true)
-    image.setPixels(pixels, 0, w, 0, 0, w, h)
+    if (w != FRAME_WIDTH * 8 || h != FRAME_HEIGHT * 6) return null
+    // Read straight RGB, then write premultiplied pixels for Canvas, one strip at a time.
+    val pixels = IntArray(w * FRAME_HEIGHT)
+    for (y in 0 until h step FRAME_HEIGHT) {
+        image.setPremultiplied(false)
+        image.getPixels(pixels, 0, w, 0, y, w, FRAME_HEIGHT)
+        for (i in pixels.indices) pixels[i] = workPixel(pixels[i], rgb)
+        image.setPremultiplied(true)
+        image.setPixels(pixels, 0, w, 0, y, w, FRAME_HEIGHT)
+    }
     return image.asImageBitmap()
 }
 
 @Composable
-private fun WorkPortrait(assets: AssetManager, avatar: String, fallback: @Composable () -> Unit) {
+private fun WorkPortrait(assets: AssetManager, appearance: WorkAppearance, fallback: @Composable () -> Unit) {
     val atlas by produceState<ImageBitmap?>(null) {
-        value = withContext(Dispatchers.Default) { runCatching { workAtlas(assets, avatar) }.getOrNull() }
+        value = withContext(Dispatchers.Default) { runCatching { workAtlas(assets, appearance) }.getOrNull() }
     }
     val image = atlas ?: return fallback()
     var frame by remember { mutableIntStateOf(0) }
@@ -180,7 +181,7 @@ private fun WorkPortrait(assets: AssetManager, avatar: String, fallback: @Compos
         }
     }
     Canvas(Modifier.size(84.dp, 56.dp).testTag("pai-motion-Work")) {
-        drawImage(image, srcOffset = IntOffset(frame % 8 * 108, frame / 8 * 72),
-            srcSize = IntSize(108, 72), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+        drawImage(image, srcOffset = IntOffset(frame % 8 * FRAME_WIDTH, frame / 8 * FRAME_HEIGHT),
+            srcSize = IntSize(FRAME_WIDTH, FRAME_HEIGHT), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }
 }

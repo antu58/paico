@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import nap from "../../../../packages/jelly-avatar/motion/nap.webp";
 import ponder from "../../../../packages/jelly-avatar/motion/ponder.webp";
 import work from "../../../../packages/jelly-avatar/motion/work.webp";
-import { ellaAvatarId, jellyImage } from "../api/avatars";
+import { paiPortrait } from "../api/avatars";
 import type { Bot, Session, Workspace } from "../api/models";
 import { isActiveWorker } from "../api/sessions";
 import { Avatar } from "./ui";
@@ -43,31 +43,30 @@ function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament
     const image = new Image();
     let timer: number | undefined;
     image.onload = () => {
-      const atlas = document.createElement("canvas");
-      atlas.width = image.width;
-      atlas.height = image.height;
-      const sheet = atlas.getContext("2d");
-      const output = target.current?.getContext("2d");
-      if (!sheet || !output || image.width !== 864 || image.height !== 432) return;
-      sheet.drawImage(image,0,0);
-      const pixels = sheet.getImageData(0,0,864,432);
-      const data = pixels.data;
+      const canvas = target.current;
+      if (!canvas || image.naturalWidth !== canvas.width*8 || image.naturalHeight !== canvas.height*6) return;
+      const output = canvas.getContext("2d", {willReadFrequently:true});
+      if (!output) return;
+      const {width, height} = canvas;
       const rgb = [0,2,4].map(i=>parseInt(color.slice(i,i+2),16));
-      for (let i=0;i<data.length;i+=4) {
-        if (!data[i+3] || data[i]) continue;
-        const light = data[i+1]/128, shine = data[i+2];
-        for (let k=0;k<3;k++) data[i+k] = Math.round(rgb[k]*light+shine);
-      }
-      sheet.putImageData(pixels,0,0);
       const start = performance.now();
-      function draw() {
+      // Tint only the visible frame. A full second decoded atlas costs 10 MiB.
+      const draw = () => {
         const elapsed = performance.now()-start;
         const index = Math.floor(elapsed*12/1000);
         const frame = index%48;
-        output!.clearRect(0,0,108,72);
-        output!.drawImage(atlas,frame%8*108,Math.floor(frame/8)*72,108,72,0,0,108,72);
-        timer = window.setTimeout(draw,Math.ceil((index+1)*1000/12-elapsed));
-      }
+        output.clearRect(0,0,width,height);
+        output.drawImage(image,frame%8*width,Math.floor(frame/8)*height,width,height,0,0,width,height);
+        const pixels = output.getImageData(0,0,width,height);
+        const data = pixels.data;
+        for (let i=0;i<data.length;i+=4) {
+          if (!data[i+3] || data[i]) continue;
+          const light = data[i+1]/128, shine = data[i+2];
+          for (let k=0;k<3;k++) data[i+k] = Math.round(rgb[k]*light+shine);
+        }
+        output.putImageData(pixels,0,0);
+        timer = window.setTimeout(draw,Math.ceil((index+1)*1000/12-(performance.now()-start)));
+      };
       draw();
       setReady(true);
     };
@@ -76,7 +75,7 @@ function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament
   },[color,ornament]);
   return <>
     {!ready && <Avatar bot={bot} size={54}/>}
-    <canvas ref={target} hidden={!ready} width={108} height={72} data-motion="work" aria-hidden="true"/>
+    <canvas ref={target} hidden={!ready} width={288} height={192} data-motion="work" aria-hidden="true"/>
   </>;
 }
 
@@ -87,10 +86,8 @@ export function PaiMotion({bot, state, sessions, offline}: {
   const [visible,setVisible] = useState(false);
   const [sleeping,setSleeping] = useState(false);
   const [loaded,setLoaded] = useState<Clip>();
-  const photo = useMemo(()=>jellyImage(bot.avatar,bot.kind==="secretary") ? bot.avatar!.split(":",4) : undefined,[bot.kind,bot.avatar]);
-  const original = bot.kind === "secretary" && (bot.avatar === ellaAvatarId ||
-    (!!photo && bot.avatar!.startsWith("jelly:1:6068DE:0:-3300:-1600:")));
-  const eligible = (original || !!photo) && !offline && navigator.hardwareConcurrency > 2;
+  const {original,animate,color,ornament} = useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
+  const eligible = animate && !offline && navigator.hardwareConcurrency > 2;
   const busy = eligible && activity(sessions,state,bot.bot_id);
   const clip = original && eligible && visible && (busy || (sleeping && "nap"));
 
@@ -127,8 +124,8 @@ export function PaiMotion({bot, state, sessions, offline}: {
   },[original,visible,eligible,busy,sleeping,loaded]);
 
   return <span className="pai-motion" ref={host}>
-    {!original && photo && visible && busy === "work"
-      ? <WorkPortrait key={photo[2]+photo[3]} bot={bot} color={photo[2]} ornament={photo[3]}/>
+    {!original && visible && busy === "work"
+      ? <WorkPortrait key={color+ornament} bot={bot} color={color} ornament={ornament}/>
       : (!clip || loaded !== clip) && <Avatar bot={bot} size={54}/>}
     {clip && <img key={clip} alt="" draggable={false} data-motion={clip} src={clips[clip]}
       hidden={loaded !== clip} onLoad={()=>setLoaded(clip)} onError={()=>{setLoaded(undefined);setSleeping(false);}}/>}

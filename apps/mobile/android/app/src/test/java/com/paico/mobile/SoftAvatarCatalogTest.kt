@@ -11,6 +11,15 @@ class SoftAvatarCatalogTest {
         assertEquals(Color(0xFF1E212A), LinearDark.paiAvatar)
     }
 
+    @Test fun fallbackRetainsTheSameIdentityWhenBothPngSizesFail() {
+        val catalog = SoftAvatarCatalog.preview()
+        val fallback = javaClass.classLoader!!.getResourceAsStream("flat-avatars/fallback.json")!!.bufferedReader().use { it.readText() }
+        fun bytes(id: String) = requireNotNull(catalog.fallbackBytes(id, fallback))
+        assertArrayEquals(bytes("mascot:cat"), bytes("mascot:H1"))
+        assertFalse(bytes("mascot:product").contentEquals(bytes("mascot:design")))
+        assertEquals("WEBP", String(bytes("mascot:scallop"), 8, 4))
+    }
+
     @Test fun allRealAssetsAndMappingsAreComplete() {
         val catalog = SoftAvatarCatalog.preview()
         val ids = "cloudlet scallop shroom crescent bellflower snowpuff flutter cactus visual-orange narwhal dino axolotl starling sproutling ember wisp seraph cat jellyfish rabbit octopus lion hamster panda"
@@ -43,8 +52,7 @@ class SoftAvatarCatalogTest {
                 if (id in ids) {
                     val dir = if (large) "avatars-512" else "avatars"
                     val compat = "soft-avatars/$dir/" + path.substringAfterLast('/')
-                    val old = requireNotNull(javaClass.classLoader!!.getResourceAsStream(compat)).use { it.readBytes() }
-                    assertArrayEquals(path, bytes, old)
+                    assertNull(javaClass.classLoader!!.getResource(compat))
                 }
                 if (!large) {
                     fun filename(data: ByteArray) = id.removePrefix("mascot:") + "-" +

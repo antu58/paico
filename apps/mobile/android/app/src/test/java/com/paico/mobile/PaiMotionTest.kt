@@ -110,10 +110,27 @@ class PaiMotionTest {
         assertEquals(0x008000, workPixel(0x008000, rgb))
     }
 
-    @Test fun legacyFlatPresetsKeepTheirOwnIdentity() {
+    @Test fun legacyPresetsUseTheirOwnWorkPortrait() {
         val ella = Bot("pai", "Ella", kind = "secretary", avatar = "mascot:ella")
-        assertTrue(ella.canAnimate())
-        assertFalse(ella.copy(avatar = "mascot:iris").canAnimate())
-        assertFalse(ella.copy(avatar = "jelly:1:6068DE:0:-3300:-1600:invalid").canAnimate())
+        val catalog = SoftAvatarCatalog.preview()
+        assertTrue(catalog.appearance(ella)!!.original)
+        for (id in listOf("mascot:product", "mascot:design", "mascot:H1", "mascot:scallop")) {
+            assertNotNull(id, catalog.appearance(ella.copy(kind = "member", avatar = id)))
+        }
+        assertNull(catalog.appearance(ella.copy(avatar = "mascot:iris")))
+        assertNull(catalog.appearance(ella.copy(avatar = "jelly:1:6068DE:0:-3300:-1600:invalid")))
+        assertNull(catalog.appearance(ella.copy(kind = "member")))
+        val digest = "a".repeat(64)
+        val member = Bot("pai", "Pai", avatar_filename = "product-$digest.png")
+        assertEquals("mascot:product", catalog.normalize(member))
+        assertEquals(WorkAppearance(0xF5B537, 0), catalog.appearance(member))
+        assertEquals(WorkAppearance(0xFA795E, 0), catalog.appearance(member.copy(avatar = "mascot:design")))
+        val headphones = member.copy(avatar_filename = "H1-$digest.webp")
+        assertEquals("mascot:cat", catalog.normalize(headphones))
+        assertEquals(WorkAppearance(0xF3892E, 1), catalog.appearance(headphones))
+        assertEquals(catalog.appearance(headphones), catalog.appearance(member.copy(avatar = "mascot:H1")))
+        val invalid = member.copy(avatar_filename = "../design-$digest.png")
+        assertEquals("mascot:cloudlet", catalog.normalize(invalid))
+        assertNull(catalog.appearance(invalid))
     }
 }

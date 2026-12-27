@@ -15,7 +15,6 @@ const soft = json("../soft-avatars/manifest.json");
 const replicas = [
   new URL("../../apps/mobile/ios/PaiCo/Resources/FlatAvatars/", root),
   new URL("../../apps/mobile/android/app/src/main/assets/flat-avatars/", root),
-  ...process.argv.slice(2).map(dist => pathToFileURL(resolve(dist, "flat-avatars") + "/")),
 ];
 const seeds = new URL("../../server/assets/flat-bot-avatars/", root);
 const {avatars, exclusiveAvatar, retiredAvatars, files} = manifest;
@@ -26,6 +25,23 @@ assert.equal(exclusiveAvatar.exclusiveTo, "ella");
 assert.equal(manifest.paiScale, 1.18);
 assert.equal(manifest.headphoneScale, 1.12);
 const all = [exclusiveAvatar, ...avatars, ...retiredAvatars];
+const fallback = json("fallback.json");
+assert.deepEqual(Object.keys(fallback), all.map(a => "mascot:" + a.id));
+assert.equal(new Set(Object.values(fallback)).size, all.length);
+assert(read("fallback.json").length <= 100 * 1024);
+for (const url of Object.values(fallback)) {
+  assert.match(url, /^data:image\/webp;base64,/);
+  const bytes = Buffer.from(url.split(",")[1], "base64");
+  assert.equal(bytes.toString("ascii",8,16), "WEBPVP8X");
+  assert(bytes[20] & 0x10);
+  assert.equal(bytes.readUIntLE(24,3)+1, 96);
+  assert.equal(bytes.readUIntLE(27,3)+1, 96);
+}
+const photos = json("../../server/assets/default-photos.json");
+for (const a of [exclusiveAvatar, ...avatars]) {
+  assert(photos["mascot:" + a.id].startsWith(`jelly:1:${a.color.slice(1)}:${a.ornament}:-3300:-1600:`), a.id);
+}
+assert(!readdirSync(root).includes("svg"), "retired flat sprites still present");
 assert.equal(new Set(all.map(a => a.id)).size, 32);
 const editor = read("../jelly-avatar/editor.html").toString();
 const presets = JSON.parse(editor.match(/^const presets=(.*);$/m)[1]);
@@ -38,7 +54,10 @@ for (const a of all) {
   assert.equal(a.color === exclusiveAvatar.color, a === exclusiveAvatar);
   assert.deepEqual(presets["mascot:" + a.id], [a.color, a.ornament]);
   const old = soft.avatars.find(v => v.id === a.id);
-  if (old) assert.equal(sha(read("../soft-avatars/" + old.png)), files[a.png256].sha256);
+  if (old) {
+    assert.equal(sha(read("../soft-avatars/" + old.png)), files[a.png256].sha256);
+    assert.equal(sha(read("../soft-avatars/" + old.png512)), files[a.png512].sha256);
+  }
 }
 for (const [alias,id] of Object.entries(json("../soft-avatars/legacy-mapping.json").legacyToCanonical)) {
   assert.deepEqual(presets[alias], presets[id]);
@@ -52,7 +71,15 @@ assert.deepEqual(all.filter(a => a.group === "spirit").sort((a,b) => a.index-b.i
 assert.equal(Object.keys(files).length, all.length * 2);
 assert.deepEqual(readdirSync(seeds).sort(), all.map(a => a.id + ".png").sort());
 for (const folder of replicas) {
+  assert.deepEqual(readdirSync(folder).sort(), ["fallback.json", "manifest.json", "png-256", "png-512"]);
+  assert.equal(sha(read("fallback.json",folder)), sha(read("fallback.json")));
+}
+for (const dist of process.argv.slice(2)) {
+  const folder = pathToFileURL(resolve(dist, "flat-avatars") + "/");
   assert.deepEqual(readdirSync(folder).sort(), ["manifest.json", "png-256", "png-512"]);
+  replicas.push(folder);
+}
+for (const folder of replicas) {
   assert.equal(sha(read("manifest.json",folder)), sha(read("manifest.json")));
 }
 for (const size of [256,512]) {

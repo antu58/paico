@@ -122,8 +122,7 @@ func avatarMIME(filename string, body []byte) string {
 }
 
 // Only previously completed system presets are eligible for historical reads.
-// Keep this separate from the new flat catalog so an old download link does
-// not make an old artwork version visible in the picker.
+// Historical downloads never populate the current picker.
 func historicalAvatarFiles(files []avatarFile) map[string]avatarAsset {
 	legacy := map[string]avatarAsset{}
 	for _, file := range files {

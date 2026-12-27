@@ -11687,8 +11687,7 @@ final class MemoryUpdateTests: XCTestCase {
 final class SoftAvatarTests: XCTestCase {
     func testBundleCatalogAndLegacyNormalization() throws {
         let catalog = SoftAvatarCatalog.shared
-        XCTAssertEqual(catalog.avatars.count, 24)
-        XCTAssertEqual(Set(catalog.avatars.map(\.id)).count, 24)
+        XCTAssertNil(Bundle.main.url(forResource: "01-cloudlet", withExtension: "png", subdirectory: "SoftAvatars/avatars"))
         XCTAssertEqual(catalog.legacyMapping.count, 20)
         XCTAssertEqual(Set(catalog.legacyMapping.values).count, 20)
         XCTAssertEqual(catalog.normalize("mascot:A1"), "mascot:cloudlet")
@@ -11698,28 +11697,22 @@ final class SoftAvatarTests: XCTestCase {
         XCTAssertEqual(catalog.normalize("unknown"), "mascot:cloudlet")
         for (legacy, canonical) in catalog.legacyMapping {
             XCTAssertEqual(catalog.normalize(legacy), canonical)
-            XCTAssertNotNil(catalog.avatar(legacy))
+            XCTAssertEqual(catalog.data(legacy), catalog.data(canonical))
         }
-        for avatar in catalog.avatars {
-            XCTAssertEqual(catalog.normalize(avatar.canonicalID), avatar.canonicalID)
-            let small = try XCTUnwrap(catalog.image(avatar.canonicalID)?.cgImage)
-            let big = try XCTUnwrap(catalog.image(avatar.canonicalID, highResolution: true)?.cgImage)
+        let retired = ["scallop", "shroom", "flutter", "wisp", "seraph"].map { "mascot:" + $0 }
+        let ids = catalog.assets.map(\.id) + retired
+        XCTAssertEqual(Set(ids).count, 32)
+        for id in ids {
+            XCTAssertEqual(catalog.normalize(id), id)
+            let small = try XCTUnwrap(catalog.image(id)?.cgImage)
+            let big = try XCTUnwrap(catalog.image(id, highResolution: true)?.cgImage)
             XCTAssertEqual(small.width, 256)
             XCTAssertEqual(small.height, 256)
             XCTAssertEqual(big.width, 512)
             XCTAssertEqual(big.height, 512)
-            let flat = try XCTUnwrap(catalog.flatImage(avatar.canonicalID)?.cgImage)
-            let flatLarge = try XCTUnwrap(catalog.flatImage(avatar.canonicalID, highResolution: true)?.cgImage)
-            XCTAssertEqual(flat.width, 256)
-            XCTAssertEqual(flat.height, 256)
-            XCTAssertEqual(flatLarge.width, 512)
-            XCTAssertEqual(flatLarge.height, 512)
-            let bytes = try XCTUnwrap(catalog.flatData(avatar.canonicalID))
-            XCTAssertEqual(bytes, catalog.data(avatar.canonicalID))
-            XCTAssertEqual(catalog.flatData(avatar.canonicalID, highResolution: true), catalog.data(avatar.canonicalID, highResolution: true))
         }
         for entry in catalog.assets {
-            let bytes = try XCTUnwrap(catalog.flatData(entry.id))
+            let bytes = try XCTUnwrap(catalog.data(entry.id))
             XCTAssertEqual(catalog.transparentScale(entry.id), ["mascot:cat", "mascot:panda", "mascot:dino"].contains(entry.id) ? 1.12 : 1.18)
             XCTAssertTrue(BotAvatarCache.validImage(bytes, filename: entry.filename))
         }
@@ -11733,11 +11726,26 @@ final class SoftAvatarTests: XCTestCase {
         XCTAssertEqual(catalog.normalize("mascot:design"), "mascot:design")
         XCTAssertFalse(catalog.choices(ella: false).contains { $0.id == SoftAvatarCatalog.ellaID })
         XCTAssertEqual(catalog.choices(ella: true).first?.id, SoftAvatarCatalog.ellaID)
-        XCTAssertNil(catalog.avatar(SoftAvatarCatalog.ellaID))
         XCTAssertEqual(catalog.normalize(SoftAvatarCatalog.ellaID), SoftAvatarCatalog.ellaID)
-        let ella = try XCTUnwrap(catalog.flatImage(SoftAvatarCatalog.ellaID)?.cgImage)
+        let ella = try XCTUnwrap(catalog.image(SoftAvatarCatalog.ellaID)?.cgImage)
         XCTAssertEqual(ella.width, 256)
         XCTAssertEqual(ella.height, 256)
+    }
+
+    func testMissingPresetPNGsUseMatchingBundledThumbnail() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bundle")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("FlatAvatars")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        for file in ["manifest.json", "fallback.json"] {
+            let source = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("FlatAvatars/" + file)
+            try FileManager.default.copyItem(at: source, to: target.appendingPathComponent(file))
+        }
+        let catalog = SoftAvatarCatalog(bundle: try XCTUnwrap(Bundle(url: folder)))
+        let coral = try XCTUnwrap(catalog.image("mascot:design"))
+        let mango = try XCTUnwrap(catalog.image("mascot:product", highResolution: true))
+        XCTAssertEqual(coral.cgImage?.width, 96)
+        XCTAssertNotEqual(coral.pngData(), mango.pngData())
     }
 
     func testPNGCacheValidationAndDiskReuse() async throws {
@@ -11778,7 +11786,7 @@ final class SoftAvatarTests: XCTestCase {
 
     @MainActor func testJellyPortraitsAtListAndProfileSizes() throws {
         let catalog = SoftAvatarCatalog.shared
-        let images = try catalog.assets.map { try XCTUnwrap(catalog.flatImage($0.id)) }
+        let images = try catalog.assets.map { try XCTUnwrap(catalog.image($0.id)) }
         XCTAssertEqual(Set(images.compactMap { $0.pngData() }).count, images.count)
         XCTAssertEqual(catalog.assets.filter { !catalog.hasOrnament($0.id) }.count, 12)
         let format = UIGraphicsImageRendererFormat()

@@ -76,19 +76,31 @@ func TestAvatarCatalogReadinessAndPool(t *testing.T) {
 	}
 	catalog := testAvatarCatalog(t)
 	a.avatars.catalog = catalog
-	for _, slug := range mascotIDs {
-		content, err := avatarSeeds.ReadFile("assets/flat-bot-avatars/" + slug + ".png")
+	seeds, err := avatarSeeds.ReadDir("assets/flat-bot-avatars")
+	if err != nil || len(seeds) != 32 {
+		t.Fatalf("seed count is %d: %v", len(seeds), err)
+	}
+	for _, seed := range seeds {
+		content, err := avatarSeeds.ReadFile("assets/flat-bot-avatars/" + seed.Name())
 		if err != nil {
 			t.Fatal(err)
 		}
 		image, err := png.Decode(bytes.NewReader(content))
 		if err != nil || image.Bounds().Dx() != 256 || image.Bounds().Dy() != 256 {
-			t.Fatalf("invalid PNG seed %s: %v", slug, err)
+			t.Fatalf("invalid PNG seed %s: %v", seed.Name(), err)
 		}
-	}
-	seeds, err := avatarSeeds.ReadDir("assets/flat-bot-avatars")
-	if err != nil || len(seeds) != 32 {
-		t.Fatalf("seed count is %d: %v", len(seeds), err)
+		// Count opaque shades so antialiasing a flat sprite cannot pass for 3D.
+		shades := map[[3]uint32]bool{}
+		for y := range 256 {
+			for x := range 256 {
+				if r, g, b, a := image.At(x, y).RGBA(); a == 0xffff {
+					shades[[3]uint32{r, g, b}] = true
+				}
+			}
+		}
+		if len(shades) < 1000 {
+			t.Errorf("%s lacks shaded geometry (%d opaque colors)", seed.Name(), len(shades))
+		}
 	}
 	asset := catalog[defaultBotAvatarID]
 	delete(catalog, defaultBotAvatarID)
@@ -141,8 +153,6 @@ func TestAvatarContentPNGAndHistoricalWebP(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Confirm that valid PNGs above the former 64 KiB limit also work.
-	// The new flat catalog compresses well below 64 KiB. Keep this limit test
-	// independent of the artwork, using an RGBA noise fixture.
 	pic := image.NewNRGBA(image.Rect(0, 0, 180, 180))
 	var seed uint32 = 91
 	for i := range pic.Pix {

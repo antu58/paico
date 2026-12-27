@@ -35,26 +35,21 @@ internal fun Avatar(
     model: AppModel, member: Bot?, size: Dp, modifier: Modifier = Modifier,
     variant: AvatarVariant = AvatarVariant.Transparent
 ) {
-    Avatar(model, member?.let(model::memberName) ?: model.t("派派", "Pai"), member?.avatarId.orEmpty(),
-        member?.avatar_file_id.orEmpty(), member?.avatar_filename.orEmpty(), size, modifier, variant,
-        offline = member != null && model.hosts?.sync?.isOffline(member) == true)
-}
-
-/** Static only, including active conversations. Custom photos never start a renderer. */
-@Composable
-internal fun Avatar(
-    model: AppModel, name: String, avatarId: String, fileId: String, filename: String,
-    size: Dp, modifier: Modifier = Modifier, variant: AvatarVariant = AvatarVariant.Transparent,
-    offline: Boolean = false
-) {
+    val offline = member != null && model.hosts?.sync?.isOffline(member) == true
+    val avatarId = member?.avatar.orEmpty()
+    val fileId = member?.avatar_file_id.orEmpty()
+    val filename = member?.avatar_filename.orEmpty()
     val context = LocalContext.current
     val catalogue = model.softAvatarCatalog
-    val photo = remember(avatarId) { jellyPhoto(avatarId)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-    val id = catalogue.normalize(avatarId)
+    val photo = remember(avatarId, member?.protected) {
+        jellyPhoto(avatarId, member?.protected == true)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    }
+    val id = member?.let(catalogue::normalize) ?: catalogue.defaultId
     val large = with(LocalDensity.current) { size.roundToPx() } > 256
     val local = remember(photo, id, large, context.assets) {
         photo ?: catalogue.flatBitmap(context.assets, id, large)
-            ?: catalogue.flatBitmap(context.assets, id, false)
+            ?: catalogue.flatBitmap(context.assets, id, !large)
+            ?: catalogue.thumbnail(context.assets, id)
     }
     val remote by produceState<ImageBitmap?>(null, id, fileId, filename, local, model.preview) {
         value = if (local == null && catalogue.matchesFlatFile(id, filename)) model.avatarBytes(fileId, filename)?.let { bytes ->
@@ -62,7 +57,7 @@ internal fun Avatar(
         } else null
     }
     val fallback = remember(local, context.assets) {
-        (local ?: catalogue.flatBitmap(context.assets, catalogue.defaultId, false))?.asImageBitmap()
+        (local ?: catalogue.firstPai(context.assets))?.asImageBitmap()
     }
     val bitmap = if (local != null) fallback else remote ?: fallback
     val circle = variant != AvatarVariant.Transparent
@@ -78,6 +73,7 @@ internal fun Avatar(
             Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit,
                 colorFilter = if (offline) grayscale else null)
         } else {
+            val name = member?.let(model::memberName) ?: model.t("派派", "Pai")
             Text(name.take(1).uppercase().ifBlank { "?" }, fontWeight = FontWeight.SemiBold,
                 color = linear.muted, style = MaterialTheme.typography.labelSmall)
         }

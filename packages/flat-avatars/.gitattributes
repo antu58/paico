@@ -1,4 +1,3 @@
 # Final artwork is checksummed byte-for-byte; preserve original line endings and formatting.
-*.svg -text -whitespace
 manifest.json -text
 index.html -text

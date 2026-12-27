@@ -12,6 +12,8 @@ it("ships three bounded transparent animations with the correct cycle lengths",(
     const data=readFileSync("../../packages/jelly-avatar/motion/"+file+".webp");
     expect(data.length).toBeLessThan(1.5*1024*1024);
     expect(data.toString("ascii",8,16)).toBe("WEBPVP8X");
+    expect(data.readUIntLE(24,3)+1).toBeGreaterThanOrEqual(279);
+    expect(data.readUIntLE(27,3)+1).toBeGreaterThanOrEqual(186);
     expect(data[20]&0x12).toBe(0x12);
     let total=0;
     for(let i=12;i<data.length;){
@@ -20,6 +22,18 @@ it("ships three bounded transparent animations with the correct cycle lengths",(
       i+=8+size+(size%2);
     }
     expect(total).toBe(duration);
+  }
+});
+
+it("provides native 3x working frames for every accessory without lossy tint channels",()=>{
+  for(let i=0;i<=8;i++){
+    const data=readFileSync("../../packages/jelly-avatar/motion/work-"+i+".webp");
+    expect(data.toString("ascii",8,16)).toBe("WEBPVP8L");
+    const bits=data.readUInt32LE(21);
+    expect((bits & 0x3fff)+1).toBe(288*8);
+    expect(((bits>>>14)&0x3fff)+1).toBe(192*6);
+    expect(bits & (1<<28)).toBeTruthy();
+    expect(data.length).toBeLessThan(1024*1024);
   }
 });
 
@@ -69,6 +83,13 @@ it("interrupts one nap, prioritizes work across topics and isolates identity",as
     expect(image()?.dataset.motion).toBe("work");
     const custom = JSON.parse(readFileSync("../../server/assets/default-photos.json","utf8"))["mascot:panda"];
     const canvas = () => host.querySelector(".pai-motion canvas[data-motion=work]");
+    for (const preset of ["mascot:product","mascot:design","mascot:D1"]) {
+      await show([work],preset);
+      expect(canvas()?.getAttribute("width")).toBe("288");
+      expect(canvas()?.getAttribute("height")).toBe("192");
+      await show([main],preset);
+      expect(canvas()).toBeNull();
+    }
     const old = {...job,worker_id:"old",status:"canceled" as const};
     const running = {...dispatch,workers:[old,job,old]};
     await show([topic,main],custom,false,running);
