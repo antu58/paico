@@ -6,6 +6,8 @@ ops/.runs/
 **/.env.*
 **/.local
 **/node_modules
+**/*_test.go
+server/README.md
 **/bin
 **/*.log
 

@@ -47,6 +47,8 @@ func (a *App) InternalRoutes() http.Handler {
         servers = append(servers, newServer(config.InternalAddr, identity.InternalRoutes()))
     }
 ''')
+        for service in ('file-platform', 'push-platform', 'Identity'):
+            self.put(service + '/Dockerfile', f'COPY migrations ./migrations\nCOPY migrations/ /opt/{service}/migrations/\n')
         self.put('gateway/demo.go', 'package demo\n')
         self.git('add', '.')
         self.commit()
@@ -81,6 +83,9 @@ func (a *App) InternalRoutes() http.Handler {
         self.assertEqual(b'package demo\n', snapshot['gateway/demo.go'])
         self.assertNotIn('gateway/untracked.go', snapshot)
         self.assertNotIn(b'excluded', snapshot.values())
+        for service in ('file-platform', 'push-platform'):
+            self.assertEqual(snapshot[service + '/Dockerfile'], b'COPY migrations ./migrations\n')
+        self.assertIn(b'/opt/Identity/migrations/', snapshot['Identity/Dockerfile'])
         self.assertEqual(len(snapshot) - 1, json.loads(snapshot['SYNC_MANIFEST.json'])['file_count'])
 
     def test_rejects_identity_without_admin_probe(self):

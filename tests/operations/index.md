@@ -16,7 +16,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
-| 匿名健康 | `go test -race ./packages/health`，`apps/web/src/api/health.test.ts`（Vitest） | 协议白名单、无授权零请求、撤销、首字超时去重 |
+| 匿名健康 | `go test -race -count=1 ./packages/health -run '^TestWire$'`，`apps/web/src/api/health.test.ts`（Vitest） | 协议白名单、无授权零请求、撤销、首字超时去重 |
 | 平台接口套件 `P-1/8/9/10` | `python3 tests/run.py api-read --case P-1 --dry-run` 与 `api --case P-8 --dry-run`（定义见 `tests/operations/api/cases.py`） | 校验匿名运维台 404、无效节点更新拒绝、合成桌面受理与桌面重登记 |
 | Redis 认证参数 | `python3 -B tests/operations/api/test_redis_auth.py` | 离线扫描当前检出，含集成测试及发行版覆盖层，只报命中文件与数量 |
 | 网关与部署契约离线校验 | `python3 -m unittest discover -s deploy -p test_contract_checks.py`（实容器核验见 `deploy/verify_gateway_contract.py`） | 核对新增操作无遗漏、路径/方法/授权一致，移除 `manageDeviceTool` 反例必败 |

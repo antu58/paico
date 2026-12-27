@@ -20,7 +20,6 @@ RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -g 10001 -S pushplatform && \
     adduser -u 10001 -S -G pushplatform pushplatform
 COPY --from=build /out/push-service /usr/local/bin/push-service
-COPY migrations/ /opt/push-platform/migrations/
 USER 10001:10001
 EXPOSE 18311
 ENTRYPOINT ["/usr/local/bin/push-service"]

@@ -145,6 +145,10 @@ def sanitize(path, data):
     for pattern, replacement in RULES:
         text = re.sub(pattern, replacement, text, flags=re.I)
     if path.name == 'Dockerfile':
+        # Only these two services compile the migrations into their binaries.
+        module = path.parent.as_posix()
+        if module in ('file-platform', 'push-platform'):
+            text = text.replace(f'COPY migrations/ /opt/{module}/migrations/\n', '')
         text = text.replace('docker.1ms.run/library/', '').replace('golang:1.26.5-alpine', 'golang:1.26-alpine')
     if path.name == 'README.md' and path.parent.as_posix() in MODULES:
         text = readme(path.parts[0], text)
