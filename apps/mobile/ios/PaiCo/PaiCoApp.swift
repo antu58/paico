@@ -758,6 +758,7 @@ struct Workbench: View {
     @State private var memberInspector = false
     @State private var pinnedSidebar = true
     @State private var sidebarDrawer = false
+    @State private var focus: TabletFocus?
     @State private var phoneSearch = false
     @State private var pendingSearchTarget: SearchTarget?
     @State private var search = WorkspaceSearchState()
@@ -826,7 +827,7 @@ struct Workbench: View {
                 FloatingWindowProbe(floating: $floatingWindow)
             }
         }
-        .background((isTablet && !standaloneDetail ? SkiffTheme.tabletShell : SkiffTheme.canvas).ignoresSafeArea())
+        .background(SkiffTheme.canvas.ignoresSafeArea())
         .environment(\.workbenchTabs, $tabs)
         .environment(\.tabletChatWindow, UIDevice.current.userInterfaceIdiom == .pad && area == .bots ? tabletChat : nil)
         .task(id: area) {
@@ -863,6 +864,7 @@ struct Workbench: View {
         })
         return shell
         .onChange(of: state.draftGeneration) {
+            focus = nil
             tabletChat = TabletChatWindow()
             botPath = []
             tabs = SessionTabs()
@@ -945,6 +947,7 @@ struct Workbench: View {
                     openTab(destination.id, selected?.botID == destination.id ? selected?.id : destination.conversation)
                 }
             } else {
+                focus = nil
                 phoneSearch = state.showsGlobalSearch
                 if phoneSearch { area = .bots }
                 state.showsGlobalSearch = false
@@ -1021,6 +1024,7 @@ struct Workbench: View {
         }
         .onChange(of: state.navigationRequest, initial: true) { _, request in
             guard let original = request, let request = original.resolvingDraft(in: state) else { return }
+            focus = nil
             // The setup destination switches to BotChat in place when its Pai becomes ready.
             if original.setupCompleted, !isTablet, area == .bots, botPath == [Destination(id: request.id)] {
                 state.navigationRequest = nil
@@ -1076,8 +1080,7 @@ struct Workbench: View {
     // MARK: - iPad Web-Aligned Shell
 
     private var tabletShell: some View {
-        HStack(spacing: 0) {
-            if !standaloneDetail { TabletIconRail(area: $area) }
+        ZStack(alignment: .leading) {
             Group {
                 switch area {
                 case .bots:
@@ -1105,9 +1108,15 @@ struct Workbench: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SkiffTheme.canvas)
-            .mask {
-                UnevenRoundedRectangle(topLeadingRadius: standaloneDetail ? 0 : SkiffTheme.radiusXL)
-                    .ignoresSafeArea(.container, edges: .bottom)
+            .padding(.leading, standaloneDetail ? 0 : TabletIconRail.width)
+            .environment(\.chatObscured, focus != nil)
+            .accessibilityHidden(focus != nil)
+            .allowsHitTesting(focus == nil)
+            if let focus {
+                TabletFocusLayer(focus: focus, change: { self.focus = $0 })
+            }
+            if !standaloneDetail, focus?.detail != true {
+                TabletIconRail(area: $area, focus: $focus)
             }
         }
     }
@@ -1121,8 +1130,10 @@ struct Workbench: View {
             tabletConversation(activeBot, settingUp: settingUp)
             if memberInspector, !standaloneDetail, !settingUp, let activeBot {
                 details(for: activeBot, inline: true)
+                    .overlay(alignment: .topTrailing) { inspectorToggle.padding(.trailing, 6).padding(.top, 2) }
+                    .tabletPanel()
+                    .padding(.trailing, 12)
                     .frame(width: inspectorWidth)
-                    .overlay(alignment: .leading) { SkiffHairlineDivider(vertical: true) }
             }
         }
         .navigationDestination(isPresented: Binding(get: { standaloneDetail }, set: { open in
@@ -1157,36 +1168,47 @@ struct Workbench: View {
         .id(bot.id)
     }
 
+    private var inspectorToggle: some View {
+        TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
+            if !memberInspector { tabletChat.willOpenInspector() }
+            memberInspector.toggle()
+        }
+        .foregroundStyle(SkiffTheme.ink)
+        .accessibilityAddTraits(memberInspector ? .isSelected : [])
+        .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
+        .accessibilityIdentifier("skiff-chat-member-details")
+    }
+
     private func tabletConversation(_ activeBot: Bot?, settingUp: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                if !sidebarOpen { sidebarToggle }
-                if let active = tabs.active, !settingUp {
-                    SessionTabBar(active: active) { openTab(active.botID, $0) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else { Spacer(minLength: 0) }
-                if !settingUp {
-                    TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
-                        if !memberInspector { tabletChat.willOpenInspector() }
-                        memberInspector.toggle()
-                    }
-                    .accessibilityAddTraits(memberInspector ? .isSelected : [])
-                    .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
-                    .accessibilityIdentifier("skiff-chat-member-details")
-                    .disabled(activeBot == nil)
+            ZStack {
+                if let activeBot, !settingUp {
+                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail || state.showsGlobalSearch ||
+                                 state.showsNotificationCenter || state.newRecord != nil || state.titleEdit != nil)
                 }
+                HStack {
+                    if !sidebarOpen { sidebarToggle.tabletGlass(Circle()) }
+                    Spacer()
+                    if !settingUp && !memberInspector && activeBot != nil { inspectorToggle.tabletGlass(Circle()) }
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 18)
             }
-            .padding(.horizontal, 6)
             .frame(height: 48)
-
+            .padding(.top, 12)
+            if let active = tabs.active, !settingUp {
+                SessionTabBar(active: active) { openTab(active.botID, $0) }
+            }
             TabletChatWorkspace(tabs: $tabs, activeBot: activeBot)
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
+        .foregroundStyle(SkiffTheme.ink)
     }
 
     private func conversationList(_ activeBot: Bot?) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                sidebarToggle
                 Text(p.text("对话", "Chats"))
                     .font(.headline)
                     .lineLimit(1)
@@ -1199,9 +1221,8 @@ struct Workbench: View {
                     .disabled(state.busy)
                     .accessibilityIdentifier("skiff-add-member")
                 }
-                sidebarToggle
             }
-            .padding(.leading, 14)
+            .padding(.leading, 6)
             .padding(.trailing, 6)
             .frame(height: 48)
             WorkspaceList(area: .bots, selected: activeBot?.id,
@@ -1209,8 +1230,8 @@ struct Workbench: View {
                           embeddedSidebar: true)
         }
         .frame(width: listWidth)
-        .background(SkiffTheme.canvas)
-        .overlay(alignment: .trailing) { SkiffHairlineDivider(vertical: true) }
+        .foregroundStyle(SkiffTheme.ink)
+        .tabletPanel()
     }
 
     private var sidebarToggle: some View {
@@ -1248,10 +1269,7 @@ struct Workbench: View {
                               select: { id, _ in nodePath = [Destination(id: id, conversation: nil)] },
                               embeddedSidebar: true)
             }
-            .frame(width: sidebarWidth)
-            .background(SkiffTheme.sidebar)
-
-            SkiffHairlineDivider(vertical: true)
+            .modifier(TabletListPanel(width: sidebarWidth))
 
             NavigationStack {
                 Group {
@@ -1287,10 +1305,7 @@ struct Workbench: View {
                               select: { id, _ in skillSelection = id },
                               embeddedSidebar: true)
             }
-            .frame(width: sidebarWidth)
-            .background(SkiffTheme.sidebar)
-
-            SkiffHairlineDivider(vertical: true)
+            .modifier(TabletListPanel(width: sidebarWidth))
 
             NavigationStack {
                 Group {
@@ -1473,6 +1488,7 @@ private struct TabletIconRail: View {
     static let width: CGFloat = 56
     @EnvironmentObject private var p: Preferences
     @Binding var area: Area
+    @Binding var focus: TabletFocus?
 
     var body: some View {
         // A docked keyboard can leave less space than the icon stack needs.
@@ -1487,49 +1503,62 @@ private struct TabletIconRail: View {
     }
 
     private var column: some View {
-        VStack(spacing: 4) {
-            Button { area = .bots } label: {
-                SkiffMark(size: 28)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(p.text("派派协作", "PaiCo"))
-            .padding(.top, 2)
-
-            GlobalSearchButton(railStyle: true)
-
-            ForEach(Area.tabletAreas) { entry in
-                let active = area == entry
-                Button { area = entry } label: {
-                    let icon = entry.icon.image(size: 22)
-                    icon
-                        .overlay {
-                            // Thicken the shared SVG template only on the selected rail item.
-                            if active {
-                                icon.offset(x: 0.5)
-                                icon.offset(y: 0.5)
+        VStack(spacing: 8) {
+            Group {
+                GlobalSearchButton(railStyle: true)
+                    .padding(.top, 14)
+                ForEach(Area.tabletAreas) { entry in
+                    let active = area == entry
+                    Button { area = entry } label: {
+                        let icon = entry.icon.image(size: 22)
+                        icon
+                            .overlay {
+                                // Thicken the shared SVG template only on the selected rail item.
+                                if active {
+                                    icon.offset(x: 0.5)
+                                    icon.offset(y: 0.5)
+                                }
                             }
-                        }
-                        .foregroundStyle(active ? SkiffTheme.tabletRailSelectedInk : SkiffTheme.muted)
-                        .frame(width: 40, height: 40)
-                        .background(active ? SkiffTheme.tabletRailSelection : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: SkiffTheme.radiusLG, style: .continuous))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                            .foregroundStyle(active ? SkiffTheme.tabletRailSelectedInk : SkiffTheme.muted)
+                            .frame(width: 40, height: 40)
+                            .background(active ? SkiffTheme.tabletRailSelection : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: SkiffTheme.radiusLG, style: .continuous))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(entry.label(p))
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityIdentifier("skiff-rail-" + entry.rawValue)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(entry.label(p))
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityIdentifier("skiff-rail-" + entry.rawValue)
             }
-
+            .opacity(focus == nil ? 1 : 0)
+            .disabled(focus != nil)
+            .accessibilityHidden(focus != nil)
+            .allowsHitTesting(focus == nil)
             Spacer(minLength: 8)
 
-            NotificationBell(placement: .rail)
-            TabletUserMenu()
-                .padding(.bottom, 10)
+            if focus == .notifications { close }
+            else { NotificationBell { focus = .notifications } }
+            if focus == .me { close }
+            else {
+                Button { focus = .me } label: {
+                    UserAvatarView(size: 32, identifierPrefix: "skiff-tablet-rail-avatar", fallbackIcon: .me)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Area.me.label(p))
+                .accessibilityIdentifier("skiff-tablet-user-menu")
+            }
         }
+        .padding(.bottom, 12)
+    }
+
+    private var close: some View {
+        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) { focus = nil }
+            .keyboardShortcut(.cancelAction)
+            .foregroundStyle(SkiffTheme.ink)
+            .accessibilityIdentifier("skiff-focus-close")
     }
 }
 
@@ -1625,25 +1654,7 @@ struct TabletChatWorkspace: View {
 
 extension EnvironmentValues {
     @Entry var workbenchTabs: Binding<SessionTabs>?
-}
-
-// A partially scrolled tab must not leave a detached close target beside Main.
-struct TopicCloseVisibility: ViewModifier {
-    @State private var visible = false
-
-    nonisolated static func fits(_ frame: CGRect, in width: CGFloat) -> Bool {
-        frame.minX >= 20 && frame.maxX <= width + 0.5
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(visible ? 1 : 0)
-            .allowsHitTesting(visible)
-            .accessibilityHidden(!visible)
-            .onGeometryChange(for: Bool.self) { geometry in
-                Self.fits(geometry.frame(in: .scrollView), in: geometry.bounds(of: .scrollView)?.width ?? 0)
-            } action: { visible = $0 }
-    }
+    @Entry var chatObscured = false
 }
 
 struct SessionTabBar: View {
@@ -1652,7 +1663,6 @@ struct SessionTabBar: View {
     @Environment(\.workbenchTabs) private var shared
     @State private var local = SessionTabs()
     let active: SessionTab
-    var compact = false
     let choose: (String) -> Void
 
     private var tabs: Binding<SessionTabs> { shared ?? $local }
@@ -1663,38 +1673,36 @@ struct SessionTabBar: View {
     var body: some View {
         let main = self.main
         let topics = tabs.wrappedValue.entries.filter { $0.botID == active.botID && $0 != main }
-        let phoneStrip = compact && UIDevice.current.userInterfaceIdiom == .phone && main != nil && !topics.isEmpty
-        HStack(spacing: 3) {
-            if let main, !compact || !topics.isEmpty {
-                tab(main, title: p.text("主会话", "Main"), fixed: true)
-                    .fixedSize(horizontal: true, vertical: false)
-                GeometryReader { pane in
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 3) {
-                                ForEach(topics) { entry in
-                                    if let row = state.chatConversation(entry.id), row.botID == entry.botID {
-                                        tab(entry, title: row.displayTitle(chinese: p.chinese), fixed: false)
-                                            .frame(maxWidth: min(200, pane.size.width))
-                                            .id(entry)
-                                    }
+        VStack(spacing: 0) {
+            if let source = state.chatConversation(active.id)?.channelLabel(p) {
+                Text(source).font(.caption).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+            }
+            if let main, !topics.isEmpty {
+                HStack(spacing: 3) {
+                    tab(main, title: p.text("主会话", "Main"), fixed: true)
+                        .fixedSize(horizontal: true, vertical: false)
+                    ViewThatFits(in: .horizontal) {
+                        topicButtons(topics, width: 200)
+                            .fixedSize(horizontal: true, vertical: false)
+                        GeometryReader { pane in
+                            ScrollViewReader { proxy in
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    topicButtons(topics, width: min(200, pane.size.width))
                                 }
+                                .onChange(of: topics.contains(active) ? active : nil, initial: true) { _, id in
+                                    if let id { proxy.scrollTo(id) }
+                                }
+                                .onChange(of: pane.size.width) { proxy.scrollTo(active) }
                             }
                         }
-                        .onChange(of: topics.contains(active) ? active : nil, initial: true) { _, id in
-                            if let id { proxy.scrollTo(id) }
-                        }
-                        .onChange(of: pane.size.width) { proxy.scrollTo(active) }
                     }
                 }
+                .padding(.horizontal, 8)
                 .frame(height: 44)
+                .padding(.bottom, 4)
             }
         }
-        .padding(.horizontal, compact ? 8 : 0)
-        .background(alignment: .bottom) {
-            if phoneStrip { LinearDivider() }
-        }
-        .padding(.bottom, phoneStrip ? 6 : 0)
+        .frame(maxWidth: .infinity)
         .onChange(of: active, initial: true) {
             if tabs.wrappedValue.active != active { tabs.wrappedValue.open(active) }
             seed()
@@ -1710,45 +1718,54 @@ struct SessionTabBar: View {
         })
     }
 
-    private func tab(_ entry: SessionTab, title: String, fixed: Bool) -> some View {
-        let selected = active == entry
-        return HStack(spacing: 0) {
-            Button { if !selected { choose(entry.id) } } label: {
-                Text(title)
-                    .font(.footnote.weight(selected ? .semibold : .regular))
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                    .lineLimit(1)
-                    .padding(.leading, 10)
-                    .padding(.trailing, fixed ? 10 : 0)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier("skiff-tablet-tab-" + entry.id)
-            if !fixed {
-                Button {
-                    tabs.wrappedValue.close(entry)
-                    if selected, let next = tabs.wrappedValue.active { choose(next.id) }
-                } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+    private func topicButtons(_ topics: [SessionTab], width: CGFloat) -> some View {
+        HStack(spacing: 3) {
+            ForEach(topics) { entry in
+                if let row = state.chatConversation(entry.id), row.botID == entry.botID {
+                    tab(entry, title: row.displayTitle(chinese: p.chinese), fixed: false)
+                        .frame(maxWidth: width)
+                        .id(entry)
                 }
-                .accessibilityLabel(p.text("关闭标签，", "Close tab, ") + title)
-                .accessibilityIdentifier("skiff-close-session-" + entry.id)
-                .modifier(TopicCloseVisibility())
             }
+        }
+    }
+
+    @ViewBuilder private func tab(_ entry: SessionTab, title: String, fixed: Bool) -> some View {
+        let selected = active == entry
+        let button = Button { if !selected { choose(entry.id) } } label: {
+            Text(title)
+                .font(.footnote.weight(selected ? .semibold : .regular))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(SkiffTheme.hover).frame(height: 34)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background {
-            if selected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(SkiffTheme.chatSelection).frame(height: 34)
-            }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("skiff-tablet-tab-" + entry.id)
+        if fixed { button }
+        else {
+            button.contextMenu { actions(entry) }.accessibilityActions { actions(entry) }
         }
+    }
+
+    @ViewBuilder private func actions(_ entry: SessionTab) -> some View {
+        SessionTitleAction(id: entry.id)
+        Button(p.text("关闭标签", "Close tab"), systemImage: "xmark") {
+            let selected = tabs.wrappedValue.active == entry
+            tabs.wrappedValue.close(entry)
+            if selected, let next = tabs.wrappedValue.active { choose(next.id) }
+        }
+        .accessibilityIdentifier("skiff-close-session-" + entry.id)
     }
 }
 
@@ -1935,57 +1952,6 @@ private struct ProfileIdentityRow: View {
 
 // MARK: - iPad Rail User Avatar Menu & Settings Modal
 
-struct TabletUserMenu: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @State private var settings = false
-    @State private var logout = false
-
-    private var identity: String {
-        state.identityProfile?.name ?? state.workspace.account?.name ??
-        state.workspace.account?.email ?? state.session?.email ?? p.text("用户", "Account")
-    }
-    private var initialLetter: String {
-        String(identity.prefix(1)).uppercased()
-    }
-
-    var body: some View {
-        Menu {
-            Button { settings = true } label: {
-                Label(p.text("设置", "Settings"), image: NavigationIcon.settings.rawValue)
-            }.accessibilityIdentifier("skiff-tablet-settings")
-            Divider()
-            Button(role: .destructive) { logout = true } label: {
-                Label(p.text("退出登录", "Sign out"), systemImage: "rectangle.portrait.and.arrow.right")
-            }.disabled(state.busy)
-        } label: {
-            UserAvatarView(
-                size: 32,
-                fallbackInitial: initialLetter.isEmpty ? "S" : initialLetter,
-                identifierPrefix: "skiff-tablet-rail-avatar",
-                fallbackIcon: .me
-            )
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .menuOrder(.fixed)
-        .accessibilityLabel(identity)
-        .accessibilityIdentifier("skiff-tablet-user-menu")
-        .sheet(isPresented: $settings) {
-            if #available(iOS 18, *) {
-                TabletSettingsView().skiffSheetNavigation()
-                    .presentationSizing(SettingsPresentation())
-            } else {
-                TabletSettingsView().skiffSheetNavigation()
-            }
-        }
-        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
-            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        }
-    }
-}
-
 struct PreferenceRows: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -2063,13 +2029,6 @@ struct PreferenceRows: View {
     }
 }
 
-@available(iOS 18, *)
-private struct SettingsPresentation: PresentationSizing {
-    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        ProposedViewSize(width: 560, height: 680)
-    }
-}
-
 struct PhysicalDevicesEmptyState: View {
     var footer: AnyView?
     @EnvironmentObject private var state: AppState
@@ -2114,7 +2073,6 @@ private struct TokenUsageCard: View {
 struct TabletSettingsView: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -2155,11 +2113,6 @@ struct TabletSettingsView: View {
         .navigationDestination(for: SettingsRoute.self) { _ in UpdateSettingsView() }
         .navigationTitle(p.text("设置", "Settings"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { dismiss() }
-            }
-        }
         .accessibilityIdentifier("skiff-tablet-settings-form")
     }
 }
@@ -2201,5 +2154,143 @@ struct PrivacyPolicyView: View {
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private enum TabletFocus: Hashable {
+    case me, notifications, account, settings, privacy, notice(NotificationSelection)
+
+    var detail: Bool {
+        self != .me && self != .notifications
+    }
+
+    var isNews: Bool {
+        if case .notice = self { return true }
+        return self == .notifications
+    }
+}
+
+private struct TabletFocusLayer: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    let focus: TabletFocus
+    let change: (TabletFocus?) -> Void
+    @State private var logout = false
+    @State private var menuHeight: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let y = min(240, max(64, size.height * 0.2))
+            let menuWidth = max(144, min(280, size.width * 0.23 - 24))
+            let height = min(menuHeight, max(80, size.height - y - 20))
+            ZStack(alignment: .topLeading) {
+                Color.clear.contentShape(Rectangle()).onTapGesture { if !focus.detail { change(nil) } }
+                Rectangle()
+                    .fill(.regularMaterial)
+                    .overlay(SkiffTheme.canvas.opacity(solid ? 1 : focus.detail ? 0.88 : 0.74))
+                    .frame(width: focus.detail ? size.width : max(menuWidth + 128, size.width * 0.4))
+                    .mask {
+                        if focus.detail { Color.black }
+                        else {
+                            LinearGradient(stops: [.init(color: .black, location: 0.65), .init(color: .clear, location: 1)],
+                                           startPoint: .leading, endPoint: .trailing)
+                        }
+                    }
+                    .ignoresSafeArea().allowsHitTesting(false)
+                if focus.detail {
+                    Button(p.text("返回", "Back"), systemImage: "chevron.left") { change(nil) }
+                        .foregroundStyle(SkiffTheme.ink)
+                        .frame(minHeight: 44).padding(.leading, 32).padding(.top, 10)
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("skiff-focus-back")
+                    NavigationStack { detail }
+                        .id(focus)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .frame(maxWidth: 720)
+                        .padding(.leading, max(menuWidth + 70, size.width * 0.29))
+                        .padding(.trailing, 24).padding(.top, y).padding(.bottom, 20)
+                }
+                ScrollView {
+                    menu
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: menuWidth, height: height)
+                .offset(x: focus.detail ? 48 : TabletIconRail.width + 24)
+                .animation(reduced ? nil : .timingCurve(0.25, 0.6, 0.3, 1, duration: 0.205), value: focus.detail)
+                .offset(y: focus.detail ? y : size.height - height - 20)
+                .animation(reduced ? nil : .timingCurve(0.36, 0, 0.18, 1, duration: 0.36).delay(0.205), value: focus.detail)
+            }
+        }
+        .accessibilityAction(.escape) { change(nil) }
+        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
+            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        }
+        .recoveringRead(id: focus.isNews) {
+            if focus.isNews, let error = await state.refreshNotifications() { throw error }
+            return true
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch focus {
+        case .notice(let selection): NotificationList(selection: selection)
+        case .account: AccountCenterView()
+        case .settings: TabletSettingsView()
+        case .privacy: PrivacyPolicyView()
+        default: EmptyView()
+        }
+    }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: focus.isNews ? 14 : 4) {
+            if focus.isNews {
+                if let release = state.appUpdate?.latest {
+                    item(.notice(.update), title: release.title(chinese: p.chinese))
+                }
+                ForEach(state.pendingNotifications) { notice in
+                    item(.notice(.notice(notice.id)), title: notice.displayTitle(chinese: p.chinese),
+                         date: Conversation.parseDate(notice.updated_at))
+                        .accessibilityIdentifier("skiff-focus-notice")
+                }
+                if !state.hasPendingNotifications && !focus.detail {
+                    Text(p.text("暂无待处理通知", "No pending notifications"))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .accessibilityIdentifier("skiff-notifications-empty")
+                }
+            } else {
+                item(.account, title: p.text("账号中心", "Account center"))
+                item(.settings, title: p.text("设置", "Settings"))
+                item(.privacy, title: p.text("隐私政策", "Privacy Policy"))
+                    .accessibilityIdentifier("skiff-focus-privacy")
+                Button(p.text("退出登录", "Sign out")) { logout = true }
+                    .disabled(state.busy)
+                    .foregroundStyle(focus.detail ? SkiffTheme.muted : SkiffTheme.ink)
+                    .frame(minHeight: 44)
+            }
+        }
+        .font(.body.weight(.medium))
+        .buttonStyle(.plain)
+    }
+
+    private func item(_ target: TabletFocus, title: String, date: Date? = nil) -> some View {
+        Button { change(target) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).lineLimit(2)
+                    .foregroundStyle(focus.detail && focus != target ? SkiffTheme.muted : SkiffTheme.ink)
+                if let date {
+                    Text(date, format: .dateTime.month().day().hour().minute())
+                        .font(.caption).foregroundStyle(SkiffTheme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(focus == target ? .isSelected : [])
     }
 }

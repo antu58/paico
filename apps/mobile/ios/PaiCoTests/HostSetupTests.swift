@@ -653,7 +653,8 @@ extension HostSetupTests {
             var bot = try XCTUnwrap(app.workspace.bots.first)
             bot.name = large ? "Ella · Museum exhibition and public education project coordinator" : p.text("艾拉", "Ella")
             bot.kind = .secretary
-            bot.avatar = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
+            bot.avatar = "jelly:1:6068DE:0:-3300:-1600:" + png.base64EncodedString()
+            XCTAssertTrue(bot.hasHeaderMotion)
             app.workspace.bots = [bot]
             var chat = Conversation(id: "s", botID: bot.id, title: p.text("周末计划", "Weekend plans"))
             chat.next_before_cursor = ""
@@ -687,6 +688,11 @@ extension HostSetupTests {
             if seconds == 0 {
                 XCTAssertTrue(app.liveChatStreams.event(try streamEvent("delta", 1, delta: "可以去市美术馆。", bot: bot.id)))
                 try await screenshot(window, name + "-first")
+                app.workspace.workers = [Worker(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
+                                                engine: "", log_summary: "", session_id: "another-topic")]
+                XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+                try await screenshot(window, name + "-other-topic-work")
+                app.workspace.workers = []
             }
         }
     }
@@ -854,7 +860,19 @@ extension HostSetupTests {
                     let data = try MockProtocol.json(snapshot(online: phase != "offline"))
                     try await hosts.refresh { _ in data }
                     XCTAssertEqual(app.paiPresence(bot)?.offline, phase == "offline")
-                    try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
+                    let image = try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
+                    if tablet && phase == "online" {
+                        // Compare the bare rail with the message canvas, avoiding text, panel shadows and icons.
+                        func sample(_ x: CGFloat) throws -> Int {
+                            let point = CGRect(x: x, y: 480, width: 1, height: 1)
+                            let px = try XCTUnwrap(image.cgImage?.cropping(to: point.applying(.init(scaleX: image.scale, y: image.scale))))
+                            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                            context.draw(px, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                            return Int(try XCTUnwrap(context.data).load(as: UInt8.self))
+                        }
+                        XCTAssertEqual(try sample(4), try sample(image.size.width / 2), accuracy: 1)
+                    }
                     XCTAssertEqual(app.draftText(for: chat.id), draft)
                     if phase == "offline" && name == "chat" {
                         hosts.disconnect()

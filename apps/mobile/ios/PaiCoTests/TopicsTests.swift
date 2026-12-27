@@ -53,16 +53,80 @@ import XCTest
         super.tearDown()
     }
 
-    func testCloseRequiresVisibleTitleAndHitArea() {
-        func visible(_ x: CGFloat) -> Bool {
-            TopicCloseVisibility.fits(CGRect(x: x, y: 0, width: 44, height: 44), in: 200)
+    func testHeaderMotion() async throws {
+        let state = try await fixture()
+        var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
+        XCTAssertTrue(ella.hasHeaderMotion)
+        ella.avatar = "jelly:1:6068DE:1:-3300:-1600:other"
+        XCTAssertFalse(ella.hasHeaderMotion)
+        ella.avatar = "mascot:panda"
+        XCTAssertFalse(ella.hasHeaderMotion)
+        ella.avatar = "mascot:ella"
+        ella.kind = .member
+        XCTAssertFalse(ella.hasHeaderMotion)
+
+        var topic = Conversation(id: "other", botID: bot, title: "Work")
+        topic.active_turn_id = "turn"
+        topic.user_id = "someone-else"
+        state.conversations.append(topic)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.workspace.workers = [.init(id: "foreign", bot_id: bot, task: "", status: "running",
+                                         node_id: "n", engine: "", log_summary: "", session_id: topic.id)]
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.workspace.workers = []
+        state.workspace.collaborations = [.init(id: "foreign", kind: "request", from_bot_id: bot, to_bot_id: "peer",
+                                               origin_session_id: topic.id, target_session_id: "peer-chat", title: "", status: "running")]
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.conversations[state.conversations.count - 1].user_id = "owner"
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.workspace.collaborations = []
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        XCTAssertEqual(state.headerMotion(for: "other"), .idle)
+        let worker = Worker(id: "w", bot_id: bot, task: "", status: "running", node_id: "n", engine: "", log_summary: "", session_id: "main")
+        state.workspace.workers = [worker]
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.workspace.workers[0].status = "waiting_user"
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations.removeLast()
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.conversations[0].runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 1, active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].runtime_activity?.running_workers = 0
+        state.conversations[0].runtime_activity?.active_collaborations = 1
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].runtime_activity?.active_collaborations = 0
+        state.conversations[0].runtime_activity?.pending_receipts = 1
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+
+        for (motion, frames) in [(HeaderMotion.idle, 192), (.ponder, 168), (.work, 96)] {
+            let decoder = try XCTUnwrap(HeaderFrames(motion))
+            XCTAssertEqual(decoder.count, frames)
+            let first = await decoder.frame(0)
+            XCTAssertNotNil(first)
+            XCTAssertLessThanOrEqual(first?.image.width ?? 0, 160)
+            let last = await decoder.frame(frames - 1)
+            XCTAssertNotNil(last)
         }
-        XCTAssertFalse(visible(-12))
-        XCTAssertFalse(visible(0))
-        XCTAssertFalse(visible(12))
-        XCTAssertTrue(visible(44))
-        XCTAssertTrue(visible(156))
-        XCTAssertFalse(visible(175))
+    }
+
+    func testHeaderMotionNap() async throws {
+        let nap = try XCTUnwrap(HeaderFrames(.idle))
+        var count = 0
+        let interrupted = Task { await nap.play { _ in count += 1 } }
+        try await Task.sleep(for: .milliseconds(350))
+        interrupted.cancel()
+        await interrupted.value
+        XCTAssertEqual(count, 1, "Stop the long first frame as soon as work arrives")
+        count = 0
+        let full = Task { await nap.play { _ in count += 1 } }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(12))
+            full.cancel()
+        }
+        await full.value
+        timeout.cancel()
+        XCTAssertFalse(full.isCancelled)
+        XCTAssertEqual(count, nap.count)
     }
 
     func testTabHistory() async throws {

@@ -14,9 +14,9 @@
 
 ## 常用功能
 
-- 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
+- 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「我的 → 设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
-- 点派派进入主会话，点下方标题进入最近的话题。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
+- 点派派进入主会话，点下方标题进入最近的话题。长按顶部话题可以改名或关闭标签，关闭不删除话题。在手机点右上角「···」，在 iPad 宽窗点右上角侧栏按钮。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
 - iPhone 和 iPad 窄窗从「我的 → 任务」进入列表，iPad 宽窗直接点左栏「任务」。有待办时，手机任务行显示「待你处理」。新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
@@ -80,9 +80,11 @@
 - 选测 `PaiCoTests/MessageResourceTests/testCanvasGrantAndHandoffWatermark`、`testCanvasImages`、`testCanvasBoundary`、`testCanvasHandoff`、`testCanvasDebounce` 和 `PaiCoTests/ChatReplyTests/test718CanvasRetryThroughChat`，分别检查授权与交付、图片、标记、状态、合并和同键重试。`testCanvasViewer` 覆盖普通图片和原件全屏。
 - `-only-testing:PaiCoTests/MessageResourceTests/testCanvasCore` 只连本机隔离网关。使用独立包名，测试前设置前缀 `TEST_RUNNER_CANVAS_` 的环境变量 `PORT`、`TOKEN`、`OWNER`、`SUBJECT`、`SESSION`、`ACTION`，缺少环境时跳过。用合成身份准备一份只含文字的网页快照、一份图片作品和一份含 `radius` 滑杆（0–24）的交互作品。`read` 只读，`write` 调节滑杆并核对 PUT，`receive` 发送另一端已保存的编辑，`retry` 用隔离故障代理截断首次 chat 202 和首次成功查键响应，再手动重发并核对原键。截图保存在 xcresult 附件。写入模式只对接测试宿主，不使用个人账号。
 
-派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。
+派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。列表只显示本地预设或保存的静态照片。聊天顶部沿用当前派派头像。专属艾拉的原版形象使用 [共享动图](../../../packages/jelly-avatar/motion)，换色、佩戴饰品或变更拍摄角度后保留用户的静态照片。离线、后台、低电量模式或减弱动态效果时不播放。
 
-- `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和本人头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进入主会话，话题状态和未读标记各自独立。
+用隔离包串行选测 `PaiCoTests/TopicsTests/testHeaderMotion`、`testHeaderMotionNap` 和 `PaiCoTests/HostSetupTests/testThinkingAppearance` 核对同派派跨话题执行优先、单轮打盹中断、中文英文和大字。iPad 选 `PaiCoUITests/PaiCoUITests/testTabletFocusMenu`、`testTopicNavigation` 和 `testInlineInspector` 核对通知、我的、返回后的草稿与详情栏。iPhone 选 `testTopicNavigation` 和 `testPhonePaiInformation` 核对话题菜单、原生返回及信息页。
+
+- `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和聊天顶部头像。消息不重复显示双方头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进入主会话，话题状态和未读标记各自独立。
 - `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查新建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testJellyAvatarCaptureRetryAndCancel` 在 iPhone 浅色和 iPad 深色检查拖动、复位、拍照、重拍、失败重试、重开和取消。`testSoftAvatarPickerThemeMatrix` 检查中英文深浅色、原生取消、拍照键位置与 iPad 横竖屏。iPhone 开启软件键盘时同时检查色值输入与拍照键是否被遮挡。

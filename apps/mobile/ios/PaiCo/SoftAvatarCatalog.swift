@@ -194,3 +194,86 @@ enum JellyPhoto {
         return image
     }
 }
+
+extension Bot {
+    var hasHeaderMotion: Bool {
+        protected && (avatar == SoftAvatarCatalog.ellaID ||
+            (avatar?.hasPrefix("jelly:1:6068DE:0:-3300:-1600:") == true && JellyPhoto.image(avatar, ella: true) != nil))
+    }
+}
+
+enum HeaderMotion: String { case idle = "nap", ponder, work }
+
+extension AppState {
+    func headerMotion(for bot: String) -> HeaderMotion {
+        let owner = workspace.account?.user_id ?? hosts?.account?.userID
+        func matches(_ chat: Conversation) -> Bool {
+            chat.botID == bot && (chat.user_id == nil || chat.user_id == owner)
+        }
+        // Active work can precede hydration of its session. An explicit mismatch always wins.
+        func accepts(_ id: String?) -> Bool {
+            guard let id, let chat = conversations.first(where: { $0.id == id }) else { return true }
+            return matches(chat)
+        }
+        if workspace.workers.contains(where: {
+            $0.bot_id == bot && ($0.status == "running" || $0.status == "queued") && accepts($0.session_id)
+        }) || workspace.collaborations.contains(where: {
+            $0.executing && (($0.from_bot_id == bot && $0.expectsReply && accepts($0.origin_session_id)) ||
+                             ($0.to_bot_id == bot && accepts($0.target_session_id)))
+        }) { return .work }
+        var thinking = false
+        for chat in conversations where matches(chat) {
+            if chat.executingWorkers || (chat.runtime_activity?.active_collaborations ?? 0) > 0 { return .work }
+            if chat.runtime_activity?.active_turn == true || activeReply(in: chat) != nil { thinking = true }
+        }
+        return thinking ? .ponder : .idle
+    }
+}
+
+// The decoder belongs to one visible clip. Cache thumbnails, not hundreds of full RGBA frames.
+actor HeaderFrames {
+    struct Frame {
+        let image: CGImage
+        let delay: Duration
+    }
+    nonisolated let count: Int
+    private let source: CGImageSource
+    private let motion: HeaderMotion
+    private var frames: [Int: Frame] = [:]
+
+    init?(_ motion: HeaderMotion) {
+        guard let url = Bundle.main.url(forResource: motion.rawValue, withExtension: "webp", subdirectory: "motion"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 1 else { return nil }
+        self.motion = motion
+        self.source = source
+        count = CGImageSourceGetCount(source)
+    }
+
+    func frame(_ index: Int) -> Frame? {
+        if let cached = frames[index] { return cached }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 144,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+        let delay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double ?? 1 / 24
+        let result = Frame(image: image, delay: .seconds(max(0.03, delay)))
+        frames[index] = result
+        return result
+    }
+
+    func play(_ show: @MainActor (CGImage) -> Void) async {
+        var deadline = ContinuousClock.now
+        repeat {
+            for index in 0..<count {
+                guard !Task.isCancelled, let next = frame(index) else { return }
+                await show(next.image)
+                deadline = max(.now, deadline) + next.delay
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            }
+        } while motion != .idle
+    }
+}

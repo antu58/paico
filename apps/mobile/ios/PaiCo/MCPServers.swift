@@ -310,9 +310,7 @@ struct MCPServersView: View {
                             }.padding(.horizontal, 8)
                         }
                     }
-                    .frame(width: sidebarWidth)
-                    .background(SkiffTheme.sidebar)
-                    SkiffHairlineDivider(vertical: true)
+                    .modifier(TabletListPanel(width: sidebarWidth))
                     NavigationStack {
                         if let row = directory.rows?.first(where: { $0.id == directory.selected }) {
                             detail(row).id(row.id)

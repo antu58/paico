@@ -5205,7 +5205,6 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(resolved.opacity, 1, accuracy: 0.001, file: file, line: line)
         }
         assertRGB(LinearStyle.canvas, 0x08090A, style: .dark)
-        assertRGB(LinearStyle.tabletShell, 0x15181E, style: .dark)
         assertRGB(LinearStyle.tabletRailSelection, 0x2A303A, style: .dark)
         assertRGB(LinearStyle.tabletRailSelectedInk, 0xF0F3F8, style: .dark)
         assertRGB(LinearStyle.sidebar, 0x0F1011, style: .dark)
@@ -5213,7 +5212,6 @@ final class PaiCoTests: XCTestCase {
         assertRGB(LinearStyle.line, 0x23252A, style: .dark)
         assertRGB(LinearStyle.paiAvatar, 0x1E212A, style: .dark)
         assertRGB(LinearStyle.canvas, 0xFFFFFF, style: .light)
-        assertRGB(LinearStyle.tabletShell, 0xEFF1F4, style: .light)
         assertRGB(LinearStyle.tabletRailSelection, 0xDFE3E9, style: .light)
         assertRGB(LinearStyle.tabletRailSelectedInk, 0x252C39, style: .light)
         assertRGB(LinearStyle.sidebar, 0xF7F8F9, style: .light)
