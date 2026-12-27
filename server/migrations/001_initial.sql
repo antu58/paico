@@ -79,13 +79,15 @@ CREATE TABLE agent_nodes (
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
-    worker_selection_required boolean NOT NULL DEFAULT false,
     CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
     CONSTRAINT agent_nodes_metrics_check CHECK (((metrics IS NULL) OR (jsonb_typeof(metrics) = 'object'::text))),
     CONSTRAINT agent_nodes_pkey PRIMARY KEY (user_id, id)
 );
+
+-- Clearing a choice requires reselection. Only a never-configured device can auto-select.
+ALTER TABLE agent_nodes ADD COLUMN worker_selection_required boolean NOT NULL DEFAULT false;
 
 CREATE TABLE node_agents (
     user_id text NOT NULL,
