@@ -56,7 +56,7 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="thinking" || action==="steps") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
+if (action==="media" || action==="thinking" || action==="steps") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
 if (action==="device" || action==="thinking" || action==="steps") {
   mine.content=t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
@@ -66,6 +66,7 @@ if (action==="device" || action==="thinking" || action==="steps") {
 }
 if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
 const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
+const uploads=new Map();
 const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
 const gated = ["race","receipt"].includes(action);
@@ -78,6 +79,18 @@ const server = createServer(async (req,res)=>{
   if (path==="/oauth2/browser-session") return json({protocol_version:1,active:true});
   const account = req.headers.authorization==="Bearer synthetic-two"?"two":"one";
   if (account==="one" && req.headers.authorization!=="Bearer synthetic-one") return json({},401);
+  if (action==="media" && path==="/api/v1/attachments" && req.method==="POST") {
+    const file=(await new Response(req,{headers:{"content-type":req.headers["content-type"]}}).formData()).get("file");
+    const id="image-"+uploads.size, meta={id,kind:"image",filename:file.name,mime_type:file.type,size_bytes:file.size,content_url:path+"/"+id+"/content"};
+    uploads.set(id,{meta,data:Buffer.from(await file.arrayBuffer())});
+    return json(meta);
+  }
+  if (action==="media" && path.startsWith("/api/v1/attachments/")) {
+    if(req.method==="DELETE") return json({});
+    const file=uploads.get(path.split("/")[4]);
+    await new Promise(resolve=>setTimeout(resolve,120));
+    return res.writeHead(200,{"Content-Type":"image/png"}).end(file.data);
+  }
   if (path==="/api/me") return json({subject:account,user_id:account});
   if (path==="/notifications/stream") {
     clients.add(res);
@@ -86,7 +99,7 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
-  if ((action==="thinking" || action==="steps") && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
+  if ((action==="media" || action==="thinking" || action==="steps") && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
     if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
@@ -117,6 +130,10 @@ const server = createServer(async (req,res)=>{
       client_message_id:conflict?"other-client":request.client_message_id,
       quote:source?{message_id:source.id,role:source.role,content:source.content,answered:source.reply_kind==="question"}:null});
     if (source?.reply_kind==="question") source.card_status="confirmed";
+    if(action==="media") {
+      answer.id="sent"+calls.length;
+      answer.attachments=request.attachment_ids.map(id=>uploads.get(id).meta);
+    }
     messages.push(answer);
     if (conflict) return json({},409);
     if (action==="lost" || gated) return json({},502);
@@ -144,6 +161,43 @@ async function signIn(page,account) {
 async function verify(page,shot) {
   const loc=selector=>page.locator(selector);
   const msg=id=>loc("#message-"+id);
+  if(action==="media") {
+    const files=await page.evaluate(()=>["teal","orange","indigo"].map((color,i)=>{
+      const canvas=document.createElement("canvas");
+      canvas.width=i?120:320;canvas.height=i?320:120;
+      const ctx=canvas.getContext("2d");ctx.fillStyle=color;ctx.fillRect(0,0,canvas.width,canvas.height);
+      return canvas.toDataURL().split(",")[1];
+    }));
+    for(let round=1;round<=2;round++){
+      await loc(".composer input[type=file]").first().setInputFiles(files.map((data,i)=>({
+        name:"test"+i+".png",mimeType:"image/png",buffer:Buffer.from(data,"base64")
+      })));
+      await page.waitForFunction(()=>{
+        const images=[...document.querySelectorAll(".draft-image img")];
+        return images.length===3 && images.every(img=>img.naturalWidth>0 && getComputedStyle(img).objectFit==="cover");
+      });
+      await loc(".composer .send-button:enabled").waitFor();
+      assert.deepEqual(await loc(".draft-image").evaluateAll(items=>items.map(el=>{
+        const rect=el.getBoundingClientRect(),close=el.querySelector(".draft-attachment-remove").getBoundingClientRect();
+        return rect.height===rect.width && Math.abs(close.right-rect.right)<5 && Math.abs(close.top-rect.top)<5 && !el.innerText.trim();
+      })),[true,true,true]);
+      await shot("draft"+round);
+      await loc(".draft-attachment-remove").nth(1).click();
+      await page.waitForFunction(()=>document.querySelectorAll(".draft-image").length===2);
+      await loc(".composer .send-button:enabled").click();
+      const sent=msg("sent"+round);
+      await sent.locator("img").nth(1).waitFor();
+      assert.equal(calls[round-1].attachment_ids.length,2);
+      await loc(".chat-scroll").hover();
+      await page.mouse.wheel(0,-1000);
+      await page.waitForTimeout(300);
+      await page.mouse.wheel(0,2400);
+      await page.waitForFunction(()=>{const v=document.querySelector(".chat-scroll");return v.scrollHeight-v.clientHeight-v.scrollTop<2;});
+      assert(await sent.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector(".composer").getBoundingClientRect().top+1));
+      await shot("sent"+round);
+    }
+    return;
+  }
   if(action==="failure") {
     for(const m of messages.slice(1)) {
       await msg(m.id).locator(".failed-turn button:enabled").waitFor();
@@ -584,7 +638,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -648,7 +702,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await page.reload();
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     if(width<768) {
-      const session=action==="steps"?page.locator(".sidebar-pai-main").filter({hasText:"Mia"}):page.locator('.sidebar-session-row[title="Gallery"]');
+      const session=action==="media"||action==="steps"?page.locator(".sidebar-pai-main").filter({hasText:"Mia"}):page.locator('.sidebar-session-row[title="Gallery"]');
       await page.locator("#message-mine").or(session).first().waitFor();
       if(await session.isVisible()) await session.click();
     }

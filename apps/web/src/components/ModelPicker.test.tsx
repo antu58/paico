@@ -409,12 +409,14 @@ it("prefers effective labels even when the catalog no longer lists that model",(
 it("closes registration on either capability loss, allows only custom renames and keeps errors local",async()=>{
   const sample=http.complete.body, desk=sample.nodes[0], refresh=vi.fn(async()=>{});
   const patch=vi.spyOn(api.hostCommands!,"chooseModel");
-  const draw=(register?:boolean,configure?:boolean,host_revision=desk.host_revision)=>{
-    const state=decodeHosts({...sample,nodes:[{...desk,host_revision,capabilities:{...desk.capabilities,configure_agents:configure,register_models:register},
+  const draw=(register?:boolean,configure?:boolean,host_revision=desk.host_revision,device_type=desk.device_type)=>{
+    const state=decodeHosts({...sample,nodes:[{...desk,device_type,host_revision,capabilities:{...desk.capabilities,configure_agents:configure,register_models:register},
       model_catalog:[{...option,custom_provider:true},{...option,provider:"openai",provider_label:"OpenAI"}]}]});
     act(()=>root.render(<RefreshHostContext.Provider value={refresh}><HostModels node={state.nodes[0]} lang="en"/></RefreshHostContext.Provider>));
   };
   const add=()=>document.querySelector<HTMLButtonElement>(".model-register")!;
+  draw(true,true,desk.host_revision,"server");
+  expect(add()).toBeNull();
   for(const v of [false,undefined]){
     draw(true,true);await click(add());
     draw(v,true);

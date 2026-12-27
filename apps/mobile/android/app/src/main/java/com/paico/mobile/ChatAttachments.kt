@@ -158,6 +158,25 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(drafts, key = { it.localId }) { draft ->
+            val remove: @Composable (Modifier) -> Unit = { modifier ->
+                LinearIconAction(
+                    glyph = "×",
+                    description = model.t("移除附件 ", "Remove attachment ") + draft.filename,
+                    onClick = { model.cancelAttachment(draft.localId) },
+                    enabled = model.canCancelAttachment(draft.localId),
+                    modifier = modifier.size(32.dp)
+                )
+            }
+            val image = draft.attachment?.takeIf { it.kind == "image" }
+            if (draft.error == null && draft.attachment?.deleting != true &&
+                (image != null || (draft.uploading && draft.sourceUri != null))) {
+                Box(Modifier.size(64.dp).clip(LinearTokens.md).background(linear.raised)) {
+                    if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize())
+                    else draft.sourceUri?.let { LocalDraftImage(it, Modifier.fillMaxSize()) }
+                    remove(Modifier.align(Alignment.TopEnd).background(linear.raised, androidx.compose.foundation.shape.CircleShape))
+                }
+                return@items
+            }
             Surface(shape = LinearTokens.md, color = linear.raised, tonalElevation = 0.dp) {
                 Row(
                     Modifier.widthIn(min = 147.dp, max = if (draft.deviceFile == null) 168.dp else 189.dp)
@@ -183,11 +202,8 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                     } else if (draft.deviceFile != null) {
                         DeviceFileChip(model, draft.deviceFile, Modifier.weight(1f), embedded = true)
                     } else {
-                        val image = draft.attachment?.takeIf { it.kind == "image" && !it.deleting }
                         Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
-                            if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize())
-                            else if (draft.sourceUri != null && draft.uploading) LocalDraftImage(draft.sourceUri, Modifier.fillMaxSize())
-                            else if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+                            if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
                             else FileGlyph()
                         }
                         Column(Modifier.weight(1f)) {
@@ -205,13 +221,7 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                             )
                         }
                     }
-                    LinearIconAction(
-                        glyph = "×",
-                        description = model.t("移除附件 ", "Remove attachment ") + draft.filename,
-                        onClick = { model.cancelAttachment(draft.localId) },
-                        enabled = model.canCancelAttachment(draft.localId),
-                        modifier = Modifier.size(32.dp)
-                    )
+                    remove(Modifier)
                 }
             }
         }

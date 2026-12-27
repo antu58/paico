@@ -72,6 +72,8 @@
 
 - [自动] `PaiCoTests/ModelSettingsTests/testEffectiveModelLabels` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
 - [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。
+- [自动] `PaiCoTests/ChatTimelineFollowTests` 回放尺寸稳定后的底部偏移、图片重排与减速结束，确认回看时不补滚。
+- [自动] `PaiCoUITests/PaiCoUITests/testImageStreamBottom` 和 `testLargeImageStreamBottom` 在常规与大字号下连续多图后发送，检查思考行、流式尾行与输入区间距，回看不跳底，手动滑到底恢复跟随。配合 `testMainViewportAfterInformation` 和 `testMessageViewportAfterInformation` 验证信息页往返。
 - [人工必核] 主会话和子话题在历史长消息、贴底和流式回复期间反复打开信息再返回，无须滑动即显示消息，历史位置不跳动，贴底继续跟随。
 
 - [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。

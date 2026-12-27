@@ -72,7 +72,8 @@ struct ChatTimelineFollow {
 
     private enum Interaction { case idle, dragging, legacyMomentum }
 
-    var mayFollow: Bool { follows && interaction != .dragging }
+    var dragging: Bool { interaction == .dragging }
+    var mayFollow: Bool { follows && !dragging }
     var shouldScroll: Bool { mayFollow && layout?.canScrollToBottom == true }
 
     mutating func update(_ newLayout: ChatTimelineLayout) -> Bool {
@@ -88,15 +89,21 @@ struct ChatTimelineFollow {
         if interaction == .dragging || (interaction == .legacyMomentum && !sizeChanged && moved) {
             follows = newLayout.isNearBottom
         }
-        return !settlingNotice && sizeChanged && shouldScroll
+        // Re-estimating lazy rows can shift the offset after the content size
+        // has settled. Only correct offset-only changes outside user motion.
+        return !settlingNotice && (sizeChanged || (interaction == .idle && moved)) && shouldScroll
     }
 
     mutating func beginUserScroll() { interaction = .dragging }
 
-    mutating func endUserScroll(legacyMomentum: Bool = false) {
-        guard interaction == .dragging else { return }
+    @discardableResult
+    mutating func endUserScroll(legacyMomentum: Bool = false) -> Bool {
+        guard dragging else { return false }
         if let layout { follows = layout.isNearBottom }
         interaction = legacyMomentum ? .legacyMomentum : .idle
+        // The final size change can arrive during deceleration, with no
+        // further geometry callback until the next token.
+        return !legacyMomentum && !settlingNotice && shouldScroll
     }
 
     mutating func pause() {
@@ -187,9 +194,9 @@ private final class ChatBottomScroll {
         follow.beginUserScroll()
     }
 
-    func endUserScroll(_ id: String, legacyMomentum: Bool = false) {
-        guard sessionID == id else { return }
-        follow.endUserScroll(legacyMomentum: legacyMomentum)
+    func endUserScroll(_ id: String, legacyMomentum: Bool, scroll: @escaping () -> Void) {
+        guard sessionID == id, follow.endUserScroll(legacyMomentum: legacyMomentum) else { return }
+        request(id, scroll: scroll)
     }
 
     func pause(_ id: String) {
@@ -205,6 +212,7 @@ private final class ChatBottomScroll {
     }
 
     var readingHistory: Bool { !follow.follows }
+    var dragging: Bool { follow.dragging }
 
     func resized(_ id: String, width: CGFloat, restore: @escaping (String, UnitPoint) -> Void,
                  scroll: @escaping () -> Void) {
@@ -263,7 +271,8 @@ private struct ChatTimelineInteraction: ViewModifier {
             content.scrollPosition(id: $readingAnchor).defaultScrollAnchor(.bottom, for: .initialOffset).onScrollPhaseChange { _, phase in
                 switch phase {
                 case .interacting, .decelerating: begin()
-                default: end(false)
+                case .idle: end(false)
+                default: break
                 }
             }
         } else {
@@ -756,8 +765,10 @@ struct BotChat: View {
             !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
         }
         let messages = timeline + local.map(\.message)
-        let growing = timeline.last.flatMap { $0.id == live?.id || $0.id == waiting?.id ? $0 : nil }
-        let history = timeline.dropLast(growing == nil ? 0 : 1)
+        // Measure the latest request and reply together. Image decoding can
+        // change their height while the lazy history still has estimated bounds.
+        let tail = timeline.suffix(2)
+        let history = timeline.dropLast(tail.count)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { !handedOff.contains($0.id) }
@@ -956,15 +967,13 @@ struct BotChat: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: spacing) {
-                    // Keep the growing reply and scroll target measurable even when
-                    // the lazy history is estimating heights after a navigation change.
                     if !history.isEmpty {
                         LazyVStack(alignment: .leading, spacing: spacing) {
                             ForEach(history, id: \.timelineKey) { row($0, proxy: proxy) }
                         }
                         .scrollTargetLayout()
                     }
-                    if let growing { row(growing, proxy: proxy) }
+                    ForEach(tail, id: \.timelineKey) { row($0, proxy: proxy) }
                     ForEach(local) { row($0.message, proxy: proxy) }
                     ForEach(standalone) { worker in
                         HStack(alignment: .top, spacing: 8) {
@@ -991,7 +1000,7 @@ struct BotChat: View {
                                        bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
                 } action: { layout in
                     guard !detailsSheet, selected == session.id, layout.viewportHeight > 0 else { return }
-                    if layout.outsideViewport, visible, state.searchMessageJump == nil {
+                    if layout.outsideViewport, visible, !bottomScroll.dragging, state.searchMessageJump == nil {
                         if bottomScroll.readingHistory, let row = bottomScroll.readingAnchor {
                             proxy.scrollTo(row, anchor: bottomScroll.readingPoint)
                         } else { scroll() }
@@ -1013,7 +1022,7 @@ struct BotChat: View {
                 }
             }
             .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },
-                                              end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0) }))
+                                              end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0, scroll: scroll) }))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
             .accessibilityIdentifier("skiff-chat-message-list")
@@ -1079,60 +1088,74 @@ struct BotChat: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(drafts) { slot in
-                    HStack(spacing: 8) {
-                        if slot.previewBytes != nil {
-                            Button {
-                                textPreview = slot
-                            } label: {
-                                HStack {
-                                    if slot.pending { ProgressView().controlSize(.small) }
-                                    else { Image(systemName: "doc.text") }
-                                    VStack(alignment: .leading) {
-                                        Text(slot.filename).lineLimit(1).truncationMode(.middle).font(.footnote)
-                                        Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
-                                            .font(.caption2).foregroundStyle(SkiffTheme.muted)
+                    let remove = Button(role: .destructive) {
+                        if let selected { Task { await state.cancelAttachment(slot, sessionID: selected) } }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(SkiffTheme.muted)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(p.text("取消附件 ", "Remove attachment ") + slot.filename)
+                    .disabled(state.busy || state.blocksFirstSend(selected))
+                    if slot.image && slot.attachment?.deleting != true {
+                        ZStack(alignment: .topTrailing) {
+                            Group {
+                                if let attachment = slot.attachment {
+                                    AttachmentThumbnail(attachment: attachment, size: 64, square: true)
+                                } else {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                            .frame(width: 64, height: 64)
+                            .accessibilityLabel(slot.filename)
+                            remove.background(SkiffTheme.raised, in: Circle()).padding(2)
+                        }
+                    } else {
+                        HStack(spacing: 8) {
+                            if slot.previewBytes != nil {
+                                Button {
+                                    textPreview = slot
+                                } label: {
+                                    HStack {
+                                        if slot.pending { ProgressView().controlSize(.small) }
+                                        else { Image(systemName: "doc.text") }
+                                        VStack(alignment: .leading) {
+                                            Text(slot.filename).lineLimit(1).truncationMode(.middle).font(.footnote)
+                                            Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
+                                                .font(.caption2).foregroundStyle(SkiffTheme.muted)
+                                        }
+                                    }
+                                }.buttonStyle(.plain).accessibilityIdentifier("paste-preview")
+                            } else if let file = slot.deviceFile {
+                                DeviceFileChip(file: file, embedded: true)
+                            } else {
+                                if slot.attachment?.deleting == true {
+                                    Image(systemName: "trash").foregroundStyle(SkiffTheme.muted)
+                                } else if slot.attachment == nil {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "doc").foregroundStyle(SkiffTheme.muted)
+                                        .frame(width: 32, height: 32)
+                                        .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(slot.filename).lineLimit(1).font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                                    Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
+                                        .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                                    if slot.attachment?.deleting == true {
+                                        Text(p.text("删除中", "Deleting")).font(.system(size: 10.5)).foregroundStyle(SkiffTheme.muted)
                                     }
                                 }
-                            }.buttonStyle(.plain).accessibilityIdentifier("paste-preview")
-                        } else if let file = slot.deviceFile {
-                            DeviceFileChip(file: file, embedded: true)
-                        } else {
-                            if slot.attachment?.deleting == true {
-                                Image(systemName: "trash").foregroundStyle(SkiffTheme.muted)
-                            } else if let attachment = slot.attachment, attachment.isImage {
-                                AttachmentThumbnail(attachment: attachment, size: 36)
-                            } else if slot.attachment == nil {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "doc").foregroundStyle(SkiffTheme.muted)
-                                    .frame(width: 32, height: 32)
-                                    .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 6))
                             }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(slot.filename).lineLimit(1).font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.ink)
-                                Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
-                                    .font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
-                                if slot.attachment?.deleting == true {
-                                    Text(p.text("删除中", "Deleting")).font(.system(size: 10.5)).foregroundStyle(SkiffTheme.muted)
-                                }
-                            }
+                            remove
                         }
-                        Button(role: .destructive) {
-                            if let selected { Task { await state.cancelAttachment(slot, sessionID: selected) } }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(SkiffTheme.muted)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(p.text("取消附件", "Remove attachment"))
-                        .disabled(state.busy || state.blocksFirstSend(selected))
+                        .padding(7)
+                        .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
+                        .background(SkiffTheme.raised, in: RoundedRectangle(cornerRadius: 8))
                     }
-                    .padding(7)
-                    .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
-                    .background(SkiffTheme.raised, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
             .padding(.horizontal, 16)
@@ -1379,6 +1402,20 @@ struct BotChat: View {
                 defer { preparing = false; try? FileManager.default.removeItem(at: folder) }
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    if ProcessInfo.processInfo.arguments.contains("--preview-image-batches") {
+                        let batch = 1 + (state.chatConversation(selected)?.messages.filter { $0.attachments?.count == 2 }.count ?? 0)
+                        let urls = try [UIColor.systemTeal, .systemOrange, .systemIndigo].enumerated().map { n, color in
+                            let size = n == 0 ? CGSize(width: 180, height: 80) : CGSize(width: 80, height: 180)
+                            let url = folder.appendingPathComponent("Batch-\(batch)-\(n + 1).png")
+                            try UIGraphicsImageRenderer(size: size).pngData { context in
+                                color.setFill()
+                                context.fill(CGRect(origin: .zero, size: size))
+                            }.write(to: url)
+                            return url
+                        }
+                        await state.uploadPickedFiles(urls, picked: picked)
+                        return
+                    }
                     let file = folder.appendingPathComponent("Brief.txt")
                     let photo = folder.appendingPathComponent("Sample.png")
                     try Data("Offline file fixture".utf8).write(to: file)
@@ -1873,11 +1910,13 @@ struct AttachmentThumbnail: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     var size: CGFloat = 190
+    var square = false
     @State private var image: CGImage?
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxWidth: size, maxHeight: size)
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: square ? .fill : .fit)
+                    .frame(maxWidth: size, maxHeight: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 Image(systemName: "photo")

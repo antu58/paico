@@ -714,7 +714,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     if (n.hasDeviceStorage && (client == null || host?.owned == true)) {
                                         DeviceDisks(n, model.display.english(), displayed && host?.online != false)
                                     }
-                                    if (client != null && details != null && (details.hasModels || details.registrationEngines.isNotEmpty() ||
+                                    if (client != null && details != null && (details.hasModels || (details.deviceType == "desktop" && details.registrationEngines.isNotEmpty()) ||
                                             details.effectiveChatModel != null || details.effectiveWorkerModel != null))
                                         HostModels(model, client, details)
                                     if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)

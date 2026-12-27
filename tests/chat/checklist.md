@@ -103,3 +103,7 @@
 ### 模型弹窗保存
 - [自动] `ModelPicker.test.tsx` 验证默认对话、默认执行和派派模型保存仅提交一次。回推先到或后到，保存中和成功关闭动画均保留表单，不能闪现冲突。登记模型在刷新完成前收到新版本时不显示冲突，刷新后显示已登记回执。外部改动及 409/412 仍阻止过期提交，普通失败保留草稿可重试。
 - [人工必核] 各端默认对话及执行保存后自动关闭，关闭动画期间不显示冲突空态。
+
+### 连续多图与滚动
+
+- [实拍复核] `ChatReply.audit.cjs chrome light 390 zh media`、`ChatReply.audit.cjs electron dark 1152 en media`、`PaiCoUITests/testConsecutiveImageSends` 和 `Stage2WorkspaceUiTest#pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace`。连选多张横竖图片，检查方形裁剪、右上角按名称移除、普通文件信息。连续发送两批，图片异步显示、思考和流式回复期间切换键盘并手势滑到末行，检查列表无白屏且上翻不被拉回。

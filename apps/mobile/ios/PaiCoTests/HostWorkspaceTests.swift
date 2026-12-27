@@ -1515,8 +1515,34 @@ extension HostWorkspaceTests {
             XCTAssertNil(state.registrationContext(try XCTUnwrap(hosts.current?.nodes["desk"])))
         }
         host["capabilities"] = ["configure_agents":true, "register_models":true]
-        snapshot["nodes"] = [host]
-        state.workspace = try await HostExample.install(snapshot, on: hosts)
+        func defaultsHeight(_ kind: String) async throws -> CGFloat {
+            host["device_type"] = kind
+            snapshot["nodes"] = [host]
+            state.workspace = try await HostExample.install(snapshot, on: hosts)
+            let device = try XCTUnwrap(hosts.current?.nodes["desk"])
+            XCTAssertNotNil(state.registrationContext(device))
+            let panel = DeviceModelDefaults(host: device).environmentObject(state).environmentObject(state.preferences)
+            let view = UIHostingController(rootView: panel)
+            let size = view.sizeThatFits(in: CGSize(width: 360, height: 500))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = view
+            window.frame = CGRect(x: 0, y: 0, width: size.width, height: size.height + 140)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = kind + "-model-defaults"
+            shot.lifetime = .keepAlways
+            add(shot)
+            return size.height
+        }
+        let serverHeight = try await defaultsHeight("server")
+        let desktopHeight = try await defaultsHeight("desktop")
+        XCTAssertGreaterThan(serverHeight, 80)
+        XCTAssertEqual(desktopHeight - serverHeight, 44, accuracy: 1)
         // Keep the refresh queued so it cannot race with the PUT transport assertion.
         state.scene.active = false
         let original = try XCTUnwrap(hosts.current?.nodes["desk"])

@@ -103,7 +103,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
   if(resume && space && path==="/api/v1/pc")return send(space);
-  if((toolbox || storage || resume) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
+  if((toolbox || storage || resume || process.argv.includes("--device-detail")) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
     if(holdSnapshot)await holdSnapshot;
@@ -1156,6 +1156,32 @@ async function audit(origin,electron) {
         assert(await save.isDisabled());
         assert.equal(patches.length,1);
         console.log(prefix,"saved, fell back and rejected empty catalog");
+      }
+      return;
+    }
+    if(process.argv.includes("--device-detail")){
+      for(const dark of [false,true])for(const server of [false,true]){
+        switchTo("complete");
+        const desk=state.nodes[0];
+        desk.device_type=server?"server":"desktop";
+        if(server)desk.agents[0].model=dark?"  ":"";
+        desk.model_catalog=[];
+        Object.assign(desk.capabilities,{configure_agents:true,register_models:true});
+        desk.tools=[{id:"github",name:"GitHub",manageable:true,installed:!server,logged_in:false,status:server?"not_installed":"signed_out"}];
+        await page.setViewportSize({width:1120,height:1000});
+        await go(dark);
+        await button(dark?"Devices":"设备").click();
+        await page.locator(".device-node-card").first().click();
+        const add=page.locator(".node-add-tool");
+        await add.waitFor();
+        await add.scrollIntoViewIfNeeded();
+        const label=[electron?"electron":"chrome",desk.device_type,dark?"dark":"light"].join("-");
+        await shot(label);
+        assert.equal(await page.locator(".model-register").count(),server?0:1);
+        assert.equal(await page.locator(".device-tool").count(),server?0:1);
+        assert.equal(await add.locator("xpath=ancestor::section").locator(".section-empty").count(),0);
+        const positions=await page.evaluate(()=>[".node-detail-main .agent-help",".node-add-tool",".device-secrets"].map(s=>document.querySelector(s).getBoundingClientRect().top));
+        assert(positions[0]<positions[1] && positions[1]<positions[2]);
       }
       return;
     }

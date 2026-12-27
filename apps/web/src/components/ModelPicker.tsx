@@ -67,7 +67,7 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
   }
   return <>
     <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>
-    {canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled) &&
+    {node.device_type==="desktop" && canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled) &&
       <Registration key={scope} node={node} lang={lang} pending={pending} refresh={refresh}/>}
   </>;
 }

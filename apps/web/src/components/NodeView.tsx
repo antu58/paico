@@ -203,7 +203,7 @@ function DeviceDetail({
             </>}
           </ManagedNodeActions>
           {device.online && ["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}/>}
-          {(modelDefaults || device.effective_chat_model || device.effective_worker_model || canRegisterModels(device)) && <HostModels node={device} lang={lang} pending={pending}/>}
+          {(modelDefaults || device.effective_chat_model || device.effective_worker_model || (device.device_type==="desktop" && canRegisterModels(device))) && <HostModels node={device} lang={lang} pending={pending}/>}
               <DeviceExtension device={device} lang={lang}/>
               {writable && <FolderPermissionsSetting lang={lang}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
@@ -226,7 +226,7 @@ function DeviceDetail({
                       {a.kind==="codex"&&<button disabled={unavailable||resetDisabled} onClick={()=>{close();setResetId(target);}}>{t("查看重置卡","View reset cards")}</button>}
                       {!modelDefaults&&(current||a.enabled&&row.available)&&<button disabled={state.offline} onClick={()=>{close();void mutate({type:"node.default-worker",node_id:node.node_id,engine:current?null:a.kind});}}>{current?t("取消默认","Clear default"):t("设为默认","Set as default")}</button>}
                     </>}>
-                    {a?.enabled&&<>{(a.model||current)&&<small className="muted">{[a.model,a.thinking&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
+                    {a?.enabled&&<>{(a.model?.trim()||current)&&<small className="muted">{[a.model?.trim(),a.thinking?.trim()&&thinkingLabel(a.thinking,lang),current&&t("默认执行","Default")].filter(Boolean).join(" · ")}</small>}<AgentQuotaLine agent={withQuota(a)} lang={lang}/></>}
                   </ManagedCLI>;
                 })}
                 {visibleAgents.map(a=>{
@@ -400,7 +400,7 @@ function AgentRow({agent,node,multipleAgents,lang,saving,edit,remove,setDefault,
   const knownModel=capabilities?.data.some(model=>model.id===config.model);
   const current=node.default_worker_engine===agent.kind;
   const close=()=>setOpen(false);
-  const model = config.model ? config.model+((knownModel||agent.thinking)?" · "+thinkingLabel(knownModel?config.thinking:agent.thinking||"off",lang):"") : "";
+  const model = config.model.trim() ? config.model+((knownModel||agent.thinking)?" · "+thinkingLabel(knownModel?config.thinking:agent.thinking||"off",lang):"") : "";
   return <div className="agent-compact-row">
     <div className="agent-card-header">
       <ServiceMark engine={agent.kind}/>

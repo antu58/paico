@@ -238,7 +238,7 @@ final class DeviceToolsUITests: XCTestCase {
             app.buttons["device-tool-remove"].tap()
             screenshot("remove")
             app.alerts.buttons["device-tool-remove-confirm"].firstMatch.tap()
-            XCTAssertTrue(appears(empty)); XCTAssertFalse(status.exists)
+            XCTAssertTrue(appears(app.buttons["device-tool-add"])); XCTAssertTrue(disappears(status)); XCTAssertFalse(empty.exists)
             screenshot("removed")
             app.buttons["device-tool-add"].tap()
             app.buttons["device-tool-install"].tap()
@@ -252,7 +252,7 @@ final class DeviceToolsUITests: XCTestCase {
             back()
 
             enter("preview-no-cli")
-            XCTAssertTrue(appears(empty)); XCTAssertFalse(status.exists)
+            XCTAssertTrue(appears(app.buttons["device-tool-add"])); XCTAssertTrue(disappears(status)); XCTAssertFalse(empty.exists)
             screenshot("empty")
             app.buttons["device-tool-add"].tap()
             let install = app.buttons["device-tool-install"]
@@ -262,7 +262,7 @@ final class DeviceToolsUITests: XCTestCase {
             app.buttons["device-tool-more"].tap()
             app.buttons["device-tool-remove"].tap()
             app.alerts.buttons["device-tool-remove-confirm"].firstMatch.tap()
-            XCTAssertTrue(appears(empty)); XCTAssertFalse(status.exists)
+            XCTAssertTrue(appears(app.buttons["device-tool-add"])); XCTAssertTrue(disappears(status)); XCTAssertFalse(empty.exists)
             back()
             enter("preview-ios")
             XCTAssertTrue(appears(app.navigationBars.firstMatch))

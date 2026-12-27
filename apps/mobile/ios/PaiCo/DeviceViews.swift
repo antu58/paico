@@ -241,8 +241,9 @@ private struct ManagedCLIRow: View {
                 Text(name).font(.system(size: 14, weight: .semibold))
                 if let status { Text(status).font(.caption).foregroundStyle(SkiffTheme.muted) }
                 if probe.ready && !probe.running, let agent, agent.enabled {
-                    Text([agent.model, agent.thinking.map(p.thinking), selected ? p.text("默认执行", "Default") : nil]
-                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(SkiffTheme.muted)
+                    let detail = [agent.model, agent.thinking.map(p.thinking), selected ? p.text("默认执行", "Default") : nil]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(SkiffTheme.muted) }
                 }
             }
             Spacer(minLength: 0)
@@ -321,7 +322,7 @@ struct NodeAgentRow: View {
     var managed: (Node, AgentProbe)? = nil
 
     var body: some View {
-        let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
+        let info = [agent.model ?? "", p.thinking(agent.thinking ?? "")].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " · ")
         let windows = online ? agent.remainingQuotaWindows() : []
         VStack(alignment: .leading, spacing: 6) {
             if let (node, probe) = managed {
@@ -698,12 +699,8 @@ struct NodeDetail: View {
                     }
 
                     if let host, host.host_attached, host.owned == true, !node.isCloud,
-                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil || state.registrationContext(host) != nil {
+                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil || (host.device_type == "desktop" && state.registrationContext(host) != nil) {
                         DeviceModelDefaults(host: host)
-                    }
-
-                    if !node.isBrowser, ["desktop", "server"].contains(node.type) {
-                        DeviceSecretsSection(node: node)
                     }
 
                     if let host, host.device_type == "cloud" {
@@ -717,11 +714,6 @@ struct NodeDetail: View {
                                 }
                             }
                         }
-                    }
-
-                    if node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
-                        DeviceToolsSection(controller: state.deviceTools, node: node)
-                            .id([account.user_id, account.subject, node.id, node.created_at ?? ""])
                     }
 
                     if !node.isCloud, node.supportsAgents,
@@ -793,6 +785,15 @@ struct NodeDetail: View {
                                 }
                             }
                         }
+                    }
+
+                    if node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
+                        DeviceToolsSection(controller: state.deviceTools, node: node)
+                            .id([account.user_id, account.subject, node.id, node.created_at ?? ""])
+                    }
+
+                    if !node.isBrowser, ["desktop", "server"].contains(node.type) {
+                        DeviceSecretsSection(node: node)
                     }
                 }
                 .padding(16)

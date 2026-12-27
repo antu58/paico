@@ -569,19 +569,16 @@ struct DeviceToolsSection: View {
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { picker = false } } }
                 }.presentationDetents([.medium, .large])
             }
-            VStack(alignment: .leading, spacing: 0) {
-                if added.isEmpty {
-                    Text(p.text("暂无第三方工具", "No third-party tools"))
-                        .font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                        .accessibilityIdentifier("device-tools-empty")
+            if !added.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(added, id: \.id) { tool in
+                        if tool.id != added.first?.id { SkiffHairlineDivider() }
+                        row(tool)
+                    }
                 }
-                ForEach(added, id: \.id) { tool in
-                    if tool.id != added.first?.id { SkiffHairlineDivider() }
-                    row(tool)
-                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 6).linearPanel(width: 0)
             if controller.dialog == nil, let failure = controller.failure {
                 Text(failure.message(p)).font(.footnote).foregroundStyle(.red)
             }

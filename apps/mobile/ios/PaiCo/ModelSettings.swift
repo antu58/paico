@@ -335,7 +335,7 @@ struct DeviceModelDefaults: View {
             ModelSettingRow(host: host, target: .chat).padding(.horizontal, 14)
             SkiffHairlineDivider()
             ModelSettingRow(host: host, target: .worker).padding(.horizontal, 14)
-            if let context = state.registrationContext(host) {
+            if host.device_type == "desktop", let context = state.registrationContext(host) {
                 SkiffHairlineDivider()
                 Button { registration = context } label: {
                     Label(p.text("添加或编辑模型", "Add or edit model"), systemImage: "plus")

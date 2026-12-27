@@ -43,6 +43,23 @@ class ModelPickerUiTest {
         captureUxScreenshot("model-$id")
     }
 
+    @Test fun registrationOnlyOnDesktop() {
+        val type = mutableStateOf("server")
+        compose.setContent {
+            LinearTheme(en) {
+                Column(Modifier.systemBarsPadding()) {
+                    ModelDefaults(en, options, initial, initial, true, deviceType = type.value,
+                        registrationEngines = listOf("codex"), register = { _, _ -> item })
+                }
+            }
+        }
+        tag("model-register").assertDoesNotExist()
+        shot("server-defaults")
+        compose.runOnIdle { type.value = "desktop" }
+        tag("model-register").assertIsDisplayed()
+        shot("desktop-defaults")
+    }
+
     @Test fun brandMatrix() {
         val models = listOf("gpt-4o", "gemini-3-pro", "claude-sonnet-4", "deepseek-chat", "qwen3",
             "kimi-k2", "grok-4", "minimax-m2")

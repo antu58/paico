@@ -274,7 +274,7 @@ internal fun ModelDefaults(
         ModelRow(english, catalog?.forUse(true, deviceType), worker, online, true,
             deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
-        if (physical(deviceType) && online && allowWorker && !loading && !failed && registrationEngines.isNotEmpty() && register != null) {
+        if (deviceType == "desktop" && online && allowWorker && !loading && !failed && registrationEngines.isNotEmpty() && register != null) {
             ProfileDivider()
             RegisterModel(english, catalog.orEmpty(), registrationEngines, revision, deviceType, register)
         }
