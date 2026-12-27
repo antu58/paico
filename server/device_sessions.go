@@ -59,13 +59,17 @@ func (a *app) connectedDevice(ctx context.Context, p actor, node, kind string) *
 // user may obtain a short-lived, single-use ticket scoped to one device session.
 func (a *app) issueDeviceTicket(w http.ResponseWriter, r *http.Request) {
 	p, node, kind := who(r), r.PathValue("nodeId"), readInput(w, r).str("kind")
-	a.connectedDevice(r.Context(), p, node, kind)
+	n := a.connectedDevice(r.Context(), p, node, kind)
 	now, key := time.Now(), id()
 	until := now.Add(30 * time.Second)
 	if p.Expires.Before(until) {
 		until = p.Expires
 	}
 	a.nodesMu.Lock()
+	if n.paused.Load() {
+		a.nodesMu.Unlock()
+		panic(devicePaused(n.name))
+	}
 	for id, ticket := range a.deviceTickets {
 		if !ticket.until.After(now) {
 			delete(a.deviceTickets, id)
@@ -118,7 +122,7 @@ func (a *app) sessionAuth(op, kind string, handler http.HandlerFunc) http.Handle
 func (n *nodeConn) addSession(key string, s *deviceSession) bool {
 	n.sessionMu.Lock()
 	defer n.sessionMu.Unlock()
-	if n.disconnected || len(n.sessions) >= 4 {
+	if n.disconnected || n.paused.Load() || len(n.sessions) >= 4 {
 		return false
 	}
 	if n.sessions == nil {
@@ -222,7 +226,7 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 	if n.send(protocol.Message{Type: kind + "_open", Tool: login, SessionID: key, Rows: 24, Cols: 80}) != nil {
 		return
 	}
-	defer n.send(protocol.Message{Type: kind + "_close", SessionID: key})
+	defer n.sendControl(protocol.Message{Type: kind + "_close", SessionID: key})
 	go func() {
 		defer session.close()
 		for {

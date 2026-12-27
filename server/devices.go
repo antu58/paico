@@ -35,10 +35,11 @@ func deviceCapabilities(c *protocol.DeviceCapabilities, engines []string) protoc
 	return result
 }
 
-const nodeColumns = `user_id,id AS node_id,name,alias,online,last_seen,created_at,device_type,CASE WHEN device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,metrics,default_worker_engine,agent_probes,os_version`
+const nodeColumns = `user_id,id AS node_id,name,alias,accepting_work,online,last_seen,created_at,device_type,CASE WHEN device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,metrics,default_worker_engine,agent_probes,os_version`
 
 func (a *app) registerDevice(w http.ResponseWriter, r *http.Request) {
 	p, i, ctx := who(r), readInput(w, r), r.Context()
+	require(i["accepting_work"] == nil, 403, "device owner operation required")
 	nid := i.str("node_id")
 	name := required(i.str("name"))
 	require(i["user_id"] == nil || i.str("user_id") == p.UserID, 403, "device owner mismatch")
@@ -211,11 +212,14 @@ func ownedDeviceType(ctx context.Context, q querier, p actor, node string) strin
 
 // Caller holds account lock.
 func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
+	require(i["accepting_work"] == nil, 403, "device owner operation required")
 	deviceType := ownedDeviceType(ctx, t, p, node)
-	if i["default_chat_model"] != nil || i["default_worker_model"] != nil {
-		a.updateModels(ctx, t, p, node, i)
-	}
-	if i["default_chat_model"] != nil || i["default_worker_model"] != nil || i["default_worker_engine"] != nil {
+	models := i["default_chat_model"] != nil || i["default_worker_model"] != nil
+	if models || i["default_worker_engine"] != nil {
+		requireDeviceWork(ctx, t, p.UserID, node)
+		if models {
+			a.updateModels(ctx, t, p, node, i)
+		}
 		defer a.markHostReady(ctx, t, p, node)
 	}
 	if i["default_worker_engine"] != nil {
@@ -273,6 +277,7 @@ func (a *app) agentReady(ctx context.Context, q querier, user, node, engine stri
 // Device capabilities are available only to the owning human principal.
 func (a *app) requireDevice(ctx context.Context, p actor, node, capability string) {
 	require(validNode.MatchString(node), 400, "invalid device")
+	requireDeviceWork(ctx, a.db, p.UserID, node)
 	require(exists(ctx, a.db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND (device_type<>'cloud' OR host_protocol=1 AND $4) AND "+capability, p.UserID, node, p.Subject, capability == "supports_file_transfer"), 403, "device capability unavailable")
 }
 

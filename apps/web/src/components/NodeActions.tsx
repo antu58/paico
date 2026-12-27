@@ -536,9 +536,9 @@ export function NodeActions({
   const [uploading, setUploading] = useState(false);
   const allowed = node.owned !== false;
   useLayoutEffect(()=>{
-    if (!allowed) { setMenuOpen(false); setSession(null); }
-  },[allowed]);
-  const online = allowed && node.type!=="cloud" && node.online;
+    if (!allowed || node.accepting_work===false) { setMenuOpen(false); setSession(null); }
+  },[allowed,node.accepting_work]);
+  const online = allowed && node.type!=="cloud" && node.online && node.accepting_work!==false;
   const canSend = online && node.supports_file_transfer && !(quick && node.local);
   const canTerminal = online && node.supports_terminal;
   const canDesktop = !quick && online && node.supports_remote_desktop;

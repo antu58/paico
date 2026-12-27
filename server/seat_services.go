@@ -223,7 +223,7 @@ func (a *app) signalFence(n *nodeConn, kind, reservation string) {
 		return
 	}
 	if reservation != "" {
-		_ = n.send(protocol.Message{Type: kind, RequestID: reservation, ConnectionID: n.generation})
+		_ = n.sendControl(protocol.Message{Type: kind, RequestID: reservation, ConnectionID: n.generation})
 	}
 }
 

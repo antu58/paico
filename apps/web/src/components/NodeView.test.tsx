@@ -442,11 +442,17 @@ it("reconfigures an actual remote-mode local runner after a stop cleared its nat
   await act(async()=>root.render(<ToastProvider lang="en"><NodeView node={node} state={seed} lang="en" mutate={mutate} openList={()=>{}}/></ToastProvider>));
   const toggle=host.querySelector<HTMLButtonElement>('.node-title-row [role="switch"]')!;
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const work=host.querySelector<HTMLButtonElement>('.device-work [role="switch"]')!;
+  expect(work.getAttribute("aria-checked")).toBe("true");
   await act(async()=>toggle.click());
   expect(calls).toEqual(["configure","start"]);
   expect(mutate).toHaveBeenCalledWith({type:"node.save",node},expect.any(Function));
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(document.querySelector(".toast [role=status]")?.textContent).toBe("Local device started");
+  await act(async()=>work.click());
+  expect(mutate).toHaveBeenLastCalledWith({type:"node.work",node_id:node.node_id,accepting_work:false});
+  expect(startRunner).toHaveBeenCalledTimes(1);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
  }finally{api.mode=mode;}
 });
 
@@ -604,14 +610,14 @@ it.each(["desktop","server"] as const)("manages an online %s device from a brows
     expect(toggle.getAttribute("aria-checked")).toBe("true");
   }finally{api.mode=mode;scan.mockRestore();}
 });
-it("keeps the offline device read-only and blocks scans and writes",async()=>{
+it("allows server-side work settings offline but blocks agent scans and writes",async()=>{
   const {previewSeed}=await import("../api/seed");
   const state=previewSeed(),node=state.nodes.find(n=>n.device_type==="server")!;
   const scan=vi.spyOn(api,"probeNodeAgents"),mutate=vi.fn();
   try {
     await act(async()=>root.render(<NodeView node={node} state={state} lang="zh" mutate={mutate} openList={()=>{}}/>));
     expect(host.textContent).toContain("离线");
-    expect(host.querySelector(".node-add-agent,.managed-cli,[role=switch]")).toBeNull();
+    expect(host.querySelector('.node-add-agent,.managed-cli,[role=switch]:not([aria-label="允许接单"])')).toBeNull();
     expect(scan).not.toHaveBeenCalled();expect(mutate).not.toHaveBeenCalled();
   } finally {scan.mockRestore();}
 });
@@ -768,4 +774,26 @@ describe("697 desktop agent installs",()=>{
     await draw({...missing,found:true,status:"ready",available:true,runnable:true},"b","other",false);
     expect(main().querySelector('.managed-cli [role="switch"]')).toBeNull();
   });
+});
+
+it("keeps device work independent from local process, ownership and connectivity",async()=>{
+ const {previewSeed}=await import("../api/seed");
+ const state=previewSeed(), mutate=vi.fn(async()=>true);
+ const desk=state.nodes.find(n=>n.device_type==="desktop")!;
+ const render=async(node:typeof desk)=>{
+  await act(async()=>root.render(<ToastProvider lang="en"><NodeView node={node} state={state} lang="en" mutate={mutate} openList={()=>{}}/></ToastProvider>));
+  return host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Accept work"]');
+ };
+ for(const device_type of ["desktop","server"] as const){
+  const node={...desk,device_type,owned:true};
+  expect((await render(node))?.getAttribute("aria-checked")).toBe("true");
+  const paused=await render({...node,online:false,accepting_work:false});
+  expect(paused?.getAttribute("aria-checked")).toBe("false");
+  expect(host.textContent).toContain("Work paused");
+  await act(async()=>paused!.click());
+  expect(mutate).toHaveBeenCalledWith({type:"node.work",node_id:node.node_id,accepting_work:true});
+  expect(await render({...node,owned:false})).toBeNull();
+ }
+ expect(await render({...desk,device_type:"cloud",type:"cloud"})).toBeNull();
+ expect(await render({...desk,device_type:"ios"})).toBeNull();
 });

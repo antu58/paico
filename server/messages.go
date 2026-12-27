@@ -364,6 +364,9 @@ func systemMessage(lang, raw string) string {
 }
 
 func errorCopy(lang, code, raw string, status int) (string, string) {
+	if code == devicePausedCode {
+		return code, raw
+	}
 	if prefix, suffix, ok := strings.Cut(raw, ":"); ok && machineCode.MatchString(prefix) {
 		if code == "" {
 			code = prefix

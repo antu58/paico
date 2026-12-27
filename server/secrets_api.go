@@ -15,6 +15,7 @@ const nodeOffline = "DEVICE_SECRET_OFFLINE: device offline"
 
 func (a *app) deviceSecrets(ctx context.Context, p actor, node string, req protocol.SecretRequest, i input) []protocol.SecretMeta {
 	require(validNode.MatchString(node), 400, "invalid device")
+	requireDeviceWork(ctx, a.db, p.UserID, node)
 	var generation string
 	var online bool
 	err := a.db.QueryRowContext(ctx, `SELECT coalesce(connection_id,''),online AND coalesce(connection_expires_at>now(),false) FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3`, p.UserID, node, p.Subject).Scan(&generation, &online)

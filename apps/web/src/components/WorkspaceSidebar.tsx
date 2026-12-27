@@ -280,7 +280,7 @@ export function WorkspaceSidebar({
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
               const device = devices?.nodes.find(d => d.node_id === n.node_id);
-              const status = connection ? undefined : !device ? "checking" : !device.online ? "offline" : active ? "running" : "standby";
+              const status = connection ? undefined : !device ? "checking" : n.accepting_work===false ? "paused" : !device.online ? "offline" : active ? "running" : "standby";
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
                 {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
                   <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
@@ -292,7 +292,7 @@ export function WorkspaceSidebar({
                       </span>
                       {!connection && <span className="device-status">
                         {status !== "checking" && <span className="status-dot"/>}
-                        {status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
+                        {status === "paused" ? (lang==="zh"?"已暂停":"Paused") : status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
                       </span>}
                     </span>
                   </button>

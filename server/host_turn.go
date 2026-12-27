@@ -607,8 +607,13 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 	defer func() {
 		var conflictLog string
 		switch e := recover().(type) {
+		case devicePaused:
+			out = e.toolResult(userLanguage(context.WithoutCancel(ctx), a.db, x.call.Actor.UserID))
 		case hostError:
 			out.Code = e.code
+			if e.code == devicePausedCode {
+				out = devicePaused(e.node).toolResult(userLanguage(context.WithoutCancel(ctx), a.db, x.call.Actor.UserID))
+			}
 			message := map[string]string{
 				protocol.CodeHostNotFound:           "No matching host device.",
 				protocol.CodePaiHostOffline:         "The host device is offline.",
@@ -681,8 +686,14 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
 			frame = hostEnvelope(protocol.HostToolResult, x.frame, protocol.ToolResultPayload{Code: "TOOL_RESULT_TOO_LARGE"})
 		}
-		_ = x.n.send(frame)
+		if x.n.send(frame) == errDevicePaused {
+			denied := devicePaused(x.n.name).toolResult(userLanguage(context.WithoutCancel(ctx), a.db, x.call.Actor.UserID))
+			_ = x.n.sendControl(hostEnvelope(protocol.HostToolResult, x.frame, denied))
+		}
 	}()
+	if x.n.paused.Load() {
+		panic(devicePaused(x.n.name))
+	}
 	var args input
 	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || protocol.IsMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
 		return
@@ -800,6 +811,6 @@ func (a *app) cancelHost(p actor, turn string) bool {
 	}
 	x.delivery.Lock()
 	defer x.delivery.Unlock()
-	x.n.sendHost(hostEnvelope(protocol.TurnCancel, x.frame, protocol.TurnCancelPayload{Reason: "stopped"}))
+	_ = x.n.sendControl(hostEnvelope(protocol.TurnCancel, x.frame, protocol.TurnCancelPayload{Reason: "stopped"}))
 	return true
 }

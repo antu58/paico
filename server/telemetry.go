@@ -179,6 +179,9 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	var typ string
 	var metrics *protocol.NodeMetrics
 	_ = json.Unmarshal(row["device_type"], &typ)
+	if typ != "desktop" && typ != "server" {
+		delete(row, "accepting_work")
+	}
 	if typ == "desktop" || typ == "server" {
 		var meta input
 		_ = json.Unmarshal(row["metrics"], &meta)

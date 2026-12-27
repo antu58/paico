@@ -301,6 +301,11 @@ struct NodeUpdate: Codable, Equatable {
 
 struct Node: Codable, Identifiable, Equatable {
     var node_id: String; var name: String; var online: Bool; var engines: [String]
+    var accepting_work: Bool?
+    var canSetDeviceWork: Bool {
+        owned == true && !isCloud && !isBrowser && !id.hasPrefix("browser-") && (device_type == "desktop" || device_type == "server")
+    }
+    var workPaused: Bool { canSetDeviceWork && accepting_work == false }
     var alias: String? = nil
     var device_type: String? = nil
     var osVersion: String? = nil
@@ -311,13 +316,13 @@ struct Node: Codable, Identifiable, Equatable {
         !isCloud && type == "desktop" && owned == true && (hostSelfUpdate ?? node_update?.self_update) == true
     }
     var updating: Bool { ![nil, "current", "failed"].contains(update_status) }
-    var canUpdateClient: Bool { supportsClientUpdate && online && !updating && !managedCLIs.contains(where: \.running) }
+    var canUpdateClient: Bool { supportsClientUpdate && !workPaused && online && !updating && !managedCLIs.contains(where: \.running) }
     var clientUpdateAvailable: Bool {
         canUpdateClient && node_update?.compatibility == "update_available" && update_status == nil && node_update?.result == nil
     }
     var updateStage: String? { online ? update_status ?? node_update?.result : nil }
     func canReadCards(_ agent: NodeAgent) -> Bool {
-        owned == true && !isCloud && supportsAgents && online && agent.engine == "codex" &&
+        !workPaused && owned == true && !isCloud && supportsAgents && online && agent.engine == "codex" &&
             agent.enabled && agent.ready && agent.auth_status != "unauthenticated" &&
             probe(agent.engine)?.runnable != false && probe(agent.engine)?.running != true
     }
@@ -337,7 +342,7 @@ struct Node: Codable, Identifiable, Equatable {
     var tools: [DeviceTool]? = nil
     var showsDeviceTools: Bool { owned == true && !isBrowser && ["cloud", "desktop", "server"].contains(type) }
     enum CodingKeys: String, CodingKey {
-        case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
+        case node_id, name, alias, online, accepting_work, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
         case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
         case osVersion = "os_version"
@@ -400,12 +405,11 @@ struct Node: Codable, Identifiable, Equatable {
         }
     }
     var isUploadComputer: Bool {
-        owned == true && !isCloud && !isBrowser && !id.hasPrefix("browser-") && supports_file_transfer == true &&
-        (device_type == "desktop" || device_type == "server")
+        canSetDeviceWork && !workPaused && supports_file_transfer == true
     }
-    var canTransfer: Bool { !isCloud && !isBrowser && online && owned == true && supports_file_transfer == true }
-    var canTerminal: Bool { !isCloud && !isBrowser && online && owned == true && supports_terminal == true }
-    var canDesktop: Bool { !isCloud && !isBrowser && online && owned == true && supports_remote_desktop == true }
+    var canTransfer: Bool { !workPaused && !isCloud && !isBrowser && online && owned == true && supports_file_transfer == true }
+    var canTerminal: Bool { !workPaused && !isCloud && !isBrowser && online && owned == true && supports_terminal == true }
+    var canDesktop: Bool { !workPaused && !isCloud && !isBrowser && online && owned == true && supports_remote_desktop == true }
     var id: String { node_id }
 }
 enum NodeDeletionProtection: Equatable {

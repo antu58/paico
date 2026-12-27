@@ -21,6 +21,8 @@ func (a *app) prepareTarget(ctx context.Context, q querier, p actor, node string
 			return nil, "HOST_UNSUPPORTED"
 		}
 		return nil, "HOST_NOT_FOUND"
+	case h.Paused:
+		return nil, devicePausedCode
 	case !h.Online:
 		return nil, "PAI_HOST_OFFLINE"
 	case !h.project().Ready:

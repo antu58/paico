@@ -401,9 +401,10 @@ internal fun SkillEditor(model: AppModel, initial: Skill, close: () -> Unit) {
     }
 }
 
-internal enum class DeviceActivity { Running, Standby, Offline }
+internal enum class DeviceActivity { Running, Standby, Offline, Paused }
 
 internal fun Node.deviceActivity(workers: List<Worker>) = when {
+    workPaused -> DeviceActivity.Paused
     !online -> DeviceActivity.Offline
     workers.any { it.node_id == node_id && it.active } -> DeviceActivity.Running
     else -> DeviceActivity.Standby
@@ -419,6 +420,7 @@ internal fun NodeListCard(
     val (status, dot) = when (activity) {
         DeviceActivity.Running -> model.t("正在执行", "Running") to linear.running
         DeviceActivity.Standby -> model.t("待命", "Standby") to ProfileStyle.verified
+        DeviceActivity.Paused -> model.t("已暂停", "Paused") to linear.weak
         DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
     }
     Row(
@@ -696,6 +698,14 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                                 if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
                                                 color = if (n.online) linear.success else linear.secondary, dot = true
                                             )
+                                        }
+                                        if (n.canSetDeviceWork && displayed) {
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(if (n.workPaused) model.t("接单已暂停", "Work paused") else model.t("允许接单", "Accept work"),
+                                                    modifier = Modifier.weight(1f), color = linear.ink)
+                                                LinearSwitch(!n.workPaused, { model.changeDeviceWork(n, it) },
+                                                    Modifier.testTag("device-accept-work"), enabled = model.authorized(n) && !model.busy)
+                                            }
                                         }
                                         if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(

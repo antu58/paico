@@ -66,7 +66,7 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
           {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
           <DeviceSummary {...props} node={node} connection={connection} device={connection ? cached : device}>{cloud}</DeviceSummary>}
       </div>
-      {(computer || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={offline} userId={state.account?.user_id}/>}
+      {((computer && node.accepting_work!==false) || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={offline} userId={state.account?.user_id}/>}
     </div></div>
   </div>;
 }
@@ -127,7 +127,8 @@ function DeviceDetail({
   const managed = node.agent_probes?.filter(p=>p.managed) || [];
   const writable = Boolean(desktop?.isDesktop && runnerState?.node_id===node.node_id && deviceType(node)==="desktop" && node.local);
   const caps = device.capabilities;
-  const manageable = node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
+  const paused=node.accepting_work===false;
+  const manageable = !paused && node.supports_agents!==false && device.online && device.supports_agents && caps.configure_agents;
   const {signIn,dialog}=useAgentLogin(node,state.account?.user_id,lang,manageable && device.supports_terminal);
   const update=useClientUpdate({...node,
     node_update:node.node_update?.self_update ? node.node_update : undefined,
@@ -153,6 +154,7 @@ function DeviceDetail({
   }
   const storageAction = writable && desktop?.skillCacheStats && desktop.clearSkillCache && <SkillCacheSetting lang={lang}/>;
   const runnerLabel=t("本机设备","Local device");
+  const workLabel=t("允许接单","Accept work");
   async function runner(start: boolean) {
     if (pending || !desktop || !writable || runnerBusy.current) return;
     runnerBusy.current=true;runnerRevision.current++;setBusy(true);
@@ -183,15 +185,20 @@ function DeviceDetail({
   }
   return (
     <>
-          <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={update.onUpdate} updateAvailable={update.updateAvailable}>
+          <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={paused?undefined:update.onUpdate} updateAvailable={!paused && update.updateAvailable}>
             {menu=><>
               <div className="detail-title-row node-title-row">
                 <h1>{hostDeviceName(node,lang)}</h1>
                 {(writable||menu)&&<div className="node-title-actions">
-                  {writable&&<div title={runnerLabel}><Toggle label={runnerLabel} checked={runnerState!.running} disabled={unavailable||busy||state.offline} onChange={value=>void runner(value)}/></div>}
+                  {writable&&<div className="device-process" title={runnerLabel}>{t("本机进程","Local process")}<Toggle label={runnerLabel} checked={runnerState!.running} disabled={unavailable||busy||state.offline} onChange={value=>void runner(value)}/></div>}
                   {menu}
                 </div>}
               </div>
+              {["desktop","server"].includes(device.device_type) && <div className="device-work">
+                <span>{paused?t("接单已暂停","Work paused"):workLabel}</span>
+                <Toggle label={workLabel} checked={!paused} disabled={pending||busy||state.offline}
+                  onChange={accepting_work=>{void mutate({type:"node.work",node_id:node.node_id,accepting_work});}}/>
+              </div>}
               {!device.online || interrupted ? <>
                 <DeviceNotice reason={interrupted ? "interrupted" : "device"} lang={lang}/>
                 {node.os_version && <span className="muted small">{node.os_version}</span>}
@@ -199,7 +206,7 @@ function DeviceDetail({
               </> : <Section title={t("设备信息", "Device Info")}>
                 {node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
                 <DeviceRuntime node={node} lang={lang}/>
-                {device.host_attached && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
+                {!paused && device.host_attached && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {update.notice}
               </Section>}
             </>}
@@ -208,6 +215,7 @@ function DeviceDetail({
             <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}
               action={storageAction}/>}
           {writable && <FolderPermissionsSetting lang={lang}/>}
+          {!paused && <>
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model || (device.device_type==="desktop" && canRegisterModels(device))) && <HostModels node={device} lang={lang} pending={pending}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} lang={lang}/>
@@ -299,6 +307,7 @@ function DeviceDetail({
               </DialogActions>
             </Modal>
           )}
+          </>}
     </>
   );
 }

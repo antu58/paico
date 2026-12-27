@@ -411,6 +411,12 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       const existing=s.nodes.find(n=>n.node_id===a.node.node_id);
       return {...s,nodes:upsert(s.nodes,{...a.node,alias:existing?.alias??a.node.alias??""},"node_id")};
     }
+    case "node.work": {
+      const node=s.nodes.find(n=>n.node_id===a.node_id);
+      if (!node?.owned || node.type==="cloud" || node.ephemeral || !["desktop","server"].includes(node.device_type??""))
+        throw Error(lang==="zh"?"设备不可用":"Device unavailable");
+      return {...s,nodes:s.nodes.map(n=>n===node?{...n,accepting_work:a.accepting_work}:n)};
+    }
     case "node.rename": {
       const node=s.nodes.find(n=>n.node_id===a.node_id);
       if (!node || node.owned===false || node.ephemeral || node.device_type==="browser")

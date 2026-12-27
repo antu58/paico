@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 
 internal val Node.updating get() = online && update_status in setOf("checking", "downloading", "verifying", "draining", "installing")
 internal val Node.supportsUpdate get() = isPhysical && owned == true && device_type == "desktop" && node_update?.self_update == true
-internal val Node.canUpdateClient get() = supportsUpdate && online && !updating && agent_probes.none { it.running }
+internal val Node.canUpdateClient get() = supportsUpdate && !workPaused && online && !updating && agent_probes.none { it.running }
 internal val Node.hasClientUpdate get() = canUpdateClient && node_update?.compatibility == "update_available" && update_status == null && node_update.result.isNullOrBlank()
 
 internal fun Node.updateMessage(model: AppModel): String? {

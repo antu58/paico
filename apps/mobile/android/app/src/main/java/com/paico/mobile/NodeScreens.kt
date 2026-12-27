@@ -65,6 +65,7 @@ internal enum class NodeDetailSection { DeviceInfo, Storage, Models, Agents, Thi
 
 internal fun nodeDetailSections(node: Node, details: HostNode? = null): List<NodeDetailSection> = buildList {
     add(NodeDetailSection.DeviceInfo)
+    if (node.workPaused) return@buildList
     if (node.hasDeviceStorage) add(NodeDetailSection.Storage)
     if (details != null && (details.hasModels || (details.deviceType == "desktop" && details.registrationEngines.isNotEmpty()) ||
             details.effectiveChatModel != null || details.effectiveWorkerModel != null)) add(NodeDetailSection.Models)
@@ -80,7 +81,7 @@ internal fun nodeDetailActions(
     hasCustomReceiveFolder: Boolean = false
 ): List<NodeDetailAction> = buildList {
     if (node.isTemporary) return@buildList
-    if (node.isPhysical && node.owned == true && node.device_type in setOf("desktop", "server")) add(NodeDetailAction.Update)
+    if (node.canSetDeviceWork && !node.workPaused) add(NodeDetailAction.Update)
     if (hasOperations && !node.isCloud) {
         if (node.canTransfer) {
             if (node.node_id == localNode) {

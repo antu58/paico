@@ -221,6 +221,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	cancel := isWorkerCancellation(chosen)
 	require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, job.NodeID, p.Subject), 403, "device owner mismatch")
 	if !cancel {
+		requireDeviceWork(ctx, t, p.UserID, job.NodeID)
 		if reason := a.blockLegacyResume(ctx, t, job, session, qid); reason != "" {
 			return "canceled", reason
 		}
@@ -257,7 +258,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, worker)
 		syncWorker(ctx, t, p.UserID, worker)
 		onTransactionCommit(t, func() {
-			if node.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: worker, RequestID: q.LiveRequest, Status: chosen.ID}) != nil {
+			if err := node.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: worker, RequestID: q.LiveRequest, Status: chosen.ID}); err != nil && err != errDevicePaused {
 				node.ws.Close()
 			}
 		})
@@ -392,6 +393,7 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 			onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 			return
 		}
+		requireDeviceWork(ctx, t, p.UserID, job.NodeID)
 		if reason := a.blockLegacyResume(ctx, t, job, session, firstConfigured(question, id())); reason != "" {
 			result["status"], result["reason"] = "canceled", reason
 			return

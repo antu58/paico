@@ -422,6 +422,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
     func checkClientUpdate(_ state: AppState, nodeID: String) async throws {
         try await state.repository.checkClientUpdate(nodeID: nodeID)
     }
+    func setDeviceWork(_ state: AppState, nodeID: String, index: Int, enabled: Bool) async throws {
+        try await state.repository.change(state.path("nodes", nodeID) + "/accepting-work", "PUT", ["accepting_work": enabled])
+    }
     func renameNode(_ state: AppState, nodeID: String, index: Int, value: String) async throws {
         try await state.repository.change(state.path("nodes", nodeID), "PATCH", ["alias": value])
     }
