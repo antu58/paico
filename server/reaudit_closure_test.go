@@ -180,8 +180,14 @@ func TestReauditDurableNodeACKAndTerminalResult(t *testing.T) {
 	if !exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE id=$1 AND delivered_at IS NOT NULL AND payload='{}'", command) {
 		t.Fatal("valid durable ACK did not strip payload")
 	}
-	// The legacy node protocol must also reject whitespace-only success.
-	must(ws.WriteJSON(protocol.Message{Type: "result", WorkerID: worker, Status: "succeeded", Log: "  \n\t"}))
+	// ACK is not authority to settle a superseded attempt.
+	must(ws.WriteJSON(protocol.Message{Type: "result", WorkerID: worker, Status: "succeeded", Log: "old"}))
+	reauditHeartbeat(t, ws)
+	if !exists(ctx, a.db, "SELECT FROM worker_commands WHERE id=$1 AND delivered_at IS NOT NULL", command) {
+		t.Fatal("stale result consumed acknowledged resume")
+	}
+	// The legacy result type must also reject whitespace-only success.
+	must(ws.WriteJSON(protocol.Message{Type: "result", WorkerID: worker, DecisionID: qid, Status: "succeeded", Log: "  \n\t"}))
 	reauditHeartbeat(t, ws)
 	if !exists(ctx, a.db, "SELECT 1 FROM workers WHERE id=$1 AND status='failed' AND log_summary='执行器未返回有效结果'", worker) ||
 		exists(ctx, a.db, "SELECT 1 FROM worker_commands WHERE worker_id=$1", worker) {
