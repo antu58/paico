@@ -199,7 +199,8 @@ function audit(name, spec, action) {
         assert(outDir==="dist" || outDir.startsWith(root+sep));
         vite = await (await import("vite")).preview({build:{outDir},preview:{port:0,host:"127.0.0.1"}});
         context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",args:offlineArgs,headless:true,viewport:{width,height:820},
-          serviceWorkers:gallery?"allow":"block",acceptDownloads:true,downloadsPath:dir});
+          // Playwright's blocker reads navigator.serviceWorker in every frame, including opaque sandboxes.
+          serviceWorkers:gallery || name==="artifact/inline" ? "allow" : "block",acceptDownloads:true,downloadsPath:dir});
         page = context.pages()[0];
       }
       page.setDefaultTimeout(6500);
@@ -730,6 +731,9 @@ audit("artifact/inline",{kind:"artifact",versions:[{name:"demo.html",version:1,m
     const title=lang==="zh"?"设计稿":"Design";
     assert.equal(await page.locator(".assistant-message").getByText(title,{exact:true}).count(),1);
     assert.equal(await button.evaluate(()=>document.body.dataset.blocked),"yes");
+    assert.ok(await button.evaluate(()=>{
+      try { return !navigator.serviceWorker; } catch (e) { return e.name==="SecurityError"; }
+    }));
     assert.ok(await button.evaluate(()=>!window.skiffDesktop&&!window.require&&!window.open&&!window.RTCPeerConnection&&origin==="null"));
     const resize=(min,max)=>page.waitForFunction(([min,max])=>{
       const h=document.querySelector(".artifact-page")?.offsetHeight;return h>=min && h<=max;

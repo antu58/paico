@@ -59,6 +59,8 @@ Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test
 
 ## 文件引用阅读
 
+内联 HTML 使用 [单动作回放](checklists/web-desktop.md)，在隔离浏览器里检查画布无法访问 Service Worker，且无未捕获的页面错误。
+
 Web 与桌面沿用消息资源入口，先构建两端，安装本机 ffmpeg 并通过 NODE_PATH 提供 Playwright。执行 `python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light files/gallery`，将平台换为 electron、主题换为 dark 或动作换为 files/movie，按需设置 RESOURCE_LANG 和 RESOURCE_WIDTH。仅使用回环合成内容和隔离身份。
 
 Apple 平台定向执行 `PaiCoTests/MessageResourceTests` 的 `testFilePreviewScreens`、`testFilePreviewVideo`、`testFilePreviewPolicy`、`testFilePreviewScope`、`testFilesPreview`、`testFilesBatchDownload` 和 `testFilesCancellationAndLogout`。视频回环服务见 [iOS 清单](checklists/ios.md)。Android 执行 [Android 清单](checklists/android.md) 中的 FilePreviewTest、MessageResourcesTest 与 MessageResourceUiTest。
