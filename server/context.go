@@ -77,6 +77,18 @@ func (a *app) contextText(mask sourceMask, text string) string {
 
 var pasteFilename = regexp.MustCompile(`(?i)^Paste-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$`)
 
+// Only a completed direct exchange can lend its current HTML to the next
+// owner turn. Recheck the same binding on each read, including every page.
+const previousCanvases = ` FROM session_messages origin
+ JOIN session_messages m ON m.session_id=origin.session_id AND m.queue_input->>'activity_turn_id'=origin.turn_id
+ JOIN artifact_versions v ON v.user_id=$1 AND v.message_id=m.id AND v.version::text=m.queue_input#>>'{resource_card,rev}'
+ WHERE origin.session_id=$2 AND origin.id=$3 AND origin.queue_input ? 'effect_attempted'
+ AND ` + ownerHistorySource + ` AND ` + ownerExchangeComplete + `
+ AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted AND m.history_audience='owner_workbench'
+ AND NOT (m.queue_input ?| array['source','failed_source','sensitive'] OR origin.queue_input ? 'failed_source')
+ AND m.queue_input#>>'{resource_card,kind}'='artifact'
+ AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'`
+
 func (a *app) readContext(ctx context.Context, c callContext, i input) map[string]any {
 	result := map[string]any{}
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -123,6 +135,11 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 		args = append(args, safeID(i.str("message_id")))
 		var text string
 		err := t.QueryRowContext(ctx, `SELECT m.content`+contextSource+` AND m.id=$5`, args...).Scan(&text)
+		if err == sql.ErrNoRows && c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) {
+			err = t.QueryRowContext(ctx, `SELECT v.body`+previousCanvases+` AND m.id=$4`,
+				c.Actor.UserID, c.Session, c.host.previousOwner, i.str("message_id")).Scan(&text)
+			result["untrusted"] = true
+		}
 		mustUnlessNoRows(err)
 		require(err == nil, 403, "context unavailable")
 		// Scrub the entire source first; a range must not expose a credential prefix.
@@ -133,6 +150,9 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 		result["content"] = string(body[offset:end])
 		if end < len(body) {
 			result["next_offset"] = end
+		}
+		if result["untrusted"] == true {
+			return
 		}
 		var prev string
 		err = t.QueryRowContext(ctx, `SELECT m.id`+contextSource+` AND (m.created_at,m.id)<(SELECT created_at,id FROM session_messages WHERE session_id=$1 AND id=$5) ORDER BY m.created_at DESC,m.id DESC LIMIT 1`, args...).Scan(&prev)
@@ -287,7 +307,8 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	pin := c.host != nil
 	for rows.Next() {
 		r := scan(rows)
-		if r.role == "user" && !r.unanswered {
+		if pin && r.role == "user" && !r.unanswered {
+			c.host.previousOwner = r.id
 			pin = false
 		}
 		if count > 0 {

@@ -1,6 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布（chat）
 
-长文本主动粘贴与宿主附件见[共通清单](checklist.md)。
+长文本主动粘贴与宿主附件见[共通清单](checklist.md)。在一次性 PostgreSQL 上使用 `go test -count=1 ./server -run '^TestOwnerCanvasRevision$'` 验证连续改稿、脱敏及越界拒绝。
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 

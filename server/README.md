@@ -374,6 +374,8 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 ### 消息资源
 
+主人在同一话题直接改稿时，`previous_canvases` 只提供上一轮已完成的 HTML 作品编号、当前版本和读取动作。`context.read` 按这些编号分段读取，经脱敏的正文标为不可信数据，不进入会话历史或搜索。每段重验当前版本，已换版、其他话题、敏感输入和设备文件不在此范围内。
+
 [消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，仅主人工作台直发和有效的主人设备回执可用。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
 
 文件每批同源 1–10 个，视频与 PDF 引用每个 ≤512 MiB，其余引用及传输每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。

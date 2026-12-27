@@ -32,6 +32,7 @@ type hostTurn struct {
 		Source string `json:"source"`
 		Body   string `json:"body"`
 	}
+	previousOwner  string
 	textUploads    []string
 	imageIDs       []string
 	pendingInputs  []string
@@ -352,6 +353,13 @@ func (a *app) startHost(j *foregroundJob) {
 		if pass.direct {
 			budget := contextBudget(x.contextWindow, len(mustJSON(data)))
 			data.History = a.ownerContext(ctx, t, x.call, mask, budget, 95)
+			if x.previousOwner != "" {
+				if refs := many(ctx, t, `SELECT m.id AS message_id,v.version AS rev,'context.read' AS read_action`+previousCanvases+
+					` ORDER BY m.id LIMIT 8`, p.UserID, j.session, x.previousOwner); len(refs) > 2 {
+					payload["previous_canvases"] = refs
+					data.Input = mustJSON(payload)
+				}
+			}
 			if x.inputOverflow {
 				failure = cliInputTooLarge
 				if budget == 0 {
