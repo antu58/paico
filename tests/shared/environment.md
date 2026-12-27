@@ -32,6 +32,8 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 - 只查一个表单可选 `skill-1440-900-light-zh`、`schedule-390-844-dark-en` 或 `device-390-844-light-zh`。手机触控用 `search-390-844-zh-light`，也可把首段改为 `tasks`、`account` 或 `pai`。技能详情用 `390-dark-zh`，目录用 `catalog-web-1440-light-zh`，成员用 `member-web-390-dark-en`。
 - 桌面启动和成员技能保存用根路径正式构建的本机预览，设备状态和表单用 `VITE_MODE=preview` 的 Vite 服务。运营公开页使用 `VITE_BASE_PATH=/skiff/` 成品，扩展、桌面标志用一次性夹具。
 
+- 任务布局、重开、完整流和设备别名可选 `chrome-390-light-zh`，布局语言按固定案例选择。任务标签用 `mobile-light`，运行标记用 `chrome-390-light-zh`。只验任务不用连带启动桌面端。
+
 ## 固定资源与安全边界
 
 | 资源 | 隔离与准入 | 结束条件 |

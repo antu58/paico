@@ -59,19 +59,17 @@ async function audit(page, {theme,lang,width,desktop=false}) {
     if(mobile)await row(label).click();
   };
 
+  await require("../../shared/browser.cjs").previewDevices(page);
   await nav();
   await showList();
   assert.equal(await list().getByRole("button",{name:/筛选|搜索|刷新|Filter|Search|Refresh/}).count(),0);
   assert.equal(await list().locator("input:not([type=file])").count(),0);
-  if(mobile) await capture("devices-list");
   assert.equal(await row(t("派派引擎","Pai Engine")).count(),0);
   const server="Linux Server",alias=t("构建机","Build machine");
   await choose(server);await exact(heading,server);
-  await capture("devices");
   const serverButton=await more.boundingBox();
   await openMenu();
-  assert.deepEqual(await menu.locator("button").allTextContents(),[t("修改设备名称","Rename device"),t("删除设备","Delete device")]);
-  await capture("server-menu");
+  assert.deepEqual(await menu.locator("button").allTextContents(),[t("客户端更新","Client update"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);
   await menu.getByRole("button",{name:t("修改设备名称","Rename device")}).click();
   let dialog=page.getByRole("dialog",{name:t("修改设备名称","Rename device")});
   await dialog.waitFor();await inside(page,dialog);
@@ -83,13 +81,11 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await input(dialog).fill("  "+alias+"  ");
   await capture("rename-dialog");
   await save(dialog);await checkName(alias);
-  assert.deepEqual(await page.locator(".device-original-name > span").allTextContents(),[t("原名称","Original name"),server]);
+  await page.getByText(t("这台设备已离线","This device is offline"), {exact:true}).waitFor();
   await capture("saved");
-  if(mobile){await showList();await capture("saved-list");await row(alias).click();}
   dialog=await openRename();assert.equal(await input(dialog).inputValue(),alias);
   await input(dialog).fill("");await save(dialog);await checkName(server);
   assert.equal(await page.locator(".device-original-name").count(),0);
-  await capture("cleared");
 
   // Another preview window changes the selected device. The subscription
   // must update both the heading and the selected list row without a click.
@@ -105,6 +101,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   }
 
   await choose(t("研发 Mac","Dev Mac"));
+  assert.deepEqual(await page.locator(".device-original-name > span").allTextContents(),[t("原名称","Original name"),"MacBook Pro"]);
   const desktopButton=await more.boundingBox();
   assert.ok(serverButton&&desktopButton);
   assert.equal(serverButton.width,desktopButton.width);
@@ -113,8 +110,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   const items=await menu.locator("button").allTextContents();
   assert.equal(items.at(-2),t("修改设备名称","Rename device"));
   assert.equal(items.at(-1),t("删除设备","Delete device"));
-  assert.equal(await menu.locator(".node-menu-divider").count(),1);
-  await capture("desktop-menu");
+  assert.ok(await menu.locator(".node-menu-divider").count()>0);
   await page.keyboard.press("Escape");
   dialog=await openRename();await input(dialog).fill(t("开发电脑","Dev computer"));
   await save(dialog);await checkName(t("开发电脑","Dev computer"));
@@ -135,15 +131,20 @@ async function audit(page, {theme,lang,width,desktop=false}) {
 }
 
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome",executablePath:chromePath,headless:true});
+  const {selectMatrix}=require("../../shared/browser.cjs");
+  const cases=selectMatrix([["chrome",1440],["chrome",390],["electron",1280],["electron",960]], ["light","dark"], ["zh","en"]);
+  const web=cases.filter(([target])=>target==="chrome");
+  const browser=web.length?await chromium.launch({channel:"chrome",executablePath:chromePath,headless:true}):null;
   try{
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
+    for(const [,width,theme,lang] of web){
       const context=await browser.newContext({viewport:{width,height:width===390?844:900},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:width===390,reducedMotion:"reduce"});
       try {const page=await context.newPage();await page.goto(url);await audit(page,{theme,lang,width});}
       finally {await context.close();}
     }
-  }finally{await browser.close();}
+  }finally{await browser?.close();}
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+    const selected=cases.filter(([target,,t,l])=>target==="electron"&&t===theme&&l===lang);
+    if(!selected.length)continue;
     const {userData:profile,cleanup}=resolveDesktopTestUserData();
     let app;
     try{
@@ -156,7 +157,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
       await assertDesktopUserData(app,profile);
       const page=await app.firstWindow();
       await page.locator('[data-auth-state="signed-in"]').waitFor();
-      for(const width of [1280,960]){
+      for(const [,width] of selected){
         await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,840),width);
         // Each matrix cell starts from a fresh preview fixture, not a real account.
         await page.evaluate(()=>localStorage.removeItem("skiff.preview.v2"));

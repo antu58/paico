@@ -74,6 +74,10 @@ class Selection(unittest.TestCase):
         empty = 'workspace/ui/empty-center-browser'
         env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
         for script, args, extra, expected in (
+            ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'notify'}, 'Unknown SKIFF_QA_SURFACE'),
+            ('tasks/ui/task-tabs-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
+            ('tasks/ui/task-layout', [], {}, 'No matching'),
+            ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),
             ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'typo'}, 'No matching'),
             ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'all','SKIFF_QA_CASE':'typo'}, 'conflicting'),
             (mcp, ['chrome', 'dark', ''], {}, 'Expected:'),

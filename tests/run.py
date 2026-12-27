@@ -87,6 +87,9 @@ def main():
         if 'SKIFF_QA_CASE' in os.environ and (
                 script.name == 'update-reset.audit.cjs' or '../../shared/browser.cjs' not in script.read_text()):
             sys.exit('该脚本不支持 SKIFF_QA_CASE')
+        if 'SKIFF_QA_SURFACE' in os.environ and script.name not in (
+                'running-bookmark-browser.audit.cjs', 'chat-queue-browser.audit.cjs', 'soft-avatars-browser.audit.cjs'):
+            sys.exit('该脚本不支持 SKIFF_QA_SURFACE')
         if 'SKIFF_QA_MATRIX' in os.environ and script.name != 'global-search-browser.audit.cjs':
             sys.exit('该脚本不支持 SKIFF_QA_MATRIX')
     if 'RUN_DIR' in os.environ:

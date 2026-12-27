@@ -70,20 +70,26 @@ async function audit(page, platform, lang, theme, width, height) {
 }
 
 (async()=>{
-  const browser = await chromium.launch({channel:"chrome"});
+  const {selectCases} = require("../../shared/browser.cjs");
+  const sizes = new Map([[1440,900],[820,960],[390,844],[320,740],[639,900],[640,900],
+    [768,960],[960,900],[1099,900],[1100,900],[1280,800]]);
+  const cases = selectCases(["light","dark"].flatMap(theme => [
+    ...[...sizes.keys()].map(width => ["chrome",width,theme,[320,639,640,1099,1100,1280].includes(width) ? "en" : "zh"]),
+    ["electron",1440,theme,"zh"],
+  ]));
+  const web = cases.filter(([target])=>target==="chrome");
+  const browser = web.length ? await chromium.launch({channel:"chrome"}) : null;
   try {
-    for(const [width,height] of [[1440,900],[820,960],[390,844],[320,740],[639,900],[640,900],
-      [768,960],[960,900],[1099,900],[1100,900],[1280,800]]) {
-      for (const theme of ["light","dark"]) {
-        const lang = [320,639,640,1099,1100,1280].includes(width) ? "en" : "zh";
-        const page = await browser.newPage({viewport:{width,height}, colorScheme:theme, reducedMotion:"reduce"});
-        await page.addInitScript(lang=>localStorage.setItem("skiff.language",lang),lang);
-        try { await page.goto(url); await audit(page,"chrome",lang,theme,width,height); }
-        finally { await page.close(); }
-      }
+    for (const [,width,theme,lang] of web) {
+      const height = sizes.get(width);
+      const page = await browser.newPage({viewport:{width,height}, colorScheme:theme, reducedMotion:"reduce"});
+      await page.addInitScript(lang=>localStorage.setItem("skiff.language",lang),lang);
+      try { await page.goto(url); await audit(page,"chrome",lang,theme,width,height); }
+      finally { await page.close(); }
     }
-  } finally { await browser.close(); }
-  for (const theme of ["light","dark"]) {
+  } finally { await browser?.close(); }
+  for (const [target,,theme] of cases) {
+    if (target!=="electron") continue;
     const profile = resolveDesktopTestUserData();
     let app;
     try {

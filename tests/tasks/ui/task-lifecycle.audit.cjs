@@ -31,9 +31,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const menu=async(scope,id)=>{await card(scope,id).locator(".task-more").click();const menu=page.locator(".task-action-menu");await menu.waitFor();await bounds(menu);return menu;};
   await drawer.waitFor();
   assert.equal(await drawer.locator(".task-timeline").count(),0);
-  await shot("01-list");
   let actions=await menu(drawer,"task-preview-release");
-  await shot("02-detail-menu");
   await actions.getByRole("button",{name:t("编辑标题/摘要","Edit title / summary"),exact:true}).click();
   await bounds(modal);await shot("03-task-edit");
   await modal.locator("input").fill(t("发布前视觉验收","Release visual review"));
@@ -42,27 +40,28 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   await card(drawer,"task-preview-release").getByText(t("发布前视觉验收","Release visual review"),{exact:true}).waitFor();
   assert.equal(await drawer.locator("[data-task-id]").count(),7);
   assert.ok(!(await card(drawer,"task-preview-release").innerText()).includes(t("研发 Mac","Dev Mac")));
-  await shot("04-detail");
-  actions=await menu(drawer,"task-preview-docs");await shot("05-detail-menu");
+  await page.locator(".toast .toast-close").first().click();
+  actions=await menu(drawer,"task-preview-docs");
   await actions.getByRole("button",{name:t("标记完成","Mark complete"),exact:true}).click();
   await card(drawer,"task-preview-docs").waitFor({state:"hidden"});
+  await page.locator(".toast .toast-close").first().click();
   await filter("done");
-  await card(drawer,"task-preview-docs").waitFor();await shot("06-history");
+  await card(drawer,"task-preview-docs").waitFor();
   await filter("active");
   actions=await menu(drawer,"task-preview-release");
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
-  await bounds(modal);await shot("07-cancel-confirm");
+  await bounds(modal);
   await modal.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   const toast=page.locator(".toast").filter({hasText:t("设备仍在执行","Device runs continue")});await toast.waitFor();await bounds(toast);
   assert.ok(await toast.evaluate(el=>{const r=el.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return el.contains(top)||el.matches(":popover-open");}));
   await shot("08-canceled-running");
+  await toast.locator(".toast-close").click();
   await filter("canceled");
   await drawer.locator('[data-task-id="task-preview-release"][data-status="canceled"]').waitFor();
   assert.equal(await card(drawer,"task-preview-release").getAttribute("data-status"),"canceled");
   await card(drawer,"task-preview-release").locator(".structured-task-link").click();
   const detail=page.locator(".task-detail");
   await detail.getByText(t("研发 Mac","Dev Mac"),{exact:false}).first().waitFor();
-  await shot("09-device");
   await detail.locator("header .icon-button").last().click();
   await filter("active");
   await card(drawer,"task-preview-config").locator(".structured-task-link").click();
@@ -70,31 +69,33 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   const question=page.locator(".workspace-action-card");
   await question.waitFor();assert.equal(await question.locator(".worker-decision-node").count(),0);
   assert.ok((await question.innerText()).includes(t("研究员、负责人","Researcher, Lead")));
-  await shot("11-workspace-pending");
   await question.getByRole("button",{name:t("确认","Confirm"),exact:true}).click();
   await question.getByText(t("已确认","Confirmed"),{exact:true}).waitFor();
-  await shot("12-workspace-confirmed");
   const cleanup=page.locator(".context-sidebar .session-row").filter({hasText:t("技能清理","Skill cleanup")});
   await cleanup.click();
   await question.getByRole("button",{name:t("取消","Cancel"),exact:true}).waitFor();
-  await shot("13-workspace-delete");
   await question.getByRole("button",{name:t("取消","Cancel"),exact:true}).click();
-  await question.getByText(t("已取消","Canceled"),{exact:true}).waitFor();await shot("14-workspace-canceled");
+  await question.getByText(t("已取消","Canceled"),{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
   results.push({platform,theme,lang,width,height,ok:true});console.log("PASS",prefix);
 }
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases=selectMatrix([["chrome",1440],["chrome",390],["electron",1440]], ["light","dark"], ["zh","en"]);
+  const web=cases.filter(([target])=>target==="chrome");
+  const browser=web.length?await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true}):null;
   try{
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
-      const context=await browser.newContext({viewport:{width:1440,height:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
-      try {const page=await context.newPage();await page.goto(url);await audit(page,"chrome",theme,lang);}
-      finally{await context.close();}
-    }
-    // Exercise narrow dialogs and card wrapping independently of desktop.
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
-      const context=await browser.newContext({viewport:{width:390,height:844},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
-      try{const page=await context.newPage();await page.goto(url);await page.evaluate(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);},{theme,lang});await page.reload();
+    for(const [,width,theme,lang] of web){
+      const height=width===390?844:900;
+      const context=await browser.newContext({viewport:{width,height},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
+      try{
+        const page=await context.newPage();
+        await page.goto(url);
+        if(width===1440){
+          await audit(page,"chrome",theme,lang);
+          continue;
+        }
+        await page.evaluate(({theme,lang})=>{localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);},{theme,lang});await page.reload();
         await openTasks(page,lang);
         await page.locator(".structured-task").first().waitFor();
         await page.screenshot({path:join(out,`chrome-${theme}-${lang}-390-list.png`),animations:"disabled"});
@@ -103,8 +104,9 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
         results.push({platform:"chrome",theme,lang,width:390,height:844,ok:true});
       }finally{await context.close();}
     }
-  }finally{await browser.close();}
-  for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+  }finally{await browser?.close();}
+  for(const [target,,theme,lang] of cases){
+    if(target!=="electron")continue;
     const profile=resolveDesktopTestUserData();let app;
     try{
       app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--disable-gpu"],env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:45362",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},timeout:30000});

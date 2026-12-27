@@ -56,6 +56,7 @@ async function audit(page,platform,theme,lang,width,height){
   await actions.getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await page.locator("dialog.modal[open]").getByRole("button",{name:t("取消任务","Cancel task"),exact:true}).click();
   await card(list,canceled).waitFor({state:"hidden"});
+  await page.locator(".toast .toast-close").first().click();
   await filter("canceled",t("已取消","Canceled"));
   await status(list,canceled,"canceled");
   async function details() {
@@ -66,7 +67,6 @@ async function audit(page,platform,theme,lang,width,height){
   }
   const previous=await details();
   actions=await menu(list,canceled);assert.equal(await actions.locator("button").count(),2);
-  await shot("02-canceled-menu");
   await reopen(actions).click();
   await card(list,canceled).waitFor({state:"hidden"});
   await filter("active",t("未完成","Open"));
@@ -83,15 +83,23 @@ async function audit(page,platform,theme,lang,width,height){
   results.push({platform,theme,lang,width,height,ok:true});console.log("PASS",prefix);
 }
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases=selectMatrix([["chrome",1440],["chrome",390],["electron",1440]], ["light","dark"], ["zh","en"]);
+  const web=cases.filter(([target])=>target==="chrome");
+  const browser=web.length?await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true}):null;
   try{
-    for(const [width,height] of [[1440,900],[390,844]])for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+    for(const [,width,theme,lang] of web){
+      const height=width===390?844:900;
       const context=await browser.newContext({viewport:{width,height},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce"});
-      try{const page=await context.newPage();await page.goto(url);await audit(page,"chrome",theme,lang,width,height);}
-      finally{await context.close();}
+      try{
+        const page=await context.newPage();
+        await page.goto(url);
+        await audit(page,"chrome",theme,lang,width,height);
+      }finally{await context.close();}
     }
-  }finally{await browser.close();}
-  for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
+  }finally{await browser?.close();}
+  for(const [target,,theme,lang] of cases){
+    if(target!=="electron")continue;
     const profile=resolveDesktopTestUserData();let app;
     try{
       app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--disable-gpu"],env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},timeout:30000});
