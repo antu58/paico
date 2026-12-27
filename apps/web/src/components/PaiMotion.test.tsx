@@ -30,16 +30,25 @@ it("interrupts one nap, prioritizes work across topics and isolates identity",as
   const media=new EventTarget();
   vi.stubGlobal("matchMedia",()=>media);
   const host=document.createElement("div"), root=createRoot(host);
-  const bot={...previewSeed().bots[0],kind:"secretary" as const,avatar:"mascot:ella"};
+  const seed=previewSeed();
+  const bot={...seed.bots[0],kind:"secretary" as const,avatar:"mascot:ella"};
+  const state={...seed,account:{...seed.account!,user_id:"owner"},workers:[],collaborations:[]};
   const main=emptySession("m",bot.bot_id), topic={...main,session_id:"t",active_turn_id:"turn"};
   const work={...main,session_id:"w",background_running:true};
-  const show=(sessions=[main],avatar=bot.avatar,offline=false)=>act(async()=>root.render(
-    <PaiMotion bot={{...bot,avatar}} owner="owner" sessions={sessions} offline={offline}/>));
+  const show=(sessions=[main],avatar=bot.avatar,offline=false,workspace:typeof seed=state)=>act(async()=>root.render(
+    <PaiMotion bot={{...bot,avatar}} state={workspace} sessions={sessions} offline={offline}/>));
   const image=()=>host.querySelector<HTMLImageElement>(".pai-motion img[data-motion]");
   const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
   try{
     await show([work]);expect(image()).toBeNull();
     cores.mockReturnValue(8);
+    const job={...seed.workers[0],bot_id:bot.bot_id,session_id:"w",status:"running" as const};
+    const dispatch={...state,workers:[job]};
+    await show([topic],bot.avatar,false,dispatch);expect(image()?.dataset.motion).toBe("work");
+    await show([main],bot.avatar,false,{...dispatch,sessions:[{...work,user_id:"other"}]});expect(image()).toBeNull();
+    await show([main],bot.avatar,false,{...dispatch,workers:[{...job,status:"waiting_user"}]});expect(image()).toBeNull();
+    const order={id:"order",kind:"delegate" as const,status:"queued" as const,title:"A",from_bot_id:"other",to_bot_id:bot.bot_id,origin_session_id:"s",target_session_id:"w"};
+    await show([main],bot.avatar,false,{...state,collaborations:[order]});expect(image()?.dataset.motion).toBe("work");
     await show([main,{...work,bot_id:"other"},{...topic,user_id:"other"}]);
     await advance(59999);expect(image()).toBeNull();
     await advance(1);expect(image()?.dataset.motion).toBe("nap");

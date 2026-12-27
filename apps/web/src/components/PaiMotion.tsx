@@ -3,25 +3,34 @@ import nap from "../../../../packages/jelly-avatar/motion/nap.webp";
 import ponder from "../../../../packages/jelly-avatar/motion/ponder.webp";
 import work from "../../../../packages/jelly-avatar/motion/work.webp";
 import { ellaAvatarId, jellyImage } from "../api/avatars";
-import type { Bot, Session } from "../api/models";
+import type { Bot, Session, Workspace } from "../api/models";
+import { isActiveWorker } from "../api/sessions";
 import { Avatar } from "./ui";
 
 const clips = {nap, ponder, work};
 type Clip = keyof typeof clips;
 
-function activity(sessions: Session[], owner: string, bot: string) {
+function activity(sessions: Session[], state: Workspace, bot: string) {
+  const owner = state.account?.user_id;
+  const owns = (s:Session) => s.bot_id === bot && (!s.user_id || s.user_id === owner) && !s.deleting_at;
   let thinking = false;
   for (const s of sessions) {
-    if (s.bot_id !== bot || (s.user_id && s.user_id !== owner) || s.deleting_at) continue;
+    if (!owns(s)) continue;
     const a = s.runtime_activity;
     if (s.background_running || a?.running_workers || a?.active_collaborations) return "work";
     if (a?.active_turn || s.active_turn_id || s.replying) thinking = true;
   }
+  // A workspace event can arrive before the topic directory contains its session.
+  const accepts = (id?: string | null) => !id || !state.sessions.some(s=>s.session_id===id && !owns(s));
+  if (state.workers.some(w=>w.bot_id===bot && isActiveWorker(w.status) && accepts(w.session_id)) ||
+      state.collaborations?.some(c=>(c.status==="queued" || c.status==="running") &&
+        ((c.to_bot_id===bot && accepts(c.target_session_id)) ||
+         (c.from_bot_id===bot && c.expect_reply!==false && accepts(c.origin_session_id))))) return "work";
   return thinking ? "ponder" : undefined;
 }
 
-export function PaiMotion({bot, owner, sessions, offline}: {
-  bot: Bot; owner: string; sessions: Session[]; offline: boolean;
+export function PaiMotion({bot, state, sessions, offline}: {
+  bot: Bot; state: Workspace; sessions: Session[]; offline: boolean;
 }) {
   const host = useRef<HTMLSpanElement>(null);
   const [visible,setVisible] = useState(false);
@@ -30,7 +39,7 @@ export function PaiMotion({bot, owner, sessions, offline}: {
   const original = useMemo(()=>bot.kind === "secretary" && (bot.avatar === ellaAvatarId ||
     (bot.avatar?.startsWith("jelly:1:6068DE:0:-3300:-1600:") && !!jellyImage(bot.avatar,true))),[bot.kind,bot.avatar]);
   const eligible = original && !offline && navigator.hardwareConcurrency > 2;
-  const busy = eligible && activity(sessions,owner,bot.bot_id);
+  const busy = eligible && activity(sessions,state,bot.bot_id);
   const clip = eligible && visible && (busy || (sleeping && "nap"));
 
   useEffect(()=>{

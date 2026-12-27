@@ -883,7 +883,7 @@ export function BotView({
             </button>
           </div>}
           <div className="chat-heading" tabIndex={-1} title={author}>
-            <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} owner={state.account?.user_id ?? ""}
+            <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} state={state}
               sessions={sessions} offline={!!state.offline || paiOffline || singleDetail}/>
             <strong className="sr-only">{author}</strong>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
