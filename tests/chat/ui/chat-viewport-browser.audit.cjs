@@ -36,6 +36,24 @@ async function verify(browser, lang, theme) {
     });
     await composer.blur();
     const idle = await frame();
+    assert.match(idle[1], /^rgba\(22, 31, 55, 0\.02[45]\) 0px 1px 2px 0px, rgba\(22, 31, 55, 0\.04\) 0px 2px 6px -2px$/);
+    const measure = async text => {
+      await composer.fill(text);
+      await composer.press("End");
+      assert.equal(await composer.inputValue(), text);
+      return composer.evaluate(el => [el.clientHeight, el.scrollHeight, el.scrollTop, el.selectionEnd]);
+    };
+    const [one] = await measure("One");
+    const lines = "One\nTwo\nThree\nFour";
+    const [four, content] = await measure(lines);
+    assert.ok(four > one && four === content);
+    for (const value of [lines + "\nFive", "自动折行 ".repeat(80)]) {
+      const [height, scroll, top, caret] = await measure(value);
+      assert.equal(caret, value.length);
+      // Chrome may leave the last few pixels of the 24px line’s leading outside the viewport.
+      assert.ok(height === four && top > 0 && Math.abs(top + height - scroll) <= 4, JSON.stringify({height, four, scroll, top}));
+    }
+    assert.equal((await measure("One"))[0], one);
     await composer.fill(draft);
     assert.equal((await frame())[1], idle[1], "No extra focus ring or shadow while typing");
     const header = page.locator(".compact-chat-heading");

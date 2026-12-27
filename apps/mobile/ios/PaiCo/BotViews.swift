@@ -1331,8 +1331,7 @@ struct BotChat: View {
         .background {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(SkiffTheme.composerBg)
-                .shadow(color: .black.opacity(0.07), radius: 10, y: 5)
-                .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+                .shadow(color: .black.opacity(0.045), radius: 1.5, y: 1)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -4155,6 +4154,19 @@ struct TabletComposer: UIViewRepresentable {
     let submit: (Bool) -> Void
 
     final class Editor: UITextView, UITextViewDelegate {
+        // TextKit rounds line fragments independently, so four font.lineHeights can clip the last line.
+        private var limit: (font: UIFont, height: CGFloat)?
+        func fourLineHeight(for font: UIFont) -> CGFloat {
+            if let limit, limit.font == font { return limit.height }
+            let sample = UITextView()
+            sample.font = font
+            sample.textContainerInset = .zero
+            sample.text = "A\nA\nA\nA"
+            let height = sample.sizeThatFits(CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude)).height
+            limit = (font, height)
+            return height
+        }
+
         var onSubmit: ((Bool) -> Void)?
         var onTextChange: ((String) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
@@ -4281,6 +4293,6 @@ struct TabletComposer: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width, let font = uiView.font else { return nil }
         let natural = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(min(font.lineHeight * 5, max(font.lineHeight, natural.height))))
+        return CGSize(width: width, height: ceil(min(uiView.fourLineHeight(for: font), max(font.lineHeight, natural.height))))
     }
 }

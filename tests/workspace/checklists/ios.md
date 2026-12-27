@@ -28,3 +28,4 @@
 
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 检查通知与我的入口原位关闭、左侧渐隐虚化和无卡菜单。进入二级详情后左栏先左移再上移，切换条目不重播；点二级空白不退，左上返回原话题、侧栏和草稿仍在。
 - [人工必核] iPad 横竖屏和大字下验证菜单、通知处理、隐私及账号设置、保存和取消、按 Esc 退出；横向压窄或全屏打开信息时无重叠，回到设备、任务或会话保持原选择和滚动位置。设备、技能和 MCP 列表收放控件固定在原锚点，收起后原详情和选中项保留，非聊天页无派派栏。
+- [自动] `PaiCoTests/HostSetupTests/testChatIdentity` 核对横屏信息首行空白处的亮度变化，深色中文在线、浅色英文离线均不得有高反差横纹。用 `PaiCoUITests/PaiCoUITests/testInspectorMaterial` 实拍展开、滚动和重开，检查两侧内缘无正文透字，头像与收放按钮可操作。

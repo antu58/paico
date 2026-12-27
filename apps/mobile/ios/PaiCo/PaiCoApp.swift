@@ -1131,7 +1131,7 @@ struct Workbench: View {
             if memberInspector, !standaloneDetail, !settingUp, let activeBot {
                 details(for: activeBot, inline: true)
                     .overlay(alignment: .topTrailing) { inspectorToggle.padding(.trailing, 6).padding(.top, 2) }
-                    .tabletPanel()
+                    .tabletPanel(refractive: false)
                     .padding(.trailing, 12)
                     .frame(width: inspectorWidth)
             }
@@ -1231,7 +1231,7 @@ struct Workbench: View {
         }
         .frame(width: listWidth)
         .foregroundStyle(SkiffTheme.ink)
-        .tabletPanel()
+        .tabletPanel(refractive: false)
     }
 
     private var sidebarToggle: some View {

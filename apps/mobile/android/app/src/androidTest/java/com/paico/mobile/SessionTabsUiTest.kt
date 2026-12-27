@@ -10,13 +10,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -120,6 +123,30 @@ class SessionTabsUiTest {
             assertColor(circle, palette.composerSendBg)
             captureUxScreenshot("workspace-theme-${appearance.name}-focused")
         }
+        fun measure(text: String, name: String): Float {
+            input.performTextReplacement(text)
+            compose.waitForIdle()
+            input.assertTextContains(text).assertIsFocused()
+            captureUxScreenshot("composer-$name")
+            val node = input.fetchSemanticsNode()
+            assertEquals(text.length, node.config[SemanticsProperties.TextSelectionRange].end)
+            val results = mutableListOf<TextLayoutResult>()
+            input.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            val last = minOf(layout.lineCount, 4) - 1
+            assertTrue("Clipped line in $name", node.boundsInRoot.height >= layout.getLineBottom(last) - 1f)
+            return node.boundsInRoot.height
+        }
+        val one = measure("One", "one")
+        val lines = "One\nTwo\nThree\nFour"
+        val four = measure(lines, "four")
+        val five = measure("$lines\nFive", "five")
+        val wrapped = measure("自动折行 ".repeat(110), "wrap")
+        val shrunk = measure("One", "shrunk")
+        assertTrue(four > one)
+        assertEquals(four, five, 1f)
+        assertEquals(four, wrapped, 1f)
+        assertEquals(one, shrunk, 1f)
     }
 
     @Test fun widePaiDetailsToggleUsesLocalizedAccessibilityLabels() {
@@ -428,7 +455,15 @@ class SessionTabsUiTest {
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         val preview = PreviewEndpoint(english = true)
         repeat(24) { preview.receivePreviewIM("c-1", "chat-team", "Review note $it") }
-        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?) =
+                preview.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace")
+                        it.asJsonObject.getAsJsonArray("sessions").add(
+                            Conversation("main", "bot-1", isMain = true, beforeCursor = "").wire())
+                }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         val input = compose.onNodeWithTag("composer-input")
@@ -454,6 +489,7 @@ class SessionTabsUiTest {
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
                 input.assertIsDisplayed().assertTextContains("Unsaved rotation draft")
                 compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
+                compose.onNodeWithTag("session-tab-main").assertIsDisplayed().assertHasClickAction()
                 if (orientation == Configuration.ORIENTATION_PORTRAIT) compose.onNodeWithTag("member-list").assertDoesNotExist()
                 else compose.onNodeWithTag("member-list").assertIsDisplayed()
                 // The system compositor can still be displaying the pre-rotation image.
@@ -461,6 +497,12 @@ class SessionTabsUiTest {
                 captureUxScreenshot("rotation-$angle")
                 anchor.assertIsDisplayed()
             }
+            val main = compose.onNodeWithTag("session-tab-main")
+            main.performClick()
+            main.assertIsSelected()
+            captureUxScreenshot("rotation-main")
+            compose.onNodeWithTag("session-tab-s-1").performClick()
+            input.assertTextContains("Unsaved rotation draft")
         } finally {
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }

@@ -34,6 +34,14 @@ val syncJellyEditor by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild") { dependsOn(syncJellyEditor) }
 
+// Use the server's canonical portraits only in the instrumentation APK.
+val testPhotos = layout.buildDirectory.dir("generated/testPhotos")
+val syncTestPhotos by tasks.registering(Sync::class) {
+    from(rootProject.file("../../../server/assets/default-photos.json"))
+    into(testPhotos)
+}
+tasks.matching { it.name == "preUiTestAndroidTestBuild" }.configureEach { dependsOn(syncTestPhotos) }
+
 android {
     namespace = "com.paico.mobile"
     compileSdk {
@@ -75,6 +83,7 @@ android {
     testBuildType = "uiTest"
     sourceSets.getByName("main").assets.directories.add(jellyAssets.get().asFile.path)
     sourceSets.getByName("androidTest").assets.directories.add("../../../../packages/protocol/testdata/host-v1")
+    sourceSets.getByName("androidTest").assets.directories.add(testPhotos.get().asFile.path)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11

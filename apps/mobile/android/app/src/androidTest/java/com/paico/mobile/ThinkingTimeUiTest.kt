@@ -23,7 +23,10 @@ class ThinkingTimeUiTest {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val fixture = PreviewEndpoint(false)
         var worker = false
-        var avatar = SoftAvatarCatalog.ELLA_ID
+        val original = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
+            .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(SoftAvatarCatalog.ELLA_ID) }
+        check(original.startsWith("jelly:"))
+        var avatar = original
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?) =
                 fixture.request(path, method, body).also { result ->
@@ -41,12 +44,23 @@ class ThinkingTimeUiTest {
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.openChat("secretary", "main") }
-        fun await(clip: String) {
+        fun await(clip: String, shot: String = clip) {
             compose.waitUntil(6_000) { compose.onAllNodesWithTag("pai-motion-$clip").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("pai-motion-$clip").assertIsDisplayed()
-            captureUxScreenshot("motion-$clip")
+            captureUxScreenshot("motion-$shot")
         }
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
+        fun idle(phase: String) {
+            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
+            assertEquals(original, model.workspace.secretary?.avatarId)
+            compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
+            captureUxScreenshot("motion-$phase")
+        }
+        idle("before")
+        compose.runOnIdle { worker = true; model.refresh() }
+        await("Work", "active")
+        compose.runOnIdle { worker = false; model.refresh() }
+        idle("after")
         compose.mainClock.advanceTimeBy(60_100)
         await("Nap")
         compose.runOnIdle {
@@ -86,10 +100,16 @@ class ThinkingTimeUiTest {
                     if (path.substringBefore('?') == "/api/v1/workspace") {
                         if (scale > 1f) response.asJsonObject.rows("bots").first { it.str("id") == "secretary" }
                             .addProperty("name", longName)
+                        response.asJsonObject.getAsJsonArray("sessions").add(
+                            Conversation("main", "secretary", isMain = true, beforeCursor = "").wire())
                         val ask = Message("user", "帮我整理一下会议记录。", "ask", turnId = "turn")
                         response.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }.apply {
                             addProperty("bot_id", "secretary")
                             addProperty("connector_kind", "")
+                            addProperty("connector_id", "")
+                            addProperty("external_chat_id", "")
+                            addProperty("is_main", false)
+                            addProperty("topic_status", "active")
                             addProperty("title", "会议记录")
                             addProperty("active_turn_id", "turn")
                             addProperty("status", "running")
@@ -127,6 +147,8 @@ class ThinkingTimeUiTest {
         }
         val dots = compose.onNodeWithTag("chat-thinking", useUnmergedTree = true)
         val timer = compose.onNodeWithTag("chat-thinking-time", useUnmergedTree = true)
+        compose.onNodeWithTag("session-tab-main").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
         stream("start", 0)
         val before = dots.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         timer.assertDoesNotExist()

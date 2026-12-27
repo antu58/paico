@@ -234,6 +234,8 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     }));
     await shot("initial");
     if(width===960 || (app && width===1360)){
+      const photo=loc('.pai-motion [data-avatar-mode="photo"] img');
+      const original=await photo.getAttribute("src");
       const motion=loc(".pai-motion [data-motion]");
       const expectClip=async clip=>{
         await loc('.pai-motion [data-motion="'+clip+'"]').waitFor();
@@ -263,9 +265,17 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       await expectClip("work");
       await page.emulateMedia({reducedMotion:"reduce"});
       await motion.waitFor({state:"detached"});
+      await page.emulateMedia({reducedMotion:"no-preference"});
+      await motion.waitFor();
       delete topics[0].runtime_activity;
       delete topics[2].runtime_activity;
-      await tap(tab(0));await selected(main.id);await reconnect();
+      await reconnect();
+      await motion.waitFor({state:"detached"});
+      await photo.evaluate(img=>img.decode());
+      assert.equal(await photo.getAttribute("src"),original);
+      await shot("restored");
+      await page.emulateMedia({reducedMotion:"reduce"});
+      await tap(tab(0));await selected(main.id);
     }
     assert.equal(await opened.count(),visible);
     assert.equal(await tabs.count(),!count?0:visible+1);

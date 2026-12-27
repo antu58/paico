@@ -623,8 +623,8 @@ struct TabletListPanel: ViewModifier {
 }
 
 extension View {
-    @ViewBuilder func tabletGlass<S: Shape>(_ shape: S) -> some View {
-        if #available(iOS 26, *) {
+    @ViewBuilder func tabletGlass<S: Shape>(_ shape: S, refractive: Bool = true) -> some View {
+        if #available(iOS 26, *), refractive {
             clipShape(shape).glassEffect(.regular, in: shape)
         } else {
             background(.thinMaterial, in: shape)
@@ -633,8 +633,8 @@ extension View {
         }
     }
 
-    func tabletPanel() -> some View {
-        tabletGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    func tabletPanel(refractive: Bool = true) -> some View {
+        tabletGlass(RoundedRectangle(cornerRadius: 24, style: .continuous), refractive: refractive)
             .padding(.vertical, 12)
     }
 }

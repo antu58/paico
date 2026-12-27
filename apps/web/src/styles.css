@@ -1574,7 +1574,7 @@ code {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   border-radius: 22px;
-  box-shadow: 0 2px 4px rgb(0 0 0 / 4%), 0 7px 22px rgb(0 0 0 / 7%);
+  box-shadow: 0 1px 2px rgba(22, 31, 55, .025), 0 2px 6px -2px rgba(22, 31, 55, .04);
   background: var(--composer-bg);
   padding: 9px 10px;
   transition: border-color 150ms ease;
@@ -1767,7 +1767,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   font-size: 15px;
   line-height: 1.5;
   background: transparent;
-  max-height: clamp(44px, 20dvh, 144px);
+  max-height: calc(4lh + 8px);
 }
 .composer textarea::placeholder { color: var(--muted); }
 .composer-bar {
@@ -2820,8 +2820,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .composer textarea {
     font-size: 16px;
     min-height: 1lh;
-    max-height: 5lh;
-    max-height: clamp(2lh, round(down, var(--chat-height, 100dvh) - 320px, 1lh), 5lh);
+    max-height: 4lh;
     padding: 0 8px;
     margin-block: 6px;
   }

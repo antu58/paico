@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -247,25 +246,21 @@ internal fun ColumnScope.ChatComposer(
             }
         }
     }
-    BoxWithConstraints(
+    Box(
         Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
             .imePadding().padding(horizontal = gutter, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
         val inputStyle = MaterialTheme.typography.bodyLarge
-        val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
-        val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
+        val shape = RoundedCornerShape(20.dp)
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame")
-                    .shadow(7.dp, RoundedCornerShape(20.dp), clip = false,
-                        ambientColor = linear.secondary, spotColor = linear.secondary),
-                shape = RoundedCornerShape(20.dp),
-                shadowElevation = 1.dp,
+                    .dropShadow(shape, Shadow(2.dp, Color.Black.copy(alpha = .045f), offset = DpOffset(0.dp, 1.dp))),
+                shape = shape,
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -337,7 +332,7 @@ internal fun ColumnScope.ChatComposer(
                                 }
                                 .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                             interactionSource = editorInteraction,
-                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxDraftLines),
+                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                             textStyle = inputStyle.copy(color = linear.ink),
                             cursorBrush = SolidColor(linear.ink),
                             decorator = { field ->

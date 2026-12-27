@@ -642,18 +642,16 @@ extension HostSetupTests {
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let photo = try XCTUnwrap(UIImage(named: "first-pai"))
-        let bounds = CGRect(x: 0, y: 0, width: 128, height: 128)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let png = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { _ in photo.draw(in: bounds) }
+        let url = try XCTUnwrap(Bundle(for: HostSetupTests.self).url(forResource: "default-photos", withExtension: "json"))
+        let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        let photo = try XCTUnwrap(photos[SoftAvatarCatalog.ellaID])
         for (language, dark, seconds) in [(Language.zh, false, 0), (.en, true, 12), (.zh, true, 83), (.en, false, 83)] {
             let large = language == .en && !dark
             p.language = language
             var bot = try XCTUnwrap(app.workspace.bots.first)
             bot.name = large ? "Ella · Museum exhibition and public education project coordinator" : p.text("艾拉", "Ella")
             bot.kind = .secretary
-            bot.avatar = "jelly:1:6068DE:0:-3300:-1600:" + png.base64EncodedString()
+            bot.avatar = photo
             XCTAssertTrue(bot.hasHeaderMotion)
             app.workspace.bots = [bot]
             var chat = Conversation(id: "s", botID: bot.id, title: p.text("周末计划", "Weekend plans"))
@@ -688,11 +686,17 @@ extension HostSetupTests {
             if seconds == 0 {
                 XCTAssertTrue(app.liveChatStreams.event(try streamEvent("delta", 1, delta: "可以去市美术馆。", bot: bot.id)))
                 try await screenshot(window, name + "-first")
+                app.liveChatStreams = LiveChatStreams()
+                app.conversations[0].active_turn_id = nil
+                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                try await screenshot(window, name + "-idle")
                 app.workspace.workers = [Worker(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                 engine: "", log_summary: "", session_id: "another-topic")]
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
                 try await screenshot(window, name + "-other-topic-work")
                 app.workspace.workers = []
+                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                try await screenshot(window, name + "-restored")
             }
         }
     }
@@ -784,8 +788,16 @@ extension HostSetupTests {
         window.layoutIfNeeded()
         XCTAssertEqual(app.activeConversation, chat.id)
         let editor = try XCTUnwrap(find(window) { $0.accessibilityIdentifier == "skiff-chat-composer" && $0 is UITextView })
+        func captureComposer(_ state: String) async throws {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                try await screenshot(window, "composer-\(style == .dark ? "dark" : "light")-\(state)")
+            }
+        }
+        try await captureComposer("idle")
         XCTAssertTrue(editor.becomeFirstResponder())
         try await Task.sleep(for: .milliseconds(700))
+        try await captureComposer("focused")
         let list = try XCTUnwrap(find(window) { ($0 as? UIScrollView)?.contentSize.height ?? 0 > window.bounds.height * 2 } as? UIScrollView)
         XCTAssertGreaterThan(list.contentOffset.y + list.bounds.height, list.contentSize.height - 5)
         for id in ["bottom", "history"] {
@@ -802,6 +814,28 @@ extension HostSetupTests {
             XCTAssertTrue(editor.isFirstResponder)
             XCTAssertEqual(app.draftText(for: chat.id), "draft")
         }
+
+        let input = try XCTUnwrap(editor as? UITextView)
+        func measure(_ text: String, _ name: String) async throws -> CGFloat {
+            input.selectedRange = NSRange(location: 0, length: input.text.utf16.count)
+            input.insertText(text)
+            try await screenshot(window, "composer-" + name)
+            XCTAssertEqual(input.text, text)
+            let caret = input.caretRect(for: input.endOfDocument)
+            XCTAssertTrue(input.bounds.insetBy(dx: -1, dy: -1).contains(caret), "Caret outside \(name): \(caret), \(input.bounds)")
+            return input.bounds.height
+        }
+        let one = try await measure("One", "one")
+        let lines = "One\nTwo\nThree\nFour"
+        let four = try await measure(lines, "four")
+        let five = try await measure(lines + "\nFive", "five")
+        XCTAssertGreaterThan(four, one)
+        XCTAssertEqual(four, five, accuracy: 1)
+        XCTAssertGreaterThan(input.contentOffset.y, 0)
+        let wrapped = try await measure(String(repeating: "自动折行 ", count: 110), "wrap")
+        XCTAssertEqual(wrapped, four, accuracy: 1)
+        let shrunk = try await measure("One", "shrunk")
+        XCTAssertEqual(shrunk, one, accuracy: 1)
     }
 
     @MainActor func testChatIdentity() async throws {
@@ -861,6 +895,18 @@ extension HostSetupTests {
                     try await hosts.refresh { _ in data }
                     XCTAssertEqual(app.paiPresence(bot)?.offline, phase == "offline")
                     let image = try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
+                    if tablet && name == "info" && phase == (p.chinese ? "online" : "offline") {
+                        // Empty gutter between the badge and the actions, across the portrait baseline.
+                        let strip = CGRect(x: image.size.width - 76, y: 110, width: 2, height: 44)
+                        let pixels = try XCTUnwrap(image.cgImage?.cropping(to: strip.applying(.init(scaleX: image.scale, y: image.scale))))
+                        var grays = [UInt8](repeating: 0, count: 44)
+                        try grays.withUnsafeMutableBytes { bytes in
+                            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 44,
+                                bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                            context.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 44))
+                        }
+                        XCTAssertLessThan(Int(grays.max()!) - Int(grays.min()!), 20, "Inspector band: \(phase)")
+                    }
                     if tablet && phase == "online" {
                         // Compare the bare rail with the message canvas, avoiding text, panel shadows and icons.
                         func sample(_ x: CGFloat) throws -> Int {

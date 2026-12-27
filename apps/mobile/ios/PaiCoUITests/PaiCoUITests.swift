@@ -1378,6 +1378,39 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skiff-tablet-tab-preview-recent"].isSelected)
     }
 
+    @MainActor func testInspectorMaterial() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad inspector") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        for (lang, theme) in [("zh", "dark"), ("en", "light")] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stream-resize", "--preview-" + lang, "--preview-" + theme]
+            app.launch()
+            let row = app.buttons["skiff-sidebar-session-preview-stream-resize"]
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.tap()
+            let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+            let details = app.buttons["skiff-chat-member-details"]
+            let avatar = app.buttons["skiff-member-avatar"]
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            details.tap()
+            XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+            screenshot("Inspector-" + theme + "-open")
+            list.swipeDown()
+            XCTAssertTrue(avatar.isHittable)
+            screenshot("Inspector-" + theme + "-scroll")
+            details.tap()
+            XCTAssertTrue(avatar.waitForNonExistence(timeout: 4))
+            details.tap()
+            XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+            XCTAssertTrue(details.isHittable)
+            screenshot("Inspector-" + theme + "-reopen")
+            app.terminate()
+        }
+    }
+
     @MainActor func testInlineInspector() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad inspector") }
         continueAfterFailure = false
