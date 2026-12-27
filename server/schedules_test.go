@@ -337,11 +337,11 @@ func TestSchedulesPostgres(t *testing.T) {
 	if s := get(p, cron.ID); s.SessionID == nil || *s.SessionID != *initialSession {
 		t.Fatal("session not reused")
 	}
-	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND unread_count=0`, *initialSession, executor) {
-		t.Fatal("silent occurrence marked unread")
+	if !exists(ctx, db, `SELECT 1 FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND status='idle' AND unread_count=2`, *initialSession, executor) {
+		t.Fatal("missing unread periodic reports")
 	}
-	if exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1", *initialSession) || !exists(ctx, db, "SELECT FROM task_cards WHERE schedule_id=$1 AND task_id=$2 HAVING count(*)=2", cron.ID, cron.TaskID) {
-		t.Fatal("silent occurrences must only produce cards")
+	if !exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1 AND important AND content='执行成功：跨成员任务' HAVING count(*)=2", *initialSession) || !exists(ctx, db, "SELECT FROM task_cards WHERE schedule_id=$1 AND task_id=$2 HAVING count(*)=2", cron.ID, cron.TaskID) {
+		t.Fatal("manual occurrences must each deliver a report")
 	}
 
 	// Both global and per-account slots are independently enforced while

@@ -33,7 +33,7 @@ func TestCardScheduleThousandOccurrences(t *testing.T) {
 			t.Fatal("duplicate occurrence")
 		}
 		claim := queue.claim(ctx)
-		if claim == nil || claim.ID != job.card || claim.Task != s.TaskID || !queue.saveOutcome(claim, chatModelReply{Text: "checked"}, nil) {
+		if claim == nil || claim.ID != job.card || claim.Task != s.TaskID || !queue.saveOutcome(claim, chatModelReply{Text: "NO_REPLY"}, nil) {
 			t.Fatalf("wrong occurrence %d", n)
 		}
 	}

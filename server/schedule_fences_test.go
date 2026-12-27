@@ -83,7 +83,7 @@ func TestWaitingScheduleDoesNotConsumeSlots(t *testing.T) {
 				t.Fatal("starved account", n)
 			}
 			if n == 2 {
-				f.fact("SELECT FROM task_cards WHERE from_kind='schedule' AND status='running' AND turn_id IS NULL HAVING count(*)=4")
+				f.fact("SELECT FROM task_cards WHERE from_kind='schedule' AND status='done' HAVING count(*)=4")
 				if !d.saveOutcome(j, chatModelReply{Text: "ok"}, nil) {
 					t.Fatal("fifth outcome")
 				}
@@ -117,9 +117,9 @@ func TestWaitingScheduleDoesNotConsumeSlots(t *testing.T) {
 			}
 			tx(ctx, a.db, func(q *sql.Tx) { a.askTask(ctx, q, p.UserID, s.TaskID, j.Session, "continue?", nil) })
 			if !d.saveOutcome(j, chatModelReply{}, nil) {
-				t.Fatal("park")
+				t.Fatal("submit owner card")
 			}
-			f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND running_at IS NOT NULL", s.ID)
+			f.fact("SELECT FROM scheduled_tasks WHERE id=$1 AND running_at IS NULL AND enabled", s.ID)
 		}
 	}
 }
@@ -128,7 +128,12 @@ func TestScheduledReceiptAggregation(t *testing.T) {
 	for _, firstFailed := range []bool{true, false} {
 		f := newCollaborationFixture(t)
 		a, ctx := f.a, f.ctx
-		s, root := queuedOccurrence(t, f, f.p, f.bots[0], false)
+		// A one-shot still waits for all owner replies before settlement.
+		now := time.Now()
+		a.scheduler().now = func() time.Time { return now }
+		s := a.createSchedule(ctx, f.p, f.bots[0], input{"schedule_kind": mustJSON("once"), "run_at": mustJSON(now.Add(time.Hour)), "content": mustJSON("check")})
+		now = now.Add(2 * time.Hour)
+		root := a.scheduler().claim(ctx, scheduleCandidate{UserID: f.p.UserID, ID: s.ID}, true).card
 		d := a.collaborationDispatcher()
 		j := d.claim(ctx)
 		if j == nil || j.ID != root {

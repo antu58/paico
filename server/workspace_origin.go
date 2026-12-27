@@ -130,7 +130,22 @@ const runningCard = `j.status='running' AND j.lease_until>clock_timestamp()`
 const scheduleRoot = ` FROM task_cards root JOIN scheduled_tasks r ON ` + currentOccurrence + `
  JOIN items i ON (i.user_id,i.id,i.epoch)=(root.user_id,root.task_id,root.task_epoch)
  WHERE root.user_id=j.user_id AND root.id=j.root_id AND root.from_kind='schedule' AND root.status='running'`
-const openCard = `(j.origin<>'schedule' OR EXISTS(SELECT` + scheduleRoot + ` AND i.status NOT IN ('done','canceled')))`
+
+// Pending owner choices outlive their daily report. A later answer is
+// bound to the accepted decision, never to the newest occurrence.
+const periodicAnswer = `j.kind='receipt' AND j.from_kind='owner' AND j.grant_ref IS NULL
+ AND EXISTS(SELECT FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+ JOIN task_cards root ON (root.user_id,root.id)=(d.user_id,j.root_id)
+ JOIN scheduled_tasks r ON (r.user_id,r.id,r.task_id)=(root.user_id,root.schedule_id,i.id)
+ WHERE (d.user_id,d.id,d.result_ref,d.session_id,d.task_id,d.task_epoch)=(j.user_id,j.reply_to_card_id,j.id,j.target_session_id,j.task_id,j.task_epoch)
+ AND d.kind='task-question' AND d.status='accepted' AND root.status='done' AND root.id=j.parent_id
+ AND r.schedule_kind<>'once' AND (i.bot_id,i.session_id)=(j.to_bot_id,j.target_session_id) AND i.status IN ` + taskActive + `)`
+const openCard = `(j.origin<>'schedule' OR EXISTS(SELECT` + scheduleRoot + ` AND i.status NOT IN ('done','canceled')) OR ` + periodicAnswer + `)`
+
+const periodicReport = `j.id=j.root_id AND j.origin='schedule' AND j.grant_ref IS NULL AND ` + runningCard + `
+ AND EXISTS(SELECT` + scheduleRoot + ` AND r.schedule_kind<>'once' AND i.status IN ` + taskActive + `
+ AND (root.scheduled_for_utc IS NULL OR r.enabled AND r.status='active' AND r.rule_revision=root.rule_revision)
+ AND (i.bot_id,i.session_id)=(j.to_bot_id,j.target_session_id))`
 const cardTurn = cardBinding + " AND " + openCard
 
 const closedByCard = ` AND EXISTS(SELECT FROM task_events e WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)

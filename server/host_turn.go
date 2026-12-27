@@ -305,6 +305,9 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 		}
 		payload := map[string]any{"message": message}
+		if x.card != nil && x.card.periodic {
+			payload["schedule_contract"] = "Recurring task. The final report goes to the owner. NO_REPLY means silent. Finishing this run does not require closing the task; closing it stops future runs."
+		}
 		if x.call.DeviceReceipt {
 			continuation := "Continue the original task with this device result. Report verified outcomes; task status may settle automatically after this turn."
 			if data.MemoryMode == "read_write" {

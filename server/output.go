@@ -37,7 +37,7 @@ const importantCompletion = `SELECT FROM task_events e JOIN items i ON (i.user_i
  AND ` + importantTask
 
 const importantOutput = importantCompletion + `
- UNION ALL SELECT FROM task_cards j WHERE j.user_id=$3 AND j.target_session_id=$1 AND j.turn_id=$2 AND ` + importantBlock
+ UNION ALL SELECT FROM task_cards j WHERE j.user_id=$3 AND j.target_session_id=$1 AND j.turn_id=$2 AND (` + importantBlock + ` OR ` + periodicReport + `)`
 
 // Consume only inside the transaction inserting the visible message. Keep
 // tool data out of the owner's instruction and never rewrite an earlier reply.
