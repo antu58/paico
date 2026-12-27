@@ -550,7 +550,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val resource: MessageResource? = null,
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
-                   val topicCard: TopicCard? = null, val summarizedMessages: Long? = null) {
+                   val topicCard: TopicCard? = null, val summarizedMessages: Long? = null,
+                   val position: Long? = null, val thinkingMillis: Long? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
@@ -610,7 +611,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
-        "attachment_count" to attachment_count,
+        "attachment_count" to attachment_count, "position" to position, "thinking_ms" to thinkingMillis,
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
             summarizedMessages?.let { add("context_compaction", json("summarized_messages" to it)) }
             when (val card = topicCard) {
@@ -635,7 +636,9 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null }, it.str("answered") == "true")
             }, row.str("awaiting_claim").toBooleanStrictOrNull(),
             row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
-            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row), topicCard = TopicCard.from(row))
+            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row), topicCard = TopicCard.from(row),
+            position = row.str("position").toLongOrNull()?.takeIf { it > 0 },
+            thinkingMillis = row.str("thinking_ms").toLongOrNull()?.takeIf { it >= 0 })
     }
 }
 
@@ -644,7 +647,6 @@ internal fun List<Message>.persistedTurn(turn: String, messageId: String? = null
     return owner?.status == "failed" || any { it.completes(turn, owner?.id, messageId) }
 }
 
-/** Keep stable chronology except where a turn crossed the next queued user. */
 // A direct send on an idle chat is persisted as queued before its turn is claimed.
 internal val Conversation.waitingQueue: List<Message>
     get() {
@@ -654,9 +656,15 @@ internal val Conversation.waitingQueue: List<Message>
     }
 
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
-    val rows = messages.uniqueMessages().filterNot {
+    val visible = messages.uniqueMessages().filterNot {
         it.role == "system" && (it.engineSwitch != null || !it.hasSystemPill && it.text.isBlank())
-    }.groupBy {
+    }
+    if (visible.all { it.position != null }) {
+        val ordered = visible.sortedBy { it.position }
+        return if (live?.turnId != null && !ordered.persistedTurn(live.turnId)) ordered + live else ordered
+    }
+    // Legacy rows have no server position. Reconstruct their turn boundaries once.
+    val rows = visible.groupBy {
         runCatching { Instant.parse(it.createdAt).truncatedTo(java.time.temporal.ChronoUnit.MICROS) }.getOrDefault(Instant.EPOCH)
     }.toSortedMap().values.flatMapTo(mutableListOf()) { batch ->
         if (batch.size > 1 && batch.any { it.hasSystemPill }) batch.sortedBy { it.id } else batch
@@ -743,6 +751,8 @@ data class RuntimeActivity(
     }.joinToString(" · ")
 }
 
+data class MessageWindow(val messages: List<Message>, val before: String, val after: String)
+
 data class Conversation(val id: String = UUID.randomUUID().toString(), val botId: String,
                         val title: String = "", val messages: List<Message> = emptyList(),
                         val status: String = "idle", val unreadCount: Int = 0, val needsYou: Boolean = false,
@@ -753,7 +763,28 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
                         val runtimeActivity: RuntimeActivity? = null,
                         val beforeCursor: String? = null, val userId: String = "",
-                        val isMain: Boolean? = null, val topicStatus: String? = null) {
+                        val isMain: Boolean? = null, val topicStatus: String? = null,
+                        val revision: Long? = null, val turnRevision: Long? = null, val window: MessageWindow? = null) {
+    val visibleMessages get() = window?.messages ?: messages
+    val earlierCursor get() = window?.before ?: beforeCursor
+    fun message(id: String) = messages.firstOrNull { it.id == id } ?: window?.messages?.firstOrNull { it.id == id }
+
+    internal fun extendHistory(page: Repository.History, newer: Boolean): Conversation {
+        val known = visibleMessages.mapTo(mutableSetOf()) { it.id }
+        val extra = page.messages.filterNot { it.id in known }
+        val items = if (newer) visibleMessages + extra else extra + visibleMessages
+        if (window == null) return copy(messages = items, beforeCursor = page.before)
+        return copy(window = if (newer) window.copy(messages = items, after = page.after)
+            else window.copy(messages = items, before = page.before))
+    }
+    fun updateCards(change: (Message) -> Message) = copy(messages = messages.map(change),
+        window = window?.copy(messages = window.messages.map(change)))
+    fun olderThan(old: Conversation?) = old != null && old.id == id && old.botId == botId &&
+        old.revision != null && (revision ?: -1) < old.revision
+    internal fun olderReceiptThan(old: Conversation): Boolean {
+        if (old.revision != null || revision != null) return olderThan(old)
+        return runCatching { Instant.parse(old.updatedAt) > Instant.parse(updatedAt) }.getOrDefault(false)
+    }
     val realMessages get() = messages.filter { it.role != "system" }
     val unread get() = unreadCount > 0
     val needsCloseConfirmation get() = status == "running" || unread || needsYou
@@ -766,9 +797,10 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "user_id" to userId, "is_main" to isMain, "topic_status" to topicStatus,
+        "revision" to revision, "turn_revision" to turnRevision,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
-            message.wire().apply { if (message.hasSystemPill) addProperty("session_id", id) }
+            message.wire().apply { if (message.hasSystemPill || message.position != null) addProperty("session_id", id) }
         },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,
@@ -778,6 +810,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             id = row.str("id"), botId = row.str("bot_id"), title = row.str("title"), userId = row.str("user_id"),
             isMain = row["is_main"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean,
             topicStatus = row.str("topic_status").ifBlank { null },
+            revision = row.str("revision").toLongOrNull()?.takeIf { it > 0 },
+            turnRevision = row.str("turn_revision").toLongOrNull()?.takeIf { it >= 0 },
             beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.sessionMessages("messages", row.str("id")).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
@@ -853,18 +887,20 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
         val rows = snapshot.rows("sessions").map { data ->
             val row = Conversation.from(data)
             val old = known[row.id]
-            if (old == null || !data.has("changed_message_ids")) row.mergeResources(old)
-            else {
-                val changed = data.strings("changed_message_ids").toSet()
-                val updates = row.messages.associateBy { it.id }.toMutableMap()
-                val merged = if (changed.isEmpty()) old.messages else old.messages.mapNotNull { message ->
-                    if (message.id !in changed) message else {
-                        val update = updates.remove(message.id)
-                        if (message.status == "sent" && update?.status == "queued") message else update
-                    }
-                } + updates.values
-                row.copy(messages = merged, beforeCursor = old.beforeCursor).mergeResources(old)
+            if (row.olderThan(old)) return@map requireNotNull(old)
+            if (old == null || old.botId != row.botId || !data.has("changed_message_ids")) return@map row.mergeResources(old)
+            val changed = data.strings("changed_message_ids").toSet()
+            val updates = row.messages.filter { it.id in changed }.associateBy { it.id }
+            val remaining = updates.toMutableMap()
+            fun edited(message: Message): Message? {
+                if (message.id !in changed) return message
+                remaining.remove(message.id)
+                val update = updates[message.id]
+                return if (message.status == "sent" && update?.status == "queued") message else update
             }
+            val window = if (changed.isEmpty()) old.window else old.window?.let { it.copy(messages = it.messages.mapNotNull(::edited)) }
+            val merged = if (changed.isEmpty()) old.messages else old.messages.mapNotNull(::edited) + remaining.values
+            row.copy(messages = merged, beforeCursor = old.beforeCursor, window = window).mergeResources(old)
         }
         if (!has("session_ids")) rows else {
             val ids = snapshot.strings("session_ids").toSet() + rows.map { it.id }
@@ -1263,26 +1299,31 @@ class Repository(
         return null
     }
 
-    data class History(val messages: List<Message>, val drafts: List<Attachment>, val before: String)
-    suspend fun conversationHistory(id: String, before: String = "", through: String? = null): History {
-        var cursor = before
-        var drafts = emptyList<Attachment>()
-        val rows = mutableListOf<Message>()
-        do {
-            val path = "/sessions/${enc(id)}/messages?message_limit=48"
-            val page = objectAt(if (cursor.isBlank()) path else "$path&before_cursor=${enc(cursor)}")
-            if (cursor == before) drafts = page.rows("draft_attachments").map { it.decode<Attachment>() }
-            rows.addAll(0, page.sessionMessages("items", id))
-            val next = page.str("next_before_cursor")
-            if (next == cursor) break
-            cursor = next
-        } while (cursor.isNotEmpty() && through != null && rows.none { it.id == through })
-        return History(rows.uniqueMessages(), drafts, cursor)
+    data class History(val messages: List<Message>, val drafts: List<Attachment>, val before: String, val after: String)
+    suspend fun conversationHistory(id: String, before: String = "", through: String? = null, after: String = ""): History {
+        val query = when {
+            through != null -> "&message_id=" + enc(through)
+            before.isNotEmpty() -> "&before_cursor=" + enc(before)
+            after.isNotEmpty() -> "&after_cursor=" + enc(after)
+            else -> ""
+        }
+        val page = objectAt("/sessions/" + enc(id) + "/messages?message_limit=48" + query)
+        val rows = page.sessionMessages("items", id).uniqueMessages()
+        if (through != null && rows.none { it.id == through && it.engineSwitch == null }) throw ApiFailure(404)
+        val drafts = page.rows("draft_attachments").map { it.decode<Attachment>() }
+        return History(rows, drafts, page.str("next_before_cursor"), page.str("next_after_cursor"))
     }
     suspend fun conversationMessages(id: String): List<Message> = conversationHistory(id).messages
     suspend fun retryMessage(sessionId: String, messageId: String) =
         objectAt("/sessions/${enc(sessionId)}/retry", "POST", json("message_id" to messageId))
-    suspend fun markRead(id: String) { request("/sessions/${enc(id)}/read", "POST", json()) }
+    suspend fun markRead(id: String, through: Long? = null): Conversation? {
+        val path = "/sessions/" + enc(id) + "/read"
+        if (through == null) {
+            request(path, "POST", json())
+            return null
+        }
+        return Conversation.from(objectAt("$path?through_revision=$through", "POST", json()))
+    }
     internal val topicBots = (endpoint as? AuthClient)?.topicBots() ?: endpoint
     internal val sessionEndpoint = (endpoint as? AuthClient)?.titleEndpoint() ?: endpoint
     internal suspend fun generateChatSessionTitle(id: String): String =

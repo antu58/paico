@@ -83,3 +83,7 @@
 - [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 用服务端默认头像核对静止、工作、恢复静止，保留非默认头像。
 
 - [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦仅加深细边，框外不投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
+
+- [自动] `NotificationsTest`、`SyncDeltaTest` 验证未见旧轮、重连等待采样、后台设备与前台交错、按服务端位置排序、停止后不复活，`GlobalSearchTest` 验证按原消息 ID 定位，历史窗口与未读互不覆盖。
+- [实拍复核] `ThinkingTimeUiTest#messageWindowKeepsLiveTail` 在真实列表来回跳转，历史前后各加载一页后回到最新，确认只发三次定位与翻页请求，原有最新消息仍在。
+- [自动] `SyncDeltaTest#activitySnapshotOutranksALateWorker` 和 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 区分原会话活动与旧设备列表，检查主会话、最近话题、并行未读与运行、待确认、详情标读、固定标签与深浅主题。外部来信不充当内部话题。

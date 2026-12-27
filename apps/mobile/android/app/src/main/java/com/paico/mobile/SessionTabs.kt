@@ -111,7 +111,11 @@ internal enum class SessionRingState(val sweep: Float, private val zh: String, p
     CompletedUnread(360f, "已完成，未读", "Completed, unread"),
     CompletedRead(360f, "已完成，已读", "Completed, read");
 
-    fun label(english: Boolean) = if (english) en else zh
+    fun label(english: Boolean, unread: Boolean = false) = when {
+        this == Running && unread -> if (english) "Running, unread" else "进行中，未读"
+        english -> en
+        else -> zh
+    }
 
     fun color(palette: LinearPalette): Color = when (this) {
         Running -> palette.running
@@ -128,16 +132,18 @@ internal fun sessionRingState(status: String, needsYou: Boolean, unread: Boolean
     else -> SessionRingState.CompletedRead
 }
 
-/** Sidebar only: use authoritative live session and collaboration/worker projections. */
+internal fun Conversation.ringState(): SessionRingState {
+    val running = !activeTurnId.isNullOrBlank() || (runtimeActivity?.running ?: (status == "running"))
+    return sessionRingState(if (running) "running" else "idle", needsYou, unread)
+}
+
 internal fun sidebarRingState(session: Conversation, workspace: Workspace): SessionRingState {
-    val collaborations = workspace.collaborations.filter {
-        it.affectsSession(session.id)
-    }
-    val linkedWorkers = session.workerRows(workspace.workers.associateBy { it.id }).values
-    val running = session.activeTurnId?.isNotBlank() == true || session.status == "running" ||
-        linkedWorkers.any { it.canCancel } || collaborations.any { it.status in setOf("queued", "running") }
-    // Collaboration receipts advance the authoritative session unread flag too.
-    return sessionRingState(if (running) "running" else session.status, session.needsYou, session.unread)
+    val state = session.ringState()
+    // The server already counted related work. A later worker list may be older.
+    if (session.runtimeActivity != null || state == SessionRingState.NeedsYou || state == SessionRingState.Running) return state
+    val active = workspace.collaborations.any { it.affectsSession(session.id) && it.status in setOf("queued", "running") } ||
+        session.workerRows(workspace.workers.associateBy { it.id }).values.any { it.canCancel }
+    return if (active) SessionRingState.Running else state
 }
 
 internal data class ComposerFocusRequest(val target: Selection, val token: Long)

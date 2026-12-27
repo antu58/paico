@@ -195,13 +195,18 @@ class MemoryUpdateTest {
                 path == "/api/me" -> json("user_id" to owner, "subject" to owner)
                 path.startsWith("/api/v1/workspace?") -> json("cursor" to owner, "sessions" to listOf(
                     if (owner == "first") session(update(), compact("context")) else session()))
-                path.endsWith("&before_cursor=prior") -> json("items" to listOf(update("old").apply { addProperty("created_at", "2026-12-24T09:00:00Z") }, compact("context"), update()))
+                path.endsWith("&message_id=old") || path.endsWith("&before_cursor=prior") ->
+                    json("items" to listOf(update("old").apply { addProperty("created_at", "2026-12-24T09:00:00Z") }, compact("context"), update()))
                 path.startsWith("/api/v1/sessions/s/messages?") -> json("items" to listOf(compact("context"), update()), "next_before_cursor" to "prior")
                 else -> error(path)
             }
         }, "preview")
         val first = repo.load()
         val history = repo.conversationHistory("s", through = "old").messages
+        val recent = repo.conversationHistory("s")
+        val earlier = repo.conversationHistory("s", before = recent.before)
+        val combined = first.sessions.single().copy(messages = recent.messages).extendHistory(earlier, newer = false)
+        assertEquals(history, combined.messages)
         assertEquals(listOf("old", "context", "m"), chatTimeline(history, null).map { it.id })
         assertEquals(first.sessions.single().messages.toSet(), history.drop(1).toSet())
         owner = "second"

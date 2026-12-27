@@ -43,6 +43,9 @@ data class MemoryUpdate(val added: Int, val edited: Int, val removed: Int) {
 
 // Validate before Message.from can default a missing status to sent. Keep no body or cards on a pill.
 internal fun JsonObject.sessionMessages(key: String, session: String) = rows(key).mapNotNull { row ->
+    val position = row.str("position").toLongOrNull()?.takeIf { it > 0 }
+    val owner = row.str("session_id")
+    if (owner != session && (owner.isNotEmpty() || position != null)) return@mapNotNull null
     if (row.str("role") != "system" || row.obj("engine_switch") != null) return@mapNotNull Message.from(row)
     val memory = row["memory_update"]?.isJsonNull == false
     val summarized = row.obj("context_compaction")?.get("summarized_messages")
@@ -56,10 +59,10 @@ internal fun JsonObject.sessionMessages(key: String, session: String) = rows(key
     if (session.isBlank() || row.str("session_id") != session || id.isBlank() || row.str("status") != "sent" ||
         row["engine_switch"]?.isJsonNull == false ||
         runCatching { Instant.parse(time) }.isFailure) return@mapNotNull null
-    if (!memory) return@mapNotNull Message("system", "", id, createdAt = time, summarizedMessages = summarized)
+    if (!memory) return@mapNotNull Message("system", "", id, createdAt = time, summarizedMessages = summarized, position = position)
     if (row.str("content", "invalid").isNotEmpty()) return@mapNotNull null
     val update = row.obj("memory_update")?.let(MemoryUpdate::from) ?: return@mapNotNull null
-    Message("system", "", id, createdAt = time, memoryUpdate = update)
+    Message("system", "", id, createdAt = time, memoryUpdate = update, position = position)
 }
 
 internal val Message.hasSystemPill get() = memoryUpdate != null || summarizedMessages != null

@@ -36,9 +36,11 @@ import androidx.compose.ui.unit.sp
 /** Shared 15dp indicator for history and running bookmarks. */
 @Composable
 internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier: Modifier = Modifier) {
-    val state = sessionRingState(session.status, session.needsYou, session.unread)
+    val state = session.ringState()
+    val unread = session.unread
     val color = state.color(linear)
-    val label = state.label(model.display.english())
+    val dot = linear.success
+    val label = state.label(model.display.english(), unread)
     val angle = if (state == SessionRingState.Running) {
         val transition = rememberInfiniteTransition(label = "session ring")
         transition.animateFloat(
@@ -50,6 +52,7 @@ internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier:
         val stroke = 1.7.dp.toPx()
         val inset = stroke / 2
         val diameter = size.minDimension - stroke
+        if (state == SessionRingState.Running && unread) drawCircle(dot, 2.5.dp.toPx())
         if (state.sweep == 360f) drawCircle(color, diameter / 2, style = Stroke(stroke))
         else drawArc(
             color, startAngle = -90f + (angle?.value ?: 0f), sweepAngle = state.sweep, useCenter = false,
@@ -61,10 +64,11 @@ internal fun SessionStatusRing(model: AppModel, session: Conversation, modifier:
 // Sidebar glyphs are deliberately separate from the shared 15dp history rings.
 @Composable
 internal fun SidebarStatusGlyph(
-    model: AppModel, state: SessionRingState, modifier: Modifier = Modifier
+    model: AppModel, state: SessionRingState, modifier: Modifier = Modifier, unread: Boolean = false
 ) {
     val color = state.color(linear)
-    val label = state.label(model.display.english())
+    val dot = linear.success
+    val label = state.label(model.display.english(), unread)
     val angle = if (state == SessionRingState.Running) {
         val transition = rememberInfiniteTransition(label = "sidebar running")
         transition.animateFloat(0f, 360f,
@@ -73,6 +77,7 @@ internal fun SidebarStatusGlyph(
     Canvas(modifier.size(14.dp).semantics { contentDescription = label }) {
         when (state) {
             SessionRingState.Running -> {
+                if (unread) drawCircle(dot, 2.dp.toPx())
                 val stroke = 1.8.dp.toPx()
                 val diameter = 11.dp.toPx() - stroke
                 val origin = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)
