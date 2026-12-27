@@ -1243,6 +1243,16 @@ code {
   color: var(--muted);
   margin: 4px 0 8px;
 }
+.history-return { display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin-block:6px; }
+.history-return button { min-width:52px; min-height:44px; }
+.history-return .text-button { font-size:13px; padding-inline:8px; }
+.thinking-duration {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
 .stream-thinking .thinking-time {
   font-size: 11px;
   margin-left: 5px;
@@ -4693,6 +4703,9 @@ button.structured-task-link:hover { background:var(--hover); }
   border: 1.8px solid currentColor;
   border-right-color: transparent;
   animation: session-ring-spin 1050ms linear infinite;
+}
+.sidebar-status-slot[aria-description] .sidebar-status-mark {
+  background: radial-gradient(circle, var(--status-complete) 2px, transparent 2.5px);
 }
 .chat-sidebar .sidebar-status-mark[data-status="attention"] {
   color: var(--status-attention);

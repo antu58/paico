@@ -56,7 +56,8 @@ it("memory update and context compaction decode only committed counts, deduplica
   expect(chatMessages(first.messages).map(m=>m.message_id)).toEqual(["b","c","normal"]);
   expect(chatMessages(first.messages)[0].memory_update).toEqual(counts);
   expect(chatMessages(first.messages)[1].context_compaction).toEqual({summarized_messages:18});
-  const page = (await api.sync!({history:{id:"s",before:"older",through:"aa"}})).sessions[0];
+  await api.sync!({history:{id:"s",before:"older"}});
+  const page = (await api.sync!({history:{id:"s",before:"next"}})).sessions[0];
   expect(chatMessages(page.messages).map(m=>m.message_id)).toEqual(["early","aa","b","c","normal"]);
   for(let replay=0;replay<2;replay++) {
     const next = await api.sync!({sessionIds:["s"]});

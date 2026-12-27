@@ -101,6 +101,17 @@ const messageClocks = {
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
 
+function durationLabel(seconds:number,zh:boolean) {
+  const units=zh?[" 小时"," 分"," 秒"]:["h","m","s"];
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+    .map((n,i)=>n?n+units[i]:"").filter(Boolean).join(" ");
+}
+
+function ThinkingDuration({ms,zh}:{ms?:number;zh:boolean}) {
+  if(!ms || ms<3000 || !Number.isSafeInteger(ms))return null;
+  return <small className="thinking-duration">{zh?"已思考 ":"Thought for "}{durationLabel(Math.floor(ms/1000),zh)}</small>;
+}
+
 function ThinkingTime({since,zh}:{since:number;zh:boolean}) {
   const [seconds,setSeconds]=useState(0);
   const label=useRef<HTMLElement>(null);
@@ -120,9 +131,7 @@ function ThinkingTime({since,zh}:{since:number;zh:boolean}) {
     else tick();
     return ()=>{clearTimeout(timer);if(observer)observer.disconnect();};
   },[since]);
-  const units=zh?[" 小时"," 分"," 秒"]:["h","m","s"];
-  const duration=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
-    .map((n,i)=>n?n+units[i]:"").filter(Boolean).join(" ");
+  const duration=durationLabel(seconds,zh);
   return <small ref={label} className="thinking-time" aria-hidden="true">{seconds>=3 && (zh?"已思考 ":"Thinking · ")+duration}</small>;
 }
 
@@ -433,7 +442,8 @@ export function BotView({
   openRunning,
   messageJump,
   jumpToMessage,
-  earlier,
+  loadHistory,
+  readingEarlier,
   streamStore,
   finishMessageJump,
   openNode,
@@ -488,7 +498,8 @@ export function BotView({
   openRunning?: (id:string,task?:import("../api/models").Task)=>void;
   messageJump?: {sessionId: string; messageId: string};
   jumpToMessage?: (id:string)=>void;
-  earlier?: (id:string,before:string)=>Promise<void>;
+  loadHistory?: (history:NonNullable<import("../api/models").WorkspaceSyncOptions["history"]>)=>Promise<void>;
+  readingEarlier?: (id?:string)=>void;
   finishMessageJump?: (jump: {sessionId:string; messageId:string}) => void;
   openNode: (id: string) => void;
   panel: boolean;
@@ -498,7 +509,7 @@ export function BotView({
   readingPositions?: import("../api/topicDirectory").ReadingPositions;
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
-  stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; thinkingSince?: number; reply: string };
+  stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; thinkingSince?: number; thinkingMs?: number; reply: string };
 }) {
   const mobile = useMediaQuery("(max-width: 767px)");
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -540,15 +551,16 @@ export function BotView({
     return task && openRunning ? () => openRunning(id, task) : undefined;
   };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
-  const cardWorkerIds = new Set(session?.messages.map(deviceRequestId));
-  const unlistedWorkers = linkedWorkers.filter(w => !cardWorkerIds.has(w.id) &&
-    (isActiveWorker(w.status) || ((w.status === "canceled" || w.status === "cancelled") &&
-      !session?.messages.some(m => m.card_status === "canceled" && m.question_card?.worker_decision?.worker_id === w.id))));
+  // A run with neither a task nor a message anchor is still manageable.
+  // Keep it in a separate activity section, with no speaker or chat time.
+  const anchored = new Set(session?.messages.map(deviceRequestId));
+  const standalone = session?.historyFocus ? [] : linkedWorkers.filter(w=>
+    !w.task_id && !anchored.has(w.id) && (isActiveWorker(w.status) || w.status==="canceled" || w.status==="cancelled"));
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
-  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && session && !suppressWaitingRow(session,turn);
+  const waiting = turn && !hasBody && !running?.showedBody && session && !suppressWaitingRow(session,turn);
   const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
@@ -594,6 +606,7 @@ export function BotView({
       prepend.current=null;
       const position=id ? positions.get(id) : undefined;
       pinned.current=!position;
+      readingEarlier?.(position?id:undefined);
       if(position && scroll.current){
         const view=scroll.current;
         const row=position.row && document.getElementById(position.row);
@@ -630,6 +643,7 @@ export function BotView({
       pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 96;
       const id=lastScrollSession.current;
       if(!id)return;
+      readingEarlier?.(pinned.current?undefined:id);
       if(pinned.current){positions.delete(id);return;}
       // Find the first visible turn without walking the entire transcript.
       const rows = view.firstElementChild!.children, top = view.getBoundingClientRect().top;
@@ -649,7 +663,7 @@ export function BotView({
       resize?.disconnect();
       view.removeEventListener("scroll", onScroll);
     };
-  }, [positions]);
+  }, [positions,readingEarlier]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const shell = scroll.current?.closest<HTMLElement>(".browser-shell");
@@ -680,7 +694,7 @@ export function BotView({
     };
   }, [Boolean(session),session?.topic_status]);
   const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
-    (session.messages.some(m => m.message_id === messageJump.messageId)||unlistedWorkers.some(w=>w.id===messageJump.messageId)));
+    (session.messages.some(m => m.message_id === messageJump.messageId) || standalone.some(w=>w.id===messageJump.messageId)));
   useEffect(() => {
     if (!messageJump || !jumpMessagePresent) return;
     const target = document.getElementById("message-" + messageJump.messageId);
@@ -844,6 +858,7 @@ export function BotView({
   const liveBubble=running&&activeTurn&&(
       <div className="assistant-message" role="group" aria-label={author} data-live-stream="true">
         <div className="message-content">
+          {!waiting && <ThinkingDuration ms={running.thinkingMs} zh={zh}/>}
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
             {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
@@ -907,10 +922,10 @@ export function BotView({
         {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
-          if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
+          if(!loadHistory || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
           prepend.current=anchor;
-          void earlier(anchor.id,anchor.before).finally(()=>requestAnimationFrame(()=>{
+          void loadHistory({id:anchor.id,before:anchor.before}).finally(()=>requestAnimationFrame(()=>{
             if(prepend.current===anchor)prepend.current=null;
           }));
         }}>
@@ -918,7 +933,7 @@ export function BotView({
             {session && hasTranscript ? (
               <div className="date-rule">
                 <span>
-                  {new Date(session.last_message_at).toLocaleDateString(
+                  {new Date(timeline[0]?.created_at || session.last_message_at).toLocaleDateString(
                     lang==="zh"?"zh-CN":"en-US",
                     {
                       month: "long",
@@ -986,6 +1001,7 @@ export function BotView({
                     </div>}
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
+                    <ThinkingDuration ms={m.thinking_ms} zh={zh}/>
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
@@ -1049,19 +1065,31 @@ export function BotView({
                 </div>
               )}</Fragment>;
             })}
-            {unlistedWorkers.map(worker => {
-              const record = state.workers.find(w => w.worker_id === worker.id);
-              return <div className="assistant-message" role="group" aria-label={author} key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-                <div className="message-content">
-                  {record
-                    ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
+            {standalone.length>0 && <aside aria-label={zh?"设备执行":"Device activity"}>
+              {standalone.map(worker=>{
+                const record=state.workers.find(w=>w.worker_id===worker.id);
+                return <div key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
+                  {record ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
                     : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
-                  <MessageTimestamp value={worker.updated_at} lang={lang}/>
-                </div>
-              </div>;
-            })}
+                </div>;
+              })}
+            </aside>}
           </div>
         </div>
+        {session?.historyFocus && <div className="history-return">
+          {session.historyFocus.before && <button type="button" className="text-button"
+            onClick={()=>void loadHistory?.({id:session.session_id,before:session.historyFocus?.before})}>
+            {zh?"更早":"Earlier"}</button>}
+          {session.historyFocus.after && <button type="button" className="text-button history-next"
+            onClick={()=>void loadHistory?.({id:session.session_id,after:session.historyFocus?.after})}>
+            {zh?"后续":"Newer"}</button>}
+          <button type="button" className="secondary history-latest" onClick={()=>{
+            pinned.current=true;
+            positions.delete(session.session_id);
+            readingEarlier?.();
+            void loadHistory?.({id:session.session_id,latest:true});
+          }}>{zh?"回到最新":"Back to latest"}{session.unread_count>0 && " · "+session.unread_count}</button>
+        </div>}
         {archived && session ? <div className="topic-archived" key={session.session_id}>
           <span>{zh?"已归档 · 仅供查阅":"Archived · Read only"}</span>
           <TopicStatusAction session={session} lang={lang}/>

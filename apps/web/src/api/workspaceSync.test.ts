@@ -78,3 +78,23 @@ it("promotes a first receipt once and never overwrites a later durable snapshot"
  const latest={...promoted,sessions:promoted.sessions.map(s=>s.session_id===session.session_id?{...s,messages:[message,{...message,message_id:"next"}]}:s)};
  expect(mergeChatReceipt(latest,session,message)).toBe(latest);
 });
+
+it("conversation order keeps a newer session after an old receipt, full refresh or delta",()=>{
+ const state=previewSeed(),row={...state.sessions[0],revision:42,active_turn_id:null};
+ const old={...row,revision:40,status:"running" as const,active_turn_id:"old",updated_at:"2099-01-01T00:00:00Z"};
+ state.sessions=[row];
+ expect(mergeChatReceipt(state,old)).toBe(state);
+ expect(mergeMessageChanges(row,old,[])).toBe(row);
+ expect(reconcileWorkspace(state,{...state,sessions:[old]})).toBe(state);
+ expect(reconcileWorkspace(state,{...state,sessions:[]} ).sessions).toEqual([]);
+});
+
+it("conversation order keeps edits and tombstones inside a historical window without splicing in the tail",()=>{
+ const base=previewSeed().sessions.find(s=>s.messages.length)!;
+ const [card,removed,latest,future]=["card","removed","latest","future"].map(message_id=>({...base.messages[0],message_id}));
+ const current={...base,messages:[latest],historyFocus:{messages:[card,removed],after:"p38"}};
+ const edit={...card,content:"changed"};
+ const next=mergeMessageChanges(current,{...base,messages:[edit,future]},["card","removed","future"]);
+ expect(next.historyFocus).toEqual({messages:[edit],after:"p38"});
+ expect(next.messages).toEqual([latest,future]);
+});

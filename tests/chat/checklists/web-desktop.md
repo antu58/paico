@@ -92,3 +92,6 @@
 
 - [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦只加深边色，两态均无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 读取服务端默认艾拉照片，比较静止、另一话题执行、恢复静止三帧，核对同一 3D 形象。
+
+- [自动] `npm --prefix apps/web test -- chatStreams.test.ts workspaceSync.test.ts remote.test.ts BotView.test.tsx -t 'conversation order'` 覆盖乱序重连、未见过的旧轮、后到的发送与已读回执、后台任务与前台等待并行。用原消息标识直接打开上下文，前后翻页并回到最新。旧窗口不能清掉新消息未读，也不允许把未加载区间伪装成连续对话。
+- [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh order`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en order` 用本地合成接口插入从未见过的旧轮、首字计时和跨页引用。原文高亮尚未结束时收到终答再点回到最新，不可又跳回旧页。已读仅提交实际显示的版本。

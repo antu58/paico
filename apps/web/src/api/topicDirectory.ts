@@ -250,8 +250,11 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     if(!row){sessions.set(id,topic);continue;}
     if(row.bot_id!==topic.bot_id || row.connector_kind || row.connector_id || row.external_chat_id ||
        (row.is_main!=null && row.is_main!==topic.is_main))continue;
-    const newer=Date.parse(row.updated_at)>Date.parse(topic.updated_at);
-    sessions.set(id,{...row,is_main:topic.is_main,topic_status:topic.topic_status,closed_at:topic.closed_at,title:newer?row.title:topic.title});
+    const newer=row.revision!==undefined ? row.revision>(topic.revision??0) : Date.parse(row.updated_at)>Date.parse(topic.updated_at);
+    const updated=newer && row.revision!==undefined && row.closed_at!==undefined;
+    const topic_status=updated && !topic.is_main ? (row.closed_at?"archived":"active") : topic.topic_status;
+    sessions.set(id,{...row,is_main:topic.is_main,topic_status,closed_at:updated?row.closed_at:topic.closed_at,
+      title:newer?row.title:topic.title});
   }
   if(directory.resolutions.size)for(const [id,s] of sessions){
     if(s.is_main)sessions.set(id,{...s,messages:s.messages.map(m=>{

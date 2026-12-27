@@ -33,7 +33,7 @@ it("shows the approval scope in both languages and waits for a live notification
   expect(render(true,false,"en").body.textContent).toContain("Claude Code · Delete skill");
 });
 
-it("attributes pure worker cards to the current Pai, renders mixed historical messages and keeps cancellation only in the activity bar", () => {
+it("conversation order attributes pure worker cards to the current Pai, renders mixed historical messages and keeps cancellation only in the activity bar", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const state = previewSeed();
   const bot = state.bots[0];
@@ -98,7 +98,7 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   expect(row("attached").querySelector(".message-attachments + .message-time > time")).not.toBeNull();
   expect(row("question").querySelector(".question-card + .message-time > time")).not.toBeNull();
   expect(row("collaboration").querySelector(".collaboration-card + .message-time > time")).not.toBeNull();
-  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .message-content .worker-card + .message-time > time")).toHaveLength(1);
+  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .message-content .worker-card + .message-time > time")).toHaveLength(0);
   for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
     const times = row(id).querySelectorAll("time");
     expect(times).toHaveLength(1);

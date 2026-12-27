@@ -217,7 +217,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
       return {
         ...s,
         sessions: s.sessions.map((x) =>
-          x.session_id === a.session_id
+          x.session_id === a.session_id && (a.through_revision===undefined || a.through_revision===x.revision)
             ? {
                 ...x,
                 unread_count: 0,

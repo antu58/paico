@@ -104,6 +104,10 @@ export type RuntimeActivity = {
   queued_messages: number;
 };
 export type Session = ChatDefaults & {
+  revision?: number;
+  turn_revision?: number;
+  // Historical pages are separate from the live tail until the reader returns.
+  historyFocus?: {messages: Message[]; before?: string; after?: string};
   is_main?: boolean;
   topic_status?: "active" | "archived" | null;
   user_id?: string;
@@ -154,6 +158,8 @@ export type TopicSplit = {
 export type TopicContext = {source_session_id:string; proposal_id:string; context_summary:string};
 export type TopicMessage = {source_session_id:string; source_bot_id:string; ask:boolean; conclusion?:string | null};
 export type Message = {
+  position?: number;
+  thinking_ms?: number;
   topic_split?: TopicSplit | null;
   topic_context?: TopicContext | null;
   topic_message?: TopicMessage | null;
@@ -408,7 +414,7 @@ export type Action =
   | { type: "bot.delete"; bot_id: string }
   | { type: "session.create"; session: Session }
   | { type: "session.close"; session_id: string }
-  | { type: "session.read"; session_id: string }
+  | { type: "session.read"; session_id: string; through_revision?: number }
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
@@ -453,8 +459,18 @@ export type SendMessage = ({
   delivery?: "queue" | "interrupt" | "enqueue";
   onAccepted?: (message: Message, session: Session) => void;
 };
-export type WorkspaceSyncOptions = { canCommit?:()=>boolean; receiptBot?:string; admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; historyId?: string; history?: { id: string; before?: string; through?: string } };
-export type ActiveChatStream = { session_id: string; bot_id: string; turn_id: string; seq: number; text: string };
+export type WorkspaceSyncOptions = { canCommit?:()=>boolean; receiptBot?:string; admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; historyId?: string; history?: { id: string; before?: string; after?: string; through?: string; latest?: boolean } };
+export type ActiveChatStream = {
+  session_id: string;
+  bot_id: string;
+  turn_id: string;
+  turn_revision?: number;
+  seq: number;
+  text: string;
+  started_at?: string;
+  waiting_ms?: number;
+  thinking_ms?: number;
+};
 export type RunnerStartup = "pending" | "ready" | "failed";
 
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {

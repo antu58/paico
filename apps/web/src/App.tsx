@@ -249,7 +249,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   },[state?.account?.user_id,state?.offline,desktopAuthState.status]);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
+  const [readingEarlier,setReadingEarlier] = useState<string>();
+  const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string; standalone?:boolean}>();
   const [chatTask,setChatTask]=useState<string>();
   const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setSearchOpen(true);};
   useEffect(() => {
@@ -712,7 +713,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const current=next.get(parsed.session_id);
         const prior=previous.get(parsed.session_id);
         if(current?.ended && !prior?.ended && current.endStatus==="failed")report("failure");
-        if(current?.gap||(current&&current.turn_id!==parsed.turn_id&&!current.retired?.includes(parsed.turn_id)&&!parsed.ended))restoreStreams();
+        if(current?.gap && !prior?.gap || (current && !current.turn_revision && current.turn_id!==parsed.turn_id &&
+          !current.retired?.includes(parsed.turn_id) && !parsed.ended))restoreStreams();
         if(event.type==="chat.stream.end"||(next!==previous&&(event.type==="chat.stream.start"||previous.get(parsed.session_id)?.turn_id!==parsed.turn_id))){
           sessionIds.add(parsed.session_id);schedule();
         }
@@ -854,6 +856,23 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const message=lang==="zh"?"网络暂不可用，请在连接恢复后重试。":"Network unavailable. Try again when connected.";
       if(onError)onError(message);else noticeError(message);
       return false;
+    }
+    // Acknowledging what was on screen must not lock out a stop, approval
+    // or send. Apply only this chat, and only if it has not changed since.
+    if(action.type==="session.read" && action.through_revision!==undefined){
+      const epoch=authEpoch.current;
+      try {
+        const next=await api.mutate(action);
+        const row=next.sessions.find(s=>s.session_id===action.session_id);
+        if(!row || epoch!==authEpoch.current)return false;
+        setState(prev=>!prev || prev.account?.user_id!==next.account?.user_id ? prev : {...prev,
+          sessions:prev.sessions.map(s=>s.session_id===row.session_id && s.bot_id===row.bot_id &&
+            s.revision===action.through_revision ? row : s)});
+        return true;
+      } catch(error) {
+        if(epoch===authEpoch.current)onError?.(cleanClientError(error,lang));
+        return false;
+      }
     }
     if (mutationLock.current) {
       if (action.type !== "session.read") (onError ?? noticeError)(lang === "zh" ? "上一项操作尚未完成，请重试。" : "Another operation is in progress. Try again.");
@@ -1060,12 +1079,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     });
   const allSessions=topics.sessions.map(s=>{
     const active = visibleChat(liveChats, s) ?? localTurns.pending(s.session_id);
+    // A receipt refresh and the workers list can land in either order.
+    // A server activity snapshot has already reconciled both for this session.
+    if(s.runtime_activity)return active ? {...s,replying:true,status:"running" as const} : s;
     const waiting = waitingCollaborations.has(s.session_id);
     const background = backgroundSessions.has(s.session_id) || sessionWorkers(s, state?.workers || []).some(w => isActiveWorker(w.status));
     const unread = s.unread_count > 0 && (latestReceipts.get(s.session_id) ?? 0) > (s.last_read_at ? Date.parse(s.last_read_at) : 0);
     if (!waiting && !background && !active && !unread) return s;
     return {...s, collaboration_needs_you: waiting, collaboration_unread: unread, background_running: background,
-      ...(active ? {replying: true, status: "running" as const, last_message_at: Date.parse(active.startedAt)>Date.parse(s.last_message_at)?active.startedAt:s.last_message_at} : {})};
+      ...(active ? {replying: true, status: "running" as const} : {})};
   });
   const sessions = recentSessions(allSessions.filter(s => s.bot_id === bot?.bot_id));
   const draftPreviews=drafts.previews();
@@ -1094,21 +1116,30 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const settingUp=!!bot?.setup_status && bot.setup_status!=="ready";
   const yieldSidebar = !mobile && compactChat && panel && !!bot && !settingUp;
   const sidebarOpen = sidebarPinned && !yieldSidebar;
-  const session = settingUp ? undefined : sessionId === null ? main : selectedSession??draftSession;
-  const loadHistory = async (id:string, before?:string, through?:string) => {
+  const tail = settingUp ? undefined : sessionId === null ? main : selectedSession??draftSession;
+  const session = tail?.historyFocus
+    ? {...tail,messages:tail.historyFocus.messages,next_before_cursor:tail.historyFocus.before,history_pending:false}
+    : tail;
+  const inHistory = !!session && (!!session.historyFocus || session.history_pending || readingEarlier===session.session_id);
+  const loadHistory = async (history:NonNullable<import("./api/models").WorkspaceSyncOptions["history"]>) => {
+    if(history.latest)setMessageJump(undefined);
     if(!api.sync)return;
     const epoch=authEpoch.current;
     try {
-      const next=await api.sync({history:{id,before,through}});
+      const next=await api.sync({history});
       if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,next));
-    } catch(error) { if(epoch===authEpoch.current)noticeError(cleanClientError(error,lang)); }
+    } catch(error) {
+      if(epoch!==authEpoch.current)return;
+      if(history.through)setMessageJump(current=>current?.sessionId===history.id && current.messageId===history.through ? undefined : current);
+      noticeError(cleanClientError(error,lang));
+    }
   };
   useEffect(()=>{
     if(page!=="bots" || !session)return;
-    if(session.history_pending)void loadHistory(session.session_id);
-    else if(messageJump?.sessionId===session.session_id && session.next_before_cursor &&
-      !session.messages.some(m=>m.message_id===messageJump.messageId))
-      void loadHistory(session.session_id,session.next_before_cursor,messageJump.messageId);
+    const id=session.session_id;
+    if(messageJump?.sessionId===id && !messageJump.standalone && !session.messages.some(m=>m.message_id===messageJump.messageId))
+      void loadHistory({id,through:messageJump.messageId});
+    else if(session.history_pending)void loadHistory({id});
   },[page,session?.session_id,session?.history_pending,messageJump]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))
@@ -1117,7 +1148,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   // Durable transcript rows win over optimistic display immediately, not
   // when the potentially long-running original synchronous POST returns.
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
-  const outbox = session ? localTurns.visible(session) : [];
+  const outbox = session && !session.historyFocus ? localTurns.visible(session) : [];
   const visibleStream = conversationReply(liveChats, session);
   const titleTabs = main?[main]:[];
   for(const id of topics.tabIds){
@@ -1146,7 +1177,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => {
     if (
       !session ||
-      !session.unread_count ||
+      !session.unread_count || inHistory || chatTask || searchTask ||
       page !== "bots" ||
       drawer || searchOpen || railCovered || (mobile && panel) ||
       !documentVisible ||
@@ -1157,7 +1188,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       if (cancelled) return;
-      if (mutationLock.current) {
+      if (session.revision===undefined && mutationLock.current) {
         timer = setTimeout(read, 150);
         return;
       }
@@ -1165,6 +1196,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         !(await mutate({
           type: "session.read",
           session_id: session.session_id,
+          ...(session.revision===undefined ? {} : {through_revision:session.revision}),
         })) &&
         !cancelled
       )
@@ -1178,7 +1210,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
   }, [
     session?.session_id,
-    session?.unread_count,
+    session?.unread_count, session?.revision, inHistory, chatTask, searchTask,
     session?.last_message_at,
     page,
     drawer, searchOpen, railCovered, mobile, panel,
@@ -1245,8 +1277,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if (api.sync) {
       const id=hit.item.session_id, row=next.sessions.find(s=>s.session_id===id);
       const through=hit.group==="messages"?hit.item.message_id:undefined;
-      if(row?.history_pending || (through && row?.next_before_cursor && !row.messages.some(m=>m.message_id===through)))
-        next=await api.sync({history:{id,before:row.history_pending?undefined:row.next_before_cursor,through},signal});
+      if(row && (row.history_pending || through && !(row.historyFocus?.messages??row.messages).some(m=>m.message_id===through)))
+        next=await api.sync({history:{id,through},signal});
     }
     signal.throwIfAborted();
     if (epoch !== authEpoch.current || account !== workspaceRef.current?.account?.user_id || account !== next.account?.user_id)
@@ -1256,13 +1288,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const item = hit.item;
     const original = next.sessions.find(s => s.session_id === item.session_id && s.bot_id === item.bot_id && !s.deleting_at);
     if (!original || !next.bots.some(b => b.bot_id === item.bot_id && !b.deleting_at) ||
-        (hit.group === "messages" && !original.messages.some(m => m.message_id === hit.item.message_id)))
+        (hit.group === "messages" && !(original.historyFocus?.messages??original.messages).some(m => m.message_id === hit.item.message_id)))
       throw new RemoteRequestError("Missing chat or message", 404);
     selectSession(item.session_id, item.bot_id);
     if(mobile)chatBack.current="search";
     if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
   }
-  const viewedSession = page === "bots" && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
+  const viewedSession = page === "bots" && !inHistory && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
   useEffect(()=>displayChat(viewedSession),[viewedSession,state?.account?.user_id]);
@@ -1294,11 +1326,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const jump=(sessions:Workspace["sessions"])=>{
       const messages=sessions.find(s=>s.session_id===id)?.messages??[];
       const match=activity&&messages.find(m=>m.task_card?.id===activity.id||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
-      const time=Date.parse(activity?.updated_at??"");
-      const nearby=Number.isFinite(time)&&!activity?.message_id&&!match
-        ? messages.filter(m=>m.created_at).sort((a,b)=>Math.abs(Date.parse(a.created_at)-time)-Math.abs(Date.parse(b.created_at)-time))[0]
-        : undefined;
-      const messageId=activity?.message_id||match?.message_id||nearby?.message_id||activity?.id;
+      const messageId=activity?.message_id||match?.message_id;
       setChatTask(undefined);
       setSearchTask(undefined);
       if(page!=="bots"||session?.session_id!==id) selectSession(id,owner);
@@ -1433,6 +1461,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     localFiles: LocalFileRef[] = [],
   ) {
     if (!bot || !session || state?.offline) return false;
+    if(session.historyFocus)void loadHistory({id:session.session_id,latest:true});
     return sendTo({bot,session,draft:draftSession?activeDraft:undefined},content,agent_id,dispatch,attachments,delivery,localFiles);
   }
   async function sendTo(
@@ -1881,18 +1910,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               const order=state.collaborations?.find(c=>c.id===id);
               const source=session;
               if(order&&!order.origin_message_id&&!source?.messages.some(m=>m.question_card?.collaboration?.id===id)) selectSession(order.target_session_id);
+              else if(!order && !session.messages.some(m=>m.task_card?.id===id))
+                setMessageJump({sessionId:session.session_id,messageId:id,standalone:true});
               else void openTaskChat(session.bot_id,session.session_id,{id,message_id:order?.origin_message_id});
             }
           }}
           messageJump={searchOpen ? undefined : messageJump}
-          earlier={loadHistory}
-          jumpToMessage={async messageId=>{
-            if(!session)return;
-            const id=session.session_id;
-            if(session.next_before_cursor&&!session.messages.some(m=>m.message_id===messageId))
-              await loadHistory(id,session.next_before_cursor,messageId);
-            setMessageJump({sessionId:id,messageId});
-          }}
+          loadHistory={loadHistory}
+          readingEarlier={setReadingEarlier}
+          jumpToMessage={messageId=>session && setMessageJump({sessionId:session.session_id,messageId})}
           finishMessageJump={jump => setMessageJump(current => current === jump ? undefined : current)}
           openNode={(id) => select("nodes", id)}
           panel={panel}

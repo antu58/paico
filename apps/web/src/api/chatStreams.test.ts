@@ -120,3 +120,43 @@ it("keeps public steps separate without restarting thinking or ending the live t
   expect(conversationReply(final,chat)?.reply).toBe("final");
   expect(chatMessages([...steps,{...steps[0],message_id:"done",content:"final",activity_turn_id:undefined,turn_id:"turn"}]).map(m=>m.content)).toEqual(["one","two","final"]);
 });
+
+describe("conversation order",()=>{
+  const current={...session,revision:25,turn_revision:22};
+  const start=piece("start",0,{turn_revision:22,started_at:startedAt});
+  const fresh=applyStreamEvent(new Map(),start);
+  it("discards previously unseen turns even with newer delivery dates, and never crosses Pais",()=>{
+    const next=applyStreamEvent(fresh,piece("delta",1,{turn_revision:22,delta:"current",thinking_ms:5140}));
+    for(const extra of [{turn_revision:19},{turn_revision:22},{turn_revision:23,bot_id:"other"},{turn_revision:-1},{}]){
+      expect(applyStreamEvent(next,{...piece("start",0,extra,"older"),occurred_at:"2030-01-01T00:00:00Z"})).toBe(next);
+    }
+    const late={bot_id:"b",session_id:"s",turn_id:"old",turn_revision:4,seq:22,text:"wrong"};
+    expect(applyActiveStreams(next,next,[late],startedAt)).toBe(next);
+    expect(visibleChat(next,current)).toMatchObject({text:"current",thinking_ms:5140});
+    expect(visibleChat(next,{...current,bot_id:"other"})).toBeUndefined();
+    const stale={...current,turn_revision:20,active_turn_id:"old"};
+    expect(settleLiveChats(next,next,{...workspace,sessions:[stale]})).toBe(next);
+    const finished={...current,active_turn_id:null};
+    expect(visibleChat(next,finished)).toBeUndefined();
+    expect(settleLiveChats(next,new Map(),{...workspace,sessions:[finished]}).get("s")?.closed).toBe(true);
+  });
+  it("uses a server sample on reconnect and only retires waiting for work from this turn",()=>{
+    const snapshot={bot_id:"b",session_id:"s",turn_id:"turn",turn_revision:22,seq:0,text:"",started_at:startedAt,waiting_ms:4700};
+    const restored=applyActiveStreams(new Map(),new Map(),[snapshot],startedAt);
+    const workers=[{...workspace.workers[0],session_id:"s",status:"running" as const}];
+    const chat=settleLiveChats(restored,restored,{...workspace,workers,sessions:[current]});
+    const since=conversationReply(chat,current)?.thinkingSince;
+    expect(performance.now()-since!).toBeGreaterThanOrEqual(4700);
+    expect(conversationReply(new Map(),current)).toBeUndefined();
+    const next=applyStreamEvent(chat,piece("delta",1,{delta:"answer",turn_revision:22,thinking_ms:5120}));
+    expect(conversationReply(next,current)).toMatchObject({thinkingMs:5120,reply:"answer"});
+    const blank=applyStreamEvent(next,piece("snapshot",2,{text:"",turn_revision:22}));
+    expect(conversationReply(blank,current)).toMatchObject({showedBody:true,thinkingMs:5120});
+  });
+  it("orders committed messages by session position, including background replies",()=>{
+    const old={message_id:"old",created_at:startedAt,position:3,role:"user" as const,content:"A"};
+    const next={...old,message_id:"next",position:6,content:"B"};
+    const receipt={...old,role:"assistant" as const,position:7,message_id:"receipt",content:"done"};
+    expect(chatMessages([receipt,next,old]).map(m=>m.message_id)).toEqual(["old","next","receipt"]);
+  });
+});
