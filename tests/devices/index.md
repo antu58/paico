@@ -2,7 +2,7 @@
 
 `go test -race -count=1 ./server ./node-runner -run '^Test(671FailureReceipt|WorkerFailureFacts|WorkerCodexDeliveryEvidence|WorkerPermissionBoundary|WorkerPermissionLifecycle|PermissionStopsWithTool|WorkerDecisionConversationLifecycle)$'` 在隔离 PostgreSQL 和本地设备回放。`TestWorkerCodexDeliveryEvidence`、`TestWorkerPermissionBoundary`、`TestWorkerDecisionConversationLifecycle` 验证无关警告不改成功、失败进程不留待批卡，原生批准须绑定有效期内的原进程、原请求和原连接。
 
-托管粘贴文本的分段读取见[共通清单](checklist.md)。
+接单开关按 [iPhone 和 iPad 用例](checklists/ios.md) 核对深浅色切换。托管粘贴文本的分段读取见[共通清单](checklist.md)。
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 

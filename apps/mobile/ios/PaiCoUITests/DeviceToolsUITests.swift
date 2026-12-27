@@ -54,7 +54,7 @@ final class DeviceToolsUITests: XCTestCase {
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch.tap()
+            (phone ? app.tabBars.buttons["设备"] : app.buttons["skiff-rail-nodes"]).firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].tap()
             let toggle = app.switches["device-accept-work"]
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))

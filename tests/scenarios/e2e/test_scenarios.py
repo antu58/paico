@@ -14,12 +14,18 @@ from contracts import checks, summarize
 from catalog import CASES, DAILY, NEED_HISTORY, discover
 from cases import canvas, failure_notice, job_result, model, pending_archive, streaming, thinking
 from browser import projection
+from waiting import sample
 from daily.s16_managed import chain, seal_choice
 from sandbox import PREFIX, Sandbox, Unsafe, authorize, compare, device_settings, keyed
 from shared.api_common import Blocked, Check, Partial, require, uid
 
 
 class Selection(unittest.TestCase):
+    def test_background_worker_keeps_redacted_text_field(self):
+        view, _ = sample(True)
+        worker, = view['workspace']['workers']
+        self.assertEqual(worker['task'], '')
+
     def test_no_ref_expressions_or_remote_inputs_for_trial_merge(self):
         with patch('contracts.output') as run, contextlib.redirect_stderr(io.StringIO()):
             for candidate in ('HEAD', '../branch', 'abc', 'f' * 41, 'HEAD~1', 'a1234567:server'):

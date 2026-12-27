@@ -39,7 +39,8 @@ def view_data(bot, name, sid, sessions, workers, tasks, streams):
     workspace['bots'][0].update(id=bot, name=name, kind='member')
     workspace['nodes'][0]['host_bot_ids'] = [bot]
     workspace['onboarding'].update(first_bot_id=bot, first_session_id=next(s['id'] for s in sessions if s['is_main']))
-    workspace.update(sessions=sessions, workers=workers, tasks=tasks, skills=[], collaborations=[],
+    workspace.update(sessions=sessions, workers=[dict(w, task='') for w in workers],
+                     tasks=tasks, skills=[], collaborations=[],
                      schedules=[], notifications=[], capabilities={'canvas': 1}, show_onboarding_guide=False)
     return dict(workspace=workspace, sid=sid, streams=streams)
 
