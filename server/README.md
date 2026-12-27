@@ -147,10 +147,10 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
 | GET /bots；GET /bots/{id} | 独立派派：`id,user_id,host_node_id,host_epoch,kind,role_type,name,summary,persona,avatar,avatar_file_id,avatar_filename,deleted_at`；`kind=secretary` 标识首派 |
-| POST /bots | 提交 `{name,purpose,host_node_id,idempotency_key,avatar?}`；201 Bot（setup_status=initializing），同键同内容 200；冲突、node_offline、host_not_ready 为 409 |
+| POST /bots | 提交 `{name,purpose,host_node_id,idempotency_key,avatar?,temporary?}`。仅创建时可传布尔值 `temporary`，默认 false。201 Bot（setup_status=initializing），同键同内容 200，更换保留策略、node_offline、host_not_ready 为 409 |
 | POST /bots/{id}/retry-setup | 仅 failed 原地重试，202 Bot。通过 bot.updated 回读 setup_status、setup_error、description、description_zh、description_en、mcp_server_ids |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
-| DELETE /bots/{id} | 204；含首派和最后一位，宿主离线则重连补清目录；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
+| DELETE /bots/{id} | 204，含首派和最后一位。宿主离线则重连补清目录。存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST。未完成任务须先完成或取消，否则 409。删除会话后普通派派保留历史，仅创建时指定 `temporary:true` 的派派一并清除所属已结束任务和动态，编号不复用。 |
 | GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
 `bots.kind` 仅有 `secretary`（首派）和 `member`（普通派派）。
@@ -377,6 +377,8 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 [消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。主人工作台直发可用 `resources.canvas` 提交标题和自包含 HTML，在当前对话直接预览。回执仅含 `message_id` 和 `rev`，改稿用它们指定原消息和 `expected_version`。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，仅主人工作台直发和有效的主人设备回执可用。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
 
 文件每批同源 1–10 个，视频与 PDF 引用每个 ≤512 MiB，其余引用及传输每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。
+
+主人在同一话题直接改稿时，`previous_canvases` 只提供上一轮已完成的 HTML 作品编号、当前版本和读取动作。`context.read` 按这些编号分段读取，经脱敏的正文标为不可信数据，不进入会话历史或搜索。每段重验当前版本，已换版、其他话题、敏感输入和设备文件不在此范围内。
 
 **隔离接口回归**（仓库根目录，Go 1.26 及模块缓存、Node 22.12+、本地 Docker 缓存 `postgres:16-alpine`）：
 

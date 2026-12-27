@@ -11,6 +11,8 @@
 
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
 
+- [自动] `TestPaiBootstrapAndCleanup/TemporaryHistory` 在隔离库用创建请求明确区分临时和普通派派，拒绝同键切换保留策略、非法标记和带在途任务的删除。临时对象删除后查不到已完成、已取消任务和对应动态，普通派派删除后仍可查到原任务与动态。
+
 - [自动] `TestWorkerDomainFactAndReceipt`、`TestToolIntentReclaimAndIndependentCalls`、`TestReferenceReceiptProjection`、`TestBotCollaborationBackgroundPoolAndScopedWake` 验证重复投递不增回执，完整原件保留，普通结论在窗口结束后按序一次发布。
 - [自动] `Test653ScheduleConclusion` 定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。
 - [自动] `TestOutputImportance` 核验同文案下任务进度、普通失败、有验收条件的进行中或受阻任务失败与结项，`TestOutputScheduleBlock` 核对一次性定时执行受阻的实际消息数、任务状态和提醒数。
@@ -73,6 +75,8 @@
 - [自动] `TestHostLongPaiReport` 仅脚本化推理端，真实宿主适配器读取跨派引用最后一页，核对回执携带末尾证据。
 
 ## 协作话题
+
+- [自动] `TestPaiReceiptOwnerExchange` 主人指定简报范围再交给另一派核对，交接前后各插一句。接收派只见委托，原派处理回执时只读到这轮主人的要求和标为不可信的回执，不串前后轮次、不恢复敏感轮次，不增加工具权限。
 
 - [自动] `TestTopicsCollaboration` 主会话派工后双方各见自己的话题，原卡与回执保持原路。同任务追发不复制话题，忙时拒绝归档，接收方归档后拒绝追发，激活后可继续。
 - [自动] `TestTaskHandoff` 与 `TestCollaborationExpectReplyFollowUpAndIntent` 交接保留任务与权限边界，同操作重试只落一张卡。

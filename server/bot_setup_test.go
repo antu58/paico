@@ -17,6 +17,7 @@ import (
 )
 
 func TestPaiBootstrapAndCleanup(t *testing.T) {
+	t.Setenv("MEMORY_UPKEEP_ENABLED", "false") // This host accepts only setup turns.
 	f := newAgentProbeFixture(t)
 	ctx, p, a := t.Context(), f.p, f.a
 	root := t.TempDir()
@@ -196,4 +197,35 @@ func TestPaiBootstrapAndCleanup(t *testing.T) {
 	if exists(ctx, a.db, "SELECT FROM bot_skills WHERE bot_id=$1 UNION ALL SELECT FROM skills WHERE user_id=$2 AND recommended_skill_id=$3", empty, p.UserID, recommended) {
 		t.Fatal("empty personal catalog must not install or mount skills, including on restart")
 	}
+	t.Run("TemporaryHistory", func(t *testing.T) {
+		add := func(bot, status string) string {
+			session := a.createChatSession(ctx, a.db, p, bot, "draft")
+			key := id()
+			exec(ctx, a.db, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'draft',$5)", p.UserID, key, bot, session, status)
+			return key
+		}
+		ordinary := add(empty, "done")
+		const request = `{"name":"Paper boat","host_node_id":"desk","purpose":"Translate","idempotency_key":"boat","temporary":true}`
+		call("POST", "/bots", "create_bots", strings.Replace(request, "true", `"true"`, 1), 400)
+		temp := call("POST", "/bots", "create_bots", request, 201)["id"].(string)
+		if replay := call("POST", "/bots", "create_bots", request, 200); replay["id"] != temp || replay["temporary"] != true {
+			t.Fatal("temporary setup retry lost its retention policy")
+		}
+		call("POST", "/bots", "create_bots", strings.Replace(request, "true", "false", 1), 409)
+		call("PATCH", "/bots/"+empty, "update_bots", `{"temporary":true}`, 400)
+		call("PATCH", "/bots/"+temp, "update_bots", `{"temporary":false}`, 400)
+		queueEventually(t, func() bool { return exists(ctx, a.db, "SELECT FROM bots WHERE id=$1 AND setup_status='ready'", temp) })
+		active, done := add(temp, "doing"), add(temp, "done")
+		call("DELETE", "/bots/"+temp, "delete_bots", "", 409)
+		changed(ctx, a.db, "UPDATE items SET status='canceled' WHERE id=$1", active)
+		call("DELETE", "/bots/"+temp, "delete_bots", "", 204)
+		call("DELETE", "/bots/"+empty, "delete_bots", "", 204)
+		for _, key := range []string{active, done, ordinary} {
+			keep := key == ordinary
+			if exists(ctx, a.db, "SELECT FROM items WHERE id=$1", key) != keep ||
+				exists(ctx, a.db, "SELECT FROM task_events WHERE task_id=$1", key) != keep {
+				t.Fatal("wrong history retention")
+			}
+		}
+	})
 }

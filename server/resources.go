@@ -21,7 +21,8 @@ func (a *app) me(w http.ResponseWriter, r *http.Request) {
 
 const botMCP = `COALESCE((SELECT json_agg(m.id ORDER BY m.id) FROM bot_mcp_servers bm JOIN mcp_servers m ON (m.user_id,m.id)=(bm.user_id,bm.server_id) WHERE bm.user_id=x.user_id AND bm.bot_id=x.id AND m.enabled),'[]') AS mcp_server_ids`
 const botColumns = botMCP + `,x.setup_status,x.setup_error,x.summary AS description,x.description_zh,x.description_en,x.host_node_id,x.host_epoch,x.memory_updated_at,NULL AS chat,x.chat_engine,x.chat_provider,x.chat_model,x.chat_thinking,x.chat_speed,x.user_id,x.id,x.kind,x.role_type,x.name,x.persona,x.avatar,x.avatar_file_id,x.avatar_filename,
- x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at`
+ x.last_node_id,x.deleted_at,x.last_engine,x.summary,x.deleting_at,` + temporaryPaiSQL + ` AS temporary`
+const temporaryPaiSQL = `coalesce(starts_with(x.setup_hash,'` + temporarySetup + `'),false)`
 const botSelect = "SELECT " + botColumns + " FROM bots x WHERE x.user_id=$1"
 const skillSelect = `SELECT s.user_id,s.id AS skill_id,s.id,s.name,s.description,s.scope,s.builtin,s.builtin_mountable,s.recommended_roles,s.tags,s.recommended_skill_id,v.version,v.content_hash,v.source_type,v.source_ref,v.references_manifest AS references,jsonb_array_length(v.references_manifest) AS reference_count,v.created_at FROM skills s JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true WHERE s.user_id=$1 AND s.deleted_at IS NULL AND (NOT s.builtin OR s.builtin_mountable)`
 
@@ -132,6 +133,7 @@ func validateThinking(v string) {
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))
 	if t == "bots" {
+		require(i["temporary"] == nil, 400, "retention cannot be changed")
 		if i["host_node_id"] != nil || i["host_epoch"] != nil {
 			panic(hostError{"HOST_MOVE_REQUIRED", "", false})
 		}
@@ -161,7 +163,13 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	// Preserve history when deleting a pre-watermark Pai, not a failed setup.
 	exec(ctx, t, `UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete
 		AND EXISTS (SELECT FROM bots WHERE user_id=$1 AND id=$2 AND setup_status='ready')`, user, bot)
-	changed(ctx, t, "DELETE FROM bots WHERE user_id=$1 AND id=$2", user, bot)
+	var temporary bool
+	must(t.QueryRowContext(ctx, "DELETE FROM bots x WHERE user_id=$1 AND id=$2 RETURNING "+temporaryPaiSQL, user, bot).Scan(&temporary))
+	if temporary {
+		// Delete after session cascades have released the task cards. Keep
+		// ordinary history and never rewind the global task number sequence.
+		exec(ctx, t, "DELETE FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN ('done','canceled')", user, bot)
+	}
 }
 
 // The account lock fences dispatch and attachment uploads throughout deletion.

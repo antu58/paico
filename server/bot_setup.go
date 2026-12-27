@@ -13,6 +13,10 @@ import (
 	"github.com/lib/pq"
 )
 
+// The setup fingerprint is immutable. Its domain binds retention to the
+// original owner request, including retries. Legacy fingerprints are bare hex.
+const temporarySetup = "temporary:"
+
 func (a *app) retrySetup(w http.ResponseWriter, r *http.Request) {
 	a.startSetup(w, r, nil, safeID(r.PathValue("id")))
 }
@@ -23,7 +27,7 @@ func (a *app) startSetup(w http.ResponseWriter, r *http.Request, i input, bot st
 	create := bot == ""
 	if create {
 		for k := range i {
-			require(k == "host_node_id" || k == "name" || k == "purpose" || k == "idempotency_key" || k == "avatar", 400, "unsupported field")
+			require(k == "host_node_id" || k == "name" || k == "purpose" || k == "idempotency_key" || k == "avatar" || k == "temporary", 400, "unsupported field")
 		}
 		require(name != "" && len([]rune(name)) <= 60 && strings.IndexFunc(name, unicode.IsControl) < 0 && purpose != "" && len([]rune(purpose)) <= 4096 && !strings.ContainsRune(purpose, 0) && validNode.MatchString(node) && key != "" && len(key) <= 128 && strings.IndexFunc(key, unicode.IsControl) < 0, 400, "invalid name, purpose, host_node_id or idempotency_key")
 		require(i["avatar"] == nil || i.str("avatar") != "", 400, "invalid avatar")
@@ -37,6 +41,9 @@ func (a *app) startSetup(w http.ResponseWriter, r *http.Request, i input, bot st
 		require(a.owner(ctx, t, p), 403, "user access revoked")
 		fingerprint := digest(string(mustJSON([]string{name, purpose, node, i.str("avatar")})))
 		if create {
+			if boolField(i, "temporary", false) {
+				fingerprint = temporarySetup + fingerprint
+			}
 			var saved string
 			err := t.QueryRowContext(ctx, "SELECT id,setup_hash FROM bots WHERE user_id=$1 AND setup_key=$2", p.UserID, key).Scan(&bot, &saved)
 			if err == nil {
