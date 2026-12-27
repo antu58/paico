@@ -165,17 +165,6 @@ internal val linearCardElevation: CardElevation
         defaultElevation = 0.dp, draggedElevation = 0.dp, disabledElevation = 0.dp
     )
 
-internal object LinearSpacing {
-    val xxs = 4.dp
-    val xs = 8.dp
-    val sm = 12.dp
-    val md = 16.dp
-    val lg = 24.dp
-    val xl = 32.dp
-    val xxl = 48.dp
-    val section = 96.dp
-}
-
 internal val linearButtonPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
 
 private fun scheme(dark: Boolean, p: LinearPalette): ColorScheme {

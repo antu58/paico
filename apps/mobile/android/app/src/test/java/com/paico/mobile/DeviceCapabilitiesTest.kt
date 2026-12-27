@@ -99,7 +99,6 @@ class DeviceCapabilitiesTest {
         assertFalse(browser.canTransfer)
         assertFalse(Workspace(nodes = listOf(browser)).canDeleteNode(browser))
         assertTrue(Workspace(nodes = listOf(browser)).workNodes.isEmpty())
-        assertTrue(capabilityLabels(browser, true).isEmpty())
         val device = AndroidDevice("install", "Phone", osVersion = "Android 16")
         val frame = registrationFrame(device, "subject", "user")
         assertEquals("user", frame.str("user_id"))

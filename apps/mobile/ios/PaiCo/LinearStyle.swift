@@ -399,29 +399,6 @@ struct SkiffSecureField: View {
     }
 }
 
-struct SkiffTextEditor: View {
-    @Binding var text: String
-    var minHeight: CGFloat = 110
-    var monospaced: Bool = false
-    var isFocused: Bool = false
-    var fill: Color = SkiffTheme.input
-
-    var body: some View {
-        TextEditor(text: $text)
-            .font(monospaced ? .system(size: 13, design: .monospaced) : .system(size: 14))
-            .foregroundStyle(SkiffTheme.ink)
-            .scrollContentBackground(.hidden)
-            .padding(8)
-            .frame(minHeight: minHeight)
-            .background(fill, in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
-                    .strokeBorder(isFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
 // MARK: - Buttons
 
 struct SkiffPrimaryButtonStyle: ButtonStyle {
@@ -521,29 +498,6 @@ struct SkiffSecondaryButton: View {
             Text(title)
         }
         .buttonStyle(SkiffSecondaryButtonStyle(fullWidth: fullWidth, compact: compact, ghost: ghost))
-    }
-}
-
-struct SkiffIconButton: View {
-    let symbol: String
-    let label: String
-    var active: Bool = false
-    var size: CGFloat = 16
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .medium))
-                .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
-                .frame(width: 32, height: 32)
-                .background(active ? SkiffTheme.selected : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 }
 
