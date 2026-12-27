@@ -42,7 +42,7 @@
 
 ## 动态上下文
 
-- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
+- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查，个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
 
 - [自动] `TestContextSoft`、`TestContextCompaction`：预算 60% 后成功终帧才异步生成无正文候选，下一轮原子换段并且仅一次提示；95% 前不临场硬整理，95% 后直接重建。交接头明确纠偏、约束、待办和缺口。
 - [自动] `TestContextSearch` 和 `TestContextRead`：同一只读入口按关键词翻原话、按返回 ID 与码点位置回读；原话和命中信息不越会话、账号或来源边界。

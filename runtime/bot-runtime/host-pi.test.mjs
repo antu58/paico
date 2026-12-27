@@ -93,8 +93,12 @@ test('Pi exposes the optional cwd only for device dispatch',t=>{
     const r=spawnSync(process.execPath,[adapter],opts);
     assert.equal(r.status,0,r.stdout);
     const {text}=JSON.parse(r.stdout.split('\n')[0]);
-    if(tool==='dispatch_worker')assert.match(text,/optional.*cwd.*not a read boundary.*thinking.*max/i);
-    else assert.equal(text,'none');
+    if (tool === 'dispatch_worker') {
+      assert.match(text, /optional.*cwd.*not a read boundary/i);
+      assert.match(text, /thinking.*only this job.*level advertised for this source and model.*no fallback/i);
+    } else {
+      assert.equal(text, 'none');
+    }
   }
 });
 
