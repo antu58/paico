@@ -27,7 +27,7 @@ python3 tests/run.py tests/scenarios/e2e/verify.py --release --live --temporary
 
 ## 真机上又遇见一道必考题
 
-1. 把用户遇到的问题改写成纸舟馆的例子，不带原名、地址、账号或原文。普通多轮问答只需复制 [S24](e2e/daily/s24_once.json)，同目录改为 `s25_example.json` 等新编号。修改题名、话题、提问及必须出现和不得出现的内容。话题同名就继续对话，改名就另开，`{常用}` 和 `{临时}` 在每次运行时换成不同的合成标记。`回复全文` 和 `回复要有` 二选一，逐轮搭配 `回复不能有`。第二轮起可写 `"记忆不变": true`，同时比较正文摘要、版本和实际变更消息。每轮检查没有额外任务、卡片、派工或协作。
+1. 把用户遇到的问题改写成纸舟馆的例子，不带原名、地址、账号或原文。普通多轮问答只需复制 [S24](e2e/daily/s24_once.json)，同目录改为 `s25_example.json` 等新编号。修改题名、话题、提问及必须出现和不得出现的内容。话题同名就继续对话，改名就另开，`{常用}` 和 `{临时}` 在每次运行时换成不同的合成标记。`回复全文` 和 `回复要有` 二选一，逐轮搭配 `回复不能有`。第二轮起可写 `"记忆不变": true`，比较独立话题召回的原约定、最后更新时间和实际变更消息。每轮检查没有额外任务、卡片、派工或协作。
 2. 在仓库根运行 `python3 -B tests/scenarios/e2e/verify.py --all --dry-run`。看到新编号后可用 `--scene S25` 单跑，发版前的 `--all` 也会自动纳入。[登记与校验](e2e/catalog.py)拒绝重号、空断言和错拼字段，新增题默认只允许已授权的专用任务身份。
 3. 需要多派、原卡或实际设备证据时，可参考 [S16 剧本](e2e/daily/s16_managed.py)实现带说明的同步 `run(f)`，用 `f.check(条件, '公开断言名')` 核对结果，并在本页关联脚本。只有过程记录不能通过。需要新设备条件的题放在下述隔离入口，禁止把设备故障带入共享环境。
 
@@ -68,6 +68,8 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 ```
 
 S17–S23 通过[派工与观察](e2e/testdata/paperboat_device_test.go)、[实际执行样本](e2e/testdata/paperboat_peer_test.go)和[停止与接续](e2e/testdata/paperboat_coordination_test.go)验证本次导出的 Core、设备执行程序与队列。需要本机 Unix 进程环境和 Node.js 24，禁用共享设备和宿主模型。S16 的 `--local --web` 仅用已知 HTML 和选择卡验证观察器及 Web 能力，结果单列在 `web_controls`，不填充真实对话的未测阶段。
+
+S24 的[临时改稿](e2e/testdata/paperboat_memory_test.go)用 `--local --scene S24` 检查已提交偏好在本次改稿后保持原样，不代替真实模型对指令的判断。
 
 S16 的[定稿后对照](e2e/testdata/paperboat_managed_test.go)用 `--local --scene managed`。一组由本人直接请求选择封签，另一组由视觉派交开发、开发请视觉复核、逐级回流后向本人提问。两组都在原卡选同一项，重复提交应被拒。先核实结项说明、原卡和回执，再独立查原话题结果和提醒意图。由服务端测试宿主提供固定轮次输入，显式释放分组输出，不计自然推送等待时间。这个对照只定位定稿后的一段，不能替代 S16 的实跑。
 

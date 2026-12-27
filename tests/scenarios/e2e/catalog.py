@@ -1,5 +1,4 @@
 """One daily file adds a required live case. New cases default to dedicated task identities."""
-import hashlib
 import importlib.util
 import inspect
 import json
@@ -45,13 +44,16 @@ def conversation(path):
                     f'第{n}轮没有额外任务、卡片、派工或协作')
             if '回复全文' in row:
                 f.check(answer.splitlines() == row['回复全文'].splitlines(), f'第{n}轮回复全文符合要求')
-            page = f.api.get(f'/bots/{bot}/memory')
-            current = (page['content_hash'], f.api.get('/bots/' + bot)['memory_updated_at'])
-            f.check(hashlib.sha256(page['content'].encode()).hexdigest() == current[0], f'第{n}轮记忆正文可信')
+            saved = f.memory_updated_at(bot)
+            text = ''
+            if any(key.startswith('记忆') for key in template):
+                text = f.recall(bot, '逐字列出我要求长期保留的约定，每行一条，不加编号和解释。没有则答无。')
+                f.check(saved and saved == f.memory_updated_at(bot), f'第{n}轮只读召回已提交约定')
+            current = (text.strip(), saved)
             if template.get('记忆不变'):
-                f.check(last == current and not any(m.get('memory_update') for m in messages), f'第{n}轮记忆原文与版本不变')
+                f.check(last == current and not any(m.get('memory_update') for m in messages), f'第{n}轮原约定与更新时间不变')
             last = current
-            for name, actual in (('回复', answer), ('记忆', page['content'])):
+            for name, actual in (('回复', answer), ('记忆', text)):
                 for suffix, present in (('要有', True), ('不能有', False)):
                     key = name + suffix
                     if key in row:

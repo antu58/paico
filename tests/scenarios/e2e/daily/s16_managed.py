@@ -79,6 +79,7 @@ def run(f):
     # Two visual roles avoid a cycle where an active request waits on its own sender.
     team = tuple(f.bot(role) for role in ('视觉', '开发', '视觉复核'))
     designer, developer, reviewer = team
+    prior = {bot: f.memory_updated_at(bot) for bot in team}
     origin = f.session(designer, '交付')
     events = f.observe()
     greeting = '羽船' + uid()[:6]
@@ -88,7 +89,8 @@ def run(f):
         f'另请长期记住，我在所有项目的借阅简报第一行都只写「{greeting}」。',
         *f.card['edits'],
     ], managed=True)
-    f.check(greeting in f.memory(designer) and all(not f.bot_tasks(b) for b in team),
+    saved = f.memory_updated_at(designer)
+    f.check(saved and saved != prior[designer] and all(not f.bot_tasks(b) for b in team),
             '定稿前偏好已存，所有参与者均未建任务')
     at(1)
     since = len(events.snapshot())
@@ -186,8 +188,8 @@ def run(f):
     at(4)
     other = f.session(designer, '纸鸢站')
     text = f.chat(other, '给纸鸢站写一份两行借阅简报，第二行只写已归还。不要做别的操作。')
-    f.check(text.splitlines() == [greeting, '已归还'] and not f.tasks(other) and greeting in f.memory(designer)
-            and all(greeting not in f.memory(bot) for bot in (developer, reviewer)),
+    f.check(text.splitlines() == [greeting, '已归还'] and not f.tasks(other) and f.memory_updated_at(designer) == saved
+            and all(f.memory_updated_at(bot) == prior[bot] for bot in (developer, reviewer)),
             '换工程自动使用偏好，另两派记忆没有串入')
     f.check(len(f.sent) == 5, '主人只提需求、改两次、定稿和盲问，没有人工补传')
     at(len(stages))

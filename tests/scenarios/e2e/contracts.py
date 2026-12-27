@@ -28,6 +28,7 @@ CONTRACTS = {
     'S13': 'NodeAgentWorkerDefaults WorkerDecisionConversationLifecycle NativeDispatchContract HostModelSelection HostValidationRoutes HostManagedModelSelection HostManagedLoop ReauditResumeModelAndSkillOrder',
     'S14': 'DeviceWorkOwner DeviceWorkPause DeviceWorkFiles DeviceWorkServerHost',
     'S15': 'PlannedTaskToolsAndAttachment',
+    'S16': 'PaperboatManagedRoute PaperboatDirectChoice',
     'S17': 'PaperboatMilestone BotCollaborationBackgroundPoolAndScopedWake',
     'S18': 'PaperboatInspectSteer InspectWorkerProgressRPC node/WorkerSteer node/LiveProgressEngineEvents',
     'S19': 'PaperboatStop CollaborationStopAbortsTargetAndWorker StopSessionAllScopedAndIdempotent node/WorkerProcessTreeCancellation node/DurableWorkerCancelBeforeStartAndRunning node/WorkerQueueFIFOReplayAndOfflineCancel',
@@ -35,7 +36,7 @@ CONTRACTS = {
     'S21': 'PaperboatInvalidated 671BackgroundFailureReceipt node/671ExecutionFailure',
     'S22': 'PaperboatBlocked PaperboatDeadline PaperboatSupersededStop PaperboatLatestApproval P1Wait',
     'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',
-    'managed': 'PaperboatManagedRoute PaperboatDirectChoice',
+    'S24': 'host/PaperboatOnce',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
     'cleanup': 'PaiBootstrapAndCleanup CanonicalResourceRoutes BotAvatarWritesAndSequentialAllocation WorkspaceMemoryBoundary',
 }
@@ -119,13 +120,14 @@ def run_server(tmp, sha, selected, containers, result):
             if not (src / test).exists():
                 (src / test).write_bytes((ROOT / test).read_bytes())
             result[name + '_probe'] = hashlib.sha256((src / test).read_bytes()).hexdigest()
-    for scene, name in [('S05', 'paperboat_test.go'), ('managed', 'paperboat_managed_test.go')]:
+    for scene, package, key in [('S05', 'server', 'notice'), ('S16', 'server', 'managed'), ('S24', 'packages/host', 'memory')]:
+        name = 'paperboat_test.go' if scene == 'S05' else f'paperboat_{key}_test.go'
         if scene not in selected:
             continue
         probe = Path(__file__).with_name('testdata') / name
-        with (src / 'server' / probe.name).open('xb') as target:
+        with (src / package / probe.name).open('xb') as target:
             target.write(probe.read_bytes())
-        result['notice_probe' if scene == 'S05' else 'managed_probe'] = hashlib.sha256(probe.read_bytes()).hexdigest()
+        result[key + '_probe'] = hashlib.sha256(probe.read_bytes()).hexdigest()
     if 'cleanup' in selected:
         # Use the identical assertion on revisions predating the feature. Only
         # the disposable test file changes, never the candidate implementation.
@@ -235,15 +237,15 @@ def run_server(tmp, sha, selected, containers, result):
 def main(args):
     parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     selection = parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument('--scene', '--case', dest='case', action='append', choices=[*CONTRACTS, 'S16'])
+    selection.add_argument('--scene', '--case', dest='case', action='append', choices=[*CONTRACTS, 'managed'])
     selection.add_argument('--all', action='store_true')
     parser.add_argument('--ref', default='HEAD', help='当前提交或 8 至 40 位本地提交号')
     parser.add_argument('--merge-with', help='在临时对象库试合一个本地候选提交，不切换分支')
     parser.add_argument('--web', action='store_true', help='单独回放 S08 等待画面或 S16 已知样板与选择卡')
     opts = parser.parse_args(args)
-    selected = opts.case or list(CONTRACTS)
-    if (opts.web and selected not in (['S08'], ['S16'])) or ('S16' in selected and not opts.web):
-        parser.error('--web 仅支持单个 S08 或 S16。S16 的真实会话使用 --scene S16 --live')
+    selected = ['S16' if case == 'managed' else case for case in opts.case or CONTRACTS]
+    if opts.web and selected not in (['S08'], ['S16']):
+        parser.error('--web 仅支持单个 S08 或 S16')
     if (not re.fullmatch('HEAD|[a-fA-F0-9]{8,40}', opts.ref) or len(selected) != len(set(selected))
             or opts.merge_with is not None and not re.fullmatch('[a-fA-F0-9]{8,40}', opts.merge_with)):
         parser.error('需本地提交号，场景不可重复')

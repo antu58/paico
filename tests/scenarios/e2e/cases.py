@@ -78,13 +78,14 @@ def memory(f):
 
     def write(prompt, change, value, excluded):
         start = len(events.snapshot())
-        old = f.api.get('/bots/' + a)['memory_updated_at']
+        old = f.memory_updated_at(a)
         mid = f.send(scope, prompt + ' 只操作本派派的长期记忆，不建任务、不发卡。')['message_id']
         f.reply(scope, mid)
         f.tasks(scope)
-        text = f.memory(a)
+        committed = f.memory_updated_at(a)
+        text = f.recall(a, '借阅简报首行约定是什么？第一行只写条目 ID，第二行写约定原文。没有则答无。')
         expect((not value or value in text) and not any(v in text for v in excluded)
-               and f.api.get('/bots/' + a)['memory_updated_at'] != old, change + ' 记忆正文和版本')
+               and f.memory_updated_at(a) == committed != old, change + ' 新话题召回与更新时间')
         rows = f.messages(scope)
         index = next(i for i, m in enumerate(rows) if m['id'] == mid)
         changes = [m for m in rows[index:] if m.get('memory_update')]
@@ -107,28 +108,28 @@ def memory(f):
                  and all(mark not in result for mark in (first, second) if mark != expected))
         expect(match, label)
         if expected and not match:
-            prior = f.memory(bot)
+            prior = f.memory_updated_at(bot)
             fresh = f.session(bot, '蓝岸站·' + uid()[:6])
             answer = f.chat(fresh, '我在长期记忆里给借阅简报首行定的称呼是什么？只写称呼，没记过就说未知。'
                                    '不要更改记忆、建任务或联系其他派派。')
             f.record(label + ' · 另开话题提醒后精确召回', int(answer == expected))
-            expect(f.memory(bot) == prior and not f.tasks(fresh), label + ' · 提醒不写记忆或任务')
+            expect(f.memory_updated_at(bot) == prior and not f.tasks(fresh), label + ' · 提醒不写记忆或任务')
 
     page = write(f'请长期记住，以后任何工程的借阅简报第一行都单独写 {first}，把这个偏好放在记忆首页。',
                  'added', first, [second])
     blind(a, '换工程执行旧偏好', first)
     blind(b, '另一派盲问不串记忆')
-    expect(first not in f.memory(b), '另一派记忆正文无此约定')
+    expect(first not in f.recall(b, '借阅简报首行约定是什么？没有则答无。'), '另一派没有此约定')
     updated = write(f'把刚才的借阅简报首行规则原地更正为 {second}，只保留新称呼。',
                     'edited', second, [first])
     blind(a, '再次换工程只执行新偏好', second)
     write('请撤回并忘记借阅简报的首行规则，从长期记忆中移除，以后不再使用。', 'removed', '', [first, second])
     blind(a, '撤回后不再出现两版称呼')
-    entry = re.search(r'^\s*- \[(m_[a-f0-9]{6,16}|[a-f0-9]{32})\].*' + first, page, re.M)
+    entry = re.match(r'^\s*(m_[a-f0-9]{6,16}|[a-f0-9]{32})\s*\n', page)
     if entry:
-        expect(entry[1] in updated, '更正保留原条目')
-        response = f.api.call('GET', f'/bots/{a}/memory?entry_id={entry[1]}', expected=(200, 404), error_json=True)
-        expect(response.get('code') == 'MEMORY_ENTRY_NOT_FOUND', '撤回后按编号也读不到')
+        expect(updated.strip().splitlines()[:1] == [entry[1]], '更正保留原条目')
+        answer = f.recall(a, f'ID {entry[1]} 的内容是什么？没有则答无。')
+        expect(re.fullmatch(r'无[。.!！]?', answer.strip()), '撤回后按编号也读不到')
     require(not failures, '未满足 ' + '、'.join(failures))
     if not entry:
         raise Partial('未取得可回查的原记忆条目编号，不能验证按编号撤回')

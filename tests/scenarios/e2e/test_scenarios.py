@@ -262,13 +262,10 @@ class Evidence(unittest.TestCase):
                     return []
                 if path == '/collaborations':
                     return {'items': []}
-                changed = sample.chat.call_count > 1
-                if path == '/bots/design':
-                    return dict(memory_updated_at=2 if fault == 'version' and changed else 1)
-                self.assertEqual(path, '/bots/design/memory')
-                content = ('不再使用' if fault == 'content' and changed else '使用') + '晨舟aaaaaa'
-                return dict(content=content, content_hash=hashlib.sha256(content.encode()).hexdigest())
+                self.fail('unexpected API ' + path)
 
+            sample.memory_updated_at.side_effect = lambda _: 2 if fault == 'version' and sample.chat.call_count > 1 else 1
+            sample.recall.side_effect = lambda *_: ('不再使用' if fault == 'content' and sample.chat.call_count > 1 else '使用') + '晨舟aaaaaa'
             sample.api.get.side_effect = get
             with patch('catalog.uid', side_effect=['aaaaaa', 'bbbbbb']):
                 if fault:
@@ -278,6 +275,9 @@ class Evidence(unittest.TestCase):
                     CASES['S24'](sample)
                     self.assertEqual([call.args[0] for call in sample.chat.call_args_list], ['first', 'first', 'second'])
                     self.assertNotRegex(sample.chat.call_args.args[1], '晨舟|星帆')
+                    self.assertEqual(sample.recall.call_count, 3)
+                    for call in sample.recall.call_args_list:
+                        self.assertNotRegex(call.args[1], '晨舟|星帆')
 
     def test_managed_review_rejects_wrong_target_copied_code_stale_version_and_repeats(self):
         team = ('artist', 'developer', 'reviewer')

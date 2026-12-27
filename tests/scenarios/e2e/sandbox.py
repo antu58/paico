@@ -86,9 +86,8 @@ def snapshot(api, owner):
         path = '/bots/' + b['id']
         # GET /topics elects a main session. Never use it on a pre-existing Pai.
         sessions.extend(api.get(path + '/sessions')['items'])
-        page = api.get(path + '/memory')
-        guard(hashlib.sha256(page['content'].encode()).hexdigest() == page['content_hash'], '记忆正文校验失败')
-        memory[b['id']] = digest([page['content_hash'], b['memory_updated_at']])
+        guard('memory_updated_at' in b and not b.keys() & {'memory', 'memory_entries', 'memory_hash'}, '派派只展示记忆更新时间')
+        memory[b['id']] = digest(b['memory_updated_at'])
     return dict(bots=keyed([{k: v for k, v in b.items() if k not in
                             ('online', 'host_online', 'availability')} for b in bots]),
                 sessions=keyed(sessions), memory=memory, devices=device_settings(api.get('/nodes')),
