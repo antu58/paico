@@ -5,7 +5,7 @@
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
 - [实拍复核] `tests/auth/ui/account-safety.audit.cjs` 选 `SKIFF_QA_CASE=mobile-en-dark` 等单例，确认退出登录与注销账号入口分离、双语确认短语严格校验、失败保留上下文且切号彻底清场。
-- [实拍复核] `tests/auth/ui/desktop-login-policy-browser.audit.cjs` 与 `tests/auth/ui/lock-url-browser.audit.js` 核对桌面源站策略与锁定源站界面的错误提示和按钮边界。
+- [实拍复核] `tests/auth/ui/desktop-login-policy-browser.audit.cjs` 与 `tests/auth/ui/lock-url-browser.audit.js` 核对登录语言（`login-light-zh-CN-1440`）、Web 账号（`web-dark-en-US-390`）和桌面策略（`desktop-dark-zh-CN-1440`）。任一页都不应出现服务器配置。
 - [实拍复核] `tests/auth/ui/desktop-phone-auth-browser.audit.cjs` 选 `SKIFF_QA_CASE=chrome-light-zh-375` 核对验证码失败重试、展开手机号后绑定与更换、保存后回读和回退状态。
 - [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs` 与 `tests/auth/ui/desktop-power-save-browser.audit.cjs` 核对设置页深浅双语布局、桌面托盘和防休眠状态同步。
 - [自动] `tests/auth/e2e/keychain-mac.audit.cjs` 验证 macOS Electron 凭据读写走独立测试用户目录且不污染日常 Keychain。
