@@ -326,7 +326,12 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	if actual.Job.Model != "fixture/withdrawn" || actual.Job.Thinking != "high" {
 		t.Fatal(actual)
 	}
-	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "succeeded", Log: "remote done"}))
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "succeeded", Log: "obsolete"}))
+	reauditHeartbeat(t, remoteSocket)
+	if actual.DecisionID == "" || exists(ctx, a.db, "SELECT FROM workers WHERE id=$1 AND status='succeeded'", remote) {
+		t.Fatal("remote retry accepted an unversioned result")
+	}
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, DecisionID: actual.DecisionID, Status: "succeeded", Log: "remote done"}))
 	reauditWait(t, a, "SELECT 1 FROM workers WHERE id=$1 AND status='succeeded'", remote)
 
 	must(ws.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: job.ID}, CommandID: resume.CommandID}))

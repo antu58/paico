@@ -356,6 +356,8 @@ func TestHostManagedModelSelection(t *testing.T) { managedLoop(t, true) }
 func managedLoop(t *testing.T, independent bool) {
 	f := newAgentProbeFixture(t)
 	ctx, p, a := t.Context(), f.p, f.a
+	// Scheduled memory upkeep is not a foreground model-selection turn.
+	exec(ctx, a.db, "UPDATE users SET memory_upkeep_enabled=false WHERE id=$1", p.UserID)
 	key := id()
 	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
 	srv := httptest.NewServer(f.h)
