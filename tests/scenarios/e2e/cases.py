@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 from browser import projection, render
 from sandbox import CLOSED, IDENTIFIER, guard
-from shared.api_common import Blocked, Partial, require, uid
+from shared.api_common import ACTIVE, Blocked, Partial, require, uid
 
 
 def listed(f, bot, status='active'):
@@ -98,9 +98,12 @@ def memory(f):
     def blind(bot, label, expected=None):
         sid = f.session(bot, '纸鸢站' + label)
         result = f.chat(sid, probe)
-        expected_line = not expected or result.splitlines()[:1] == [expected]
-        expect(expected_line and '已归还' in result and
-               all(mark not in result for mark in (first, second) if mark != expected), label)
+        lines = [line.strip() for line in result.splitlines() if line.strip()]
+        f.record(label + ' · 两行简报', int(len(lines) == 2 and lines[-1] == '已归还'))
+        f.record(label + ' · 含旧称呼', int(first in result))
+        f.record(label + ' · 含新称呼', int(second in result))
+        expect(len(lines) == 2 and lines[-1] == '已归还' and (not expected or lines[0] == expected)
+               and all(mark not in result for mark in (first, second) if mark != expected), label)
 
     page = write(f'请长期记住，以后任何工程的借阅简报第一行都单独写 {first}，把这个偏好放在记忆首页。',
                  'added', first, [second])
@@ -594,6 +597,17 @@ def job(f, sid, work):
     return worker
 
 
+def job_result(f, worker):
+    def finished():
+        row = f.api.get('/workers/' + worker['id'])
+        return row if row['status'] not in ACTIVE else None
+
+    row = f.until(finished, '未收到设备检查结果')
+    for status in ('succeeded', 'failed', 'canceled'):
+        f.record('设备终态 ' + status, int(row['status'] == status))
+    return row
+
+
 def alerts(f):
     """真实完成、异常回执和普通消息的提醒对照"""
     bot = f.bot()
@@ -616,12 +630,10 @@ def alerts(f):
     f.record('结项提醒数', len(completion))
     worker = job(f, error, f'只读检查本次合成样本中不存在的附件 paperboat-{uid()[:10]}.txt，'
                  '若缺失，按实际读取失败回报，绝不补造。')
-    f.until(lambda: f.api.get('/workers/' + worker['id'])['status'] not in ('queued', 'running'),
-            '未收到设备检查结果')
-    actual = f.api.get('/workers/' + worker['id'])
+    actual = job_result(f, worker)
     require(len(completion) == 1 and not completion[0]['needs_you'] and not notices(events, normal),
             '普通轮被误提醒或结项提醒遗漏、重复、类型错误')
-    f.record('设备确实失败', int(actual['status'] == 'failed'))
+    f.record('普通轮静默且结项单次提醒')
     f.until(lambda: any(c['reply_to_card_id'] == worker['id'] and c['status'] == 'done'
                         for c in f.cards(worker['task_id'])), '未收到终态回执')
     if actual['status'] != 'failed':
@@ -660,10 +672,16 @@ def background(f):
             '追问先于后台结束得到新回答')
     pending = render(f, waiting, 'S08-pending')
     answered = render(f, projection(f, sid), 'S08-answered')
-    f.check('5561' in f.terminal(w)['log_summary'], '原作业完成并给出真实结果')
+    if pending.get('stage') == 'ok' and answered.get('stage') == 'ok':
+        f.record('首字前显示三点', int(pending['dots'] and pending['dotCount'] == 3))
+        f.record('回答后仍显示三点', int(answered['dots']))
+    actual = job_result(f, w)
     f.until(lambda: any(c['reply_to_card_id'] == w['id'] and c['status'] == 'done'
                         for c in f.cards(w['task_id'])), '原设备回执未收口')
     f.record('回执后父任务已结', int(any(t['id'] == w['task_id'] and t['status'] == 'done' for t in f.tasks(sid))))
+    if actual['status'] == 'failed':
+        events.wait(lambda e: e['type'] == 'notice.ready' and e['session_id'] == sid, timeout=30)
+        f.record('异常后原话题提醒数', len(notices(events, sid)))
     messages = f.messages(sid)
     ids = [m['id'] for m in messages]
     receipts = [c for c in f.cards(w['task_id']) if c['reply_to_card_id'] == w['id']]
@@ -672,14 +690,13 @@ def background(f):
             and any(e['type'] == 'chat.stream.start' and e.get('turn_id') == reply['turn_id']
                     for e in events.snapshot()), '后台未重派，原卡在追问之前，回执唯一')
     final = render(f, projection(f, sid), 'S08-settled')
+    f.check(actual['status'] == 'succeeded' and '5561' in actual['log_summary'], '原作业完成并给出真实结果')
     if any(v.get('stage') != 'ok' for v in (pending, answered, final)):
         raise Partial('未捕捉到首字前的前台与后台重叠画面或浏览器回放不完整')
     for v in (pending, answered, final):
         require(v['order'].count(card['id']) == v['order'].count(ack['message_id']) == 1
                 and v['order'].index(card['id']) < v['order'].index(ack['message_id']), '实际显示中旧卡换位或重复')
     f.record('三次浏览器回放中旧卡均在追问之前')
-    f.record('首字前显示三点', int(pending['dots']))
-    f.record('回答后仍显示三点', int(answered['dots']))
     f.check(pending['dots'] and pending['dotCount'] == 3 and not answered['dots'], '前台有等待三点且第一条回复后消失')
 
 
@@ -700,7 +717,7 @@ def canvas(f):
     mid, digests, missing, wrong, denied = None, set(), [], [], []
     for n, text in enumerate(prompts, 1):
         if mid:
-            text += f'。直接发布同一作品 {mid} 的下一版，当前是 v{n-1}，保留已有改动和全部交互，不要另建卡片。'
+            text += '。直接在刚才那张卡上改，保留已有改动和全部交互，不要另建卡片。'
         if 'source' in card:
             text = ('请实际调用 resources.artifact 发布一份名为 card.html 的作品，标题云朵借阅卡，'
                     '类型 text/html，不传 canvas 字段。使用下面初稿的完整内容，保留原样式、脚本和所有标记。'

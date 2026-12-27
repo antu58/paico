@@ -41,6 +41,8 @@ python3 tests/run.py tests/scenarios/e2e/verify.py --all --live --temporary
 ```sh
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene cleanup --ref e2f978ef
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene cleanup
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03 --ref e2f978ef
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S13 --scene S14
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --all
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S08 --ref e2f978ef
@@ -49,7 +51,11 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 
 清场对照使用同一个[创建与回收反例](../../server/bot_setup_test.go)。若旧版缺少此反例，只在临时导出目录使用本套件的测试文件，记录实际断言文件摘要。旧版不接受创建参数时应见红灯，修复版须同时保住普通派派的任务历史。
 
+S05 的[超时回执](e2e/testdata/paperboat_test.go)在临时导出副本通过真实设备协议连接测试端点。用带验收条件的任务发起派工，由合成节点报超时，检查原话题回执、任务仍未完成、主人可见消息及唯一待发提醒的绑定。不会让真实设备或服务故障。手机是否实际展示仍需真机证据。
+
 [S08 离线 Web 对照](e2e/waiting.py)只需浏览器依赖与已缓存的 Web 锁定包，不启动容器。分别回放前台等待和同时有一条旧作业的同一轮，要求两种画面都显示三点且旧卡仍排在追问前。保存两张不同画面供复核。它验证指定提交的渲染逻辑，实时追问仍须跑 dev。
+
+S02、S03 共用[发起派的回执上下文反例](../../server/pai_receipt_test.go)。在委托前后插入无关轮次，用真实宿主授权检查交接双方分别拿到什么。只有发起派能在处理回执时恢复本轮主人要求，敏感原文不得恢复。记录测试文件摘要，避免把拿到原要求和模型最终照做混为一谈。
 
 ## 证据与复验
 

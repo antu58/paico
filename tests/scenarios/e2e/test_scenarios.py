@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import verify
-from cases import CASES, NEED_HISTORY, canvas, model, pending_archive, streaming, thinking
+from cases import CASES, NEED_HISTORY, canvas, job_result, model, pending_archive, streaming, thinking
 from browser import projection
 from sandbox import PREFIX, Sandbox, Unsafe, authorize, compare, device_settings, keyed
 from shared.api_common import Blocked, Check, Partial, require, uid
@@ -143,6 +143,14 @@ class Isolation(unittest.TestCase):
 
 
 class Evidence(unittest.TestCase):
+    def test_pending_owner_is_not_a_terminal_device_failure(self):
+        f, evidence = Mock(), {}
+        f.api.get.side_effect = [dict(status='waiting_user'), dict(status='failed', log_summary='private')]
+        f.record.side_effect = evidence.__setitem__
+        f.until.side_effect = lambda done, _: done() or done()
+        self.assertEqual(job_result(f, {'id': uid()})['status'], 'failed')
+        self.assertEqual(evidence, {'设备终态 succeeded': 0, '设备终态 failed': 1, '设备终态 canceled': 0})
+
     def test_queue_completion_cannot_pass_as_interruption(self):
         f = Mock()
         f.pair.return_value = ('bot', 'sid')
@@ -211,6 +219,9 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(Check, '借还交互'):
                 canvas(f)
         self.assertEqual(f.send.call_count, 3)
+        for turn in f.send.call_args_list:
+            self.assertNotIn(mid, turn.args[1])
+            self.assertNotIn('expected_version', turn.args[1])
         f.chat.assert_not_called()
 
 
