@@ -426,6 +426,25 @@ func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, a.controlMemberWorker(ctx, p, worker, nil, ""))
 }
 
+// Capture exact activity IDs and attempts. A later turn may only lose entries.
+// The receiving Pai never acquires general worker control.
+const branchWork = ` FROM workers w JOIN items i
+ ON (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(w.user_id,w.task_id,w.task_epoch,w.bot_id,w.session_id)
+ JOIN task_cards d ON (d.user_id,d.id)=(w.user_id,w.id)
+ WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND i.status IN ` + taskActive + `
+ AND w.status IN ('running','queued') AND d.origin='owner_workbench' AND d.grant_ref IS NULL AND d.to_kind='device'`
+
+const branchAttempt = `coalesce(w.resume_history->-1->>'question_id','')`
+
+func branchActivities(ctx context.Context, t *sql.Tx, user, bot, session, condition string, args ...any) map[string]string {
+	var raw []byte
+	must(t.QueryRowContext(ctx, "SELECT coalesce(jsonb_object_agg(w.id,"+branchAttempt+"),'{}')"+branchWork+condition,
+		append([]any{user, bot, session}, args...)...).Scan(&raw))
+	var allowed map[string]string
+	must(json.Unmarshal(raw, &allowed))
+	return allowed
+}
+
 // Serialize control, owner decisions and device outcomes under the same user lock.
 // A blank instruction is cancellation, never a free-form owner decision.
 func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, call *callContext, guidance string) map[string]any {
@@ -436,7 +455,11 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 		userLock(ctx, t, p.UserID)
 		if call != nil {
 			requireWorkspaceTurn(ctx, t, *call)
-			require(call.pass().direct, 403, "owner required")
+			if !call.pass().direct {
+				attempt, ok := call.cancelableActivities()[worker]
+				require(ok && guidance == "" && exists(ctx, t, "SELECT"+branchWork+" AND w.id=$4 AND "+branchAttempt+"=$5",
+					p.UserID, call.Bot, call.Session, worker, attempt), 403, "activity outside cancellation scope")
+			}
 		}
 		var status, session, question, summary, generation, owner string
 		var history, refs []byte

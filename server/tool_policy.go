@@ -16,16 +16,24 @@ type toolRule struct {
 	names                   []string
 }
 
+func (c callContext) cancelableActivities() map[string]string {
+	if !c.pass().internal || c.RootOrigin != originOwner || c.host == nil || c.host.card == nil {
+		return nil
+	}
+	return c.host.card.cancelable
+}
+
 // Names are Core operations, not the grouped MCP display names.
 func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
 	// A claimed card has passed queue admission even if it carries no workspace rights.
 	memory := toolRule{p.mode != "none" || p.upkeep || p.bound && c.host != nil && c.host.card != nil, false, []string{"read_memory_index", "remember_fact", "forget_fact"}}
+	cancel := toolRule{p.direct || len(c.cancelableActivities()) != 0, false, []string{"cancel_worker"}}
 	if p.mode == "wait_once" {
-		return []toolRule{memory, {true, true, []string{"dispatch_worker", "send_to_bot"}}}
+		return []toolRule{memory, cancel, {true, true, []string{"dispatch_worker", "send_to_bot"}}}
 	}
 	return []toolRule{
-		memory,
+		memory, cancel,
 		{p.direct, false, []string{"save_secret", "read_context", "publish_canvas"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic", "manage_topics"}},
 		{p.direct && f.main, false, []string{"suggest_topic_split"}},
@@ -42,7 +50,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.direct, true, []string{"list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill",
 			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
 		{p.direct, true, []string{"create_pai", "update_self_profile", "create_schedule", "update_schedule", "delete_schedule"}},
-		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "cancel_worker", "steer_worker", "search_workspace", "trigger_update"}},
+		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "steer_worker", "search_workspace", "trigger_update"}},
 		{p.direct || p.internal && c.DeviceReceipt && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact", "propose_transfer"}},
 	}
 }

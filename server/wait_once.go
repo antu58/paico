@@ -35,7 +35,15 @@ func registerWait(ctx context.Context, t *sql.Tx, c callContext, epoch int64, i 
 	require(json.Unmarshal(i["deadline"], &deadline) == nil && deadline.After(time.Now()), 400, "future RFC3339 deadline required")
 	i["deadline"] = mustJSON(deadline.UTC())
 	require(event == "task.done", 400, "unsupported wait event")
-	scheduleFields(i, "task_id", "event", "deadline", "target_task_id")
+	scheduleFields(i, "task_id", "event", "deadline", "target_task_id", "dependent_activities")
+	if ids := i["dependent_activities"]; ids != nil {
+		var activities []string
+		require(c.pass().direct && json.Unmarshal(ids, &activities) == nil && len(activities) > 0 && len(activities) <= 32, 403, "owner activity binding required")
+		bound := branchActivities(ctx, t, user, c.Bot, c.Session, ` AND $4::jsonb ? w.id AND EXISTS(
+ SELECT FROM session_messages m WHERE m.session_id=w.session_id AND m.id=w.message_id AND m.queue_input->>'activity_turn_id'=$5)`, string(ids), c.Turn)
+		require(len(bound) == len(activities), 403, "activity outside this turn")
+		i["dependent_activities"] = mustJSON(bound)
+	}
 	target := required(i.str("target_task_id"))
 	require(target != task, 400, "cannot wait on self")
 	var generation int64
@@ -108,6 +116,12 @@ func (d *collaborationDispatcher) claimWait(ctx context.Context) *collaborationJ
 		)
 		INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type,summary)
 		SELECT user_id,task_id,epoch,activity_id,'system','wait.claimed',$4 FROM claimed`, j.User, j.Task, seq, event.str("status"))
+		if bound := event["dependent_activities"]; bound != nil {
+			if event.str("status") == "timeout" {
+				j.cancelable = branchActivities(ctx, t, j.User, j.Bot, j.Session, " AND $4::jsonb->>w.id="+branchAttempt, string(bound))
+			}
+			delete(event, "dependent_activities")
+		}
 		event["task"] = one(ctx, t, `SELECT code,title,description,summary FROM items WHERE user_id=$1 AND id=$2`, j.User, j.Task)
 		j.Prompt = string(mustJSON(event))
 		j.hostJob, candidate.host.card = candidate, j

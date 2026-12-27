@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -260,6 +261,14 @@ func (p *paperRace) invalidate(job *collaborationJob, start time.Time, reason st
 		p.t.Fatal("cause not delivered to downstream")
 	}
 	p.elapsed("downstream_notified", start, time.Now())
+	if !slices.Contains(grant.AllowedTools, "cancel_worker") || slices.Contains(grant.AllowedTools, "steer_worker") ||
+		!strings.Contains(string(grant.Input), p.active.worker) || !strings.Contains(string(grant.Input), p.queued.worker) {
+		p.t.Error("missing branch stop grant or expanded control")
+	}
+	for _, unrelated := range []paperJob{p.stock, p.spare} {
+		p.action(token, "executions.cancel", map[string]any{"activity": unrelated.worker}, 403)
+	}
+	p.action(token, "executions.steer", map[string]any{"activity": p.active.worker, "guidance": "替换成第三版"}, 403)
 	writes := len(p.active.read("one.actions"))
 	for i, j := range []paperJob{p.active, p.queued} {
 		body := mustJSON(map[string]any{"action": "executions.cancel", "input": map[string]string{"activity": j.worker}})
@@ -270,6 +279,9 @@ func (p *paperRace) invalidate(job *collaborationJob, start time.Time, reason st
 		p.a.toolTestHandler().ServeHTTP(w, r)
 		label := []string{"active", "queued"}[i]
 		p.measure(label+"_control_http", int64(w.Code))
+		if w.Code != 200 {
+			p.t.Error("branch stop rejected", label, w.Code)
+		}
 		p.elapsed(label+"_control_response", start, time.Now())
 	}
 	finish("第一版失效，保留进度，等待有效签样")
@@ -382,8 +394,11 @@ func paperUpstream(t *testing.T, blocked bool) {
 	}
 }
 
-func (d *paperDesk) waitFor(token, task, target string, deadline time.Time) string {
+func (d *paperDesk) waitFor(token, task, target string, deadline time.Time, dependent ...string) string {
 	args := map[string]any{"task_id": task, "event": "task.done", "target_task_id": target, "deadline": deadline}
+	if len(dependent) > 0 {
+		args["dependent_activities"] = dependent
+	}
 	op := digest(id())
 	reg := func() string { return d.action(token, "tasks.wait_once", args, 200, op)["wait_id"].(string) }
 	id := reg()
@@ -411,7 +426,7 @@ func TestPaperboatDeadline(t *testing.T) {
 	proof := d.task(d.sender, "待签样")
 	p := d.race(d.sender, task)
 	deadline := time.Now().Add(650 * time.Millisecond)
-	key := d.waitFor(d.sender, task, proof, deadline)
+	key := d.waitFor(d.sender, task, proof, deadline, p.active.worker, p.queued.worker)
 	d.idle()
 	if d.a.collaborationDispatcher().claim(d.ctx) != nil {
 		t.Fatal("premature wake")
@@ -427,6 +442,24 @@ func TestPaperboatDeadline(t *testing.T) {
 	p.invalidate(job, deadline, "timeout")
 	d.fact("SELECT FROM task_events WHERE task_id=$1 AND activity_id=$2 AND event_type='wait.claimed' HAVING count(*)=1", task, key)
 	d.fact("SELECT FROM items WHERE id=$1 AND status<>'done'", task)
+}
+
+func TestPaperboatSupersededStop(t *testing.T) {
+	d := newPaperDesk(t)
+	task, proof := d.task(d.sender, "样张"), d.task(d.sender, "确认")
+	job := d.work(d.sender, task, "sample", "one")
+	d.moving(job, "one")
+	deadline := time.Now().Add(850 * time.Millisecond)
+	key := d.waitFor(d.sender, task, proof, deadline, job.worker)
+	d.action(d.sender, "executions.steer", map[string]any{"activity": job.worker, "guidance": "仅按 edition-two 继续"}, 200)
+	d.moving(job, "two")
+	d.idle()
+	time.Sleep(time.Until(deadline) + time.Millisecond)
+	expired := d.wake(task, d.origin, key, proof, "timeout")
+	_, token, finish := d.a.startTestCard(t, expired)
+	d.action(token, "executions.cancel", map[string]any{"activity": job.worker}, 403)
+	finish("旧版已失效")
+	d.finish(job, "two")
 }
 
 func TestPaperboatLatestApproval(t *testing.T) {

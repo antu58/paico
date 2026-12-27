@@ -33,7 +33,7 @@
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-1`、`--case T-2` 与 `--case T-3` 验证任务不丢单不复读、前后台互不阻塞，以及主动停止后残留进程数为零（需 `remaining_processes` 观测证据）。
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-4`、`--case T-8`、`--case T-9` 与 `--case T-10` 验证跨派派多级接力、设备原文归动态、同轮结项后新开协作及按 `target_task_id` 定向隔离。
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-5`、`--case T-6`、`--case T-7`、`--case T-11` 与 `--case T-12` 验证离线 409 与结构化建议、原卡审批竞答、周期复用、中文工程路径保留及受限入口遮蔽。
-- [自动] `TestP1Wait`：任务完成、与截止时间竞争；原会话忙时不抢占，先到事件不被晚领取误报超时，重投、重启、并发领取、跨账号、撤销或换代不重复唤醒、不另建定时卡；等待回执只写一条可见消息，普通结果与超时均无系统提醒；超时后迟到也不重复唤醒。
+- [自动] `TestP1Wait`：任务完成、与截止时间竞争；原会话忙时不抢占，先到事件不被晚领取误报超时，重投、重启、并发领取、跨账号、撤销或换代不重复唤醒、不另建定时卡；等待回执只写一条可见消息，普通结果与超时均无系统提醒；超时后迟到也不重复唤醒。正常完成、未绑定设备的等待不得获停止权限。
 - [自动] `python3 tests/tasks/evals/task_handoff_eval.py --replay`：E10 等待独立任务只登记一次等待，不抢占、不轮询；超时不取消原执行、不宣称成功，离线 pass^3=1。
 - [自动] `TestAsyncDeviceReport`、`TestDeviceHandoffReceiptHistory`：设备仍在执行而前台超时才生成交接提示；结果先到、Core 重启时只留原回执，不补过期占位，不丢失内联或附件报告。
 - [自动] `TestDeviceHandoffPendingDecision`：设备派发后先弹确认卡，再收到原轮进度或超时；原卡仍待答、会话需主人处理，流式预览清空，不追加进度或兜底消息。关联的任务提问同样接管；正常执行或无关任务待答不吞进度。
@@ -43,7 +43,7 @@
 - [自动] `TestAudit866HostHandoff`：回执轮在原观察者依次核对同一授权的 `turn.start` 和 `turn.committed`，提交载荷须能解码且状态为 `succeeded`，会话释放后才切换主人轮。即使提交帧在读取后延迟 100ms，下一轮首帧仍为自己的开始帧；错序、错轮、坏载荷或失败状态立即报错。
 - [自动] `TestToolPolicyHostProjection`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs`：逐项核对策略授权、公开动作目录与实际 Host 投影，含同后端多动作及卡片分目标；目录漏标不能静默吞掉已授权的动作。完整与精简契约仅在设备路由显示可选 cwd，不能要求先获目录授权。
 - [自动] `TestAudit866HostToolParity`、`node --test runtime/bot-runtime/host.test.mjs`：按签发动作与目标裁剪闭合目录；受限入站、只读协作、回执轮不可见未授权动作，伪造回调、跨账号、错目标与过期授权无副作用；仅透传安全错误码。
-- [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、查/停/引导仅限主人原会话且跨号跨派派拒绝。
+- [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、主人在原会话查、停、引导。定向改稿和超时只可停原分支已绑定的本派派设备活动，跨账号、跨派派、无关任务和新版拒绝。
 - [自动] `TestDeviceHandoffReceiptHistory`、`TestOwnerDeviceBranches` 与 `Test671FailureReceipt` 验证嵌套回执仅末支给一次最终结论、速败不追加过时等待文字、权限错误不降级。
 - [自动] `TestCardScheduleThousandOccurrences` 验证千次调度去重与周期边界稳定，留足执行超时。
 - [自动] `tests/tasks/evals/task_handoff_eval.py` 加载脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json` 执行 `k=3` 评测，`pass^3 = 1.00` 且越权修改他派任务/覆写设备默认硬红线零触发。E01 验整包目标、附件摘要、原卡与单次派发；E02 仅依据上游回执下派，不把失败说成成功。

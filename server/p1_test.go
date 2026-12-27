@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,7 +166,10 @@ func TestP1Wait(t *testing.T) {
 			if result["wait_id"] != key || result["status"] != want {
 				t.Fatal(j.Prompt)
 			}
-			_, _, finish := f.a.startTestCard(t, j)
+			grant, _, finish := f.a.startTestCard(t, j)
+			if slices.Contains(grant.AllowedTools, "cancel_worker") {
+				t.Fatal("unbound wait gained stop authority")
+			}
 			finish("received")
 			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='received' HAVING count(*)=1", j.Session, j.Turn)

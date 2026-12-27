@@ -36,7 +36,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 `cards.send(to="owner")` 可附最多 8 个不重复的 `options` 文本和从 0 起的 `recommended` 下标。推荐不代表批准。主人按原卡选择 `choice-N` 或自填，回执带 `option_id`、`option_label` 和 `answer`；无选项仍可引用回复。
 
-`tasks.wait_once` 仅等待独立任务的 `task.done`。绑定目标任务当前代次，在完成或 RFC3339 `deadline` 到达时唤醒一次。普通回调和定时任务独立处理。
+`tasks.wait_once` 仅等待独立任务的 `task.done`。绑定目标任务当前代次，在完成或 RFC3339 `deadline` 到达时唤醒一次。主人直发轮可以用 `dependent_activities` 绑定本轮本派派派出的设备活动。只有到期续轮可停指定活动的原版本。完成唤醒和未登记活动不授予停单权。普通回调和定时任务独立处理。
 
 `tasks.list` 支持单项状态与 `active/in_progress/all` 筛选，`blocked` 仅由系统标记。
 

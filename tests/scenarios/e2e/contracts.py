@@ -33,7 +33,7 @@ CONTRACTS = {
     'S19': 'PaperboatStop CollaborationStopAbortsTargetAndWorker StopSessionAllScopedAndIdempotent node/WorkerProcessTreeCancellation node/DurableWorkerCancelBeforeStartAndRunning node/WorkerQueueFIFOReplayAndOfflineCancel',
     'S20': 'PaperboatChange PaperboatLateChange node/DurableWorkerCommandAckAndQueuedReplay node/DurableWorkerReconcileDropsQueuedCommand',
     'S21': 'PaperboatInvalidated 671BackgroundFailureReceipt node/671ExecutionFailure',
-    'S22': 'PaperboatBlocked PaperboatDeadline PaperboatLatestApproval P1Wait',
+    'S22': 'PaperboatBlocked PaperboatDeadline PaperboatSupersededStop PaperboatLatestApproval P1Wait',
     'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',
     'managed': 'PaperboatManagedRoute PaperboatDirectChoice',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',

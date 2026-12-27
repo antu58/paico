@@ -31,6 +31,7 @@ func (d *collaborationDispatcher) signal() {
 }
 
 type collaborationJob struct {
+	cancelable                                              map[string]string
 	hostJob                                                 *foregroundJob
 	peers                                                   []map[string]any
 	ID, User, Collaboration, Kind, Body, Session, Bot, Turn string
@@ -200,6 +201,21 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		candidate.host.card = j
 		d.app.activateHost(ctx, t, candidate)
 		changed(ctx, t, `UPDATE task_cards SET status='running',turn_id=$3,lease_until=now()+interval '11 minutes',started_at=coalesce(started_at,clock_timestamp()) WHERE user_id=$1 AND id=$2 AND status='pending'`, user, j.ID, j.Turn)
+		// A directed change can only reach the sender's existing handoff.
+		// Both the named task and sibling device activities must predate it.
+		if j.Kind == "request" && j.From == "pai" && j.TargetTask != "" {
+			j.cancelable = branchActivities(ctx, t, j.User, j.Bot, j.Session, ` AND EXISTS(
+ SELECT FROM task_cards n JOIN task_cards p
+ ON (p.user_id,p.id,p.from_bot_id,p.origin_session_id,p.task_id,p.task_epoch,p.to_bot_id,p.target_session_id)=
+    (n.user_id,d.parent_id,n.from_bot_id,n.origin_session_id,n.task_id,n.task_epoch,n.to_bot_id,n.target_session_id)
+ JOIN task_cards anchor ON (anchor.user_id,anchor.parent_id,anchor.task_id)=(n.user_id,p.id,n.target_task_id)
+ JOIN items target ON (target.user_id,target.id,target.epoch,target.bot_id,target.session_id)=
+    (anchor.user_id,anchor.task_id,anchor.task_epoch,n.to_bot_id,n.target_session_id)
+ WHERE n.user_id=$1 AND n.id=$4 AND n.origin='owner_workbench' AND n.grant_ref IS NULL
+ AND p.origin=n.origin AND p.grant_ref IS NULL AND p.status='running' AND p.kind='request'
+ AND anchor.to_kind='device' AND anchor.status IN ('pending','running') AND target.status IN `+taskActive+`
+ AND n.created_seq>greatest(anchor.created_seq,d.created_seq) AND n.created_at>=w.updated_at)`, j.ID)
+		}
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
 	})
