@@ -48,6 +48,15 @@ def external(name):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def bot_request(host, name, purpose):
+    return dict(host_node_id=host, name=name, purpose=purpose, idempotency_key=uid())
+
+
+def ready_bot(row):
+    require(row.get('setup_status') in ('initializing', 'ready'), '派派初始化失败或状态无效')
+    return row if row['setup_status'] == 'ready' else None
+
+
 def validate_options():
     engine = os.getenv('PAICO_E2E_ENGINE')
     require(engine in (None, 'agy', 'claude', 'codex', 'gemini'), '宿主引擎参数无效')
@@ -170,15 +179,19 @@ class Fixture:
                 raise WaitExpired(label)
             time.sleep(1)
 
+    def wait_bot(self, bot):
+        self.until(lambda: ready_bot(self.api.get('/bots/' + bot)), '派派初始化超时')
+
     def bot(self, suffix='A'):
         name = self.tag + suffix
         if not self.api.host:
             raise Blocked('请指定独占、已就绪的 PAICO_E2E_HOST')
         self.unconfirmed.add(name)
-        data = self.api.post('/bots', {'host_node_id': self.api.host, 'name': name, 'persona':
-                             '隔离测试派派。只做指定测试，设备仅用本宿主，不改文件或配置。'}, 201)
+        data = self.api.post('/bots', bot_request(self.api.host, name,
+                             '隔离测试派派。只做指定测试，设备仅用本宿主，不改文件或配置。'), 201)
         self.bots.add(data['id'])
         self.unconfirmed.remove(name)
+        self.wait_bot(data['id'])
         return data['id']
 
     def session(self, bot):
@@ -381,8 +394,7 @@ class Fixture:
                     if t['bot_id'] == bot and t['status'] not in ('done', 'canceled'):
                         attempt(self.api.call, 'PATCH', '/tasks/' + t['id'], {'status': 'canceled', 'expected_version': t['version']}, (200, 404))
 
-        for sid in self.sessions:
-            attempt(self.api.delete, '/sessions/' + sid)
+        # Delete the owned Pai with its sessions; a first chat may now be protected as main.
         for bot in self.bots:
             attempt(self.api.delete, '/bots/' + bot)
         require(not errors, '清理未完成，请核对隔离账号')

@@ -30,7 +30,7 @@ func main() {
 		log.Fatal("test login required")
 	}
 	ctx := context.Background()
-	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true, Managed: true, SupportsChat: true, Status: "ready", Version: "0.117.0"}}
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true, Managed: true, SupportsChat: true, Status: "ready", Version: "0.180.0", Models: []protocol.AgentModelCapability{{ID: "fixture", SupportedThinkingLevels: []string{"medium"}}}}}
 	conn, reply, err := host.Dial(ctx, os.Args[1], in.Text(), protocol.Message{NodeVersion: protocol.NodeVersion{ClientVersion: "1.0.2", BuildNumber: 1}, UserID: os.Args[2], NodeID: node, Name: "Test desktop", HostProtocol: protocol.HostProtocol, NativeExecution: true, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}})
 	if err != nil {
 		log.Fatal("device registration failed")
@@ -59,13 +59,16 @@ func main() {
 }
 
 func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-	var in struct{ Message string }
+	var in struct{ Message, Purpose string }
 	if err := json.Unmarshal(d.Input, &in); err != nil {
 		return "", err
 	}
+	if in.Purpose != "" {
+		return `{"soul":"Loopback Pai","description_zh":"隔离验收","description_en":"Loopback","skill_ids":[],"mcp_server_ids":[]}`, nil
+	}
 	switch in.Message {
 	case "SKIFF_QUEUE_TEST_DISPATCH":
-		r, err := tool(protocol.ToolCallPayload{OperationID: fmt.Sprintf("%x", sha256.Sum256([]byte(d.MessageID))), Tool: "dispatch_worker", Args: json.RawMessage(`{"task":"SKIFF_QUEUE_BACKGROUND_TASK","node_id":"queue-test-device","engine":"codex"}`)})
+		r, err := tool(protocol.ToolCallPayload{OperationID: fmt.Sprintf("%x", sha256.Sum256([]byte(d.MessageID))), Tool: "dispatch_worker", Args: json.RawMessage(`{"task":"SKIFF_QUEUE_BACKGROUND_TASK","node_id":"queue-test-device"}`)})
 		if err != nil || !r.OK {
 			return "", errors.New("dispatch rejected")
 		}

@@ -88,6 +88,27 @@ class Dev(unittest.TestCase):
                     with self.assertRaises(Check):
                         verify.check_replies(f, bot, sid)
 
+    def test_setup_gates_chat_and_cleanup(self):
+        for status in ('ready', 'failed', 'initializing', 'unknown'):
+            api = Mock(host='fixture', timeout=0)
+            bot = uid()
+            def post(path, body, code):
+                if path == '/bots/' + bot + '/sessions':
+                    raise Check('stop after setup')
+                self.assertEqual((path, code), ('/bots', 201))
+                self.assertEqual(set(body), {'name', 'purpose', 'host_node_id', 'idempotency_key'})
+                self.assertTrue(body['purpose'])
+                self.assertRegex(body['idempotency_key'], r'^[0-9a-f]{32}$')
+                return dict(id=bot, name=body['name'], setup_status='initializing')
+            api.post.side_effect = post
+            api.get.return_value = dict(id=bot, setup_status=status)
+            with self.subTest(status=status), patch.dict(os.environ, PAICO_DEV_ALLOW='ask'), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Check):
+                verify.smoke(api, 'ask')
+            api.get.assert_called_once_with('/bots/' + bot)
+            self.assertEqual(api.post.call_count, 2 if status == 'ready' else 1)
+            api.delete.assert_called_once_with('/bots/' + bot)
+
     def test_reply_checks_and_cleans_only_own_task(self):
         bot, sid, task = uid(), uid(), uid()
         api, f = Mock(), Mock(tag='fixture', sessions={})
@@ -100,7 +121,7 @@ class Dev(unittest.TestCase):
             verify.smoke(api, 'reply')
         self.assertEqual(api.call.call_count, 1)
         api.call.assert_called_with('PATCH', '/tasks/' + task, {'status': 'canceled', 'expected_version': 2})
-        self.assertEqual(api.delete.call_args_list, [call('/sessions/' + sid), call('/bots/' + bot)])
+        api.delete.assert_called_once_with('/bots/' + bot)
 
     def test_timeout_is_not_a_delivery_failure(self):
         api = Mock(timeout=0, target=None)
@@ -149,7 +170,7 @@ class Dev(unittest.TestCase):
                 self.assertEqual(f.verify_execution.call_count, int(fault == 'strict'))
                 self.assertNotIn(code, out.getvalue())
                 self.assertNotIn(draw['key'], out.getvalue())
-                expected = [call('/sessions/' + sid), call('/bots/' + bot)]
+                expected = [call('/bots/' + bot)]
                 if case == 'mcp':
                     path = '/mcp-servers/' + service
                     api.call.assert_called_with('PATCH', path, {'enabled': False, 'expected_version': 3})

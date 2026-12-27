@@ -56,8 +56,14 @@ class Handler(BaseHTTPRequestHandler):
                                      'trust_mode': content['trust_mode']}
 
         elif path == '/bots' and self.command == 'POST':
-            state.host = json.loads(body)['host_node_id']
-            status, data = 201, {'id': state.bot}
+            content = json.loads(body)
+            if set(content) == {'name', 'host_node_id', 'purpose', 'idempotency_key'} and all(content.values()):
+                state.host = content['host_node_id']
+                status, data = 201, {'id': state.bot, 'setup_status': 'initializing'}
+            else:
+                status = 400
+        elif path == f'/bots/{state.bot}' and self.command == 'GET':
+            status, data = 200, {'id': state.bot, 'setup_status': 'ready'}
         elif path.endswith('/event-subscriptions'):
             status = 404
         elif path == f'/bots/{state.bot}/sessions':
@@ -291,6 +297,7 @@ class Harness(unittest.TestCase):
         self.assertIn('PASS 1 · PARTIAL 0 · FAIL 0', output)
         self.assertEqual(s.calls.count(('POST', '/oauth2/token')), 1)
         self.assertEqual(s.host, 'test-host')
+        self.assertIn(('GET', '/bots/' + s.bot), s.calls)
         self.assertIn(('DELETE', '/bots/' + s.bot), s.calls)
 
     def test_redacted_failure_partial_and_cleanup_callbacks(self):
@@ -335,7 +342,7 @@ class Harness(unittest.TestCase):
             f.cleanup()
         self.assertEqual([p for m, p in s.calls if m == 'DELETE'],
                          [hook, '/nodes/test-host/secrets/' + s.tag, '/schedules/' + s.rule,
-                          '/sessions/' + s.sid, '/bots/' + s.bot])
+                          '/bots/' + s.bot])
 
     def test_redirect_rejected_and_expected_error_code(self):
         with self.assertRaises(Check):

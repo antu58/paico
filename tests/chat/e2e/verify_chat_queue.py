@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 from login import API, Client, login_registered as login
-from shared.host_fixture import device_fixture, reply, send as post
+from shared.host_fixture import create_bot, device_fixture, reply, send as post
 from workspace.e2e.verify import check, eventually
 from workspace.api.verify_notifications import Stream
 
@@ -144,7 +144,7 @@ def main():
     owner = login(email)
     with device_fixture(owner) as node:
         owner.request(BASE + "/nodes/queue-test-device","PATCH",{"default_worker_engine":"codex"})
-        bot = owner.request(BASE + "/bots", "POST", {"host_node_id":node,"name":"Queue acceptance"}, 201)["id"]
+        bot = create_bot(owner, node, "Queue acceptance")["id"]
         session = owner.request(BASE + "/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
         reply(owner, post(owner, bot, session, "SKIFF_QUEUE_TEST_DISPATCH"))
         worker = eventually(lambda: next((w for w in owner.request(BASE + "/workers")
