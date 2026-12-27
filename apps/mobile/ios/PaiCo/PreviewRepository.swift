@@ -154,7 +154,7 @@ final class PreviewRepository: WorkspaceRepository {
         state.markReadLocally(id)
     }
 
-    func recordRead(_ state: AppState, id: String) async throws {}
+    func recordRead(_ state: AppState, id: String, through revision: Int?) async throws -> Conversation? { nil }
 
     func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String {
         try await Task.sleep(for: .seconds(3))

@@ -159,7 +159,7 @@ enum SidebarSessionStatus {
         if conversation.needs_you {
             return .needsYou
         }
-        if conversation.foregroundBusy || conversation.status == "running" || conversation.executingWorkers || related.contains(where: \.executing) {
+        if conversation.foregroundBusy || conversation.status == "running" || conversation.executingWorkers || conversation.runtime_activity == nil && related.contains(where: \.executing) {
             return .running
         }
         // The authoritative unread fields include collaboration receipts.
@@ -172,6 +172,7 @@ struct SidebarSessionStatusMark: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let status: SessionRingState
+    var unread = false
 
     var body: some View {
         Group {
@@ -206,6 +207,7 @@ struct SidebarSessionStatusMark: View {
         return Circle().inset(by: width / 2).trim(from: 0, to: 0.75)
             .stroke(SkiffTheme.statusRunning, style: StrokeStyle(lineWidth: width, lineCap: .round))
             .frame(width: size, height: size)
+            .overlay { if unread { Circle().fill(SkiffTheme.statusComplete).frame(width: 4, height: 4) } }
     }
 }
 
@@ -435,7 +437,7 @@ struct WorkspaceList: View {
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    if let status { SidebarSessionStatusMark(status: status).fixedSize() }
+                    if let status { SidebarSessionStatusMark(status: status, unread: main?.unread == true).fixedSize() }
                 }
                 .padding(.horizontal, 8)
                 .frame(minHeight: 48)
@@ -1431,7 +1433,7 @@ struct SidebarSessionLabel: View {
                     .foregroundStyle(SkiffTheme.draftPrefix)
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge).fixedSize()
             } else {
-                SidebarSessionStatusMark(status: status).fixedSize()
+                SidebarSessionStatusMark(status: status, unread: conversation.unread).fixedSize()
             }
         }
         .padding(.horizontal, 8)
@@ -1451,7 +1453,7 @@ struct SessionLabel: View {
         let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if status != .completedRead { SidebarSessionStatusMark(status: status).fixedSize() }
+                if status != .completedRead { SidebarSessionStatusMark(status: status, unread: conversation.unread).fixedSize() }
                 Text(title)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)

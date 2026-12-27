@@ -194,6 +194,7 @@ extension AppState {
             guard let i = next.firstIndex(where: { $0.id == row.id }) else { next.append(row); continue }
             guard next[i].botID == row.botID, next[i].user_id == nil || next[i].user_id == row.user_id,
                   next[i].is_main == nil || next[i].is_main == row.is_main else { throw SkiffError.invalidResponse }
+            if row.older(than: next[i]) { continue }
             next[i].user_id = row.user_id
             next[i].is_main = row.is_main
             next[i].topic_status = row.topic_status
@@ -261,11 +262,17 @@ extension AppState {
 
     private func replaceProposal(_ id: String, sessionID: String, with split: TopicSplit) throws {
         guard let i = conversations.firstIndex(where: { $0.id == sessionID && $0.is_main == true }),
-              let j = conversations[i].messages.firstIndex(where: { $0.id == id }),
-              let old = conversations[i].messages[j].topic_split,
+              let old = conversations[i].message(id)?.topic_split,
               old.status == "pending" || (old.status == split.status && old.session_id == split.session_id)
         else { throw SkiffError.invalidResponse }
-        if old.status == "pending" { conversations[i].messages[j].topic_split = split }
+        if let j = conversations[i].messages.firstIndex(where: { $0.id == id }) {
+            conversations[i].messages[j].topic_split = split
+        }
+        if let window = conversations[i].window, let j = window.history.messages.firstIndex(where: { $0.id == id }) {
+            var messages = window.history.messages
+            messages[j].topic_split = split
+            conversations[i].window = .init(history: ChatHistory(messages), before: window.before, after: window.after)
+        }
         topics.edits[id] = nil
     }
 
@@ -276,7 +283,7 @@ extension AppState {
             let session: Conversation?
         }
         guard let main = chatConversation(sessionID), mainSession(main.botID)?.id == sessionID,
-              let message = main.history.byID[id], case .split(let card) = message.topicCard(in: main),
+              let message = main.message(id), case .split(let card) = message.topicCard(in: main),
               card.status == "pending", activeConversation == sessionID else { throw SkiffError.invalidInput }
         let bot = main.botID
         let visit = chatVisit

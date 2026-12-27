@@ -428,7 +428,8 @@ extension AppState {
         // The acceptance response can lag behind a subsequently committed SSE
         // snapshot. Do not overwrite a newer observed turn or its history.
         let local = conversations[i]
-        if Conversation.parseDate(local.updated_at) > Conversation.parseDate(summary.updated_at) { return false }
+        guard summary.id == sessionID, summary.botID == local.botID, !summary.older(than: local) else { return false }
+        if local.revision == nil && Conversation.parseDate(local.updated_at) > Conversation.parseDate(summary.updated_at) { return false }
         let previousTurn = local.active_turn_id
         // A later SSE start is already visible even if its workspace delta has
         // not yet updated the summary timestamp.
@@ -436,6 +437,7 @@ extension AppState {
         if let responseTurn = summary.active_turn_id, liveChatStreams.isFinished(sessionID, turn: responseTurn) { return false }
         var next = summary
         next.messages = local.messages
+        next.window = local.window
         next.next_before_cursor = local.next_before_cursor
         next.history_pending = local.history_pending
         // Admission can arrive from a prior engine after a settings receipt.

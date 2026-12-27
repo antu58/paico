@@ -252,6 +252,7 @@ extension AppState {
         }
     }
     func receiveWorkspaceEvent(_ event: WorkspaceEvent) async {
+        if let account = transportAccount, event.user_id != account.user_id { return }
         if event.type == "token_usage.updated" { usageRefresh += 1; return }
         if event.type == "cloud_storage.updated" { return }
         if event.type == "canvas.updated" {
@@ -271,51 +272,54 @@ extension AppState {
         if event.type == "bot.memory.changed" { return }
         lastNotificationEventID = event.event_id
         if event.type == "session.updated", let activity = event.payload.runtime_activity,
-           let index = conversations.firstIndex(where: { $0.id == event.resource_id }) {
+           let index = conversations.firstIndex(where: { $0.id == event.resource_id && $0.revision == nil }) {
             conversations[index].runtime_activity = activity
         }
         if event.type.hasPrefix("chat.stream.") {
             let id = event.resource_id
+            if let chat = chatConversation(id) {
+                guard chat.botID == event.payload.bot_id else { return }
+                if let current = chat.turn_revision {
+                    guard let incoming = event.payload.turn_revision, incoming >= current,
+                          incoming > current || chat.active_turn_id == event.payload.turn_id else { return }
+                }
+            }
             if let turn = event.payload.turn_id, liveChatStreams.entries[id]?.stream.turn_id != turn,
                conversations.first(where: { $0.id == id })?.history.persisted(turn, messageID: event.payload.message_id) == true {
                 liveChatStreams.retire(id, turn: turn)
                 return
             }
             let previousStream = liveChatStreams.entries[id]
-            let hadStream = previousStream != nil
+            let turnChanged = previousStream?.stream.turn_id != event.payload.turn_id
             var streams = liveChatStreams
-            let started = event.type == "chat.stream.start" && event.user_id == transportAccount?.user_id && notificationReady && networkAvailable != false
+            let started = event.type == "chat.stream.start" && transportAccount != nil && notificationReady && networkAvailable != false
             let accepted = streams.event(event, start: started ? .now : nil)
-            if accepted {
-                liveChatStreams = streams
-                if let turn = event.payload.turn_id {
-                    if event.type == "chat.stream.end" {
-                        if event.payload.status == "completed" {
-                            setAvatarPulse(id, turn: turn, mood: .complete, duration: .milliseconds(2500))
-                        } else { clearAvatarPulse(id) }
-                    } else {
-                        if event.type == "chat.stream.start" { clearAvatarPulse(id) }
-                        if streams.entries[id]?.stream.text.isEmpty == false,
-                           previousStream?.stream.turn_id != turn || previousStream?.stream.text.isEmpty != false {
-                            setAvatarPulse(id, turn: turn, mood: .idea, duration: .milliseconds(1200))
-                        }
-                    }
-                }
-            }
+            guard accepted, let turn = event.payload.turn_id else { return }
+            liveChatStreams = streams
             if event.type == "chat.stream.end" {
-                if let index = conversations.firstIndex(where: { $0.id == id }),
-                   conversations[index].active_turn_id == event.payload.turn_id {
+                if event.payload.status == "completed" {
+                    setAvatarPulse(id, turn: turn, mood: .complete, duration: .milliseconds(2500))
+                } else { clearAvatarPulse(id) }
+                if streams.entries[id]?.visible != true, let index = conversations.firstIndex(where: { $0.id == id }),
+                   conversations[index].active_turn_id == turn {
                     conversations[index].active_turn_id = nil
                 }
                 // End is emitted only after the durable commit. Keep the bubble
                 // until this targeted request atomically installs the message.
                 requestSync(workspace: true, transfers: false, refreshIdentity: true, sessionIDs: [id])
-            } else if accepted && (!hadStream || event.type == "chat.stream.start" || streams.entries[id]?.needsRecovery == true) {
-                if let index = conversations.firstIndex(where: { $0.id == id }), let turn = streams.entries[id]?.stream.turn_id {
+                return
+            }
+            if turnChanged { clearAvatarPulse(id) }
+            if streams.entries[id]?.visible == true, turnChanged || previousStream?.visible != true {
+                setAvatarPulse(id, turn: turn, mood: .idea, duration: .milliseconds(1200))
+            }
+            let gap = streams.entries[id]?.needsRecovery == true && (turnChanged || previousStream?.needsRecovery != true)
+            if turnChanged || gap {
+                if let index = conversations.firstIndex(where: { $0.id == id }) {
                     conversations[index].active_turn_id = turn
                     conversations[index].status = "running"
                 }
-                requestSync(workspace: true, transfers: false, recoverStreams: streams.entries[id]?.needsRecovery == true, sessionIDs: [id])
+                requestSync(workspace: true, transfers: false, recoverStreams: gap, sessionIDs: [id])
             }
             return
         }
@@ -354,6 +358,20 @@ extension AppState {
         renewViewLease()
     }
 
+    func viewingLatest(_ id: String) -> Bool {
+        guard sceneActive, activeConversation == id, !readingEarlier, let chat = chatConversation(id) else { return false }
+        return chat.window == nil && chat.history_pending != true
+    }
+
+    func setReadingEarlier(_ value: Bool, session id: String, owner: UUID) {
+        guard activeConversation == id, conversationOwner == owner, value != readingEarlier else { return }
+        readingEarlier = value
+        renewViewLease()
+        if !value, viewingLatest(id), chatConversation(id)?.unread == true {
+            Task { if viewingLatest(id) { await markConversationRead(id) } }
+        }
+    }
+
     func renewViewLease() {
         viewLeaseTask?.cancel()
         guard !viewGeneration.isEmpty, sceneActive, !preview else { return }
@@ -363,7 +381,7 @@ extension AppState {
                 guard let self, self.viewGeneration == generation, self.sceneActive else { return }
                 self.viewSequence += 1
                 let visible = UIApplication.shared.isProtectedDataAvailable && UIApplication.shared.applicationState == .active
-                    ? self.activeConversation ?? "" : ""
+                    ? self.activeConversation.flatMap { self.viewingLatest($0) ? $0 : nil } ?? "" : ""
                 try? await self.repository.reportView(self.viewInstallation, scene: self.viewScene, generation: generation,
                                                       sequence: self.viewSequence, session: visible,
                                                       typing: self.typingSession == visible && Date.now.timeIntervalSince(self.typingUpdated) < 4)
@@ -467,13 +485,13 @@ extension AppState {
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         await self.transfers.refresh()
                     }
-                    for id in self.pendingReadIDs.sorted() {
+                    for id in self.pendingReads.keys.sorted() {
                         guard !Task.isCancelled, self.streamGeneration == generation, self.session == session else { return }
                         do {
                             try await self.recordConversationRead(id)
                         } catch {
                             if MobileConnectionFailure.isTransient(error) || (error as? SkiffError) == .expired { throw error }
-                            self.pendingReadIDs.remove(id)
+                            self.pendingReads[id] = nil
                         }
                     }
                     delay = 100
@@ -501,7 +519,7 @@ extension AppState {
                     delay = min(15_000, max(1000, delay * 2))
                 }
                 guard self.streamGeneration == generation, !Task.isCancelled else { return }
-                if !self.pendingWorkspace && !self.pendingTransfers && self.pendingReadIDs.isEmpty { self.syncTask = nil; return }
+                if !self.pendingWorkspace && !self.pendingTransfers && self.pendingReads.isEmpty { self.syncTask = nil; return }
             }
         }
     }
@@ -520,6 +538,12 @@ extension AppState {
         fresh.bots.removeAll { deletedBotIDs.contains($0.id) }
         fresh.sessions.removeAll { deletedBotIDs.contains($0.botID) }
         for id in deletedBotIDs { fresh.botDetails.removeValue(forKey: id) }
+        if workspace.account?.user_id == fresh.account?.user_id, workspace.account?.subject == fresh.account?.subject {
+            let byID = Dictionary(conversations.map { ($0.id,$0) }, uniquingKeysWith: { first, _ in first })
+            for index in fresh.sessions.indices {
+                if let row = byID[fresh.sessions[index].id], fresh.sessions[index].older(than: row) { fresh.sessions[index] = row }
+            }
+        }
         let oldStreams = liveChatStreams
         var reconciledStreams = liveChatStreams
         reconciledStreams.reconcile(fresh.sessions, endedBeforeRequest: endedBeforeRequest,
@@ -589,10 +613,7 @@ extension AppState {
             next = conversations.filter { !changed.contains($0.id) }
             next.append(contentsOf: fresh.sessions.filter { changed.contains($0.id) })
             next.removeAll { conversation in deletedBotIDs.contains(conversation.botID) || !fresh.bots.contains(where: { $0.id == conversation.botID }) }
-            next.sort {
-                let a = $0.last_message_at ?? "", b = $1.last_message_at ?? ""
-                return a == b ? $0.id < $1.id : a > b
-            }
+            next = Conversation.ordered(next, byPriority: false)
         } else { next = fresh.sessions }
         // A workspace delta can beat the HTTP receipt. Only a projected used
         // session promotes; the backend omits unused attachment shells.
@@ -638,7 +659,7 @@ extension AppState {
             // A start may have arrived while the delta request was in flight.
             // Preserve that observed turn, never infer it from background status.
             if let entry = reconciledStreams.entries[id] {
-                if entry.ended, next[i].active_turn_id == entry.stream.turn_id {
+                if entry.ended, !entry.visible, next[i].active_turn_id == entry.stream.turn_id {
                     next[i].active_turn_id = nil
                 } else if !entry.ended,
                           (checkedTurns[id] != entry.stream.turn_id || next[i].active_turn_id == entry.stream.turn_id) {
@@ -656,9 +677,8 @@ extension AppState {
         else { reconcileCollapsedConversations(); stopBlockedThinking() }
         if !localNodeID.isEmpty, !fresh.nodes.contains(where: { $0.id == localNodeID }) { deviceRemoved = true; transfers.stopConnection() }
         if let id = activeConversation, chatConversation(id) == nil { activeConversation = nil; conversationOwner = nil }
-        if let id = activeConversation, chatConversation(id)?.history_pending == true { try await loadHistory(id) }
-        if let id = activeConversation, conversations.first(where: { $0.id == id })?.unread == true,
-           !pendingReadIDs.contains(id) {
+        if let id = activeConversation, chatConversation(id)?.window == nil, chatConversation(id)?.history_pending == true { try await loadHistory(id) }
+        if let id = activeConversation, viewingLatest(id), chatConversation(id)?.unread == true, pendingReads[id] == nil {
             await markConversationRead(id)
         }
         if skillIDsChanged && recommendedSkillsLoaded, session == currentSession, revision == currentRevision,

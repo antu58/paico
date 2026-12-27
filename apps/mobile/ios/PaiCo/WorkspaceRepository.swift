@@ -28,7 +28,7 @@ protocol WorkspaceRepository: AnyObject {
     // MARK: - Conversations and schedules
     func deferRead(_ state: AppState, id: String)
     func loadMessages(_ state: AppState, id: String) async throws
-    func recordRead(_ state: AppState, id: String) async throws
+    func recordRead(_ state: AppState, id: String, through revision: Int?) async throws -> Conversation?
     func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String
     func updateChatSessionTitle(_ state: AppState, id: String, title: String) async throws -> Conversation
     func resetConversation(_ state: AppState, id: String, status: String?, needsYou: Bool?) async throws

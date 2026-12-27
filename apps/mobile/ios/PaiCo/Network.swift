@@ -1014,10 +1014,7 @@ struct Repository {
                     let changed = Set(session_ids).union(sessions.map(\.id))
                     w.sessions.removeAll { changed.contains($0.id) }
                     w.sessions.append(contentsOf: sessions)
-                    w.sessions.sort {
-                        let a = $0.last_message_at ?? "", b = $1.last_message_at ?? ""
-                        return a == b ? $0.id < $1.id : a > b
-                    }
+                    w.sessions = Conversation.ordered(w.sessions, byPriority: false)
                 } else { w.sessions = sessions }
             }
             if let notifications { w.notifications = notifications }

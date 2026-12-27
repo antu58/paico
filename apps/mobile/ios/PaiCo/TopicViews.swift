@@ -303,10 +303,10 @@ struct TopicCardView: View {
                     link(p.text("回看原对话", "View original messages")) {
                         _ = try await state.fetchTopics(session.botID)
                         guard let main = state.mainSession(session.botID), main.id == context.source_session_id else { throw SkiffError.invalidResponse }
-                        if main.history.byID[context.proposal_id] == nil {
+                        if main.visibleHistory.byID[context.proposal_id] == nil {
                             try await state.loadHistory(main.id, before: main.next_before_cursor ?? "", through: context.proposal_id)
                         }
-                        guard state.chatConversation(main.id)?.history.byID[context.proposal_id] != nil else { throw SkiffError.invalidResponse }
+                        guard state.chatConversation(main.id)?.visibleHistory.byID[context.proposal_id] != nil else { throw SkiffError.invalidResponse }
                         return main.id
                     }
                 }

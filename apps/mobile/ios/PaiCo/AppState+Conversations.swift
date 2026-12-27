@@ -40,9 +40,9 @@ extension AppState {
         }
     }
     func softAvatarState(for conversation: Conversation) -> SoftAvatarState {
-        let stream = liveChatStreams.entries[conversation.id]
+        let stream = liveChatStreams.entry(for: conversation)
         let backgroundWork = conversation.executingWorkers ||
-            workspace.workers.contains { $0.session_id == conversation.id && ["queued", "running"].contains($0.status) }
+            conversation.runtime_activity == nil && workspace.workers.contains { $0.session_id == conversation.id && ["queued", "running"].contains($0.status) }
         return SoftAvatarState.resolve(
             conversation: conversation, stream: stream, pulse: avatarPulses[conversation.id],
             sending: sendingConversationIDs.contains(conversation.id), backgroundWork: backgroundWork)
@@ -133,14 +133,18 @@ extension AppState {
         if focus { requestDraftFocus(id) }
         return id
     }
-    func activateConversation(_ id: String, owner: UUID? = nil) async {
+    func activateConversation(_ id: String, owner: UUID? = nil, readingEarlier: Bool = false) async {
         guard chatConversation(id) != nil else { return }
         if let previous = activeConversation, previous != id { discardEmptyComposer(previous) }
         revealConversation(id)
         conversationOwner = owner
         if activeConversation != id { activeConversation = id }
+        if self.readingEarlier != readingEarlier {
+            self.readingEarlier = readingEarlier
+            renewViewLease()
+        }
         if newChatDraft(for: id) != nil { pendingConversationActivation = nil; return }
-        if !preview, let row = chatConversation(id), row.next_before_cursor != nil, !row.unread { return }
+        if let row = chatConversation(id), row.window != nil || (!preview && row.next_before_cursor != nil && !row.unread) { return }
         if busy {
             endpoint.deferRead(self, id: id)
             return
@@ -163,10 +167,14 @@ extension AppState {
         if pendingConversationActivation == id { pendingConversationActivation = nil }
         if !preserveComposer { discardEmptyComposer(id) }
     }
-    func markReadLocally(_ id: String, preservingCollapse: Bool = false) {
+    func markReadLocally(_ id: String, receipt: Conversation? = nil, preservingCollapse: Bool = false) {
         guard let index = conversations.firstIndex(where: { $0.id == id }) else { return }
         var read = conversations[index]
-        read.markRead()
+        if let receipt {
+            read.unread_count = 0
+            read.revision = receipt.revision
+            read.last_read_at = receipt.last_read_at
+        } else { read.markRead() }
         // A read request started by a visible chat can finish after its tab was
         // closed. Its own acknowledgement is not new activity in that chat.
         if preservingCollapse, collapsedConversations[id] != nil {
@@ -174,31 +182,51 @@ extension AppState {
         }
         conversations[index] = read
     }
-    func historyPage(_ id: String, before: String = "", through target: String? = nil) async throws -> ItemsPage<ChatMessage> {
-        let path = sessionPath(id, suffix: "/messages?message_limit=48")
-        var cursor = before
-        var page = ItemsPage<ChatMessage>(items: [])
-        repeat {
-            let part: ItemsPage<TranscriptRow> = try await repository.get(path + (cursor.isEmpty ? "" : "&before_cursor=" + HTTPClient.segment(cursor)))
-            try Task.checkCancellation()
-            if cursor == before { page.draft_attachments = part.draft_attachments }
-            page.items.insert(contentsOf: part.items.compactMap(\.message), at: 0)
-            page.next_before_cursor = part.next_before_cursor ?? ""
-            guard let target, !page.items.contains(where: { $0.id == target }),
-                  let next = page.next_before_cursor, !next.isEmpty, next != cursor else { break }
-            cursor = next
-        } while true
-        return page
+    func historyPage(_ id: String, before: String = "", after: String = "", through target: String? = nil) async throws -> ItemsPage<ChatMessage> {
+        var path = sessionPath(id, suffix: "/messages?message_limit=48")
+        if let target { path += "&message_id=" + HTTPClient.segment(target) }
+        else if !before.isEmpty { path += "&before_cursor=" + HTTPClient.segment(before) }
+        else if !after.isEmpty { path += "&after_cursor=" + HTTPClient.segment(after) }
+        let part: ItemsPage<TranscriptRow> = try await repository.get(path)
+        try Task.checkCancellation()
+        let items = part.items.compactMap(\.message).filter {
+            $0.session_id == id || $0.session_id == nil && $0.position == nil
+        }.validatingNotices(in: id)
+        if let target, !items.contains(where: { $0.id == target && $0.engine_switch == nil }) {
+            throw SkiffError.http(404, "Message unavailable")
+        }
+        return ItemsPage(items: items, next_before_cursor: part.next_before_cursor ?? "",
+                         next_after_cursor: part.next_after_cursor, draft_attachments: part.draft_attachments)
     }
 
-    func loadHistory(_ id: String, before: String = "", through target: String? = nil) async throws {
-        guard let old = chatConversation(id), (old.next_before_cursor ?? "") == before,
-              !before.isEmpty || old.next_before_cursor == nil, loadingHistory.insert(id).inserted else { return }
-        let generation = draftGeneration
-        defer { loadingHistory.remove(id) }
-        let page = try await historyPage(id, before: before, through: target)
-        guard generation == draftGeneration, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+    func loadHistory(_ id: String, before: String = "", after: String = "", through target: String? = nil, latest: Bool = false) async throws {
+        guard let old = chatConversation(id) else { return }
+        if target == nil {
+            guard loadingHistory[id] == nil else { return }
+            if !after.isEmpty { guard old.window?.after == after else { return } }
+            else if !before.isEmpty { guard old.olderCursor == before else { return } }
+            else if old.next_before_cursor != nil || (old.window != nil && !latest) { return }
+        }
+        let generation = draftGeneration, request = UUID()
+        loadingHistory[id] = request
+        defer { if loadingHistory[id] == request { loadingHistory[id] = nil } }
+        let page = try await historyPage(id, before: before, after: after, through: target)
+        guard generation == draftGeneration, loadingHistory[id] == request,
+              let index = conversations.firstIndex(where: { $0.id == id && $0.botID == old.botID }) else { return }
         var row = conversations[index]
+        if !latest && (target != nil || row.window != nil) {
+            let window = target == nil ? row.window : nil
+            let keep = window?.history.messages ?? []
+            let known = Set(keep.map(\.id))
+            let extra = page.items.filter { !known.contains($0.id) }
+            let messages = after.isEmpty ? extra + keep : keep + extra
+            row.window = .init(history: ChatHistory(messages),
+                               before: after.isEmpty ? page.next_before_cursor : window?.before,
+                               after: window != nil && !before.isEmpty ? window?.after : page.next_after_cursor)
+            conversations[index] = row
+            renewViewLease()
+            return
+        }
         guard row.next_before_cursor == old.next_before_cursor else { return }
         let keep = !before.isEmpty || row.messages != old.messages
         let known = Set((keep ? row.messages : []).map(\.id))
@@ -214,29 +242,63 @@ extension AppState {
         revision += 1
         conversations[index] = row
         observeAdmissions([row])
+        if activeConversation == id, old.history_pending == true { renewViewLease() }
+    }
+
+    func showLatest(_ id: String) async throws {
+        guard let chat = chatConversation(id) else { return }
+        loadingHistory[id] = nil
+        if chat.next_before_cursor == nil {
+            try await loadHistory(id, latest: true)
+        }
+        guard let index = conversations.firstIndex(where: { $0.id == id && $0.botID == chat.botID }),
+              loadingHistory[id] == nil, conversations[index].history_pending != true else { return }
+        searchMessageJump = nil
+        conversations[index].window = nil
+        guard activeConversation == id else { return }
+        readingEarlier = false
+        renewViewLease()
+        if chatConversation(id)?.unread == true { await markConversationRead(id) }
     }
 
     func loadMessagesAndRead(_ id: String) async throws {
         try await endpoint.loadMessages(self, id: id)
     }
+
     func recordConversationRead(_ id: String) async throws {
         let identity = session
-        try await endpoint.recordRead(self, id: id)
+        guard let chat = chatConversation(id) else { pendingReads[id] = nil; return }
+        if let pending = pendingReads[id], pending != (chat.revision ?? 0) {
+            pendingReads[id] = nil
+            guard viewingLatest(id), chat.unread else { return }
+        }
+        let receipt = try await endpoint.recordRead(self, id: id, through: chat.revision)
         guard session == identity else { return }
-        pendingReadIDs.remove(id)
-        markReadLocally(id, preservingCollapse: activeConversation != id)
+        if pendingReads[id] == (chat.revision ?? 0) { pendingReads[id] = nil }
+        guard let current = chatConversation(id), current.botID == chat.botID, current.revision == chat.revision else { return }
+        if let receipt {
+            guard receipt.id == chat.id, receipt.botID == chat.botID, !receipt.unread,
+                  let revision = receipt.revision, revision > 0, let seen = chat.revision, revision == seen || revision - 1 == seen else {
+                requestSync(workspace: true, transfers: false, sessionIDs: [id])
+                return
+            }
+        }
+        markReadLocally(id, receipt: receipt, preservingCollapse: activeConversation != id)
     }
+
     func markConversationRead(_ id: String) async {
         let identity = session
         guard preview || identity != nil else { return }
+        let seen = chatConversation(id)?.revision
         do {
             guard sceneActive else { throw CancellationError() }
             try await recordConversationRead(id)
         } catch SkiffError.expired {
             if let identity, session == identity, !Task.isCancelled { await expireSession(identity) }
         } catch {
-            if session == identity && (!sceneActive || MobileConnectionFailure.isTransient(error)) {
-                pendingReadIDs.insert(id)
+            if session == identity && chatConversation(id)?.revision == seen &&
+                (!sceneActive || MobileConnectionFailure.isTransient(error)) {
+                pendingReads[id] = seen ?? 0
                 requestSync(workspace: false, transfers: false)
             }
         }
@@ -320,15 +382,27 @@ extension AppState {
                       var found = metadata.items.first(where: { $0.id == sessionID && $0.botID == botID && $0.deleting_at == nil })
                     else { throw missing }
                 let history = try await historyPage(sessionID, through: messageID)
-                found.next_before_cursor = history.next_before_cursor
                 try checkAccount()
-                guard messageID == nil || history.items.contains(where: { $0.id == messageID }) else { throw missing }
-                found.messages = history.items.mergingResources(from: conversations.first { $0.id == sessionID }?.messages ?? [])
-                found.draft_attachments = history.draft_attachments
+                let previous = chatConversation(sessionID)
+                guard previous?.botID == nil || previous?.botID == botID else { throw missing }
+                if let previous, found.older(than: previous) { found = previous }
+                let rows = history.items.mergingResources(from: previous?.messages ?? [])
+                if let messageID, !rows.contains(where: { $0.id == messageID }) { throw missing }
+                if messageID != nil && (history.next_after_cursor != nil || history.next_before_cursor?.isEmpty == false) {
+                    found.window = .init(history: ChatHistory(rows), before: history.next_before_cursor, after: history.next_after_cursor)
+                    found.messages = previous?.messages ?? []
+                    found.next_before_cursor = previous?.next_before_cursor
+                    found.history_pending = found.next_before_cursor == nil
+                } else {
+                    found.window = nil
+                    found.next_before_cursor = history.next_before_cursor
+                    found.messages = rows
+                    found.draft_attachments = history.draft_attachments
+                    observeAdmissions([found])
+                    reconcileDrafts(sessionID: sessionID, attachments: history.draft_attachments)
+                }
                 conversations.upsert(found)
                 workspace.sessions.upsert(found)
-                observeAdmissions([found])
-                reconcileDrafts(sessionID: sessionID, attachments: history.draft_attachments)
                 revealConversation(sessionID)
                 return nil
             case .task(let id):

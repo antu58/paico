@@ -146,13 +146,19 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func loadMessages(_ state: AppState, id: String) async throws {
         try await state.loadHistory(id)
-        if state.activeConversation == id, state.chatConversation(id)?.unread == true { await state.markConversationRead(id) }
+        if state.viewingLatest(id), state.chatConversation(id)?.unread == true { await state.markConversationRead(id) }
     }
 
-    func recordRead(_ state: AppState, id: String) async throws {
+    func recordRead(_ state: AppState, id: String, through revision: Int?) async throws -> Conversation? {
         try Task.checkCancellation()
-        try await state.repository.change(state.sessionPath(id, suffix: "/read"), "POST")
+        let path = state.sessionPath(id, suffix: "/read")
+        guard let revision else {
+            try await state.repository.change(path, "POST")
+            return nil
+        }
+        let row: Conversation = try await state.repository.write(path + "?through_revision=" + String(revision), "POST")
         try Task.checkCancellation()
+        return row
     }
 
     func generateChatSessionTitle(_ state: AppState, id: String) async throws -> String {
@@ -346,7 +352,7 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let owner = state.draftGeneration
         try await state.repository.answerWorkspaceAction(sessionID: sessionID, message: message, proposalID: action.proposal_id, choice: choice) {
             guard owner == state.draftGeneration, state.activeConversation == sessionID,
-                  let current = state.conversations.first(where: { $0.id == sessionID })?.history.byID[message.id] else { return false }
+                  let current = state.chatConversation(sessionID)?.message(message.id) else { return false }
             return current.pendingCard && current.question_card == message.question_card
         }
     }

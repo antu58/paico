@@ -155,6 +155,9 @@ struct WorkspaceEvent: Decodable, Equatable {
         var session_id: String?
         var bot_id: String?
         var turn_id: String?
+        var turn_revision: Int?
+        var waiting_ms: Int?
+        var thinking_ms: Int?
         var seq: Int?
         var delta: String?
         var text: String?
@@ -163,7 +166,7 @@ struct WorkspaceEvent: Decodable, Equatable {
         var version: Int?
         var runtime_activity: RuntimeActivity?
 
-        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, seq, delta, text, message_id, version, node_id, runtime_activity }
+        enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, turn_revision, waiting_ms, thinking_ms, seq, delta, text, message_id, version, node_id, runtime_activity }
         init(from decoder: Decoder, event: String) throws {
             guard event != "bot.memory.changed" else { return }
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -178,6 +181,9 @@ struct WorkspaceEvent: Decodable, Equatable {
             source_node_id = try c.decodeIfPresent(String.self, forKey: .source_node_id)
             target_node_id = try c.decodeIfPresent(String.self, forKey: .target_node_id)
             turn_id = try? c.decodeIfPresent(String.self, forKey: .turn_id)
+            turn_revision = try c.decodeIfPresent(Int.self, forKey: .turn_revision)
+            waiting_ms = try c.decodeIfPresent(Int.self, forKey: .waiting_ms)
+            thinking_ms = try c.decodeIfPresent(Int.self, forKey: .thinking_ms)
             seq = try? c.decodeIfPresent(Int.self, forKey: .seq)
             delta = try? c.decodeIfPresent(String.self, forKey: .delta)
             text = try? c.decodeIfPresent(String.self, forKey: .text)
@@ -228,6 +234,22 @@ struct LiveChatStream: Decodable, Equatable {
     var turn_id: String
     var seq: Int
     var text: String
+    var turn_revision: Int?
+    var waiting_ms: Int?
+    var thinking_ms: Int?
+
+    func accepts(bot: String, turn: String, revision: Int?) -> Bool {
+        guard bot_id == bot else { return false }
+        guard let current = turn_revision else { return true }
+        guard let revision else { return false }
+        return turn_id == turn ? revision == current : revision > current
+    }
+
+    func superseded(by chat: Conversation) -> Bool {
+        guard chat.botID == bot_id else { return true }
+        guard let current = chat.turn_revision, let revision = turn_revision else { return false }
+        return current > revision || (current == revision && chat.active_turn_id != turn_id)
+    }
 }
 final class StreamSignal: ObservableObject, Equatable {
     let objectWillChange = ObservableObjectPublisher()
@@ -258,21 +280,26 @@ struct LiveChatStreams: Equatable {
               let bot = p.bot_id, let turn = p.turn_id, let seq = p.seq, seq >= 0,
               !session.isEmpty, !bot.isEmpty, !turn.isEmpty, !retired.contains(turn) else { return false }
         var entry = entries[session]
+        guard (p.turn_revision ?? 1) > 0, (p.thinking_ms ?? 0) >= 0, (p.waiting_ms ?? 0) >= 0,
+              entry?.stream.accepts(bot: bot, turn: turn, revision: p.turn_revision) != false else { return false }
         if let current = entry, current.stream.turn_id != turn {
             // A delayed old event cannot take ownership of a newer stream.
             // A replacement start may arrive before the interrupted turn's end.
             // Foreign deltas/ends cannot replace the current turn.
-            guard event.type == "chat.stream.start" || (event.type == "chat.stream.snapshot" && current.ended) else { return false }
+            guard event.type == "chat.stream.start" || event.type == "chat.stream.snapshot" && (current.ended || p.turn_revision != nil) ||
+                    event.type == "chat.stream.delta" && p.turn_revision != nil && p.delta != nil else { return false }
             retire(session)
             entry = nil
         }
         var next = entry ?? Entry(stream: .init(session_id: session, bot_id: bot, turn_id: turn, seq: -1, text: ""))
         guard next.stream.bot_id == bot, !next.ended else { return false }
+        next.stream.turn_revision = p.turn_revision
+        if next.stream.thinking_ms == nil { next.stream.thinking_ms = p.thinking_ms }
         switch event.type {
         case "chat.stream.start":
             guard seq == 0, next.stream.seq < 0 else { return false }
             next.stream.seq = seq
-            next.thinking = start.map(Thinking.running)
+            next.thinking = start.map { .running($0 - .milliseconds(p.waiting_ms ?? 0)) }
         case "chat.stream.delta":
             guard let delta = p.delta, seq > next.stream.seq else { return false }
             if seq == 1 && next.stream.seq < 0 { next.stream.seq = 0 }
@@ -283,7 +310,7 @@ struct LiveChatStreams: Equatable {
             next.stream.seq = seq; next.stream.text = text
         case "chat.stream.end":
             guard seq >= next.stream.seq else { return false }
-            if p.status == "completed", p.message_id?.isEmpty != false {
+            if p.status == "canceled" || p.status == "completed" && p.message_id?.isEmpty != false {
                 retire(session, turn: turn)
                 return true
             }
@@ -303,7 +330,7 @@ struct LiveChatStreams: Equatable {
             entry.stream.text += delta
             entry.stream.seq += 1
         }
-        entry.showedBody = entry.showedBody || entry.visible
+        entry.showedBody = entry.showedBody || entry.visible || entry.stream.thinking_ms != nil
         if entry.showedBody || entry.ended || entry.needsRecovery { entry.thinking = nil }
     }
 
@@ -327,15 +354,21 @@ struct LiveChatStreams: Equatable {
         for stream in streams where stream.seq >= 0 && !retired.contains(stream.turn_id) {
             let id = stream.session_id
             var entry = entries[id]
+            guard !id.isEmpty, !stream.turn_id.isEmpty, !stream.bot_id.isEmpty, (stream.turn_revision ?? 1) > 0,
+                  entry?.stream.accepts(bot: stream.bot_id, turn: stream.turn_id, revision: stream.turn_revision) != false else { continue }
             if let current = entry, current.stream.turn_id != stream.turn_id {
-                guard current == previous[id] else { continue }
+                guard stream.turn_revision != nil || current == previous[id] else { continue }
                 retire(id); entry = nil
             }
             var next = entry ?? Entry(stream: stream)
-            guard !next.ended else { continue }
-            // A gap can conceal a first reply followed by an empty replacement.
-            if stream != next.stream { next.thinking = nil }
-            if stream.seq >= next.stream.seq { next.stream = stream; drain(&next) }
+            guard !next.ended, stream.seq >= next.stream.seq else { continue }
+            if let elapsed = stream.waiting_ms, elapsed >= 0 {
+                next.thinking = .running(.now - .milliseconds(elapsed))
+            } else if stream != next.stream {
+                next.thinking = nil
+            }
+            next.stream = stream
+            drain(&next)
             entries[id] = next
         }
         // Do not clear visible text until its durable session has been fetched.
@@ -347,9 +380,15 @@ struct LiveChatStreams: Equatable {
 
     mutating func reconcile(_ sessions: [Conversation], endedBeforeRequest: [String: String] = [:],
                             checkedTurns: [String: String] = [:], changedSessions: Set<String>? = nil) {
+        guard !entries.isEmpty else { return }
+        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (id, entry) in entries {
             let turn = entry.stream.turn_id
-            let session = sessions.first { $0.id == id }
+            let session = byID[id]
+            if let session {
+                if entry.stream.superseded(by: session) { retire(id); continue }
+                if (entry.stream.turn_revision ?? 0) > (session.turn_revision ?? 0) { continue }
+            }
             let persisted = session?.history.persisted(turn, messageID: entry.messageID) == true
             // A durable session whose active turn is gone also fences a
             // missed end frame. Only use this check for turns observed before
@@ -376,15 +415,22 @@ struct LiveChatStreams: Equatable {
         }
         if retired.count > 256 { retired.removeFirst(retired.count - 256) }
     }
+    func entry(for chat: Conversation) -> Entry? {
+        guard let entry = entries[chat.id], !entry.stream.superseded(by: chat),
+              !chat.history.persisted(entry.stream.turn_id, messageID: entry.messageID) else { return nil }
+        return entry
+    }
     func foregroundTurn(in chat: Conversation) -> String? {
-        let entry = entries[chat.id]
+        let entry = entry(for: chat)
         guard let turn = entry?.ended == false ? entry?.stream.turn_id : chat.active_turn_id,
               !turn.isEmpty, !isFinished(chat.id, turn: turn), !chat.history.persisted(turn) else { return nil }
         return turn
     }
 
-    func waitingRow(in chat: Conversation, deviceRunning: Bool) -> ChatMessage? {
-        guard !deviceRunning, let turn = foregroundTurn(in: chat),
+    func waitingRow(in chat: Conversation) -> ChatMessage? {
+        guard chat.window == nil, let turn = foregroundTurn(in: chat),
+              chat.turn_revision == nil || entry(for: chat)?.stream.turn_id == turn ||
+                chat.messages.contains(where: { $0.user && $0.turn_id == turn }),
               !chat.history.blocking.contains(turn),
               !(entries[chat.id].map { $0.stream.turn_id == turn && $0.showedBody } ?? false) else { return nil }
         var row = ChatMessage(id: "stream-" + turn, user: false, content: "")
@@ -396,6 +442,7 @@ struct LiveChatStreams: Equatable {
         guard let stream = entries[session]?.stream, !stream.text.isEmpty else { return nil }
         var message = ChatMessage(id: "stream-" + stream.turn_id, user: false, content: stream.text)
         message.turn_id = stream.turn_id
+        message.thinking_ms = stream.thinking_ms
         return message
     }
     var activeTurns: [String: String] { entries.mapValues { $0.stream.turn_id } }
