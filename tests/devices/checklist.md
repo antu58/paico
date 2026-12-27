@@ -13,7 +13,7 @@
 - [自动] `TestWorkerExecutionTimeout`：实体执行的标准输出、错误流或心跳事件持续到达时跨越空闲阈值仍成功；静默 10 分钟或累计 1 小时均以 execution_timeout 结束，节点在线不替子进程续期。
 - [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
 - [自动] `TestHostDispatchRoute`：多设备无偏好泛指 device 返回 select_node、仅候选 node_id 和名称，不建单或猜设备；精确 ID 和别名可派发，错名与缺原生能力分别报 permission_denied 和 device_update_required，诊断不含设备名和参数。
-- [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。远程重试回执必须匹配原决定编号，缺失编号不得结算。命令即使已确认送达，旧结果也不能结算，当前编号的空白成功结果必须记为失败。
+- [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管宿主忽略遗留实体机执行模型、引擎与重选标记，平台默认预览和派发一致，托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。远程重试回执必须匹配原决定编号，缺失编号不得结算。命令即使已确认送达，旧结果也不能结算，当前编号的空白成功结果必须记为失败。
 - [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到记忆和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
