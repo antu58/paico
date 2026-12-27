@@ -9,16 +9,25 @@
 ```sh
 export SKILL_DIR="$HOME/.pi/agent/skills/engineering-test"
 runs() { python3 -B "$SKILL_DIR/scripts/runs.py" "$@"; }
-runs verify || exit 1
 python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 ```
 
-`verify` 核根规则 `/tests/.runs/`、`tests/**/.local/` 实际生效且无跟踪项。检查失败或输出不可重定向时不落盘。模块 `.local/` 只放本机角色映射、外部引用名与非公开样例，不放明文凭据。禁止强制跟踪、软链借道和提交追踪原件。
+`start` 自动核验隔离，单独自查才跑 `runs verify`。根规则 `/tests/.runs/`、`tests/**/.local/` 实际生效且无跟踪项。检查失败或输出不可重定向时不落盘。模块 `.local/` 只放本机角色映射、外部引用名与非公开样例，不放明文凭据。禁止强制跟踪、软链借道和提交追踪原件。
 
-- 单跑：`python3 tests/run.py <业务>/<层>/<脚本> [参数]` 或编号 API。无父记录时调度器调用 Skill 的 verify → start → 传 RUN_DIR → 写入进程退出后 finally 中 finish，返回子任务状态。旧的技术层在前的路径只作命令别名，不恢复已退役套件。
+- 单跑：`python3 tests/run.py <业务>/<层>/<脚本> [参数]` 或编号 API。无父记录时调度器调用 Skill 的 start → 传 RUN_DIR → 写入进程退出后 finally 中 finish，返回子任务状态。旧的技术层在前的路径只作命令别名，不恢复已退役套件。
 - 批跑或原生工具：先 `RUN_DIR=$(runs start) || exit 1`，再 `export RUN_DIR`。调度器仅复用本仓活动记录，在其中为每条命令建独立子目录，不再创建或结束父记录。旧 `python3 tests/run.py --start` 等同分配父记录，由调用者收尾。
 - 工具不会自动重定向。显式将报告、截图、追踪指到 `$RUN_DIR/<工具>/`；采集前脱敏。调度器设 `SKIFF_QA_DIR`，只保存退出状态及编号 API 的脱敏成绩单，不归档原始控制台、账号、凭据、模型输入输出或会话。运维证据另存。
 - 外层在 finally 中等所有写入进程退出，保留首个失败及退出码，执行 `runs finish "${RUN_DIR##*/}"` 后 unset RUN_DIR。中断先核实进程，按原 ID 收尾；finish 不是通过。默认保留，确认无人使用后 `runs clean "$ID"` 预览，另获准才加 `--yes`，禁止按时间或通配符清理。
+
+## 界面定点选测
+
+纯状态跑单测。局部视觉只选受影响的 1–2 个状态，逐张核关键图。优先无头 Chrome 和已预热的隔离进程，换用例换上下文。等界面条件，不盲等。不借用个人窗口、设备或正式登录态。
+
+- 话题、标题、输入队列、账号安全、手机号、执行卡、空态与编辑反馈按脚本给出的 `SKIFF_QA_CASE` 精确选一项，例如 `SKIFF_QA_CASE=chrome-light-zh-1440 python3 tests/run.py tests/chat/ui/chat-queue-browser.audit.cjs typing`。缺选择、拼错或零命中不通过。设备重置用 `DEVICE_CASE=chrome-light`。
+- MCP 与会话切换用“平台 主题 动作”，如 `python3 tests/run.py tests/extensions/ui/mcp-browser.audit.cjs chrome dark refresh`。只有共享外壳大改或最终发版才显式选 `--all`，上面的环境变量入口用 `all`。定点通过只代表所选项。
+- 原生用方法名点测，例如 iOS `-only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese`、Android `McpUiTest#retryEmptyLightChinese`。同一次检查不叠跑整类与其中的单例。发布另按受影响端核验。
+
+- 标题选 `SKIFF_QA_CASE=chrome-1360-light-zh`，话题选 `chrome-390-light-zh`，设备帮助选 `chrome-zh-1280-light`。安装菜单选 `SKIFF_QA_CASE=chrome-zh-1280-light` 加 `--agent-menu`。模拟重启是独立入口。
 
 ## 固定资源与安全边界
 
@@ -26,8 +35,8 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 | --- | --- | --- |
 | 集成栈 | Go 1.26、Node 24、Docker Compose v2；[本机网关](../../deploy/local/README.md)用独立项目、网络、临时端口和前缀，一次性 PostgreSQL 16 与 Redis 7.4。只向本轮进程注入 `SKIFF_TEST_DATABASE_URL`、`SKIFF_TEST_REDIS_ADDR`。 | 只回收本轮容器、端口、卷、库与合成数据；不能证明归属就停下报告。严禁共享 dev、生产库或人工工作区。 |
 | Web / Electron | 本机回环预览 `SKIFF_QA_URL`，真实 Chrome，独立 userData、临时 profile 和存储分区；通过 `NODE_PATH` 提供 Playwright；离线选择器反例也需要 Web 锁定依赖中的 `fflate`。桌面先构建 Web 与 Electron。 | 不连接运行中 App，绝不覆盖、退出或清空开发者正式登录态、Keychain 和浏览器数据。关闭本轮进程，回收临时配置。 |
-| [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试) | 固定串行复用已有 `iPhone 17`、`iPad Pro 11-inch (M5)`，核型号与 UDID，独立测试 Bundle ID 和隔离存储，禁并发克隆。严禁 `xcrun simctl create`。 | 每轮立即关闭本轮设备，确认 `simctl booted=0`，手机与平板不同时启动。最低 17.0、18 回归点与当前系统分别取证；缺系统记 BLOCKED。 |
-| [Android](../../apps/mobile/android/README.md#定向截图) | 只复用唯一 `Medium_Phone_API_36.1`，禁止新建 AVD。锁定序列号、独立 `uitest` 包（`.uitest`），只用 `adb install -r` 更新，严禁 `pm clear`。 | 先记初始大小、密度、旋转与覆盖值，宽窄屏后逐项恢复并回读，立即关机确认 `adb=0`、`qemu=0`。最低与当前系统分列。 |
+| [iOS / iPadOS](../../apps/mobile/ios/README.md#签名与测试) | 固定串行复用已有 `iPhone 17`、`iPad Pro 11-inch (M5)`，核型号与 UDID，独立测试 Bundle ID 和隔离存储，禁并发克隆。严禁 `xcrun simctl create`。 | 结束时关闭本轮启动的设备，核对占用回到基线，手机与平板不同时启动。最低 17.0、18 回归点与当前系统分别取证；缺系统记 BLOCKED。 |
+| [Android](../../apps/mobile/android/README.md#定向截图) | 只复用唯一 `Medium_Phone_API_36.1`，禁止新建 AVD。锁定序列号、独立 `uitest` 包（`.uitest`），只用 `adb install -r` 更新，严禁 `pm clear`。 | 先记初始大小、密度、旋转与覆盖值，宽窄屏后逐项恢复并回读，只关本轮启动的设备，核对 adb 与 qemu 回到基线。最低与当前系统分列。 |
 | 宿主与外部依赖 | 临时 HOME、空 state_dir、专用测试宿主和随机前缀；绝不读取 `~/.codex` 或个人 CLI 私有转录。真实模型、搜索、MCP、推送须单独核授权与限额。 | 逆序清本轮合成资源，撤销一次性授权；缺独立计量不能判通过。 |
 
 设备已被占用、缺失或有其他实例时不抢占、不新建、不批量关停。绝不触碰非指定真机。实拍逐端区分手机/平板、窄宽、浅深和中英，逐张核边界、热区、遮挡、焦点和反馈，截图存在不等于通过。镜像仅用本机 Docker Buildx，严禁 GitHub Actions 构建镜像；严禁创建或使用 GitHub PR。

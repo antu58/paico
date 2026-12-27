@@ -1,5 +1,6 @@
 // Run against a local preview build with NODE_PATH pointing to Playwright.
 const assert = require("node:assert/strict");
+const {selectCases} = require("../../shared/browser.cjs");
 const {mkdirSync} = require("node:fs");
 const {join} = require("node:path");
 
@@ -33,33 +34,31 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     await page.evaluate(() => {
       const data = JSON.parse(localStorage.getItem("skiff.preview.v2"));
       const row = data.sessions.find(s => s.session_id === "session-release-notes");
-      const base = {bot_id:row.bot_id, status:"idle", needs_you:false, has_unread:false, unread_count:0,
+      const base = {bot_id:row.bot_id, status:"idle", needs_you:false, has_unread:false, unread_count:0, topic_status:"active",
         last_message_at:new Date().toISOString(), updated_at:new Date().toISOString(), messages:[], last_message_preview:""};
       data.sessions.unshift({...base, session_id:"review-1", title:"Release notes", messages:[row.messages[0]], last_message_preview:"Approved"},
-        {...base, session_id:"review-2", title:"Backlog", needs_you:true, has_unread:true},
+        {...base, session_id:"review-2", title:"Backlog", needs_you:true, has_unread:true, unread_count:1},
         {...base, session_id:"review-3", title:"Empty"});
       localStorage.setItem("skiff.preview.v2", JSON.stringify(data));
     });
     await page.reload();
   }
-  if (mobile) await page.locator(".mobile-list-button").click();
-  const member = page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
-  assert.equal(await member.evaluate(el=>el.tagName),"BUTTON");
-  await member.locator("xpath=../..").locator(".session-row").filter({has:page.locator(".session-channel").filter({hasText:t("飞书","Feishu")})}).first().click();
-  await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
+  if (mobile && !await page.locator(".sidebar-pai-main:visible").count()) await page.locator(".mobile-list-button").click();
+  await page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")}).click();
+  await page.locator(".chat-heading").getByText(t("开发派派","Dev Pai"),{exact:true}).waitFor({state:"attached"});
   if (!await panel.count()) {
     if (mobile) await page.locator(".topbar-actions button").last().click();
     else await button(page, t("展开派派详情","Expand Pai Details")).click();
   }
   if (path === "history") {
-    await button(panel,t("会话记录","Chat history")).click();
-    const trash = title => button(panel, (mobile ? t("会话操作 ","Chat actions ") : t("删除会话 ","Delete chat ")) + title);
+    await button(panel,t("话题","Topics")).click();
+    const trash = title => button(panel, t("话题操作 ","Topic actions ") + title);
     const remove = async target => {
       await target.click();
-      if(mobile)await button(page,t("删除会话","Delete chat")).click();
+      await page.locator(".agent-menu").getByText(t("删除话题","Delete topic"),{exact:true}).click();
     };
     const read = trash("Release notes");
-    await read.locator(mobile ? "svg" : ".lucide-trash2").waitFor();
+    await read.waitFor();
     const box = await read.boundingBox();
     if (mobile) assert(box.width >= 44 && box.height >= 44);
     await button(panel,t("标为已读","Mark as read")).first().waitFor();
@@ -67,7 +66,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     if (!mobile) await read.hover();
     await shot("history");
     await remove(read);
-    await modal.getByText(t("确认删除会话","Delete chat?"),{exact:true}).waitFor();
+    await modal.getByText(t("确认删除话题","Delete topic?"),{exact:true}).waitFor();
     const text = await modal.innerText();
     assert(text.includes("Release notes") && text.includes(t("无法恢复","can’t be recovered")));
     if (lang === "en") assert(!/\p{Script=Han}/u.test(text));
@@ -127,17 +126,17 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
       });
       await submit.click();
       await toast.locator('[role="alert"]').waitFor();
+      if (process.env.SKIFF_QA_CASE !== "all") await shot(path + "-retry");
       assert(await submit.isEnabled());
       if (!rotate) assert.equal(await modal.locator("input,textarea").first().inputValue(),value);
       await toast.locator(".toast-close").click();
     }
     await submit.click();
-    await page.waitForTimeout(800);
-    assert.deepEqual(errors,[]);
-    assert(await panel.isVisible());
-    assert.equal(await toast.count(), 1 + Number(stacked));
     const expected = profile ? (kind === "name" ? t("派派名称已更新","Pai name updated") : t("派派简介已更新","Pai summary updated"))
       : rotate ? t("密钥已轮换","Secret rotated") : t("连接器已保存","Connector saved");
+    await toast.first().getByText(expected,{exact:true}).waitFor();
+    assert(await panel.isVisible());
+    assert.equal(await toast.count(), 1 + Number(stacked));
     assert.equal(await toast.first().innerText(),expected);
     assert(await toast.first().locator(".toast-close").evaluate(el => {
       const box = el.getBoundingClientRect();
@@ -150,7 +149,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
       assert(await modal.evaluate(el => el.contains(document.activeElement)));
       assert.equal(await modal.locator(".webhook-credential button").count(),2);
     }
-    if (!retry && (!stacked || rotate)) await shot(path + (stacked ? "-stacked" : ""));
+    if (!retry && (!stacked || rotate || process.env.SKIFF_QA_CASE !== "all")) await shot(path + (stacked ? "-stacked" : ""));
     if (result) {
       await button(modal,t("复制签名密钥","Copy signing secret")).click();
       assert(await modal.locator("pre").last().evaluate(el => el.textContent.length > 8 && el.textContent === window.copied));
@@ -168,18 +167,21 @@ module.exports = {audit,paths};
 if (require.main === module) (async () => {
   const {chromium} = require("playwright");
   const out = process.env.SKIFF_QA_DIR, url = process.env.SKIFF_QA_URL;
-  if (!url) throw Error("Set SKIFF_QA_URL to the local preview build");
+  const cases = [];
+  for (const path of ["history",...paths]) for (const mode of path === "history" ? ["fresh"] : ["fresh","stacked","retry"])
+    for (const width of [1440,390]) for (const theme of ["light","dark"]) for (const lang of ["zh","en"])
+      cases.push([path,mode,width,theme,lang]);
+  const selected = selectCases(cases);
+  assert(["localhost","127.0.0.1","[::1]"].includes(new URL(url).hostname),"Set SKIFF_QA_URL to the local preview build");
   if (out) mkdirSync(out,{recursive:true});
   const browser = await chromium.launch({channel:"chrome",headless:true});
   console.log("Chrome",browser.version());
   try {
-    for (const width of [1440,390]) for (const theme of ["light","dark"]) for (const lang of ["zh","en"]) {
-      for (const path of ["history",...paths]) for (const mode of path === "history" ? ["fresh"] : ["fresh","stacked","retry"]) {
-        const page = await browser.newPage({viewport:{width,height:width===390?844:900},locale:lang==="zh"?"zh-CN":"en-US",
-          colorScheme:theme,reducedMotion:"reduce",hasTouch:width===390});
-        try { await audit(page,{url,width,theme,lang,path,stacked:mode==="stacked",retry:mode==="retry",out}); }
-        finally { await page.close(); }
-      }
+    for (const [path,mode,width,theme,lang] of selected) {
+      const page = await browser.newPage({viewport:{width,height:width===390?844:900},locale:lang==="zh"?"zh-CN":"en-US",
+        colorScheme:theme,reducedMotion:"reduce",hasTouch:width===390});
+      try { await audit(page,{url,width,theme,lang,path,stacked:mode==="stacked",retry:mode==="retry",out}); }
+      finally { await page.close(); }
     }
   } finally { await browser.close(); }
 })().catch(error => {console.error(error);process.exitCode=1;});

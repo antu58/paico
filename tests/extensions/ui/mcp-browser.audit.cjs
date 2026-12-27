@@ -7,15 +7,16 @@ const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 
-// No arguments: existing release matrix. Otherwise select exactly one scene.
+// Full release matrix requires --all. Otherwise select exactly one scene.
 const args = process.argv.slice(2);
-const [platform, appearance, scene] = args;
+const all = args.length === 1 && args[0] === "--all";
+const [platform, appearance, scene] = all ? [] : args;
 const target = process.env.SKIFF_QA_TARGET ?? "both";
 assert(["chrome", "electron", "both"].includes(target));
-assert(!args.length || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
+assert(all || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
   ["chrome", "mobile", "electron"].includes(platform) && ["light", "dark"].includes(appearance) &&
   ["retry", "add", "refresh", "toggle", "delete"].includes(scene),
-  "Expected: <chrome|mobile|electron> <light|dark> <retry|add|refresh|toggle|delete>");
+  "Expected: <chrome|mobile|electron> <light|dark> <retry|add|refresh|toggle|delete> or --all");
 
 const base = new URL(process.env.SKIFF_QA_URL || "http://127.0.0.1:46119/");
 assert(base.protocol === "http:" && base.hostname === "127.0.0.1");

@@ -33,6 +33,25 @@ class Selection(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 entry(invalid)
 
+    def test_matrix_requires_one_exact_case_or_explicit_all(self):
+        script = """
+        const {selectCases} = require('./tests/shared/browser.cjs');
+        const assert = require('node:assert/strict');
+        const rows = [['chrome','dark'], ['mobile','light']];
+        for (const bad of [undefined, '', 'chrome', '.*', 'ALL']) {
+          if (bad === undefined) delete process.env.SKIFF_QA_CASE;
+          else process.env.SKIFF_QA_CASE = bad;
+          assert.throws(() => selectCases(rows), /No matching/);
+        }
+        process.env.SKIFF_QA_CASE = 'chrome-dark';
+        assert.deepEqual(selectCases(rows), [rows[0]]);
+        assert.throws(() => selectCases([...rows, rows[0]]));
+        process.env.SKIFF_QA_CASE = 'all';
+        assert.deepEqual(selectCases(rows), rows);
+        assert.throws(() => selectCases([]));
+        """
+        subprocess.run(['node', '-e', script], cwd=TESTS.parent, check=True, timeout=5)
+
     def test_invalid_and_empty(self):
         mcp = 'extensions/ui/mcp-browser'
         resource = 'chat/ui/message-resource'
@@ -44,6 +63,12 @@ class Selection(unittest.TestCase):
             (mcp, ['chrome', 'dark', 'unknown'], {}, 'Expected:'),
             (mcp, [], {'SKIFF_QA_TARGET': ''}, 'AssertionError'),
             ('chat/ui/session-switch-browser', ['chrome', 'invalid', 'info'], {}, 'Invalid session scene'),
+            ('chat/ui/first-person-cards', [], {'ONLY': 'chrome'}, 'Unknown ONLY'),
+            ('chat/ui/chat-queue-browser', ['typing'], {'SKIFF_QA_CASE': 'typo'}, 'No matching'),
+            ('chat/ui/history-feedback-browser', [], {'SKIFF_QA_CASE': 'typo'}, 'No matching'),
+            ('devices/ui/local-setup', [], {'SKIFF_QA_CASE': 'unknown'}, 'No matching'),
+            ('devices/ui/section-help', [], {'SKIFF_QA_CASE': 'unknown'}, 'No matching'),
+            ('devices/ui/desktop-installs', ['--agent-menu'], {'SKIFF_QA_CASE': 'unknown'}, 'No matching'),
             (empty, [], {'SKIFF_QA_CASE': 'invalid'}, 'No matching SKIFF_QA_CASE'),
             (empty, [], {'SKIFF_QA_CASE': ''}, 'No matching SKIFF_QA_CASE'),
             ('extensions/ui/member-skills-browser', ['unknown'], {}, '不支持'),

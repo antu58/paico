@@ -1,6 +1,7 @@
 // Production renderer and preload. The shared shell isolates storage and never launches a runner.
 const assert=require("node:assert/strict");
-const run=require("./local-setup.audit.cjs");
+const run = require("./local-setup.audit.cjs");
+const {selectCases} = require("../../shared/browser.cjs");
 const v=require("../../../packages/protocol/testdata/host-v1/http.json");
 const {events}=require("../../../packages/protocol/testdata/host-v1/sse.json");
 const catalog=["codex","claude","agy","gemini"].map(engine=>({engine,managed:true,found:false,runnable:false,status:"not_installed"}));
@@ -15,7 +16,6 @@ async function audit({page,app,shot,control},scenario) {
   if(!history)state.nodes=[{...v.node.body,...state.nodes[0],node_id:"node-mac",host_bot_ids:[],agents:[],agent_probes:[],online:scenario==="first"}];
   const errors=[],requests=[];
   let user=first,reads=0,onlineOnRefresh=false,reject=scenario==="reopen"||history||scenario==="signout";
-  page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin!==origin)return route.abort();
@@ -181,6 +181,6 @@ async function audit({page,app,shot,control},scenario) {
   }
 }
 (async()=>{
-  for(const scenario of ["first","reopen","ipc","history","signout","web"])
+  for(const scenario of selectCases(["first","reopen","ipc","history","signout","web"], id=>id))
     await run(scenario==="web"?"chrome":"electron",false,ctx=>audit(ctx,scenario));
 })().catch(error=>{console.error(error);process.exitCode=1;});

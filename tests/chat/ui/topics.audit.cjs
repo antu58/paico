@@ -1,5 +1,6 @@
 // Build both clients in remote mode. Exercise the actual network stack against a disposable loopback gateway.
 const assert = require("node:assert/strict");
+const {selectCases} = require("../../shared/browser.cjs");
 const {once} = require("node:events");
 const {createServer} = require("node:http");
 const {join, resolve, sep} = require("node:path");
@@ -158,7 +159,8 @@ async function check(platform, width, theme, lang, chrome, count=31) {
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
+      if (!process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty"].includes(step))
+        await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
     const proposal=loc(".topic-split"),create=proposal.locator(".primary");
@@ -647,21 +649,19 @@ async function check(platform, width, theme, lang, chrome, count=31) {
 }
 
 (async()=>{
-  const chrome = await chromium.launch({channel:"chrome"});
+  const cases = [
+    ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],
+    ["chrome",960,"dark","en",4], ["chrome",1360,"light","zh"], ["chrome",1360,"dark","en"],
+    ["chrome",360,"light","zh"], ["chrome",360,"dark","en"],
+    ["electron",1360,"light","zh"], ["electron",1040,"dark","en"],
+  ];
+  const selected = selectCases(phoneOnly ? cases.filter(row=>row[1]<768) : cases,
+    row=>row.slice(0,4).join("-"), process.env.SKIFF_QA_CASE ?? (phoneOnly ? "all" : undefined));
+  let chrome;
   try {
-    await check("chrome",320,"dark","en",chrome,0);
-    await check("chrome",390,"light","zh",chrome,1);
-    if(phoneOnly){
-      await check("chrome",360,"light","zh",chrome);
-      await check("chrome",360,"dark","en",chrome);
-      return;
+    for (const [platform,width,theme,lang,count] of selected) {
+      if (platform==="chrome") chrome ??= await chromium.launch({channel:"chrome"});
+      await check(platform,width,theme,lang,chrome,count);
     }
-    await check("chrome",960,"dark","en",chrome,4);
-    for (const width of [1360,360]) {
-      await check("chrome",width,"light","zh",chrome);
-      await check("chrome",width,"dark","en",chrome);
-    }
-  } finally { await chrome.close(); }
-  await check("electron",1360,"light","zh");
-  await check("electron",1040,"dark","en");
+  } finally { await chrome?.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

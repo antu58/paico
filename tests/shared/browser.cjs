@@ -2,7 +2,17 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 
-(async () => {
+// Select before launching. A typo must never fall back to every page or to zero pages.
+function selectCases(rows, key = row => row.join('-'), selected = process.env.SKIFF_QA_CASE, flag = 'SKIFF_QA_CASE') {
+  assert(rows.length, 'No matching cases');
+  if (selected === 'all') return rows;
+  const match = rows.filter(row => key(row) === selected);
+  assert.equal(match.length, 1, 'No matching ' + flag + '. Try ' + flag + '=' + key(rows[0]) + ' or explicitly select all');
+  return match;
+}
+module.exports = {selectCases};
+
+if (require.main === module) (async () => {
   const url = new URL(process.env.SKIFF_QA_URL);
   assert(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname));
   const audit = require(process.argv[2]);

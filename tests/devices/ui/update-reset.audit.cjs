@@ -1,6 +1,6 @@
 // Start VITE_MODE=preview Vite, set SKIFF_QA_URL and NODE_PATH for Playwright.
 // python3 tests/run.py ui/devices/update-reset.audit.cjs
-// Optional DEVICE_CASE=electron-dark (chrome|narrow|mobile|electron)-(light|dark).
+// Select DEVICE_CASE=chrome-light, mobile-dark, narrow-light, electron-dark, etc. Use all only for a release sweep.
 if (process.versions.electron) {
   // Renderer only. Never load the real main process, preload, updater or local runner.
   const {app, BrowserWindow} = require("electron");
@@ -115,7 +115,8 @@ async function check(page, platform, theme) {
   const shot = async (step,surface)=>{
     await page.mouse.move(1,1);
     const path = join(process.env.SKIFF_QA_DIR,label,step+".png");
-    await page.screenshot({path,animations:"disabled",scale:"css"});
+    if (process.env.DEVICE_CASE==="all" || ["cards","confirm"].includes(step))
+      await page.screenshot({path,animations:"disabled",scale:"css"});
     assert.ok(await surface.evaluate(el=>{
       const b=el.getBoundingClientRect();
       return b.x>=0 && b.y>=0 && b.right<=innerWidth+1 && b.bottom<=innerHeight+1 && el.scrollWidth<=el.clientWidth+1;
@@ -267,30 +268,36 @@ async function check(page, platform, theme) {
   console.log("PASS",label,managed?"managed":"ordinary");
 }
 
-async function run(platform,theme) {
-  const desktop = platform==="electron";
-  const width = {chrome:1280,mobile:390,narrow:320}[platform];
-  const profile = desktop && resolveDesktopTestUserData();
-  let app;
-  try {
-    app = desktop ? await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
-      args:[__filename,"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-background-networking"]}) : await chromium.launch({channel:"chrome",
-      args:platform==="narrow"?["--blink-settings=minimumFontSize=17,minimumLogicalFontSize=17"]:[]});
-    if (desktop) await assertDesktopUserData(app,profile.userData);
-    const page = desktop ? await app.firstWindow() : await app.newPage({
-      viewport:{width,height:width===320?568:844},hasTouch:width<768,isMobile:width<768});
-    await check(page,platform,theme);
-  } finally {
-    await app?.close();
-    if (profile) profile.cleanup();
-  }
-}
 (async()=>{
-  let count=0;
-  for (const platform of ["chrome","mobile","narrow","electron"]) for (const theme of ["light","dark"]) {
-    if (process.env.DEVICE_CASE && process.env.DEVICE_CASE!==platform+"-"+theme) continue;
-    await run(platform,theme);
-    count++;
+  const {selectCases} = require("../../shared/browser.cjs");
+  const cases = [];
+  for (const platform of ["chrome","mobile","narrow","electron"])
+    for (const theme of ["light","dark"]) cases.push([platform,theme]);
+  const selected = selectCases(cases,undefined,process.env.DEVICE_CASE ?? "","DEVICE_CASE");
+  for (const group of ["chrome","narrow","electron"]) {
+    const rows = selected.filter(([platform]) => (platform==="mobile" ? "chrome" : platform)===group);
+    if (!rows.length) continue;
+    const desktop = group==="electron";
+    const browser = desktop ? null : await chromium.launch({channel:"chrome",
+      args:group==="narrow"?["--blink-settings=minimumFontSize=17,minimumLogicalFontSize=17"]:[]});
+    try {
+      for (const [platform,theme] of rows) {
+        const width = {chrome:1280,mobile:390,narrow:320}[platform];
+        const profile = desktop && resolveDesktopTestUserData();
+        let app, page;
+        try {
+          if (desktop) {
+            app = await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
+              args:[__filename,"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-background-networking"]});
+            await assertDesktopUserData(app,profile.userData);
+            page = await app.firstWindow();
+          } else page = await browser.newPage({viewport:{width,height:width===320?568:844},hasTouch:width<768,isMobile:width<768});
+          await check(page,platform,theme);
+        } finally {
+          if (profile) { try { await app?.close(); } finally { profile.cleanup(); } }
+          else await page?.close();
+        }
+      }
+    } finally { await browser?.close(); }
   }
-  assert.ok(count,"Unknown DEVICE_CASE");
 })().catch(e=>{ console.error(e); process.exitCode=1; });

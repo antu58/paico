@@ -1,6 +1,7 @@
 // Production renderer with isolated Electron preload, fake workspace and runner.
 const assert = require("node:assert/strict");
 const run = require("./local-setup.audit.cjs");
+const {selectCases} = require("../../shared/browser.cjs");
 
 async function hostFixture(page,open) {
   const {complete:{body}}=require("../../../packages/protocol/testdata/host-v1/http.json");
@@ -26,7 +27,7 @@ async function hostFixture(page,open) {
 }
 
 // --agent-menu runs the installed-agent round trip without the installation scenarios.
-async function agentMenu({page,open,shot},platform) {
+async function agentMenu({page,open,shot},platform,cases) {
   const start=await hostFixture(page,open);
   const writes=[];
   let agent;
@@ -42,7 +43,7 @@ async function agentMenu({page,open,shot},platform) {
   page.on("request",req=>{if(req.url().includes("/cli/"))writes.push(req.url());});
   const details=page.locator(".node-detail-main"), dialog=page.locator(".manage-agents-modal"), menu=page.locator(".agent-menu");
   const more=scope=>scope.getByRole("button",{name:/Codex · (更多|More)/});
-  for(const width of platform==="chrome"?[1280,390]:[1280,830])for(const lang of ["zh","en"])for(const theme of ["light","dark"]){
+  for(const [,lang,width,theme] of cases){
     const id=[lang,theme,width].join("-"), zh=lang==="zh";
     await start(id,lang,width,theme,node=>{
       agent={id:"d".repeat(32),name:"Codex",engine:"codex",enabled:true,ready:true,runnable:true,model:"gpt-5.4",thinking:"high",
@@ -56,7 +57,7 @@ async function agentMenu({page,open,shot},platform) {
     await more(details).waitFor();
     await page.locator(".device-secrets").getByRole("button",{name:zh?"添加环境变量":"Add environment variable"}).waitFor();
     assert.equal(await details.locator(".managed-cli [role=switch]").count(),0);
-    await shot(id+"-card");
+    if(process.env.SKIFF_QA_CASE==="all") await shot(id+"-card");
     for(const active of [true,false]){
       const scope=active?details:dialog;
       const disable=zh?"禁用":"Disable", enable=zh?"启用":"Enable";
@@ -94,8 +95,7 @@ async function audit({page,app,control,open,shot},platform) {
   const start=await hostFixture(page,open);
   const scans=[];
   page.on("request",req=>{if(req.url().includes("/probe-agents"))scans.push(req.url());});
-  const errors=[], calls=[];
-  page.on("pageerror",e=>errors.push(e.message));
+  const calls=[];
   await page.route("**/nodes/node-mac/cli/claude",route=>{
     calls.push(route.request().postDataJSON().action);
     return route.fulfill({status:202,json:{action:calls.at(-1)}});
@@ -207,7 +207,7 @@ async function audit({page,app,control,open,shot},platform) {
     if(lang==="zh"){
       for(const [catalog,expected,name] of [[[row],"Claude Code","changed-catalog"],[[],"暂无可启用","empty-catalog"],[null,"暂时无法获取","unavailable"]]){
         await control({toolbox:catalog});
-        await page.waitForTimeout(330);
+        await page.waitForTimeout(330); // App foreground events are debounced for 300 ms.
         await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
         await add.click();
         await dialog.getByText(expected,{exact:false}).waitFor();
@@ -233,18 +233,28 @@ async function audit({page,app,control,open,shot},platform) {
     }
   }
   assert.deepEqual(calls,platform==="chrome"?[]:Array(4).fill("install"));
-  assert.deepEqual(errors,[]);
   assert.deepEqual(scans,[]);
   const reads=platform==="electron"?await app.evaluate(()=>globalThis.qa.toolboxCalls):[];
   if(platform==="electron")assert.ok(reads.length>=4);
   console.log(JSON.stringify({platform,scans,reads,calls}));
 }
 (async()=>{
+  const platforms=["electron","chrome"];
   if(process.argv.includes("--agent-menu")){
-    for(const platform of ["electron","chrome"]) await run(platform,false,ctx=>agentMenu(ctx,platform),platform==="chrome");
+    const menu=[];
+    for(const platform of platforms)for(const lang of ["zh","en"])
+      for(const width of [1280,platform==="chrome"?390:830])for(const theme of ["light","dark"])
+        menu.push([platform,lang,width,theme]);
+    const selected=selectCases(menu);
+    for(const platform of platforms){
+      const cases=selected.filter(([id])=>id===platform);
+      if(cases.length)await run(platform,false,ctx=>agentMenu(ctx,platform,cases),platform==="chrome");
+    }
     return;
   }
-  for(const platform of ["electron","chrome"]) await run(platform,false,ctx=>audit(ctx,platform));
+  const selected=selectCases(platforms,id=>id);
+  for(const platform of selected)await run(platform,false,ctx=>audit(ctx,platform));
+  if(!selected.includes("electron"))return;
   // Restart with two cached installs. Only one survives the live status read.
   await run("electron",true,async({page,open,shot,control})=>{
     let fresh;

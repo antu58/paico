@@ -1,7 +1,7 @@
 // Real Chrome and Electron matrix with disposable browser profiles.
 // VITE_MODE=preview npm run build --prefix apps/web
 // npm run preview --prefix apps/web -- --port 53172
-// NODE_PATH=<playwright module directory> python3 tests/run.py ui/chat/session-switch-browser.audit.cjs
+// NODE_PATH=<playwright module directory> python3 tests/run.py ui/chat/session-switch-browser.audit.cjs chrome dark info
 const { chromium, _electron } = require("playwright");
 const assert = require("node:assert/strict");
 const { mkdirSync } = require("node:fs");
@@ -12,10 +12,11 @@ const output = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:53172/";
 const chrome = process.env.CHROME_PATH;
 const args = process.argv.slice(2);
-const [selected, appearance, scene] = args;
-assert(!args.length || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
+const all = args.length === 1 && args[0] === "--all";
+const [selected, appearance, scene] = all ? [] : args;
+assert(all || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
   ["chrome","mobile","electron"].includes(selected) && ["light","dark"].includes(appearance) &&
-  ["chat","info","temporary-chat","device-model"].includes(scene), "Invalid session scene");
+  ["chat","info","temporary-chat","device-model"].includes(scene), "Invalid session scene: use chrome dark info or --all");
 const target = selected === "mobile" ? "chrome" : selected ?? process.env.SKIFF_QA_TARGET;
 assert(target === undefined || ["chrome","electron"].includes(target));
 const targets = target ? [target] : ["chrome", "electron"];

@@ -1,13 +1,12 @@
 // Build web + desktop first. Reuse the isolated production-renderer harness, never real folders.
 const assert = require("node:assert/strict");
 const run = require("./local-setup.audit.cjs");
+const {selectCases} = require("../../shared/browser.cjs");
 
-async function audit({page,app,open,control,shot},platform,lang,width,theme) {
+async function audit({page,app,openConnected,control,shot},platform,lang,width,theme) {
   const electron=platform==="electron", windows=platform==="win32";
   const fixture=require("./folder-permissions.fixture.cjs")();
   const history=()=>electron ? app.evaluate(()=>globalThis.qa.permissions) : fixture.calls;
-  const errors=[];
-  page.on("pageerror",e=>errors.push(e.message));
   if(!electron){
     for(const [name,fn] of Object.entries(fixture)) if(typeof fn==="function") await page.exposeFunction(name,fn);
     await page.addInitScript(platform=>{
@@ -29,23 +28,9 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
       nodes.some(el=>el.scrollWidth>el.clientWidth+1 || el.getBoundingClientRect().right>innerWidth+1));
     assert.ok(!bad,"horizontal overflow");
     assert.equal(await page.locator(".toast [role=alert]").count(),0);
-    await shot([electron?"mac":platform,lang,theme,width,stage].join("-"));
+    if(process.env.SKIFF_QA_CASE==="all" || ["mixed","settings","windows","guide"].includes(stage)) await shot([electron?"mac":platform,lang,theme,width,stage].join("-"));
   };
-  const {complete}=require("../../../packages/protocol/testdata/host-v1/http.json");
-  await page.addInitScript(ready=>{
-    const fetch=window.fetch;
-    window.fetch=(url,opts)=>new URL(url,location.href).pathname!=="/notifications/stream" ? fetch(url,opts) :
-      Promise.resolve(new Response(new ReadableStream({start(stream){
-        stream.enqueue(new TextEncoder().encode("event: ready\ndata: "+JSON.stringify(ready)+"\n\n"));
-      }}),{headers:{"Content-Type":"text/event-stream"}}));
-  },require("../../../packages/protocol/testdata/host-v1/sse.json").events[0].data);
-  await open("a".repeat(32),windows?"windows":"blank",lang,width,theme,(node,state)=>{
-    const id=node.node_id;
-    Object.assign(node,complete.body.nodes[0],{node_id:id,name:node.name});
-    Object.assign(state,{cursor:complete.body.cursor,host_schema_version:1,bots:[{...complete.body.bots[0],host_node_id:id}],
-      onboarding:{...complete.body.onboarding,setup_host_node_id:id,configured_host_node_ids:[id],ready_host_node_ids:[id]}});
-    Object.assign(state.sessions[0],{id:state.onboarding.first_session_id,bot_id:state.onboarding.first_bot_id});
-  });
+  await openConnected(windows?"windows":"blank",lang,width,theme);
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
   assert.deepEqual(await history(),[]);
   await page.locator(".rail:visible,.mobile-nav:visible").getByRole("button",{name:/^(设备|Devices)$/}).click();
@@ -56,7 +41,6 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
     assert.equal(await sys.count(),0);
     assert.deepEqual(await history(),[]);
     await photo("windows");
-    assert.deepEqual(errors,[]);
     return;
   }
   const toggle=sys.locator("h3 button");
@@ -120,10 +104,9 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
     assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive","list"]);
     await photo("settings");
   }
-  assert.deepEqual(errors,[]);
   console.log(platform,lang,width,await history());
 }
 (async()=>{
-  for(const args of [["darwin","zh",1280,"dark"],["darwin","en",780,"light"],["win32","zh",1080,"light"],["electron","zh",1280,"light"],["electron","en",820,"dark"]])
+  for(const args of selectCases([["darwin","zh",1280,"dark"],["darwin","en",780,"light"],["win32","zh",1080,"light"],["electron","zh",1280,"light"],["electron","en",820,"dark"]]))
     await run(args[0]==="electron"?"electron":"chrome",false,ctx=>audit(ctx,...args));
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -32,7 +32,7 @@
 | 令牌刷新接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/auth/api/verify_refresh.py` | 校验令牌刷新、失效拒绝与会话边界 |
 | 退出与注销界面 | `python3 tests/run.py tests/auth/ui/account-safety.audit.cjs` | 退出与注销分离、错短语零提交、切号清场 |
 | 桌面登录策略 | `python3 tests/run.py tests/auth/ui/desktop-login-policy-browser.audit.cjs` | 校验正式构建与开发态登录源站策略边界 |
-| 桌面手机认证 | `python3 tests/run.py tests/auth/ui/desktop-phone-auth-browser.audit.cjs` | 校验桌面端手机号登录、验证与回退流 |
+| 桌面手机认证 | `SKIFF_QA_CASE=chrome-dark-zh-1440 python3 tests/run.py tests/auth/ui/desktop-phone-auth-browser.audit.cjs` | 校验桌面端手机号登录、验证与回退流 |
 | 源站锁定 | `SKIFF_QA_URL=http://127.0.0.1:4664/ python3 tests/run.py tests/auth/ui/lock-url-browser.audit.js` | 校验锁定源站提示与异常地址拦截 |
 | 设置润色与桌面节能 | `python3 tests/run.py tests/auth/ui/settings-polish-browser.audit.cjs` 与 `python3 tests/run.py tests/auth/ui/desktop-power-save-browser.audit.cjs` | 核对设置页深浅双语、桌面托盘与防休眠开关 |
 | macOS 钥匙串隔离 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/auth/e2e/keychain-mac.audit.cjs` 与 `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/auth/e2e/keychain-bundle-id-mac.audit.cjs` | 核对 `com.paico.app` Keychain 服务名与 Bundle ID 隔离 |
