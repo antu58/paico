@@ -15,6 +15,15 @@ from events import Events
 PREFIX = '[回归沙箱]'
 CLOSED = {'done', 'canceled'}
 IDENTIFIER = re.compile('[a-f0-9]{32}')
+SETUP_FAILURES = {
+    'Setup timed out': '宿主应答超时',
+    'Device disconnected during setup': '设备断开',
+    'Setup interrupted by server restart': '初始化被服务重启中断',
+    'Setup request failed': '宿主请求失败',
+    'Profile generation failed or returned an invalid profile': '生成失败或返回的派派资料无效',
+    'Setup interrupted or selected extensions are no longer available': '初始化中断或扩展失效',
+    'Setup interrupted; retry on a ready device': '初始化中断',
+}
 
 
 class Unsafe(Check):
@@ -153,7 +162,8 @@ class Sandbox(Fixture):
             self._owned(bot)
             guard(not self.temporary or bot.get('temporary') is True, '临时策略回读不一致')
             if bot['setup_status'] == 'failed':
-                raise Blocked('临时派派初始化失败')
+                reason = SETUP_FAILURES.get(bot.get('setup_error'), '未识别的原因')
+                raise Blocked(f'临时派派初始化失败（{reason}）')
             return bot['setup_status'] == 'ready' and bot.get('online', True)
         self.until(ready, '临时派派初始化未就绪', 200)
         return row['id']

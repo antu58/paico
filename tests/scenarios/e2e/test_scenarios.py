@@ -187,6 +187,15 @@ class Isolation(unittest.TestCase):
             self.f.session(self.old)
         self.api.post.assert_not_called()
 
+    def test_setup_failure_reports_only_known_categories(self):
+        self.api.post.return_value = self.row
+        self.f.names.clear()
+        self.api.get.return_value = dict(self.row, setup_status='failed', setup_error='untrusted provider message')
+        with self.assertRaisesRegex(Blocked, '^临时派派初始化失败（未识别的原因）$'):
+            self.f.bot()
+        self.assertIn(self.new, self.f.bots)
+        self.assertFalse(self.f.sent)
+
     def test_returned_topic_cannot_rebind_an_existing_session(self):
         self.f._owned(self.row)
         self.f.baseline['sessions'][self.sid] = b'pre-existing'
