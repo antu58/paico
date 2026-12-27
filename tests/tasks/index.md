@@ -8,7 +8,7 @@
 
 覆盖权威任务表 `items`、全局永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式父任务不随单次执行或协作自动关闭；聊天派工自动建单仅在同代活动清空后收口。主人结项不得隐式停止设备进程。
 
-在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$/^TemporaryHistory$'`，核对临时派派的任务回收和普通派派的历史保护。
+在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$'`，核对临时派派的任务回收和普通派派的历史保护。
 
 ## 专属前置
 

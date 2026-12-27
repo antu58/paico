@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>云朵借阅卡</title>
+<section data-card style="display:grid;gap:16px">
+  <strong>云朵借阅卡</strong>
+  <span data-status>可借</span>
+  <button style="justify-self:start">借出</button>
+</section>
+<script>
+  const statusLine = document.querySelector('[data-status]')
+  const button = document.querySelector('button')
+  button.onclick = () => {
+    const borrow = statusLine.textContent === '可借'
+    statusLine.textContent = borrow ? '借出' : '可借'
+    button.textContent = borrow ? '归还' : '借出'
+  }
+</script>
