@@ -16,7 +16,6 @@ import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 
 export type SettingsTab = "general" | "device" | "updates" | "about";
 type Props = {
-  embedded?:boolean;
   lang: Lang;
   preview: boolean;
   initialTab?: SettingsTab;
@@ -68,7 +67,7 @@ export function ProfileAbout({lang}: Pick<Props, "lang">) {
 }
 
 export function SettingsDialog(props: Props) {
-  const {embedded, lang, preview, initialTab = "general", close, account} = props;
+  const {lang, preview, initialTab = "general", close, account} = props;
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const showDevice = Boolean(desktop?.isDesktop || preview);
   const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
@@ -79,7 +78,7 @@ export function SettingsDialog(props: Props) {
     {id: "updates", title: t("更新", "Updates"), icon: ArrowDownCircle},
     {id: "about", title: t("关于", "About"), icon: Info},
   ];
-  const content=<>
+  return <Modal className="account-center-modal settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
     <div className="account-center-layout">
       <nav className="account-center-nav" aria-label={t("设置导航", "Settings navigation")}>
         {tabs.map(({id,title,icon:Icon}) => <button key={id} className={tab===id ? "selected" : ""} aria-current={tab===id ? "page" : undefined} onClick={()=>setTab(id as SettingsTab)}><Icon size={17}/>{title}</button>)}
@@ -104,8 +103,7 @@ export function SettingsDialog(props: Props) {
         {tab === "about" && <ProfileAbout lang={lang}/>}
       </section>
     </div>
-  </>;
-  return embedded ? content : <Modal className="account-center-modal settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>{content}</Modal>;
+  </Modal>;
 }
 
 // Mirrors the existing mobile privacy policy, with platform-specific credential storage.

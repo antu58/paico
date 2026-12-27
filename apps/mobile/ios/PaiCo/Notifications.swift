@@ -534,12 +534,14 @@ struct NotificationBell: View {
 }
 
 struct NotificationCenterSheet: View {
+    var selection: NotificationSelection?
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        NotificationList()
+        NotificationList(selection: selection)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     SkiffSheetButton(.close) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("skiff-notification-close")
                 }
             }

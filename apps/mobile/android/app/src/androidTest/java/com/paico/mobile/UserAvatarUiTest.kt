@@ -156,7 +156,7 @@ class UserAvatarUiTest {
             if (wide) {
                 compose.onNodeWithTag("tablet-rail-avatar-custom", useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
-                compose.onNodeWithTag("rail-overlay-close").assertIsDisplayed()
+                compose.onNodeWithTag("tablet-menu-avatar-custom", useUnmergedTree = true).assertIsDisplayed()
                 capture("android-tablet-zh-dark-menu")
                 compose.onNodeWithTag("tablet-user-Account").performClick()
                 compose.onNodeWithTag("account-center").assertIsDisplayed()

@@ -9,7 +9,7 @@ import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
 import { watchSystemZone } from "./api/systemZone";
-import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   ArrowDownCircle,
   Bell,
@@ -17,6 +17,7 @@ import {
   Sparkles,
   ChevronRight,
   Link,
+  LogOut,
   Monitor,
   PanelLeftOpen,
   Settings2,
@@ -56,7 +57,7 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { McpPage } from "./components/McpPage";
-import { AccountCenter } from "./components/AccountCenter";
+import { AccountCenter, SignOutDialog } from "./components/AccountCenter";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
@@ -84,8 +85,8 @@ import { SessionTitles } from "./components/SessionTitle";
 import { attentionEntries } from "./api/attention";
 import { version as webVersion } from "../package.json";
 import { UpdateGate, useAvailableUpdate } from "./components/AppUpdate";
-import { RailLayer } from "./components/RailLayer";
-import { NotificationCenter, NotificationButton } from "./components/NotificationCenter";
+import { RailMenu } from "./components/RailMenu";
+import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
 import {
@@ -247,14 +248,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pagehide",stop);window.removeEventListener("pageshow",resume);
     };
   },[state?.account?.user_id,state?.offline,desktopAuthState.status]);
-  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [railMenu, setRailMenu] = useState<"me" | "notice" | "signOut">();
+  const noticeOpen = railMenu === "notice";
+  const setNoticeOpen = useCallback((open:boolean) => setRailMenu(open ? "notice" : undefined), []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
   const [chatTask,setChatTask]=useState<string>();
-  const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setSearchOpen(true);};
+  const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(true);};
   useEffect(() => {
     setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
-    setNoticeOpen(false);setAccountPinned(false);
+    setRailMenu(undefined);
   }, [state?.account?.user_id]);
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
   const [failedSetup,setFailedSetup]=useState<string>();
@@ -312,20 +315,19 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => () => pendingTaskChat.current?.abort(), [page, state?.account?.user_id]);
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
-  const [accountPinned, setAccountPinned] = useState(false);
-  const railCovered = accountPinned || noticeOpen || !!settingsTab || accountCenterOpen;
+  const railCovered = !!railMenu || !!settingsTab || accountCenterOpen;
   function openSettings(tab:SettingsTab="general") {
-    setAccountPinned(false);setAccountCenterOpen(false);setSettingsTab(current=>current||tab);
+    setRailMenu(undefined);setAccountCenterOpen(false);setSettingsTab(current=>current||tab);
   }
   useEffect(()=>{
     if(!state?.account)return;
     const shortcut=(event:KeyboardEvent)=>{
-      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create,.session-title-editor[open],.rail-layer[open]"))return;
+      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create,.session-title-editor[open],.modal[open]"))return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
         event.preventDefault();
-        if (!event.repeat) {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setSearchOpen(value=>!value);}
+        if (!event.repeat) {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(value=>!value);}
       }
     };
     window.addEventListener("keydown",shortcut);
@@ -337,9 +339,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => {
     if (!mobile) setDrawer(false);
     else {
-      setAccountPinned(false);
+      setRailMenu(undefined);
       if (noticeOpen) {
-        setNoticeOpen(false);
         setPage("notifications");
       }
     }
@@ -1200,7 +1201,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     setPage(p);
     setDrawer(false);
     if (!desktop) setPanel(false);
-    setAccountPinned(false);
+    setRailMenu(undefined);
   };
   const select = (p: Page, id: string) => {
     setMessageJump(undefined);
@@ -1219,9 +1220,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   openPush.current = target=>{
     pendingTaskChat.current?.abort();
-    setNoticeOpen(false);
     setChatTask(undefined);setSearchTask(undefined);setSearchOpen(false);
-    setAccountCenterOpen(false);setSettingsTab(undefined);setAccountPinned(false);
+    setAccountCenterOpen(false);setSettingsTab(undefined);setRailMenu(undefined);
     if(target)selectSession(target.session,target.bot);
     else {setPage("bots");setBotId("");setSessionId("");setDrawer(false);}
   };
@@ -1778,35 +1778,48 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     close: () => setSettingsTab(undefined),
     openAccount: () => setAccountCenterOpen(true),
   };
-  const railAccount = accountPinned && !mobile;
-  const accountDialog = accountCenterOpen && <AccountCenter embedded={railAccount} key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const decisions=attentionEntries(state,lang);
   const noticeCount=decisions.length+(state.notifications?.filter(n=>n.status==="pending").length??0)+Number(!!availableUpdate);
   const hasNotice=noticeCount>0;
   const accountLabel=lang==="zh"?"我的":"Me";
-  const accountButton=<button className="account-button" aria-label={accountLabel} aria-expanded={railAccount}
-    onClick={()=>{setNoticeOpen(false);setAccountPinned(true)}}>
-    <UserAvatar avatarUrl={userAvatarUrl} fallback={(accountProfile?.name||state.account.name).slice(0,1)} className="account-button-avatar"/>
-  </button>;
-  const settingsDialog=settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} embedded={railAccount} key={settingsTab} initialTab={settingsTab}/>;
-  const accountTitle=accountCenterOpen?(lang==="zh"?"账号中心":"Account Center"):settingsTab?(lang==="zh"?"设置":"Settings"):accountLabel;
-  const accountMenu=railAccount && <RailLayer lang={lang} label={accountTitle}
-    className={accountCenterOpen?"account-center-modal profile-dialog profile-canvas":settingsTab?"account-center-modal settings-dialog":""}
-    close={()=>{setAccountPinned(false);setSettingsTab(undefined);setAccountCenterOpen(false)}}
-    shortcut={<NotificationButton lang={lang} count={noticeCount} onClick={()=>{
-      setAccountPinned(false);
-      if(page==="notifications")noticePage.ref.current?.focus({preventScroll:true});
-      else setNoticeOpen(true);
-    }}/>}
-    list={<>
-      <button aria-current={accountCenterOpen?"page":undefined} onClick={()=>setAccountCenterOpen(true)}>{lang==="zh"?"账号中心":"Account Center"}</button>
-      <button aria-current={settingsDialog?"page":undefined} onClick={()=>{setAccountCenterOpen(false);setSettingsTab("general")}}>{lang==="zh"?"设置":"Settings"}</button>
-      <button onClick={()=>void mutate({type:"account.logout"})}>{lang==="zh"?"退出登录":"Sign out"}</button>
-    </>}
-    detail={(accountDialog||settingsDialog)&&<>
-      <h2>{accountTitle}</h2>
-      {accountDialog||settingsDialog}
-    </>}/>;
+  const logoutButton = (
+    <button onClick={() => setRailMenu("signOut")}>
+      <LogOut size={16} strokeWidth={1.5} />
+      {lang === "zh" ? "退出登录" : "Sign out"}
+    </button>
+  );
+  const accountOptions = (
+    <>
+      <div className="account-identity">
+        <UserAvatar
+          avatarUrl={userAvatarUrl}
+          fallback={(accountProfile?.name||state?.account?.name)?.slice(0, 1) || "我"}
+          className="large"
+        />
+        <div>
+          <strong>{accountProfile?.name||state?.account?.name}</strong>
+          <small>{accountProfile?accountProfile.email:state?.account?.email}</small>
+        </div>
+      </div>
+      <div className="account-options">
+        <button onClick={()=>{setRailMenu(undefined);setAccountCenterOpen(true);}}>
+          <UserRound size={16} strokeWidth={1.5}/>
+          {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
+        </button>
+        <button onClick={()=>openSettings()}>
+          <Settings2 size={16} strokeWidth={1.5}/>
+          {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
+        </button>
+        <div className="menu-divider" />{logoutButton}
+      </div>
+    </>
+  );
+  const accountButton = <RailMenu className="account-button" label={accountLabel}
+    open={railMenu==="me"} setOpen={open=>setRailMenu(open?"me":undefined)}
+    icon={<UserAvatar avatarUrl={userAvatarUrl} fallback={(accountProfile?.name||state.account.name).slice(0,1)} className="account-button-avatar"/>}>
+    {accountOptions}
+  </RailMenu>;
   const notificationCenter = (standalone=false) => <NotificationCenter open={noticeOpen} setOpen={setNoticeOpen} standalone={standalone} page={page==="notifications"?noticePage:undefined} decisions={decisions} openDecision={entry=>{
     if(mobile)chatBack.current="notifications";
     // A waiting collaboration can arrive before its session or decision card.
@@ -1814,7 +1827,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(pushRef.current)pushRef.current.target=undefined;
     openPush.current(entry);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
-  }} shortcut={accountButton} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
+  }} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
   const showList = page !== "notifications" && page !== "profile" && page!=="tasks" && page !== "schedules";
@@ -2146,7 +2159,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         create={createSkill} install={installSkill}/>}
       {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
         refresh={refreshHosts} created={created}/>}
-      {railAccount?accountMenu:accountDialog||settingsDialog}
+      {accountDialog}
+      {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
+      {railMenu==="signOut" && <SignOutDialog t={(zh,en)=>lang==="zh"?zh:en} close={()=>setRailMenu(undefined)} signOut={()=>mutate({type:"account.logout"})}/>}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
       </TaskDrawer>}

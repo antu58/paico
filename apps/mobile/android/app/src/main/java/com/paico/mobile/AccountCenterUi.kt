@@ -35,13 +35,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountRequest = model::accountRequest, close: (() -> Unit)? = null) {
+internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountRequest = model::accountRequest, close: () -> Unit) {
     val content = @Composable {
         key(model.accountSession) { AccountCenterContent(model, request, close) }
     }
-    if (wide && close != null) KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    if (wide) KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            Modifier.widthIn(max = 820.dp).fillMaxWidth(0.86f).fillMaxHeight(0.86f),
+            Modifier.padding(LocalDialogPane.current ?: PaddingValues()).widthIn(max = 820.dp).fillMaxWidth(0.86f).fillMaxHeight(0.86f),
             shape = LinearTokens.floating,
             color = linear.floating,
             border = linearFloatingBorder,
@@ -54,7 +54,7 @@ internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountReque
 }
 
 @Composable
-private fun AccountCenterContent(model: AppModel, request: AccountRequest, close: (() -> Unit)?) {
+private fun AccountCenterContent(model: AppModel, request: AccountRequest, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val mutations = remember(request) { AccountMutations(request) }
     val patPath = "/api/me/personal-access-tokens"

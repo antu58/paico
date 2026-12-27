@@ -1112,10 +1112,7 @@ struct Workbench: View {
             .environment(\.chatObscured, focus != nil)
             .accessibilityHidden(focus != nil)
             .allowsHitTesting(focus == nil)
-            if let focus {
-                TabletFocusLayer(focus: focus, change: { self.focus = $0 })
-            }
-            if !standaloneDetail, focus?.detail != true {
+            if !standaloneDetail {
                 TabletIconRail(area: $area, focus: $focus)
             }
         }
@@ -1506,16 +1503,94 @@ private struct TabletIconRail: View {
     @Binding var area: Area
     @Binding var focus: TabletFocus?
 
+    @EnvironmentObject private var state: AppState
+    @State private var logout = false
+    @State private var menuHeight: CGFloat = 0
+    @State private var pendingClose: Task<Void, Never>?
+
     var body: some View {
-        // A docked keyboard can leave less space than the icon stack needs.
         GeometryReader { proxy in
-            ScrollView {
-                column.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            ZStack(alignment: .bottomLeading) {
+                if let focus, !focus.detail {
+                    Button { self.focus = nil } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(p.text("关闭菜单", "Close menu"))
+                    let bottom: CGFloat = focus == .notifications ? 64 : 12
+                    ScrollView {
+                        menu(notifications: focus == .notifications)
+                            .padding(6)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: focus == .notifications ? 300 : 232,
+                           height: min(menuHeight, max(44, proxy.size.height - bottom - 8)))
+                    .skiffFloating()
+                    .padding(.leading, 6)
+                    .contentShape(Rectangle())
+                    .onHover { hover(focus, inside: $0) }
+                    .accessibilityAction(.escape) { self.focus = nil }
+                    .padding(.leading, Self.width - 6)
+                    .padding(.bottom, bottom)
+                }
+                // A docked keyboard can leave less space than the icon stack needs.
+                ScrollView {
+                    column.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .frame(width: Self.width)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
         }
-        .frame(width: Self.width)
+        .sheet(item: Binding(get: { focus?.detail == true ? focus : nil }, set: { focus = $0 })) { item in
+            if #available(iOS 18, *) {
+                detail(item).presentationSizing(SettingsPresentation())
+            } else {
+                detail(item)
+            }
+        }
+        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
+            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        }
+    }
+
+    // Let a pointer travel diagonally from either trigger into its menu.
+    private func hover(_ target: TabletFocus, inside: Bool) {
+        guard !logout, focus?.detail != true else { return }
+        if inside {
+            pendingClose?.cancel()
+            focus = target
+        } else if focus == target {
+            pendingClose?.cancel()
+            pendingClose = Task {
+                try? await Task.sleep(for: .milliseconds(320))
+                if !Task.isCancelled, focus == target { focus = nil }
+            }
+        }
+    }
+
+    @ViewBuilder private func detail(_ item: TabletFocus) -> some View {
+        switch item {
+        case .notice(let selection): NotificationCenterSheet(selection: selection)
+        case .account: AccountCenterView(sheet: true).skiffSheetNavigation()
+        case .privacy, .settings:
+            Group {
+                if item == .privacy { PrivacyPolicyView() }
+                else { TabletSettingsView() }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { focus = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("skiff-rail-close")
+                }
+            }
+            .skiffSheetNavigation()
+        default: EmptyView()
+        }
     }
 
     private var column: some View {
@@ -1548,33 +1623,97 @@ private struct TabletIconRail: View {
                     .accessibilityIdentifier("skiff-rail-" + entry.rawValue)
                 }
             }
-            .opacity(focus == nil ? 1 : 0)
-            .disabled(focus != nil)
-            .accessibilityHidden(focus != nil)
             .allowsHitTesting(focus == nil)
             Spacer(minLength: 8)
-
-            if focus == .notifications { close }
-            else { NotificationBell { focus = .notifications } }
-            if focus == .me { close }
-            else {
-                Button { focus = .me } label: {
-                    UserAvatarView(size: 32, identifierPrefix: "skiff-tablet-rail-avatar", fallbackIcon: .me)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Area.me.label(p))
-                .accessibilityIdentifier("skiff-tablet-user-menu")
+            NotificationBell { focus = focus == .notifications ? nil : .notifications }
+                .onHover { hover(.notifications, inside: $0) }
+            Button { focus = focus == .me ? nil : .me } label: {
+                UserAvatarView(size: 32, identifierPrefix: "skiff-tablet-rail-avatar", fallbackIcon: .me)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Area.me.label(p))
+            .accessibilityIdentifier("skiff-tablet-user-menu")
+            .onHover { hover(.me, inside: $0) }
         }
         .padding(.bottom, 12)
     }
 
-    private var close: some View {
-        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) { focus = nil }
-            .keyboardShortcut(.cancelAction)
+    private func menu(notifications: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if notifications {
+                if let release = state.appUpdate?.latest {
+                    item(.notice(.update), title: release.title(chinese: p.chinese))
+                }
+                ForEach(state.pendingNotifications) { notice in
+                    item(.notice(.notice(notice.id)), title: notice.displayTitle(chinese: p.chinese),
+                         date: Conversation.parseDate(notice.updated_at))
+                        .accessibilityIdentifier("skiff-rail-notice")
+                }
+                if !state.hasPendingNotifications {
+                    Text(p.text("暂无待处理通知", "No pending notifications"))
+                        .foregroundStyle(SkiffTheme.muted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("skiff-notifications-empty")
+                }
+            } else {
+                item(.account, title: p.text("账号中心", "Account center"), symbol: "person")
+                item(.settings, title: p.text("设置", "Settings"), symbol: "gearshape")
+                item(.privacy, title: p.text("隐私政策", "Privacy Policy"), symbol: "hand.raised")
+                    .accessibilityIdentifier("skiff-rail-privacy")
+                Divider()
+                Button(role: .destructive) {
+                    focus = nil
+                    logout = true
+                } label: {
+                    Label(p.text("退出登录", "Sign out"), systemImage: "rectangle.portrait.and.arrow.right")
+                        .foregroundStyle(SkiffTheme.danger)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .contentShape(Rectangle())
+                }
+                .disabled(state.busy)
+                .hoverEffect(.highlight)
+            }
+        }
+        .font(.body)
+        .buttonStyle(.plain)
+        .recoveringRead(id: notifications) {
+            if notifications, let error = await state.refreshNotifications() { throw error }
+            return true
+        }
+    }
+
+    private func item(_ target: TabletFocus, title: String, symbol: String? = nil, date: Date? = nil) -> some View {
+        Button { focus = target } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                if let symbol { Label(title, systemImage: symbol) }
+                else { Text(title).lineLimit(2) }
+                if let date {
+                    Text(date, format: .dateTime.month().day().hour().minute())
+                        .font(.caption).foregroundStyle(SkiffTheme.muted)
+                }
+            }
             .foregroundStyle(SkiffTheme.ink)
-            .accessibilityIdentifier("skiff-focus-close")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 10)
+            .contentShape(Rectangle())
+        }
+        .hoverEffect(.highlight)
+    }
+}
+
+private enum TabletFocus: Hashable, Identifiable {
+    case me, notifications, account, settings, privacy, notice(NotificationSelection)
+
+    var id: Self { self }
+    var detail: Bool { self != .me && self != .notifications }
+}
+
+@available(iOS 18, *)
+private struct SettingsPresentation: PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: 560, height: 680)
     }
 }
 
@@ -2170,143 +2309,5 @@ struct PrivacyPolicyView: View {
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private enum TabletFocus: Hashable {
-    case me, notifications, account, settings, privacy, notice(NotificationSelection)
-
-    var detail: Bool {
-        self != .me && self != .notifications
-    }
-
-    var isNews: Bool {
-        if case .notice = self { return true }
-        return self == .notifications
-    }
-}
-
-private struct TabletFocusLayer: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.accessibilityReduceTransparency) private var solid
-    let focus: TabletFocus
-    let change: (TabletFocus?) -> Void
-    @State private var logout = false
-    @State private var menuHeight: CGFloat = 0
-
-    var body: some View {
-        GeometryReader { geometry in
-            let size = geometry.size
-            let y = min(240, max(64, size.height * 0.2))
-            let menuWidth = max(144, min(280, size.width * 0.23 - 24))
-            let height = min(menuHeight, max(80, size.height - y - 20))
-            ZStack(alignment: .topLeading) {
-                Color.clear.contentShape(Rectangle()).onTapGesture { if !focus.detail { change(nil) } }
-                Rectangle()
-                    .fill(.regularMaterial)
-                    .overlay(SkiffTheme.canvas.opacity(solid ? 1 : focus.detail ? 0.88 : 0.74))
-                    .frame(width: focus.detail ? size.width : max(menuWidth + 128, size.width * 0.4))
-                    .mask {
-                        if focus.detail { Color.black }
-                        else {
-                            LinearGradient(stops: [.init(color: .black, location: 0.65), .init(color: .clear, location: 1)],
-                                           startPoint: .leading, endPoint: .trailing)
-                        }
-                    }
-                    .ignoresSafeArea().allowsHitTesting(false)
-                if focus.detail {
-                    Button(p.text("返回", "Back"), systemImage: "chevron.left") { change(nil) }
-                        .foregroundStyle(SkiffTheme.ink)
-                        .frame(minHeight: 44).padding(.leading, 32).padding(.top, 10)
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("skiff-focus-back")
-                    NavigationStack { detail }
-                        .id(focus)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .frame(maxWidth: 720)
-                        .padding(.leading, max(menuWidth + 70, size.width * 0.29))
-                        .padding(.trailing, 24).padding(.top, y).padding(.bottom, 20)
-                }
-                ScrollView {
-                    menu
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(width: menuWidth, height: height)
-                .offset(x: focus.detail ? 48 : TabletIconRail.width + 24)
-                .animation(reduced ? nil : .timingCurve(0.25, 0.6, 0.3, 1, duration: 0.205), value: focus.detail)
-                .offset(y: focus.detail ? y : size.height - height - 20)
-                .animation(reduced ? nil : .timingCurve(0.36, 0, 0.18, 1, duration: 0.36).delay(0.205), value: focus.detail)
-            }
-        }
-        .accessibilityAction(.escape) { change(nil) }
-        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
-            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        }
-        .recoveringRead(id: focus.isNews) {
-            if focus.isNews, let error = await state.refreshNotifications() { throw error }
-            return true
-        }
-    }
-
-    @ViewBuilder private var detail: some View {
-        switch focus {
-        case .notice(let selection): NotificationList(selection: selection)
-        case .account: AccountCenterView()
-        case .settings: TabletSettingsView()
-        case .privacy: PrivacyPolicyView()
-        default: EmptyView()
-        }
-    }
-
-    private var menu: some View {
-        VStack(alignment: .leading, spacing: focus.isNews ? 14 : 4) {
-            if focus.isNews {
-                if let release = state.appUpdate?.latest {
-                    item(.notice(.update), title: release.title(chinese: p.chinese))
-                }
-                ForEach(state.pendingNotifications) { notice in
-                    item(.notice(.notice(notice.id)), title: notice.displayTitle(chinese: p.chinese),
-                         date: Conversation.parseDate(notice.updated_at))
-                        .accessibilityIdentifier("skiff-focus-notice")
-                }
-                if !state.hasPendingNotifications && !focus.detail {
-                    Text(p.text("暂无待处理通知", "No pending notifications"))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .accessibilityIdentifier("skiff-notifications-empty")
-                }
-            } else {
-                item(.account, title: p.text("账号中心", "Account center"))
-                item(.settings, title: p.text("设置", "Settings"))
-                item(.privacy, title: p.text("隐私政策", "Privacy Policy"))
-                    .accessibilityIdentifier("skiff-focus-privacy")
-                Button(p.text("退出登录", "Sign out")) { logout = true }
-                    .disabled(state.busy)
-                    .foregroundStyle(focus.detail ? SkiffTheme.muted : SkiffTheme.ink)
-                    .frame(minHeight: 44)
-            }
-        }
-        .font(.body.weight(.medium))
-        .buttonStyle(.plain)
-    }
-
-    private func item(_ target: TabletFocus, title: String, date: Date? = nil) -> some View {
-        Button { change(target) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).lineLimit(2)
-                    .foregroundStyle(focus.detail && focus != target ? SkiffTheme.muted : SkiffTheme.ink)
-                if let date {
-                    Text(date, format: .dateTime.month().day().hour().minute())
-                        .font(.caption).foregroundStyle(SkiffTheme.muted)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .accessibilityAddTraits(focus == target ? .isSelected : [])
     }
 }

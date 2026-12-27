@@ -139,11 +139,11 @@ internal data class NotificationCenterState(
 internal val AppModel.hasPendingNotifications get() = notificationCenter.hasPending || appUpdate != null
 
 @Composable
-internal fun NotificationBell(model: AppModel) {
+internal fun NotificationBell(model: AppModel, menus: RailMenus) {
     val color = linear.secondary
     IconButton(
-        onClick = { model.notificationOpen = true },
-        modifier = Modifier.size(48.dp).testTag("notification-bell")
+        onClick = { menus.open(Page.Notifications) },
+        modifier = menus.anchor(Page.Notifications).size(48.dp).testTag("notification-bell")
             .semantics { contentDescription = model.t("通知", "Notifications") }
     ) {
         Box(contentAlignment = Alignment.Center) {

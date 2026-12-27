@@ -142,10 +142,11 @@ class AccountSafetyUiTest {
                 if (route != "SignOut") tag("account-signout").performClick()
                 text("Sign Out?").assertIsDisplayed()
                 text("Cancel").performClick()
-                if (route == "Account") tag("rail-overlay-back").performClick()
-                if (route == "Settings") compose.onNodeWithContentDescription("Back").performClick()
+                if (route != "SignOut") compose.onNodeWithContentDescription("Back").performClick()
                 if (route == "Settings") compose.onNodeWithContentDescription("Close settings").performClick()
-                if (route == "SignOut") tag("rail-overlay-close").performClick()
+                tag("tablet-user-menu").assertDoesNotExist()
+                tag("rail-Nodes").assertIsSelected()
+                assertTrue(model.signedIn)
             }
             compose.runOnIdle { model.page = Page.Me }
         }

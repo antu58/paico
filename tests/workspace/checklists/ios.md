@@ -26,6 +26,7 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 在已断开硬件键盘的平板上设置 `TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1`，待软键盘完全展开后逐图检查平板横竖屏任务筛选、输入值保持；左轨可滚动，通知和头像触区在键盘上方，不能只依赖可点击断言。
 - [人工必核] 任务、搜索与通知在 iPad 窄窗和分栏切换时沿用当前页面，聊天和搜索直达任务详情返回原来源。通知点击冷启等待会话恢复，断线重连不串号，退出或换号不带出原列表和详情。
 
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 检查通知与我的入口原位关闭、左侧渐隐虚化和无卡菜单。进入二级详情后左栏先左移再上移，切换条目不重播；点二级空白不退，左上返回原话题、侧栏和草稿仍在。
-- [人工必核] iPad 横竖屏和大字下验证菜单、通知处理、隐私及账号设置、保存和取消、按 Esc 退出；横向压窄或全屏打开信息时无重叠，回到设备、任务或会话保持原选择和滚动位置。设备、技能和 MCP 列表收放控件固定在原锚点，收起后原详情和选中项保留，非聊天页无派派栏。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 横屏深浅色下点按左轨头像和通知，在入口旁显示小菜单，保留图标轨，点外部收起，切换入口无重叠。点设置、隐私或通知条目，菜单收起并居中呈现原生卡片，关闭后原话题、侧栏和草稿仍在。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeNavigationAndNotificationCenterInBothAppearances` 在宽屏等待其他派派的话题加载，切换派派并打开历史话题后，点铃铛和通知项进入卡片，重试成功后提示、空列表和铃铛标记同步更新。
+- [人工必核] iPad 接入指针时悬停即开，斜跨空隙移入菜单不闪退，离开收起，支持键盘焦点。横竖屏和大字下验证菜单、通知处理、隐私及账号设置、保存和取消、按 Esc 退出；横向压窄或全屏打开信息时无重叠，回到设备、任务或会话保持原选择和滚动位置。设备、技能和 MCP 列表收放控件固定在原锚点，收起后原详情和选中项保留，非聊天页无派派栏。
 - [自动] `PaiCoTests/HostSetupTests/testChatIdentity` 与 `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 核对浅深主题的列表、选中底和分隔线颜色。检查 1、2 和多项列表宽度稳定，派派、话题和设备整行浅色选中底 #EEF0F4、深色 #1D2026、圆角 7pt，文字略加粗，点击和焦点仍独立，左轨和正文同底，展开时右栏同底且仅左缘一条内缩细线，收起后无残线。核对横屏信息首行空白处的亮度变化，深色中文在线、浅色英文离线均不得有高反差横纹。用 `PaiCoUITests/PaiCoUITests/testInspectorMaterial` 实拍展开、滚动和重开，检查两侧内缘无正文透字，头像与收放按钮可操作。

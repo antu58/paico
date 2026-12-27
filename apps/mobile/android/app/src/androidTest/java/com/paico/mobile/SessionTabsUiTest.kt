@@ -31,6 +31,7 @@ class SessionTabsUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @OptIn(ExperimentalTestApi::class)
     @Test fun railOverlay() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -45,34 +46,58 @@ class SessionTabsUiTest {
         }
         fun tag(id: String) = compose.onNodeWithTag(id)
         tag("tablet-member-details").performClick()
-        tag("tablet-user-menu-trigger").performClick()
+        val user = tag("tablet-user-menu-trigger")
+        val bell = tag("notification-bell")
+        fun card(id: String) {
+            tag("tablet-user-menu").assertDoesNotExist()
+            tag("notification-center").assertDoesNotExist()
+            val node = tag(id).assertIsDisplayed().assert(hasAnyAncestor(isDialog())).fetchSemanticsNode()
+            val screen = compose.activity.window.decorView
+            val center = node.positionOnScreen + androidx.compose.ui.geometry.Offset(node.size.width / 2f, node.size.height / 2f)
+            assertEquals(screen.width / 2f, center.x, 2f)
+            assertEquals(screen.height / 2f, center.y, with(compose.density) { 32.dp.toPx() })
+            assertTrue(node.size.width < screen.width && node.size.height < screen.height)
+        }
+        user.performMouseInput { enter(center) }
         tag("tablet-user-Settings").assertIsDisplayed()
+        tag("rail-Bots").assertIsDisplayed()
         captureUxScreenshot("rail-me")
-        tag("rail-overlay-blank").performTouchInput { click(topRight) }
+        bell.performMouseInput { moveTo(center) }
+        compose.mainClock.advanceTimeBy(500)
+        tag("notice-entry-notice").assertIsDisplayed().performMouseInput { moveTo(center) }
+        compose.mainClock.advanceTimeBy(500)
+        tag("tablet-user-menu").assertDoesNotExist()
+        tag("notice-entry-notice").assertIsDisplayed().performMouseInput { exit() }
+        compose.mainClock.advanceTimeBy(500)
+        tag("notification-center").assertDoesNotExist()
+        user.performTouchInput { click() }
+        tag("rail-menu-outside").performTouchInput { click(topRight) }
+        tag("tablet-user-menu").assertDoesNotExist()
+        user.performClick()
+        tag("tablet-user-Settings").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
         tag("tablet-user-menu").assertDoesNotExist()
         fun unread(id: String) = model.book.sessions.single { it.id == id }.unread
         var another = ""
         for ((button, entry) in listOf("notification-bell" to "notice-entry-notice", "tablet-user-menu-trigger" to "tablet-user-Settings")) {
-            tag(button).performClick()
-            tag("rail-overlay-close").assertTouchTarget()
-            tag(entry).assertIsDisplayed()
+            val news = button == "notification-bell"
+            tag(button).assertTouchTarget().performTouchInput { click() }
+            val menu = tag(if (news) "notification-center" else "tablet-user-menu").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val anchor = tag(button).fetchSemanticsNode().boundsInRoot
+            assertTrue(menu.left >= anchor.right && menu.top < anchor.bottom && menu.bottom >= anchor.center.y)
             captureUxScreenshot("rail-$button")
-            tag(entry).performClick()
-            compose.mainClock.advanceTimeBy(800)
-            tag("rail-overlay-blank").performTouchInput { click(topRight) }
-            val back = tag("rail-overlay-back").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val menu = tag(entry).fetchSemanticsNode().boundsInRoot
-            assertEquals(with(compose.density) { 48.dp.toPx() }, menu.left - back.left, 1f)
+            tag(entry).performTouchInput { click() }
+            card(if (news) "notification-dialog" else "tablet-settings-dialog")
             captureUxScreenshot("detail-$button")
-            if (button == "tablet-user-menu-trigger") {
-                val before = tag("tablet-user-Settings").fetchSemanticsNode().boundsInRoot
+            if (!news) {
+                compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+                user.performClick()
                 tag("tablet-user-profile").performClick()
+                card("tablet-settings-dialog")
                 tag("me-identity").assertIsDisplayed()
-                assertEquals(before, tag("tablet-user-Settings").fetchSemanticsNode().boundsInRoot)
+                androidx.test.espresso.Espresso.pressBack()
+                user.performClick()
                 tag("tablet-user-Account").performClick()
-                val account = tag("account-center").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertTrue(account.left >= menu.right)
-                compose.onNodeWithContentDescription(model.t("返回", "Back")).assertDoesNotExist()
+                card("account-center")
                 captureUxScreenshot("rail-account")
                 compose.runOnIdle {
                     assertFalse(unread("s-1"))
@@ -87,8 +112,8 @@ class SessionTabsUiTest {
                     assertTrue(unread(another))
                 }
             }
-            if (button == "notification-bell") compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-            else tag("rail-overlay-back").performClick()
+            androidx.test.espresso.Espresso.pressBack()
+            compose.onNode(isDialog()).assertDoesNotExist()
             tag("member-details-sidebar").assertIsDisplayed()
             tag("composer-input").assertTextContains("draft")
             compose.runOnIdle { assertEquals("s-1", model.selection.conversation) }

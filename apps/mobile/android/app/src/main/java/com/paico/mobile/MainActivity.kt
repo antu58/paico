@@ -379,7 +379,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         val safe = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
         val inset = safe.asPaddingValues()
         val width = maxWidth - inset.calculateLeftPadding(LayoutDirection.Ltr) - inset.calculateRightPadding(LayoutDirection.Ltr)
-        val (rail, wide, dual, singlePane, railFold) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
+        val (rail, wide, dual, singlePane) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
         val safePane = if (dual == null) singlePane else PaddingValues()
         var noticeReturn by rememberSaveable(model.topics) { mutableStateOf(Page.Bots) }
         LaunchedEffect(rail, current, model.railMenu) {
@@ -408,7 +408,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             GlobalSearchDialog(model, search, singlePane)
         }
         val menu = model.railMenu?.takeIf { rail }
-        var entry by rememberSaveable(model.topics, model.pushNavigationVersion, menu) { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val menus = remember(model.topics, rail) { RailMenus(model, scope) }
         BackHandler(current == Page.Notifications || current !in (if (rail) railPages else primaryPages)) {
             model.page = when (current) {
                 Page.Search -> search.returnPage
@@ -420,7 +421,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         // Keep the covered list at the same height so its last hit stays anchored on return.
         val showBottomNav = showBottomNavigation(rail, current, detail)
         Scaffold(
-            modifier = Modifier.railBackdrop(menu, entry != null).background(linear.canvas)
+            modifier = Modifier.background(linear.canvas)
                 .windowInsetsPadding(if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe)
                 .padding(safePane)
                 .then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
@@ -434,10 +435,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 Row(Modifier.fillMaxSize()) {
-                    if (rail) {
-                        if (menu == null) TabletRail(model, current) { model.page = it }
-                        else Spacer(Modifier.width(RailWidth))
-                    }
+                    if (rail) TabletRail(model, current, menus) { model.page = it }
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .then(if (rail) Modifier.windowInsetsPadding(safe.union(WindowInsets.navigationBars)) else Modifier)
@@ -490,8 +488,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                 }
             }
         }
-        if (menu != null) {
-            RailOverlay(model, menu, entry, singlePane, railFold) { entry = it }
+        if (menu != null) CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {
+            RailOverlay(model, menu, menus, safePane, dual)
         }
     }
     model.referenceWarning?.let { pending ->
@@ -516,6 +514,7 @@ internal val RailWidth = 64.dp
 private fun TabletRail(
     model: AppModel,
     current: Page,
+    menus: RailMenus,
     onSelect: (Page) -> Unit
 ) {
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
@@ -557,9 +556,9 @@ private fun TabletRail(
             }
         }
         Spacer(Modifier.height(6.dp))
-        NotificationBell(model)
+        NotificationBell(model, menus)
         Spacer(Modifier.height(6.dp))
-        RailAvatar(model)
+        RailAvatar(model, menus)
     }
 }
 
@@ -1133,16 +1132,16 @@ internal fun TabletSettingsDialog(model: AppModel, profileOnly: Boolean = false,
         val previous = page.back()
         if (previous == null) close() else page = previous
     }
-    BackHandler(updatesOpen || usageOpen || privacy, onBack = ::back)
-    Box(Modifier.fillMaxSize().testTag("tablet-settings-dialog")) {
+    RailDialog("tablet-settings-dialog", ::back) {
         if (updatesOpen) UpdatesScreen(model, ::back)
         else if (usageOpen) TokenUsageScreen(model, ::back)
-        else Column(Modifier.fillMaxSize().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
+        else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
             LinearTopBar(
                 title = { Text(if (privacy) pageTitle(model, Page.Privacy) else if (profileOnly) pageTitle(model, Page.Me) else model.t("设置", "Settings")) },
                 containerColor = if (privacy) linear.floating else ProfileStyle.canvas,
                 navigationIcon = {
                     if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
+                    else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
                 }
             )
             Column(

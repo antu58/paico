@@ -1,10 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Bell, LoaderCircle } from "lucide-react";
 import type { AttentionEntry } from "../api/attention";
 import type { UserNotification } from "../api/models";
 import { notificationCopy } from "../api/notifications";
 import { UpdateCard, useAppUpdate } from "./AppUpdate";
-import { RailLayer } from "./RailLayer";
+import { RailMenu } from "./RailMenu";
+import { Modal } from "./overlays";
 
 import { useToast } from "./Toast";
 
@@ -14,7 +15,6 @@ export type NotificationCenterProps = {
   open: boolean;
   setOpen: (open:boolean)=>void;
   page?:{ref:RefObject<HTMLElement|null>;scrollTop:number};
-  shortcut?:ReactNode;
   notifications: readonly UserNotification[];
   decisions?:AttentionEntry[];
   openDecision?:(entry:AttentionEntry)=>void;
@@ -22,18 +22,7 @@ export type NotificationCenterProps = {
   action: (notification: UserNotification, action: "retry" | "dismiss") => Promise<void>;
 };
 
-export function NotificationButton({lang,count,onClick,open,page}:{
-  lang:"zh"|"en"; count:number; onClick:()=>void; open?:boolean; page?:boolean;
-}) {
-  const zh=lang==="zh", label=zh?"通知中心":"Notifications";
-  return <button type="button" className="icon-button notification-trigger" aria-label={label}
-    aria-description={count ? (zh ? String(count)+" 条待处理通知" : String(count)+" pending notifications") : undefined}
-    title={label} aria-expanded={page?undefined:open} aria-current={page?"page":undefined} onClick={onClick}>
-    <span className="notification-bell"><Bell size={19} strokeWidth={1.5}/>{count>0&&<span className="notification-dot" aria-label={zh?"有待处理通知":"Pending notifications"}/>}</span>
-  </button>;
-}
-
-export function NotificationCenter({ lang, standalone, open, setOpen, page, shortcut, notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
+export function NotificationCenter({ lang, standalone, open, setOpen, page, notifications, deletingBots, action, decisions=[],openDecision }: NotificationCenterProps) {
   const zh = lang === "zh";
   const label = zh ? "通知中心" : "Notifications";
   const [selection,select] = useState<string>();
@@ -80,8 +69,13 @@ export function NotificationCenter({ lang, standalone, open, setOpen, page, shor
   }
   const current=pending.find(n=>"notice:"+n.id===selection);
   const release=update && candidate && <UpdateCard state={update} zh={zh}/>;
+  const detail = current ? entry(current) : selection==="update" && release;
+  useLayoutEffect(() => {
+    if (!open) select(undefined);
+    else if (selection && !detail) setOpen(false);
+  },[selection, open, !!detail, setOpen]);
   const content=count===0 ? <p className="notification-empty">{zh?"暂无待处理通知":"No pending notifications"}</p> : <>
-    {standalone ? release : candidate && <button className="notification-item" aria-current={selection==="update"?"page":undefined} onClick={()=>select("update")}>
+    {standalone ? release : candidate && <button className="notification-item" onClick={()=>select("update")}>
       <strong>{zh?"客户端更新":"Client update"}</strong><span>{candidate.label}</span>
     </button>}
     {decisions.map(item=><button className="notification-item" key={item.key} onClick={()=>{setOpen(false);openDecision?.(item)}}>
@@ -89,7 +83,7 @@ export function NotificationCenter({ lang, standalone, open, setOpen, page, shor
     </button>)}
     {standalone ? pending.map(entry) : pending.map(n=>{
       const {title,message}=notificationCopy(n,lang);
-      return <button className="notification-item" key={n.id} aria-current={n===current?"page":undefined} onClick={()=>select("notice:"+n.id)}>
+      return <button className="notification-item" key={n.id} onClick={()=>select("notice:"+n.id)}>
         <strong>{title}</strong><span>{message}</span>
       </button>
     })}
@@ -97,12 +91,18 @@ export function NotificationCenter({ lang, standalone, open, setOpen, page, shor
   if(standalone)return <section className="notification-page" ref={page?.ref} tabIndex={-1}>
     <h1>{zh?"通知":"Notifications"}</h1><div className="notification-items">{content}</div>
   </section>;
+  const icon=<span className="notification-bell"><Bell size={19} strokeWidth={1.5}/>{count>0&&<span className="notification-dot" aria-label={zh?"有待处理通知":"Pending notifications"}/>}</span>;
+  const description=count ? (zh ? String(count)+" 条待处理通知" : String(count)+" pending notifications") : undefined;
+  const className="icon-button notification-trigger";
+  if(page)return <button type="button" className={className} aria-label={label} title={label} aria-description={description}
+    aria-current="page" onClick={()=>page.ref.current?.focus({preventScroll:true})}>{icon}</button>;
   return <>
-    <NotificationButton lang={lang} count={count} open={open} page={!!page} onClick={()=>{
-      if(page)return page.ref.current?.focus({preventScroll:true});
-      select(undefined);setOpen(!open);
-    }}/>
-    {!page && open && <RailLayer notice className="notification-center" lang={lang} label={label} shortcut={shortcut}
-      close={()=>setOpen(false)} list={content} detail={current?entry(current):selection==="update"&&release}/>}
+    <RailMenu label={label} icon={icon} className={className} title={label} description={description}
+      menuClass="notification-center" open={open && !selection} setOpen={setOpen}>
+      <header className="notification-heading">{label}</header>
+      <div className="notification-items">{content}</div>
+    </RailMenu>
+    {open && detail && <Modal title={label} className="notification-center" closeLabel={zh?"关闭":"Close"}
+      dismissible={!current || !busy[current.id]} close={()=>setOpen(false)}>{detail}</Modal>}
   </>;
 }

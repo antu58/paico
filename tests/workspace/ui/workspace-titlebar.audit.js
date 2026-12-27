@@ -15,41 +15,36 @@ module.exports = async page => {
     const loc=s=>p.locator(s);
     const rect=s=>loc(s).boundingBox();
     const shot=async label=>{
-      await p.mouse.move(3,120);
+      if(!await menu.count())await p.mouse.move(3,120);
       await p.screenshot({path:output+"/"+name+"-"+label+".png",animations:"disabled"});
     };
-    const layer=loc(".rail-layer[open]"), list=layer.locator(".rail-list");
-    const closed=async()=>layer.waitFor({state:"detached"});
-    const lift=async()=>{
-      await layer.locator(".rail-detail").waitFor();
-      assert.match(await layer.locator(".rail-shade").evaluate(el=>getComputedStyle(el,"::after").backdropFilter),/blur/);
-      const durations=await list.evaluate(async el=>{
-        const animations=el.getAnimations();
-        await Promise.all(animations.map(a=>a.finished));
-        return animations.map(a=>a.effect.getTiming().duration);
-      });
-      assert.deepEqual(durations,reduce?[]:[565]);
-      const box=await list.boundingBox();
-      assert.equal(box.x,web?48:56);
-      assert.equal(box.y,(await rect(".rail-detail")).y);
-      await p.mouse.click(p.viewportSize().width-10,140);
-      assert(await layer.isVisible(),"detail closed on backdrop");
-    };
+    const menu=loc(".popover:has(.account-options),.popover.notification-center");
+    const card=loc("dialog.modal[open]");
+    const closed=()=>loc("dialog.modal[open],.popover").waitFor({state:"detached"});
     const open=async trigger=>{
       const target=loc(".rail "+trigger);
       const before=await target.boundingBox();
-      await target.click();
-      assert.deepEqual(await rect(".rail-close"),before,"close target moved");
-      const box=await list.boundingBox();
-      assert.equal(box.x,84);
-      assert.equal(box.y+box.height,await p.evaluate(()=>innerHeight-20));
-      assert(await loc(".rail").isHidden());
-      assert(await layer.locator(".rail-shade").evaluate(el=>{
-        const shade=getComputedStyle(el,"::before");
-        return shade.backdropFilter.includes("blur") && shade.maskImage!=="none" &&
-          Math.abs(parseFloat(shade.width)-innerWidth*.4)<1;
-      }));
-      assert(await list.locator("button").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16));
+      await target.hover();
+      await loc(".rail "+trigger+'[aria-expanded="true"]').waitFor();
+      await menu.waitFor();
+      await menu.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+      assert.deepEqual(await target.boundingBox(),before);
+      assert.equal(await card.count(),0);
+      const box=await menu.boundingBox();
+      assert(box.x>=before.x+before.width && box.x<=before.x+before.width+12);
+      assert(box.y>=0 && box.y+box.height<=p.viewportSize().height);
+      await p.mouse.move(box.x-2,before.y+5);
+      await p.waitForTimeout(80);
+      await p.mouse.move(box.x+30,box.y+18,{steps:8});
+      await p.waitForTimeout(320);
+      assert(await menu.isVisible());
+    };
+    const centered=async()=>{
+      await card.waitFor();
+      await card.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+      const b=await card.boundingBox(),v=p.viewportSize();
+      assert.equal(await menu.count(),0);
+      assert(b.width<v.width && b.height<v.height && Math.abs(2*b.x+b.width-v.width)<2 && Math.abs(2*b.y+b.height-v.height)<2);
     };
     try {
       await p.addInitScript(({platform,theme})=>{
@@ -152,21 +147,31 @@ module.exports = async page => {
       assert(top>0);
       await open(".account-button");
       await shot("account");
+      await p.mouse.move(420,130);
+      await closed();
+      await open(".notification-trigger");
+      await open(".account-button");
       await p.mouse.click(p.viewportSize().width-10,140);
       await closed();
+      const account=loc(".account-button");
+      await account.focus();
+      await p.keyboard.press("Enter");
+      await loc(".account-options button").first().waitFor();
+      assert(await loc(".account-options button").first().evaluate(b=>document.activeElement===b));
+      await p.keyboard.press("Escape");
+      await closed();
+      assert(await account.evaluate(b=>document.activeElement===b));
       await open(".account-button");
-      await list.locator("button").first().click();
-      await lift();
-      await list.locator("button").nth(1).click();
-      assert.equal(await list.evaluate(el=>el.getAnimations().filter(a=>a.playState==="running").length),0);
+      await loc(".account-options button").nth(1).click();
+      await centered();
       await shot("settings");
-      await layer.locator(".rail-back").click();
+      await p.keyboard.press("Escape");
       await closed();
       await open(".notification-trigger");
       await shot("notifications");
-      await list.locator("button").last().click();
-      await lift();
-      assert.equal(await loc(".rail-detail .notification-actions button").count(),2);
+      await menu.locator(".notification-item").last().click();
+      await centered();
+      assert.equal(await card.locator(".notification-actions button").count(),2);
       await shot("failure");
       await p.keyboard.press("Escape");
       await closed();
@@ -177,8 +182,8 @@ module.exports = async page => {
       await loc(".anchor-left").click();
       await p.setViewportSize({width:844,height:265});
       await open(".account-button");
-      await list.locator("button").nth(1).click();
-      await lift();
+      await loc(".account-options button").nth(1).click();
+      await centered();
       await shot("short");
       await p.keyboard.press("Escape");
       await closed();

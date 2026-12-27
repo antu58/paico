@@ -27,7 +27,7 @@
 - [实拍复核] `GlobalSearchUiTest#rotateTaskDetail` 在手机任务详情横竖旋转，核对同一详情、列表滚动位置及「我的」选中；转横后不能误显左轨。
 - [实拍复核] `HostFlowUiTest#concreteChatModel` 逐图核对派派信息页继承、改选及设备回退后的模型、强度与速度。显示和读屏均无渠道、图标占位或前置分隔符，窄屏允许换行。建派仅选设备，不增加模型设置。
 
-- [实拍复核] `SessionTabsUiTest#railOverlay` 检查平板通知及我的在左下原位开关，保留一级渐进虚化与二级全屏虚化，一级点空白退出，二级列表左移上移，空白不退出，返回保留话题、草稿和侧栏状态。二级左列距安全区左边和上边各 48 dp，右侧详情不重叠，账号中心仅保留浮层返回，切换二级项目时列表不再移动。浮层遮挡时向当前和另一会话投递消息，两条均未读；关闭后只确认当前会话已读。用 `WorkspaceLayoutTest` 检查竖直铰链两侧能容纳列表和详情时，浮层按铰链分栏。
+- [实拍复核] `SessionTabsUiTest#railOverlay` 检查平板左下通知与我的悬停即弹出小菜单，移入菜单不消失，切换入口、离开、Esc、外部点击与触屏点按等效。菜单不隐藏图标、不虚化工作台。普通项点开后菜单消失，通知、我的、设置和账号中心为居中卡片，关闭后保留话题、草稿和侧栏。卡片遮挡时两会话收到消息均未读，关闭后只确认当前会话已读。`TopicsUiTest#navigation` 在折叠内屏核对通知菜单不跨铰链。`NotificationNavigationUiTest#deletionNoticeAndPrivacyBrandInBothLanguages` 核对中英深浅色的通知重试、忽略及手机独立页。
 
 - [自动] `WorkspaceLayoutTest.resourceListSharesChatWidthAndReservesDetailSpace` 检查宽窗列表与对话同宽，600 dp 临界宽度仍给详情保留至少 320 dp。
 - [实拍复核] `SessionTabsUiTest#resourcePanels` 和 `#foldDeviceKeepsDetail` 检查平板设备、技能与 MCP 列表采用同款浅灰或对应深底及选中反馈，无边框、投影和分栏竖线，收放按钮锚点固定，收起后不遮详情，展开后保留列表位置、所选项目及设备操作上下文，窄窗保持原生返回。

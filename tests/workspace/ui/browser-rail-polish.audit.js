@@ -48,7 +48,7 @@ module.exports = async (page) => {
           verify(await p.locator(".window-controls button").count()===3, "three Windows controls");
         } else verify(!g.controls && g.side==="left" && g.inset==="80px" && g.desktopBrand.x>=80,"native controls");
       }
-      if(g.sidebar) verify(g.sidebar.x===60 && g.sidebar.w===(g.width<1200?200:220) && g.sidebar.y===(web?16:44) && g.sidebar.radius==="16px" && g.sidebar.shadow==="none" && g.sidebar.borderRight==="0px" && g.sidebar.background!==g.rail.background, "inset list");
+      if(g.sidebar) verify(g.sidebar.x===60 && g.sidebar.w===(g.width<1200?200:264) && g.sidebar.y===(web?16:44) && g.sidebar.radius==="16px" && g.sidebar.shadow==="none" && g.sidebar.borderRight==="0px" && g.sidebar.background!==g.rail.background, "inset list");
       if(name.includes("chat-")) {
         verify(g.content.y===0 && g.content.x===(expanded?g.sidebar?.right:60) && g.content.borderTop==="0px", "chat canvas");
         if(web) verify(g.toggle.x===70 && g.toggle.y===27, "left anchor moved");
@@ -112,7 +112,7 @@ module.exports = async (page) => {
           await capture("chat-"+width,true);
         }
         await button(p.locator(".rail"),"我的").click();
-        const menu=p.locator('.rail-list');
+        const menu=p.locator('.popover:has(.account-options)');
         await menu.waitFor();
         const bounds=await menu.boundingBox();
         assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=768&&bounds.y+bounds.height<=900,"Account menu overflow");

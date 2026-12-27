@@ -38,7 +38,7 @@ class WorkspaceLayoutTest {
             val shell = layout(page)
             assertTrue(shell.rail)
             assertEquals(page == Page.Bots, shell.wide)
-            assertEquals(fold, shell.railFold)
+            assertEquals(if (page == Page.Bots) fold else null, shell.dual)
             assertEquals(PaddingValues(end = 440.dp), shell.singlePane)
         }
         assertFalse(layout(Page.Search).rail)
@@ -67,9 +67,13 @@ class WorkspaceLayoutTest {
         }
     }
 
-    @Test fun tabletRailDetailInsetsMatch() {
-        assertEquals(48.dp, RailDetailInset)
-        assertTrue(RailDetailInset < RailWidth + 24.dp)
+    @Test fun railMenuFitsBetweenItsAnchorAndTheHinge() {
+        assertEquals(248.dp, railMenuWidth(null))
+        for (start in listOf(300.dp, 320.dp, 420.dp)) {
+            val fold = WorkspaceFold(true, start, start + 12.dp)
+            assertTrue(railMenuWidth(fold) in 228.dp..248.dp)
+            assertTrue(RailWidth + railMenuWidth(fold) + 8.dp <= start)
+        }
     }
 
     @Test fun sharedCanvasKeepsDistinctRailFeedback() {

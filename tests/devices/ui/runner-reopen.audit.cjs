@@ -114,6 +114,7 @@ async function audit({page,app,shot,control},scenario) {
       await button("暂不").click();
       await page.locator(".account-button").click();
       await button("退出登录").click();
+      await page.locator("dialog[open] .primary").click();
       await page.locator(".login-screen").waitFor();
       assert.equal(requests.length,1);
       await photo("login");

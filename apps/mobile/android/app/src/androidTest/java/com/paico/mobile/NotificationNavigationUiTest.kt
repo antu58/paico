@@ -40,13 +40,19 @@ class NotificationNavigationUiTest {
             val failure = model.notificationCenter.pending.single()
             val name = model.workspace.bots.single { it.id == "bot-1" }.name
             compose.onNodeWithText(if (english) "Could not delete Pai $name" else "删除派派「$name」失败").assertIsDisplayed()
-            if (model.notificationOpen) compose.onNodeWithTag("notice-entry-${failure.id}").performClick()
+            val wide = model.notificationOpen
+            if (wide) {
+                compose.onNodeWithTag("notice-entry-${failure.id}").performClick()
+                compose.onNodeWithTag("notification-center").assertDoesNotExist()
+                compose.onNodeWithTag("notification-dialog").assertIsDisplayed()
+            }
             captureUxScreenshot("pai-deletion-notice-${language.name}")
             compose.onNodeWithTag("notification-retry-${failure.id}").performClick()
             compose.waitUntil(10_000) { !model.busy && model.notificationCenter.pending.single().attempts == 2 }
             compose.onNodeWithTag("notification-dismiss-${failure.id}").performClick()
             compose.waitUntil(10_000) { !model.notificationCenter.hasPending }
-            androidx.test.espresso.Espresso.pressBack()
+            if (wide) compose.waitUntil(5_000) { !model.notificationOpen }
+            else androidx.test.espresso.Espresso.pressBack()
         }
     }
 
@@ -207,6 +213,10 @@ class NotificationNavigationUiTest {
             ready { model.notificationCenter.pending.single().attempts == 2 }
             compose.onNodeWithTag("notification-dismiss-${failure.id}").performClick()
             ready { !model.notificationCenter.hasPending }
+            if (wide) {
+                compose.waitUntil(5_000) { !model.notificationOpen }
+                compose.notificationEntry().performClick()
+            }
             compose.onNodeWithText("暂无待处理通知").assertIsDisplayed()
             shot("$name-notifications-empty")
             dismissSheet()

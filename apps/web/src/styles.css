@@ -536,7 +536,7 @@ code {
 }
 .app-shell {
   --rail-width: 60px;
-  --sidebar-width: 220px;
+  --sidebar-width: 264px;
   --bot-panel-width: 290px;
   --titlebar-height: 44px;
   --titlebar-action-size: 40px;
@@ -682,12 +682,42 @@ code {
   padding: var(--floating-inset);
   z-index: var(--layer-popover);
 }
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 10px 14px;
+  border-bottom: 1px solid var(--floating-divider);
+}
+.account-identity > div {
+  min-width: 0;
+}
+.account-identity strong,
+.account-identity small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-identity small {
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.user-avatar.large {
+  width: 42px;
+  height: 42px;
+  font-size: 17px;
+}
 .user-avatar.xl {
   width: 60px;
   height: 60px;
   font-size: 22px;
   font-weight: 600;
 }
+.account-options {
+  padding-top: 4px;
+}
+.account-options button,
 .profile-link {
   width: 100%;
   display: flex;
@@ -699,9 +729,16 @@ code {
   color: var(--text);
   font-size: 13px;
 }
+.account-options button:hover,
 .profile-link:hover {
   background: var(--floating-hover);
 }
+.account-options button { min-height: 35px; }
+.account-options button > svg:first-child { width: 16px; height: 16px; stroke-width: 1.5; flex: 0 0 16px; color: var(--muted); }
+.account-options button > svg:last-child:not(:first-child) { width: 14px; height: 14px; flex-shrink: 0; }
+.menu-divider { height: 1px; margin: 4px 0; background: var(--floating-divider); }
+.account-options button > span,
+.account-options button > svg:last-child:not(:first-child),
 .profile-link > svg:last-child {
   margin-left: auto;
   color: var(--muted);
@@ -3656,6 +3693,11 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 button.notification-item { text-align:left; display:grid; gap:4px; overflow-wrap:anywhere; }
 .notification-bell { display: inline-flex; position: relative; }
 .notification-dot { position: absolute; width: 6px; height: 6px; right: -1px; top: -1px; border-radius: 50%; background: var(--status-complete); box-shadow: 0 0 0 2px var(--sidebar); }
+.popover.notification-center { width: min(360px, calc(100vw - 16px)); max-height: min(65dvh, 460px); }
+.notification-heading { padding: 7px 10px; border-bottom: 1px solid var(--floating-divider); font-size: 13px; font-weight: 600; }
+.popover .notification-item span { color: var(--ink-muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.popover .notification-item { grid-template-columns: minmax(0, 1fr); }
+@media (pointer: coarse) { .account-options button, .popover .notification-item { min-height: 44px; } }
 .notification-empty { padding: 24px 12px; margin: 0; text-align: center; color: var(--muted); font-size: 13px; }
 .notification-items { display: flex; flex-direction: column; gap: 3px; padding-top: 5px; }
 .notification-item { padding: 10px 11px; border-radius: var(--floating-item-radius); }

@@ -124,14 +124,22 @@ const screenshots = process.env.SKIFF_QA_DIR;
         if (name==="wide") {
           await page.locator(".sidebar-session-row").first().click();
           await page.locator(".bot-workspace > .bot-panel").waitFor();
-          await page.locator(".account-button").click();
+          await page.locator(".account-button").hover();
+          const options=page.locator(".account-options");
+          await options.waitFor();
           if (screenshots) await page.screenshot({path:join(screenshots,`electron-menu-${theme}-${lang}.png`),animations:"disabled"});
-          await page.locator(".rail-list button").nth(1).click();
-          await page.locator(".rail-list").evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
-          assert.equal((await page.locator(".rail-list").boundingBox()).x,56);
+          await options.locator("button").nth(1).click();
+          await options.waitFor({state:"detached"});
+          const dialog=page.locator("dialog.settings-dialog[open]");
+          await dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+          assert(await dialog.evaluate(el=>{
+            const r=el.getBoundingClientRect();
+            return r.width<innerWidth && r.height<innerHeight &&
+              Math.abs(r.left+r.right-innerWidth)<2 && Math.abs(r.top+r.bottom-innerHeight)<2;
+          }));
           if (screenshots) await page.screenshot({path:join(screenshots,`electron-settings-${theme}-${lang}.png`),animations:"disabled"});
           await page.keyboard.press("Escape");
-          await page.locator(".rail-layer").waitFor({state:"detached"});
+          await dialog.waitFor({state:"detached"});
         }
         const overlaps = await page.evaluate(({ immersive, titleBarHeight, insetLeft, insetRight }) => {
           if (!immersive) return [];

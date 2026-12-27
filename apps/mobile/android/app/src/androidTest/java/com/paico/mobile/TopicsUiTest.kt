@@ -204,9 +204,10 @@ class TopicsUiTest {
             shot("outer-notification")
             val pane = (compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density / 2 - 6).dp
             compose.runOnIdle { outer = false; fold = WorkspaceFold(true, pane, pane + 12.dp) }
-            await("rail-overlay-close")
-            tag("rail-Bots").assertDoesNotExist()
+            await("notification-bell")
+            tag("rail-Bots").assertIsDisplayed()
             await("notification-center")
+            assertTrue(bounds("notification-center").right <= with(compose.density) { pane.toPx() } + 1f)
             tag("primary-bottom-nav").assertDoesNotExist()
             shot("inner-notification")
             compose.runOnIdle { model.notificationOpen = false }

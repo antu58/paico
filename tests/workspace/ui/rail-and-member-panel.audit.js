@@ -86,7 +86,7 @@ module.exports = async (page) => {
     await peer.close();
     await page.bringToFront();
     await page.locator(".sidebar-session-row[title=测试报告] [data-status=complete-unread]").waitFor();
-    const padding = await verifyRail(220);
+    const padding = await verifyRail(264);
     assert(await header().locator(".workspace-brand").count() === 0, "Browser brand text remains");
     assert(await rail().locator(".rail-button").first().getAttribute("aria-label")==="全局搜索","Search not first");
     await button(header(), "展开派派详情").click();
@@ -128,7 +128,7 @@ module.exports = async (page) => {
 
     // The repositioned bottom account control still opens within the viewport.
     await button(rail(), "我的").click();
-    const menu = page.locator('.rail-layer .rail-list');
+    const menu = page.locator('.popover:has(.account-options)');
     await menu.waitFor();
     await menu.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
     const box = await menu.boundingBox();
@@ -139,12 +139,12 @@ module.exports = async (page) => {
     await button(header(), "展开左侧栏").click();
     await button(rail(), "任务").click();
     await verifyRail(0);
-    for (const width of [1920, 1440, 1200, 1199, 1024, 768]) {
+    for (const width of [1920, 1440, 1291, 1200, 1199, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 });
       for (const name of ["设备", "技能", "MCP 服务", "对话"]) {
         await button(rail(), name).click();
         if (await panel().isVisible()) await button(header(), "收起派派详情").click();
-        await verifyRail(width < 1200 ? 200 : 220);
+        await verifyRail(width < 1200 ? 200 : 264);
         if (name==="技能") {
           const label=page.locator(".context-sidebar .list-row-text strong").first();
           assert(await label.getAttribute("title")===await label.innerText(),"Skill tooltip missing");
