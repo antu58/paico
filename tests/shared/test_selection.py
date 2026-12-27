@@ -79,6 +79,8 @@ class Selection(unittest.TestCase):
             ('operations/ui/operations-forms-browser', [], {}, 'No matching'),
             ('operations/ui/quota-group-browser', [], {'SKIFF_QA_CASE':'transfer-web-390-dark-en'}, 'No matching'),
             ('chat/ui/desktop-message-time', [], {'SKIFF_QA_CASE':'390-light-zh'}, 'No matching'),
+            ('workspace/ui/core-audit-browser', [], {'SKIFF_QA_CASE':'anything'}, 'No matching'),
+            ('workspace/ui/layout-hierarchy-browser', [], {}, 'No matching'),
             ('workspace/ui/overlay-browser.audit.js', [], {}, 'No matching'),
             ('workspace/ui/pai-creation-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
             ('workspace/ui/desktop-window-audit.cjs', ['--legacy-overlay'], {}, '不支持'),
