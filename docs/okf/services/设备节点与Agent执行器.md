@@ -24,7 +24,7 @@ sources:
     resource: "本仓库 node-runner/agy_profile.go"
     title: "Agy 登录对校验与执行隔离"
   - id: transfer-ice
-    resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、node-runner/transfers.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/PaiCo/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/P2pPeer.kt"
+    resource: "本仓库 server/transfer_ice.go、server/transfers.go、server/notifications.go、server/p2p_transfer_test.go、packages/filerecv/receive.go、apps/web/src/api/nodeCapabilities.ts、apps/mobile/ios/PaiCo/DeviceTransfers.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/P2pPeer.kt"
     title: "传输 ICE 凭据、信令、客户端配置与中继测试"
   - id: devices
     resource: "https://github.com/antu58/paico/tree/main/server"
@@ -39,7 +39,7 @@ sources:
     resource: "本仓库 packages/protocol/protocol.go、node-runner/worker_live_progress.go、node-runner/worker_summary.go、server/worker_live_progress.go"
     title: "设备实时进度快照协议与观察器"
   - id: device-tools
-    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、node-runner/device_tools.go、node-runner/github_toolbox.go、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
+    resource: "本仓库 packages/protocol/device_tools.go、server/device_tools.go、packages/githubtool/tool.go、node-runner/github_toolbox.go、apps/web/src/components/DeviceToolsSection.tsx、apps/mobile/ios/PaiCo/DeviceTools.swift、apps/mobile/android/app/src/main/java/com/paico/mobile/DeviceTools.kt"
     title: "第三方工具注册表、主人接口与受控授权"
   - id: desktop-catalog
     resource: "本仓库 node-runner/agent_discovery.go、node-runner/toolbox_source.go、node-runner/toolbox_operations.go、node-runner/toolbox_logout.go、node-runner/model_catalog.go、apps/desktop/src/main.ts、apps/web/src/components/useDesktopInstalls.ts"
@@ -233,7 +233,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 - `connecting → transferring → completed/failed` 状态、文件名/大小、方向、进度、保存路径与失败原因由 `transfer.updated` SSE 和会话查询获取；服务端会话及信令仅内存存储，终态最多保留 2 分钟，无持久化传输表。完成时服务端推送 `toast` SSE（`kind=transfer.completed`）；发送方 `POST /api/v1/transfers/{id}/fail` 支持 `canceled` 与 `reason`（主动取消仅收敛不打扰，真实失败/超时/断连持久化写入 `user_notifications` 的 `transfer.failed` 点亮小铃铛红点）。服务端将 `connection_failed` 和旧客户端英文错误归一化为中英双语通知；客户端按当前语言显示。本机文件自动保存到系统下载目录或用户在桌面设置中指定的目录。
 - 原生移动端实现相同 WS 与 DataChannel 契约、自动保存和提醒，iOS 保存到系统「文件」可见的 App Documents（也可选择授权目录），Android 使用公共 Downloads/Skiff 或 SAF 授权目录；系统挂起应用时不保证持续接收。
 
-[^transfer-ice]: `server/transfer_ice.go`、`server/transfers.go`、`server/notifications.go`、`server/p2p_transfer_test.go`、`node-runner/transfers.go` 及各端传输实现。
+[^transfer-ice]: `server/transfer_ice.go`、`server/transfers.go`、`server/notifications.go`、`server/p2p_transfer_test.go`、`packages/filerecv/receive.go` 及各端传输实现。
 [^agy-models]: `node-runner/agent_probe.go`、`node-runner/main.go`、`packages/protocol/agy.go`、`server/agy_preferences.go`、`server/devices.go`、`server/routing.go`。
 [^devices]: `server/devices.go`、`server/worker_commands.go`、`server/worker_decisions.go`、`server/host_projection.go`、`server/managed_host.go`、`server/codex_reset_credits.go`。
 [^managed-host]: `server/managed_host.go` 校验签名并核销授权；`server/managed_host_test.go` 覆盖双连接、只读门禁、工具与扩展位。
@@ -241,7 +241,7 @@ Worker 执行过程、工具调用和 stdout/stderr 留在节点本地。云端�
 [^runner]: `node-runner/telemetry.go`、`node-runner/codex_reset_credits.go`、`node-runner/worker_report.go`、`server/task_reports.go`、`node-runner/worker_summary.go`、`node-runner/project_root.go`、`node-runner/codex_reset_credits.go`、`node-runner/telemetry.go`、`node-runner/main.go`、`node-runner/main.go`、`node-runner/router_bot.go`、`node-runner/worker_sessions.go`、`node-runner/worker_queue.go`、`node-runner/worker_state.go`、`node-runner/worker_skills.go`、`node-runner/proc_unix.go`、`node-runner/proc_windows.go`、`packages/protocol/protocol.go`、`packages/protocol/worker_question.go`、`packages/protocol/telemetry/`。
 [^notify]: [工作台事件广播与通知服务](工作台事件广播与通知服务.md)。
 [^live-progress]: `packages/protocol/protocol.go`、`node-runner/worker_live_progress.go`、`node-runner/worker_summary.go` 与 `server/worker_live_progress.go`。
-[^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`node-runner/device_tools.go`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
+[^device-tools]: `packages/protocol/device_tools.go`、`server/device_tools.go`、`packages/githubtool/tool.go`、`apps/web/src/components/DeviceToolsSection.tsx`、iOS `DeviceTools.swift`、Android `DeviceTools.kt`。
 [^desktop-catalog]: 设备进程确定支持项，Electron 主进程校验本机身份，设备详情与新手配置共用状态读取逻辑。
 [^agent-probe]: `server/remote_agent_probe.go`、`server/agent_probe.go`、`server/devices.go`、`server/workers.go`、`packages/protocol/protocol.go`。
 [^model-selection]: 目录与参数映射、设备配置和单派覆盖的正反例，以及合成供应商回环测试。
