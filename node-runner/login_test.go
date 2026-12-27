@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +114,82 @@ exit 9`), 0600) != nil {
 		if err == nil || err.Error() != "login_forbidden" {
 			t.Fatal("incorrect login snapshot or unsafe diagnostic")
 		}
+	}
+}
+
+func TestLoginProxyPassword(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	home := isolatedAgentHome(t)
+	store, err := devicesecrets.New(t.TempDir(), "test", "owner", "node")
+	if err != nil {
+		t.Fatal("store")
+	}
+	d := deviceOperations{conn: &connection{secrets: store}}
+	e := engine{home: home, Executable: "/bin/sh", script: filepath.Join(home, "fixture")}
+	writeAgentFixture(t, home, "fixture", `printf '%s|%s' "$LANG" "$HTTP_PROXY"`, 0600)
+	for _, size := range []int{0, 1, 2, 3, 4, 5, 6, 16} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			password := strings.Repeat("z", size)
+			req := protocol.SecretRequest{Name: "HTTP_PROXY", Method: "PUT"}
+			if req.Seal(store.PublicKey(), []byte("http://user:"+password+"@example.invalid")) != nil ||
+				store.Reply(protocol.Message{Type: protocol.DeviceSecrets, SecretRequest: &req}).Error != "" {
+				t.Fatal("fixture setup")
+			}
+			t.Setenv("LANG", password)
+			var got bytes.Buffer
+			err := d.runLogin(t.Context(), nil, protocol.Message{Tool: "codex"}, e, func(p []byte) error {
+				_, err := got.Write(p)
+				return err
+			})
+			if err != nil {
+				t.Fatal("fixture login failed")
+			}
+			const mask = "[REDACTED_SECRET:HTTP_PROXY]"
+			want := mask + "|" + mask
+			if size == 0 {
+				want = "|" + mask
+			}
+			if got.String() != want {
+				t.Fatal("proxy masking mismatch")
+			}
+		})
+	}
+}
+
+// Drive the PTY callback directly so the OS cannot coalesce the split writes.
+func TestLoginProxyPasswordStream(t *testing.T) {
+	const mask = "[REDACTED_SECRET:HTTP_PROXY]"
+	for i, tc := range []struct{ password, echo string }{
+		{"x", "x"}, {"xy", "xy"}, {"xyz", "xyz"}, {"abcd", "abcd"},
+		{"abcde", "abcde"}, {"abcdef", "abcdef"}, {"abcdefgh", "abcdefgh"},
+		{"雪", "雪"}, {"%E9%9B%AA", "雪"}, {"%2F", "/"}, {"%2F", "%2F"}, {"%2F", "%2f"},
+		{"%2F", "Lw=="}, {"%2F", "Lw"}, {"%61%62", "%61%62"},
+		{"h", "http://user:h@example.invalid"}, {"h", "h"},
+	} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			proxy := "http://user:" + tc.password + "@example.invalid"
+			m := loginMatcher([]protocol.Credential{
+				{Name: "HTTP_PROXY", Value: []byte(proxy)},
+				{Name: "NO_PROXY", Value: []byte("*")},
+			})
+			defer m.Clear()
+			for split := 0; split <= len(tc.echo); split++ {
+				var got bytes.Buffer
+				out := loginOutput{send: func(p []byte) error {
+					_, err := got.Write(p)
+					return err
+				}}
+				out.stream = m.Stream(&out)
+				if out.write([]byte("*|"+tc.echo[:split])) != nil || (split < len(tc.echo) && got.String() != "*|") {
+					t.Fatalf("premature output at split %d", split)
+				}
+				if out.write([]byte(tc.echo[split:])) != nil || !strings.HasPrefix("*|"+mask, got.String()) ||
+					out.stream.Finish() != nil || got.String() != "*|"+mask {
+					t.Fatalf("stream masking mismatch at split %d", split)
+				}
+			}
+		})
 	}
 }

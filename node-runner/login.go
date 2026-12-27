@@ -78,17 +78,7 @@ func (d *deviceOperations) runLogin(ctx context.Context, input <-chan protocol.M
 			env = withEnv(env, item.Name, value)
 			env = withEnv(env, strings.ToLower(item.Name), value)
 		}
-		// Some clients report the decoded proxy password without the URL.
-		masks := items
-		for _, item := range items {
-			if proxy, parseErr := url.Parse(string(item.Value)); parseErr == nil && proxy.User != nil {
-				if password, ok := proxy.User.Password(); ok {
-					masks = append(masks, protocol.Credential{Name: item.Name, Value: []byte(password)})
-				}
-			}
-		}
-		matcher := devicesecrets.NewMatcher(masks)
-		protocol.ClearCredentials(masks[len(items):])
+		matcher := loginMatcher(items)
 		defer matcher.Clear()
 		out.stream = matcher.Stream(&out)
 	}
@@ -101,4 +91,33 @@ func (d *deviceOperations) runLogin(ctx context.Context, input <-chan protocol.M
 		return errors.New(code)
 	}
 	return nil
+}
+
+func loginMatcher(items []protocol.Credential) *devicesecrets.Matcher {
+	// Clients may echo the decoded password or the original URL spelling alone.
+	var passwords []protocol.Credential
+	for _, item := range items {
+		// url.Parse rejects unescaped UTF-8 in userinfo. Isolate it before decoding.
+		_, authority, ok := strings.Cut(string(item.Value), "//")
+		if !ok {
+			continue
+		}
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+		at := strings.LastIndexByte(authority, '@')
+		if at < 0 {
+			continue
+		}
+		_, raw, _ := strings.Cut(authority[:at], ":")
+		if raw == "" {
+			continue
+		}
+		passwords = append(passwords, protocol.Credential{Name: item.Name, Value: []byte(raw)})
+		if decoded, err := url.PathUnescape(raw); err == nil && decoded != raw {
+			passwords = append(passwords, protocol.Credential{Name: item.Name, Value: []byte(decoded)})
+		}
+	}
+	defer protocol.ClearCredentials(passwords)
+	return devicesecrets.NewLoginMatcher(items, passwords)
 }

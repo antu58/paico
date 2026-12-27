@@ -24,17 +24,40 @@ type secretPattern struct{ value, mask []byte }
 type Matcher struct {
 	patterns map[[6]byte][]secretPattern
 	longest  int
+	prefix   int
 }
 
 func NewMatcher(items []protocol.Credential) *Matcher {
-	m := &Matcher{patterns: make(map[[6]byte][]secretPattern)}
+	return NewLoginMatcher(items, nil)
+}
+
+func (m *Matcher) key(b []byte) (key [6]byte) {
+	copy(key[:], b[:m.prefix])
+	return key
+}
+
+// NewLoginMatcher lowers the minimum only for separately echoed proxy passwords.
+func NewLoginMatcher(items, passwords []protocol.Credential) *Matcher {
+	m := &Matcher{patterns: make(map[[6]byte][]secretPattern), prefix: 6}
+	if len(passwords) > 0 {
+		m.prefix = 1
+	}
+	m.add(items, 6)
+	m.add(passwords, 1)
+	for _, group := range m.patterns {
+		slices.SortStableFunc(group, func(a, b secretPattern) int { return len(b.value) - len(a.value) })
+	}
+	return m
+}
+
+func (m *Matcher) add(items []protocol.Credential, minimum int) {
 	for _, c := range items {
 		mask := []byte("[REDACTED_SECRET:" + c.Name + "]")
 		add := func(v string) {
-			if len(v) < 6 {
+			if len(v) < minimum {
 				return
 			}
-			key := [6]byte([]byte(v[:6]))
+			key := m.key([]byte(v))
 			for _, p := range m.patterns[key] {
 				if string(p.value) == v {
 					return
@@ -47,7 +70,7 @@ func NewMatcher(items []protocol.Credential) *Matcher {
 		lf := strings.ReplaceAll(v, "\r\n", "\n")
 		seen := map[string]bool{}
 		for _, form := range []string{v, lf, strings.TrimSpace(lf), strings.ReplaceAll(lf, "\n", "\r\n"), strings.ReplaceAll(lf, "\n", ""), strings.ReplaceAll(lf, "\n", "\\n")} {
-			if len(form) < 6 || seen[form] {
+			if len(form) < minimum || seen[form] {
 				continue
 			}
 			seen[form] = true
@@ -83,10 +106,6 @@ func NewMatcher(items []protocol.Credential) *Matcher {
 			add(strings.TrimSpace(line))
 		}
 	}
-	for _, group := range m.patterns {
-		slices.SortStableFunc(group, func(a, b secretPattern) int { return len(b.value) - len(a.value) })
-	}
-	return m
 }
 
 func (m *Matcher) Clear() {
@@ -115,8 +134,8 @@ func (m *Matcher) emit(dst io.Writer, b []byte, limit int) (int, error) {
 	start := 0
 	// Index by the shortest legal prefix. Avoid a full rescan of a long
 	// report for every variant and each line of a multiline key.
-	for pos := 0; pos < limit && pos+6 <= len(b); {
-		group := m.patterns[[6]byte(b[pos:])]
+	for pos := 0; pos < limit && pos+m.prefix <= len(b); {
+		group := m.patterns[m.key(b[pos:])]
 		var hit *secretPattern
 		for k := range group {
 			if bytes.HasPrefix(b[pos:], group[k].value) {

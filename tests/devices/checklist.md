@@ -52,6 +52,7 @@
 - [自动] `TestChatTextPage` 从真实接收目录按码点读取当前轮托管文本，核验末尾、篡改和跨会话拒绝。
 
 ### 实体设备智能体登录
+- [自动] `TestLoginProxyPassword`、`TestLoginProxyPasswordStream` 验证登录 PTY 单独回显的 1～5 字节、6 字节及更长代理密码、UTF-8、编码变体与完整地址均被遮蔽，任意字节切分不提前泄露，结束刷新保留普通文本，空密码不参与匹配。
 - [自动] `TestLoginProxy`、`TestLoginRefresh`、`TestLoginPrompt`、`TestManagedCLILoginAndDispatch` 验证仅主人设备代理在下一次登录覆盖同名大小写进程变量，删除后回退，派派专属、任务引用与危险变量隔离，交互输出不回显代理。
 - [自动] `TestLoginPTY`、`TestLoginStatusEvidence`、`TestLoginFrame`、`TestLoginClose` 验证零退出、明确 HTTP 403、未知非零、取消、超时、启动失败与旧节点错误，关闭帧只携带安全原因。
 - [人工必核] Web、Electron、iOS、Android 用本地登录夹具验证授权可继续，失败后断连不覆盖原因，旧节点无错误时提示查看状态，重试清空旧原因。
