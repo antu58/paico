@@ -21,10 +21,10 @@ import time
 import urllib.error
 import urllib.request
 
-from login import API, HERE, login_registered as login
+from login import API, login_registered as login
+from shared.host_fixture import fixture_binary
 from workspace.e2e.verify import check, eventually
 
-ROOT = HERE.parent.parent
 PREFIX = "/api/v1/transfers"
 RFB_VERSION = b"RFB 003.008\n"
 
@@ -226,8 +226,7 @@ def main(browser_command):
         half = 1 << 20
         payload = secrets.token_bytes(2 * half)
         fixture.write_bytes(payload)
-        executable = tmp / "node-runner"
-        subprocess.run(["go", "build", "-o", str(executable), "./node-runner"], cwd=ROOT, check=True)
+        executable = fixture_binary("./node-runner")
         target, source = "test-desktop", "test-source"
         with runner(executable, tmp, owner, user_id, target, "Node capability fixture", vnc, repo) as received, \
                 runner(executable, tmp, owner, user_id, source, "Source fixture", vnc, repo):

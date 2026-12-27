@@ -263,46 +263,6 @@ func (op actionContract) actionInput(i input) (string, input) {
 	return op.Backend, data
 }
 
-// Apply only to serialized event metadata, never rewrite authored documents.
-func modelEvent(data json.RawMessage) string {
-	var event any
-	must(json.Unmarshal(data, &event))
-	projectModelEvent(event)
-	return string(mustJSON(event))
-}
-
-var publicEventKeys = func() map[string]string {
-	var terms map[string]string
-	must(json.Unmarshal(actions.Vocabulary, &terms))
-	return terms
-}()
-
-func projectModelEvent(event any) {
-	switch v := event.(type) {
-	case []any:
-		for _, item := range v {
-			projectModelEvent(item)
-		}
-	case map[string]any:
-		for key, item := range v {
-			projectModelEvent(item)
-			if label, ok := publicEventKeys[key]; ok {
-				delete(v, key)
-				v[label] = item
-			}
-			switch key {
-			case "kind", "type", "event", "scope", "activity_type", "decision_kind", "code", "action", "status", "reason", "error":
-				if s, ok := item.(string); ok {
-					code, _, _ := strings.Cut(s, ":")
-					if mapped := publicEventKeys[code]; mapped != "" {
-						v[key] = mapped + strings.TrimPrefix(s, code)
-					}
-				}
-			}
-		}
-	}
-}
-
 // Names are conveniences, not authority. Resolve within the admitted account;
 // the normal action transaction still checks the selected ID and ownership.
 func resolveActionTarget(ctx context.Context, q *sql.DB, c callContext, i input) {

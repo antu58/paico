@@ -4,6 +4,7 @@ const { mkdirSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { chromium, _electron } = require("playwright");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const {selectMatrix,previewDevices} = require("../../shared/browser.cjs");
 const out = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4199/";
 mkdirSync(out, {recursive:true});
@@ -11,7 +12,7 @@ mkdirSync(out, {recursive:true});
 async function review(page, platform, theme, lang) {
   const mobile = platform === "narrow";
   const t = (zh,en) => lang === "zh" ? zh : en;
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(4500);
   await page.locator('[data-auth-state="signed-in"]').waitFor();
   await page.evaluate(async ({theme,lang})=>{
     localStorage.setItem("skiff.theme", theme);
@@ -27,6 +28,8 @@ async function review(page, platform, theme, lang) {
     localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
   },{theme,lang});
   await page.reload();
+  await page.locator('[data-auth-state="signed-in"]').waitFor();
+  await previewDevices(page);
   await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
   const rows = page.locator(".device-sidebar:visible .device-row");
   await rows.first().waitFor();
@@ -35,14 +38,13 @@ async function review(page, platform, theme, lang) {
     const prefix = [platform,theme,...(lang==="en"?[lang]:[]),scene].join("-");
     await page.screenshot({path:join(out,prefix+".png"),animations:"disabled"});
   };
-  for (const label of [t("正在执行","Running"),t("待命","Standby"),t("离线","Offline")])
+  for (const label of [t("正在执行","Running"),t("在线","Online"),t("离线","Offline")])
     assert.ok(await rows.getByText(label,{exact:true}).count());
   assert.equal(await rows.locator(".status-dot").count(),await rows.count());
   if (platform==="electron") assert.equal(await rows.locator(".device-local").count(),1);
   const mac = rows.filter({hasText:"MacBook Pro"});
   const more = mac.locator(".node-quick");
   const before = await page.locator(".node-title-row h1").allTextContents();
-  await shot("list");
   const menu = page.locator(".node-menu");
   for(const [device,scene] of [[rows.filter({hasText:"Linux Server"}),"offline"],[mac,"online"]]){
     await device.locator(".node-quick").click();
@@ -56,8 +58,8 @@ async function review(page, platform, theme, lang) {
       const b = el.getBoundingClientRect();
       return b.top >= 0 && b.left >= 0 && b.bottom <= innerHeight && b.right <= innerWidth;
     }));
-    await shot(scene);
     if(scene==="offline") {
+      await shot(scene);
       await menu.getByText(t("重命名","Rename"),{exact:true}).click();
       const rename = page.getByRole("dialog");
       assert.equal(await rename.getByRole("textbox").getAttribute("placeholder"),"Linux Server");
@@ -81,24 +83,32 @@ async function review(page, platform, theme, lang) {
   console.log(platform, theme, lang, "OK");
 }
 async function run() {
-  const browser = await chromium.launch({channel:"chrome",headless:true});
-  try {
-    for(const platform of ["narrow","web"]) for(const lang of ["zh","en"]) for(const theme of ["light","dark"]){
-      const mobile = platform==="narrow";
-      const page = await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1360,height:900},hasTouch:mobile,locale:lang==="zh"?"zh-CN":"en-US"});
-      await page.goto(url);
-      await review(page,platform,theme,lang);
-      await page.close();
-    }
-  } finally { await browser.close(); }
+  const cases = selectMatrix(["web","narrow","electron"],["light","dark"],["zh","en"]);
+  const web = cases.filter(([platform])=>platform!=="electron");
+  if(web.length){
+    const browser = await chromium.launch({channel:"chrome",headless:true});
+    try {
+      for(const [platform,theme,lang] of web){
+        const mobile = platform==="narrow";
+        const page = await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1360,height:900},hasTouch:mobile,locale:lang==="zh"?"zh-CN":"en-US"});
+        await page.goto(url);
+        await review(page,platform,theme,lang);
+        await page.close();
+      }
+    } finally {await browser.close();}
+  }
+  const windows = cases.filter(([platform])=>platform==="electron");
+  if(!windows.length) return;
   const profile = resolveDesktopTestUserData();
   const desktop = resolve(__dirname,"../../../apps/desktop");
-  const app = await _electron.launch({executablePath:require(join(desktop,"node_modules/electron")),args:[desktop,"--user-data-dir="+profile.userData],
-    env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
+  let app;
   try {
+    app = await _electron.launch({executablePath:require(join(desktop,"node_modules/electron")),
+      args:[desktop,"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-background-networking","--headless"],
+      env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
     await assertDesktopUserData(app,profile.userData);
     const page = await app.firstWindow();
-    for(const lang of ["zh","en"]) for(const theme of ["light","dark"]) await review(page,"electron",theme,lang);
-  } finally { await app.close(); profile.cleanup(); }
+    for(const row of windows) await review(page,...row);
+  } finally {await app?.close();profile.cleanup();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

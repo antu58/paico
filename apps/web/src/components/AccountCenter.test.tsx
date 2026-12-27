@@ -5,7 +5,6 @@ import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
 import { AccountCenter } from "./AccountCenter";
 import { AuthRequestError } from "../api/auth";
 import { confirmation, type AccountRequest, type AccountProfile, type PersonalToken } from "../api/account";
-import { CreateDialog } from "./WorkspaceDialogs";
 
 const user={user_id:"test",name:"Taylor",email:"test@example.test"};
 let host:HTMLDivElement,root:Root;
@@ -186,12 +185,6 @@ describe("embedded account center",()=>{
     expect(deleted).toHaveBeenCalledOnce();
   });
 });
-it.each(["zh","en"] as const)("uses a single new-member placeholder (%s)",async lang=>{
-  await act(async()=>root.render(<CreateDialog type="bot" lang={lang} close={()=>{}} create={async()=>true}/>));
-  expect(top().querySelector(".field")).toBeNull();
-  expect(top().querySelector("textarea")?.placeholder).toBe(lang==="zh"?"描述新派派的职责和风格，艾拉会帮你创建。":"Describe the new Pai’s responsibilities and style. Ella will create it for you.");
-});
-
 it("replays a PAT revocation only after validating recent authentication",async()=>{
   let recent=false,tokens=[row("CLI")];
   const request=vi.fn(async(path:string,method="GET",body?:object)=>{

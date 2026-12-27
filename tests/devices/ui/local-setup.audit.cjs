@@ -2,18 +2,23 @@
 const {chromium, _electron} = require("playwright");
 const assert = require("node:assert/strict");
 const {join,resolve} = require("node:path");
-const {mkdirSync,mkdtempSync} = require("node:fs");
+const {mkdirSync,mkdtempSync,rmSync} = require("node:fs");
 const {createHash} = require("node:crypto");
 const out=resolve(process.env.SKIFF_QA_DIR), dist=resolve(__dirname,"../../../apps/web/dist");
 mkdirSync(out,{recursive:true});
-const profile=mkdtempSync(join(out,"profile-"));
-const errors=[];
+let profile;
 async function run(platform,restart=false,audit,hasTouch=false) {
+  const errors=[];
   const electron=platform==="electron";
+  if(electron && !profile){
+    profile=mkdtempSync(join(out,"profile-"));
+    process.once("exit",()=>rmSync(profile,{recursive:true,force:true}));
+  }
   const app=electron ? await _electron.launch({executablePath:process.env.ELECTRON_PATH,
     args:[join(__dirname,"local-setup-electron.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-background-networking"]})
     : await chromium.launch({channel:"chrome"});
   try {
+    if(electron)assert.equal(await app.evaluate(({app})=>app.getPath("userData")),profile);
     const page=electron ? await app.firstWindow() : await app.newPage({serviceWorkers:"block",hasTouch});
     page.setDefaultTimeout(7000);
     page.on("pageerror", e=>errors.push(e.message));
@@ -67,7 +72,6 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       if(path.endsWith("/tools"))return send([]);
       return route.abort();
     });
-    const field=page.locator(".composer textarea");
     const shot=name=>page.screenshot({path:join(out,platform+"-"+name+".png"),animations:"disabled"});
     function setWorkspace(id,mode,lang) {
       user=id;
@@ -109,7 +113,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       configure?.(mac,workspace);
       if(electron)await control({toolbox:mac.agent_probes.filter(p=>p.managed)});
       await page.goto(origin+"/");
-      await field.waitFor();
+      await page.locator(width<768?".mobile-nav":".composer textarea").waitFor();
       if(electron) await page.evaluate(async()=>{
         await window.skiffDesktop.runnerStatus();
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -117,9 +121,29 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       assert.equal(await page.locator("dialog").count(),0);
       assert.doesNotMatch(await page.locator("body").innerText(),/API Key|登录云端|Add account/);
     }
+    async function openConnected(mode,lang,width,theme) {
+      const {complete}=require("../../../packages/protocol/testdata/host-v1/http.json");
+      await page.addInitScript(ready=>{
+        const fetch=window.fetch;
+        window.fetch=(url,opts)=>new URL(url,location.href).pathname!=="/notifications/stream" ? fetch(url,opts) :
+          Promise.resolve(new Response(new ReadableStream({start(stream){
+            stream.enqueue(new TextEncoder().encode("event: ready\ndata: "+JSON.stringify(ready)+"\n\n"));
+          }}),{headers:{"Content-Type":"text/event-stream"}}));
+      },require("../../../packages/protocol/testdata/host-v1/sse.json").events[0].data);
+      await open("a".repeat(32),mode,lang,width,theme,(node,state)=>{
+        const id=node.node_id;
+        Object.assign(node,structuredClone(complete.body.nodes[0]),{node_id:id,name:node.name});
+        Object.assign(state,{cursor:complete.body.cursor,host_schema_version:1,bots:[{...complete.body.bots[0],host_node_id:id}],
+          onboarding:{...complete.body.onboarding,setup_host_node_id:id,configured_host_node_ids:[id],ready_host_node_ids:[id]}});
+        Object.assign(state.sessions[0],{id:state.onboarding.first_session_id,bot_id:state.onboarding.first_bot_id});
+      });
+    }
     async function help(name) {
       const trigger=page.getByRole("button",{name:/智能体使用说明|About agents/});
-      await trigger.press("Enter");
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.focus();
+      await trigger.and(page.locator(":focus")).waitFor();
+      await page.keyboard.press("Enter");
       const pop=page.locator(".agent-help-popup");
       await pop.waitFor();
       assert.match(await pop.innerText(),/运行代码|run code/);
@@ -145,11 +169,20 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       assert.ok(await page.locator(".node-add-agent").isVisible());
     }
     console.log(platform,restart?"restart":"initial", app.version ? app.version() : await app.evaluate(()=>process.versions.electron));
-    if(audit) return await audit({page,app,open,control,shot});
-    await open("new");
-    await devices("device");
+    if(audit) await audit({page,app,open,openConnected,control,shot});
+    else {
+      await openConnected("welcome","zh",1280,"light");
+      await devices("device");
+    }
+    assert.deepEqual(errors,[]);
   } finally {await app.close();}
 }
 module.exports=run;
-if(require.main===module)(async()=>{await run("chrome");await run("electron");await run("electron",true);assert.deepEqual(errors,[]);console.log("667 Chrome and Electron production renderer passed");})()
-.catch(e=>{console.error(e,errors);process.exitCode=1;});
+if(require.main===module)(async()=>{
+  const {selectCases}=require("../../shared/browser.cjs");
+  for(const mode of selectCases(["chrome","electron"],id=>id)){
+    await run(mode);
+    console.log(mode,"production renderer passed");
+  }
+})()
+.catch(e=>{console.error(e);process.exitCode=1;});

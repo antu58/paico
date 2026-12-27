@@ -1,4 +1,4 @@
-// Serve the Web preview build on 127.0.0.1:4188, build desktop, then run with Playwright on NODE_PATH.
+// Serve the Web preview on SKIFF_QA_URL. Build desktop only for SKIFF_QA_CASE=electron.
 // Optional: serve a local remote-mode Web build at SKIFF_AUDIT_LOGIN_URL for the signed-out Chrome cases.
 const assert = require("node:assert/strict");
 const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
@@ -6,7 +6,11 @@ const { join, resolve } = require("node:path");
 const { createHash } = require("node:crypto");
 const { chromium, _electron } = require("playwright");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../apps/desktop/test/auth-session-harness.cjs");
-const url = process.env.SKIFF_AUDIT_URL || "http://127.0.0.1:4188/";
+const full=process.env.SKIFF_QA_CASE==="all";
+const cases=require("../../shared/browser.cjs").selectCases(["chrome-zh-1440","chrome-en-390","electron"],x=>x);
+const url = process.env.SKIFF_QA_URL || process.env.SKIFF_AUDIT_URL;
+if (process.env.SKIFF_AUDIT_URL) assert.equal(new URL(url).href, new URL(process.env.SKIFF_AUDIT_URL).href, "conflicting preview URLs");
+assert(url,"SKIFF_QA_URL required");
 const loginURL = process.env.SKIFF_AUDIT_LOGIN_URL;
 for (const address of [url, loginURL].filter(Boolean)) assert.equal(new URL(address).hostname, "127.0.0.1");
 const screenshots = process.env.SKIFF_QA_DIR;
@@ -63,7 +67,7 @@ async function openSettings(page, mobile = false) {
   return dialog.getByLabel(/^(外观|Appearance)$/);
 }
 async function screenshot(page, name) {
-  if (!screenshots) return;
+  if (!screenshots || !full && (name.includes("-brand-") || loginURL && name.startsWith("chrome-") && !name.includes("-login-"))) return;
   await page.evaluate(() => document.fonts.ready);
   await page.waitForFunction(() => {
     const dialog = document.querySelector(".settings-dialog[open]");
@@ -80,6 +84,7 @@ async function auditChrome() {
       { lang: "zh", width: 1440, height: 900, initial: "light" },
       { lang: "en", width: 390, height: 844, initial: "dark" },
     ]) {
+      if(!cases.includes("chrome-"+lang+"-"+width))continue;
       const mobile = width < 768;
       const context = await browser.newContext({ viewport: { width, height }, colorScheme: initial, serviceWorkers: "block", reducedMotion: "reduce" });
       try {
@@ -186,7 +191,7 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
 `);
     electron = await _electron.launch({
       executablePath: require("../../../apps/desktop/node_modules/electron"),
-      args: [entry, "--user-data-dir=" + profile.userData, "--disable-gpu"],
+      args: [entry, "--user-data-dir=" + profile.userData, "--disable-gpu", "--use-mock-keychain"],
       env: { ...process.env, SKIFF_WEB_URL: url, SKIFF_GATEWAY_URL: "http://127.0.0.1:1", SKIFF_RUNNER_BINARY: join(profile.userData, "nonexistent-runner") },
       timeout: 30000,
     });
@@ -255,7 +260,7 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
 
 (async () => {
   if (screenshots) mkdirSync(screenshots, { recursive: true });
-  await auditChrome();
-  await auditElectron();
+  if(cases.some(x=>x.startsWith("chrome-")))await auditChrome();
+  if(cases.includes("electron"))await auditElectron();
   assert.deepEqual(errors, []);
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,6 +1,6 @@
 // Real Chrome, using a disposable context for each B2 scene.
 // VITE_BASE_PATH=/skiff/ npm run build:preview && VITE_BASE_PATH=/skiff/ npm run preview -- --port 55393
-// NODE_PATH=<playwright modules> SKIFF_QA_URL=http://127.0.0.1:55393/skiff/ python3 tests/run.py ui/workspace/sidebar-b2-scenes-browser.audit.cjs
+// SKIFF_QA_CASE=busy-phone-dark NODE_PATH=<playwright modules> SKIFF_QA_URL=http://127.0.0.1:55393/skiff/ python3 tests/run.py ui/workspace/sidebar-b2-scenes-browser.audit.cjs
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -23,13 +23,7 @@ async function scene(page, theme, mobile, busy) {
   await page.locator("[data-auth-state=signed-in]").waitFor();
   await open();
   await sidebar.getByText("本地预览", { exact: true }).waitFor();
-  // Persist the actual preview seed, never using a real account or browser profile.
-  if (!await page.evaluate(() => localStorage.getItem("skiff.preview.v2"))) {
-    const pen = sidebar.locator(".sidebar-compose").first();
-    await pen.focus();
-    await pen.click();
-    await page.waitForFunction(() => localStorage.getItem("skiff.preview.v2"));
-  }
+  await page.waitForFunction(() => localStorage.getItem("skiff.preview.v2"));
   await page.evaluate(({ theme, busy }) => {
     localStorage.setItem("skiff.theme", theme);
     localStorage.setItem("skiff.language", "zh");
@@ -97,47 +91,44 @@ async function scene(page, theme, mobile, busy) {
     await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished));
   });
   assert.equal(await sidebar.locator(".sidebar-pai").count(), 3);
-  assert.equal(await sidebar.locator(".sidebar-chevron-slot, .sidebar-chevron, .sidebar-pai-main small, .sidebar-member-row [data-status], .av-badge").count(), 0);
+  assert.equal(await sidebar.locator(".sidebar-compose, .sidebar-chevron, .sidebar-pai-main small, .av-badge").count(), 0);
   assert.equal(await sidebar.locator(".sidebar-fold-count").count(), 0);
-  assert.equal(await main("艾拉").locator(".sidebar-fold-count").count(), 0);
   assert.equal(await sidebar.locator(".sidebar-status-mark").count(), busy ? 3 : 0);
   assert.equal(await sidebar.locator('[title="你好"] .sidebar-status-slot, [title="介绍一下你自己"] .sidebar-status-slot').count(), 2);
   assert.equal(await sidebar.locator('[title="你好"]').evaluate(el => el.classList.contains("selected")), true);
-  const metrics = await sidebar.evaluate((root, mobile) => {
+  const metrics = await sidebar.evaluate(root => {
     const rect = el => el.getBoundingClientRect();
     const style = el => getComputedStyle(el);
-    const title = document.querySelector(".browser-chat-title") || root.querySelector(".sidebar-head h2");
     const row = root.querySelector(".sidebar-member-row");
     const avatar = row.querySelector(".avatar");
-    const pen = root.querySelector(".sidebar-pai:last-child .sidebar-compose");
-    const end = mobile ? root.querySelector(".sidebar-new-pai") : document.querySelector(".workspace-titlebar-leading > .icon-button:last-child");
-    const center = el => rect(el).x + rect(el).width / 2;
+    const end = root.querySelector(".sidebar-new-pai");
     const guide = root.querySelector(".sidebar-shortcuts");
     return {
-      headingDelta: rect(avatar).x - rect(title).x,
+      labelDelta: Math.max(...[...root.querySelectorAll(".sidebar-session-row")].map(el =>
+        Math.abs(rect(el.querySelector(".session-name")).x - rect(el.closest(".sidebar-pai").querySelector("strong")).x))),
       avatarSize: rect(avatar).width, avatarRadius: style(avatar).borderRadius, avatarBg: style(avatar).backgroundColor,
       avatarBorder: style(avatar).borderWidth, rowHeight: rect(row).height, fontSize: style(row.querySelector("strong")).fontSize,
       guideWidth: style(guide).borderLeftWidth, guideColor: style(guide).borderLeftColor,
       guideDelta: rect(guide).x - rect(row).x, rowGap: rect(guide.firstElementChild).x - rect(guide).x,
-      maxTrailingDelta: Math.max(...[...root.querySelectorAll(".sidebar-compose, .sidebar-status-slot")].map(el => Math.abs(center(el) - center(end)))),
-      penSize: rect(pen).width, penOpacity: style(pen).opacity,
+      topics: [...root.querySelectorAll(".sidebar-session-row")].map(el => [rect(el).height, el.querySelectorAll(".sidebar-hash").length]),
+      createSize: Math.min(rect(end).width, rect(end).height),
       status: [...root.querySelectorAll(".sidebar-status-mark")].map(el => el.dataset.status).sort(),
       overflow: root.querySelector(".sidebar-scroll").scrollWidth - root.querySelector(".sidebar-scroll").clientWidth,
     };
-  }, mobile);
-  assert.equal(metrics.headingDelta, 0);
-  assert.equal(metrics.avatarSize, mobile ? 30 : 22);
+  });
+  assert.ok(metrics.labelDelta <= 1, JSON.stringify(metrics));
+  assert.equal(metrics.avatarSize, mobile ? 30 : 28);
   assert.equal(metrics.avatarRadius, "0px");
   assert.equal(metrics.avatarBorder, "0px");
   assert.equal(metrics.avatarBg, "rgba(0, 0, 0, 0)");
-  assert.equal(metrics.rowHeight, mobile ? 48 : 28);
+  assert.equal(metrics.rowHeight, mobile ? 48 : 38);
   assert.equal(metrics.fontSize, mobile ? "15px" : "14px");
   assert.equal(metrics.guideWidth, "0px");
   assert.equal(metrics.guideDelta, 0);
   assert.equal(metrics.rowGap, 0);
-  assert.ok(metrics.maxTrailingDelta <= 1);
-  assert.equal(metrics.penSize, mobile ? 44 : 28);
-  assert.equal(metrics.penOpacity, mobile || busy ? "1" : "0");
+  assert.equal(metrics.createSize, mobile ? 44 : 28);
+  assert.equal(metrics.topics.length, busy ? 7 : 4);
+  assert.ok(metrics.topics.every(([height, hashes]) => height >= (mobile ? 44 : 35) && hashes === 1), JSON.stringify(metrics));
   assert.deepEqual(metrics.status, busy ? ["attention", "complete-unread", "running"] : []);
   assert.equal(metrics.overflow, 0);
   const name = [busy ? "busy" : "sparse", mobile ? "phone" : "desktop", theme].join("-");
@@ -162,20 +153,27 @@ async function download(page, theme) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const choices = ["light","dark"].flatMap(theme => [
+    ...["sparse","busy"].flatMap(kind => ["desktop","phone"].map(surface => [kind,surface,theme])),
+    ...(process.argv.includes("--with-download-preview") ? [["download","desktop",theme]] : [])
+  ]);
+  const selected = require("../../shared/browser.cjs").selectCases(choices);
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
-    for (const theme of ["light", "dark"]) {
-      for (const mobile of [false, true]) {
-        for (const busy of [false, true]) {
-          const context = await browser.newContext({ colorScheme: theme, locale: "zh-CN", serviceWorkers: "block",
-            viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: mobile, hasTouch: mobile });
-          try { await scene(await context.newPage(), theme, mobile, busy); } finally { await context.close(); }
-        }
-      }
-      if (process.argv.includes("--with-download-preview")) {
-        const context = await browser.newContext({ colorScheme: theme, locale: "zh-CN", viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
-        try { await download(await context.newPage(), theme); } finally { await context.close(); }
-      }
+    for (const [kind, surface, theme] of selected) {
+      const mobile = surface === "phone";
+      const context = await browser.newContext({ colorScheme: theme, locale: "zh-CN", serviceWorkers: "block",
+        viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: kind === "download" ? 1000 : 900 },
+        isMobile: mobile, hasTouch: mobile });
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(6000);
+        const errors = [];
+        page.on("pageerror", e => errors.push(e.message));
+        if (kind === "download") await download(page, theme);
+        else await scene(page, theme, mobile, kind === "busy");
+        assert.deepEqual(errors, []);
+      } finally { await context.close(); }
     }
   } finally { await browser.close(); }
   writeFileSync(join(out, "b2-measurements.json"), JSON.stringify(evidence, null, 2));

@@ -49,6 +49,7 @@ async function check(page,platform,theme,lang) {
   page.setDefaultTimeout(6500);
   const zh=lang==="zh";
   const shot=async name=>{
+    if(process.env.SKIFF_QA_CASE!=="all"&&!["actions","receipt","expanded"].includes(name))return;
     await page.evaluate(()=>document.fonts.ready);
     await page.screenshot({path:join(out,[platform,lang,theme,name].join("-")+".png"),animations:"disabled"});
   };
@@ -163,29 +164,45 @@ async function check(page,platform,theme,lang) {
 }
 
 (async()=>{
-  for (const platform of ["web","narrow","electron"]) {
-    if (process.env.ONLY && process.env.ONLY!==platform) continue;
-    for (const lang of ["zh","en"]) for (const theme of ["light","dark"]) {
+  const {selectCases} = require("../../shared/browser.cjs");
+  const only=process.env.ONLY;
+  const platforms=["web","narrow","electron"];
+  assert(only===undefined||platforms.includes(only),"Unknown ONLY: web, narrow or electron");
+  assert(!only || process.env.SKIFF_QA_CASE!=="all","conflicting ONLY");
+  const cases=[];
+  for(const platform of only?[only]:platforms)
+    for(const lang of ["zh","en"]) for(const theme of ["light","dark"]) cases.push([platform,lang,theme]);
+  let chrome;
+  try {
+    for (const [platform,lang,theme] of selectCases(cases)) {
       const electron=platform==="electron";
       const desktop=resolve(__dirname,"../../../apps/desktop");
       const profile=electron && resolveDesktopTestUserData();
-      const browser=electron?await _electron.launch({
-        executablePath:require(join(desktop,"node_modules/electron")),
-        args:[desktop,"--user-data-dir="+profile.userData],
-        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}
-      }):await chromium.launch({channel:"chrome",headless:true});
+      let app, page;
       try {
-        if(electron) await assertDesktopUserData(browser,profile.userData);
-        const page=electron?await browser.firstWindow():await browser.newPage({viewport:platform==="narrow"?{width:390,height:844}:{width:1440,height:920},hasTouch:platform==="narrow",reducedMotion:"reduce"});
+        if (electron) {
+          app=await _electron.launch({
+            executablePath:require(join(desktop,"node_modules/electron")),
+            args:[desktop,"--user-data-dir="+profile.userData],
+            env:{...process.env,SKIFF_WEB_URL:url,SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}
+          });
+          await assertDesktopUserData(app,profile.userData);
+          page=await app.firstWindow();
+        } else {
+          chrome ??= await chromium.launch({channel:"chrome",headless:true});
+          page=await chrome.newPage({viewport:platform==="narrow"?{width:390,height:844}:{width:1440,height:920},hasTouch:platform==="narrow",reducedMotion:"reduce"});
+        }
         page.on("pageerror",e=>console.error(e.message));
         if(!electron) await page.goto(url);
         else assert.ok(await page.evaluate(()=>window.skiffDesktop?.isDesktop));
         try {await check(page,platform,theme,lang)} catch(e) {
-          console.error((await page.locator("body").innerText()).slice(0,900));
           await page.screenshot({path:join(out,"failed-"+platform+".png")});
           throw e;
         }
-      } finally {await browser.close(); if(profile)profile.cleanup()}
+      } finally {
+        if(electron) {try {await app?.close();} finally {profile.cleanup();}}
+        else await page?.close();
+      }
     }
-  }
+  } finally { await chrome?.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

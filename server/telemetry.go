@@ -157,7 +157,7 @@ func cleanAgentRow(row map[string]json.RawMessage, scope string) {
 	}
 }
 
-func cleanNodeRow(row map[string]json.RawMessage) {
+func cleanNodeStatusAndAgents(row map[string]json.RawMessage) string {
 	// Historic probe records may still contain legacy reasons or arbitrary
 	// fields. Apply the same public contract to persisted snapshots.
 	var agy protocol.AgentProbeStatus
@@ -177,7 +177,6 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 		}
 	}
 	var typ string
-	var metrics *protocol.NodeMetrics
 	_ = json.Unmarshal(row["device_type"], &typ)
 	if typ != "desktop" && typ != "server" {
 		delete(row, "accepting_work")
@@ -192,6 +191,25 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 			}
 		}
 	}
+	if raw, ok := row["agents"]; ok {
+		var agents []map[string]json.RawMessage
+		must(json.Unmarshal(raw, &agents))
+		for _, agent := range agents {
+			normalizePreferenceRow(agent, agy, "")
+			if typ == "cloud" || string(row["node_id"]) == `"cloud"` || !hardwareDevice(typ) {
+				delete(agent, "quota")
+			} else {
+				cleanAgentRow(agent, "user")
+			}
+		}
+		row["agents"], _ = json.Marshal(agents)
+	}
+	return typ
+}
+
+func cleanNodeRow(row map[string]json.RawMessage) {
+	typ := cleanNodeStatusAndAgents(row)
+	var metrics *protocol.NodeMetrics
 	if hardwareDevice(typ) {
 		var snapshot struct {
 			Tools []protocol.DeviceTool `json:"tools"`
@@ -210,19 +228,6 @@ func cleanNodeRow(row map[string]json.RawMessage) {
 	if value := cleanMetrics(metrics, typ); value != nil {
 		value.UserHome = ""
 		row["metrics"], _ = json.Marshal(value)
-	}
-	if raw, ok := row["agents"]; ok {
-		var agents []map[string]json.RawMessage
-		must(json.Unmarshal(raw, &agents))
-		for _, agent := range agents {
-			normalizePreferenceRow(agent, agy, "")
-			if typ == "cloud" || string(row["node_id"]) == `"cloud"` || !hardwareDevice(typ) {
-				delete(agent, "quota")
-			} else {
-				cleanAgentRow(agent, "user")
-			}
-		}
-		row["agents"], _ = json.Marshal(agents)
 	}
 }
 

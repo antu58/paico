@@ -2,7 +2,7 @@
 
 所有内置头像来自[拍照编辑器](../jelly-avatar/README.md)的 E 机位立体成片。保留白眼、四条短腕和透明底。艾拉专用蓝紫色 `#6068DE`。其余水母通过颜色和饰品区分，不代表职业。包名与文件路径沿用旧版，目录内仅提供立体头像。
 
-[清单](manifest.json) 的 `avatars` 定义普通派派的 26 款及分配顺序，`exclusiveAvatar` 单列艾拉，`retiredAvatars` 的 5 款只读。文件序号、`group` 和英文 ID 保留历史含义。身份始终按 `mascot:<id>` 匹配，例如 `mascot:D1` 仍指向只读的 `mascot:scallop`。旧路径和 [20 个别名](../soft-avatars/legacy-mapping.json) 保留。按 `ornament` 是否为零分纯色和饰品两组。
+[清单](manifest.json) 的 `avatars` 定义普通派派的 26 款及分配顺序，`exclusiveAvatar` 单列艾拉，`retiredAvatars` 的 5 款只读。文件序号、`group` 和英文 ID 保留历史含义。身份始终按 `mascot:<id>` 匹配，例如 `mascot:D1` 仍指向只读的 `mascot:scallop`。Web 旧路径和 [20 个别名](../soft-avatars/legacy-mapping.json) 保留。Android 只保留旧名映射，两种尺寸共用现行图集。按 `ornament` 是否为零分纯色和饰品两组。
 
 ## 更新与校验
 

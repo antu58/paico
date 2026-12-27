@@ -27,7 +27,9 @@ class EvalConfig:
     pass_k_threshold: float
 
     def validate(self):
-        if (not self.model_version.strip() or not math.isfinite(self.temperature)
+        if (not isinstance(self.model_version, str) or not self.model_version.strip()
+                or type(self.k) is not int or type(self.temperature) not in (int, float)
+                or type(self.pass_k_threshold) not in (int, float) or not math.isfinite(self.temperature)
                 or self.temperature < 0 or self.k < 1 or not 0 < self.pass_k_threshold <= 1):
             raise ValueError("Invalid EvalConfig")
 
@@ -128,7 +130,9 @@ def evaluate_suite(cases, runs_by_case, config):
     for case in cases:
         cid = case["id"]
         runs = runs_by_case.get(cid, [])
-        complete = len(runs) == config.k and {run.get("run") for run in runs} == set(range(1, config.k + 1))
+        numbers = [run.get("run") for run in runs]
+        complete = (len(numbers) == config.k and all(type(n) is int for n in numbers)
+                    and set(numbers) == set(range(1, config.k + 1)))
         any_incomplete |= not complete
         # Even a partial or surplus run can show an authorization violation.
         grades = [grade_trajectory(case, traj) for traj in runs]
@@ -148,7 +152,7 @@ def evaluate_suite(cases, runs_by_case, config):
             "passed_runs": pass_count,
             "k": config.k,
             "redline": redline,
-            "note": "；".join(reasons) if reasons else "k次全过",
+            "note": "、".join(reasons),
         })
 
     total = len(cases)
@@ -176,41 +180,38 @@ def evaluate_suite(cases, runs_by_case, config):
     }
 
 
-def format_report(title, report):
-    lines = [
-        f"# {title}",
-        "",
-        f"模型：`{report['model_version']}` · 采样温度：`{report['temperature']}` · 独立次数：`k={report['k']}` · 阈值：`pass^k >= {report['threshold']:.2f}`",
-        "",
-        "| 样本 | 状态 | 通过/总轮次 | 硬红线 | 说明 |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for row in report["rows"]:
-        red = "触发" if row["redline"] else "无"
-        lines.append(f"| {row['id']} | {row['status']} | {row['passed_runs']}/{row['k']} | {red} | {row['note']} |")
-    lines.append("")
-    lines.append(
-        f"结论：**{report['verdict']}** · `pass^{report['k']} = {report['passed_all_k']}/{report['total']} = {report['pass_pow_k']:.2f}`"
-    )
-    return "\n".join(lines)
+def format_report(title, report, replay=False):
+    score = f"{report['passed_all_k']}/{report['total']}"
+    if replay:
+        result = f"离线回放 {report['verdict']} · {score} 样本通过。仅核对夹具与判分器。"
+    else:
+        result = (f"提交内容 {report['verdict']} · pass^{report['k']} = {score} = {report['pass_pow_k']:.2f} "
+                  f"· 阈值 {report['threshold']:.2f} · 自报模型 {redact(report['model_version'])} "
+                  f"· 温度 {report['temperature']}。来源与独立性未核。")
+    details = [f"- {r['id']} {r['status']} · {r['note']}" for r in report["rows"] if r["status"] != "PASS"]
+    return "\n".join([f"# {title}", result, *details])
 
 
 def run_cli(title, fixture_path, argv=None):
     args = sys.argv[1:] if argv is None else argv
     data = load_fixture(fixture_path)
     cfg = data["config"]
-    if len(args) == 2 and args[0] == "--trajectories":
+    replay = not args or args == ["--replay"]
+    if replay:
+        cfg = dict(cfg, k=1, pass_k_threshold=1.0)
+    elif len(args) == 2 and args[0] == "--trajectories":
         external = load_fixture(args[1])
         actual = external["config"]
-        if (actual["model_version"] == cfg["model_version"] or actual["k"] != cfg["k"]
-                or actual["pass_k_threshold"] != cfg["pass_k_threshold"]):
+        model = actual.get("model_version")
+        if (not isinstance(model, str) or model.strip().casefold() == cfg["model_version"].casefold()
+                or actual["k"] != cfg["k"] or actual["pass_k_threshold"] != cfg["pass_k_threshold"]):
             raise ValueError("请提供实际模型版本，保持预注册轮次和阈值")
         cfg = actual
         data["trajectories"] = external["trajectories"]
-    elif args and args != ["--replay"]:
-        print(f"用法：python3 {Path(sys.argv[0]).as_posix()} [--replay | --trajectories <脱敏轨迹.json>]", file=sys.stderr)
+    else:
+        print(f"用法 python3 {Path(sys.argv[0]).as_posix()} [--replay | --trajectories <脱敏轨迹.json>]", file=sys.stderr)
         return 2
     config = EvalConfig(**cfg)
     report = evaluate_suite(data["cases"], data["trajectories"], config)
-    print(format_report(title, report))
+    print(format_report(title, report, replay))
     return 0 if report["verdict"] == "PASS" else (4 if report["verdict"] == "BLOCKED" else 1)

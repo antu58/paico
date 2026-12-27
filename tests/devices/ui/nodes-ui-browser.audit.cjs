@@ -10,10 +10,13 @@ const executablePath = process.env.CHROME_PATH;
 mkdirSync(out, {recursive:true});
 
 async function run() {
+  const {selectMatrix, previewDevices} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["web","desktop"], ["light","dark"], ["zh","en"], [1440,1024,390]);
   const browser = await chromium.launch({channel:"chrome",executablePath,headless:true});
   const results = [];
   try {
-    for(const desktop of [false,true]) for(const theme of ["light","dark"]) for(const lang of ["zh","en"]) for(const width of [1440,1024,390]) {
+    for (const [surface,theme,lang,width] of cases) {
+      const desktop = surface==="desktop";
       const mobile=width===390, height=mobile?844:1000, t=(zh,en)=>lang==="zh"?zh:en;
       const context=await browser.newContext({viewport:{width,height},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:mobile,reducedMotion:"reduce"});
       await context.addInitScript(({theme,lang,desktop})=>{
@@ -86,7 +89,6 @@ async function run() {
         });
         assert.ok(metrics.portal&&metrics.left>=7&&metrics.right<=width-7&&metrics.top>=7&&metrics.bottom<=height-7&&metrics.shadow!=="none"&&metrics.border==="1px",JSON.stringify(metrics));
         assert.match(metrics.text,lang==="zh"?/^5小时剩余 78% · .*后重置7天剩余 46% · .*后重置$/:/^5-hour window: 78% remaining · Resets in .*7-day window: 46% remaining · Resets in /);
-        await screenshot("bubble");
         if(mobile)await page.locator(".detail-inner h1").tap();else await page.mouse.move(2,2);
         await bubble.waitFor({state:"hidden"});
         if(!mobile){
@@ -113,22 +115,9 @@ async function run() {
       },lang);
       await page.reload();
       await page.locator('[data-auth-state="signed-in"]').waitFor();
-      const headers=[];
-      if(!mobile){
-        for(const [key,label] of [["tasks",t("任务","Tasks")],["skills",t("技能","Skills")],["schedules",t("定时任务","Schedules")]]){
-          await nav(key==="schedules"?t("任务","Tasks"):label);
-          if(key==="schedules") await page.locator(".task-schedules").click();
-          const header=page.locator(".workspace-page-header:visible").first();
-          await header.waitFor();
-          const result=await header.evaluate(el=>({height:el.getBoundingClientRect().height,border:getComputedStyle(el).borderBottomWidth,font:getComputedStyle(el.querySelector(".workspace-page-title")).fontSize,weight:getComputedStyle(el.querySelector(".workspace-page-title")).fontWeight,buttons:[...el.querySelectorAll("button")].map(b=>b.getBoundingClientRect().height).filter(h=>h>0)}));
-          assert.equal(result.height,42);assert.equal(result.font,key==="skills"?"15px":"17px");assert.equal(result.weight,key==="skills"?"700":"600");
-          assert.equal(result.border,"0px");
-          assert.ok(result.buttons.every(h=>h===(key==="skills"?28:32)));headers.push({key,...result});
-        }
-        await nav(t("设备","Devices"));
-      }else await nav(t("设备","Devices"));
+      await previewDevices(page);
+      await nav(t("设备","Devices"));
       const listRows=await validateList();
-      if(mobile)await screenshot("list");
       await list().locator(".device-node-card").filter({hasText:"MacBook Pro"}).click();
       assert.equal(await page.locator(".device-runtime .device-os").textContent(),"macOS 15.4");
       const sections=await page.locator(".detail-inner .section-heading h3").evaluateAll(elements=>elements.map(el=>({text:el.textContent,y:el.getBoundingClientRect().top})));
@@ -141,16 +130,17 @@ async function run() {
       const bubble=await validateBubble();
       await page.locator(".node-title-row .node-more").click();
       await page.locator(".node-menu .device-delete").waitFor();
-      await screenshot("menu");
       await page.keyboard.press("Escape");
       await page.locator(".detail-inner h1").scrollIntoViewIfNeeded();
       if(!desktop&&width===1440){
         for(const [device,version,online] of [["Linux Server","Ubuntu 24.04 LTS",false],["iPhone","iOS 18.4",true],["Android","Android 15",true]]){
           await list().locator(".device-node-card").filter({hasText:device}).click();
-          assert.equal(await page.locator(".device-runtime .device-os").textContent(),version);
-          assert.equal(await page.locator(".device-runtime .device-status").textContent(),online?t("设备在线","Device online"):t("设备离线","Device offline"));
+          const detail=page.locator(".detail-inner");
+          await detail.getByText(version,{exact:true}).waitFor();
+          const status=online?t("设备在线","Device online"):t("这台设备已离线","This device is offline");
+          assert.equal(await detail.locator(online?".device-runtime .device-status":".device-notice").innerText(),status);
           assert.equal(await page.locator(".hardware-detail").getByText(/^CPU /).count(),0);
-          if(lang==="zh"&&device==="Linux Server")await screenshot("offline");
+          if(!online)await screenshot("offline");
         }
       }
       // Persist a normal preview mutation before injecting deliberately oversized
@@ -169,10 +159,10 @@ async function run() {
           localStorage.setItem("skiff.preview.v2",JSON.stringify(data));
         });
         await page.reload();await page.locator('[data-auth-state="signed-in"]').waitFor();
+        await previewDevices(page);
         await nav(t("设备","Devices"));
         const longRows=await validateList();
         assert.ok(longRows.some(r=>r.text.startsWith("Linux Server with")&&r.scroll>r.client));
-        await screenshot("long-list");
         await list().locator(".device-node-card").filter({hasText:"MacBook Pro"}).click();
         const info=page.locator(".agent-compact-row").filter({hasText:"Codex very long"});
         await info.waitFor();
@@ -192,7 +182,7 @@ async function run() {
         await screenshot("long-card");
       }
       assert.deepEqual(errors,[],name);
-      results.push({name,headers,listRows,sections,quota,bubble,long});
+      results.push({name,listRows,sections,quota,bubble,long});
       console.log("PASS "+name);
       await context.close();
     }

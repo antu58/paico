@@ -75,7 +75,7 @@ async function audit({ page, open, shot }, platform, theme) {
         return r.left>=-1 && r.right<=innerWidth+1 && el.scrollWidth<=el.clientWidth+1 &&
           (!el.open || r.top>=-1 && r.bottom<=innerHeight+1);
       })));
-    await shot(label+"-"+name);
+    if(process.env.DEVICE_CASE==="all" || ["masked","delete"].includes(name)) await shot(label+"-"+name);
   };
   const calls = () => page.evaluate(()=>window.qa.calls);
   if (mobile) {
@@ -248,8 +248,8 @@ async function audit({ page, open, shot }, platform, theme) {
 (async()=>{
   const cases = ["chrome","phone","tablet","electron"].flatMap(platform=>["light","dark"].map(theme=>platform+"-"+theme));
   const selected = process.env.DEVICE_CASE;
-  assert(!selected || cases.includes(selected));
-  for (const name of selected ? [selected] : cases) {
+  assert(selected==="all" || cases.includes(selected),"Select DEVICE_CASE=phone-dark or all");
+  for (const name of selected==="all" ? cases : [selected]) {
     const [platform,theme] = name.split("-");
     await run(platform,false,ctx=>audit(ctx,platform,theme),platform==="phone"||platform==="tablet");
   }

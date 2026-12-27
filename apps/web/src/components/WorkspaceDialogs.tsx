@@ -1,12 +1,10 @@
-import { useToast } from "./Toast";
-import { DialogActions } from "./overlays";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Languages } from "lucide-react";
 import { api } from "../api";
 import { desktop } from "../desktop";
 import { AuthRequestError } from "../api/auth";
 import { RemoteRequestError } from "../api/remote";
-import { Field, Modal } from "./ui";
+import { Field } from "./ui";
 import { LanguageOptions } from "./LanguageOptions";
 import { AvailableUpdate } from "./AppUpdate";
 import { AppIcon } from "./AppIcon";
@@ -15,69 +13,8 @@ import { defaultPhoneRegion, phoneIdentifier, type PhoneInput } from "../api/pho
 import { PhoneNumberField } from "./PhoneNumberField";
 
 export type Creation = "bot" | "skill";
-export type SimpleCreation = "bot" | "skill";
 type Lang = "zh" | "en";
 
-export function CreateDialog({
-  type,
-  close,
-  create,
-  lang="zh",
-}: {
-  type: Exclude<SimpleCreation, "skill">;
-  lang?:Lang;
-  close: () => void;
-  create: (
-    t: SimpleCreation,
-    n: string,
-    l: string,
-    b: string,
-    onError: (message: string) => void,
-  ) => Promise<boolean>;
-}) {
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  const {show} = useToast();
-  const title = {
-    bot: lang==="zh"?"新建派派":"New Pai",
-  }[type];
-  return (
-    <Modal
-      title={title}
-      className={type==="bot"?"new-member-modal":""}
-      closeLabel={lang==="en"?"Close":"关闭"}
-      close={close}
-      dismissible={!busy}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if(busy||!body.trim())return;
-        setBusy(true);
-        try {
-          await create(type,"","",body, message => show(message, {tone:"error"}));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <>
-        {type==="bot"&&<textarea className="new-member-description" aria-label={lang==="zh"?"派派描述":"Pai description"} autoFocus required rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder={lang==="zh"?"描述新派派的职责和风格，艾拉会帮你创建。":"Describe the new Pai’s responsibilities and style. Ella will create it for you."}/>}
-        <DialogActions>
-          <button
-            type="button"
-            className="secondary ghost"
-            disabled={busy}
-            onClick={close}
-          >
-            {lang==="en"?"Cancel":"取消"}
-          </button>
-          <button className="primary" disabled={busy || !body.trim()}>
-            {busy ? (lang==="en"?"Creating…":"创建中…") : (lang==="en"?"Create":"创建")}
-          </button>
-        </DialogActions>
-      </>
-    </Modal>
-  );
-}
 const resendSeconds = 60;
 type LoginFeedback = "sent" | "rate" | "identifier" | "account" | "code" | "challenge" | "delivery" | "network" | "failed";
 function loginFeedback(error: unknown): LoginFeedback {

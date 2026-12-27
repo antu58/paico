@@ -25,7 +25,7 @@ async function audit(browser, width, height, theme, lang) {
     const shot=async name=>{
       const clipped=await page.locator(".task-code, .task-toolbar, .tasks-top, .macro-row").evaluateAll(nodes=>nodes.filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className));
       assert.deepEqual(clipped,[],prefix);
-      await page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
+      if(name==="open" || name==="history-detail") await page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
     };
     await page.goto(url);
     await page.locator(`html[data-theme=${theme}] [data-auth-state=signed-in]`).waitFor();
@@ -84,10 +84,12 @@ async function audit(browser, width, height, theme, lang) {
 }
 
 (async()=>{
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix([[1366,900],[390,844]], ["light","dark"], ["zh","en"]);
   const browser=await chromium.launch({channel:"chrome",headless:true});
   try {
     console.log("Chrome",browser.version());
-    for(const [width,height] of [[1366,900],[390,844]])for(const theme of ["light","dark"])for(const lang of ["zh","en"])
+    for (const [width,height,theme,lang] of cases)
       await audit(browser,width,height,theme,lang);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

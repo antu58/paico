@@ -7,10 +7,27 @@ describe("PWA scope and public pages", () => {
   it("precaches only the smaller PNGs from the catalogue relative to the /skiff/ scope", async () => {
     const scope = "https://skiff.example.test/skiff/";
     const handlers: Record<string, (event: unknown) => void> = {};
-    const addAll = vi.fn(async (_paths: string[]) => {});
-    const open = vi.fn(async (_key: string) => ({addAll}));
+    const catalogue = new URL("flat-avatars/manifest.json",scope).href;
+    const cache = new Map<string,Response>();
+    const requests: string[] = [];
+    const fetch = vi.fn(async (input: URL | string) => {
+      const url = new URL(input,scope).href;
+      requests.push(url);
+      return url===catalogue ? Response.json(manifest) : new Response();
+    });
+    const old = new Map<string,Response>();
+    const open = async (name: string) => {
+      const bucket = name==="skiff-shell-v25" ? old : cache;
+      return {
+        addAll: async (paths: string[]) => {
+          const responses = await Promise.all(paths.map(fetch));
+          if (responses.some(response=>!response.ok)) throw new TypeError("Cache.addAll failed");
+          paths.forEach((path,i)=>bucket.set(new URL(path,scope).href,responses[i]));
+        },
+        match: async (input: URL) => bucket.get(input.href)?.clone(),
+      };
+    };
     const skipWaiting = vi.fn();
-    const fetch = vi.fn(async () => Response.json(manifest));
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
       URL, Response, fetch, caches:{open},
       self:{registration:{scope},skipWaiting,addEventListener:(name:string,handler:(event:unknown)=>void)=>{handlers[name]=handler;}},
@@ -18,9 +35,10 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v25"], ["skiff-shell-v25"]]);
-    expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope), {cache:"reload"}]);
-    const paths = addAll.mock.calls.flatMap(([paths]) => paths);
+    expect(old.size).toBe(0);
+    expect(requests.filter(url=>url===catalogue)).toHaveLength(1);
+    expect([...cache.keys()].every(url=>url.startsWith(scope))).toBe(true);
+    const paths = [...cache.keys()].map(url=>"./"+url.slice(scope.length));
     expect(paths).toContain("./jelly-avatar/editor.html");
     expect(paths).toContain("./jelly-avatar/first-pai.png");
     const images = paths.filter(path=>path.includes("flat-avatars/") && !path.endsWith(".json"));
@@ -37,19 +55,34 @@ describe("PWA scope and public pages", () => {
     ]));
     expect(paths.every(path=>!path.startsWith("/"))).toBe(true);
     expect(skipWaiting).toHaveBeenCalledOnce();
+
+    const editor = new URL("jelly-avatar/editor.html",scope).href;
+    old.set(editor,new Response("previous"));
+    for (const unavailable of [catalogue, new URL(images[0],scope).href]) {
+      cache.clear();
+      fetch.mockImplementation(async input=>{
+        const url=new URL(input,scope).href;
+        if(url===unavailable)return new Response(null,{status:503});
+        return url===catalogue ? Response.json(manifest) : new Response("updated");
+      });
+      handlers.install({waitUntil});
+      await expect(waitUntil.mock.calls.at(-1)![0]).rejects.toThrow("Cache.addAll failed");
+      expect(await old.get(editor)!.clone().text()).toBe("previous");
+      expect(skipWaiting).toHaveBeenCalledOnce();
+    }
   });
   it("replaces the previous avatar precache without deleting unrelated caches", async () => {
     const handlers: Record<string, (event: unknown) => void> = {};
     const remove = vi.fn(async (_key: string) => true);
     const claim = vi.fn();
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
-      caches: {keys: async () => ["skiff-shell-v24", "skiff-shell-v25", "unrelated-cache"], delete: remove},
+      caches: {keys: async () => ["skiff-shell-v6", "skiff-shell-v24", "skiff-shell-v25", "skiff-shell-v26", "unrelated-cache"], delete:remove},
       self: {clients: {claim}, addEventListener: (name: string, handler: (event: unknown) => void) => {handlers[name] = handler;}},
     });
     const waitUntil = vi.fn();
     handlers.activate({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(remove.mock.calls).toEqual([["skiff-shell-v24"]]);
+    expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v24"], ["skiff-shell-v25"]]);
     expect(claim).toHaveBeenCalledOnce();
   });
   it.each(["/", "/skiff/", "/teams/pai/"])("only caches the public shell at %s", async base => {

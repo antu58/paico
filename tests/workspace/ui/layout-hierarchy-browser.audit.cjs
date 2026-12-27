@@ -10,9 +10,10 @@ const out = process.env.SKIFF_QA_DIR;
 mkdirSync(out,{recursive:true});
 const metrics = [];
 
-async function audit(page,platform,theme,lang,width,height) {
+async function audit(page,scene,platform,width,height,lang,theme) {
   const t = (zh,en) => lang==="zh" ? zh : en;
-  const prefix = [platform,theme,lang,width].join("-");
+  const prefix = [scene,platform,width,height,lang,theme].join("-");
+  const checks=name=>scene==="all" || scene===name;
   const result = {prefix,headers:{},errors:[]};
   metrics.push(result);
   page.on("pageerror",e=>result.errors.push(e.message));
@@ -52,34 +53,30 @@ async function audit(page,platform,theme,lang,width,height) {
     assert.equal(data.overflow,0);
     assert.equal(await loc(".workspace-titlebar").count(),Number(platform!=="chrome"));
   };
-  if(platform!=="electron"){
-    await page.addInitScript(({theme,lang,platform})=>{
-      localStorage.setItem("skiff.language",lang);
-      localStorage.setItem("skiff.theme",theme);
-      if(platform==="windows") window.skiffDesktop={
-        isDesktop:true,hostname:"Fixture",
-        windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:44,insetLeft:0,insetRight:0,customWindowControls:true},
-        serverSettings:async()=>({baseUrl:location.origin,clientId:"layout",proxyMode:"direct",proxyUrl:""}),
-        runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{},isWindowMaximized:async()=>false,
-      };
-    },{theme,lang,platform});
-    await page.goto(url);
-  }
+  await page.addInitScript(({theme,lang,platform})=>{
+    localStorage.setItem("skiff.language",lang);
+    localStorage.setItem("skiff.theme",theme);
+    if(platform==="windows") window.skiffDesktop={
+      isDesktop:true,hostname:"Fixture",
+      windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:44,insetLeft:0,insetRight:0,customWindowControls:true},
+      serverSettings:async()=>({baseUrl:location.origin,clientId:"layout",proxyMode:"direct",proxyUrl:""}),
+      runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{},isWindowMaximized:async()=>false,
+    };
+  },{theme,lang,platform});
+  await page.goto(url);
   await loc(".rail").waitFor();
-  await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
-  await page.evaluate(lang=>{
-    const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
-    const t=(zh,en)=>lang==="zh"?zh:en;
-    state.tasks[0].title=t("个人知识库与跨端文档检索体验优化及多语言内容质量跟踪","Personal knowledge library and cross-platform multilingual documentation search");
-    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
-  },lang);
-  await page.reload();
+  if(checks("tasks")){
+    await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
+    await page.evaluate(lang=>{
+      const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
+      const t=(zh,en)=>lang==="zh"?zh:en;
+      state.tasks[0].title=t("个人知识库与跨端文档检索体验优化及多语言内容质量跟踪","Personal knowledge library and cross-platform multilingual documentation search");
+      localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    },lang);
+    await page.reload();
+  }
   await loc("html[data-theme="+theme+"] .rail").waitFor();
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
-  await nav(t("任务","Tasks"));
-  await header("tasks");
-  await loc(".task-search input").focus();
-  await selected(".task-filters [aria-pressed=true]");
   const border=theme==="light"?"rgb(200, 205, 214)":"rgb(57, 60, 68)";
   const verifyFocus=async selector=>{
     await page.waitForFunction(({selector,border})=>getComputedStyle(document.querySelector(selector)).borderColor===border,{selector,border});
@@ -88,13 +85,21 @@ async function audit(page,platform,theme,lang,width,height) {
       return [css.borderWidth,css.boxShadow,css.outlineStyle,el.matches(":focus-within")];
     }),["1px","none","none",true]);
   };
-  await verifyFocus(".task-search");
-  await shot("tasks");
-  await loc(".task-schedules").click();
-  await header("schedules");
-  await shot("schedules");
+  if(checks("tasks")){
+    await nav(t("任务","Tasks"));
+    await header("tasks");
+    await loc(".task-search input").focus();
+    await selected(".task-filters [aria-pressed=true]");
+    await verifyFocus(".task-search");
+    await shot("tasks");
+    await loc(".task-schedules").click();
+    await header("schedules");
+    await shot("schedules");
+  }
   for(const [name,label] of [["skills",t("技能","Skills")],["devices",t("设备","Devices")]]){
+    if(!checks(name)) continue;
     await nav(label);
+    if(name==="devices") await loc(".context-sidebar .device-node-card").filter({hasText:/Mac/}).first().click();
     await header(name);
     await shot(name);
     if(name==="skills"){
@@ -108,32 +113,38 @@ async function audit(page,platform,theme,lang,width,height) {
       await button(loc(".skill-edit-form"),t("取消","Cancel")).click();
     }
   }
-  await loc(".account-button").click();
-  await button(loc(".account-options"),t("设置","Settings")).click();
-  await loc(".settings-dialog").waitFor();
-  assert.equal(await loc(".settings-dialog .account-center-nav").count(),0);
-  await shot("settings");
-  await page.keyboard.press("Escape");
-  await loc(".settings-dialog").waitFor({state:"hidden"});
-  await loc(".search-rail-button").click();
-  await loc(".search-input-row input").fill("飞书 release");
-  await selected(".search-scopes [aria-pressed=true]");
-  await shot("search");
+  if(checks("settings")){
+    await loc(".account-button").click();
+    await button(loc(".account-options"),t("设置","Settings")).click();
+    await loc(".settings-dialog").waitFor();
+    assert.equal(await loc(".settings-dialog .account-center-nav").count(),0);
+    await shot("settings");
+    await page.keyboard.press("Escape");
+    await loc(".settings-dialog").waitFor({state:"hidden"});
+  }
+  if(checks("search")){
+    await loc(".search-rail-button").click();
+    await loc(".search-input-row input").fill("飞书 release");
+    await selected(".search-scopes [aria-pressed=true]");
+    await shot("search");
+  }
   assert.deepEqual(result.errors,[]);
   console.log("PASS",prefix);
 }
 
-module.exports = {audit,metrics};
-if(require.main===module) (async()=>{
+(async()=>{
+  const {selectMatrix}=require("../../shared/browser.cjs");
+  const scenes=process.env.SKIFF_QA_CASE==="all"?["all"]:["tasks","skills","devices","settings","search"];
+  const sizes=[["chrome",1440,900,"zh"],["chrome",1280,800,"en"],["chrome",960,800,"zh"],
+    ["windows",1440,900,"zh"],["windows",1280,800,"en"]];
+  const cases=selectMatrix(scenes,sizes,["light","dark"]);
   const browser=await chromium.launch({channel:"chrome"});
   try{
-    for(const platform of ["chrome","windows"]) for(const theme of ["light","dark"]){
-      for(const [width,height,lang] of [[1440,900,"zh"],[1280,800,"en"],[960,800,"zh"]]){
-        if(width===960 && platform!=="chrome") continue;
-        const page=await browser.newPage({viewport:{width,height},colorScheme:theme,reducedMotion:"reduce"});
-        try{await audit(page,platform,theme,lang,width,height);}
-        finally{await page.close();}
-      }
+    for(const row of cases){
+      const [,,width,height,,colorScheme]=row;
+      const page=await browser.newPage({viewport:{width,height},colorScheme,reducedMotion:"reduce"});
+      try{await audit(page,...row);}
+      finally{await page.close();}
     }
   }finally{
     writeFileSync(join(out,"layout.json"),JSON.stringify(metrics,null,2));

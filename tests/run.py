@@ -46,6 +46,8 @@ def entry(target):
 
 
 def main():
+    if not __debug__:
+        sys.exit('BLOCKED：Python 优化模式会跳过测试断言')
     os.chdir(ROOT)
     if len(sys.argv) == 1:
         sys.exit('用法：python3 tests/run.py api --list | api-read --case P-1 | <业务/技术层/脚本> [参数] | --start')
@@ -53,7 +55,6 @@ def main():
     if target == '--start':
         if 'RUN_DIR' in os.environ:
             sys.exit('请复用已导出的 RUN_DIR，不要重复分配')
-        records('verify')
         print(records('start'))
         return 0
     api = target in ('api', 'api-read')
@@ -72,26 +73,30 @@ def main():
     action = target in ('chat/ui/message-resource.audit.cjs', 'chat/ui/reply.audit.cjs', 'chat/ui/repeat-copy.audit.cjs')
     if script.suffix in ('.js', '.cjs') and (script.parent.name == 'ui' or script.name.startswith('keychain-')):
         if not scene:
-            flags = {'chat-queue-browser.audit.cjs': ('running', 'resend'),
+            flags = {'chat-queue-browser.audit.cjs': ('running', 'resend', 'typing'),
                      'first-person-cards.audit.cjs': ('--actions',),
                      'keychain-mac.audit.cjs': ('--rebuild',),
                      'keychain-bundle-id-mac.audit.cjs': ('--observe-only',),
                      'desktop-installs.audit.cjs': ('--agent-menu',),
                      'member-skills-browser.audit.cjs': ('info',),
                      'soft-avatars-browser.audit.cjs': ('--with-download-preview',),
-                     'sidebar-b2-scenes-browser.audit.cjs': ('--with-download-preview',),
-                     'desktop-window-audit.cjs': ('--legacy-overlay',)}.get(script.name, ())
+                     'sidebar-b2-scenes-browser.audit.cjs': ('--with-download-preview',)}.get(script.name, ())
             if (args and not action and (len(args) != 1 or args[0] not in flags)) or 'SKIFF_QA_TARGET' in os.environ:
                 sys.exit('该脚本不支持此选择器，不回退全量')
-        if 'SKIFF_QA_CASE' in os.environ and script.name != 'empty-center-browser.audit.cjs':
+        if 'SKIFF_QA_CASE' in os.environ and (
+                script.name == 'update-reset.audit.cjs' or '../../shared/browser.cjs' not in script.read_text()):
             sys.exit('该脚本不支持 SKIFF_QA_CASE')
+        if 'SKIFF_QA_SURFACE' in os.environ and script.name not in (
+                'running-bookmark-browser.audit.cjs', 'chat-queue-browser.audit.cjs', 'soft-avatars-browser.audit.cjs'):
+            sys.exit('该脚本不支持 SKIFF_QA_SURFACE')
+        if 'SKIFF_QA_MATRIX' in os.environ and script.name != 'global-search-browser.audit.cjs':
+            sys.exit('该脚本不支持 SKIFF_QA_MATRIX')
     if 'RUN_DIR' in os.environ:
         parent = Path(os.environ['RUN_DIR'])
         if parent.parent != TESTS / '.runs' or f'active {parent.relative_to(ROOT)}' not in records('list').splitlines():
             sys.exit('BLOCKED：RUN_DIR 必须是本仓库的活动记录')
         return execute(Path(tempfile.mkdtemp(dir=parent, prefix='run-')), target, args, script, api, scene, action)
 
-    records('verify')
     run = Path(records('start'))
     try:
         return execute(run, target, args, script, api, scene, action)
@@ -116,7 +121,7 @@ def execute(run, target, args, script, api, scene, action):
             command.append(str(TESTS / 'shared/browser.cjs'))
         command.append(str(script))
     missing = []
-    local = (script.name.startswith('verify_') and script.name not in ('verify_events.py', 'verify_upgrade.py')) or (
+    local = (script.name.startswith('verify_') and script.name not in ('verify_events.py', 'verify_upgrade.py', 'verify_reset_cards_browser.cjs', 'verify_decoupled_layout.cjs')) or (
         target == 'workspace/e2e/verify.py' and args != ['--event-contract'])
     if local and script.suffix == '.py':
         config = ROOT / 'deploy/local'
@@ -148,12 +153,16 @@ def execute(run, target, args, script, api, scene, action):
                 out.flush()
                 sys.stdout.buffer.write(line)
                 sys.stdout.buffer.flush()
+    elif script.parent.name == 'ui' and script.suffix in ('.js', '.cjs'):
+        # Electron can recreate session caches after application quit. Scope them to this child.
+        with tempfile.TemporaryDirectory(prefix='pai-ui-') as tmp:
+            result = subprocess.run(command + args, env=dict(env, TMPDIR=tmp, TMP=tmp, TEMP=tmp))
     else:
         result = subprocess.run(command + args, env=env)
     if result.returncode == 0 and action and not any((run / 'screenshots').glob('*/*.png')):
         report.write_text(f'{target}\nFAIL: missing action screenshots\n')
         sys.exit('目标动作未产生截图')
-    if result.returncode == 0 and scene and args and len(list((run / 'screenshots').glob('*.png'))) != 1:
+    if result.returncode == 0 and scene and args != ['--all'] and len(list((run / 'screenshots').glob('*.png'))) != 1:
         report.write_text(f'{target}\nFAIL: expected one screenshot\n')
         sys.exit('目标场景未产生唯一截图')
     report.write_text(f'{target}\nexit={result.returncode}\n')

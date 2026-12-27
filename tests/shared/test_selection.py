@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -33,17 +34,73 @@ class Selection(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 entry(invalid)
 
+    def test_benchmark_only_checks_real_names_even_when_regular_tests_are_disabled(self):
+        from check_release_exit import check_go
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "probe_test.go").write_text("package probe\nfunc BenchmarkMemory(b *testing.B) {}\n")
+            args = ["./" + os.path.relpath(tmp, TESTS.parent), "-run", "^$"]
+            check_go([*args, "-bench", "^BenchmarkMemory$"])
+            for flags in ([], ["-bench", "^BenchmarkMissing$"], ["-bench", "^TestMemory$"]):
+                with self.assertRaises(ValueError):
+                    check_go([*args, *flags])
+
+    def test_matrix_requires_one_exact_case_or_explicit_all(self):
+        script = """
+        const {selectCases, selectMatrix} = require('./tests/shared/browser.cjs');
+        const assert = require('node:assert/strict');
+        const rows = [['chrome','dark'], ['mobile','light']];
+        for (const bad of [undefined, '', 'chrome', '.*', 'ALL']) {
+          if (bad === undefined) delete process.env.SKIFF_QA_CASE;
+          else process.env.SKIFF_QA_CASE = bad;
+          assert.throws(() => selectCases(rows), /No matching/);
+        }
+        process.env.SKIFF_QA_CASE = 'chrome-dark';
+        assert.deepEqual(selectCases(rows), [rows[0]]);
+        assert.throws(() => selectCases([...rows, rows[0]]));
+        process.env.SKIFF_QA_CASE = 'all';
+        assert.deepEqual(selectCases(rows), rows);
+        assert.throws(() => selectCases([]));
+        const sizes = [[390,844],[1440,900]];
+        assert.equal(selectMatrix(sizes, ['light','dark']).length, 4);
+        process.env.SKIFF_QA_CASE='390-844-light';
+        assert.deepEqual(selectMatrix(sizes, ['light','dark']), [[390,844,'light']]);
+        """
+        subprocess.run(['node', '-e', script], cwd=TESTS.parent, check=True, timeout=5)
+
     def test_invalid_and_empty(self):
         mcp = 'extensions/ui/mcp-browser'
         resource = 'chat/ui/message-resource'
         reply = 'chat/ui/reply'
         empty = 'workspace/ui/empty-center-browser'
-        env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_') and k not in ('ONLY','PAICO_PHONE_ONLY')}
+        # Common case validation runs once above. Keep distinct CLI forms and conflicts here.
         for script, args, extra, expected in (
+            ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'notify'}, 'Unknown SKIFF_QA_SURFACE'),
+            ('workspace/ui/soft-avatars-browser', [], {'SKIFF_QA_SURFACE':'typo'}, 'Unknown SKIFF_QA_SURFACE'),
+            ('workspace/ui/sidebar-b2-scenes-browser', [], {'SKIFF_QA_CASE':'download-light'}, 'No matching'),
+            ('workspace/ui/sidebar-pattern-b-browser', [], {'SKIFF_QA_LANG':'fr'}, 'Unknown SKIFF_QA_LANG'),
+            ('workspace/ui/web-member-panel.audit.js', [], {'SKIFF_QA_CASE':'darwin-1440-light/manage'}, 'No matching'),
+            ('workspace/ui/overlay-browser.audit.js', [], {}, 'No matching'),
+            ('workspace/ui/desktop-window-audit.cjs', ['--legacy-overlay'], {}, '不支持'),
+            ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),
+            ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'typo'}, 'No matching'),
+            ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'all','SKIFF_QA_CASE':'typo'}, 'conflicting'),
+            (mcp, ['--all'], {'SKIFF_QA_TARGET': 'chrome'}, 'conflicting'),
+            ('chat/ui/session-switch-browser', ['--all'], {'SKIFF_QA_TARGET': 'chrome'}, 'conflicting'),
+            ('chat/ui/first-person-cards', [], {'ONLY': 'web','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/chat-queue-browser', [], {'SKIFF_QA_SURFACE': 'chrome','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'chrome','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/topics', [], {'PAICO_PHONE_ONLY':'1','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/topics', [], {'PAICO_PHONE_ONLY':'1'}, 'No matching'),
+            ('devices/ui/local-setup', [], {'SKIFF_QA_CASE':'restart'}, 'No matching'),
             (mcp, ['chrome', 'dark', ''], {}, 'Expected:'),
             (mcp, ['chrome', 'dark', 'unknown'], {}, 'Expected:'),
             (mcp, [], {'SKIFF_QA_TARGET': ''}, 'AssertionError'),
             ('chat/ui/session-switch-browser', ['chrome', 'invalid', 'info'], {}, 'Invalid session scene'),
+            ('chat/ui/first-person-cards', [], {'ONLY': 'chrome'}, 'Unknown ONLY'),
+            ('chat/ui/chat-queue-browser', ['typing'], {'SKIFF_QA_CASE': 'typo'}, 'No matching'),
+            ('chat/ui/history-feedback-browser', [], {'SKIFF_QA_CASE': 'typo'}, 'No matching'),
+            ('devices/ui/desktop-installs', ['--agent-menu'], {'SKIFF_QA_CASE': 'unknown'}, 'No matching'),
             (empty, [], {'SKIFF_QA_CASE': 'invalid'}, 'No matching SKIFF_QA_CASE'),
             (empty, [], {'SKIFF_QA_CASE': ''}, 'No matching SKIFF_QA_CASE'),
             ('extensions/ui/member-skills-browser', ['unknown'], {}, '不支持'),
@@ -64,7 +121,8 @@ class Selection(unittest.TestCase):
             (resource, ['chrome', 'dark', 'files/preview'], {'SKIFF_QA_TARGET': ''}, '不支持'),
         ):
             with self.subTest(script=script, args=args, extra=extra):
-                result = subprocess.run([sys.executable, '-B', 'tests/run.py', f'tests/{script}.audit.cjs', *args],
+                path = script if script.endswith(('.js', '.cjs')) else script + '.audit.cjs'
+                result = subprocess.run([sys.executable, '-B', 'tests/run.py', 'tests/' + path, *args],
                                         cwd=Path(__file__).resolve().parents[2], capture_output=True, timeout=15,
                                         env={**env, 'SKIFF_QA_URL': 'http://127.0.0.1:1/', **extra})
                 self.assertNotEqual(result.returncode, 0)

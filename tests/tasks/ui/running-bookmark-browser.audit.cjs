@@ -86,7 +86,6 @@ async function flow(page, platform, lang, theme, width) {
     const link = card.locator(".structured-task-link");
     await inside(page,link);
     assert.equal(await card.locator(".task-timeline").count(),0);
-    await capture("task-list");
     await link.click();
     const rows=page.locator(".task-detail .task-timeline li");
     await rows.last().waitFor();
@@ -94,7 +93,6 @@ async function flow(page, platform, lang, theme, width) {
     assert.equal(await rows.last().locator(".timeline-row").evaluate(el=>el.tagName),"DIV");
     const source=rows.nth(1).locator("button.timeline-row");
     await inside(page,source);
-    await capture("task-detail");
     await source.click();
     await page.locator(target).waitFor();
     const collaboration = page.locator('[data-message-id="release-collaboration"]');
@@ -171,14 +169,14 @@ async function flow(page, platform, lang, theme, width) {
   }
 }
 
-async function chromeMatrix() {
+async function chromeMatrix(web) {
   const browser = await chromium.launch({
     channel: "chrome",
     executablePath: process.env.CHROME_PATH,
     headless: true,
   });
   try {
-    for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) for (const width of [390, 1440]) {
+    for (const [,width,theme,lang] of web) {
       const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
         locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: theme, reducedMotion: "reduce" });
       try {
@@ -191,9 +189,11 @@ async function chromeMatrix() {
   } finally { await browser.close(); }
 }
 
-async function electronMatrix() {
+async function electronMatrix(cases) {
   const electronPath = require("../../../apps/desktop/node_modules/electron");
   for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) {
+    const selected = cases.filter(([target,,t,l]) => target==="electron" && t===theme && l===lang);
+    if (!selected.length) continue;
     const profile = resolveDesktopTestUserData();
     let app;
     try {
@@ -208,7 +208,7 @@ async function electronMatrix() {
       await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
       await page.locator("[data-auth-state=signed-in]").waitFor();
       assert.equal(await page.evaluate(() => window.skiffDesktop.isDesktop), true);
-      for (const width of [1280, 800]) {
+      for (const [,width] of selected) {
         await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800), width);
         await page.waitForFunction(w => innerWidth === w, width);
         await flow(page, "electron", lang, theme, width);
@@ -219,6 +219,12 @@ async function electronMatrix() {
 
 (async () => {
   const surface = process.env.SKIFF_QA_SURFACE;
-  if (surface !== "electron") await chromeMatrix();
-  if (surface !== "chrome") await electronMatrix();
+  assert(surface===undefined || ["chrome","electron"].includes(surface), "Unknown SKIFF_QA_SURFACE");
+  assert(!surface || process.env.SKIFF_QA_CASE!=="all","conflicting SKIFF_QA_SURFACE");
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const targets = [["chrome",1440],["chrome",390],["electron",1280],["electron",800]];
+  const cases = selectMatrix(targets.filter(([t])=>!surface || t===surface), ["light","dark"], ["zh","en"]);
+  const web = cases.filter(([t])=>t==="chrome");
+  if (web.length) await chromeMatrix(web);
+  if (cases.length>web.length) await electronMatrix(cases);
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,2 +1,2 @@
 // Compatibility entry for standalone local preview runs.
-require("../devices/update-reset.audit.cjs");
+require("../../devices/ui/update-reset.audit.cjs");

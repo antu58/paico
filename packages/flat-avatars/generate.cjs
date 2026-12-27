@@ -57,10 +57,7 @@ async function main() {
         sync(path,bytes);
         flat.files[path]={bytes:bytes.length,sha256:digest(bytes)};
         if (old) fs.writeFileSync("../soft-avatars/" + (size === 256 ? old.png : old.png512), bytes);
-        if(size===256){
-          fs.writeFileSync("../../server/assets/flat-bot-avatars/"+a.id+".png",bytes);
-          if(old)fs.writeFileSync("../../server/assets/bot-avatars/"+a.id+".png",bytes);
-        }
+        if(size===256) fs.writeFileSync("../../server/assets/flat-bot-avatars/"+a.id+".png",bytes);
       }
     }
     sync("fallback.json", json(fallback));

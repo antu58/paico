@@ -67,13 +67,17 @@ func (a *app) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var profile userProfile
+	var updated int64
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(a.owner(ctx, t, p), 403, "user access denied")
-		exec(ctx, t, `UPDATE users SET
+		result, err := t.ExecContext(ctx, `UPDATE users SET
  preferred_locale=CASE WHEN $4 THEN $2 ELSE preferred_locale END,
  preferred_timezone=CASE WHEN $5 THEN $3 ELSE preferred_timezone END,
  profile_updated_at=clock_timestamp() WHERE id=$1 AND ($4 OR preferred_timezone IS DISTINCT FROM $3)`, p.UserID, locale, zone, i["preferred_locale"] != nil, i["preferred_timezone"] != nil)
+		must(err)
+		updated, err = result.RowsAffected()
+		must(err)
 		profile = readUserProfile(ctx, t, p.UserID).profile
 		if i["preferred_locale"] != nil {
 			lang := region.DefaultLocale()
@@ -83,6 +87,8 @@ func (a *app) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 			a.syncBuiltinTemplates(ctx, t, p.UserID, lang, true)
 		}
 	})
-	a.syncHosts(who(r))
+	if updated != 0 {
+		a.syncHosts(p)
+	}
 	jsonOut(w, 200, profile)
 }

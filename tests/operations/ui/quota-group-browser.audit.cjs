@@ -12,60 +12,73 @@ const near = (a,b) => Math.abs(a-b) <= 1;
 
 async function run() {
   mkdirSync(out,{recursive:true});
+  const {selectCases}=require("../../shared/browser.cjs");
+  const rows=[];
+  for(const [surface,width,height] of [["web",1440,1000],["web",390,896],["desktop",1440,1000]]){
+    for(const theme of ["light","dark"]) for(const lang of ["zh","en"]){
+      const actions=["quota","menu"];
+      if(surface==="desktop") actions.push("toggle");
+      if(surface==="web"&&width===1440&&theme==="light"&&lang==="zh") actions.push("transfer");
+      // Keep the full sweep at one context per device, language and theme.
+      for(const scene of process.env.SKIFF_QA_CASE==="all"?["all"]:actions) rows.push([scene,surface,width,height,theme,lang,actions]);
+    }
+  }
+  const cases=selectCases(rows,([scene,surface,width,,theme,lang])=>[scene,surface,width,theme,lang].join("-"));
   const browser=await chromium.launch({channel:"chrome",executablePath,headless:true});
   const results=[];
   try {
-    for (const [surface,width,height] of [["web",1440,1000],["web",390,896],["desktop",1440,1000]]) {
-      for (const theme of ["light","dark"]) for (const lang of ["zh","en"]) {
-        const mobile=width===390,desktop=surface==="desktop",name=`${surface}-${width}-${theme}-${lang}`;
-        const context=await browser.newContext({viewport:{width,height},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:mobile,reducedMotion:"reduce"});
-        try {
-          await context.addInitScript(({theme,lang,desktop})=>{
-            localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
-            let running=true;
-            const setRunning=async value=>{
-              await new Promise(resolve=>setTimeout(resolve,180));
-              running=window.localHost.online=value;
-              return runnerStatus();
-            };
-            const runnerStatus=()=>({running,configured:running,node_id:"node-mac",os_version:"macOS 15.4"});
-            if(desktop) window.skiffDesktop={isDesktop:true,hostname:"MacBook Pro",appVersion:"0.1.0",
-              windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
-              runnerStatus:async()=>runnerStatus(),
-              startRunner:()=>setRunning(true),stopRunner:()=>setRunning(false),
-              serverSettings:async()=>({baseUrl:"http://127.0.0.1:4287",clientId:"fixture",proxyMode:"system",proxyUrl:""}),
-              readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{}};
-          },{theme,lang,desktop});
-          const page=await context.newPage();page.setDefaultTimeout(10000);
-          const errors=[];page.on("pageerror",error=>errors.push(error.message));
-          const screenshot=suffix=>page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
-          await page.goto(url);
-          await page.locator('[data-auth-state="signed-in"]').waitFor();
-          await page.evaluate(async()=>{
-            const {api}=await import("/src/api/index.ts");
-            const {fixtureHosts}=await import("/src/hostFixture.ts");
-            const {nodes}=JSON.parse(localStorage.getItem("skiff.preview.v2"));
-            // Unbound Host v1 fixture: exercise quota cards, not the local CLI installer.
-            api.hosts=fixtureHosts({nodes,bots:[]});
-            window.localHost=api.hosts.confirmed.nodes.find(n=>n.node_id==="node-mac");
-            window.localHost.capabilities.manage_cli=false;
-          });
-          const t=(zh,en)=>lang==="zh"?zh:en;
-          await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
-          await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
-          const card=agent=>page.locator(".agent-compact-row").filter({has:page.locator(".agent-name",{hasText:new RegExp(`^${agent}$`)})});
-          const codex=card("Codex"),agy=card("Agy");
-          if(mobile)assert.ok((await page.locator(".node-title-row").boundingBox()).y>=56);
-          await agy.scrollIntoViewIfNeeded();
-          assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("存储空间","Storage"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
-          assert.equal(await page.locator(".device-delete,.transfer-card,.node-session").count(),0);
-          const more=page.locator(".node-title-row .node-more"),plus=page.locator(".section-heading .node-add-agent");
-          const toggle=page.locator(".node-title-row [role=switch]");
-          assert.equal(await toggle.count(),desktop?1:0);
-          assert.equal(await plus.getAttribute("title"),t("管理智能体","Manage agents"));
-          assert.equal(await plus.getAttribute("aria-label"),t("管理智能体","Manage agents"));
-          if(desktop)assert.equal(await toggle.getAttribute("aria-checked"),"true");
-          assert.ok(near(parseFloat(await plus.evaluate(el=>getComputedStyle(el).borderRadius)),50)||await plus.evaluate(el=>getComputedStyle(el).borderRadius)==="50%");
+    for (const [scene,surface,width,height,theme,lang,actions] of cases) {
+      const mobile=width===390,desktop=surface==="desktop",name=`${scene}-${surface}-${width}-${theme}-${lang}`;
+      const context=await browser.newContext({viewport:{width,height},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:mobile,reducedMotion:"reduce"});
+      try {
+        await context.addInitScript(({theme,lang,desktop})=>{
+          localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
+          let running=true;
+          const setRunning=async value=>{
+            await new Promise(resolve=>setTimeout(resolve,180));
+            running=window.localHost.online=value;
+            return runnerStatus();
+          };
+          const runnerStatus=()=>({running,configured:running,node_id:"node-mac",os_version:"macOS 15.4"});
+          if(desktop) window.skiffDesktop={isDesktop:true,hostname:"MacBook Pro",appVersion:"0.1.0",
+            windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+            runnerStatus:async()=>runnerStatus(),
+            startRunner:()=>setRunning(true),stopRunner:()=>setRunning(false),
+            serverSettings:async()=>({baseUrl:"http://127.0.0.1:4287",clientId:"fixture",proxyMode:"system",proxyUrl:""}),
+            readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{}};
+        },{theme,lang,desktop});
+        const page=await context.newPage();page.setDefaultTimeout(10000);
+        const errors=[];page.on("pageerror",error=>errors.push(error.message));
+        const screenshot=suffix=>page.screenshot({path:join(out,`${name}-${suffix}.png`),animations:"disabled"});
+        await page.goto(url);
+        await page.locator('[data-auth-state="signed-in"]').waitFor();
+        await page.evaluate(async()=>{
+          const {api}=await import("/src/api/index.ts");
+          const {fixtureHosts}=await import("/src/hostFixture.ts");
+          const {nodes}=JSON.parse(localStorage.getItem("skiff.preview.v2"));
+          // Unbound Host v1 fixture: exercise quota cards, not the local CLI installer.
+          api.hosts=fixtureHosts({nodes,bots:[]});
+          window.localHost=api.hosts.confirmed.nodes.find(n=>n.node_id==="node-mac");
+          window.localHost.capabilities.manage_cli=false;
+        });
+        const t=(zh,en)=>lang==="zh"?zh:en;
+        await page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name:t("设备","Devices"),exact:true}).click();
+        await page.locator(".context-sidebar:visible .device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
+        const card=agent=>page.locator(".agent-compact-row").filter({has:page.locator(".agent-name",{hasText:new RegExp(`^${agent}$`)})});
+        const codex=card("Codex"),agy=card("Agy");
+        if(mobile)assert.ok((await page.locator(".node-title-row").boundingBox()).y>=56);
+        await agy.scrollIntoViewIfNeeded();
+        assert.deepEqual(await page.locator(".node-detail-main .section-heading h3").allTextContents(),[t("设备信息","Device Info"),t("存储空间","Storage"),t("智能体","Agents"),t("第三方工具","Third-Party Tools")]);
+        assert.equal(await page.locator(".device-delete,.transfer-card,.node-session").count(),0);
+        const more=page.locator(".node-title-row .node-more"),plus=page.locator(".section-heading .node-add-agent");
+        const toggle=page.locator(".node-title-row [role=switch]");
+        assert.equal(await toggle.count(),desktop?1:0);
+        assert.equal(await plus.getAttribute("title"),t("管理智能体","Manage agents"));
+        assert.equal(await plus.getAttribute("aria-label"),t("管理智能体","Manage agents"));
+        if(desktop)assert.equal(await toggle.getAttribute("aria-checked"),"true");
+        assert.ok(near(parseFloat(await plus.evaluate(el=>getComputedStyle(el).borderRadius)),50)||await plus.evaluate(el=>getComputedStyle(el).borderRadius)==="50%");
+        const result={name},checks=kind=>scene==="all"?actions.includes(kind):scene===kind;
+        if(checks("quota")){
           assert.deepEqual(await agy.locator(".quota-group-title").allTextContents(),titles);
           assert.equal(await codex.locator(".quota-group-title").count(),0);
           assert.equal(await codex.locator(".quota-group").count(),1);
@@ -129,7 +142,6 @@ async function run() {
           await open(codex.locator(".quota-window").first());
           assert.equal(await bubble.locator(".quota-tooltip-title").count(),0);
           assert.equal(await bubble.locator(".quota-tooltip-group > div").count(),2);
-          await screenshot("codex-tooltip");
           await close();
           if(!mobile){
             await page.keyboard.press("Tab");
@@ -138,8 +150,11 @@ async function run() {
             await page.keyboard.press("Escape");
             await bubble.waitFor({state:"hidden"});
           }
-          const menu=page.locator(".node-menu"),openMenu=async()=>{await more.click();await menu.waitFor();};
-          const items=()=>menu.locator("button").allTextContents();
+          Object.assign(result,{metrics,tooltip,descriptions});
+        }
+        const menu=page.locator(".node-menu"),openMenu=async()=>{await more.click();await menu.waitFor();};
+        const items=()=>menu.locator("button").allTextContents();
+        if(checks("menu")){
           await openMenu();
           assert.deepEqual(await items(),[t("客户端更新","Client update"),t("发送文件","Send file"),t("开启终端","Open terminal"),t("远程桌面","Remote desktop"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);
           assert.equal(await menu.locator(".node-menu-divider").count(),2);
@@ -155,40 +170,41 @@ async function run() {
           assert.equal(await manage.locator(".manage-agent-row").count(),11);
           await manage.getByRole("button",{name:t("完成","Done"),exact:true}).click();
           await manage.waitFor({state:"hidden"});
-          if(desktop){
-            await toggle.click();
-            assert.equal(await toggle.isDisabled(),true);
-            await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="false"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
-            await page.getByRole("status").filter({hasText:t("本机设备已停止","Local device stopped")}).waitFor();
-            await screenshot("stopped-toast");
-            await openMenu();assert.deepEqual(await items(),[t("客户端更新","Client update"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);await page.keyboard.press("Escape");
-            await toggle.click();
-            await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="true"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
-            await page.getByRole("status").filter({hasText:t("本机设备已启用","Local device started")}).waitFor();
-            await screenshot("started-toast");
+          result.menuMetrics=menuMetrics;
+        }
+        if(checks("toggle")){
+          await toggle.click();
+          assert.equal(await toggle.isDisabled(),true);
+          await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="false"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
+          await page.getByRole("status").filter({hasText:t("本机设备已停止","Local device stopped")}).waitFor();
+          await screenshot("stopped-toast");
+          await openMenu();assert.deepEqual(await items(),[t("客户端更新","Client update"),t("修改设备名称","Rename device"),t("删除设备","Delete device")]);await page.keyboard.press("Escape");
+          await toggle.click();
+          await page.waitForFunction(()=>document.querySelector('.node-title-row [role="switch"]')?.getAttribute("aria-checked")==="true"&&!document.querySelector('.node-title-row [role="switch"]').disabled);
+          await page.getByRole("status").filter({hasText:t("本机设备已启用","Local device started")}).waitFor();
+          await screenshot("started-toast");
+        }
+        if(checks("transfer")){
+          await openMenu();
+          const chooser=page.waitForEvent("filechooser");await menu.getByRole("button",{name:"发送文件"}).click();
+          await (await chooser).setFiles({name:"sample.txt",mimeType:"text/plain",buffer:Buffer.alloc(100)});
+          const transfer=page.locator(".transfer-card.transferring");await transfer.locator("progress").waitFor();
+          await transfer.scrollIntoViewIfNeeded();await screenshot("transfer-progress");
+          await transfer.getByRole("button",{name:"取消传输"}).click();await page.locator(".transfer-card").waitFor({state:"hidden"});
+          await page.evaluate(()=>{const slice=File.prototype.slice;File.prototype.slice=function(...args){if(this.name==="failed-demo.txt")throw Error("点对点直连失败，请检查双方网络环境后重试");return slice.apply(this,args);};});
+          await openMenu();const failedChooser=page.waitForEvent("filechooser");await menu.getByRole("button",{name:"发送文件"}).click();
+          await (await failedChooser).setFiles({name:"failed-demo.txt",mimeType:"text/plain",buffer:Buffer.from("fixture")});
+          const failed=page.locator(".transfer-card.failed");await failed.waitFor();await failed.scrollIntoViewIfNeeded();await screenshot("transfer-failed");
+          await failed.getByRole("button",{name:"关闭传输状态"}).click();await failed.waitFor({state:"hidden"});
+          for(const [label,selector,closeLabel] of [["开启终端",".remote-terminal","关闭终端"],["远程桌面",".desktop-preview","断开桌面"]]){
+            await openMenu();await menu.getByRole("button",{name:label,exact:true}).click();
+            await page.locator(selector).waitFor();await page.getByRole("button",{name:closeLabel,exact:true}).click();
+            await page.locator(selector).waitFor({state:"hidden"});
           }
-          if(surface==="web"&&width===1440&&theme==="light"&&lang==="zh"){
-            await openMenu();
-            const chooser=page.waitForEvent("filechooser");await menu.getByRole("button",{name:"发送文件"}).click();
-            await (await chooser).setFiles({name:"sample.txt",mimeType:"text/plain",buffer:Buffer.alloc(100)});
-            const transfer=page.locator(".transfer-card.transferring");await transfer.locator("progress").waitFor();
-            await transfer.scrollIntoViewIfNeeded();await screenshot("transfer-progress");
-            await transfer.getByRole("button",{name:"取消传输"}).click();await page.locator(".transfer-card").waitFor({state:"hidden"});
-            await page.evaluate(()=>{const slice=File.prototype.slice;File.prototype.slice=function(...args){if(this.name==="failed-demo.txt")throw Error("点对点直连失败，请检查双方网络环境后重试");return slice.apply(this,args);};});
-            await openMenu();const failedChooser=page.waitForEvent("filechooser");await menu.getByRole("button",{name:"发送文件"}).click();
-            await (await failedChooser).setFiles({name:"failed-demo.txt",mimeType:"text/plain",buffer:Buffer.from("fixture")});
-            const failed=page.locator(".transfer-card.failed");await failed.waitFor();await failed.scrollIntoViewIfNeeded();await screenshot("transfer-failed");
-            await failed.getByRole("button",{name:"关闭传输状态"}).click();await failed.waitFor({state:"hidden"});
-            for(const [label,selector,closeLabel] of [["开启终端",".remote-terminal","关闭终端"],["远程桌面",".desktop-preview","断开桌面"]]){
-              await openMenu();await menu.getByRole("button",{name:label,exact:true}).click();
-              await page.locator(selector).waitFor();await page.getByRole("button",{name:closeLabel,exact:true}).click();
-              await page.locator(selector).waitFor({state:"hidden"});
-            }
-          }
-          assert.deepEqual(errors,[]);
-          results.push({name,metrics,tooltip,descriptions,menuMetrics});console.log("PASS "+name);
-        } finally {await context.close();}
-      }
+        }
+        assert.deepEqual(errors,[]);
+        results.push(result);console.log("PASS "+name);
+      } finally {await context.close();}
     }
     writeFileSync(join(out,"pixel-assertions.json"),JSON.stringify(results,null,2));
   } finally {await browser.close();}

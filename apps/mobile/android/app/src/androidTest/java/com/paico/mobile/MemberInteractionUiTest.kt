@@ -21,14 +21,30 @@ internal fun captureUxScreenshot(scene: String) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val viewport = (InstrumentationRegistry.getArguments().getString("viewport") ?: "phone")
         .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-    fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
-        instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().toString(Charsets.UTF_8).trim() }
     runCatching { instrumentation.uiAutomation.waitForIdle(120, 2500) }
     val folder = "$screenshotRoot/skiff-android-ux"
-    shell("mkdir -p $folder")
+    require(scene.matches(Regex("[A-Za-z0-9_.-]+")))
     val file = "$folder/$viewport-$scene.png"
-    shell("screencap -p $file")
-    check((shell("stat -c %s $file").toLongOrNull() ?: 0) > 1000)
+    fun read(fd: ParcelFileDescriptor) = ParcelFileDescriptor.AutoCloseInputStream(fd)
+        .use { it.readBytes().toString(Charsets.UTF_8).trim() }
+    val automation = instrumentation.uiAutomation
+    val size = if (android.os.Build.VERSION.SDK_INT >= 31) {
+        // executeShellCommand(String) invokes Runtime.exec, not a shell. Feed sh via stdin.
+        val (output, input) = automation.executeShellCommandRw("sh")
+        output.use {
+            ParcelFileDescriptor.AutoCloseOutputStream(input).use {
+                it.write("mkdir -p $folder && screencap -p $file && stat -c %s $file\nexit\n".toByteArray())
+            }
+            read(output)
+        }
+    } else {
+        fun shell(command: String) = read(automation.executeShellCommand(command))
+        shell("mkdir -p $folder")
+        check(shell("stat -c %s $file").isEmpty()) { "Use a fresh runId" }
+        shell("screencap -p $file")
+        shell("stat -c %s $file")
+    }.toLongOrNull()
+    check(size != null && size > 1000) { "Screenshot failed: $scene" }
 }
 
 @RunWith(AndroidJUnit4::class)

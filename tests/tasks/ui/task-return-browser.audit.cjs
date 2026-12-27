@@ -35,7 +35,6 @@ async function verify(browser, width, height, theme) {
     assert.equal(await find(".task-search input").inputValue(),"T-006");
     await find(".task-search input").clear();
     await menu.selectOption("active");
-    await shot("tasks");
     const first = find('[data-task-code="T-002"]');
     for (const target of [first.locator(".structured-task-link"), first.locator(".task-more")]) {
       assert.ok(await target.evaluate(el=>{
@@ -61,7 +60,6 @@ async function verify(browser, width, height, theme) {
     await settle();
     const card = find(".worker-card .activity-toggle").filter({hasText:"发布前界面验收"});
     await card.waitFor();
-    await shot("chat");
     const actions=find(".workspace-action-card .worker-decision-actions button");
     const [confirm,cancel]=await Promise.all([actions.first().boundingBox(),actions.last().boundingBox()]);
     assert.ok(confirm.height>=44 && cancel.height>=44 && confirm.x+confirm.width+10<=cancel.x);
@@ -73,7 +71,6 @@ async function verify(browser, width, height, theme) {
       assert.ok(rect.y+rect.height <= (await find(".composer-overlay").boundingBox()).y);
       assert.ok(await card.locator(".activity-heading").evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1));
       if (expanded) {
-        await shot("panel");
         if (width < 768) {
           await find(".running-sheet header button").tap();
           await find(".running-sheet").waitFor({state:"detached"});
@@ -86,7 +83,7 @@ async function verify(browser, width, height, theme) {
       await settle();
       const detail = await find(".worker-card .activity-content").boundingBox();
       assert.ok(detail.y + detail.height <= (await find(".composer-overlay").boundingBox()).y + 1);
-      if (!expanded) await shot("expanded");
+      if (!expanded && width !== 320) await shot("expanded");
       await hit(expanded ? card : arrow);
       await find(".worker-card .activity-content").waitFor({state:"hidden"});
     }
@@ -109,14 +106,12 @@ async function verify(browser, width, height, theme) {
       await find(".workspace-action-card").waitFor();
       await settle();
       assert.equal(await find(".composer-overlay,.session-runtime,.attention-bookmark").count(),0);
-      await shot("pending");
       await find(".session-tab-select").filter({hasText:"发布与配置"}).click();
     }
     // UI-03. Title whitespace opens details and never stops execution.
     await find(".runtime-tabs [data-kind=device]").tap();
     const title = find(width < 768 ? ".running-sheet [data-kind=device] .running-link" : ".runtime-panel button.runtime-title");
     await title.waitFor();
-    await shot("device");
     for (const loc of [title,find(":is(.runtime-panel,.running-sheet) [data-kind=device] .runtime-stop")]) {
       assert.ok(await loc.evaluate(el=>{
         const {x,y,width:w,height:h}=el.getBoundingClientRect();
@@ -146,7 +141,6 @@ async function verify(browser, width, height, theme) {
         const code=el.querySelector(".task-code").getBoundingClientRect();
         return el.scrollWidth<=el.clientWidth && title.height===44 && title.bottom<=code.top && code.bottom<=el.getBoundingClientRect().bottom;
       }));
-      await shot("long");
       await first.locator(".structured-task-link").tap();
       await source.tap();
       await find(".runtime-tabs [data-kind=queue]").waitFor();
@@ -158,9 +152,11 @@ async function verify(browser, width, height, theme) {
 }
 
 (async()=>{
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix([[320,568,"light"],[360,640,"dark"],[375,667,"light"],[390,600,"dark"],[390,844,"dark"],[768,780,"dark"],[820,900,"light"]]);
   const browser = await chromium.launch({channel:"chrome"});
   try {
-    for (const size of [[320,568,"light"],[360,640,"dark"],[375,667,"light"],[390,600,"dark"],[390,844,"dark"],[768,780,"dark"],[820,900,"light"]])
+    for (const size of cases)
       await verify(browser,...size);
   } finally { await browser.close(); }
 })();

@@ -4,7 +4,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
 const root = new URL('./', import.meta.url);
-const server = new URL('../../server/assets/bot-avatars/', root);
 const ios = new URL('../../apps/mobile/ios/PaiCo/Resources/SoftAvatars/', root);
 const android = new URL('../../apps/mobile/android/app/src/main/assets/soft-avatars/', root);
 const read = (path, base = root) => readFileSync(new URL(path, base));
@@ -88,9 +87,6 @@ for (const [i, avatar] of manifest.avatars.entries()) {
   const large = read(avatar.png512);
   verifyPNG(small, 256, avatar.png);
   verifyPNG(large, 512, avatar.png512);
-  const seedName = avatar.id + '.png';
-  const seed = read(seedName, server);
-  assert.equal(sha256(seed), sha256(small), seedName + ': SHA-256 mismatch');
   assert(small.length <= 262144 && large.length <= 262144, basename + ': too large');
 }
 
@@ -102,10 +98,8 @@ function exactPNGs(base) {
   exactFiles(new URL('avatars-512/', base), manifest.avatars.map(avatar => avatar.png512.split('/')[1]));
 }
 exactPNGs(root);
-// The seed directory must contain only the 24 canonical PNGs (no legacy WebP).
-exactFiles(server, manifest.avatars.map(avatar => avatar.id + '.png'));
 for (const base of [ios, android]) {
   exactFiles(base, ['legacy-mapping.json']);
   assert.equal(sha256(read('legacy-mapping.json', base)), checksums['legacy-mapping.json']);
 }
-console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, 24 identical PNG-only server seeds and both mobile alias tables.');
+console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, both mobile alias tables.');

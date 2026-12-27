@@ -10,9 +10,11 @@ assert.equal(new URL(url).hostname, "127.0.0.1");
 mkdirSync(shots, { recursive:true });
 
 (async () => {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["zh","en"], ["light","dark"], [1440,390]);
   const browser = await chromium.launch({channel:"chrome", headless:true});
   try {
-    for (const lang of ["zh", "en"]) for (const theme of ["light", "dark"]) for (const width of [1440,390]) {
+    for (const [lang,theme,width] of cases) {
       const zh = lang === "zh", mobile = width < 768;
       const t = (a,b) => zh ? a : b;
       const context = await browser.newContext({viewport:{width,height:900}, locale:zh?"zh-CN":"en-US", colorScheme:theme, reducedMotion:"reduce", serviceWorkers:"block"});
@@ -42,32 +44,37 @@ mkdirSync(shots, { recursive:true });
         const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
         assert.equal(manifest.name,"派派协作 · PaiCo");
         assert.equal(manifest.short_name,"派派协作");
-        if (!mobile) {
-          const brand = button(page.locator(".rail"),t("派派协作","PaiCo"));
-          assert.ok(await brand.isVisible());
-          assert.ok(await brand.locator("img").evaluate(async image=>{await image.decode();return image.naturalWidth>0;}));
-        }
+        // The Operations overlay ships the same stand-alone SVG; check actual rendered pixels.
+        assert.ok(await page.evaluate(async theme=>{
+          const pixels=async src=>{
+            const img=new Image();img.src=src;await img.decode();
+            const canvas=document.createElement("canvas");canvas.width=canvas.height=64;
+            canvas.getContext("2d").drawImage(img,0,0,64,64);
+            return canvas.toDataURL();
+          };
+          const link=document.querySelector('link[data-app-favicon]');
+          return matchMedia('(prefers-color-scheme: dark)').matches===(theme==="dark") &&
+            link.href.endsWith(`/icon-${theme}.svg`) &&
+            await pixels("favicon.svg")===await pixels(`icon-${theme}.svg`);
+        },theme),"favicon must render the official system appearance");
         const sidebar = page.locator(".context-sidebar:visible");
         if (mobile && !await sidebar.count()) await page.locator(".mobile-list-button").click();
         await sidebar.waitFor();
-        await capture("list");
         await button(page,t("新建派派","New Pai")).click();
-        const create = page.locator("dialog.new-member-modal[open]");
+        const create = page.getByRole("dialog",{name:t("新建派派","New Pai")});
         await create.waitFor();
-        assert.equal(await create.locator("h2").innerText(),t("新建派派","New Pai"));
-        assert.ok(await create.getByLabel(t("派派描述","Pai description")).isVisible());
+        await create.getByLabel(t("派派名称","Pai name")).waitFor();
+        await create.getByLabel(t("你需要它做什么","What do you need it to do?")).waitFor();
         await capture("create",create);
-        await button(create,t("取消","Cancel")).click();
+        await button(create,t("关闭","Close")).click();
         const owner = sidebar.locator(".sidebar-pai-main").filter({hasText:t("开发派派","Dev Pai")});
         assert.equal(await owner.evaluate(el=>el.tagName),"BUTTON");
-        const session = owner.locator("xpath=../..").locator(".session-row").first();
-        await session.click();
+        await owner.click();
         const panel = page.locator(".bot-panel:visible");
         if (!await panel.count()) await button(page,mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details")).click();
         await panel.waitFor();
         assert.equal(await panel.getAttribute("aria-label"),t("派派详情","Pai Details"));
         await button(panel,t("信息","Info")).click();
-        await capture("details",panel);
         await button(panel,t("派派更多操作","More Pai actions")).click();
         await button(page.locator(".agent-menu:visible"),t("删除","Delete")).click();
         const deletion = page.locator("dialog.member-delete-modal[open]");
@@ -87,6 +94,7 @@ mkdirSync(shots, { recursive:true });
         if (!mobile) {
           // Preview-only remote desktop has its own visible About label.
           await page.keyboard.press("Escape");
+          await require("../../shared/browser.cjs").previewDevices(page);
           await button(page.locator(".rail"),t("设备","Devices")).click();
           await page.locator(".device-node-card").filter({hasText:t("研发 Mac","Dev Mac")}).click();
           await button(page,t("设备更多操作","More device actions")).click();
@@ -98,12 +106,11 @@ mkdirSync(shots, { recursive:true });
           const about = demo.locator(".desktop-preview-window");
           await about.waitFor();
           assert.ok((await about.innerText()).includes(t("关于派派协作","About PaiCo")));
-          await capture("desktop-preview");
         }
         assert.deepEqual(errors,[]);
         console.log(`PASS ${lang} ${theme} ${width}`);
       } finally { await context.close(); }
     }
   } finally { await browser.close(); }
-  console.log("PASS: PaiCo / 派派协作, localized Pai creation and details, exact deletion confirmation, 36 Chrome screenshots");
+  console.log("PASS: PaiCo / 派派协作, localized Pai creation and details, exact deletion confirmation");
 })().catch(error=>{console.error(error);process.exitCode=1;});

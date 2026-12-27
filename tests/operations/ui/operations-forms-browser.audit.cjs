@@ -9,9 +9,9 @@ const dist=resolve(__dirname,"../../../apps/web/dist"),out=process.env.SKIFF_QA_
 mkdirSync(out,{recursive:true});
 const results=[];
 
-async function audit(browser,width,height,theme,lang){
+async function audit(browser,scene,width,height,lang,theme){
   const page=await browser.newPage({viewport:{width,height},colorScheme:theme,serviceWorkers:"block",reducedMotion:"reduce"});
-  const t=(zh,en)=>lang==="zh"?zh:en,prefix=["ops",theme,lang,width].join("-");
+  const t=(zh,en)=>lang==="zh"?zh:en,prefix=["ops",scene,theme,lang,width].join("-");
   const loc=s=>page.locator(s);
   const button=(scope,name)=>scope.getByRole("button",{name,exact:true});
   const errors=[],writes=[];
@@ -74,99 +74,105 @@ async function audit(browser,width,height,theme,lang){
   const modal=loc("dialog.ops-modal[open]:visible");
   try {
     await page.goto(origin+"/skiff/operations/?code=sample&state=sample");
-    await loc("tbody [aria-haspopup=menu]").click();
-    await page.getByRole("menuitem",{name:t("禁用账号","Disable account")}).click();
-    await modal.locator("button.danger").click();
-    const verify=loc(".ops-verify");
-    await verify.waitFor();
-    assert.equal(await modal.count(),1);
-    assert.ok((await verify.innerText()).includes(contact));
-    const resend=verify.locator(".text-button"),code=verify.locator("input");
-    assert.ok(await resend.isDisabled());
-    await shot("verify");
-    await code.fill("000000");
-    await verify.locator(".primary").click();
-    await verify.locator("[role=alert]").waitFor();
-    assert.equal(changes,1);
-    await page.clock.fastForward(61000);
-    await code.clear();
-    await shot("verify-retry");
-    await resend.click();
-    await verify.getByText(t("请求频繁，请稍后重试","Too many requests. Try again later.")).waitFor();
-    await resend.click();
-    await page.waitForFunction(()=>document.querySelector(".ops-verify .text-button").textContent.includes("s)"));
-    assert.equal(await code.inputValue(),"");
-    await code.fill("000000");
-    await verify.locator(".primary").click();
-    await closeToast();
-    assert.deepEqual([sends,changes,attempts],[3,2,2]);
-    await panel("skiff-skills-panel");
-    for(const edit of [false,true]){
-      if(edit) await button(page,t("编辑","Edit")).click();
-      else await button(page,t("新建推荐技能","New skill")).click();
-      const editor=loc(".ops-skill-editor");
-      await editor.waitFor();
-      if(!edit){
-        await editor.locator(".form-grid input").first().fill(t("界面验收","UI review"));
-        await editor.locator('[placeholder="skill-name"]').fill("ui-review");
-        await editor.locator(".code-textarea").fill("# Review");
-        await editor.locator(".ops-skill-scroll").evaluate(el=>el.scrollTop=0);
-        await shot("skill");
+    if(scene==="verify"||scene==="all"){
+      await loc("tbody [aria-haspopup=menu]").click();
+      await page.getByRole("menuitem",{name:t("禁用账号","Disable account")}).click();
+      await modal.locator("button.danger").click();
+      const verify=loc(".ops-verify");
+      await verify.waitFor();
+      assert.equal(await modal.count(),1);
+      assert.ok((await verify.innerText()).includes(contact));
+      const resend=verify.locator(".text-button"),code=verify.locator("input");
+      assert.ok(await resend.isDisabled());
+      await shot("verify");
+      await code.fill("000000");
+      await verify.locator(".primary").click();
+      await verify.locator("[role=alert]").waitFor();
+      assert.equal(changes,1);
+      await page.clock.fastForward(61000);
+      await code.clear();
+      await shot("verify-retry");
+      await resend.click();
+      await verify.getByText(t("请求频繁，请稍后重试","Too many requests. Try again later.")).waitFor();
+      await resend.click();
+      await page.waitForFunction(()=>document.querySelector(".ops-verify .text-button").textContent.includes("s)"));
+      assert.equal(await code.inputValue(),"");
+      await code.fill("000000");
+      await verify.locator(".primary").click();
+      await closeToast();
+      assert.deepEqual([sends,changes,attempts],[3,2,2]);
+    }
+    if(scene.startsWith("skill-")||scene==="all"){
+      await panel("skiff-skills-panel");
+      for(const edit of scene==="all"?[false,true]:[scene==="skill-edit"]){
+        if(edit) await button(page,t("编辑","Edit")).click();
+        else await button(page,t("新建推荐技能","New skill")).click();
+        const editor=loc(".ops-skill-editor");
+        await editor.waitFor();
+        if(!edit){
+          await editor.locator(".form-grid input").first().fill(t("界面验收","UI review"));
+          await editor.locator('[placeholder="skill-name"]').fill("ui-review");
+          await editor.locator(".code-textarea").fill("# Review");
+          await editor.locator(".ops-skill-scroll").evaluate(el=>el.scrollTop=0);
+          await shot("skill");
+        }
+        await editor.locator(".task-filters button").last().click();
+        await button(editor,t("新增文件","Add file")).click();
+        const path=editor.locator(".ops-file-editor input");
+        await path.waitFor();
+        assert.ok(await path.evaluate(el=>el===document.activeElement));
+        await path.fill("references/guide.md");
+        await editor.locator(".code-textarea").fill(t("检查浅色、深色主题和常用屏幕尺寸。","Check both themes and common screen sizes."));
+        const gap=await editor.evaluate(el=>{
+          const footer=el.querySelector("footer").getBoundingClientRect();
+          const content=el.querySelector(".code-textarea").getBoundingClientRect();
+          const path=el.querySelector(".ops-file-editor input").getBoundingClientRect();
+          const body=el.querySelector(".ops-skill-scroll");
+          if(body.scrollWidth>body.clientWidth || body.parentElement.scrollWidth>body.parentElement.clientWidth) return -1;
+          const scroll=body.getBoundingClientRect();
+          return Math.round(Math.min(footer.top-content.bottom,scroll.bottom-content.bottom,path.top-scroll.top,innerHeight-footer.bottom));
+        });
+        assert.ok(gap>=0,String(gap));
+        result[edit?"editGap":"newGap"]=gap;
+        await shot(edit?"skill-edit-file":"skill-new-file");
+        await editor.locator(".task-filters button").first().click();
+        await editor.locator(".modal-footer .primary").click();
+        await closeToast();
+        const saved=writes.at(-1);
+        assert.equal(saved.files.length,1);
+        assert.equal(saved.files[0].path,"references/guide.md");
+        assert.equal(saved.content,edit?skill.content:"# Review");
       }
-      await editor.locator(".task-filters button").last().click();
-      await button(editor,t("新增文件","Add file")).click();
-      const path=editor.locator(".ops-file-editor input");
-      await path.waitFor();
-      assert.ok(await path.evaluate(el=>el===document.activeElement));
-      await path.fill("references/guide.md");
-      await editor.locator(".code-textarea").fill(t("检查浅色、深色主题和常用屏幕尺寸。","Check both themes and common screen sizes."));
-      const gap=await editor.evaluate(el=>{
-        const footer=el.querySelector("footer").getBoundingClientRect();
-        const content=el.querySelector(".code-textarea").getBoundingClientRect();
-        const path=el.querySelector(".ops-file-editor input").getBoundingClientRect();
-        const body=el.querySelector(".ops-skill-scroll");
-        if(body.scrollWidth>body.clientWidth || body.parentElement.scrollWidth>body.parentElement.clientWidth) return -1;
-        const scroll=body.getBoundingClientRect();
-        return Math.round(Math.min(footer.top-content.bottom,scroll.bottom-content.bottom,path.top-scroll.top,innerHeight-footer.bottom));
-      });
-      assert.ok(gap>=0,String(gap));
-      result[edit?"editGap":"newGap"]=gap;
-      await shot(edit?"skill-edit-file":"skill-new-file");
-      await editor.locator(".task-filters button").first().click();
-      await editor.locator(".modal-footer .primary").click();
+    }
+    if(scene==="push"||scene==="all"){
+      await panel("push-panel");
+      await button(page,t("配置","Configure")).first().click();
+      const switchTo=env=>button(modal,env).click();
+      const field=name=>modal.locator('[name="'+name+'"]');
+      await field("key_id").waitFor();
+      assert.ok(!await field("sandbox_key_id").isVisible());
+      await shot("production");
+      await switchTo(t("沙箱环境","Sandbox"));
+      assert.ok(!await field("key_id").isVisible());
+      await shot("sandbox");
+      // Use distinct disposable strings only after capturing empty credential fields.
+      await field("sandbox_key_id").fill("second");
+      await field("sandbox_private_key_p8").fill("sample B");
+      await switchTo(t("生产环境","Production"));
+      await field("key_id").fill("first");
+      await field("private_key_p8").fill("sample A");
+      await switchTo(t("沙箱环境","Sandbox"));
+      assert.equal(await field("sandbox_key_id").inputValue(),"second");
+      await modal.locator(".modal-footer .primary").click();
       await closeToast();
       const saved=writes.at(-1);
-      assert.equal(saved.files.length,1);
-      assert.equal(saved.files[0].path,"references/guide.md");
-      assert.equal(saved.content,edit?skill.content:"# Review");
+      assert.equal(saved.environment,"sandbox");
+      assert.equal(saved.public_config.other,"keep");
+      assert.equal(saved.public_config.key_id,"first");
+      assert.equal(saved.public_config.sandbox_key_id,"second");
+      assert.equal(saved.credentials.private_key_p8,"sample A");
+      assert.equal(saved.credentials.sandbox_private_key_p8,"sample B");
     }
-    await panel("push-panel");
-    await button(page,t("配置","Configure")).first().click();
-    const switchTo=env=>button(modal,env).click();
-    const field=name=>modal.locator('[name="'+name+'"]');
-    await field("key_id").waitFor();
-    assert.ok(!await field("sandbox_key_id").isVisible());
-    await shot("production");
-    await switchTo(t("沙箱环境","Sandbox"));
-    assert.ok(!await field("key_id").isVisible());
-    await shot("sandbox");
-    // Use distinct disposable strings only after capturing empty credential fields.
-    await field("sandbox_key_id").fill("second");
-    await field("sandbox_private_key_p8").fill("sample B");
-    await switchTo(t("生产环境","Production"));
-    await field("key_id").fill("first");
-    await field("private_key_p8").fill("sample A");
-    await switchTo(t("沙箱环境","Sandbox"));
-    assert.equal(await field("sandbox_key_id").inputValue(),"second");
-    await modal.locator(".modal-footer .primary").click();
-    await closeToast();
-    const saved=writes.at(-1);
-    assert.equal(saved.environment,"sandbox");
-    assert.equal(saved.public_config.other,"keep");
-    assert.equal(saved.public_config.key_id,"first");
-    assert.equal(saved.public_config.sandbox_key_id,"second");
-    assert.equal(saved.credentials.private_key_p8,"sample A");
-    assert.equal(saved.credentials.sandbox_private_key_p8,"sample B");
     assert.deepEqual(errors,[]);
     results.push({...result,changes,sends,attempts});
     console.log("PASS",prefix);
@@ -174,10 +180,13 @@ async function audit(browser,width,height,theme,lang){
 }
 
 (async()=>{
+  const {selectMatrix}=require("../../shared/browser.cjs");
+  // A full audit reuses the signed-in page for all four form paths.
+  const scenes=process.env.SKIFF_QA_CASE==="all"?["all"]:["verify","skill-new","skill-edit","push"];
+  const cases=selectMatrix(scenes,[[1440,900,"zh"],[1280,800,"en"],[390,844,"zh"],[390,844,"en"]],["light","dark"]);
   const browser=await chromium.launch({channel:"chrome"});
   try{
-    for(const [width,height,lang] of [[1440,900,"zh"],[1280,800,"en"],[390,844,"zh"],[390,844,"en"]])
-      for(const theme of ["light","dark"])await audit(browser,width,height,theme,lang);
+    for(const row of cases) await audit(browser,...row);
   }finally{
     writeFileSync(join(out,"operations.json"),JSON.stringify(results,null,2));
     await browser.close();

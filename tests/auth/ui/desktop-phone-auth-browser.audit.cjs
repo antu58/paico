@@ -74,6 +74,8 @@ async function handle(request, response) {
     assert.equal(request.headers.authorization, "Bearer loopback-account");
     return json(response, profile);
   }
+  if (path === "/identity-api/api/me/personal-access-tokens" && request.method === "GET")
+    return json(response, {personal_access_tokens: []});
   const contacts = "/identity-api/api/me/contact-changes";
   if (path.startsWith(contacts)) {
     assert.equal(request.headers.authorization, "Bearer loopback-account");
@@ -129,7 +131,8 @@ async function capture(page, name, surface) {
     const bounds = await page.evaluate(() => ({width: innerWidth, height: innerHeight}));
     assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= bounds.width + 1 && box.y + box.height <= bounds.height + 1);
   }
-  await page.screenshot({path: join(shots, name + ".png"), animations: "disabled"});
+  if (process.env.SKIFF_QA_CASE === "all" || /-(bind|saved)$/.test(name))
+    await page.screenshot({path: join(shots, name + ".png"), animations: "disabled"});
 }
 
 async function chooseUK(page, screenshot) {
@@ -184,7 +187,10 @@ async function audit(page, name, wide, loginPhone) {
 
   for (const target of [international, mainland]) {
     const label = target === international ? /^(绑定|Link)$/ : /^(更换|Change)$/;
-    await center.locator(".account-detail-row").filter({hasText: /手机号|Phone/}).getByRole("button", {name: label}).click();
+    const contact = center.locator(".account-contact").filter({hasText: /手机号|Phone/});
+    const toggle = contact.locator(".account-contact-toggle");
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+    await contact.getByRole("button", {name: label}).click();
     const change = page.getByRole("dialog", {name: /^(绑定手机号|Link Phone|更换手机号|Change Phone)$/});
     assert.equal(await phoneField(change).count(), 0);
     await change.getByRole("button", {name: sendCode}).click();
@@ -215,7 +221,7 @@ async function audit(page, name, wide, loginPhone) {
     await codeField(change).fill(code);
     await doubleClick(confirm);
     await change.waitFor({state: "hidden"});
-    await center.locator(".account-detail-row").filter({hasText: target}).waitFor();
+    await contact.locator(".profile-contact-value").filter({hasText: target}).waitFor();
     if (target === mainland) {
       await page.getByRole("status").filter({hasText: /^(已保存|Saved)$/}).waitFor();
       await capture(page, name + "-saved", center);
@@ -232,14 +238,22 @@ function preferences({theme, lang}) {
 }
 
 (async () => {
+  const {selectCases} = require("../../shared/browser.cjs");
+  const cases = selectCases([
+    ["chrome","light","en",1440], ["chrome","dark","zh",1440],
+    ["chrome","light","zh",375], ["chrome","dark","en",375],
+    ["electron","dark","en"], ["electron","light","zh"]
+  ]);
   let browser;
   shots = process.env.SKIFF_QA_DIR;
   await mkdir(shots, {recursive: true});
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const origin = "http://127.0.0.1:" + server.address().port;
-    browser = await chromium.launch({channel: "chrome", headless: true});
-    for (const [theme, lang, width, height] of [["light","en",1440,900], ["dark","zh",1440,900], ["light","zh",375,740], ["dark","en",375,740]]) {
+    for (const [platform, theme, lang, width] of cases) {
+      if (platform !== "chrome") continue;
+      browser ??= await chromium.launch({channel: "chrome", headless: true});
+      const height = width === 375 ? 740 : 900;
       const context = await browser.newContext({viewport: {width, height}, serviceWorkers: "block"});
       await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
       await context.addInitScript(preferences, {theme, lang});
@@ -248,7 +262,8 @@ function preferences({theme, lang}) {
       await audit(page, `chrome-${theme}-${lang}-${width}`, width >= 768, lang === "zh" ? mainland : international);
       await context.close();
     }
-    for (const [theme, lang] of [["dark","en"], ["light","zh"]]) {
+    for (const [platform, theme, lang] of cases) {
+      if (platform !== "electron") continue;
       const {userData, cleanup} = resolveDesktopTestUserData();
       let electron;
       try {

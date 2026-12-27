@@ -77,7 +77,7 @@ async function check(page,profile) {
     assert.equal(await paste("image"),true);
     await page.waitForFunction(()=>document.querySelector(".draft-attachment img")?.naturalWidth>0);
   }
-  await snap("before");
+  if(surfaces.length>1)await snap("before");
   assert.equal(await paste("files"),true);
   await cards.nth(1).waitFor();
   assert.deepEqual(await cards.locator("strong").allTextContents(),names);
@@ -92,7 +92,7 @@ async function check(page,profile) {
   await snap("after");
   await cards.last().locator("button").click();
   assert.equal(await cards.count(),1);
-  await snap("removed");
+  if(surfaces.length>1)await snap("removed");
   assert.equal(await paste("invalid"),true);
   await page.locator(".toast [role=alert]").waitFor();
   assert.equal(await cards.count(),1);
@@ -110,16 +110,20 @@ async function check(page,profile) {
   console.log("PASS",desktop?"Electron":"Chrome",theme,lang);
 }
 
+const surfaces=require("../../shared/browser.cjs").selectCases(["chrome","electron"],name=>name);
 async function run() {
-  const chrome=await chromium.launch({channel:"chrome"});
-  try {await check(await chrome.newPage({viewport:{width:1260,height:800}}));}
-  finally {await chrome.close();}
+  if(surfaces.includes("chrome")){
+    const chrome=await chromium.launch({channel:"chrome"});
+    try {await check(await chrome.newPage({viewport:{width:1260,height:800}}));}
+    finally {await chrome.close();}
+  }
+  if(!surfaces.includes("electron"))return;
   const profile=resolveDesktopTestUserData();
   let app;
   try {
     app=await _electron.launch({
       executablePath:require("../../../apps/desktop/node_modules/electron"),
-      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData],
+      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain"],
       env:{...process.env,SKIFF_WEB_URL:url.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},
     });
     await assertDesktopUserData(app,profile.userData);

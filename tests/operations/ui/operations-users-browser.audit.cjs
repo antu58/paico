@@ -1,6 +1,6 @@
 // Run against the public build and a test-only entry. No server, real session or live requests.
 const assert = require("node:assert/strict");
-const {mkdirSync} = require("node:fs");
+const {mkdirSync, mkdtempSync, readFileSync, rmSync} = require("node:fs");
 const {join, resolve} = require("node:path");
 const {chromium} = require("playwright");
 const web = resolve(__dirname, "../../../apps/web");
@@ -8,9 +8,8 @@ const out = process.env.SKIFF_QA_DIR;
 const origin = "https://ops.example.test";
 mkdirSync(out, {recursive:true});
 
-async function fixtureBuild() {
+async function fixtureBuild(dir) {
   const {build} = await import(require.resolve("vite", {paths:[web]}));
-  const dir = join(out, "../fixture");
   await build({root:web, base:"/skiff/", logLevel:"error", build:{outDir:dir, copyPublicDir:false},
     plugins:[{name:"fixture", enforce:"pre", load(id) {
       if (id === join(web,"src/main.tsx")) return `
@@ -37,7 +36,6 @@ async function fixtureBuild() {
         createRoot(document.getElementById("root")).render(<IdentityPage extensions={{sync,registered}} login={false}/>);
       `;
     }}]});
-  return dir;
 }
 
 async function audit(browser, dir, width, lang, theme, extended, desktop=false) {
@@ -88,7 +86,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
   const shot = async name=>{
     assert.ok(await page.evaluate(()=>[...document.querySelectorAll("main,nav,.ops-table,dialog,.popover")].every(el=>
       el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)));
-    if(name==="menu" || (name==="confirm" ? theme==="light" : extended)) {
+    if(name==="menu" || (name==="confirm" ? theme==="light" : extended && process.env.SKIFF_QA_CASE==="all")) {
       await page.mouse.move(0,0);
       await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
     }
@@ -141,12 +139,12 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
       assert.equal(await menu.count(),0);
       await page.evaluate(()=>window.grant(false));
       await loc("[data-subject]").waitFor({state:"detached"});
-      assert.ok(await more.evaluate(el=>el===document.activeElement));
+      await more.and(loc(":focus")).waitFor({timeout:2000});
       await page.evaluate(()=>window.grant(true));
       await more.click();
     }
     await key("Escape");
-    assert.ok(await more.evaluate(el=>el===document.activeElement));
+    await more.and(loc(":focus")).waitFor({timeout:2000});
     await key("Enter");
     await key("Enter");
     const modal=loc("dialog[open]");
@@ -156,13 +154,13 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
     await key("Escape");
     await modal.waitFor({state:"detached"});
     assert.equal(writes.length,0);
-    assert.ok(await more.evaluate(el=>el===document.activeElement));
+    await more.and(loc(":focus")).waitFor({timeout:2000});
     for(const success of [false,true]) {
       await more.click();
       await menu.getByRole("menuitem").first().click();
       await modal.locator(".danger").click();
       await modal.waitFor({state:"detached"});
-      assert.ok(await more.evaluate(el=>el===document.activeElement));
+      await more.and(loc(":focus")).waitFor({timeout:2000});
       assert.equal(await row.locator("td").nth(2).innerText(),success?(zh?"用户":"User"):(zh?"管理员":"Administrator"));
       if(!success) {
         await loc("[role=alert]").first().waitFor();
@@ -195,14 +193,28 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
 }
 
 (async()=>{
-  const fixture = await fixtureBuild();
-  const browser = await chromium.launch({channel:"chrome"});
+  const {selectCases} = require("../../shared/browser.cjs");
+  const rows = [[1280,"light","en"]];
+  for (const width of [1560,375]) for (const theme of ["light","dark"])
+    for (const lang of ["zh","en"]) rows.push([width,theme,lang]);
+  const cases = selectCases(rows);
+  const extended = ([width,theme,lang]) => width !== 1280 && (theme==="light")===(lang==="zh");
+  const dist = join(web,"dist");
+  if (cases.some(row=>row[0]!==1280 && !extended(row)))
+    assert(readFileSync(join(dist,"index.html"),"utf8").includes('src="/skiff/assets/'), "Expected VITE_BASE_PATH=/skiff/ public build");
+  const fixture = cases.some(row => row[0]===1280 || extended(row)) && mkdtempSync(join(out,"../fixture-"));
+  let browser;
   try {
+    if (fixture) await fixtureBuild(fixture);
+    browser = await chromium.launch({channel:"chrome"});
     console.log(browser.version());
-    await audit(browser,fixture,1280,"en","light",false,true);
-    for(const width of [1560,375]) for(const theme of ["light","dark"]) for(const lang of ["zh","en"]) {
-      const extended = (theme==="light")===(lang==="zh");
-      await audit(browser,extended?fixture:join(web,"dist"),width,lang,theme,extended);
+    for (const row of cases) {
+      const [width,theme,lang] = row;
+      const desktop = width===1280;
+      await audit(browser,desktop || extended(row) ? fixture : dist,width,lang,theme,extended(row),desktop);
     }
-  } finally { await browser.close(); }
+  } finally {
+    try { await browser?.close(); }
+    finally { if (fixture) rmSync(fixture, {recursive:true,force:true}); }
+  }
 })().catch(error=>{ console.error(error); process.exitCode=1; });

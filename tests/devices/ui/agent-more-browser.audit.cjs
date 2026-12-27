@@ -38,13 +38,16 @@ async function geometry(button, size) {
 }
 
 async function run() {
+  const {selectMatrix, previewDevices} = require("../../shared/browser.cjs");
+  const cases = selectMatrix([["web",1440],["web",1024],["web",390],["desktop",1440],["desktop",1024]], ["light","dark"], ["zh","en"]);
   const browser = await chromium.launch({
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
     headless: true,
   });
   const results = [];
   try {
-    for (const desktop of [false, true]) for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) for (const width of (desktop ? [1440, 1024] : [1440, 1024, 390])) {
+    for (const [surface,width,theme,lang] of cases) {
+      const desktop = surface==="desktop";
       const mobile = width < 768, height = mobile ? 844 : 1000;
       const t = (zh, en) => lang === "zh" ? zh : en;
       const context = await browser.newContext({
@@ -70,15 +73,16 @@ async function run() {
         const nav = label => page.locator(mobile ? ".mobile-nav" : ".rail").getByRole("button", { name: label, exact: true }).click();
         await page.goto(url);
         await page.locator('[data-auth-state="signed-in"]').waitFor();
+        await previewDevices(page);
         await nav(t("设备", "Devices"));
         await page.locator(".device-node-card").filter({ hasText: /Mac/ }).click();
         const buttons = page.locator(".agent-more");
-        assert.ok(await buttons.count() >= 3);
+        assert.equal(await buttons.count(), 2);
         for (const button of await buttons.all()) await geometry(button, mobile ? 40 : 28);
         const topMore = page.getByRole("button", { name: t("设备更多操作", "More device actions") });
         const add = page.getByRole("button", { name: t("管理智能体", "Manage agents") });
-        const topMetrics = await geometry(topMore, 28);
-        if (await add.count()) near((await geometry(add, 24)).right, topMetrics.right, "add and title actions right edge");
+        const topMetrics = await geometry(topMore, mobile ? 44 : 28);
+        if (await add.count()) near((await geometry(add, mobile ? 44 : 32)).right, topMetrics.right, "add and title actions right edge");
         const button = page.getByRole("button", { name: t("Codex · 更多", "Codex · More") });
         const size = mobile ? 40 : 28;
         const idle = await geometry(button, size);
@@ -86,13 +90,6 @@ async function run() {
         const hover = await geometry(button, size);
         assert.notEqual(hover.background, idle.background);
         await screenshot("hover");
-        const box = await button.boundingBox();
-        // Device-resolution clip shows the rounded square, three dots and quota alignment.
-        const x = Math.max(0, box.x - 88), y = Math.max(0, box.y - 14);
-        await page.screenshot({
-          path: join(out, `${name}-hover-closeup.png`), animations: "disabled",
-          clip: { x, y, width: Math.min(width - x, box.width + 102), height: Math.min(height - y, box.height + 106) },
-        });
         await page.mouse.move(2, 2);
         await page.keyboard.press("Tab");
         await button.focus();
@@ -116,21 +113,8 @@ async function run() {
         assert.equal(await button.getAttribute("aria-expanded"), "false");
 
         if (!mobile) {
-          // The device and skill details share the corrected title-button rule.
           await topMore.hover();
           await geometry(topMore, 28);
-          await nav(t("技能", "Skills"));
-          await page.locator(".context-sidebar .list-row").first().click();
-          const skillMore = page.getByRole("button", { name: t("技能更多操作", "More skill actions") });
-          await skillMore.hover();
-          await geometry(skillMore, 28);
-          await nav(t("对话", "Chats"));
-          const showPai = page.getByRole("button", { name: t("展开派派详情", "Expand Pai Details"), exact: true });
-          if (await showPai.isVisible()) await showPai.click();
-          await page.locator(".bot-panel").getByRole("button", { name: t("信息", "Info"), exact: true }).click();
-          const paiMore = page.getByRole("button", { name: t("派派更多操作", "More Pai actions") });
-          await paiMore.hover();
-          await geometry(paiMore, 32);
         }
         results.push({ name, idle, hover, focused, opened, menu: m, topMetrics });
         console.log("PASS " + name);

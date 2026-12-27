@@ -11,9 +11,11 @@ const executablePath=process.env.CHROME_PATH;
 mkdirSync(out,{recursive:true});
 
 async function run(){
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["light","dark"], ["zh","en"], [1440,390]);
   const browser=await chromium.launch({channel:"chrome",executablePath,headless:true});
   try{
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
+    for (const [theme,lang,width] of cases) {
       const height=width===390?844:900;
       const context=await browser.newContext({viewport:{width,height},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US"});
       try{

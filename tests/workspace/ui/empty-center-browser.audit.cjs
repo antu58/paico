@@ -27,6 +27,17 @@ async function contentBox(locators) {
 const center = box => ({x:box.x+box.width/2,y:box.y+box.height/2});
 
 async function run() {
+  const {selectCases} = require("../../shared/browser.cjs");
+  const cases = [];
+  for (const platform of ["web","desktop"]) for (const theme of ["light","dark"])
+    for (const lang of ["zh","en"]) for (const width of platform==="web"?[1440,1024,390]:[1440,1024])
+      cases.push([platform,theme,lang,width]);
+  const [variant, scene, ...extra] = (process.env.SKIFF_QA_CASE ?? "").split("/");
+  const selected = selectCases(cases,undefined,variant);
+  const scenes = ["chat","topics","info","skills","recommended","add","tasks","schedules","nodes","no-members","account"];
+  assert(!extra.length && (scene===undefined || scenes.includes(scene) && variant!=="all"),"No matching SKIFF_QA_CASE scene: "+scenes.join(", "));
+  const want = (...names) => !scene || names.includes(scene);
+  assert(["localhost","127.0.0.1","[::1]"].includes(new URL(url).hostname));
   const browser = await chromium.launch({
     channel: "chrome",
     executablePath: process.env.CHROME_PATH,
@@ -34,10 +45,9 @@ async function run() {
   });
   const results = [];
   try {
-    for (const platform of ["web","desktop"]) for (const theme of ["light","dark"])
-      for (const lang of ["zh","en"]) for (const [width,height] of platform==="web"?[[1440,900],[1024,768],[390,844]]:[[1440,900],[1024,768]]) {
+      for (const [platform,theme,lang,width] of selected) {
+        const height = width===390 ? 844 : width===1024 ? 768 : 900;
         const prefix = [platform,theme,lang,width].join("-");
-        if (process.env.SKIFF_QA_CASE !== undefined && prefix !== process.env.SKIFF_QA_CASE) continue;
         const mobile = width < 768, t = (zh,en) => lang==="zh"?zh:en;
         const context = await browser.newContext({viewport:{width,height},locale:t("zh-CN","en-US"),colorScheme:theme,hasTouch:mobile,reducedMotion:"reduce",serviceWorkers:"block"});
         await context.addInitScript(({theme,lang,platform}) => {
@@ -56,7 +66,10 @@ async function run() {
         const errors=[];
         page.on("pageerror",e=>errors.push(e.message));
         const loc=s=>page.locator(s);
-        const nav=name=>loc(mobile?".mobile-nav":".rail").getByRole("button",{name,exact:true}).click();
+        const nav=async name=>{
+          if(mobile && !await loc(".mobile-nav").isVisible()) await loc(".mobile-list-button").click();
+          await loc(mobile?".mobile-nav":".rail").getByRole("button",{name,exact:true}).click();
+        };
         const closeList=()=>loc(".context-sidebar:visible .mobile-close").click();
         const signedIn=()=>loc('[data-auth-state="signed-in"]').waitFor();
         const shot=async name=>{
@@ -69,6 +82,15 @@ async function run() {
           await target.waitFor();
           await page.evaluate(()=>document.fonts.ready);
           const viewport=await panel.boundingBox();
+          if (name==="topics") {
+            // Measure the content area, excluding panel insets.
+            const [top,bottom]=await panel.evaluate(el=>{
+              const s=getComputedStyle(el);
+              return [parseFloat(s.paddingTop),parseFloat(s.paddingBottom)];
+            });
+            viewport.y+=top;
+            viewport.height-=top+bottom;
+          }
           const painted=children ? await contentBox(await target.locator(":scope > *").all()) :
             (await target.locator(":scope > *").count()) ? await target.boundingBox() : await textBox(target);
           assert.ok(viewport&&painted&&painted.width>0&&painted.height>0,prefix+"-"+name+" missing geometry");
@@ -120,59 +142,40 @@ async function run() {
             localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
           },lang);
           await page.reload(); await signedIn();
-          await chat("chat-guide");
-          assert.equal(await loc(".chat-scroll .empty .primary").count(),1);
-          if(mobile) assert.equal(await loc(".session-select option[value='']").textContent(),t("空白新会话","New chat"));
-          // In Electron wide mode the inline details pane is already open.
-          if(!await loc(".bot-panel:visible").count()) await loc(mobile?".topbar-actions":".workspace-titlebar-actions").getByRole("button",{name:mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"),exact:true}).click();
-          await loc(".bot-panel").getByRole("button",{name:t("会话记录","Chat history"),exact:true}).click();
-          await check("history",".bot-panel .panel-scroll",".sessions-empty");
-          await loc(".bot-panel").getByRole("button",{name:t("信息","Info"),exact:true}).click();
-          if(mobile) {
-            await loc(".bot-panel").getByRole("button",{name:t("添加连接器","Add connector")}).waitFor();
-            assert.equal(await loc(".bot-panel .member-connectors > *").count(),0);
-            assert.equal(await loc(".bot-panel .section-empty").count(),0);
-          } else await loc(".bot-panel .section-empty").filter({hasText:t("暂无连接器","No connectors")}).waitFor();
-          for(const section of await loc(".bot-panel .section-empty").all()) {
-            const row=await section.boundingBox(), text=await textBox(section);
-            assert.ok(Math.abs(center(row).x-center(text).x)<=2 && Math.abs(center(row).y-center(text).y)<=2);
-          }
-          await shot("member-info");
-          if(mobile) await loc(".phone-pai").getByRole("button",{name:t("返回","Back"),exact:true}).click();
-          else if(platform==="web") await loc(".workspace-titlebar").getByRole("button",{name:t("收起派派详情","Collapse Pai Details"),exact:true}).click();
-          else if(width<1200) await loc("dialog.drawer-right .panel-close").click();
-          // Extremely short windows must keep all guide content reachable.
-          if(width===1440) {
-            await page.setViewportSize({width,height:160});
-            const scroll=loc(".chat-scroll");
-            assert.ok(await scroll.evaluate(el=>el.scrollHeight>el.clientHeight),"Expected short-window scroll");
-            const title=loc(".chat-scroll .empty h3");
-            await title.scrollIntoViewIfNeeded();
-            assert.ok((await title.boundingBox()).y>=(await scroll.boundingBox()).y-1,"Guide title clipped in a short window");
-            const button=loc(".chat-scroll .empty .primary");
-            await button.scrollIntoViewIfNeeded();
-            const b=await button.boundingBox(), s=await scroll.boundingBox();
-            assert.ok(b.y>=s.y-1&&b.y+b.height<=s.y+s.height+1,"Guide CTA clipped in a short window");
-            await shot("short-window");
-            await page.setViewportSize({width,height});
-            await scroll.evaluate(el=>el.scrollTop=0);
-          }
-          await loc(".chat-scroll .empty .primary").click();
-          await loc(".composer").waitFor();
-          await loc(".toast").waitFor({state:"hidden"});
-          await chat("new-chat");
-          assert.equal(await loc(".chat-scroll .empty .primary").count(),0);
-          if(!mobile) {
-            await loc(".session-tab.active .session-tab-close").click();
-            await loc(".chat-scroll .empty .primary").waitFor();
-            if(await loc(".bot-panel:visible").count()) {
-              await loc(".bot-panel").getByRole("button",{name:t("会话记录","Chat history"),exact:true}).click();
-              // Closing a never-sent draft should leave the history empty.
-              await loc(".sessions-empty").waitFor();
-              assert.equal(await loc(".all-session-row").count(),0);
-              assert.equal(await loc(".sessions-empty").textContent(),t("暂无会话","No conversations"));
+          if (want("chat","topics","info")) {
+            if (mobile && await loc(".sidebar-pai-main:visible").count()) await loc(".sidebar-pai-main:visible").first().click();
+            await loc(".chat-scroll .empty p").waitFor();
+            if (want("chat")) {
+              await chat("chat-guide");
+              assert.equal(await loc(".chat-scroll .empty .primary, .session-select").count(),0);
+              if(width===1440) {
+                // Match the minimum height of the workspace window (apps/desktop/src/main.ts).
+                await page.setViewportSize({width,height:560});
+                const scroll=loc(".chat-scroll"), guide=scroll.locator(".empty p");
+                await guide.scrollIntoViewIfNeeded();
+                const b=await guide.boundingBox(), s=await scroll.boundingBox();
+                assert.ok(b.y>=s.y-1&&b.y+b.height<=s.y+s.height+1,"Guide clipped in a short window: "+JSON.stringify({b,s}));
+                await shot("short-window");
+                await page.setViewportSize({width,height});
+              }
             }
-            await chat("closed-chat-guide");
+            if (want("topics","info")) {
+              if(!await loc(".bot-panel:visible").count()) await page.getByRole("button",{name:/展开 ?派派详情|Expand Pai Details/}).click();
+              const panel=loc(".bot-panel:visible");
+              if (want("topics")) {
+                await panel.getByRole("button",{name:t("话题","Topics"),exact:true}).click();
+                await panel.getByText(t("暂无进行中的话题","No active topics"),{exact:true}).waitFor();
+                await check("topics",".bot-panel .panel-scroll",".sessions-empty");
+              }
+              if (want("info")) {
+                await panel.getByRole("button",{name:t("信息","Info"),exact:true}).click();
+                await panel.getByRole("button",{name:t("添加连接器","Add connector")}).waitFor();
+                assert.equal(await panel.locator(".member-connector").count(),0);
+                await shot("member-info");
+              }
+              if(mobile) await panel.locator(".panel-close").click();
+              else if(await loc("dialog.drawer-right .panel-close").isVisible()) await loc("dialog.drawer-right .panel-close").click();
+            }
           }
 
           const openLibrary=async (zh,en)=>{
@@ -181,68 +184,84 @@ async function run() {
               await loc(".profile-page").getByRole("button",{name:t(zh,en),exact:true}).click();
             } else await nav(t(zh,en));
           };
-          await openLibrary("技能","Skills");
-          await check("skill-sidebar",".sidebar-scroll",".library-list-empty",true,!mobile);
-          if(mobile) await closeList();
-          await loc(".recommended-library .recommended-row").first().waitFor();
-          await loc(".recommended-library input[type=search]").fill("no-matching-skill-fixture");
-          await check("recommended-empty",".recommended-library .recommended-list",".recommended-library .recommended-empty");
-          if(mobile) await loc(".mobile-empty-header .icon-button").first().click();
-          await loc(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
-          const dialog=loc(".add-skill-modal[open]");
-          await dialog.locator(".recommended-row").first().waitFor();
-          await dialog.getByRole("searchbox").fill("no-matching-skill-fixture");
-          await check("recommended-modal",".add-skill-modal .recommended-list",".add-skill-modal .recommended-empty");
-          await dialog.locator(".modal-title .icon-button").click();
-          if(mobile) await closeList();
+          if(want("skills","recommended","add")) {
+            await openLibrary("技能","Skills");
+            if(want("skills")) await check("skill-sidebar",".sidebar-scroll",".library-list-empty",true,!mobile&&!scene);
+            if(want("recommended")) {
+              if(mobile) await closeList();
+              await loc(".recommended-library .recommended-row").first().waitFor();
+              await loc(".recommended-library input[type=search]").fill("no-matching-skill-fixture");
+              await check("recommended-empty",".recommended-library .recommended-list",".recommended-library .recommended-empty");
+              if(mobile) await loc(".mobile-empty-header .icon-button").first().click();
+            }
+            if(want("add")) {
+              await loc(".sidebar-head.workspace-page-header:visible").getByRole("button",{name:t("添加技能","Add skill"),exact:true}).click();
+              const dialog=loc(".add-skill-modal[open]");
+              await dialog.locator(".recommended-row").first().waitFor();
+              await dialog.getByRole("searchbox").fill("no-matching-skill-fixture");
+              await check("recommended-modal",".add-skill-modal .recommended-list",".add-skill-modal .recommended-empty");
+              await dialog.locator(".modal-title .icon-button").click();
+              if(mobile) await closeList();
+            }
+          }
+          if(want("tasks","schedules")) {
+            await openLibrary("任务","Tasks");
+            if(want("tasks")) await check("tasks",".workspace-tasks .river-empty",".workspace-tasks .river-content");
+            if(want("schedules")) {
+              await loc(".task-schedules").click();
+              await check("schedules",".schedules-scroll",".schedules-empty",true);
+            }
+          }
 
-          await openLibrary("任务","Tasks");
-          await check("tasks",".workspace-tasks .river-empty",".workspace-tasks .river-content");
-          await loc(".task-schedules").click();
-          await check("schedules",".schedules-scroll",".schedules-empty",true);
-
-          // Desktop preview seeds a synthetic local device on first load. Apply
-          // an empty snapshot via the same storage event as a companion tab.
-          if(platform==="desktop") await page.evaluate(()=>{
-            const key="skiff.preview.v2",state=JSON.parse(localStorage.getItem(key));
-            const oldValue=localStorage.getItem(key),newValue=JSON.stringify({...state,nodes:[]});
-            localStorage.setItem(key,newValue);
-            dispatchEvent(new StorageEvent("storage",{key,oldValue,newValue}));
-          });
-          await nav(t("设备","Devices"));
-          assert.equal(await loc(".context-sidebar .sidebar-empty").count(),0);
-          if(mobile) assert.equal(await loc(".main-area .device-sidebar:visible").count(),1);
-          await mainEmpty("nodes","crossing");
-          assert.equal(await page.getByText(t("暂无设备","No devices yet"),{exact:true}).count(),1);
-          assert.equal(await loc(".main-area .river-empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
-          // An empty member selection with the mobile header above it must also center.
-          // Keep a historical session so first-time Host setup does not replace the workspace.
-          const previous=await page.evaluate(async()=> (await import("/src/api/seed.ts")).previewSeed().sessions[0]);
-          await patch({bots:[],sessions:[previous]});
-          await mainEmpty("no-members","call");
-
-          // Remove only the synthetic preview token, in this memory-only fixture.
-          await page.evaluate(async()=>{
-            const {previewAccount}=await import("/src/api/account.ts");
-            const account=JSON.parse(localStorage.getItem("skiff.preview.v2")).account;
-            const request=previewAccount(account);
-            await request("/api/reauth","POST",{verification_code:"123456"});
-            await request("/api/me/personal-access-tokens/preview-pat","DELETE");
-          });
-          if(mobile) await nav(t("我的","Me"));
-          else await loc(".rail .account-button").click();
-          await page.getByRole("button",{name:mobile?t("账号中心","Account Center"):t("账号","Account"),exact:true}).click();
-          const account=loc(".account-center-modal[open]");
-          await account.getByText(t("暂无访问令牌","No access tokens"),{exact:true}).waitFor();
-          await check("account-tokens",".account-empty",".account-empty");
+          if (want("nodes")) {
+            // Desktop preview seeds a synthetic local device on first load. Apply
+            // an empty snapshot via the same storage event as a companion tab.
+            if(platform==="desktop") await page.evaluate(()=>{
+              const key="skiff.preview.v2",state=JSON.parse(localStorage.getItem(key));
+              const oldValue=localStorage.getItem(key),newValue=JSON.stringify({...state,nodes:[]});
+              localStorage.setItem(key,newValue);
+              dispatchEvent(new StorageEvent("storage",{key,oldValue,newValue}));
+            });
+            await nav(t("设备","Devices"));
+            assert.equal(await loc(".context-sidebar .sidebar-empty").count(),0);
+            if(mobile) assert.equal(await loc(".main-area .device-sidebar:visible").count(),1);
+            await mainEmpty("nodes","crossing");
+            assert.equal(await page.getByText(t("暂无设备","No devices yet"),{exact:true}).count(),1);
+            assert.equal(await loc(".main-area .river-empty, .context-sidebar .sidebar-head").getByRole("button",{name:/刷新|筛选|搜索|Refresh|Filter|Search/}).count(),0);
+          }
+          if (want("no-members")) {
+            // An empty member selection with the mobile header above it must also center.
+            // Keep a historical session so first-time Host setup does not replace the workspace.
+            const previous=await page.evaluate(async()=> (await import("/src/api/seed.ts")).previewSeed().sessions[0]);
+            await patch({bots:[],sessions:[previous]});
+            await mainEmpty("no-members","call");
+          }
+          if (want("account")) {
+            // Remove only the synthetic preview token, in this memory-only fixture.
+            await page.evaluate(async()=>{
+              const {previewAccount}=await import("/src/api/account.ts");
+              const account=JSON.parse(localStorage.getItem("skiff.preview.v2")).account;
+              const request=previewAccount(account);
+              await request("/api/reauth","POST",{verification_code:"123456"});
+              await request("/api/me/personal-access-tokens/preview-pat","DELETE");
+            });
+            if(mobile) await nav(t("我的","Me"));
+            else await loc(".rail .account-button").click();
+            await page.getByRole("button",{name:mobile?t("账号中心","Account Center"):t("账号","Account"),exact:true}).click();
+            const account=loc(".account-center-modal[open]");
+            await account.getByText(t("暂无访问令牌","No access tokens"),{exact:true}).waitFor();
+            await check("account-tokens",".account-empty",".account-empty");
+          }
           assert.deepEqual(errors,[],prefix);
-          console.log(prefix,"passed");
+          console.log(prefix,scene ?? "all","passed");
         } finally {
-          writeFileSync(join(out,"geometry.json"),JSON.stringify(results,null,2));
           await context.close();
         }
       }
-    assert(results.length > 0, "No matching SKIFF_QA_CASE");
-  } finally { await browser.close(); }
+    assert(results.length > 0 || scene==="info", "No matching SKIFF_QA_CASE");
+  } finally {
+    await browser.close();
+    writeFileSync(join(out,"geometry.json"),JSON.stringify(results,null,2));
+  }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

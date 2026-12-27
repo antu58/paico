@@ -21,7 +21,6 @@ RUN apk add --no-cache ca-certificates tzdata && \
     adduser -u 10001 -S -G fileplatform fileplatform && \
     install -d -o 10001 -g 10001 -m 0750 /var/lib/file-platform/files
 COPY --from=build /out/file-service /usr/local/bin/file-service
-COPY migrations/ /opt/file-platform/migrations/
 USER 10001:10001
 EXPOSE 18301 18302 18303
 ENTRYPOINT ["/usr/local/bin/file-service"]

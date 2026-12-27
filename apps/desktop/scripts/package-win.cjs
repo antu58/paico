@@ -89,9 +89,9 @@ async function main() {
       ...config, version: pkg.version, build_number: pkg.build_number,
     }));
     mkdirSync(appRoot);
-    for (const file of ["package.json", "package-lock.json", "dist", "assets"])
+    for (const file of ["package.json", "package-lock.json", "dist"])
       cpSync(join(desktop, file), join(appRoot, file), { recursive: true });
-    installWindowsIcon(join(app, "PaiCo.exe"), join(appRoot, "assets"));
+    installWindowsIcon(join(app, "PaiCo.exe"), join(appRoot, "assets"), join(desktop, "assets"));
     npm(["ci", "--omit=dev", "--ignore-scripts"], appRoot);
     cpSync(join(web, "dist"), join(resources, "web"), { recursive: true });
     execFileSync("go", ["build", "-trimpath", "-o", join(resources, "node-runner.exe"), "./node-runner"], {

@@ -1,5 +1,6 @@
 // Build both clients in remote mode. Exercise the actual network stack against a disposable loopback gateway.
 const assert = require("node:assert/strict");
+const {selectCases} = require("../../shared/browser.cjs");
 const {once} = require("node:events");
 const {createServer} = require("node:http");
 const {join, resolve, sep} = require("node:path");
@@ -106,7 +107,8 @@ async function check(platform, width, theme, lang, chrome) {
         return !r.height || (r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight + 1 &&
           (!touch || el.tagName!=="BUTTON" || (r.width>=44 && r.height>=44)));
       }),mobile));
-      await page.screenshot({path:join(out,name+"-"+step+".png"), animations:"disabled", scale:"css"});
+      if (process.env.SKIFF_QA_CASE==="all" || ["selected","conflict"].includes(step))
+        await page.screenshot({path:join(out,name+"-"+step+".png"), animations:"disabled", scale:"css"});
     };
     async function request(click, session = active, title) {
       const [[req,res,send]] = await Promise.all([once(server,"action",{signal:AbortSignal.timeout(6500)}), click()]);
@@ -325,13 +327,17 @@ async function check(platform, width, theme, lang, chrome) {
 }
 
 (async()=>{
-  const chrome = await chromium.launch({channel:"chrome"});
+  const cases = [
+    ["chrome",1360,"light","zh"], ["chrome",1360,"dark","en"],
+    ["chrome",360,"light","zh"], ["chrome",360,"dark","en"],
+    ["electron",1360,"light","zh"], ["electron",1040,"dark","en"],
+  ];
+  const selected = selectCases(cases);
+  let chrome;
   try {
-    for (const width of [1360,360]) {
-      await check("chrome",width,"light","zh",chrome);
-      await check("chrome",width,"dark","en",chrome);
+    for (const [platform,width,theme,lang] of selected) {
+      if (platform==="chrome") chrome ??= await chromium.launch({channel:"chrome"});
+      await check(platform,width,theme,lang,chrome);
     }
-  } finally { await chrome.close(); }
-  await check("electron",1360,"light","zh");
-  await check("electron",1040,"dark","en");
+  } finally { await chrome?.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

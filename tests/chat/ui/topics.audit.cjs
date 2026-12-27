@@ -1,5 +1,6 @@
 // Build both clients in remote mode. Exercise the actual network stack against a disposable loopback gateway.
 const assert = require("node:assert/strict");
+const {selectCases} = require("../../shared/browser.cjs");
 const {once} = require("node:events");
 const {createServer} = require("node:http");
 const {join, resolve, sep} = require("node:path");
@@ -12,6 +13,8 @@ const workspace = require("../../../packages/protocol/testdata/host-v1/http.json
 workspace.bots[0].avatar = require("../../../server/assets/default-photos.json")["mascot:ella"];
 const out = realpathSync(process.env.SKIFF_QA_DIR);
 const phoneOnly = process.env.PAICO_PHONE_ONLY === "1";
+assert(process.env.PAICO_PHONE_ONLY === undefined || ["0","1"].includes(process.env.PAICO_PHONE_ONLY), "Invalid PAICO_PHONE_ONLY");
+assert(!phoneOnly || process.env.SKIFF_QA_CASE!=="all","conflicting PAICO_PHONE_ONLY");
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
@@ -161,7 +164,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
+      if (!process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty"].includes(step))
+        await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
     const proposal=loc(".topic-split"),create=proposal.locator(".primary");
@@ -698,36 +702,37 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
 }
 
 (async()=>{
-  const chrome = await chromium.launch({channel:"chrome"});
+  const cases = [
+    ...["chrome","electron"].flatMap(platform=>[[platform,1291,"light","zh",4],[platform,1291,"dark","en",1]]),
+    ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],
+    ["chrome",960,"dark","en",4], ["chrome",1360,"light","zh"], ["chrome",1360,"dark","en"],
+    ["chrome",360,"light","zh"], ["chrome",360,"dark","en"],
+    ["electron",1360,"light","zh"], ["electron",1040,"dark","en"],
+  ];
+  const selected = selectCases(phoneOnly ? cases.filter(row=>row[1]<768) : cases,
+    row=>row.slice(0,4).join("-"));
+  let chrome;
   try {
-    await check("chrome",320,"dark","en",chrome,0);
-    await check("chrome",390,"light","zh",chrome,1);
-    if(phoneOnly){
-      await check("chrome",360,"light","zh",chrome);
-      await check("chrome",360,"dark","en",chrome);
-      return;
+    for (const [platform,width,theme,lang,count] of selected) {
+      const photo=width===1291 && count===4;
+      if (platform==="chrome" || photo) chrome ??= await chromium.launch({channel:"chrome"});
+      let portrait;
+      if(photo){
+        // Use the real offline editor to capture an independent photo, never a customer avatar.
+        const editor=await chrome.newPage();
+        await editor.goto(require("node:url").pathToFileURL(resolve(desktop,"../../packages/jelly-avatar/editor.html")).href);
+        portrait=await editor.evaluate(async()=>{
+          let saved;
+          window.Ella={postMessage:value=>{saved=JSON.parse(value).avatar}};
+          await window.ellaOpen("jelly:1:393878:1:-3300:-1600:","zh",true);
+          document.getElementById("capture").click();
+          document.getElementById("save").click();
+          return saved;
+        });
+        await editor.close();
+        assert.match(portrait,/^jelly:1:393878:1:/);
+      }
+      await check(platform,width,theme,lang,chrome,count,portrait);
     }
-    // Use the real offline editor to capture an independent photo, never a customer avatar.
-    const editor=await chrome.newPage();
-    await editor.goto(require("node:url").pathToFileURL(resolve(desktop,"../../packages/jelly-avatar/editor.html")).href);
-    const portrait=await editor.evaluate(async()=>{
-      let saved;
-      window.Ella={postMessage:value=>{saved=JSON.parse(value).avatar}};
-      await window.ellaOpen("jelly:1:393878:1:-3300:-1600:","zh",true);
-      document.getElementById("capture").click();
-      document.getElementById("save").click();
-      return saved;
-    });
-    await editor.close();
-    assert.match(portrait,/^jelly:1:393878:1:/);
-    for(const platform of ["chrome","electron"])await check(platform,1291,"light","zh",chrome,4,portrait);
-    for(const platform of ["chrome","electron"])await check(platform,1291,"dark","en",chrome,1);
-    await check("chrome",960,"dark","en",chrome,4);
-    for (const width of [1360,360]) {
-      await check("chrome",width,"light","zh",chrome);
-      await check("chrome",width,"dark","en",chrome);
-    }
-  } finally { await chrome.close(); }
-  await check("electron",1360,"light","zh");
-  await check("electron",1040,"dark","en");
+  } finally { await chrome?.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

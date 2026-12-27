@@ -2,6 +2,7 @@
 // isolated loopback URL and build apps/desktop. NODE_PATH must resolve Playwright.
 const { chromium, _electron } = require("playwright");
 const assert = require("node:assert/strict");
+const {selectCases} = require("../../shared/browser.cjs");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { resolveDesktopTestUserData, assertDesktopUserData } = require("../../../apps/desktop/test/auth-session-harness.cjs");
@@ -155,7 +156,10 @@ async function review(page,lang,prefix) {
     await openQueue(page);
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
-    const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
+    const capture=async name=>{
+      if (process.env.SKIFF_QA_CASE==="all" || ["running","floating"].includes(name))
+        await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
+    };
     const stop=page.getByRole("button",{name:lang==="en"?"Stop response":"停止回复",exact:true});
     const input=page.locator(".composer textarea");
     const dots=page.locator(".stream-thinking");
@@ -303,7 +307,10 @@ async function flow(page,theme,lang,prefix) {
   const live=page.locator("[data-live-stream=true]");
   const stopped=page.locator(".stopped-turn");
   const task=page.locator(".runtime-tabs [data-kind=device]");
-  const snap=async(name)=>{await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});};
+  const snap=async name=>{
+    if(process.env.SKIFF_QA_CASE==="all" || ["typing-card","failed","dialog","queued","steered"].includes(name))
+      await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
+  };
   const inside=async(locator)=>{
     const box=await locator.boundingBox(),viewport=await page.evaluate(()=>({w:innerWidth,h:innerHeight}));
     assert.ok(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=viewport.w+1&&box.y+box.height<=viewport.h+1,JSON.stringify({box,viewport}));
@@ -467,40 +474,47 @@ async function flow(page,theme,lang,prefix) {
 }
 (async()=>{
   const surface=process.env.SKIFF_QA_SURFACE;
-  if(surface!=="electron"){
-  const chrome=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
-  try{
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
-      const context=await chrome.newContext({hasTouch:width < 768,viewport:{width,height:width<768?844:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,deviceScaleFactor:1,reducedMotion:"reduce"});
-      try{await flow(await context.newPage(),theme,lang,`chrome-${theme}-${lang}-${width}`);}finally{await context.close();}
-    }
-  }finally{await chrome.close();}
-  }
-  if(surface==="chrome")return;
-  const electronPath = require("../../../apps/desktop/node_modules/electron");
+  assert(surface===undefined||["chrome","electron"].includes(surface),"Unknown SKIFF_QA_SURFACE");
+  assert(!surface || process.env.SKIFF_QA_CASE!=="all","conflicting SKIFF_QA_SURFACE");
+  assert(process.argv.length===2||process.argv.length===3&&["running","typing","resend"].includes(process.argv[2]),"Unknown queue action");
+  const cases=[];
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
-    const {userData,cleanup}=resolveDesktopTestUserData();
-    let app;
-    try{
-      app=await _electron.launch({executablePath:electronPath,args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+userData],
-        env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(userData,"nonexistent-runner")},timeout:30000});
-      await assertDesktopUserData(app,userData);
-      // Electron uses a native picker. Only return a file in this test profile.
-      const sample = join(userData,"release-notes.txt");
-      writeFileSync(sample,"Local UI audit fixture");
-      await app.evaluate(({dialog},file) => {
-        dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]});
-      },sample);
-      const page=await app.firstWindow();
-      await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
-      const width=(runningOnly||["typing","resend"].includes(process.argv[2])) && lang==="en"?600:lang==="zh"?1440:1024;
-      await app.evaluate(({BrowserWindow},width)=>{
-        const win=BrowserWindow.getAllWindows()[0];
-        if (width<768) win.setMinimumSize(width,600);
-        win.setSize(width,900);
-      },width);
-      if (width<768) await page.waitForFunction(()=>innerWidth<768);
-      await flow(page,theme,lang,`electron-${theme}-${lang}-${width}`);
-    }finally{await app?.close();cleanup();}
+    if(surface!=="electron")for(const width of [1440,390])cases.push(["chrome",theme,lang,width]);
+    if(surface!=="chrome")cases.push(["electron",theme,lang,(process.argv[2]&&lang==="en")?600:lang==="zh"?1440:1024]);
   }
+  const selected=selectCases(cases);
+  let chrome;
+  try {
+    for(const [platform,theme,lang,width] of selected){
+      if(platform==="chrome"){
+        chrome ??= await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
+        const context=await chrome.newContext({hasTouch:width < 768,viewport:{width,height:width<768?844:900},locale:lang==="zh"?"zh-CN":"en-US",colorScheme:theme,deviceScaleFactor:1,reducedMotion:"reduce"});
+        try{await flow(await context.newPage(),theme,lang,`chrome-${theme}-${lang}-${width}`);}finally{await context.close();}
+        continue;
+      }
+      const electronPath = require("../../../apps/desktop/node_modules/electron");
+      const {userData,cleanup}=resolveDesktopTestUserData();
+      let app;
+      try{
+        app=await _electron.launch({executablePath:electronPath,args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+userData],
+          env:{...process.env,SKIFF_WEB_URL:url,SKIFF_GATEWAY_URL:url,SKIFF_RUNNER_BINARY:join(userData,"nonexistent-runner")},timeout:30000});
+        await assertDesktopUserData(app,userData);
+        // Electron uses a native picker. Only return a file in this test profile.
+        const sample = join(userData,"release-notes.txt");
+        writeFileSync(sample,"Local UI audit fixture");
+        await app.evaluate(({dialog},file) => {
+          dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]});
+        },sample);
+        const page=await app.firstWindow();
+        await page.waitForURL(/^http:\/\/127\.0\.0\.1:/);
+        await app.evaluate(({BrowserWindow},width)=>{
+          const win=BrowserWindow.getAllWindows()[0];
+          if (width<768) win.setMinimumSize(width,600);
+          win.setSize(width,900);
+        },width);
+        if (width<768) await page.waitForFunction(()=>innerWidth<768);
+        await flow(page,theme,lang,`electron-${theme}-${lang}-${width}`);
+      }finally{await app?.close();cleanup();}
+    }
+  }finally{await chrome?.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -37,6 +37,6 @@ def reject_counterexamples():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--replay"]:
+    if not sys.argv[1:] or sys.argv[1:] == ["--replay"]:
         reject_counterexamples()
     sys.exit(run_cli("任务回执与定向协作行为评测（tasks）", FIXTURE))

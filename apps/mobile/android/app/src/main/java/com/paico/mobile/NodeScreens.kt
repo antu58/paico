@@ -240,16 +240,6 @@ internal fun DeviceIcon(type: String, modifier: Modifier = Modifier.size(20.dp),
     }
 }
 
-internal fun capabilityLabels(node: Node, english: Boolean): List<String> = buildList {
-    if (node.isTemporary) return@buildList
-    if (node.supports_file_transfer) add(if (english) "File transfer" else "文件传输")
-    if (node.device_type !in setOf("ios", "android")) {
-        if (node.supports_terminal) add(if (english) "Terminal" else "终端")
-        if (node.supports_remote_desktop) add(if (english) "Remote desktop" else "远程桌面")
-        if (node.supports_agents) add(if (english) "Agents" else "智能体")
-    }
-}
-
 @Composable
 internal fun AgentQuotaLine(agent: NodeAgent, english: Boolean) {
     if (agent.enabled && agent.quota != null) QuotaLine(agent.id, agent.quota, english)

@@ -175,8 +175,10 @@ async function audit({page,app,open,shot},lang,width,theme,filled,desktop) {
   assert.deepEqual(errors,[]);
 }
 (async()=>{
-  for(const [width,theme,lang] of [[1291,"light","zh"],[780,"dark","en"]]){
-    for(const filled of [false,true])await run("electron",false,ctx=>audit(ctx,lang,width,theme,filled,true));
-    await run("chrome",false,ctx=>audit(ctx,lang,width,theme,false,false));
+  const {selectCases}=require("../../shared/browser.cjs");
+  const cases=[[1291,"light","zh"],[780,"dark","en"]].flatMap(row=>
+    [["electron","empty"],["electron","rows"],["chrome","empty"]].map(([platform,data])=>[platform,...row,data]));
+  for(const [platform,width,theme,lang,data] of selectCases(cases)){
+    await run(platform,false,ctx=>audit(ctx,lang,width,theme,data==="rows",platform==="electron"));
   }
 })().catch(error=>{console.error(error);process.exitCode=1;});

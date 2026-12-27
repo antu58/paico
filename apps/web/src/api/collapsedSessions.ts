@@ -14,28 +14,3 @@ export function collapsedSessionSnapshot(s: Session): CollapsedSession {
     message_count: messages.length, last_message_id: messages.at(-1)?.message_id,
   };
 }
-
-/** New activity restores the row; falling attention states update the baseline
- * so a later transition back to running/unread/needs-you also restores it. */
-export function reconcileCollapsedSessions(records: CollapsedSession[], sessions: readonly Session[]): CollapsedSession[] {
-  if (!records.length) return records;
-  const byId = new Map(sessions.map(s => [s.session_id, s]));
-  let changed = false;
-  const next = records.flatMap(previous => {
-    const session = byId.get(previous.session_id);
-    if (!session) { changed = true; return []; }
-    const current = collapsedSessionSnapshot(session);
-    if (Date.parse(current.last_message_at) > Date.parse(previous.last_message_at) ||
-        current.message_count > previous.message_count ||
-        (current.message_count >= previous.message_count && current.last_message_id && current.last_message_id !== previous.last_message_id) ||
-        current.unread_count > previous.unread_count ||
-        (current.status === "running" && previous.status !== "running") ||
-        (current.needs_you && !previous.needs_you)) {
-      changed = true;
-      return [];
-    }
-    if (JSON.stringify(current) !== JSON.stringify(previous)) { changed = true; return [current]; }
-    return [previous];
-  });
-  return changed ? next : records;
-}

@@ -218,7 +218,7 @@ func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang st
 			body, err = os.ReadFile(filepath.Join("..", path))
 		}
 		must(err)
-		if exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2", user, key) {
+		if languageOnly || exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2", user, key) {
 			var version int
 			var hash string
 			must(t.QueryRowContext(ctx, "SELECT version,content_hash FROM skill_versions WHERE user_id=$1 AND skill_id=$2 ORDER BY version DESC LIMIT 1", user, key).Scan(&version, &hash))

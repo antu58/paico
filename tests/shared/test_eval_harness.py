@@ -1,6 +1,8 @@
 """Offline tests for the shared AI trajectory evaluation harness and module replay evals."""
 import contextlib
 import io
+import json
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -62,6 +64,36 @@ class EvalHarnessTest(unittest.TestCase):
         self.assertFalse(grade["passed"])
         self.assertTrue(grade["hard_redline_violated"])
 
+    def test_import_scores_content_only_and_cannot_lower_the_bar(self):
+        fixture = TESTS / "chat/fixtures/quoted-reply-race-710.json"
+        data = load_fixture(fixture)
+        cfg = data["config"]
+        runs = {k: [dict(v[0], run=n) for n in (1, 2, 3)] for k, v in data["trajectories"].items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.json"
+            def grade(**overrides):
+                config = {**cfg, "model_version": "synthetic-v1", **overrides}
+                path.write_text(json.dumps({"config": config, "trajectories": runs}))
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    code = run_cli("test", fixture, ["--trajectories", str(path)])
+                return code, out.getvalue()
+
+            code, output = grade()
+            self.assertEqual(code, 0)
+            self.assertIn("pass^3", output)
+            self.assertIn("独立性未核", output)
+            for wrong in ({"k": 1}, {"k": 3.0}, {"temperature": True}, {"pass_k_threshold": True},
+                          {"pass_k_threshold": 0.5}, {"model_version": " " + cfg["model_version"]}):
+                with self.assertRaises(ValueError):
+                    grade(**wrong)
+            row = next(iter(runs.values()))
+            row[0]["run"] = True
+            self.assertEqual(grade()[0], 4)
+            row.pop()
+            self.assertEqual(grade()[0], 4)
+            row[0]["raw_secret_leaked"] = True
+            self.assertEqual(grade()[0], 1)
+
     def test_all_module_replay_evals_pass_offline(self):
         for rel in (
             "chat/fixtures/quoted-reply-race-710.json",
@@ -72,9 +104,13 @@ class EvalHarnessTest(unittest.TestCase):
             with self.subTest(fixture=rel), contextlib.redirect_stdout(out):
                 code = run_cli(rel, TESTS / rel, ["--replay"])
             self.assertEqual(code, 0, out.getvalue())
-            self.assertIn("结论：**PASS**", out.getvalue())
+            self.assertIn("离线回放", out.getvalue())
+            self.assertNotIn("pass^", out.getvalue())
+            self.assertNotIn("独立次数", out.getvalue())
             data = load_fixture(TESTS / rel)
             self.assertTrue(data["sanitized"])
+            self.assertEqual(data["config"]["k"], 3)
+            self.assertTrue(all(len(runs) == 1 for runs in data["trajectories"].values()))
 
 
 if __name__ == "__main__":

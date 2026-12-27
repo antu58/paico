@@ -1,4 +1,6 @@
 """Loopback-only Host v1 for isolated local Gateway suites."""
+import atexit
+from functools import lru_cache
 import secrets
 import subprocess
 import tempfile
@@ -6,10 +8,19 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from login import API
 from shared.api_common import bot_request, ready_bot
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@lru_cache(None)
+def fixture_binary(target):
+    """Share only immutable executables within one invocation of verify_all."""
+    build = tempfile.TemporaryDirectory(prefix="paico-build-")
+    atexit.register(build.cleanup)
+    runner = Path(build.name) / "runner"
+    subprocess.run(["go", "build", "-o", runner, target], cwd=ROOT, check=True)
+    return runner
 
 
 def eventually(fn, timeout=30):
@@ -24,10 +35,9 @@ def eventually(fn, timeout=30):
 
 @contextmanager
 def device_fixture(owner):
+    from login import API
+    runner = fixture_binary("./tests/fixtures/chat/chat-queue-device-fixture.go")
     with tempfile.TemporaryDirectory(prefix="paico-host-") as tmp:
-        runner = Path(tmp) / "host"
-        subprocess.run(["go", "build", "-o", runner, "./tests/fixtures/chat/chat-queue-device-fixture.go"],
-                       cwd=ROOT, check=True)
         user = owner.request("/api/me")["user_id"]
         with subprocess.Popen([runner, API, user], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
             try:

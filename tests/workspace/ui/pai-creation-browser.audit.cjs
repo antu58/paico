@@ -1,99 +1,87 @@
-// Build Preview, serve it on loopback, and run with NODE_PATH resolving Playwright.
-// Each case uses a disposable Chrome context; screenshots go outside the repository.
-const { chromium } = require("playwright");
+// VITE_MODE=preview. Check the real creation form; the Host workspace audit covers successful provisioning.
+const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
-const { mkdirSync } = require("node:fs");
-const { join } = require("node:path");
-const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:54683/";
-const output = process.env.SKIFF_QA_DIR;
-assert.equal(new URL(url).hostname,"127.0.0.1");
-mkdirSync(output,{recursive:true});
+const {join} = require("node:path");
+const {selectMatrix,previewDevices} = require("../../shared/browser.cjs");
+const cases = selectMatrix(["retry","offline"],[[1440,900],[390,844]],["light","dark"],["zh","en"]);
+const url = new URL(process.env.SKIFF_QA_URL);
+assert.equal(url.hostname,"127.0.0.1");
 
-async function verify(browser,lang,theme,width,height) {
-  const mobile=width<768,zh=lang==="zh",t=(cn,en)=>zh?cn:en;
-  const context=await browser.newContext({viewport:{width,height},colorScheme:theme,
-    locale:zh?"zh-CN":"en-US",hasTouch:mobile,isMobile:mobile,reducedMotion:"reduce",serviceWorkers:"block"});
+async function verify(browser,scene,width,height,theme,lang) {
+  const t=(zh,en)=>lang==="zh"?zh:en, mobile=width<768;
+  const page=await browser.newPage({viewport:{width,height},colorScheme:theme,hasTouch:mobile,
+    locale:lang==="zh"?"zh-CN":"en-US",isMobile:mobile,reducedMotion:"reduce",serviceWorkers:"block"});
   try {
-    await context.addInitScript(({lang,theme})=>{
-      localStorage.setItem("skiff.language",lang);localStorage.setItem("skiff.theme",theme);
-    },{lang,theme});
-    const page=await context.newPage(),errors=[],writes=[];
+    const errors=[],writes=[];
+    page.setDefaultTimeout(4500);
     page.on("pageerror",e=>errors.push(e.message));
-    page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname==="/api/v1/bots")writes.push(r.url());});
-    await page.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
-    page.setDefaultTimeout(12_000);
-    const loc=s=>page.locator(s),btn=(name,scope=page)=>scope.getByRole("button",{name,exact:true});
-    const workspace=loc(".bot-workspace");
-    const selected=()=>workspace.getAttribute("data-session-id");
-    const openList=async()=>{if(mobile&&!await loc(".context-sidebar:visible").count())await loc(".mobile-list-button").click();};
-    const shot=async(name,target)=>{
-      await page.evaluate(()=>document.fonts.ready);
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow");
-      if(target){
-        const box=await target.boundingBox();
-        assert.ok(box&&box.x>=-1&&box.y>=-1&&box.x+box.width<=width+1&&box.y+box.height<=height+1,JSON.stringify(box));
-      }
-      await page.screenshot({path:join(output,`${lang}-${theme}-${width}-${name}.png`),animations:"disabled"});
-    };
-    await page.goto(url);
-    await loc('[data-auth-state=signed-in]').waitFor();
-    await openList();
-    const developer=loc(".context-sidebar:visible .sidebar-pai-main").filter({hasText:t("开发派派","Dev Pai")});
-    if(!mobile)await developer.hover();
-    await btn(t("与开发派派开启新会话","New chat with Dev Pai")).click();
-    assert.equal(await workspace.getAttribute("aria-label"),t("开发派派","Dev Pai"));
-    const previous=await selected();
-    await openList();
-    await btn(t("新建派派","New Pai")).click();
-    const dialog=loc("dialog.new-member-modal[open]");
-    await dialog.waitFor();
-    const input=dialog.getByLabel(t("派派描述","Pai description")),submit=btn(t("创建","Create"),dialog);
-    assert.equal(await dialog.locator("h2").innerText(),t("新建派派","New Pai"));
-    assert.ok((await input.getAttribute("placeholder")).includes(t("艾拉","Ella")));
+    page.on("request",r=>{if(r.method()==="POST")writes.push(new URL(r.url()).pathname);});
+    await page.route("**/*",r=>new URL(r.request().url()).origin===url.origin?r.continue():r.abort());
+    await page.addInitScript(({lang,theme})=>{
+      localStorage.setItem("skiff.language",lang);
+      localStorage.setItem("skiff.theme",theme);
+    },{lang,theme});
+    await page.goto(url.href);
+    await page.locator('[data-auth-state="signed-in"]').waitFor();
+    if (scene==="retry") await previewDevices(page);
+    await page.evaluate(async()=>{
+      const {api}=await import("/src/api/index.ts");
+      if (api.mode!=="preview") throw Error("Preview only");
+      window.attempts=[];
+      api.hostCommands={create:async input=>{
+        window.attempts.push(input);
+        throw Error("fixture: response lost");
+      }};
+    });
+    const title=t("新建派派","New Pai");
+    const button=(root,name)=>root.getByRole("button",{name,exact:true});
+    const members=page.locator(".context-sidebar:visible .sidebar-pai-main");
+    const before=await members.allTextContents();
+    await button(page,title).click();
+    const dialog=page.getByRole("dialog",{name:title});
+    const name=dialog.getByLabel(t("派派名称","Pai name"));
+    const purpose=dialog.getByLabel(t("你需要它做什么","What do you need it to do?"));
+    const submit=button(dialog,t("创建","Create"));
+    const device=dialog.locator("select");
+    await purpose.fill("Review release notes");
+    await name.fill("   ");
     assert.ok(await submit.isDisabled());
-    await input.fill("   ");
-    assert.ok(await submit.isDisabled());
-    await input.fill("");
-    await shot("dialog",dialog);
-    const description=t("名字叫「小鹿」，负责设计发布页面，沟通简洁友好。","A design assistant named Nova, focused on release pages and concise, friendly communication.");
-    const name=t("小鹿","Nova"),ella=t("艾拉","Ella");
-    await input.fill(description);
-    assert.ok(await submit.isEnabled());
-    await submit.click();
+    await name.fill(" Nova ");
+    if (scene==="offline") {
+      assert.ok(await device.isDisabled());
+      assert.ok(await submit.isDisabled());
+      assert.equal(await device.inputValue(),"");
+      assert.deepEqual(await page.evaluate(()=>window.attempts),[]);
+    } else {
+      assert.equal(await device.inputValue(),"node-mac");
+      await submit.click();
+      const retry=button(dialog,t("重试","Retry"));
+      await dialog.getByRole("alert").waitFor();
+      assert.ok(await name.isDisabled());
+      assert.equal(await purpose.inputValue(),"Review release notes");
+      await retry.click();
+      await dialog.getByRole("alert").waitFor();
+      const calls=await page.evaluate(()=>window.attempts);
+      assert.equal(calls.length,2);
+      assert.ok(calls[0].idempotency_key);
+      assert.deepEqual(calls[1],calls[0]);
+      assert.deepEqual([calls[0].name,calls[0].purpose,calls[0].host_node_id],["Nova","Review release notes","node-mac"]);
+    }
+    const box=await dialog.boundingBox();
+    assert.ok(box && box.x>=-1 && box.y>=-1 && box.x+box.width<=width+1 && box.y+box.height<=height+1);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await page.screenshot({path:join(process.env.SKIFF_QA_DIR,[scene,width,theme,lang].join("-")+".png"),animations:"disabled"});
+    await button(dialog,t("关闭","Close")).click();
     await dialog.waitFor({state:"detached"});
-    await page.waitForFunction(ella=>document.querySelector(".bot-workspace")?.getAttribute("aria-label")===ella,ella);
-    const id=await selected();
-    assert.match(id,/^[a-f0-9]{32}$/);assert.notEqual(id,previous);
-    if(mobile)assert.equal(await loc("dialog.drawer-left[open]").count(),0);
-    assert.equal(await loc(".user-message").count(),1);
-    assert.ok((await loc(".user-message").innerText()).includes(description));
-    const live=loc(".assistant-message[data-live-stream=true]");
-    await live.waitFor();await live.getByText(name,{exact:false}).first().waitFor();
-    await shot("streaming");
-    await live.waitFor({state:"detached"});
-    const answer=loc(".assistant-message").last();
-    assert.ok((await answer.innerText()).includes(name));
-    assert.ok((await answer.innerText()).includes(t("自我介绍","Introduction")));
-    await shot("reply");
-    await openList();
-    const row=loc(".context-sidebar:visible .sidebar-pai-main").filter({hasText:name});
-    await row.waitFor();
-    const state=await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")));
-    const member=state.bots.find(b=>b.name===name);
-    assert.ok(member.soul.includes(description));
-    const chat=state.sessions.find(s=>s.session_id===id);
-    assert.equal(chat.bot_id,"bot-secretary");assert.equal(chat.messages.length,2);
-    assert.equal(await selected(),id);assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
-    if(mobile)await shot("list",loc("dialog.drawer-left[open]"));
-    console.log(`${lang} ${theme} ${width}x${height}: PASS`);
-  } finally {await context.close();}
+    assert.deepEqual(await members.allTextContents(),before);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(errors,[]);
+    console.log("PASS",scene,width,theme,lang);
+  } finally {await page.close();}
 }
 
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome",headless:true});
-  try {
-    for(const [width,height] of [[1440,900],[390,844]])
-      for(const theme of ["light","dark"])
-        for(const lang of ["zh","en"])await verify(browser,lang,theme,width,height);
-  }finally{await browser.close();}
+  const browser=await chromium.launch({channel:"chrome"});
+  try {for(const row of cases) await verify(browser,...row);}
+  finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

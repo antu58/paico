@@ -53,7 +53,11 @@ export default defineConfig(({ mode }) => {
       },
     ]),
   );
+  // Node 25 exposes a process-wide localStorage that shadows jsdom's per-page storage.
+  const pool = "localStorage" in globalThis && process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+    ? { execArgv: ["--no-experimental-webstorage"] } : {};
   return {
+    test: { poolOptions: { forks: pool, threads: pool } },
     base: env.VITE_BASE_PATH || "/",
     // noVNC uses top-level await to probe WebCodecs support.
     build: {

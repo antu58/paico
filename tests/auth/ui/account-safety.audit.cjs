@@ -31,9 +31,10 @@ async function check(page, platform, lang, theme) {
   const shot = async name => {
     await page.mouse.move(0,0);
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({path:join(out,key+"-"+name+".png"),animations:"disabled"});
+    if (process.env.SKIFF_QA_CASE==="all" || name==="4-warning" || name==="6-enabled")
+      await page.screenshot({path:join(out,key+"-"+name+".png"),animations:"disabled"});
     assert(await page.locator("dialog[open]").evaluateAll(dialogs => dialogs.every(dialog => {
-      const r = dialog.getBoundingClientRect(), body = dialog.querySelector(".modal-body");
+      const r = dialog.getBoundingClientRect(), body = dialog.querySelector(".modal-body, .rail-detail");
       return r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= -1 && r.right <= innerWidth + 1
         && body.scrollWidth <= body.clientWidth + 1;
     })),key+" "+name);
@@ -126,28 +127,34 @@ async function check(page, platform, lang, theme) {
 
 async function run() {
   const desktop = resolve(__dirname,"../../../apps/desktop");
-  for (const [lang,theme] of [["zh","light"],["en","dark"],["zh","dark"],["en","light"]]) {
-    const browser = await chromium.launch({channel:"chrome"});
-    try {
-      for (const [platform,width,height] of [["chrome",1280,840],["mobile",375,815]]) {
-        const page = await browser.newPage({viewport:{width,height},hasTouch:platform==="mobile"});
-        await check(page, platform, lang, theme);
-        await page.close();
+  const {selectCases} = require("../../shared/browser.cjs");
+  const cases = [];
+  for (const platform of ["chrome","mobile","electron"])
+    for (const lang of ["zh","en"]) for (const theme of ["light","dark"]) cases.push([platform,lang,theme]);
+  let browser;
+  try {
+    for (const [platform,lang,theme] of selectCases(cases)) {
+      if (platform !== "electron") {
+        browser ??= await chromium.launch({channel:"chrome"});
+        const mobile = platform === "mobile";
+        const page = await browser.newPage({viewport:mobile?{width:375,height:815}:{width:1280,height:840},hasTouch:mobile});
+        try { await check(page, platform, lang, theme); } finally { await page.close(); }
+        continue;
       }
-    } finally { await browser.close(); }
-    const profile = mkdtempSync(join(out,"electron-"));
-    let app;
-    try {
-      app = await _electron.launch({
-        executablePath:require(join(desktop,"node_modules/electron")),
-        args:[desktop,"--user-data-dir="+profile],
-        env:{...process.env, SKIFF_WEB_URL:base.href, SKIFF_GATEWAY_URL:"http://127.0.0.1:1"}
-      });
-      const page = await app.firstWindow();
-      await page.waitForURL("http://127.0.0.1:**");
-      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1210,820));
-      await check(page,"electron",lang,theme);
-    } finally { await app?.close(); rmSync(profile,{recursive:true,force:true}); }
-  }
+      const profile = mkdtempSync(join(out,"electron-"));
+      let app;
+      try {
+        app = await _electron.launch({
+          executablePath:require(join(desktop,"node_modules/electron")),
+          args:[desktop,"--user-data-dir="+profile],
+          env:{...process.env, SKIFF_WEB_URL:base.href, SKIFF_GATEWAY_URL:"http://127.0.0.1:1"}
+        });
+        const page = await app.firstWindow();
+        await page.waitForURL("http://127.0.0.1:**");
+        await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1210,820));
+        await check(page,"electron",lang,theme);
+      } finally { await app?.close(); rmSync(profile,{recursive:true,force:true}); }
+    }
+  } finally { await browser?.close(); }
 }
 run().catch(error=>{ console.error(error); process.exitCode=1; });

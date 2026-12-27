@@ -1,9 +1,13 @@
 // Run against an isolated preview with tests/shared/browser.cjs and real Chrome.
 // The desktop window audit also checks the native macOS controls with Electron.
 const assert = require("node:assert/strict");
+const full=process.env.SKIFF_QA_CASE==="all";
+const choices=["web","win32","darwin"].flatMap(platform=>["light","dark"].flatMap(theme=>
+  (full?["all"]:["header","account","notifications","short","tasks","devices"]).map(scene=>({platform,theme,scene}))));
+const cases=require("../../shared/browser.cjs").selectCases(choices,x=>x.platform+"-"+x.theme+"/"+x.scene);
 module.exports = async page => {
   const errors = [], output = process.env.SKIFF_QA_DIR;
-  for (const platform of ["web","win32","darwin"]) for (const theme of ["light","dark"]) {
+  for (const {platform,theme,scene} of cases) {
     const web=platform==="web", reduce=theme==="dark";
     const name=platform+"-"+theme;
     const context=await page.context().browser().newContext({
@@ -23,7 +27,8 @@ module.exports = async page => {
     };
     const shot=async label=>{
       if(!await menu.count())await p.mouse.move(3,120);
-      await p.screenshot({path:output+"/"+name+"-"+label+".png",animations:"disabled"});
+      const clip=label==="devices"?{x:0,y:0,width:324,height:845}:undefined;
+      await p.screenshot({path:output+"/"+name+"-"+label+".png",animations:"disabled",clip});
     };
     const menu=loc(".popover:has(.account-options),.popover.notification-center");
     const card=loc("dialog.modal[open]");
@@ -66,6 +71,44 @@ module.exports = async page => {
       },{platform,theme});
       await p.goto(page.url());
       await loc(".sidebar-session-row").first().waitFor();
+      const canvas=theme==="light"?"rgb(255, 255, 255)":"rgb(8, 9, 10)";
+      const pane=theme==="light"?"rgb(248, 249, 251)":"rgb(16, 17, 20)";
+      const selection=theme==="light"?"rgb(238, 240, 244)":"rgb(29, 32, 38)";
+      const checkSelection=async selector=>{
+        assert.deepEqual(await loc(selector).evaluate(async el=>{
+          await Promise.allSettled(el.getAnimations({subtree:true}).filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished));
+          const css=getComputedStyle(el);
+          const title=getComputedStyle(el.querySelector(".session-name, .node-card-heading strong, .list-row-text strong"));
+          return [css.backgroundColor,css.borderRadius,css.borderWidth,css.boxShadow,title.fontWeight];
+        }),[selection,"7px","0px","none","600"],name+" "+selector);
+      };
+      const checkPlane=async (selector,fill=canvas)=>{
+        assert.deepEqual(await loc(selector).evaluate(async el=>{
+          await Promise.allSettled(el.getAnimations({subtree:true}).filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished));
+          const css=getComputedStyle(el);
+          return [css.backgroundColor,css.borderWidth,css.boxShadow,css.backdropFilter,css.backgroundImage];
+        }),[fill,"0px","none","none","none"],name+" "+selector);
+      };
+      const content=async()=>{
+        if(full || scene==="tasks"){
+          await loc(".rail").getByRole("button",{name:theme==="dark"?"Tasks":"任务",exact:true}).click();
+          await loc(".workspace-tasks .structured-task-link").first().click();
+          await checkPlane(".task-split > .task-detail");
+          await shot("task-detail");
+        }
+        if(full || scene==="devices"){
+          await loc(".rail").getByRole("button",{name:theme==="dark"?"Devices":"设备",exact:true}).click();
+          await loc(".device-node-card").first().click();
+          await checkPlane(".app-shell > .device-sidebar",pane);
+          await checkSelection(".device-row.selected");
+          assert.equal(await loc(".bot-panel").count(),0);
+          await shot("devices");
+          await loc(".rail").getByRole("button",{name:theme==="dark"?"Chats":"对话",exact:true}).click();
+          await loc(".sidebar-pai-main").first().click();
+          await checkSelection(".sidebar-pai-main.selected");
+        }
+      };
+      if(scene==="tasks" || scene==="devices"){await content();continue;}
       await p.evaluate(()=>{
         const data=JSON.parse(localStorage.getItem("skiff.preview.v2"));
         const date=new Date().toISOString();
@@ -84,22 +127,6 @@ module.exports = async page => {
       await loc(".composer textarea").fill("draft "+name);
       if(web) await loc(".anchor-right").click();
       await loc(".bot-workspace > .bot-panel").waitFor();
-      const canvas=theme==="light"?"rgb(255, 255, 255)":"rgb(8, 9, 10)";
-      const pane=theme==="light"?"rgb(248, 249, 251)":"rgb(16, 17, 20)";
-      const selection=theme==="light"?"rgb(238, 240, 244)":"rgb(29, 32, 38)";
-      const checkSelection=async selector=>{
-        assert.deepEqual(await loc(selector).evaluate(el=>{
-          const css=getComputedStyle(el);
-          const title=getComputedStyle(el.querySelector(".session-name, .node-card-heading strong, .list-row-text strong"));
-          return [css.backgroundColor,css.borderRadius,css.borderWidth,css.boxShadow,title.fontWeight];
-        }),[selection,"7px","0px","none","600"],name+" "+selector);
-      };
-      const checkPlane=async (selector,fill=canvas)=>{
-        assert.deepEqual(await loc(selector).evaluate(el=>{
-          const css=getComputedStyle(el);
-          return [css.backgroundColor,css.borderWidth,css.boxShadow,css.backdropFilter,css.backgroundImage];
-        }),[fill,"0px","none","none","none"],name+" "+selector);
-      };
       for(const selector of [".rail",".main-area",".bot-workspace > .bot-panel"]) await checkPlane(selector);
       await checkPlane(".app-shell > .context-sidebar",pane);
       assert.deepEqual(await loc(".bot-workspace > .bot-panel").evaluate(el=>{
@@ -126,7 +153,7 @@ module.exports = async page => {
       assert.equal(await loc(".session-tabs .session-tab-close,.workspace-titlebar .session-tabs,.bot-panel .panel-close").count(),0);
       const active=loc('.session-tabs [aria-selected="true"]');
       const selected=await active.getAttribute("aria-label");
-      await shot("open");
+      if(full || scene==="header")await shot("open");
       await checkSelection(".sidebar-session-row.selected");
       const other=loc(".sidebar-session-row:not(.selected)").first();
       await other.hover();
@@ -150,72 +177,73 @@ module.exports = async page => {
         await centeredPai();
       }
       assert.equal(await loc(".bot-workspace > .bot-panel").count(),0);
-      await shot("folded");
+      if(full || scene==="header")await shot("folded");
+      if(scene==="header")continue;
       const scroll=loc(".chat-scroll");
-      const top=await scroll.evaluate(el=>{el.scrollTop=85;return el.scrollTop;});
-      assert(top>0);
-      await open(".account-button");
-      await shot("account");
-      await p.mouse.move(420,130);
-      await closed();
-      await open(".notification-trigger");
-      await open(".account-button");
-      await p.mouse.click(p.viewportSize().width-10,140);
-      await closed();
-      const account=loc(".account-button");
-      await account.focus();
-      await p.keyboard.press("Enter");
-      await loc(".account-options button").first().waitFor();
-      assert(await loc(".account-options button").first().evaluate(b=>document.activeElement===b));
-      await p.keyboard.press("Escape");
-      await closed();
-      assert(await account.evaluate(b=>document.activeElement===b));
-      await open(".account-button");
-      await loc(".account-options button").nth(1).click();
-      await centered();
-      await shot("settings");
-      await p.keyboard.press("Escape");
-      await closed();
-      await open(".notification-trigger");
-      await shot("notifications");
-      await menu.locator(".notification-item").last().click();
-      await centered();
-      assert.equal(await card.locator(".notification-actions button").count(),2);
-      await shot("failure");
-      await p.keyboard.press("Escape");
-      await closed();
+      await scroll.hover();
+      await p.mouse.wheel(0,-400);
+      await p.waitForFunction(()=>{
+        const el=document.querySelector(".chat-scroll");
+        return el.scrollTop>0 && el.scrollHeight-el.scrollTop-el.clientHeight>100;
+      });
+      const top=await scroll.evaluate(el=>el.scrollTop);
+      if(full || scene==="account"){
+        await open(".account-button");
+        await shot("account");
+        await p.mouse.move(420,130);
+        await closed();
+        await open(".notification-trigger");
+        await open(".account-button");
+        await p.mouse.click(p.viewportSize().width-10,140);
+        await closed();
+        const account=loc(".account-button");
+        await account.focus();
+        await p.keyboard.press("Enter");
+        await loc(".account-options button").first().waitFor();
+        assert(await loc(".account-options button").first().evaluate(b=>document.activeElement===b));
+        await p.keyboard.press("Escape");
+        await closed();
+        assert(await account.evaluate(b=>document.activeElement===b));
+        await open(".account-button");
+        await loc(".account-options button").nth(1).click();
+        await centered();
+        await shot("settings");
+        await p.keyboard.press("Escape");
+        await closed();
+      }
+      if(full || scene==="notifications"){
+        await open(".notification-trigger");
+        await shot("notifications");
+        await menu.locator(".notification-item").last().click();
+        await centered();
+        assert.equal(await card.locator(".notification-actions button").count(),2);
+        await shot("failure");
+        await p.keyboard.press("Escape");
+        await closed();
+      }
       assert.equal(await active.getAttribute("aria-label"),selected);
       assert.equal(await loc(".composer textarea").inputValue(),"draft "+name);
       assert.equal(await scroll.evaluate(el=>el.scrollTop),top);
       assert.equal(await loc('.panel-anchor[aria-expanded="false"]').count(),2);
+      if(scene==="account" || scene==="notifications")continue;
       await loc(".anchor-left").click();
-      await p.setViewportSize({width:844,height:265});
-      await open(".account-button");
-      await loc(".account-options button").nth(1).click();
-      await centered();
-      await shot("short");
-      await p.keyboard.press("Escape");
-      await closed();
-      await p.setViewportSize({width:700,height:680});
-      await loc(".mobile-list-button").waitFor();
-      assert.equal(await loc(".workspace-titlebar").count(),web?0:1);
-      await shot("compact");
-      await p.setViewportSize({width:1380,height:845});
-      await loc(".rail").getByRole("button",{name:theme==="dark"?"Tasks":"任务",exact:true}).click();
-      await loc(".workspace-tasks .structured-task-link").first().click();
-      await checkPlane(".task-split > .task-detail");
-      await shot("task-detail");
-      await loc(".rail").getByRole("button",{name:theme==="dark"?"Devices":"设备",exact:true}).click();
-      await loc(".device-node-card").first().click();
-      await checkPlane(".app-shell > .device-sidebar",pane);
-      await checkSelection(".device-row.selected");
-      assert.equal(await loc(".bot-panel").count(),0);
-      await shot("devices");
-      await loc(".rail").getByRole("button",{name:theme==="dark"?"Chats":"对话",exact:true}).click();
-      await loc(".sidebar-pai-main").first().click();
-      await checkSelection(".sidebar-pai-main.selected");
+      if(full || scene==="short"){
+        await p.setViewportSize({width:844,height:265});
+        await open(".account-button");
+        await loc(".account-options button").nth(1).click();
+        await centered();
+        await shot("short");
+        await p.keyboard.press("Escape");
+        await closed();
+        await p.setViewportSize({width:700,height:680});
+        await loc(".mobile-list-button").waitFor();
+        assert.equal(await loc(".workspace-titlebar").count(),web?0:1);
+        await shot("compact");
+        await p.setViewportSize({width:1380,height:845});
+      }
+      if(full)await content();
     } finally { await context.close(); }
   }
   assert.deepEqual(errors,[]);
-  return "PASS Web, Windows and macOS layouts, both themes, reduced motion, topic, draft, panel and scroll restoration";
+  return "PASS "+process.env.SKIFF_QA_CASE;
 };

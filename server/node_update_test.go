@@ -160,12 +160,30 @@ func TestNodeUpdateConfirmationAndDrain(t *testing.T) {
 	ws := connect("1.0.0")
 	defer ws.Close()
 	// A stored opt-in from an old server must not authorize even an idle restart.
-	exec(f.ctx, f.a.db, `UPDATE agent_nodes SET metrics=metrics || '{"auto_update":true}' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
+	exec(f.ctx, f.a.db, `UPDATE agent_nodes SET metrics=metrics || '{"auto_update":true,"user_home":"/home/owner","cpu_percent":12,"tools":[]}' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
 	if got := f.a.routeExecution(f.ctx, f.a.db, f.p, f.bots[0], "desk"); got.Status != "update_required" {
 		t.Fatal(got)
 	}
-	if nodes := string(f.a.lookupNodes(f.ctx, f.a.db, f.p, false, false)); !strings.Contains(nodes, "update_required") || !strings.Contains(nodes, `"auto_update":false`) {
-		t.Fatal("missing tool status")
+	for _, tc := range []struct {
+		direct        bool
+		subject, home string
+	}{{false, f.p.Subject, ""}, {true, "another", ""}, {true, f.p.Subject, `"/home/owner"`}} {
+		p := f.p
+		p.Subject = tc.subject
+		var nodes []input
+		must(json.Unmarshal(f.a.lookupNodes(f.ctx, f.a.db, p, false, tc.direct), &nodes))
+		var desk input
+		for _, node := range nodes {
+			if node.str("node_id") == "desk" {
+				desk = node
+			}
+		}
+		if desk == nil || !strings.Contains(string(desk["node_update"]), "update_required") || string(desk["auto_update"]) != "false" {
+			t.Fatal("missing tool status")
+		}
+		if desk["owned"] != nil || desk["metrics"] != nil || desk["tools"] != nil || string(desk["user_home"]) != tc.home {
+			t.Fatal("unexpected device details", tc)
+		}
 	}
 	use := func(status int, extra map[string]any) map[string]any {
 		input := map[string]any{"node_id": "desk"}

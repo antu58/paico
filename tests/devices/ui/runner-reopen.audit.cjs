@@ -1,11 +1,12 @@
 // Production renderer and preload. The shared shell isolates storage and never launches a runner.
 const assert=require("node:assert/strict");
-const run=require("./local-setup.audit.cjs");
+const run = require("./local-setup.audit.cjs");
+const {selectCases} = require("../../shared/browser.cjs");
 const v=require("../../../packages/protocol/testdata/host-v1/http.json");
 const {events}=require("../../../packages/protocol/testdata/host-v1/sse.json");
 const catalog=["codex","claude","agy","gemini"].map(engine=>({engine,managed:true,found:false,runnable:false,status:"not_installed"}));
 const first="a".repeat(32),second="e".repeat(32);
-let profile;
+let profile, firstPid;
 
 async function audit({page,app,shot,control},scenario) {
   const web=scenario==="web", en=["ipc","web"].includes(scenario), history=scenario==="history";
@@ -15,7 +16,6 @@ async function audit({page,app,shot,control},scenario) {
   if(!history)state.nodes=[{...v.node.body,...state.nodes[0],node_id:"node-mac",host_bot_ids:[],agents:[],agent_probes:[],online:scenario==="first"}];
   const errors=[],requests=[];
   let user=first,reads=0,onlineOnRefresh=false,reject=scenario==="reopen"||history||scenario==="signout";
-  page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin!==origin)return route.abort();
@@ -68,6 +68,8 @@ async function audit({page,app,shot,control},scenario) {
       return app.getPath("userData");
     });
     if(profile)assert.equal(directory,profile);
+    if(scenario==="first")firstPid=app.process().pid;
+    if(scenario==="reopen")assert(firstPid && firstPid!==app.process().pid, "Expected a new Electron process");
     profile=directory;
   }
   const boot=()=>web?[]:app.evaluate(()=>globalThis.qa.boot);
@@ -91,7 +93,8 @@ async function audit({page,app,shot,control},scenario) {
       return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;
     })));
     if(!web)assert.equal(await page.locator(".host-action-row").count(),0);
-    await shot(scenario+"-"+name);
+    if(!["409-again","waiting","pending"].includes(name) && !(scenario==="first" && process.env.SKIFF_QA_CASE==="reopen"))
+      await shot(scenario+"-"+name);
     console.log(JSON.stringify({scenario,name,reads,requests,ipc:await boot()}));
   };
   const failed=async name=>{
@@ -182,6 +185,8 @@ async function audit({page,app,shot,control},scenario) {
   }
 }
 (async()=>{
-  for(const scenario of ["first","reopen","ipc","history","signout","web"])
+  const selected=selectCases(["first","reopen","ipc","history","signout","web"], id=>id);
+  if(selected[0]==="reopen")selected.unshift("first");
+  for(const scenario of selected)
     await run(scenario==="web"?"chrome":"electron",false,ctx=>audit(ctx,scenario));
 })().catch(error=>{console.error(error);process.exitCode=1;});
