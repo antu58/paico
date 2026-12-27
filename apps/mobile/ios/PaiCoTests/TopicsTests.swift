@@ -60,7 +60,7 @@ import XCTest
         ella.avatar = "jelly:1:6068DE:1:-3300:-1600:other"
         XCTAssertNil(ella.animation(for: .work))
         ella.avatar = "mascot:panda"
-        XCTAssertNil(ella.animation(for: .work))
+        XCTAssertEqual(ella.animation(for: .work), .customWork(rgb: 0x388DE4, ornament: 1))
         ella.avatar = "mascot:ella"
         ella.kind = .member
         XCTAssertNil(ella.animation(for: .work))
@@ -99,14 +99,34 @@ import XCTest
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
 
         for (motion, frames) in [(HeaderMotion.idle, 192), (.ponder, 168), (.work, 96)] {
-            let decoder = try XCTUnwrap(HeaderFrames(motion))
+            let decoder = try XCTUnwrap(HeaderFrames(motion, pixelWidth: 189))
             XCTAssertEqual(decoder.count, frames)
             let first = await decoder.frame(0)
             XCTAssertNotNil(first)
-            XCTAssertLessThanOrEqual(first?.image.width ?? 0, 160)
+            XCTAssertEqual(first?.image.width, 189)
             let last = await decoder.frame(frames - 1)
             XCTAssertNotNil(last)
         }
+    }
+
+    func testLegacyPortraitIdentity() {
+        let digest = String(repeating: "a", count: 64)
+        var member = Bot(avatar: "mascot:design", avatar_filename: "product-\(digest).png")
+        XCTAssertEqual(member.softAvatarID, "mascot:design")
+        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xFA795E, ornament: 0))
+        member.avatar = nil
+        XCTAssertEqual(member.softAvatarID, "mascot:product")
+        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF5B537, ornament: 0))
+        member.avatar_filename = "H1-\(digest).webp"
+        XCTAssertEqual(member.softAvatarID, "mascot:cat")
+        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF3892E, ornament: 1))
+        member.avatar_filename = "../design-\(digest).png"
+        XCTAssertEqual(member.softAvatarID, "mascot:cloudlet")
+        XCTAssertNil(member.animation(for: .work))
+        member.avatar = "mascot:H1"
+        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF3892E, ornament: 1))
+        XCTAssertNil(member.animation(for: .ponder))
+        XCTAssertNil(member.animation(for: .idle))
     }
 
     func testCustomHeaderMotion() async throws {
@@ -124,8 +144,8 @@ import XCTest
             XCTAssertEqual(frames.count, 48)
             let first = await frames.frame(0)
             let last = await frames.frame(47)
-            XCTAssertEqual(first?.image.width, 108)
-            XCTAssertEqual(last?.image.height, 72)
+            XCTAssertEqual(first?.image.width, 288)
+            XCTAssertEqual(last?.image.height, 192)
             XCTAssertEqual(last?.delay, .seconds(1.0 / 12))
         }
         member.avatar = photos[SoftAvatarCatalog.ellaID]

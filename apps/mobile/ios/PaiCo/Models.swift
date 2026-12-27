@@ -70,7 +70,7 @@ struct Bot: Codable, Identifiable, Equatable {
     var avatar: String? = nil
     var avatar_file_id: String? = nil
     var avatar_filename: String? = nil
-    var softAvatarID: String { SoftAvatarCatalog.shared.normalize(avatar, ella: protected) }
+    var softAvatarID: String { SoftAvatarCatalog.shared.normalize(avatar, ella: protected, filename: avatar_filename) }
     var skill_ids: [String]? = nil
     var last_node_id: String? = nil
     var last_engine: String? = nil

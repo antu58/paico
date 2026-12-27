@@ -2,6 +2,7 @@ import { PanelToggle } from "./WorkspaceTitleBar";
 import {composerTyping} from "../api/visibility";
 import { PaiStatus, usePaiPresence } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
+import {paiPortrait} from "../api/avatars";
 import {api} from "../api";
 import {canSubmitChat} from "../api/hostMode";
 import {HostIssue,HostProfile} from "./HostProfile";
@@ -344,7 +345,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
         {editError&&<p className="member-save-error" role="alert">{editError}</p>}
       </Modal>}
       {avatarOpen && !bot.deleting_at && !state.offline && <PaiAvatarDialog lang={lang} ella={bot.kind==="secretary"}
-        value={bot.avatar} close={()=>setAvatarOpen(false)} save={avatar=>saveBot({avatar})}/>}
+        value={paiPortrait(bot).editor} close={()=>setAvatarOpen(false)} save={avatar=>saveBot({avatar})}/>}
       {phone ? <div className="pai-config">
         {choice}
         <div className="pai-setting"><Sparkles size={20}/>{skills}</div>

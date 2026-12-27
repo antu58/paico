@@ -7,7 +7,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
 import type { Bot } from "../api/models";
-import { avatarImage, transparentScale, canonicalAvatarId, defaultAvatarId, isFlatAvatarFile, loadAvatar, jellyImage } from "../api/avatars";
+import { avatarImage, transparentScale, paiPortrait, isFlatAvatarFile, loadAvatar } from "../api/avatars";
 
 export function CompactTime({value, lang}: {value: string; lang: "zh" | "en"}) {
   if (!value || !Number.isFinite(Date.parse(value))) return null;
@@ -28,14 +28,12 @@ export function Avatar({
   variant?: "transparent" | "circle";
 }) {
   const offline = usePaiPresence(bot) === "offline";
-  const id = canonicalAvatarId(bot.avatar, bot.kind === "secretary");
-  const large = size >= 46;
-  const photo = useMemo(() => jellyImage(bot.avatar, bot.kind === "secretary"), [bot.avatar, bot.kind]);
+  const {id, photo, thumbnail} = useMemo(() => paiPortrait(bot), [bot.avatar, bot.kind, bot.avatar_filename]);
+  const large = size >= 46 && navigator.onLine !== false;
   const source = photo ?? avatarImage(id, large);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
   const stage = failed?.source === source ? failed.stage : 0;
-  // Prefer the approved local artwork even when a persisted server file still
-  // points to an older 3D or WebP preset. A decode failure uses the flat PNG.
+  // Never download or restore a previous artwork revision from the file cache.
   const [remote, setRemote] = useState<{source: string; filename: string; url: string}>();
   useEffect(() => {
     const filename = bot.avatar_filename;
@@ -47,8 +45,8 @@ export function Avatar({
     return () => { current = false; };
   }, [stage, id, source, bot.avatar_file_id, bot.avatar_filename]);
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
-  const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || avatarImage(defaultAvatarId);
-  return <span className={"avatar avatar-size-" + size} data-avatar-id={photo && !stage ? "jelly" : id} data-avatar-mode={photo && !stage ? "photo" : "flat"} data-variant={variant}>
+  const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || thumbnail;
+  return <span className={"avatar avatar-size-" + size} data-avatar-id={photo && !stage ? "jelly" : id} data-avatar-mode={photo && !stage ? "photo" : "preset"} data-variant={variant}>
     <img src={src} alt="" draggable={false} data-offline={offline || undefined}
       style={variant === "transparent" ? {scale: transparentScale(photo && !stage ? bot.avatar! : id)} : undefined}
       onError={() => {

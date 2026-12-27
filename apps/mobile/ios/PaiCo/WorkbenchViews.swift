@@ -1252,7 +1252,7 @@ struct MemberAvatar: View {
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var body: some View {
-        BotAvatar(avatarID: bot.avatar, size: size, variant: variant, ella: bot.protected,
+        BotAvatar(avatarID: bot.avatar, filename: bot.avatar_filename, size: size, variant: variant, ella: bot.protected,
                   offline: state.paiPresence(bot)?.offline == true)
     }
 }
@@ -1303,6 +1303,7 @@ struct RowInfo: View {
 
 struct BotAvatar: View {
     var avatarID: String?
+    var filename: String?
     var size: CGFloat = 42
     var variant: AvatarVariant = .transparent
     var ella = false
@@ -1311,13 +1312,13 @@ struct BotAvatar: View {
 
     var body: some View {
         let photo = JellyPhoto.image(avatarID, ella: ella)
-        let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella)
+        let id = SoftAvatarCatalog.shared.normalize(avatarID, ella: ella, filename: filename)
         let scale: CGFloat = switch variant {
         case .transparent: SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID)
         case .circle: 0.86
         }
         Group {
-            if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
+            if let image = photo ?? SoftAvatarCatalog.shared.image(id, highResolution: size * displayScale > 256) {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 // Only a missing/corrupt app bundle can reach this placeholder.
@@ -1495,6 +1496,7 @@ private struct ChatPortraitPlayback: View {
     let bot: Bot
     let size: CGFloat
     let motion: HeaderMotion?
+    @Environment(\.displayScale) private var displayScale
     @State private var frame: CGImage?
 
     var body: some View {
@@ -1506,13 +1508,13 @@ private struct ChatPortraitPlayback: View {
             }
         }
         .frame(width: size * 1.5, height: size)
-        .task {
+        .task(id: displayScale) {
             guard let motion else { return }
             repeat {
                 if motion == .idle {
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
-                guard let decoder = HeaderFrames(motion) else { return }
+                guard let decoder = HeaderFrames(motion, pixelWidth: Int(ceil(size * 1.5 * displayScale))) else { return }
                 await decoder.play { frame = $0 }
                 frame = nil
             } while motion == .idle && !Task.isCancelled

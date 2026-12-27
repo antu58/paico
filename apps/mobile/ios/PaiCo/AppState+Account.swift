@@ -268,7 +268,7 @@ extension AppState {
     func avatarData(fileID: String?, filename: String?) async -> Data? {
         guard let fileID, let filename, !fileID.isEmpty else { return nil }
         if SoftAvatarCatalog.shared.assets.contains(where: { $0.id == fileID }) {
-            return SoftAvatarCatalog.shared.flatData(fileID)
+            return SoftAvatarCatalog.shared.data(fileID)
         }
         guard !preview else { return nil }
         let repo = repository

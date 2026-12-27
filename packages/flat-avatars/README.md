@@ -1,18 +1,21 @@
 # 派派水母头像
 
-日常头像使用 [E 机位扁平母稿](svg/00-ella.svg)。四条短腕自然下垂，保留白眼和透明底。艾拉专用蓝紫色 `#6068DE`。其余水母通过颜色和饰品区分，不代表职业。
+所有内置头像来自[拍照编辑器](../jelly-avatar/README.md)的 E 机位立体成片。保留白眼、四条短腕和透明底。艾拉专用蓝紫色 `#6068DE`。其余水母通过颜色和饰品区分，不代表职业。包名与文件路径沿用旧版，目录内仅提供立体头像。
 
 [清单](manifest.json) 的 `avatars` 定义普通派派的 26 款及分配顺序，`exclusiveAvatar` 单列艾拉，`retiredAvatars` 的 5 款只读。文件序号、`group` 和英文 ID 保留历史含义。身份始终按 `mascot:<id>` 匹配，例如 `mascot:D1` 仍指向只读的 `mascot:scallop`。旧路径和 [20 个别名](../soft-avatars/legacy-mapping.json) 保留。按 `ornament` 是否为零分纯色和饰品两组。
 
 ## 更新与校验
 
-修改清单中的名称、颜色或饰品编号，调整母稿或 [生成脚本](generate.cjs) 中的饰品。生成脚本从母稿直接绘制 SVG，使用 Playwright 驱动已安装的 Chrome 栅格化，更新透明 PNG、预览、哈希、历史副本、服务端种子、移动端资源和 [3D 编辑器](../jelly-avatar/README.md) 的预设映射。其余 SVG 为生成物。
+修改清单中的名称、颜色或饰品编号后，[生成脚本](generate.cjs) 同步编辑器的预设映射，在离线 Chrome 中分别渲染 32 张 1024 × 1024 画面。从每张原图直接缩制 256 和 512 像素的透明 PNG，更新文件哈希、历史副本、服务端种子和移动端资源。更改可选项的颜色、饰品或机位时，按[拍照说明](../jelly-avatar/README.md)同步服务端默认成片。
+
+[应急缩略图](fallback.json) 同样直接从 1024 像素原图缩制，按完整规范 ID 取出 96 像素透明 WebP。两种 PNG 都无法加载时仍可显示原配色和饰品。移动端的旧目录只保留别名表，Web 旧地址继续提供对应的立体成片。
 
 在仓库根目录运行以下命令。仅重新生成素材需要可被 Node 加载的 playwright 和 Chrome，正常构建直接打包已提交文件。
 
 ```sh
 node packages/flat-avatars/generate.cjs
 node packages/flat-avatars/verify-assets.mjs
+go test ./server -run '^TestAvatarCatalogReadinessAndPool$'
 # 构建 Web 后也可以核对 dist
 node packages/flat-avatars/verify-assets.mjs apps/web/dist
 ```

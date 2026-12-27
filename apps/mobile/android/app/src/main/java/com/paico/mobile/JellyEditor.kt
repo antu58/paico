@@ -1,7 +1,6 @@
 package com.paico.mobile
 
 import android.annotation.SuppressLint
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -33,13 +32,13 @@ internal fun FirstAvatar(model: AppModel, client: PaiDraft, enabled: Boolean) {
     var open by remember(client) { mutableStateOf(false) }
     val draft = Bot("", client.name, avatar = client.avatar)
     Box(Modifier.testTag("first-avatar").clickable(enabled, model.t("更换头像", "Change avatar"), Role.Button) { open = true }) {
-        if (client.avatar.isEmpty()) {
-            val assets = LocalContext.current.assets
-            val preview = remember(assets) {
-                assets.open("first-pai.png").use { BitmapFactory.decodeStream(it).asImageBitmap() }
-            }
+        val assets = LocalContext.current.assets
+        val preview = remember(assets, client.avatar) {
+            if (client.avatar.isEmpty()) model.softAvatarCatalog.firstPai(assets)?.asImageBitmap() else null
+        }
+        if (preview != null) {
             Image(preview, null, Modifier.size(64.dp).background(linear.paiAvatar, CircleShape).padding(4.5.dp))
-        } else Avatar(model, draft.name, draft.avatarId, "", "", 64.dp, variant = AvatarVariant.Circle)
+        } else Avatar(model, draft, 64.dp, variant = AvatarVariant.Circle)
     }
     if (open && enabled) MemberAvatarEditor(model, draft, onDraft = { client.avatar = it }) { open = false }
 }
@@ -92,7 +91,10 @@ internal fun MemberAvatarEditor(model: AppModel, member: Bot, onDraft: ((String)
             Column(Modifier.imePadding()) {
                 LinearSheetTopBar(model, model.t("调整头像", "Edit avatar"), "jelly-top-bar", submitted == null, close)
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val initial = baseline.avatarId.let { if (it.startsWith("jelly:")) it else model.softAvatarCatalog.normalize(it) }
+                    val initial = remember(baseline) {
+                        if (jellyPhoto(baseline.avatar, baseline.protected) != null) baseline.avatar
+                        else model.softAvatarCatalog.normalize(baseline)
+                    }
                     val background = linear.floating.toArgb()
                     val theme = if (linear.dark) "dark" else "light"
                     if (web != null) AndroidView(

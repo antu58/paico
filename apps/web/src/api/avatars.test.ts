@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
-import { avatarImage, canonicalAvatarId, isFlatAvatarFile, jellyImage, transparentScale, mascotAvatars, unusedAvatar } from "./avatars";
+import { avatarImage, paiPortrait, canonicalAvatarId, isFlatAvatarFile, jellyImage, transparentScale, mascotAvatars, unusedAvatar } from "./avatars";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -74,6 +74,22 @@ describe("avatar filename cache", () => {
 });
 
 describe("local avatar catalogue", () => {
+  it("recovers historical files without letting them override a preset or a custom shot", () => {
+    const hash = "a".repeat(64);
+    const old = {avatar:"", avatar_filename:"design-" + hash + ".png"};
+    expect(paiPortrait(old)).toMatchObject({id:"mascot:design", editor:"mascot:design", color:"FA795E", ornament:"0", animate:true});
+    expect(paiPortrait({...old, avatar:"mascot:product"})).toMatchObject({id:"mascot:product", color:"F5B537"});
+    expect(paiPortrait({...old, avatar_filename:"H1-" + hash + ".webp"})).toMatchObject({id:"mascot:cat", ornament:"1"});
+    const photos = JSON.parse(readFileSync(new URL("../../../../server/assets/default-photos.json", import.meta.url), "utf8"));
+    const avatar = photos["mascot:panda"];
+    expect(paiPortrait({...old, avatar})).toMatchObject({photo:jellyImage(avatar), editor:avatar, id:"mascot:panda", color:avatar.split(":")[2], ornament:"1", animate:true});
+    expect(paiPortrait({...old, avatar:"mascot:ella", kind:"secretary"}).original).toBe(true);
+    expect(paiPortrait({avatar:"mascot:ella", kind:"member"})).toMatchObject({original:false, animate:false});
+    for (const avatar of ["", "mascot:unknown", "jelly:1:6068DE:1:-3300:-1600:"]) {
+      expect(paiPortrait({avatar, avatar_filename:"../" + old.avatar_filename})).toMatchObject({id:"mascot:cloudlet", animate:false});
+      expect(paiPortrait({avatar, kind:"secretary"})).toMatchObject({id:"mascot:ella", animate:false});
+    }
+  });
   it("resolves every historical id deterministically, and serves 26 unique PNG presets", () => {
     expect(new Set(mascotAvatars).size).toBe(26);
     for (const id of mapping.ids) expect(canonicalAvatarId(id)).toBe(id);
@@ -90,6 +106,7 @@ describe("local avatar catalogue", () => {
     expect(avatarImage("mascot:H1")).toContain("flat-avatars/png-256/18-cat.png");
     expect(avatarImage("mascot:H1", true)).toContain("flat-avatars/png-512/18-cat.png");
     const flatHash = createHash("sha256").update(readFileSync(new URL("../../../../packages/flat-avatars/png-256/01-cloudlet.png", import.meta.url))).digest("hex");
+    expect(avatarImage("mascot:A1")).toContain("?v=" + flatHash);
     const oldHash = createHash("sha256").update("previous-artwork").digest("hex");
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + flatHash + ".png")).toBe(true);
     expect(isFlatAvatarFile("mascot:A1", "cloudlet-" + oldHash + ".png")).toBe(false);

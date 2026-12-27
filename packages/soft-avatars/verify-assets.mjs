@@ -105,10 +105,7 @@ exactPNGs(root);
 // The seed directory must contain only the 24 canonical PNGs (no legacy WebP).
 exactFiles(server, manifest.avatars.map(avatar => avatar.id + '.png'));
 for (const base of [ios, android]) {
-  exactFiles(base, ['avatars', 'avatars-512', 'manifest.json', 'legacy-mapping.json']);
-  exactPNGs(base);
-  for (const path of expectedPaths) {
-    assert.equal(sha256(read(path, base)), checksums[path], new URL(path, base) + ': SHA-256 mismatch');
-  }
+  exactFiles(base, ['legacy-mapping.json']);
+  assert.equal(sha256(read('legacy-mapping.json', base)), checksums['legacy-mapping.json']);
 }
-console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, 24 identical PNG-only server seeds, 50 identical iOS assets and 50 identical Android assets.');
+console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, 24 identical PNG-only server seeds and both mobile alias tables.');

@@ -557,7 +557,7 @@ export function createPreviewApi(
           schedules,
           schedule_limits: state.schedule_limits ?? seed.schedule_limits,
           avatar_pool:seed.avatar_pool,
-          bots:state.bots.map(b=>({...b,avatar:jellyImage(b.avatar,b.kind==="secretary")?b.avatar:canonicalAvatarId(b.avatar,b.kind==="secretary"),summary:b.summary??memberSummary(b.role_type)})),
+          bots:state.bots.map(b=>({...b,summary:b.summary??memberSummary(b.role_type)})),
           nodes: state.nodes.map((node) => {
             const example = seed.nodes.find((n) => n.node_id === node.node_id);
             const agents = node.type==="cloud" ? [] : node.agents.filter(agent => supportedEngine(agent.kind));

@@ -1247,6 +1247,26 @@ describe("member sidebar navigation", () => {
 });
 
 describe("workspace title bar", () => {
+  it("keeps the legacy coral portrait through cached startup and ignores retired image bytes on error", async () => {
+    const state:Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    Object.assign(state.bots.find(b=>b.bot_id==="bot-orange")!, {
+      avatar:"", avatar_file_id:"legacy", avatar_filename:"design-" + "0".repeat(64) + ".png"
+    });
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
+    await render();
+    const row = member("开发派派");
+    await click(row);
+    await openDetails();
+    const images = [row.querySelector("img")!, ...document.querySelectorAll<HTMLImageElement>(".pai-motion .avatar img, .member-avatar-button img")];
+    expect(images).toHaveLength(3);
+    for (const img of images) expect(img.src).toMatch(/02-design\.png\?v=[a-f0-9]{64}$/);
+    const img = images[0];
+    await act(async () => {img.dispatchEvent(new Event("error"));});
+    expect(img.src).toMatch(/png-512\/02-design\.png\?v=[a-f0-9]{64}$/);
+    await act(async () => {img.dispatchEvent(new Event("error"));});
+    const backups = JSON.parse(readFileSync(new NodeURL("../../../packages/flat-avatars/fallback.json", import.meta.url), "utf8"));
+    expect(img.src).toBe(backups["mascot:design"]);
+  });
   it("keeps Pai presence stable through sync and only marks confirmed offline avatars and Info", async () => {
     await render();
     await openDetails();

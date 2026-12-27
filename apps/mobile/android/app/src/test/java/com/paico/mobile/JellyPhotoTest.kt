@@ -32,13 +32,15 @@ class JellyPhotoTest {
     @Test fun customPhotosKeepTheirOwnAppearanceDuringWork() {
         val original = photo.replace("9659C9:8", "6068DE:0")
         val ella = Bot("pai", "Ella", kind = "secretary", avatar = original)
-        assertTrue(ella.canAnimate())
-        assertFalse(ella.copy(kind = "member").canAnimate())
-        assertTrue(ella.copy(kind = "member", avatar = photo).canAnimate())
+        val catalog = SoftAvatarCatalog.preview()
+        assertTrue(catalog.appearance(ella)!!.original)
+        assertNull(catalog.appearance(ella.copy(kind = "member")))
+        val member = ella.copy(kind = "member", avatar = photo, avatar_filename = "product-${"a".repeat(64)}.png")
+        assertEquals(WorkAppearance(0x9659C9, 8), catalog.appearance(member))
         for (avatar in listOf(photo, original.replace("6068DE", "9659C9"), original.replace(":0:", ":8:"),
                 original.replace("-3300", "-3200"), original.replace("-1600", "1200"))) {
             assertNotNull(jellyPhoto(avatar))
-            assertTrue(ella.copy(avatar = avatar).canAnimate())
+            assertFalse(catalog.appearance(ella.copy(avatar = avatar))!!.original)
         }
     }
 

@@ -18,7 +18,9 @@
 - [自动] `TestVisibilityLeaseRejectsOldSceneAndIdleInput` 旧场景与超 60 秒未活跃租约被拒绝，不能静默真实待决提醒。
 - [自动] `TestBotAvatarWritesAndSequentialAllocation`、`TestEllaCreatePaiInOwnerTurn`、`TestOrdinaryPaiCreatesAfterApproval`、`TestPaiBootstrapAndCleanup`：首派、手建与 `pais.create` 省略头像持久化立体成片，保留顺序、历史别名、删除复用及显式头像，初始化失败重试后成片不变。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
-- [自动] `packages/flat-avatars/verify-assets.mjs` 验证全套水母头像静态资源完整性与文件规范。
+- [自动] `packages/flat-avatars/verify-assets.mjs`、`TestAvatarCatalogReadinessAndPool` 核对 32 款 E 机位立体成片、20 个旧别名、服务端种子和客户端副本一致，拒绝旧平面图。
+- [自动] `SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail`、`SoftAvatarCatalogTest` 和 `npm --prefix apps/web test -- src/App.test.tsx -t "legacy coral"` 验证两种尺寸失效仍能恢复对应立体预设。
+- [人工必核] 混排 mascot:design、mascot:product、旧别名、空值、缺参数和自定义耳机。预置旧文件缓存，检查冷启、重连、断网、资源失败、编辑取消与历史引用。列表、聊天、任务、搜索、详情、选择与通知同色同饰品，用户照片、上传图和品牌不变。
 - [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。
 - [人工必核] 四端用已登录快照冷启，延迟身份、节点登记与首个增量；直接进主台，无启动硬墙。首载无缓存失败可重试，同身份旧数据不清空，恢复后自动接续 SSE。
 - [人工必核] 切后台再回前台并模拟断流、慢握手、等值与变化增量：用量条、设备、会话和适用的派派空间横幅静默对账，清空、闪烁、主视图或浮层重挂均为 0，焦点与草稿保留。仅 401、退出或切号清身份缓存；撤权立即移除对应数据，未确认零写，拒绝迟到回包。
@@ -28,7 +30,10 @@
 
 ## 聊天顶栏的派派形象
 
+- [自动] `npm --prefix apps/web test -- PaiMotion` 回放历史珊瑚、芒果及自定义工作态，九套无损图集每帧可覆盖桌面 93×62 的三倍像素，眼睛与电脑保留原色。
+- [人工必核] Electron 1291×872、2 倍屏同帧原图及 1:1 裁切核对细节和整窗中点，另查 1 倍与高密度、深浅主题、切话题、隐藏、离线、减少动态与实播节奏。
+
 - [自动] `npm --prefix apps/web test -- PaiMotion` 核验共享透明 WebP 资源可读、打盹单轮时长与体积上限。会话跨话题执行优先于思考，账号与派派隔离，切话题不重播，打盹可立即打断。
 - [自动] `npm --prefix apps/web test -- PaiMotion` 核验执行与协作先于所属话题到达时仍展示本派派工作状态。已明确属于其他账号或其他派派的会话不得参与，单独等待决定不触发。
-- [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在原版形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
+- [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
 - [人工必核] 大屏从非首页或聊天草稿打开通知和我的，一级点空白退出，二级点空白保持，返回恢复页面、侧栏、选中话题、滚动与草稿。切换二级项目不重复移动，处理待办直达原卡。核对深浅色、中英文、大字、窄分屏及设备、模型、派派详情的操作与确认。

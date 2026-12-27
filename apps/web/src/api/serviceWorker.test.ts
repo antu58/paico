@@ -4,7 +4,7 @@ import manifest from "../../../../packages/flat-avatars/manifest.json";
 import { describe, expect, it, vi } from "vitest";
 
 describe("PWA scope and public pages", () => {
-  it("precaches both PNG resolutions from the catalogue relative to the /skiff/ scope", async () => {
+  it("precaches only the smaller PNGs from the catalogue relative to the /skiff/ scope", async () => {
     const scope = "https://skiff.example.test/skiff/";
     const handlers: Record<string, (event: unknown) => void> = {};
     const addAll = vi.fn(async (_paths: string[]) => {});
@@ -18,16 +18,16 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v24"], ["skiff-shell-v24"]]);
-    expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
+    expect(open.mock.calls).toEqual([["skiff-shell-v25"], ["skiff-shell-v25"]]);
+    expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope), {cache:"reload"}]);
     const paths = addAll.mock.calls.flatMap(([paths]) => paths);
     expect(paths).toContain("./jelly-avatar/editor.html");
     expect(paths).toContain("./jelly-avatar/first-pai.png");
-    expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(64);
-    expect(paths.filter(path=>path.endsWith(".svg")&&path.includes("flat-avatars"))).toHaveLength(0);
-    expect(paths).toContain("./flat-avatars/png-512/02-design.png");
-    expect(paths).toContain("./flat-avatars/png-256/00-ella.png");
-    expect(paths).toContain("./flat-avatars/png-512/00-ella.png");
+    const images = paths.filter(path=>path.includes("flat-avatars/") && !path.endsWith(".json"));
+    expect(images).toHaveLength(32);
+    for (const [path, {sha256}] of Object.entries(manifest.files)) {
+      expect(images.includes("./flat-avatars/" + path + "?v=" + sha256)).toBe(path.startsWith("png-256/"));
+    }
     expect(paths.some(path=>path.includes("opaque-curated")||path.includes("soft-avatars"))).toBe(false);
     expect(paths).toEqual(expect.arrayContaining([
       "./favicon.svg", "./favicon.ico", "./favicon-16.png", "./favicon-32.png", "./favicon-48.png",
@@ -43,13 +43,13 @@ describe("PWA scope and public pages", () => {
     const remove = vi.fn(async (_key: string) => true);
     const claim = vi.fn();
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
-      caches: {keys: async () => ["skiff-shell-v6", "skiff-shell-v7", "skiff-shell-v8", "skiff-shell-v9", "skiff-shell-v10", "skiff-shell-v11", "skiff-shell-v12", "skiff-shell-v13", "skiff-shell-v14", "unrelated-cache"], delete: remove},
+      caches: {keys: async () => ["skiff-shell-v24", "skiff-shell-v25", "unrelated-cache"], delete: remove},
       self: {clients: {claim}, addEventListener: (name: string, handler: (event: unknown) => void) => {handlers[name] = handler;}},
     });
     const waitUntil = vi.fn();
     handlers.activate({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v7"], ["skiff-shell-v8"], ["skiff-shell-v9"], ["skiff-shell-v10"], ["skiff-shell-v11"], ["skiff-shell-v12"], ["skiff-shell-v13"], ["skiff-shell-v14"]]);
+    expect(remove.mock.calls).toEqual([["skiff-shell-v24"]]);
     expect(claim).toHaveBeenCalledOnce();
   });
   it.each(["/", "/skiff/", "/teams/pai/"])("only caches the public shell at %s", async base => {

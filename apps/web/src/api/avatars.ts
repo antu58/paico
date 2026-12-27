@@ -1,14 +1,16 @@
 import flatManifest from "../../../../packages/flat-avatars/manifest.json";
+import backups from "../../../../packages/flat-avatars/fallback.json";
 import mapping from "../../../../packages/soft-avatars/legacy-mapping.json";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { authorizedFetch } from "./auth";
+import type { Bot } from "./models";
 
 export const defaultAvatarId = mapping.defaultId;
 export const ellaAvatarId = "mascot:" + flatManifest.exclusiveAvatar.id;
 export const mascotAvatars = flatManifest.avatars.map(avatar => "mascot:" + avatar.id);
 export function transparentScale(id: string) {
-  const headphones = id.startsWith("jelly:") ? id.split(":", 4)[3] === "1" : flatAvatar(id).ornament === 1;
+  const headphones = id.startsWith("jelly:") ? id.split(":", 4)[3] === "1" : preset(id).ornament === 1;
   return headphones ? flatManifest.headphoneScale : flatManifest.paiScale;
 }
 const legacy = new Map(Object.entries(mapping.legacyToCanonical));
@@ -23,35 +25,60 @@ export function jellyImage(value: unknown, ella = false): string | undefined {
   return "data:image/png;base64," + match[4];
 }
 
+const presets = [...flatManifest.avatars, ...flatManifest.retiredAvatars, flatManifest.exclusiveAvatar];
+const catalogue = new Map(presets.map(avatar => ["mascot:" + avatar.id, avatar]));
+const hashes: Record<string, {sha256:string}> = flatManifest.files;
+const thumbnails: Record<string,string> = backups;
+function knownPreset(id?: string | null) {
+  if (id) return catalogue.has(id) ? id : legacy.get(id);
+}
 export function canonicalAvatarId(id?: string | null, ella = false): string {
-  return id && (flatCatalogue.has(id) ? id : legacy.get(id)) || (ella ? ellaAvatarId : defaultAvatarId);
+  return knownPreset(id) ?? (ella ? ellaAvatarId : defaultAvatarId);
 }
-const flatCatalogue = new Map([...flatManifest.avatars, ...flatManifest.retiredAvatars, flatManifest.exclusiveAvatar].map(avatar => ["mascot:" + avatar.id, avatar]));
-export function flatAvatar(id?: string | null) {
-  return flatCatalogue.get(canonicalAvatarId(id))!;
-}
-export function avatarImage(id?: string | null, highResolution = false): string {
-  const avatar = flatAvatar(id);
-  return import.meta.env.BASE_URL + "flat-avatars/" + (highResolution ? avatar.png512 : avatar.png256);
-}
-export function isFlatAvatarFile(id: string | null | undefined, filename: string | undefined): boolean {
-  const avatar = flatAvatar(id);
-  const metadata = (flatManifest.files as Record<string, {sha256: string}>)[avatar.png256];
-  return filename === avatar.id + "-" + metadata.sha256 + ".png";
-}
-export function unusedAvatar(used: string[]): string {
-  const presets = used.filter(id => !id?.startsWith("jelly:"));
-  const taken = new Set(presets.map(id => canonicalAvatarId(id)));
-  return mascotAvatars.find(id => !taken.has(id)) || mascotAvatars[presets.length % mascotAvatars.length];
+function preset(id?: string | null) {
+  return catalogue.get(canonicalAvatarId(id))!;
 }
 
-const pngName = /^[a-z0-9]+(?:-[a-z0-9]+)*-([a-f0-9]{64})\.png$/;
-const webpName = /^[A-Z][0-9]+-([a-f0-9]{64})\.webp$/;
+// A historical filename identifies the preset only. Its cached pixels are not trusted.
+export function paiPortrait({avatar, avatar_filename, kind}: Partial<Pick<Bot,"avatar"|"avatar_filename"|"kind">>) {
+  const ella = kind === "secretary";
+  const photo = jellyImage(avatar, ella);
+  const shot = photo ? avatar!.split(":", 4) : undefined;
+  const file = avatar_filename && avatarFormat(avatar_filename);
+  const match = shot && presets.find(a => a.color === "#" + shot[2] && String(a.ornament) === shot[3]);
+  const known = match ? "mascot:" + match.id : knownPreset(avatar) ?? (file ? knownPreset("mascot:" + file.slug) : undefined);
+  const id = known ?? (ella ? ellaAvatarId : defaultAvatarId);
+  const look = catalogue.get(id)!;
+  return {
+    id, photo, editor:photo ? avatar! : id, thumbnail:thumbnails[id],
+    color:shot?.[2] ?? look.color.slice(1), ornament:shot?.[3] ?? String(look.ornament),
+    animate:!!(photo || (known && (ella || known !== ellaAvatarId))),
+    original:ella && (photo ? avatar!.startsWith("jelly:1:6068DE:0:-3300:-1600:") : known === ellaAvatarId),
+  };
+}
+export function avatarImage(id?: string | null, highResolution = false): string {
+  const avatar = preset(id);
+  const path = highResolution ? avatar.png512 : avatar.png256;
+  return import.meta.env.BASE_URL + "flat-avatars/" + path + "?v=" + hashes[path].sha256;
+}
+export function isFlatAvatarFile(id: string | null | undefined, filename: string | undefined): boolean {
+  const avatar = preset(id);
+  return filename === avatar.id + "-" + hashes[avatar.png256].sha256 + ".png";
+}
+export function unusedAvatar(used: string[]): string {
+  const ids = used.filter(id => !id?.startsWith("jelly:"));
+  const taken = new Set(ids.map(id => canonicalAvatarId(id)));
+  return mascotAvatars.find(id => !taken.has(id)) || mascotAvatars[ids.length % mascotAvatars.length];
+}
+
+const pngName = /^([a-z0-9]+(?:-[a-z0-9]+)*)-([a-f0-9]{64})\.png$/;
+const webpName = /^([A-Z][0-9]+)-([a-f0-9]{64})\.webp$/;
 const maxAvatarBytes = 262144;
 const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 function avatarFormat(filename: string) {
+  if (typeof filename !== "string" || filename.length > 255) return;
   const png = pngName.exec(filename), webp = webpName.exec(filename);
-  return png?.[0] === filename ? {type: "image/png", hash: png[1]} : webp?.[0] === filename ? {type: "image/webp", hash: webp[1]} : undefined;
+  return png?.[0] === filename ? {type: "image/png", slug: png[1], hash: png[2]} : webp?.[0] === filename ? {type: "image/webp", slug: webp[1], hash: webp[2]} : undefined;
 }
 function validBytes(bytes: Uint8Array, format: NonNullable<ReturnType<typeof avatarFormat>>): boolean {
   if (bytes.byteLength > maxAvatarBytes) return false;
@@ -65,7 +92,7 @@ const pending = new Map<string, Promise<string>>();
 const base = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
 // Only called when the bundled PNG cannot be decoded or loaded.
 export async function loadAvatar(fileId: string, filename: string): Promise<string> {
-  const format = typeof filename === "string" && filename.length <= 255 && avatarFormat(filename);
+  const format = avatarFormat(filename);
   if (!fileId || !format) throw Error("Invalid avatar reference");
   const hit = pending.get(filename);
   if (hit) return hit;
