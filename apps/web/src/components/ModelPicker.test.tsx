@@ -510,3 +510,25 @@ it("keeps authoritative inherited labels even when a retired chat override and a
   render();
   expect(rows()[0].title).toBe("No models available");
 });
+
+it.each([0,1])("keeps editor %i stable during an early revision echo",async index=>{
+  let finish!:()=>void;
+  const write=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
+  const draw=(rev:string)=>act(()=>{root.render(<DeviceModels {...props} host_revision={rev} onSave={write}/>);});
+  draw("v1");
+  await click(rows()[index]);
+  if(index===0)pick(2,2);else {pick(0,2);pick(1,1);}
+  await click(save());
+  expect(write).toHaveBeenCalledTimes(1);
+  draw("v2");
+  expect(document.querySelector("dialog")?.textContent).not.toContain("Settings changed");
+  await click(save());
+  expect(write).toHaveBeenCalledTimes(1);
+  await act(async()=>finish());
+  draw("v3");
+  expect(document.querySelector("dialog")).toBeNull();
+  await click(rows()[index]);
+  draw("external");
+  expect(document.querySelector("dialog")?.textContent).toContain("Settings changed");
+  expect(save().disabled).toBe(true);
+});

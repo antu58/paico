@@ -8,6 +8,12 @@ final class DeviceToolsTests: XCTestCase {
         XCTAssertTrue(loginResult(nil, false).contains("ended"))
     }
 
+    func testManagedLoginEnd() {
+        XCTAssertTrue(TerminalFrame(type: "terminal_close").normalClose)
+        XCTAssertFalse(TerminalFrame(type: "terminal_close", error: "failed").normalClose)
+        XCTAssertFalse(TerminalFrame(type: "terminal_output").normalClose)
+    }
+
     func testManagedLoginChallenge() {
         let link = "https://auth.openai.com/codex/device"
         let result = ManagedLoginChallenge.parse("codex", "Welcome to Codex [v0.180.0]\r\n\u{1b}[34m\(link)\u{1b}[0m\r\nDEMO-12345\r\n")

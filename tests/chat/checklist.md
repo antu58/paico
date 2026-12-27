@@ -99,3 +99,7 @@
 - [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对两段公开正文、find_actions 独立步骤、隐藏块及参数隔离。
 - [自动] `TestLiveStepClient` 用真实通知 SSE 和会话接口驱动模型屏障，首段、追加同 ID，工具与最终提交无重复。
 - [自动] `PAICO_TEST_CODEX="$(command -v codex)" PAICO_TEST_PI="$(command -v pi)" node --test runtime/bot-runtime/host-images.test.mjs` 在回环上游释放完成事件前接收两段正文，检查图片和原生工具隔离。
+
+### 模型弹窗保存
+- [自动] `ModelPicker.test.tsx` 验证默认对话、默认执行和派派模型保存仅提交一次。回推先到或后到，保存中和成功关闭动画均保留表单，不能闪现冲突。登记模型同样处理。外部改动及 409/412 仍阻止过期提交，普通失败保留草稿可重试。
+- [人工必核] 各端默认对话及执行保存后自动关闭，关闭动画期间不显示冲突空态。

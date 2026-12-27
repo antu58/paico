@@ -178,3 +178,32 @@ func TestSTUNConfigurationOverride(t *testing.T) {
 		t.Fatalf("empty override: %+v", got)
 	}
 }
+
+func TestLoginPTYExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	for _, code := range []string{"0", "7"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := runPTY(ctx, nil, 24, 80, func([]byte) error { return nil }, "/bin/sh", t.TempDir(), []string{"-c", "exit " + code}, []string{"PATH=/usr/bin:/bin"})
+		cancel()
+		if (err == nil) != (code == "0") {
+			t.Errorf("exit %s: %v", code, err)
+		}
+	}
+}
+
+func TestLoginProbeOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		engine, status string
+		exit           error
+		success        bool
+	}{
+		{"codex", "ready", nil, true}, {"codex", "update_available", errors.New("late exit"), true},
+		{"codex", "needs_login", nil, false}, {"codex", "needs_login", errors.New("exit"), false}, {"other", "ready", nil, false},
+	} {
+		if (loginResult("codex", []protocol.AgentProbeStatus{{Engine: tc.engine, Status: tc.status}}, tc.exit) == nil) != tc.success {
+			t.Error(tc.status)
+		}
+	}
+}

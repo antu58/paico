@@ -179,7 +179,7 @@ function ModelEditor({target,physical,effective,lang,online,conflict,pending:che
   const provider=channel?.provider_label || previous?.provider_label || draft?.provider || "";
   const choose=zh?"请选择":"Choose";
   const unavailable=zh?"不可用":"Unavailable";
-  const status=conflict ? (zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review.") : !online ? (zh?"电脑离线":"Computer offline")
+  const status=busy ? "" : conflict ? (zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review.") : !online ? (zh?"电脑离线":"Computer offline")
     : model_catalog===undefined ? (zh?"正在加载模型…":"Loading models…")
     : model_catalog===null ? (zh?"模型加载失败":"Could not load models")
     : draft?.speed && draft.speed!=="standard" && model && !model.speed_levels.includes(draft.speed)
@@ -196,6 +196,7 @@ function ModelEditor({target,physical,effective,lang,online,conflict,pending:che
       if(disabled || !onSave || !draft || pending.current)return;
       const controller=new AbortController();
       pending.current=controller;
+      fail("");
       save(true);
       try {
         await onSave(draft,controller.signal);
@@ -340,6 +341,7 @@ function RegisterEditor({node,lang,pending,refresh,title,close}:{
       if(disabled || request.current || !api.hostCommands)return;
       const controller=new AbortController();
       request.current=controller;
+      fail("");
       saving(true);
       try {
         const saved=await api.hostCommands.registerModel(node,{...draft,provider_name:name.trim()},controller.signal);
@@ -380,7 +382,7 @@ function RegisterEditor({node,lang,pending,refresh,title,close}:{
         </label>
         {!blocked && item && <div className="registration-levels"><Levels lang={lang} model={item} draft={draft} select={set}/></div>}
       </>}
-      {stale ? <p role="alert">{zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review."}</p> :
+      {!busy && stale ? <p role="alert">{zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review."}</p> :
         blocked ? <p role="alert">{zh?"此渠道不可修改":"This channel can’t be edited"}</p> :
         error && <p role="alert">{error}</p>}
     </fieldset>

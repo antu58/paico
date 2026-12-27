@@ -288,6 +288,7 @@ class HostClientTest {
         var status = 200
         var writes = 0
         var revoke = false
+        var echo = false
         lateinit var client: HostClient
         client = client(transport = Transport { path, method, body, headers ->
             when {
@@ -304,6 +305,7 @@ class HostClientTest {
                         "provider_name" to name, "thinking" to "high", "speed" to "fast")
                     assertEquals(expected, JsonParser.parseString(body))
                     if (revoke) client.sync.connectionReady(false)
+                    if (echo) client.sync.event(WorkspaceEvent("echo", "node.updated", "desk-1", json()))
                     HttpReply(gson.toJsonTree(response), status)
                 }
             }
@@ -348,10 +350,16 @@ class HostClientTest {
         response = option.copy(provider_label = name, speed = "standard")
         refused()
         response = option.copy(provider_label = name, thinking = "high", speed = "fast")
+        echo = true
+        assertEquals(response, client.registerModel(host, choice, name))
+        refused()
+        echo = false
+        Repository(client.endpoint, "test").apply { hostClient = { client } }.load()
+        val refreshed = client.sync.current!!.nodes.getValue(host.id)
         revoke = true
-        refused()
-        refused()
-        assertEquals(8, writes)
+        refused(refreshed)
+        refused(refreshed)
+        assertEquals(9, writes)
     }
 
     @Test fun writesDeviceDefaultsIndependently() = runBlocking {

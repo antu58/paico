@@ -706,10 +706,8 @@ func (c *connection) questionWorker(id string, q *protocol.WorkerQuestionPayload
 }
 
 func (c *connection) heartbeat(m protocol.Message) error {
-	if c.discovery != nil {
-		return c.Heartbeat(m, c.discovery.applyLatest)
-	}
-	return c.Heartbeat(m, nil)
+	_, err := c.sendHeartbeat(m, nil)
+	return err
 }
 
 const (

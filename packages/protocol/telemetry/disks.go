@@ -1,8 +1,10 @@
 package telemetry
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"strings"
@@ -42,7 +44,12 @@ func localFilesystem(fs, source string) bool {
 	case "tmpfs", "devtmpfs", "proc", "sysfs", "overlay", "squashfs", "iso9660", "udf", "ramfs", "autofs", "erofs":
 		return false
 	}
-	return strings.HasPrefix(source, "/dev/") && !strings.HasPrefix(source, "/dev/loop") && !strings.HasPrefix(source, "/dev/ram")
+	for _, prefix := range []string{"UUID=", "PARTUUID=", "LABEL=", "PARTLABEL="} {
+		if strings.HasPrefix(source, prefix) && len(source) > len(prefix) {
+			return true
+		}
+	}
+	return strings.HasPrefix(source, "/dev/") && !strings.HasPrefix(source, "/dev/loop") && !strings.HasPrefix(source, "/dev/ram") && !strings.HasPrefix(source, "/dev/zram")
 }
 
 var apfsContainer = regexp.MustCompile(`^(/dev/disk[0-9]+)s[0-9]+(s[0-9]+)?$`)
@@ -68,4 +75,54 @@ func macVolume(device, mount, fs string) (key, name string) {
 		}
 	}
 	return device, name
+}
+
+type linuxUsage struct {
+	blocks, available, unit uint64
+	fsid                    string
+}
+
+// Read records without Scanner's 64 KiB cutoff (e.g. long overlay options).
+func linuxMounts(r io.Reader, stat func(string) linuxUsage) []protocol.Disk {
+	var v volumes
+	reader := bufio.NewReader(r)
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	identities := map[string]bool{}
+	for len(v.disks) < protocol.MaxDisks {
+		line, err := reader.ReadString('\n')
+		if err != nil && len(line) == 0 {
+			break
+		}
+		left, right, ok := strings.Cut(line, " - ")
+		m, fs := strings.Fields(left), strings.Fields(right)
+		if !ok || len(m) < 6 || len(fs) < 2 || !localFilesystem(fs[0], fs[1]) || strings.HasPrefix(m[2], "7:") {
+			continue
+		}
+		key := m[2]
+		switch fs[0] {
+		case "btrfs":
+			key = fs[1]
+		case "zfs":
+			key, _, _ = strings.Cut(fs[1], "/")
+		}
+		if v.seen[key] {
+			continue
+		}
+		u := stat(unescape.Replace(m[4]))
+		// Preserve existing IDs unless distinct mounts share an fsid. The server
+		// deduplicates by ID, so cloned filesystems must not hide each other.
+		identity := fs[0] + u.fsid
+		if u.fsid == "" || identities[identity] {
+			identity = key
+		}
+		name := ""
+		if m[4] == "/" {
+			name = "System"
+		}
+		v.add(key, identity, name, u.blocks, u.available, u.unit)
+		if v.seen[key] {
+			identities[identity] = true
+		}
+	}
+	return v.disks
 }

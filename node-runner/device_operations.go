@@ -476,15 +476,34 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 	if m.Tool == "codex" && d.telemetry != nil {
 		d.telemetry.codexChanged(true)
 	}
-	if d.ctx.Err() == nil {
-		reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
-		if m.Tool == "codex" && d.telemetry != nil {
-			_ = d.telemetry.heartbeat(d.conn, protocol.Message{})
-		} else {
-			_ = d.conn.heartbeat(protocol.Message{})
+	if d.ctx.Err() != nil {
+		return d.ctx.Err()
+	}
+	reportAgentProbesWithCache(d.ctx, d.config, false, d.config.agyModels)
+	var samples *nodeTelemetry
+	if m.Tool == "codex" {
+		samples = d.telemetry
+	}
+	probes, sendErr := d.conn.sendHeartbeat(protocol.Message{}, samples)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if sendErr != nil || probes == nil {
+		return errors.New("login status unavailable")
+	}
+	return loginResult(m.Tool, *probes, err)
+}
+
+func loginResult(tool string, probes []protocol.AgentProbeStatus, exit error) error {
+	for _, p := range probes {
+		if p.Engine == tool && (p.Status == "ready" || p.Status == "update_available") {
+			return nil
 		}
 	}
-	return err
+	if exit != nil {
+		return exit
+	}
+	return errors.New("login not confirmed")
 }
 
 func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols uint16, output func([]byte) error, executable, dir string, args, env []string) error {

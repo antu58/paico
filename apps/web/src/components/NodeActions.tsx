@@ -19,7 +19,7 @@ import {
   Pencil,
   ArrowDownCircle,
 } from "lucide-react";
-import { ManagedLogin, loginChallenge, type Challenge } from "./ManagedLogin";
+import { ManagedLogin, loginChallenge, loginEnd, type Challenge } from "./ManagedLogin";
 import type { ITheme, Terminal } from "@xterm/xterm";
 import type RFB from "@novnc/novnc";
 import "@xterm/xterm/css/xterm.css";
@@ -174,7 +174,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
     let live = true;
     if(login) { setEnded(undefined); setChallenge(undefined); }
     const finish = (code:string) => {
-      if (live) setEnded(current=>current ?? code);
+      if (live) setEnded(current=>loginEnd(current,code));
     };
     let socket: WebSocket | undefined, observer: ResizeObserver | undefined;
     let subscription: { dispose(): void } | undefined;

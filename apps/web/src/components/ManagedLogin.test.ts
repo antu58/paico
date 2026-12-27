@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Terminal } from "@xterm/xterm";
-import { loginChallenge, loginResult } from "./ManagedLogin";
+import { loginChallenge, loginEnd, loginResult } from "./ManagedLogin";
 
 async function read(engine:string, output:string) {
   const term=new Terminal({cols:24,rows:8});
@@ -36,5 +36,12 @@ it("does not offer untrusted links, incomplete codes or arbitrary CLI text",asyn
 it("maps only known login outcomes",()=>{
   expect(loginResult("login_forbidden","en")).toContain("403");
   expect(loginResult("legacy fixture","en")).toBe(loginResult("login_failed","en"));
-  expect(loginResult("","en")).toContain("ended");
+  expect(loginResult("","en")).toContain("Confirming");
+});
+
+it("keeps a confirmed close final, but surfaces errors and disconnects on a fresh attempt",()=>{
+  expect(loginEnd(undefined,"")).toBe("");
+  expect(loginEnd("","login_disconnected")).toBe("");
+  expect(loginEnd(undefined,"login_disconnected")).toBe("login_disconnected");
+  expect(loginEnd("login_disconnected","")).toBe("login_disconnected");
 });

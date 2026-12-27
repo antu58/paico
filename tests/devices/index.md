@@ -48,3 +48,6 @@
 实体设备登录离线回归用 `go test -race -count=1 ./packages/devicesecrets ./packages/protocol ./node-runner ./server -run '^Test(ManagedCLILoginAndDispatch|Login.*|AgentProxyEnvironment|LocalSecrets|DeviceSecrets|SecretEncodedVariants|SecretReportAcrossWritesAndDecodedDeltas)$'`。四端消费见 Web（含 Electron）`ManagedLogin.test.ts`、iOS `DeviceToolsTests`、Android `DeviceToolsTest`。
 
 登录终态实拍从 `apps/web` 在隔离的 `SKIFF_QA_DIR/site` 构建后运行 [登录审计](../../apps/web/src/components/HostWorkspace.audit.cjs)（参数 `--login-errors`），Chrome 与 Electron 分别覆盖中英、深浅、授权后关闭与重新打开。
+
+离线回归（隔离 HOME）运行 `go test ./node-runner ./packages/protocol/telemetry -run '^Test(LoginPTYExit|LoginProbeOutcome|ManagedCLILoginAndDispatch|LinuxSources|LinuxMounts)$'` 和 `npm --prefix apps/web test -- ManagedLogin.test.ts`。Linux 挂载回放使用合成容量，可跨平台运行。
+服务端分盘透传和所有者边界用 `go test ./server -run "^TestServerDiskInventory$"`，iOS 定向运行 `DeviceToolsTests/testManagedLoginEnd`，Android 运行 `DeviceToolsTest.loginCloseOrdering`。

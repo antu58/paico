@@ -56,3 +56,8 @@
 - [自动] `TestLoginProxy`、`TestLoginRefresh`、`TestLoginPrompt`、`TestManagedCLILoginAndDispatch` 验证仅主人设备代理在下一次登录覆盖同名大小写进程变量，删除后回退，派派专属、任务引用与危险变量隔离，交互输出不回显代理。
 - [自动] `TestLoginPTY`、`TestLoginStatusEvidence`、`TestLoginFrame`、`TestLoginClose` 验证零退出、明确 HTTP 403、未知非零、取消、超时、启动失败与旧节点错误，关闭帧只携带安全原因。
 - [人工必核] Web、Electron、iOS、Android 用本地登录夹具验证授权可继续，失败后断连不覆盖原因，旧节点无错误时提示查看状态，重试清空旧原因。
+
+### 托管登录收尾与 Linux 分盘
+- [自动] `TestLoginProbeOutcome` 与 `TestLoginPTYExit` 验证登录成功探测与终端正常结束无论先后，始终不闪失败，成功只提示一次。非零退出、探测未就绪或无结束帧断连可见失败。取消后迟到事件不影响新会话，重试可成功。
+- [自动] `TestLinuxMounts` 和 `TestServerDiskInventory` 验证 Linux 根卷与任意目录下的真实数据卷分别计量。覆盖映射设备、转义路径、长挂载记录、同标识异盘、绑定挂载、子卷与单点读取失败，不计内存盘、循环设备和虚拟层，不上报路径。
+- [实拍复核] `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 采集手机授权成功到登录卡关闭期间不得出现会话结束或连接失败，断连后可重新发起登录。

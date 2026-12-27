@@ -681,6 +681,14 @@ internal fun ManagedLoginDialog(model: AppModel, remote: DeviceApi?, node: Node,
     )
 }
 
+// A null error means the socket ended without a terminal_close frame.
+internal fun terminalEnd(status: String, login: Boolean, error: String?): String = when {
+    status == "confirming" || status == "failed" -> status
+    error == null || error.isNotBlank() -> "failed"
+    login -> "confirming"
+    else -> "closed"
+}
+
 @Composable
 private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node: Node, login: String?) {
     val demo = remote == null && model.preview
@@ -719,17 +727,23 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
                             if (alive.get()) {
                                 if (frame.str("type") == "terminal_close") {
                                     if (login != null && loginCode == null) loginCode = frame.str("error")
-                                    connected = false; status = if (frame.str("error").isBlank()) "closed" else "failed"
+                                    connected = false
+                                    status = terminalEnd(status, login != null, frame.str("error"))
                                 } else runCatching { TerminalProtocol.output(frame)?.let { append(it) } }
                             }
                         }
                     }
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         webSocket.close(1000, null)
-                        handler.post { if (alive.get()) { connected = false; if (status != "failed") status = if (code == 1000) "closed" else "failed" } }
+                        handler.post {
+                            if (alive.get()) {
+                                connected = false
+                                status = terminalEnd(status, login != null, if (login == null && code == 1000) "" else null)
+                            }
+                        }
                     }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        handler.post { if (alive.get()) { connected = false; status = "failed" } }
+                        handler.post { if (alive.get()) { connected = false; status = terminalEnd(status, login != null, null) } }
                     }
                 }, login)
             } catch (e: CancellationException) { throw e }
@@ -749,7 +763,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
         val live = model.foreground && model.deviceToolsOnline(node) && model.authorized(node)
         var confirming by remember { mutableStateOf(false) }
         LaunchedEffect(model.foreground) { if (!model.foreground && connected) confirming = true }
-        if (!interactive || ended || !live || challenge?.code != null) {
+        if (!interactive || status == "confirming" || ended || !live || challenge?.code != null) {
             val uri = LocalUriHandler.current
             var browserFailed by remember { mutableStateOf(false) }
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -757,6 +771,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
                 when {
                     ended -> Text(loginResult(loginCode ?: "login_disconnected", !model.display.english()), color = linear.danger)
                     !live -> ToolProgress(model.t("等待重新连接…", "Waiting to reconnect…"))
+                    status == "confirming" -> ToolProgress(model.t("正在确认授权…", "Confirming authorization…"))
                     details == null -> ToolProgress(model.t("正在获取授权码…", "Getting an authorization code…"))
                     else -> {
                         val name = externalAgents.first { it.first == login }.second

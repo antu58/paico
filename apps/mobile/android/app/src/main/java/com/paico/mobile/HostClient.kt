@@ -38,7 +38,9 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
         fun valid(level: String?, suggestion: String?, levels: List<String>, fallback: String) =
             (level == null || level in levels && (suggestion == null || level == suggestion)) &&
                 (suggestion == null || suggestion in levels || levels.isEmpty() && suggestion == fallback)
-        check(current() && row.custom_provider && row.source == value.source && row.model == value.model && row.provider_label == name.trim() &&
+        // An early node.updated retires the write lease, not this PUT receipt.
+        check(!failed && sync.current != null && value.engine in sync.baseline?.nodes?.get(host.id)?.registrationEngines.orEmpty() &&
+            row.custom_provider && row.source == value.source && row.model == value.model && row.provider_label == name.trim() &&
             valid(value.thinking, row.thinking, row.thinking_levels, "off") &&
             valid(value.speed, row.speed, row.speed_levels, "standard"))
         return row

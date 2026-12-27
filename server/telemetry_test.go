@@ -354,3 +354,21 @@ func TestNodeTelemetryHeartbeatAndWorkspace(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestServerDiskInventory(t *testing.T) {
+	root := protocol.Disk{ID: "vol-111111111111111111111111", Name: "System", TotalBytes: 100, UsedBytes: telemetryPtr(int64(70)), FreeBytes: telemetryPtr(int64(30))}
+	data := root
+	data.ID, data.Name = "vol-222222222222222222222222", "Disk 2"
+	raw := mustJSON(protocol.NodeMetrics{Disks: []protocol.Disk{root, root, data}})
+	row := map[string]json.RawMessage{"device_type": mustJSON("server"), "owned": mustJSON(true), "metrics": raw}
+	cleanNodeRow(row)
+	var got protocol.NodeMetrics
+	if json.Unmarshal(row["metrics"], &got) != nil || len(got.Disks) != 2 || got.Disks[1].ID != data.ID {
+		t.Fatal("missing or duplicated server volumes")
+	}
+	row["owned"], row["metrics"] = mustJSON(false), raw
+	cleanNodeRow(row)
+	if strings.Contains(string(row["metrics"]), "vol-") {
+		t.Fatal("inventory exposed to non-owner")
+	}
+}

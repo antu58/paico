@@ -299,9 +299,12 @@ extension HostWorkspace {
               context.accepts(value), let write = modelWriter?(context) else { throw SkiffError.invalidInput }
         try Task.checkCancellation()
         try await write(value)
-        guard account == context.owner, current?.nodes[context.nodeID]?.owned == true else { throw CancellationError() }
+        // A node.updated event retires write access during refresh. The validated
+        // receipt can still close this editor within the same account and target.
+        guard account == context.owner, let page = baseline,
+              page.nodes[context.nodeID]?.owned == true else { throw CancellationError() }
         if case .pai(let id) = context.target {
-            guard let bot = current?.bots[id], bot.host_node_id == context.nodeID, bot.host_epoch == context.epoch else {
+            guard let bot = page.bots[id], bot.host_node_id == context.nodeID, bot.host_epoch == context.epoch else {
                 throw CancellationError()
             }
         }
@@ -506,6 +509,7 @@ struct ModelPicker: View {
     private var readOnly: Bool { hosts.revalidated(context, display: true).flatMap { hosts.modelWriter?($0) } == nil }
 
     private var status: String? {
+        if saving { return nil }
         if hosts.revalidated(context, display: true) == nil || failure == .invalidInput {
             return p.text("设置已变化，请重新打开。", "Settings changed. Reopen to choose again.")
         }
@@ -536,7 +540,7 @@ struct ModelPicker: View {
             ToolbarItem(placement: .cancellationAction) { SkiffSheetButton(.cancel) { dismiss() }.disabled(saving) }
             ToolbarItem(placement: .confirmationAction) {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving, action: save)
-                    .disabled(status != nil || readOnly || draft == context.initial || !context.accepts(draft))
+                    .disabled(saving || status != nil || readOnly || draft == context.initial || !context.accepts(draft))
                     .accessibilityIdentifier("model-save")
             }
         }
@@ -649,14 +653,15 @@ struct ModelPicker: View {
 
     private func save() {
         guard !saving, let context = hosts.revalidated(context) else { return }
+        failure = nil
         saving = true
         let value = draft
         Task {
-            defer { saving = false }
             do {
                 try await hosts.saveModel(value, in: context)
                 dismiss()
             } catch {
+                saving = false
                 switch error {
                 case SkiffError.http(409, _), SkiffError.http(412, _), SkiffError.invalidInput: failure = .invalidInput
                 case SkiffError.http(403, _), SkiffError.expired: failure = .expired
@@ -738,7 +743,7 @@ struct ModelRegistrationForm: View {
                     }
                 }
             }.textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !active {
+            if !saving && !active {
                 Text(p.text("设置已变化，请重新打开。", "Settings changed. Reopen to continue."))
             } else if let failure { Text(ModelRegistration.message(failure, p)).foregroundStyle(SkiffTheme.danger) }
         }
@@ -790,14 +795,14 @@ struct ModelRegistrationForm: View {
 
     private func save() {
         guard !saving && active else { return }
+        failure = nil
         saving = true
         Task {
-            defer { saving = false }
             do {
                 let item = try await state.registerModel(selection, name: name, in: context)
                 name = item.provider_label
                 dismiss()
-            } catch { failure = error as? SkiffError ?? .invalidResponse }
+            } catch { saving = false; failure = error as? SkiffError ?? .invalidResponse }
         }
     }
 }

@@ -1704,6 +1704,7 @@ struct TerminalFrame: Codable, Equatable {
     var rows: Int? = nil
     var cols: Int? = nil
     var error: String? = nil
+    var normalClose: Bool { type == "terminal_close" && (error ?? "").isEmpty }
     static func input(_ text: String) -> TerminalFrame { .init(type: "terminal_input", data: Data(text.utf8).base64EncodedString()) }
     static var resize: TerminalFrame { .init(type: "terminal_resize", rows: 24, cols: 80) }
     var output: Data? { type == "terminal_output" ? data.flatMap { Data(base64Encoded: $0) } : nil }
@@ -1738,6 +1739,7 @@ private final class TerminalSession: ObservableObject {
     @Published var failure: Error?
     @Published var ended = false
     @Published var loginCode: String?
+    @Published var awaitingProbe = false
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var task: Task<Void, Never>?
@@ -1747,7 +1749,7 @@ private final class TerminalSession: ObservableObject {
     private var pendingUTF8 = Data()
     func start(state: AppState, node: Node, login: String?) {
         stop()
-        output = ""; failure = nil; ended = false; loginCode = nil; pendingUTF8 = Data()
+        output = ""; failure = nil; ended = false; awaitingProbe = false; loginCode = nil; pendingUTF8 = Data()
         generation += 1
         let current = generation
         preview = state.preview
@@ -1780,7 +1782,8 @@ private final class TerminalSession: ObservableObject {
                     if let data = frame.output { self.append(data) }
                     if frame.type == "terminal_close" {
                         self.loginCode = frame.error
-                        self.ended = true
+                        self.awaitingProbe = login != nil && frame.normalClose
+                        self.ended = !self.awaitingProbe
                         if login == nil, let error = frame.error, !error.isEmpty { self.output += "\n" + error }
                         self.stop(); return
                     }
@@ -1837,7 +1840,7 @@ struct TerminalView: View {
     @State private var browser: URL?
     var body: some View {
         VStack(spacing: 0) {
-            if let login, !interactive || connection.ended || connection.failure != nil { signIn(login) }
+            if let login, !interactive || connection.awaitingProbe || connection.ended || connection.failure != nil { signIn(login) }
             else { terminal }
         }
         .onAppear {
@@ -1855,7 +1858,11 @@ struct TerminalView: View {
         let challenge = ManagedLoginChallenge.parse(engine, connection.output)
         return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: ServiceMark.agent(engine),
                                prefix: "agent-login", cancel: { dismiss() }) {
-            if connection.ended || connection.failure != nil {
+            if !node.online || state.networkAvailable == false {
+                DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))
+            } else if connection.awaitingProbe || node.probe(engine)?.ready == true {
+                DeviceLoginProgress(text: p.text("正在确认授权…", "Confirming authorization…"))
+            } else if connection.ended || connection.failure != nil {
                 Text(loginResult(connection.ended ? connection.loginCode : "login_disconnected", p.chinese))
                     .foregroundStyle(SkiffTheme.danger)
                 Button(p.text("重试", "Try again")) { interactive = false; confirming = false; connection.start(state: state, node: node, login: engine) }

@@ -232,7 +232,7 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
                 deviceType = host.deviceType, revision = host.revision, loading = !live, failed = client.failed && !live,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
                 registrationEngines = host.registrationEngines,
-                register = if (!live || client.failed || client.sync.current?.nodes?.get(host.id) !== host) null else { choice, name ->
+                register = if (!live || client.failed || client.sync.current == null) null else { choice, name ->
                     client.registerModel(host, choice, name).also { if (model.hosts === client) model.refreshHosts() }
                 },
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
@@ -327,6 +327,7 @@ private fun ModelRow(
     val active = options.option(selected)
     val valid = selected != null && active?.accepts(selected) == true
     val blocked = when {
+        busy -> null
         loading -> if (catalog == null) t("正在加载…", "Loading…") else null
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
@@ -395,6 +396,7 @@ private fun ModelRow(
                 }
                 LinearPrimaryButton({
                     if (busy || !enabled || save == null) return@LinearPrimaryButton
+                    error = null
                     busy = true
                     scope.launch {
                         try {

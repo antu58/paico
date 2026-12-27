@@ -18,6 +18,15 @@ class DeviceToolsTest {
         assertTrue(loginResult("", false).contains("ended"))
     }
 
+    @Test fun loginCloseOrdering() {
+        assertEquals("confirming", terminalEnd("open", true, ""))
+        assertEquals("confirming", terminalEnd("confirming", true, null))
+        assertEquals("failed", terminalEnd("open", true, "failed"))
+        assertEquals("failed", terminalEnd("open", true, null))
+        assertEquals("failed", terminalEnd("failed", true, ""))
+        assertEquals("closed", terminalEnd("open", false, ""))
+    }
+
     @Test fun managedLoginUsesOnlyTrustedChallenges() {
         val link = "https://auth.openai.com/codex/device"
         val buffer = TerminalOutput()

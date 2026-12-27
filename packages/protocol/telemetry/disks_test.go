@@ -63,3 +63,48 @@ func TestDiskIdentityAndBounds(t *testing.T) {
 		t.Fatal("replacement mount changed disk identity")
 	}
 }
+
+func TestLinuxSources(t *testing.T) {
+	for _, source := range []string{"UUID=fixture", "LABEL=Data", "/dev/mapper/data", "/dev/nvme0n1p2"} {
+		if !localFilesystem("ext4", source) {
+			t.Error(source)
+		}
+	}
+	for _, source := range []string{"/dev/zram0", "/dev/loop2", "/dev/ram1"} {
+		if localFilesystem("ext4", source) {
+			t.Error(source)
+		}
+	}
+}
+
+func TestLinuxMounts(t *testing.T) {
+	sample := "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:4 / /layer rw - overlay overlay " + strings.Repeat("x", 70000) + "\n" + `3 1 253:0 / /broken rw - xfs /dev/mapper/data rw
+4 1 253:0 / /srv/data\040disk rw shared:1 - xfs /dev/dm-0 rw
+5 1 253:0 /dir /bind rw - xfs /dev/mapper/data rw
+6 1 8:2 / /mnt/disk2 rw - ext4 /dev/sdb1 rw
+7 1 0:1 / /ram rw - tmpfs tmpfs rw
+8 1 7:0 / /snap rw - squashfs /dev/loop0 ro
+9 1 0:50 /a /a rw - btrfs /dev/sdc1 rw
+10 1 0:51 /b /b rw - btrfs /dev/sdc1 rw
+11 1 8:4 / /usb rw - exfat /dev/sdd1 rw`
+	disks := linuxMounts(strings.NewReader(sample), func(path string) linuxUsage {
+		switch path {
+		case "/broken":
+			return linuxUsage{}
+		case "/", "/srv/data disk", "/mnt/disk2", "/a", "/usb":
+		default:
+			t.Fatalf("unexpected stat %q", path)
+		}
+		return linuxUsage{100, 30, 4096, "same"}
+	})
+	ids := map[string]bool{}
+	if len(disks) != 5 || disks[0].Name != "System" {
+		t.Fatalf("volumes: %d", len(disks))
+	}
+	for _, d := range disks {
+		if !d.Valid() || ids[d.ID] || *d.UsedBytes != 70*4096 {
+			t.Fatal("invalid or duplicate disk")
+		}
+		ids[d.ID] = true
+	}
+}

@@ -47,7 +47,7 @@ internal fun modelRegistrationError(code: String?, en: Boolean): String {
 internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: List<String>, revision: String,
                            deviceType: String, register: suspend (ModelSelection, String) -> ModelOption) {
     fun t(zh: String, english: String) = if (en) english else zh
-    var open by remember(revision, engines, catalog) { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
     var receipt by remember { mutableStateOf<ModelPresentation?>(null) }
     val title = t("登记模型", "Register model")
     LinearTextButton({ open = true }, Modifier.heightIn(min = 48.dp).testTag("model-register")) { Text(title) }
@@ -70,6 +70,11 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
     var name by remember { mutableStateOf("") }
     var manual by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val original = remember { Triple(revision, engines, catalog) }
+    if (!busy && original != Triple(revision, engines, catalog)) {
+        LaunchedEffect(Unit) { open = false }
+        return
+    }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val models = catalog.filter { it.source == draft.source }

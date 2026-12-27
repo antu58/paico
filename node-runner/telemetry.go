@@ -136,10 +136,26 @@ func (s *nodeTelemetry) applyCodex(m *protocol.Message) {
 }
 
 func (s *nodeTelemetry) heartbeat(conn *connection, m protocol.Message) error {
-	s.codexMu.Lock()
-	defer s.codexMu.Unlock()
-	s.applyCodex(&m)
-	return conn.heartbeat(m)
+	_, err := conn.sendHeartbeat(m, s)
+	return err
+}
+
+// Capture the exact probes selected under the connection's send lock. A
+// concurrent scan can supersede the login scan before or after this frame.
+func (conn *connection) sendHeartbeat(m protocol.Message, s *nodeTelemetry) (*[]protocol.AgentProbeStatus, error) {
+	if s != nil {
+		s.codexMu.Lock()
+		defer s.codexMu.Unlock()
+		s.applyCodex(&m)
+	}
+	var probes *[]protocol.AgentProbeStatus
+	err := conn.Heartbeat(m, func(frame *protocol.Message) {
+		if conn.discovery != nil {
+			conn.discovery.applyLatest(frame)
+		}
+		probes = frame.AgentProbes
+	})
+	return probes, err
 }
 
 func (s *nodeTelemetry) publishCodexResult(conn *connection, m protocol.Message) error {

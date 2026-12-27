@@ -1706,6 +1706,22 @@ extension HostWorkspaceTests {
         XCTAssertEqual(hosts.modelContext("desk", .chat), chat)
     }
 
+    func testModelReceiptWhileNodeRefreshIsPending() async throws {
+        for target in [ModelTarget.chat, .worker] {
+            let hosts = HostExample.connected()
+            try await hosts.refresh { _ in page() }
+            let original = try XCTUnwrap(hosts.modelContext("desk", target))
+            hosts.modelWriter = { _ in { _ in
+                _ = hosts.receive(try HostExample.event("node.updated", id: "desk"), from: HostExample.account)
+            } }
+            defer { hosts.modelWriter = nil }
+            try await hosts.saveModel(ModelSelection(provider: "one", model: "same", engine: "pi-agent"), in: original)
+            XCTAssertNil(hosts.revalidated(original))
+            try await hosts.refresh { _ in page(revision: "external") }
+            XCTAssertNil(hosts.revalidated(original))
+        }
+    }
+
     func testDeviceModelsSurviveSiblingChangeWithoutReusingAuthorization() async throws {
         let hosts = HostExample.connected()
         try await hosts.refresh { _ in page() }

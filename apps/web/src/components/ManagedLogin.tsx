@@ -46,9 +46,13 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
   }
 }
 
+export function loginEnd(current:string|undefined, next:string) {
+  return current ?? next;
+}
+
 export function loginResult(code:string,lang:Lang) {
   switch(code) {
-    case "": return lang==="zh" ? "登录会话已结束，请查看智能体状态。" : "Sign-in session ended. Check the agent status.";
+    case "": return lang==="zh" ? "正在确认授权…" : "Confirming authorization…";
     case "login_forbidden": return lang==="zh" ? "提供商拒绝访问（HTTP 403）。" : "The provider denied access (HTTP 403).";
     case "login_timeout": return lang==="zh" ? "登录超时，请重试。" : "Sign-in timed out. Try again.";
     case "login_cancelled": return lang==="zh" ? "登录已取消。" : "Sign-in cancelled.";
