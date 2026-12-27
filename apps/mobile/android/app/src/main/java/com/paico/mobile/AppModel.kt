@@ -1530,6 +1530,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             canvasFor(viewedConversation)?.invalidate(event)
                             return@subscribe
                         }
+                        if (event == null) usageRefresh++ // Ready can follow missed usage events.
                         if (event?.type == "token_usage.updated") { usageRefresh++; return@subscribe }
                         if (event?.type == "cloud_storage.updated") return@subscribe
                         event?.let(::receiveNotification)

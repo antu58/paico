@@ -46,14 +46,15 @@ internal class UsageRead<T> {
     var result by mutableStateOf<Result<T?>?>(null)
         private set
     private var job: Job? = null
+    private var confirmed: Long? = null
 
     fun pause() {
         job?.cancel()
         job = null
     }
 
-    fun load(scope: CoroutineScope, canRead: () -> Boolean, read: suspend () -> T?) {
-        if (job != null || !scope.isActive || !canRead()) return
+    fun load(scope: CoroutineScope, canRead: () -> Boolean, revision: Long = 0, read: suspend () -> T?) {
+        if (confirmed == revision || job != null || !scope.isActive || !canRead()) return
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val value = recoverMobileRead {
@@ -61,7 +62,10 @@ internal class UsageRead<T> {
                     read()
                 }
                 ensureActive()
-                if (canRead()) result = Result.success(value)
+                if (canRead()) {
+                    confirmed = revision
+                    result = Result.success(value)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -104,13 +108,16 @@ internal fun AccountUsageCard(
         with(session) {
             val detail = periods[selected]
             val active = live && model.foreground && model.toolNetworkAvailable
-            DisposableEffect(session, active, model.usageRefresh) {
-                if (active) summary.load(scope, canRead, allowance)
+            val revision = model.usageRefresh
+            DisposableEffect(session, active, revision) {
+                if (active) summary.load(scope, canRead, revision, allowance)
                 onDispose { summary.pause() }
             }
-            DisposableEffect(detail, active, model.usageRefresh) {
-                if (active && selected != null) detail?.load(scope, canRead) { usage(selected) }
-                onDispose { detail?.pause() }
+            DisposableEffect(session, active, revision, selected != null) {
+                onDispose { periods.values.forEach { it.pause() } }
+            }
+            LaunchedEffect(detail, active, revision) {
+                if (active && selected != null) detail?.load(scope, canRead, revision) { usage(selected) }
             }
             val value = summary.result?.getOrNull()
             fun caption(exact: Boolean = false) = if (value == null) status(model, summary.result, live) else {
