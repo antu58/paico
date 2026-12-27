@@ -56,8 +56,8 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="thinking") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
-if (action==="device" || action==="thinking") {
+if (action==="thinking" || action==="steps") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
+if (action==="device" || action==="thinking" || action==="steps") {
   mine.content=t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
@@ -86,7 +86,7 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
-  if (action==="thinking" && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
+  if ((action==="thinking" || action==="steps") && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
     if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
@@ -225,6 +225,31 @@ async function verify(page,shot) {
     const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+  }
+  if (action==="steps") {
+    const dots=loc(".stream-thinking"),stop=loc(".stop-response");
+    await dots.waitFor();
+    const first=t("项目里有两个目录。","The project has two folders.");
+    const second=t("两个目录都包含测试。","Both folders contain tests.");
+    for (const [id,body] of [["step1",first],["step2",second]]) {
+      messages.push(row(id,"assistant",body,{activity_turn_id:"dispatch"}));
+      emit("message.created");
+      await msg(id).filter({hasText:body}).waitFor();
+      assert.equal(await dots.count(),0);
+      await stop.waitFor();
+      await shot(id);
+    }
+    const answer=t("检查完成。","Review complete.");
+    emit("chat.stream.delta",{seq:1,delta:answer});
+    await loc("[data-live-stream] .markdown").filter({hasText:answer}).waitFor();
+    messages.push(row("final","assistant",answer,{turn_id:"dispatch",reply_to_message_id:"mine"}));
+    chat.active_turn_id=null;
+    chat.status="idle";
+    emit("chat.stream.end",{turn_id:"dispatch",seq:2,status:"completed",message_id:"final"});
+    await msg("final").waitFor();
+    for(const body of [first,second,answer])assert.equal(await loc(".message-content").filter({hasText:body}).count(),1);
+    assert.equal(await stop.count(),0);
+    return shot("final");
   }
   if (action==="thinking") {
     const dots=loc(".stream-thinking"),timer=loc(".message-author .thinking-time");
@@ -559,7 +584,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -623,7 +648,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await page.reload();
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     if(width<768) {
-      const session=page.locator('.sidebar-session-row[title="Gallery"]');
+      const session=action==="steps"?page.locator(".sidebar-pai-main").filter({hasText:"Mia"}):page.locator('.sidebar-session-row[title="Gallery"]');
       await page.locator("#message-mine").or(session).first().waitFor();
       if(await session.isVisible()) await session.click();
     }

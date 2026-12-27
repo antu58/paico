@@ -4,6 +4,9 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
+- [实拍复核] `PaiCoTests/testPublicStepScreenshots` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
+- [自动] `WorkspaceDeltaStreamTests/testDeviceWork` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
+
 - [人工必核] iPhone、iPad 的设备运行胶囊显隐、键盘升降及流式追加后，跟随最新或滑到最底时末条正文与时间行完整露在胶囊上方；浏览历史不抢滚动，展开面板不挤压视口。
 - [自动] `PaiCoTests/MemoryUpdateTests/testContextCompaction`、`testStreamPagingAndReconnect` 在主会话与话题只接收 system、显式 sent、summarized_messages 为正整数的整理消息。缺失、null、未知、零负数、小数、字符串、布尔、数组或对象错型、失败和正文仿冒不误显，携带整理字段的角色或状态错型不拖垮整页，同条携带记忆更新时优先按原记忆规则处理，旧消息不受影响。无状态的 message.created 仅触发回读，增量、重连和历史重叠按消息 ID 去重，等量不同 ID 按时间与 ID 排列，切会话切号隔离，保留活动轮次、流式正文、会话预览与未读。
 - [实拍复核] 独立包 `SKIFF_BUNDLE_ID=com.paico.app.uitest.context896` 串行运行 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance`，逐图核对 iPhone、iPad 主会话与话题、中英深浅色和窄宽大字。完成后仅见「已整理较早对话上下文」或「Earlier context summarized」，与记忆胶囊同样居中柔灰，无数量、头像、时间、动作、动画、加载或顶部提示，换行完整，输入区无遮挡。

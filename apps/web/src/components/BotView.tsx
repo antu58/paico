@@ -6,7 +6,7 @@ import {canSubmitChat} from "../api/hostMode";
 import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostValue} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
-import { waitingForDecision, type LiveChatStore } from "../api/chatStreams";
+import { suppressWaitingRow, type LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
 import { composerKey, composerPlatform } from "./composerKeys";
@@ -552,7 +552,7 @@ export function BotView({
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
-  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && session && !waitingForDecision(session,turn);
+  const waiting = turn && !hasBody && !running?.showedBody && !activeWorkers.length && session && !suppressWaitingRow(session,turn);
   const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {

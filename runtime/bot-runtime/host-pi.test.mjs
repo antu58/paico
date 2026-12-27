@@ -121,3 +121,28 @@ else if(results[0]['topics.read']?.properties&&!results[0]['resources.lease'])en
     assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');
   }
 });
+
+test('structured owner message arrives before a blocked tool result; reasoning stays private',async t=>{
+  const opts=fixture(t,`if(prompt.results.length<2)end(JSON.stringify({tool:'tasks.list',args:{},user_message:'step'+prompt.results.length}));
+    else end('final');`,['list_tasks']);
+  const frame=JSON.parse(opts.input);
+  frame.turn.origin='owner_workbench';
+  const p=spawn(process.execPath,[adapter],opts);
+  t.after(()=>p.kill());
+  const {createInterface}=await import('node:readline');
+  const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
+  p.stdin.write(JSON.stringify(frame)+'\n');
+  for(let i=0;i<2;i++){
+    const line=(await rows.next()).value;
+    assert.doesNotMatch(line,/private/);
+    const item=JSON.parse(line);
+    assert.equal(item.type,'tool');
+    assert.equal(item.user_message,'step'+i);
+    assert.deepEqual(item.args,{});
+    p.stdin.write('{"ok":true}\n');
+  }
+  const last=JSON.parse((await rows.next()).value);
+  assert.deepEqual(last,{type:'stream',text:'final'});
+  assert.equal(JSON.parse((await rows.next()).value).type,'finish');
+  p.stdin.end();
+});

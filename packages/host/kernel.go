@@ -564,6 +564,26 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
+		body := v.UserMessage
+		v.UserMessage = ""
+		if t.memory != nil && body != "" {
+			for _, private := range t.memory.private {
+				if strings.Contains(body, private) {
+					body = ""
+					break
+				}
+			}
+		}
+		if strings.TrimSpace(body) != "" && d.Origin == "owner_workbench" && v.Tool != "save_secret" &&
+			filter == nil && len(body) < 128<<10 && (k.runtime.ContainsSecret == nil || !k.runtime.ContainsSecret(body)) {
+			if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 {
+				return out, os.ErrInvalid
+			}
+			seq++
+			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: v.OperationID, Text: &body}); err != nil {
+				return out, err
+			}
+		}
 		if protocol.IsMemoryTool(v.Tool) {
 			if t.memory == nil || filter != nil {
 				return memoryFailure(memoryDenied("memory unavailable during credential handling"), len(v.Args), v.Tool != "read_memory_index"), nil

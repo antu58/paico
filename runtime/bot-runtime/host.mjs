@@ -392,7 +392,7 @@ async function run({executable,script,turn,memory,codex}){
   for(let i=0;;i++) {
     const final=i===8;
     const instruction=final?'No tools. Return only the final answer. ':
-      tools.length?'Optional tool request: {"tool":name,"args":object}. Otherwise return the answer. ':'';
+      tools.length?'Optional tool request: {"tool":name,"args":object}. Only an explicit public assistant message may accompany a tool as top-level user_message (string); omit for tool-only steps. Otherwise return the answer. ':'';
     if(final)delete context.contracts;
     stage='inference';
     exitCode=undefined;
@@ -417,6 +417,7 @@ async function run({executable,script,turn,memory,codex}){
       results.push({[name]:contracts[name]});
       continue;
     }
+    const user_message=turn.origin==='owner_workbench'&&typeof call.user_message==='string'?call.user_message:undefined;
     if(pi&&call.tool==='use_action'){
       call={tool:call.args?.action,args:call.args?.input};
       if(!tools.includes(call.tool)||call.tool==='use_action'||call.tool==='find_actions')throw new Failure('CLI_INVALID_TOOL');
@@ -434,7 +435,7 @@ async function run({executable,script,turn,memory,codex}){
       if(turn.memory_mode!=='read_write'||turn.input.untrusted_canvas_states)throw new Failure('CLI_INVALID_TOOL');
     } else if(call.tool!=='read_memory_index'&&memory.split('\n').some(s=>s.startsWith('- ')&&s.length>2&&args.includes(s.slice(2))))throw new Failure('CLI_INVALID_TOOL');
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
-    write({type:'tool',operation_id,tool:call.tool,args:call.args});
+    write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message});
     results.push(await receive());
   }
 }

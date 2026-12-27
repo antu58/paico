@@ -148,9 +148,10 @@ type TurnCancelPayload struct {
 }
 
 type TurnStreamPayload struct {
-	Seq   int64   `json:"seq"`
-	Delta *string `json:"delta,omitempty"`
-	Text  *string `json:"text,omitempty"`
+	StepID string  `json:"step_id,omitempty"` // Stable operation, full public snapshot only.
+	Seq    int64   `json:"seq"`
+	Delta  *string `json:"delta,omitempty"`
+	Text   *string `json:"text,omitempty"`
 }
 
 // Input includes cached reads and writes; Cached is the read subset.
@@ -208,6 +209,7 @@ type TurnCommittedPayload struct {
 }
 
 type ToolCallPayload struct {
+	UserMessage string          `json:"user_message,omitempty"` // Local only, never part of tool arguments.
 	OperationID string          `json:"operation_id"`
 	Tool        string          `json:"tool"`
 	Args        json.RawMessage `json:"args"`

@@ -4,6 +4,9 @@
 
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
+- [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
+- [自动] `SyncDeltaTest.deviceWork` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
+
 - [自动] `LocalChatTurnsTest.exactAdmissionAndLegacyPaging` 与 `SyncDeltaTest.deviceWork` 验证原会话原键对账、分页互斥及思考占位边界。
 - [自动] `ModelPickerTest#fastIcon` 与 `SessionTabsTest.fourRingStatesUseCorrectPrioritySweepAndThemeColors` 验证速度档位闪电标与浅深主题状态环色值。
 - [自动] `MessageResourcePreviewTest` 联调验证资源鉴权请求、旧版本 rev 冲突与回读一致。

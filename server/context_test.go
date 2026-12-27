@@ -349,3 +349,34 @@ func TestInterruptedOwnerContext(t *testing.T) {
 		t.Fatalf("want [A,B] plus B image, got history=%s images=%d", h, len(d.Resources))
 	}
 }
+
+func TestOwnerStepReplay(t *testing.T) {
+	f := newCollaborationFixture(t)
+	frame, next := f.startOwnerTurn("source")
+	send := func(seq int, step, body string) {
+		must(frame.send(hostEnvelope(protocol.TurnStream, frame.Message, map[string]any{"seq": seq, "step_id": step, "text": body})))
+	}
+	first, second := digest("op-one"), digest("op-two")
+	send(1, first, "first")
+	send(1, first, "duplicate")
+	send(2, second, "second")
+	send(3, second, "second complete")
+	// The host is still waiting for tool results. Read the same projection
+	// used by reconnecting clients, before the terminal commit exists.
+	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50, ""); return string(raw) }
+	queueEventually(t, func() bool { return strings.Contains(history(), "second complete") })
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, frame.TurnID)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)
+	answer := "final"
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 4, Status: "succeeded", Text: &answer})))
+	next(protocol.TurnCommitted)
+	got := history()
+	for _, body := range []string{"first", "second complete", "final"} {
+		if strings.Count(got, `"content":"`+body+`"`) != 1 {
+			t.Fatalf("missing or duplicate %q", body)
+		}
+	}
+	if strings.Contains(got, "duplicate") || strings.Contains(got, `"content":"second"`) {
+		t.Fatal("stale step")
+	}
+}

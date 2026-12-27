@@ -3,6 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
+- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、重放幂等和隐藏字段隔离。
 - [自动] `TestPiInterruptHTTP` 本地阻塞首字前与首字后请求，取消后 HTTP 断开且新轮可用。
 - [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。

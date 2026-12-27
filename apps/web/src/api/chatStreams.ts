@@ -177,9 +177,11 @@ export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"t
   return index.turns.has(stream.turn_id)||!!stream.message_id&&index.replies.has(stream.message_id);
 }
 
-export function waitingForDecision(session:Session, turn:string) {
-  return session.messages.some(m=>(m.turn_id===turn || m.activity_turn_id===turn) && !m.card_status &&
-    (m.execution_route || (m.question_card && m.question_card.kind!=="bot-collaboration")));
+export function suppressWaitingRow(session:Session, turn:string) {
+  return session.messages.some(m=>
+    (m.activity_turn_id===turn && m.role==="assistant" && !m.question_card && !m.task_card && !!m.content.trim()) ||
+    ((m.turn_id===turn || m.activity_turn_id===turn) && !m.card_status &&
+      (m.execution_route || (m.question_card && m.question_card.kind!=="bot-collaboration"))));
 }
 
 // Once an authoritative refresh fences the stream, drop its text and keep only
@@ -197,7 +199,7 @@ export function settleLiveChats(chats:LiveChats, before:LiveChats, workspace:Wor
       (session.active_turn_id!==undefined&&session.active_turn_id!==stream.turn_id))))
       result=put(result,{...stream,text:"",ended:true,closed:true,gap:false});
     else if(stream.thinking && session) {
-      if(waitingForDecision(session,stream.turn_id) ||
+      if(suppressWaitingRow(session,stream.turn_id) ||
         sessionWorkers(session,workspace.workers).some(w=>isActiveWorker(w.status) || w.status==="waiting_user"))
         result=put(result,{...stream,thinking:undefined});
       else if(observed===stream && "elapsed" in stream.thinking && stream.thinking.restored && session.active_turn_id===stream.turn_id)

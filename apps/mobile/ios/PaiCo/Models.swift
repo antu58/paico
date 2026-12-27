@@ -1838,7 +1838,10 @@ final class ChatHistory: Equatable {
         guard row.user, let quote = row.quote, quote.available else { return nil }
         return (quote.message_id, row)
     }, uniquingKeysWith: { first, _ in first })
-    lazy var blocking = Set(messages.filter(\.pendingCard).flatMap { [$0.turn_id, $0.activity_turn_id].compactMap { $0 } })
+    lazy var blocking = Set(messages.filter {
+        $0.pendingCard || ($0.activity_turn_id != nil && $0.role == "assistant" && $0.question_card == nil &&
+            $0.task_card == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }.flatMap { [$0.turn_id, $0.activity_turn_id].compactMap { $0 } })
     private lazy var completed: Set<String> = {
         var turns = Set<String>()
         for row in messages {

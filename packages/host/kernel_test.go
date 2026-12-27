@@ -516,3 +516,45 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicStepBeforeTool(t *testing.T) {
+	turn := &localTurn{frame: protocol.Message{TurnID: "old"}, tool: make(chan protocol.ToolResultPayload, 1)}
+	k := Kernel{turns: map[string]*localTurn{"old": turn}}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		for i, body := range []string{"one", "", "two"} {
+			_, err := tool(protocol.ToolCallPayload{OperationID: strings.Repeat(string(rune('a'+i)), 64), Tool: "list_tasks", Args: marshal(map[string]string{"query": "private-arg"}), UserMessage: body})
+			if err != nil {
+				return "", err
+			}
+		}
+		return "final", nil
+	}
+	var steps, calls int
+	k.send = func(m protocol.Message) error {
+		switch m.Type {
+		case protocol.TurnStream:
+			var v protocol.TurnStreamPayload
+			if json.Unmarshal(m.Payload, &v) != nil || v.Text == nil || steps >= 2 || *v.Text != []string{"one", "two"}[steps] || v.Seq != int64(steps+1) || v.StepID == "" || strings.Contains(string(m.Payload), "private-arg") {
+				t.Fatal("invalid step")
+			}
+			steps++
+		case protocol.HostToolCall:
+			if steps != []int{1, 1, 2}[calls] || strings.Contains(string(m.Payload), "user_message") {
+				t.Fatal("wrong step boundary")
+			}
+			calls++
+			turn.tool <- protocol.ToolResultPayload{OK: true}
+		case protocol.TurnFinish:
+			if steps != 2 || calls != 3 || !strings.Contains(string(m.Payload), "final") {
+				t.Fatal("missing final")
+			}
+		default:
+			t.Fatal(m.Type)
+		}
+		return nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"list_tasks"}}, "")
+	if steps != 2 || calls != 3 {
+		t.Fatal("incomplete")
+	}
+}

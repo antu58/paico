@@ -405,6 +405,28 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		}
 		x.gap = false
 		x.seq = v.Seq
+		if v.StepID != "" {
+			if _, err := hex.DecodeString(v.StepID); err != nil || len(v.StepID) != 64 ||
+				v.Text == nil || len(*v.Text) >= 128<<10 || strings.TrimSpace(*v.Text) == "" ||
+				!x.call.pass().direct || x.card != nil || len(x.receipts) > 0 {
+				return
+			}
+			// A step belongs to the activity, leaving the unique reply slot and
+			// terminal turn identity for the final answer. Workspace SSE follows commit.
+			tx(ctx, a.db, func(t *sql.Tx) {
+				userLock(ctx, t, p.UserID)
+				if !a.hostOwns(ctx, t, n, m) || !x.live(ctx, t) {
+					return
+				}
+				body := a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(*v.Text))
+				exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,important,queue_input,created_at)
+ VALUES($1,$2,'assistant',$3,false,jsonb_build_object('activity_turn_id',$4::text,'step_source',$5::text),clock_timestamp())
+ ON CONFLICT(id) DO UPDATE SET content=excluded.content
+ WHERE session_messages.session_id=$2 AND session_messages.queue_input=excluded.queue_input AND session_messages.content<>excluded.content`,
+					digest("step:" + m.SessionID + ":" + m.TurnID + ":" + v.StepID)[:32], m.SessionID, body, m.TurnID, x.call.SourceMessageID)
+			})
+			return
+		}
 		// Never project a partial structured report as chat text.
 		if len(x.receipts) > 0 && (v.Text == nil || strings.HasPrefix(strings.TrimSpace(*v.Text), "{")) {
 			return

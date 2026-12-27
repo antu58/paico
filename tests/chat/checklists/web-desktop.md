@@ -4,6 +4,9 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
+- [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
+
 - [自动] `npm --prefix apps/web test -- App.test.tsx chatStreams.test.ts -t 'thinking time|waiting dots|thinking after device'` 用单调假钟验证仅收到本轮开始后满 3 秒在名称右侧显示，整分、跨分、跨小时、重放、切会话、断线续计、排队、缺起点、首字、待确认、停止与失败；每秒不重刷消息、不滚动、不发请求。
 - [实拍复核] `node tests/chat/ui/chat-queue-browser.audit.cjs typing` 在独立预览页模拟中文组合输入期间插入待决卡，逐张核对深浅色、宽窄屏草稿与历史阅读位置不跳，组合上屏后仍在原输入框。
 - [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、名右约 9 px，长名称让位，首字后无计时，头像、气泡、底部时间与操作不移位。

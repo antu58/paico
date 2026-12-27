@@ -209,7 +209,10 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
         val turn = foregroundTurn(chat) ?: return null
         val entry = entries[chat.id]
         if (deviceRunning || entry?.stream?.turnId == turn && entry.showedBody) return null
-        if (chat.messages.any { it.isPendingCard && (it.turnId == turn || it.activityTurnId == turn) }) return null
+        if (chat.messages.any {
+                (it.isPendingCard && (it.turnId == turn || it.activityTurnId == turn)) ||
+                    (it.activityTurnId == turn && it.role == "assistant" && it.question_card == null && it.task_card == null && it.text.isNotBlank())
+            }) return null
         return Message("assistant", "", "stream-$turn", turnId = turn)
     }
     fun message(session: String): Message? = entries[session]?.stream?.takeIf { it.text.isNotEmpty() }

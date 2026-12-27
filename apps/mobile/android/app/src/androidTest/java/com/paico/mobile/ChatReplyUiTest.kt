@@ -129,6 +129,26 @@ class ChatReplyUiTest {
         if (failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
     }
 
+    @Test fun publicSteps() {
+        val first = "第一张图是 640 × 480。"
+        val second = "第二张图是 1280 × 960。"
+        open { snapshot ->
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("active_turn_id", "review")
+                addProperty("status", "running")
+                val steps = listOf(Message("user", "帮我检查这两张图的尺寸。", "u", turnId = "review"),
+                    Message("assistant", first, "one", activityTurnId = "review"),
+                    Message("assistant", second, "two", activityTurnId = "review"))
+                add("messages", gson.toJsonTree(steps.map { it.wire() }))
+            }
+        }
+        for (body in listOf(first, second))
+            compose.onNodeWithText(body, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        tag("chat-thinking").assertDoesNotExist()
+        tag("stop-review").assertIsDisplayed()
+        shot("steps")
+    }
+
     @Test fun deviceLight() = device(false)
     @Test fun deviceDark() = device(true)
 

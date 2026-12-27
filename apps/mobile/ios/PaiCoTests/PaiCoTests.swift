@@ -7752,6 +7752,31 @@ final class PaiCoTests: XCTestCase {
         try await chatScreenshots(app, preferences, bot, session, "pure-worker-cards")
     }
 
+    @MainActor func testPublicStepScreenshots() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let p = Preferences(defaults: storage.defaults)
+        p.language = .zh
+        let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.bots.first)
+        var chat = Conversation(id: "review", botID: bot.id, status: "running")
+        chat.active_turn_id = "review-turn"
+        var source = ChatMessage(id: "source", user: true, content: "帮我检查这两张图的尺寸。")
+        source.turn_id = chat.active_turn_id
+        chat.messages = [source]
+        for (i, body) in ["第一张图是 640 × 480。", "第二张图是 1280 × 960。"].enumerated() {
+            var step = ChatMessage(id: "step-\(i)", user: false, content: body)
+            step.activity_turn_id = chat.active_turn_id
+            chat.messages.append(step)
+        }
+        app.conversations = [chat]
+        app.workspace.sessions = [chat]
+        app.liveChatStreams = LiveChatStreams()
+        XCTAssertNil(app.liveChatStreams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertEqual(app.activeReply(in: chat), chat.active_turn_id)
+        try await chatScreenshots(app, p, bot, chat, "steps")
+    }
+
     @MainActor func testDeviceWorkScreenshots() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
@@ -9854,6 +9879,11 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         var chat = Conversation(id: "s", botID: "b", status: "running")
         chat.active_turn_id = "turn"
         var streams = LiveChatStreams()
+        var step = ChatMessage(id: "one", user: false, content: "first")
+        step.activity_turn_id = "turn"
+        chat.messages = [step]
+        XCTAssertNil(streams.waitingRow(in: chat, deviceRunning: false))
+        XCTAssertEqual(streams.foregroundTurn(in: chat), "turn")
         var card = ChatMessage(id: "confirm", user: false, content: "")
         card.question_card = .init(kind: "item-decision", title: "", name: "", description: "", fields: [])
         card.activity_turn_id = "turn"

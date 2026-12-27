@@ -1,7 +1,7 @@
 import {describe,expect,it} from "vitest";
 import {LiveChatStore,applyActiveStreams,applyStreamEvent,settleLiveChats,conversationReply,visibleChat,type LiveChats} from "./chatStreams";
 import {previewSeed} from "./seed";
-import {emptySession} from "./sessions";
+import {chatMessages,emptySession} from "./sessions";
 import type {WorkspaceEvent} from "./notifications";
 
 const startedAt="2026-12-08T12:00:00Z";
@@ -108,4 +108,15 @@ it("fences late old end, start, snapshot and deltas after an interrupt has start
   const nextChat=settleLiveChats(chats,chats,{...workspace,sessions:[nextSession]});
   expect(visibleChat(nextChat,nextSession)).toMatchObject({turn_id:"next",text:"new",seq:1});
   expect(visibleChat(applyStreamEvent(nextChat,piece("end",2,{status:"canceled"},"next")),nextSession)).toBeUndefined();
+});
+
+it("keeps public steps separate without restarting thinking or ending the live turn",()=>{
+  const steps=["one","two"].map((content,i)=>({message_id:String(i),created_at:startedAt,role:"assistant" as const,content,activity_turn_id:"turn"}));
+  const chat={...session,messages:steps};
+  const live=applyStreamEvent(new Map(),piece("start",0));
+  const current=settleLiveChats(live,live,{...workspace,sessions:[chat]});
+  expect(conversationReply(current,chat)?.thinkingSince).toBeUndefined();
+  const final=applyStreamEvent(current,piece("delta",1,{delta:"final"}));
+  expect(conversationReply(final,chat)?.reply).toBe("final");
+  expect(chatMessages([...steps,{...steps[0],message_id:"done",content:"final",activity_turn_id:undefined,turn_id:"turn"}]).map(m=>m.content)).toEqual(["one","two","final"]);
 });
