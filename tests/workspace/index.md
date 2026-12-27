@@ -1,6 +1,6 @@
 # 工作台、派派成员、实时同步与通知（workspace）
 
-[总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [界面定点选测](../shared/environment.md#界面定点选测) · [共通测试清单](checklist.md)
 
 覆盖个人工作台快照与增量同步、首派创建与引导教学、派派详情与软头像、全局搜索、独立 `skiff-notification` SSE 长连接、在屏静默与两分钟补推、JetStream 业务事实事件总线及三端品牌图标资源。同步或事件契约变更须联动回归 `chat/`、`tasks/`、`devices/`。
 

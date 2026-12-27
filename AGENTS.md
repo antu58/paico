@@ -30,7 +30,7 @@
 先读 [ARCHITECTURE.md](ARCHITECTURE.md) 的产品目标、核心信条与架构错题本，按七条铁律评审；拆旧或拦下错误设计后补记错题。
 
 开发新需求、改需求、修 Bug、选测回归、补用例或发版准出时，先加载 `engineering-test` Skill。
-按 [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md) 定向执行。未确定落地的计划不入清单、不提前写测试；开发开始时先更新模块清单与测试用例，再实现业务代码；修缺陷补反例与脱敏回放，单条足够不跑整组。
+按 [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md) 定向执行。界面用例按[界面定点选测](tests/shared/environment.md#界面定点选测)指定单个状态。未确定落地的计划不入清单、不提前写测试；开发开始时先更新模块清单与测试用例，再实现业务代码；修缺陷补反例与脱敏回放，单条足够不跑整组。
 
 连接环境、排障、备份升级、配置变更、漂移核对或发布回退时，先加载 `engineering-ops` Skill。
 按 [OPS.md](OPS.md) → [ops/index.md](ops/index.md) 执行；默认只读，写操作先授权。运维与测试记录分开，只用已安装的 Skill 脚本，不复制进仓库。

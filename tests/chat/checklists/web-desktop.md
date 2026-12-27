@@ -10,7 +10,7 @@
 - [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
 
 - [自动] `npm --prefix apps/web test -- App.test.tsx chatStreams.test.ts -t 'thinking time|waiting dots|thinking after device'` 用单调假钟验证仅收到本轮开始后满 3 秒在名称右侧显示，整分、跨分、跨小时、重放、切会话、断线续计、排队、缺起点、首字、待确认、停止与失败；每秒不重刷消息、不滚动、不发请求。
-- [实拍复核] `node tests/chat/ui/chat-queue-browser.audit.cjs typing` 在独立预览页模拟中文组合输入期间插入待决卡，逐张核对深浅色、宽窄屏草稿与历史阅读位置不跳，组合上屏后仍在原输入框。
+- [实拍复核] 按[界面定点选测](../../shared/environment.md#界面定点选测)的 `typing` 示例 在独立预览页模拟中文组合输入期间插入待决卡，逐张核对深浅色、宽窄屏草稿与历史阅读位置不跳，组合上屏后仍在原输入框。
 - [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、三点右侧约 9 px，长名称不占正文位置，首字后无计时，头像、气泡、底部时间与操作不移位。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。

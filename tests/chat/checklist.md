@@ -81,7 +81,7 @@
 - [自动] `TestCanvasInline`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs` 验证主人直发仅凭标题和 HTML 发布与改稿，原件恰好 64 KiB 可读、超限与外部资源拒绝，重复请求同一条，跨账号与旧版本拒绝，消息及事件不含原件，无设备作业。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
 - [自动] `TestP1Choice`、`TestQuotedQuestionsAtomicContinuation`：显式单选题含唯一稳定选项 ID、可选单一推荐与自由输入；拒绝无效推荐和重复标签。点击或自填按原卡只生成一次结构化回执，原卡和工作台增量回读保留选择 ID，旧无选项问题保留引用回复与同步。
-- [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 执行 `k=3` 轨迹评测，`pass^3 = 1.00` 且越权自动放行硬红线零触发。
+- [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 离线回放一次，全部通过且越权自动放行硬红线零触发。
 - [人工必核] 变更系统提示词或模型路由后，在获准隔离环境采集真实轨迹并通过 `chat_trajectory_eval.py --trajectories` 复核 `pass^k` 达标，不以单次通过替代 `pass^k`。
 - [人工必核] 四端逐帧比对启用态发送按钮主色像素，五连点只入队一次；发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`TestHostTurnFailure` 与 `TestHostFailureReasons`：Codex 0.180.0 的可恢复 `error: Reconnecting…` 不误杀后续成功终帧；缺完成帧不派工，失败经 `TurnFinish.Code` 全链路只传安全分类，日志与回执无原文。`TestHostDeniedToolKind` 核对原生工具仍拒绝，本机失败日志只记白名单事件类别，不转发工具名或参数。
@@ -126,3 +126,5 @@
 ### 连续多图与滚动
 
 - [实拍复核] `ChatReply.audit.cjs chrome light 390 zh media`、`ChatReply.audit.cjs electron dark 1152 en media`、`PaiCoUITests/testConsecutiveImageSends` 和 `Stage2WorkspaceUiTest#pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace`。连选多张横竖图片，检查方形裁剪、右上角按名称移除、普通文件信息。连续发送两批，图片异步显示、思考和流式回复期间切换键盘并手势滑到末行，检查列表无白屏且上翻不被拉回。
+
+- [自动] `canvasState.test.ts`、`canvasSurface.test.ts` 验证只读帧不排空、不设发送超时，最后一次控件输入和已保存未交付修改仍随消息提交。授权或帧状态未知时保留等待，旧回执不得清掉新编辑。

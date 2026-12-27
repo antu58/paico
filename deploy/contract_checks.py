@@ -2,22 +2,17 @@
 from urllib.parse import urlparse
 
 
+SKIFF_ACCESS = {"alternatives": [{"requirements": [
+    {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
+]}]}
+
+
 def verify_reset_credits_contract(contract):
     expected = {
         ("GET", "/api/v1/nodes/{nodeId}/agents/{agentId}/reset-credits", "readCodexResetCredits"),
         ("POST", "/api/v1/nodes/{nodeId}/agents/{agentId}/reset-credits/consume", "consumeCodexResetCredit"),
     }
-    security = {"alternatives": [{"requirements": [
-        {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-    ]}]}
-    actual = {
-        (op["method"], op["path_template"], op["operation_id"])
-        for route in contract["business_routes"]
-        if route["path_prefix"] == "/api" and route["upstreams"] == ["http://skiff-server:8080"]
-        for op in route["operations"] if op["security"] == security
-    }
-    if not expected <= actual:
-        raise SystemExit("Codex reset card operations must require skiff.access in the Core runtime contract")
+    _verify_skiff_operations(contract, expected, "Codex reset card operations must require skiff.access in the Core runtime contract")
 
 
 def verify_connector_contract(contract):
@@ -29,13 +24,10 @@ def verify_connector_contract(contract):
         ("POST", item + "/rotate-secret"), ("POST", "/api/v1/sessions/{id}/close"),
         ("POST", "/api/v1/notifications/visibility"),
     }
-    oauth = {"alternatives": [{"requirements": [
-        {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-    ]}]}
     operations = {(op["method"], op["path_template"]): op["security"]
                   for route in contract["business_routes"] if route["upstreams"] == ["http://skiff-server:8080"]
                   for op in route["operations"]}
-    if any(operations.get(key) != oauth for key in secured):
+    if any(operations.get(key) != SKIFF_ACCESS for key in secured):
         raise SystemExit("Member connectors, session close and visibility must require skiff.access")
     if operations.get(("POST", "/api/v1/webhooks/inbound/{publicId}")) != {"alternatives": [{"requirements": []}]}:
         raise SystemExit("Inbound Webhooks require public access with application signature verification")
@@ -45,14 +37,11 @@ def verify_connector_contract(contract):
 
 
 def _verify_skiff_operations(contract, expected, error):
-    oauth = {"alternatives": [{"requirements": [
-        {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-    ]}]}
     actual = {
         (op["method"], op["path_template"], op["operation_id"])
         for route in contract["business_routes"]
         if route["path_prefix"] == "/api" and route["upstreams"] == ["http://skiff-server:8080"]
-        for op in route["operations"] if op["security"] == oauth
+        for op in route["operations"] if op["security"] == SKIFF_ACCESS
     }
     if not expected <= actual:
         raise SystemExit(error)
@@ -227,6 +216,5 @@ def verify_push_contract(contract, origin):
             or route["allowed_upstream_dns_suffixes"] != ["push-service"]
             or route["resource_uri"] != origin + "/api/skiff"
             or actual != expected or len(route["operations"]) != len(expected)
-            or any(op["security"] != {"alternatives":[{"requirements":[{"scheme":"oauth2",
-                "type":"oauth2","scopes":["skiff.access"]}]}]} for op in route["operations"])):
+            or any(op["security"] != SKIFF_ACCESS for op in route["operations"])):
         raise SystemExit("Push device route must strip /push and enforce the existing Skiff audience and scope")

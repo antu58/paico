@@ -52,13 +52,6 @@ internal fun validAgentSelection(catalog: AgentModelCatalog?, model: String, thi
     return if (levels.isEmpty()) thinking.isEmpty() else thinking in declaredLevels(levels)
 }
 
-internal data class EffectiveAgentConfig(val model: String, val thinking: String)
-
-internal fun effectiveAgentConfig(catalog: AgentModelCatalog?, agent: NodeAgent): EffectiveAgentConfig {
-    val model = effectiveModel(catalog, agent.model)
-    return EffectiveAgentConfig(model, effectiveThinking(catalog, model, agent.thinking))
-}
-
 @Composable
 internal fun AgentModelThinkingFields(english: Boolean, catalog: AgentModelCatalog?,
                                       modelName: String, thinking: String, setModel: (String) -> Unit,

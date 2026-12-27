@@ -1393,9 +1393,9 @@ class HostFlowUiTest {
         val other = "a".repeat(32)
         val now = java.time.Instant.now()
         val rows = listOf(
-            Conversation(session, pai, "你好", messages, lastMessageAt = now.toString()),
-            Conversation(other, pai, "整理本周项目会议记录和需要跟进的事项", listOf(Message("assistant", "会议纪要已经整理好。", id = "minutes")), lastMessageAt = now.minusSeconds(3600).toString()),
-            Conversation("f".repeat(32), pai, "周末行程", preview = "周六下午去公园散步。", lastMessageAt = now.minusSeconds(86400).toString())
+            Conversation(session, pai, "你好", messages, userId = "preview", isMain = true, lastMessageAt = now.toString()),
+            Conversation(other, pai, "整理本周项目会议记录和需要跟进的事项", listOf(Message("assistant", "会议纪要已经整理好。", id = "minutes")), userId = "preview", isMain = false, topicStatus = "active", lastMessageAt = now.minusSeconds(3600).toString()),
+            Conversation("f".repeat(32), pai, "周末行程", userId = "preview", isMain = false, topicStatus = "active", preview = "周六下午去公园散步。", lastMessageAt = now.minusSeconds(86400).toString())
         )
         val preview = PreviewEndpoint(false)
         val endpoint = object : Endpoint by preview {
@@ -1418,6 +1418,8 @@ class HostFlowUiTest {
                 }
                 "/api/v1/bots/$pai/memory" -> error("Unexpected memory read")
                 "/api/v1/bots/$pai/connectors" -> com.google.gson.JsonArray()
+                "/api/v1/bots/$pai/topics" -> json("main_session" to rows.first().wire(),
+                    "items" to rows.drop(1).filter { path.contains("status=active") }.map { it.wire() }, "has_more" to false)
                 "/api/v1/sessions/$session/messages", "/api/v1/sessions/$other/messages" -> {
                     val row = rows.single { path.startsWith("/api/v1/sessions/${it.id}/") }
                     json("items" to row.messages.map { it.wire() })
@@ -1429,24 +1431,24 @@ class HostFlowUiTest {
         render(model) { AuthStateContent(model) }
         connect()
         compose.waitUntil(10_000) { model.hosts?.sync?.current != null && !model.busy && !model.loading }
-        fun capture(name: String) {
-            compose.waitForIdle()
-            android.os.SystemClock.sleep(600)
-            shot(name)
-        }
         compose.onAllNodes(hasStateDescription("在线"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         compose.onNodeWithText("在线", useUnmergedTree = true).assertDoesNotExist()
-        capture("list")
+        shot("list")
         compose.onNodeWithTag("member-row-$pai").assertHasClickAction().performClick()
-        compose.onNodeWithTag("message-welcome", useUnmergedTree = true).assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onNodeWithTag("message-welcome", useUnmergedTree = true).isDisplayed() }
         compose.onNodeWithText("书房电脑", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNode(hasText("艾拉") and hasAnyAncestor(hasTestTag("session-tab-bar")), useUnmergedTree = true)
             .assertDoesNotExist()
-        capture("welcome")
+        shot("welcome")
         fun setOffline(value: Boolean) {
             offline = value
             nodeEvent(model, "node.updated")
             compose.waitUntil(10_000) { model.hosts!!.sync.current?.bots?.get(pai)?.hostOnline == !value }
+            val status = if (model.display.english()) {
+                if (value) "Offline" else "Online"
+            } else if (value) "离线" else "在线"
+            val indicators = compose.onAllNodes(hasStateDescription(status) or hasText(status), useUnmergedTree = true)
+            compose.waitUntil(5_000) { indicators.fetchSemanticsNodes().indices.any { indicators[it].isDisplayed() } }
         }
         fun avatarColored(): Boolean {
             val pixels = compose.onNodeWithTag("member-avatar").captureToImage().toPixelMap()
@@ -1462,14 +1464,14 @@ class HostFlowUiTest {
         compose.onNodeWithText("所属设备").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
         compose.onNode(hasStateDescription("在线") and hasTestTag("member-profile-name"), useUnmergedTree = true).assertIsDisplayed()
-        capture("info")
+        shot("info")
         assertEquals(true, avatarColored())
         compose.onNodeWithText("离线").assertDoesNotExist()
         setOffline(true)
         val badge = compose.onNodeWithText("离线")
         badge.assertIsDisplayed()
         assertEquals(false, avatarColored())
-        capture("info-offline")
+        shot("info-offline")
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
         badge.assertIsDisplayed()
@@ -1479,62 +1481,65 @@ class HostFlowUiTest {
         compose.closeChatMemberDetails("收起")
         badge.assertDoesNotExist()
         compose.onAllNodes(hasStateDescription("离线"), useUnmergedTree = true).onFirst().assertIsDisplayed()
-        capture("welcome-offline")
+        shot("welcome-offline")
         owner.assertDoesNotExist()
         setOffline(false)
-        capture("welcome-restored")
+        shot("welcome-restored")
         compose.openChatMemberDetails("详情")
         badge.assertDoesNotExist()
         assertEquals(true, avatarColored())
-        capture("info-restored")
+        shot("info-restored")
         val entry = compose.onNodeWithTag("host-memory").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(220.dp)
         entry.assertHasNoClickAction()
-        compose.onNodeWithText("暂不可用").assertIsDisplayed()
+        val updated = snapshot.rows("bots").single().str("memory_updated_at")
+        compose.onNodeWithText(memorySummaryText(false, PaiMemorySummary(updated))).assertIsDisplayed()
         info.assertIsSelected()
         history.assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         history.assertIsSelected()
-        capture("history")
+        shot("history")
         val detail = hasAnyAncestor(hasTestTag("member-details"))
         compose.onNode(hasTestTag("session-actions-$other") and detail).performClick()
-        capture("actions")
-        compose.onNodeWithTag("session-delete-$other").performClick()
-        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithTag("topic-archive-$other").assertIsDisplayed()
+        shot("actions")
+        Espresso.pressBack()
+        compose.onNodeWithTag("topic-archive-$other").assertDoesNotExist()
         assertEquals(session, model.selection.conversation)
         compose.onNode(hasTestTag("conversation-row-$other") and detail).assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         compose.waitUntil(5_000) { model.selection.conversation == other }
         compose.onNodeWithTag("message-minutes", useUnmergedTree = true).assertIsDisplayed()
-        capture("second")
+        shot("second")
         if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails("收起")
         compose.openChatMemberDetails("详情")
         info.assertIsSelected()
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
         compose.onNodeWithText("Device").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
-        capture("info-dark")
+        shot("info-dark")
         compose.onNodeWithText("Topics").performClick().assertIsSelected()
-        capture("history-dark")
-        compose.onNode(hasTestTag("conversation-row-$session") and detail).performClick()
-        if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails()
+        shot("history-dark")
+        compose.closeChatMemberDetails()
+        compose.onNodeWithTag("session-tab-$session").performClick()
+        compose.waitUntil(5_000) { model.selection.conversation == session }
         compose.onAllNodes(hasStateDescription("Online"), useUnmergedTree = true).onFirst().assertIsDisplayed()
-        capture("welcome-dark")
+        shot("welcome-dark")
         val longName = "Ella · Product design and engineering research team"
         compose.runOnIdle { snapshot.rows("bots").single().addProperty("name", longName); model.refreshHosts() }
         compose.waitUntil(5_000) { model.workspace.bots.singleOrNull()?.name == longName }
         compose.onAllNodes(hasStateDescription("Online"), useUnmergedTree = true).onFirst().assertIsDisplayed()
-        capture("long-name")
+        shot("long-name")
         setOffline(true)
         compose.onNodeWithText("Offline").assertDoesNotExist()
-        capture("long-name-offline")
+        shot("long-name-offline")
         compose.openChatMemberDetails()
-        val name = compose.onNodeWithTag("member-profile-name").fetchSemanticsNode().boundsInRoot
+        val name = compose.onNodeWithTag("member-profile-name").assertTextEquals(longName).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val tag = compose.onNodeWithText("Offline").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         check(name.right < tag.left && tag.right < compose.onNodeWithTag("member-more").fetchSemanticsNode().boundsInRoot.left + 1f)
-        capture("info-dark-offline")
+        shot("info-dark-offline")
         setOffline(false)
         compose.onNodeWithText("Offline").assertDoesNotExist()
-        capture("info-dark-restored")
+        shot("info-dark-restored")
         compose.closeChatMemberDetails()
-        capture("long-name-restored")
+        shot("long-name-restored")
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
         compose.onAllNodes(hasStateDescription("Checking…"), useUnmergedTree = true).assertCountEquals(0)

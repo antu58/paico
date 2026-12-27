@@ -91,7 +91,9 @@ try {
   for (const file of ["package.json", "package-lock.json"])
     copyFileSync(join(desktop, file), join(appRoot, file));
   copy(join(desktop, "dist"), join(appRoot, "dist"));
-  copy(join(desktop, "assets"), join(appRoot, "assets"));
+  mkdirSync(join(appRoot, "assets"));
+  for (const name of ["icon-light.png", "icon-dark.png", "trayTemplate.png", "trayTemplate@2x.png"])
+    copyFileSync(join(desktop, "assets", name), join(appRoot, "assets", name));
   copy(join(web, "dist"), join(resources, "web"));
   run("npm", ["ci", "--omit=dev"], { cwd: appRoot });
   run("go", ["build", "-o", join(resources, "node-runner"), "./node-runner"], { cwd: root });

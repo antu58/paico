@@ -10,7 +10,7 @@ import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
 import { watchSystemZone } from "./api/systemZone";
-import { createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   ArrowDownCircle,
   Bell,
@@ -29,7 +29,7 @@ import { api, nodeApi } from "./api";
 import { displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, parsePushLink, validPushTarget, type PushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
-import { GlobalSearch, type SearchPosition } from "./components/GlobalSearch";
+import type { SearchPosition } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
 import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
@@ -55,10 +55,7 @@ import {
   uid,
 } from "./api/models";
 import { desktop } from "./desktop";
-import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
-import { McpPage } from "./components/McpPage";
-import { AccountCenter } from "./components/AccountCenter";
-import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
+import type { SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
@@ -76,7 +73,6 @@ import { mainSession, useTopicDirectory } from "./api/topicDirectory";
 import { BotView, type Mutate } from "./components/BotView";
 import { RemoteRequestError } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
-import { SchedulesPage } from "./components/SchedulesPage";
 import { devicePreviews, PastedText, useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { SessionTabs } from "./components/SessionTabs";
@@ -89,10 +85,6 @@ import { RailMenu } from "./components/RailMenu";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
-import {
-  NodeView,
-  SkillView,
-} from "./components/DetailViews";
 import { Empty, IconButton } from "./components/ui";
 import { Drawer, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
@@ -100,13 +92,24 @@ import { AppIcon } from "./components/AppIcon";
 import { currentLanguage, useLanguagePreference, useThemePreference, type Lang } from "./preferences";
 import { useSystemFavicon } from "./app-icon";
 
-import {
-  LoginScreen,
-  type Creation,
-} from "./components/WorkspaceDialogs";
+import type { Creation } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
 import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
+
+const LoginScreen = lazy(() => import("./components/WorkspaceDialogs").then(m => ({default: m.LoginScreen})));
+const GlobalSearch = lazy(() => import("./components/GlobalSearch").then(m => ({default: m.GlobalSearch})));
+const AddSkillDialog = lazy(() => import("./components/AddSkillDialog").then(m => ({default: m.AddSkillDialog})));
+const RecommendedSkills = lazy(() => import("./components/AddSkillDialog").then(m => ({default: m.RecommendedSkills})));
+const McpPage = lazy(() => import("./components/McpPage").then(m => ({default: m.McpPage})));
+const AccountCenter = lazy(() => import("./components/AccountCenter").then(m => ({default: m.AccountCenter})));
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.SettingsDialog})));
+const ProfileHero = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileHero})));
+const ProfilePreferences = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfilePreferences})));
+const ProfileAbout = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileAbout})));
+const SchedulesPage = lazy(() => import("./components/SchedulesPage").then(m => ({default: m.SchedulesPage})));
+const NodeView = lazy(() => import("./components/NodeView").then(m => ({default: m.NodeView})));
+const SkillView = lazy(() => import("./components/DetailViews").then(m => ({default: m.SkillView})));
 
 function NavTasks({size=24}: {size?:number|string}) {
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -1769,7 +1772,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     </>);
   if (!state.account && api.auth)
-    return <LoginScreen login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} />;
+    return <Suspense><LoginScreen auth={api.auth} login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} /></Suspense>;
   if (!state.account)
     return (<>
       <div className="loading-screen">
@@ -2106,8 +2109,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </div>
       </nav>}
       {page === "mcp" ? (
-        <McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
-          close={()=>switchPage("profile")} offlineNotice={offlineNotice}/>
+        <Suspense><McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
+          close={()=>switchPage("profile")} offlineNotice={offlineNotice}/></Suspense>
       ) : <>
       {showList &&
         (mobile
@@ -2124,7 +2127,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <main className={"main-area"+(compactDevices?" device-list-page":"")+(offlineNotice?" offline-main":"")}>
         {offlineNotice}
         {chatList && listSidebar}
-        {!chatList && mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong></header>}{compactDevices ? listSidebar : chatList && bot ? null : detail}
+        {!chatList && mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong></header>}{compactDevices ? listSidebar : chatList && bot ? null : <Suspense>{detail}</Suspense>}
       </main>
       </>}
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
@@ -2161,19 +2164,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           );
         })}
       </nav>}
+      <Suspense>
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
       {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
         refresh={refreshHosts} created={created}/>}
       {accountDialog}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
+      </Suspense>
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
       </TaskDrawer>}
       {searchDetail && <TaskDrawer wide side="right" label={searchDetail.title} close={backToSearch}>
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
-      {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
+      {searchOpen && <Suspense><GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/></Suspense>}
     </div>
     </SessionTitles>
     </TopicsContext.Provider>

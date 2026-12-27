@@ -1,7 +1,6 @@
 import { memberDisplayName } from "../api/memberNames";
 import { Popover } from "./overlays";
 import { DetailHeader } from "./DetailHeader";
-export { NodeView } from "./NodeView";
 import { useRef, useState } from "react";
 import { Trash2, Pencil, MoreHorizontal, Link2 } from "lucide-react";
 import {

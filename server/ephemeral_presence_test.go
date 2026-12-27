@@ -56,7 +56,7 @@ func TestBrowserPresenceAndEphemeralTransfers(t *testing.T) {
 		until := time.Now().Add(5 * time.Second)
 		for time.Now().Before(until) {
 			var rows []map[string]any
-			raw := a.agentList(ctx, person, "")
+			raw := a.nodeProjection(ctx, person, "")
 			if strings.Contains(string(raw), "<b>") {
 				t.Fatal("browser OS version was not JSON escaped")
 			}

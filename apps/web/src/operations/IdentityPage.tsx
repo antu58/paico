@@ -1,10 +1,7 @@
 import {useOperationsExtensions, type HostExtensions, type OperationsPanel} from "../components/HostExtensions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Puzzle, Users, Sun, Moon } from "lucide-react";
-import { RemoteAuth } from "../api/auth";
-import { basePath } from "../routes";
 import { AppIcon } from "../components/AppIcon";
-import { LoginScreen } from "../components/WorkspaceDialogs";
 import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
 import { useLanguagePreference, useThemePreference } from "../preferences";
@@ -88,21 +85,16 @@ function Verify({client, pending, close}: {client: AccountClient; pending: Verif
   </Modal>;
 }
 
-type IdentityProps = {login: boolean; extensions?:HostExtensions; authorize?:typeof authorizeOperations};
-export function IdentityPage({login,extensions,authorize=authorizeOperations}: IdentityProps) {
+type IdentityProps = {extensions?:HostExtensions; authorize?:typeof authorizeOperations};
+export function IdentityPage({extensions,authorize=authorizeOperations}: IdentityProps) {
   const language = useLanguagePreference();
-  return <ToastProvider lang={language[2]}><IdentityContent extensions={extensions} authorize={authorize} login={login} languagePreference={language}/></ToastProvider>;
+  return <ToastProvider lang={language[2]}><IdentityContent extensions={extensions} authorize={authorize} languagePreference={language}/></ToastProvider>;
 }
 
-function IdentityContent({login, extensions, authorize, languagePreference}: IdentityProps & {authorize:typeof authorizeOperations; languagePreference: ReturnType<typeof useLanguagePreference>}) {
-  const [language, setLanguage, lang] = languagePreference;
+function IdentityContent({extensions, authorize, languagePreference}: IdentityProps & {authorize:typeof authorizeOperations; languagePreference: ReturnType<typeof useLanguagePreference>}) {
+  const [, , lang] = languagePreference;
   const {show} = useToast();
   const [, setTheme, theme] = useThemePreference();
-  const [auth] = useState(() => {
-    const challenge = new URLSearchParams(location.search).get("login_challenge");
-    const remote = new RemoteAuth("");
-    return challenge ? remote.browserLogin(challenge) : remote;
-  });
   const [hash, setHash] = useState(location.hash);
   const [session, setSession] = useState<Awaited<ReturnType<typeof authorizeOperations>>>();
   const slots = useOperationsExtensions(extensions, session?.profile.is_admin === true);
@@ -129,17 +121,17 @@ function IdentityContent({login, extensions, authorize, languagePreference}: Ide
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
-    document.title = login ? t("登录 · 派派协作", "Sign in · PaiCo") : notFound ? "404" :
+    document.title = notFound ? "404" :
       session ? t("运维台 · 派派协作", "Operations · PaiCo") : t("派派协作", "PaiCo");
-  }, [theme, lang, login, notFound, session]);
+  }, [theme, lang, notFound, session]);
   useEffect(() => {
-    if (login || started.current) return;
+    if (started.current) return;
     started.current = true;
     const deny = () => { setSession(undefined); setNotFound(true); };
     authorize(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
       .then(result => {setHash(location.hash); setSession(result);})
       .catch(deny);
-  }, [login]);
+  }, [authorize]);
   useEffect(() => {
     const change = () => setHash(location.hash);
     window.addEventListener("hashchange", change);
@@ -152,9 +144,6 @@ function IdentityContent({login, extensions, authorize, languagePreference}: Ide
     }
     if (session) document.querySelector(".ops-shell nav [aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"});
   }, [hash, panel, session]);
-  if (login) return <LoginScreen auth={auth} lang={lang} language={language} setLanguage={setLanguage} theme={theme}
-    restartLogin={auth instanceof RemoteAuth ? undefined : () => location.replace(basePath)}
-    callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} />;
   if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
   if (!session) return null;
   const themeLabel = theme === "dark" ? t("切换到浅色模式", "Switch to light mode") : t("切换到深色模式", "Switch to dark mode");

@@ -4,10 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateGate } from "./AppUpdate";
 import type { UpdateState } from "../update-state";
-import { LoginScreen } from "./WorkspaceDialogs";
+import { LoginScreen, LoginPage } from "./WorkspaceDialogs";
 import { AuthRequestError } from "../api/auth";
 import { useLanguagePreference } from "../preferences";
-import { IdentityPage } from "../operations/IdentityPage";
 import { basePath } from "../routes";
 
 const mock = vi.hoisted(() => ({
@@ -18,7 +17,6 @@ const mock = vi.hoisted(() => ({
   login: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("../desktop", () => ({ get desktop() { return mock.desktop; } }));
-vi.mock("../api", () => ({ api: { mode: "remote", auth: mock } }));
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -45,7 +43,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const render = (callbackError: unknown = "") => act(async () => {
-  function Screen() { const [language, setLanguage, lang] = useLanguagePreference(); return <LoginScreen login={mock.login} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} />; }
+  function Screen() { const [language, setLanguage, lang] = useLanguagePreference(); return <LoginScreen auth={mock} login={mock.login} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} />; }
   root.render(<StrictMode><Screen /></StrictMode>);
 });
 const button = (label: string, area: ParentNode = host) => Array.from(area.querySelectorAll("button")).find(b => b.textContent?.trim() === label)!;
@@ -68,7 +66,7 @@ it("updates before login and replaces sign-in on forced releases or HTTP 426", a
     onUpdate: (listener: typeof publish) => { publish = listener; return () => {}; }};
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   await act(async () => root.render(<UpdateGate zh>
-    <LoginScreen login={mock.login} callbackError={null} lang="zh" language="zh" setLanguage={vi.fn()}/>
+    <LoginScreen auth={mock} login={mock.login} callbackError={null} lang="zh" language="zh" setLanguage={vi.fn()}/>
   </UpdateGate>));
   expect(host.querySelector("form")).not.toBeNull();
   await click("更新并重启");
@@ -106,7 +104,7 @@ describe("standalone sign-in link", () => {
     vi.stubGlobal("location", {search: "?login_challenge=fixture&restart_url=https://other.example.test", replace});
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
-    await act(async () => root.render(<IdentityPage login />));
+    await act(async () => root.render(<LoginPage />));
     return {fetcher, replace};
   };
 
@@ -163,7 +161,7 @@ describe("direct email login", () => {
     expect(mock.beginLogin).not.toHaveBeenCalled();
   });
   it.each(["dark", "light"] as const)("renders the %s brand icon for the effective login theme", async (theme) => {
-    await act(async () => root.render(<LoginScreen login={mock.login} callbackError={null}
+    await act(async () => root.render(<LoginScreen auth={mock} login={mock.login} callbackError={null}
       lang="zh" language="zh" setLanguage={() => {}} theme={theme} />));
     expect(host.querySelector(".login-brand img")?.getAttribute("src")).toBe(`/icon-${theme}.svg`);
   });

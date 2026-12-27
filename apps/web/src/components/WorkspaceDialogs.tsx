@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Languages } from "lucide-react";
-import { api } from "../api";
+import { basePath } from "../routes";
+import { ToastProvider } from "./Toast";
 import { desktop } from "../desktop";
-import { AuthRequestError } from "../api/auth";
-import { RemoteRequestError } from "../api/remote";
-import { Field } from "./ui";
+import { RemoteAuth, AuthRequestError } from "../api/auth";
+import { RemoteRequestError } from "../api/clientErrors";
+import { useLanguagePreference, useThemePreference } from "../preferences";
 import { LanguageOptions } from "./LanguageOptions";
 import { AvailableUpdate } from "./AppUpdate";
 import { AppIcon } from "./AppIcon";
@@ -50,8 +51,26 @@ function loginMessage(feedback: LoginFeedback, lang: Lang, retryAfter: number, p
       : t("登录失败，请检查邮箱或重新发送验证码后重试。", "Sign-in failed. Check your email or request a new code and try again."),
   }[feedback];
 }
+export function LoginPage() {
+  const [language, setLanguage, lang] = useLanguagePreference();
+  const [, , theme] = useThemePreference();
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.lang = lang;
+    document.title = lang === "zh" ? "登录 · 派派协作" : "Sign in · PaiCo";
+  }, [theme, lang]);
+  const [auth] = useState(() => {
+    const challenge = new URLSearchParams(location.search).get("login_challenge");
+    const remote = new RemoteAuth("");
+    return challenge ? remote.browserLogin(challenge) : remote;
+  });
+  return <ToastProvider lang={lang}><LoginScreen auth={auth} lang={lang} language={language} setLanguage={setLanguage} theme={theme}
+    restartLogin={auth instanceof RemoteAuth ? undefined : () => location.replace(basePath)}
+    callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} /></ToastProvider>;
+}
+
 export function LoginScreen({
-  auth = api.auth!,
+  auth,
   login,
   restartLogin,
   callbackError,
@@ -60,7 +79,7 @@ export function LoginScreen({
   setLanguage,
   theme = "light",
 }: {
-  auth?: Pick<NonNullable<typeof api.auth>, "requestCode" | "verifyCode">;
+  auth: Pick<RemoteAuth, "requestCode" | "verifyCode">;
   login: () => Promise<void>;
   restartLogin?: () => void;
   callbackError: unknown;
@@ -169,9 +188,9 @@ export function LoginScreen({
             </div>
           ) : <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
             {usePhone ? <PhoneNumberField label={t("手机号", "Phone number")} value={phone} disabled={!!busy} t={t} inputRef={identifierRef}
-              onChange={value => { setPhone(value); resetCode(); }} /> : <Field label={t("邮箱", "Email")}>
+              onChange={value => { setPhone(value); resetCode(); }} /> : <label className="field"><span>{t("邮箱", "Email")}</span>
               <input ref={identifierRef} type="email" required autoComplete="email" value={email} disabled={!!busy} placeholder="you@example.com" onChange={(e) => { setEmail(e.target.value); resetCode(); }} />
-            </Field>}
+            </label>}
             <div className="login-code-field field">
               <label htmlFor="login-verification-code">{t("验证码", "Verification code")}</label>
               <div className="login-code-row">

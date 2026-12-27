@@ -3801,8 +3801,6 @@ button.runtime-title:hover { color:var(--text); }
 }
 .send-button:disabled { background-color: var(--composer-send-disabled-bg); opacity: 1; color: var(--composer-send-disabled-fg); }
 
-.new-member-modal { --dialog-width: 520px; }
-.new-member-description { width: 100%; resize: vertical; }
 .account-center-modal { --dialog-width: 830px; height: min(550px, calc(100dvh - 24px)); }
 .account-center-modal > .modal-body { padding: 0; flex: 1; overflow: hidden; }
 .account-center-modal > .modal-footer:empty { display: none; }

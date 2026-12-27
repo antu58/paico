@@ -870,9 +870,6 @@ func (a *app) retireSkill(userID, skill string, version int) {
 		}
 	}
 }
-func (a *app) agentList(ctx context.Context, p actor, bot string) json.RawMessage {
-	return a.nodeProjection(ctx, p, bot)
-}
 func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawMessage {
 	return a.projectNodesWithHosts(ctx, a.db, p, bot, a.hosts(ctx, a.db, p))
 }
@@ -896,7 +893,7 @@ func (a *app) projectNodesWithHosts(ctx context.Context, q querier, p actor, bot
 func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	var rows []input
-	must(json.Unmarshal(a.agentList(r.Context(), who(r), ""), &rows))
+	must(json.Unmarshal(a.nodeProjection(r.Context(), who(r), ""), &rows))
 	node := r.PathValue("nodeId")
 	out := []input{}
 	for _, row := range rows {

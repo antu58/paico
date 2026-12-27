@@ -57,7 +57,7 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
         node.getBoundingClientRect().top<innerHeight;
       if (spec.mode!=="isolated") client.state.revoke(spec.message_id);
       const handle=spec.mode==="isolated"
-        ? client.state.open(spec,frame.saved,()=>frame.flush(),json=>frame.restore(json))
+        ? client.state.open(spec,frame.saved,()=>frame.flush(),json=>frame.restore(json),frame.pending)
         : undefined;
       detach=handle?.detach;
       const receive=channel(frame,spec,instance,visible,height=>node.style.height=height+"px",json=>handle?.edit(json));

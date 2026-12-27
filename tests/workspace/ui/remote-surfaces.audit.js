@@ -1,306 +1,163 @@
-// Production remote bundle with local, synthetic gateway fixtures only.
-// VITE_MODE=remote VITE_BASE_PATH=/skiff/ VITE_API_BASE=/ npm run build
-// VITE_BASE_PATH=/skiff/ npm run preview -- --port 4180
+// VITE_MODE=remote production build, loopback preview and synthetic gateway only.
+// SKIFF_QA_CASE=1440x900-dark-model-save python3 tests/run.py workspace/ui/remote-surfaces.audit.js
+const assert = require("node:assert/strict");
+const { selectMatrix } = require("../../shared/browser.cjs");
+const cases = selectMatrix(
+  ["1440x900", "1280x800", "1024x700", "820x1180", "390x844"],
+  ["dark", "light"],
+  ["login-close", "login-backdrop", "login-Escape", "member", "connector", "default",
+    "model-close", "model-backdrop", "model-Escape", "model-save", "search", "settings"],
+);
 
-// SKIFF_QA_URL=<loopback preview> python3 tests/run.py ui/workspace/remote-surfaces.audit.js
+function workspace() {
+  const f = structuredClone(require("../../../packages/protocol/testdata/host-v1/http.json").complete.body);
+  const n = f.nodes[0];
+  n.default_worker_engine = null;
+  n.capabilities.manage_cli = n.agent_probes[0].managed = false;
+  n.engines.push("claude");
+  n.agents.unshift({ ...n.agents[0], id: "e".repeat(32), engine: "claude", name: "Claude Code", model: "" });
+  n.agent_probes.unshift({ ...n.agent_probes[0], engine: "claude", supports_chat: false,
+    default_model: "fixture/reasoning", models: [{ id: "fixture/reasoning", supported_thinking_levels: ["low", "high"] }] });
+  f.sessions = [{ id: f.onboarding.first_session_id, bot_id: f.bots[0].id, title: "主会话",
+    is_main: true, updated_at: new Date().toISOString(), messages: [], unread_count: 0, status: "idle" }];
+  return f;
+}
+
 module.exports = async (page) => {
-  page.setDefaultTimeout(2500);
-  const results = [],
-    failures = [],
-    errors = [];
-  const url = page.url(),
-    context = page.context();
-  const assert = (yes, msg) => {
-    if (!yes) throw Error(msg);
-  };
-  const fixture = {
-    bots: [
-      {
-        id: "secretary",
-        kind: "secretary",
-        name: "测试小秘书",
-        avatar: "mascot:A1",
-        persona: "测试",
-        memory_updated_at: "2026-12-22T03:00:00Z",
-        model: "mock",
-        default_node_id: "fixture-host",
-        default_engine: "codex",
-        skill_ids: [],
-      },
-    ],
-    nodes: [
-      {
-        node_id: "fixture-host",
-        name: "Server",
-        device_type:"server",
-        online: true,
-        owned: true,
-        supports_agents: true,
-        agents: [{ id: "agent", engine: "codex", enabled: true, ready: true }],
-      },
-      {
-        node_id: "desktop-a",
-        name: "测试桌面设备",
-        device_type: "desktop",
-        online: true,
-        owned: true,
-        supports_agents: true,
-        default_worker_engine: null,
-        agent_probes:[{engine:"claude",found:true,runnable:true,models:[{id:"fixture/reasoning",supported_thinking_levels:["low","high"]}]}],
-        agents: [
-          { id:"claude", engine:"claude", name:"Claude Code", enabled:true, ready:true },
-          { id: "codex", engine: "codex", name: "Codex", enabled: true, ready: true },
-        ],
-      },
-    ],
-    skills: [],
-    tasks: [],
-    workers: [],
-    sessions: [],
-  };
-  await context.addInitScript(() => {
-    window.__skiffAuditAuthorizeCalls = 0;
+  const results = [], errors = [], url = page.url();
+  let fixture, writes;
+  page.setDefaultTimeout(5000);
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("pageerror", e => errors.push(e.message));
+  await page.addInitScript(() => {
+    window.authorizations = 0;
     window.skiffDesktop = {
-      isDesktop: true,
-      hostname: "Mock desktop",
-      serverSettings: async () => ({
-        baseUrl: "https://example.test",
-        clientId: "skiff-client",
-        proxyMode: "custom",
-        proxyUrl: "http://127.0.0.1:7890",
-      }),
+      isDesktop: true, hostname: "Mock desktop",
+      serverSettings: async () => ({ baseUrl: location.origin, clientId: "test" }),
+      authSession: async () => JSON.parse(sessionStorage.getItem("audit.desktop.session")),
       runnerStatus: async () => ({ running: false, configured: false }),
       readAvatarCache: async () => null,
-      authorize: async () => { window.__skiffAuditAuthorizeCalls++; },
+      authorize: async () => { window.authorizations++; },
+    };
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).includes("/notifications/stream")) return fetch(input, init);
+      return new Response(new ReadableStream({start(c) {
+        c.enqueue(new TextEncoder().encode('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n'));
+      }}), {headers: {"Content-Type":"text/event-stream"}});
     };
   });
-  await page.route("**/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/api/me")
-      return route.fulfill({ json: { subject: "test", user_id: "test" } });
-    if (path === "/api/v1/workspace") return route.fulfill({ json: fixture });
-    if(route.request().method()==="PATCH" && path==="/api/v1/nodes/desktop-a"){
-      const body=route.request().postDataJSON();
-      assert(Object.keys(body).length===1 && "default_worker_engine" in body,"unexpected default worker payload");
-      const node=fixture.nodes.find(n=>n.node_id==="desktop-a");
-      node.default_worker_engine=body.default_worker_engine;
-      return route.fulfill({json:node});
+  await page.route("**/push/v1/devices/register", route => route.fulfill({ json: {} }));
+  await page.route("**/api/**", route => {
+    const req = route.request(), path = new URL(req.url()).pathname;
+    const reply = json => route.fulfill({ json });
+    const n = fixture.nodes[0];
+    if (path === "/api/me") return reply({ subject: "test", user_id: "1".repeat(32) });
+    if (/\/workspace(\/delta)?$/.test(path)) return reply(fixture);
+    if (path.endsWith("/topics")) return reply({ main_session: fixture.sessions[0], items: [], has_more: false });
+    if (path.endsWith("/secrets")) return reply({ node_id: n.node_id, secrets: [] });
+    if (req.method() === "PATCH") {
+      const body = req.postDataJSON();
+      writes.push([path, body]);
+      if (path === "/api/v1/nodes/" + n.node_id) return reply(Object.assign(n, body));
+      if (path === "/api/v1/nodes/" + n.node_id + "/agents/" + n.agents[0].id) return reply(Object.assign(n.agents[0], body));
     }
-    if(route.request().method()==="PATCH" && path==="/api/v1/nodes/desktop-a/agents/claude"){
-      const body=route.request().postDataJSON();
-      assert(Object.keys(body).sort().join(",")==="model,thinking","Agent payload must contain only model/think");
-      const agent=fixture.nodes.find(n=>n.node_id==="desktop-a").agents[0];
-      Object.assign(agent,body);
-      return route.fulfill({json:agent});
-    }
-    if (path === "/api/v1/bot-avatars") return route.fulfill({ json: [] });
-    return route.fulfill({ json: [] });
+    return reply([]);
   });
-  await page.route("**/notifications/stream", (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      body: "event: audit-heartbeat\ndata: {}\n\n",
-    }),
-  );
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
-  page.on("pageerror", (e) => errors.push(e.message));
-  const btn = (name, scope = page) =>
-    scope.getByRole("button", { name, exact: true });
-  const detail = () => page.locator(".main-area");
-  const click = async (l) => l.click({ timeout: 2500 });
-  let mobile, label;
-  const top = () => page.locator("dialog[open]").last();
-  const closeAll = async () => {
-    for (let i = 0; i < 4 && (await top().count()); i++)
-      await page.keyboard.press("Escape");
-    if (await page.locator(".account-menu").count())
-      await page.keyboard.press("Escape");
-  };
-  async function rect(locator, name) {
-    await locator.evaluate((el) =>
-      el.scrollIntoView({ block: "center", behavior: "instant" }),
-    );
-    const b = await locator.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return {
-        x: r.left,
-        y: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        w: r.width,
-        h: r.height,
-        vw: innerWidth,
-        vh: innerHeight,
-        hit: el.contains(
-          document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2),
-        ),
-      };
-    });
-    assert(
-      b.x >= -0.5 &&
-        b.y >= -0.5 &&
-        b.right <= b.vw + 0.5 &&
-        b.bottom <= b.vh + 0.5 &&
-        b.w > 0 &&
-        b.h > 0 &&
-        b.hit,
-      name + " geometry " + JSON.stringify(b),
-    );
-    assert(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth + 1,
-      ),
-      "horizontal scroll",
-    );
-    return b;
+  const btn = (name, scope = page) => scope.getByRole("button", { name, exact: true });
+  const top = page.locator("dialog[open]").last();
+  async function check(el) {
+    await el.scrollIntoViewIfNeeded();
+    assert(await el.evaluate(e => {
+      const r = e.getBoundingClientRect();
+      return r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5 &&
+        e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+        document.documentElement.scrollWidth <= innerWidth + 1;
+    }), "outside viewport or obscured: " + el);
   }
-  async function openPage(name, item) {
-    await closeAll();
-    if (mobile) {
-      if (name === "设备" || name === "对话")
-        await click(btn(name, page.locator(".mobile-nav")));
-      else {
-        await click(btn("我的", page.locator(".mobile-nav")));
-        await click(btn(name, detail()));
-      }
-      if (!(await page.locator(".context-sidebar").count()))
-        await click(page.getByRole("button", { name: /^打开.*列表$/ }).first());
-    } else await click(btn(name, page.locator(".rail")));
-    if (item)
-      await click(
-        page
-          .locator(".context-sidebar")
-          .getByRole("button", { name: item })
-          .first(),
-      );
-  }
-  async function run(name, work) {
-    try {
-      await work();
-      results.push([label, name, "PASS"]);
-    } catch (error) {
-      failures.push([label, name, error.message]);
-      await closeAll().catch(() => {});
-    }
-  }
-  async function dialogMethods(title, open) {
-    for (const method of ["close", "backdrop", "Escape"])
-      await run(title + " " + method, async () => {
-        await open();
-        await top()
-          .getByRole("heading", { name: title, exact: true })
-          .waitFor({ timeout: 2500 });
-        await rect(btn("关闭", top()), title + " close");
-        const b = await top().boundingBox();
-        assert(
-          b.x >= 0 &&
-            b.y >= 0 &&
-            b.x + b.width <= (await page.evaluate(() => innerWidth)) &&
-            b.y + b.height <= (await page.evaluate(() => innerHeight)),
-          "dialog exceeds viewport",
-        );
-        if (method === "close") await click(btn("关闭", top()));
-        else if (method === "backdrop") await page.mouse.click(1, 1);
-        else await page.keyboard.press("Escape");
-        assert(!(await page.locator("dialog").count()), "residual dialog");
-        assert(
-          !(await page.evaluate(
-            () => document.documentElement.dataset.modalOpen,
-          )),
-          "residual scroll lock",
-        );
-      });
-  }
-  for (const [width, height] of [
-    [1440, 900],
-    [1280, 800],
-    [1024, 700],
-    [820, 1180],
-    [390, 844],
-  ])
-    for (const theme of ["dark", "light"]) {
-      mobile = width < 768;
-      label = width + "x" + height + " " + theme;
-      await page.setViewportSize({ width, height });
-      await page.goto(url);
-      await page.evaluate((theme) => {
-        localStorage.setItem("skiff.theme", theme);
-        sessionStorage.clear();
-      }, theme);
-      await page.reload();
-      await page.locator(".login-screen").waitFor();
+  for (const [size, theme, action] of cases) {
+    const capture = async () => {
+      if (process.env.SKIFF_QA_DIR) await page.screenshot({path: process.env.SKIFF_QA_DIR + "/" + [size,theme,action].join("-") + ".png"});
+    };
+    const [width, height] = size.split("x").map(Number);
+    const [scene, method] = action.split("-");
+    fixture = workspace();
+    writes = [];
+    await page.setViewportSize({ width, height });
+    await page.evaluate(({ theme, scene }) => {
+      localStorage.setItem("skiff.theme", theme);
+      localStorage.setItem("skiff.language", "zh");
+      sessionStorage.clear();
+      if (scene !== "login") sessionStorage.setItem("audit.desktop.session", JSON.stringify({
+        token: "local-synthetic-fixture", email: "audit@example.test", name: "Test", expiresAt: Date.now() + 3600000,
+      }));
+    }, { theme, scene });
+    await page.goto(url);
+    await page.locator(scene === "login" ? ".login-screen" : ".app-shell").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+    if (scene === "login") {
       await btn("发送验证码").waitFor();
-      assert(await page.evaluate(() => window.__skiffAuditAuthorizeCalls === 0), "desktop must not auto-start SSO");
-      await dialogMethods("服务器与代理", () => click(btn("服务器接入")));
-      await page.evaluate(() =>
-        sessionStorage.setItem(
-          "skiff.auth.session",
-          JSON.stringify({
-            token: "local-synthetic-fixture",
-            email: "audit@example.test",
-            name: "Test",
-            expiresAt: Date.now() + 3600000,
-          }),
-        ),
-      );
-      await page.reload();
-      await page.locator(".app-shell").waitFor();
-      await run("目标派派", async () => {
-        await openPage("连接器", /测试连接器/);
-        for (const name of ["目标派派"]) {
-          const l = detail().getByLabel(name);
-          await rect(l, name);
-          assert(
-            (await l.locator("option").count()) >= 2,
-            "missing fixture options",
-          );
-        }
-      });
-      await run("会话 / 思考强度 / 默认 Agent / 记忆更新时间", async () => {
-        await openPage("对话", /测试小秘书/);
-        if (await btn("展开 派派详情").count())
-          await click(btn("展开 派派详情"));
-        const panel = page.locator(".bot-panel");
-        for (const name of ["思考强度", "默认工作 Agent"]) {
-          const l = panel.getByLabel(name,{exact:true});
-          await rect(l, name);
-          assert((await l.locator("option").count()) > 0, "missing options");
-        }
-        const memory = panel.locator(".host-origin").filter({ hasText: "长期记忆" });
-        await rect(memory, "记忆更新时间");
-        assert(await memory.locator("a,button,input,textarea,[role=button]").count() === 0,
-          "memory timestamp must not be interactive");
-        if (await top().count()) await page.keyboard.press("Escape");
-        await rect(detail().getByLabel("切换会话"), "切换会话");
-      });
-      await run("设备默认 Worker / 外部模型配置", async() => {
-        await openPage("设备", /测试桌面设备/);
-        const codexRow=detail().locator(".agent-compact-row").filter({hasText:/codex/i});
-        await click(codexRow.locator(".agent-more"));
-        await click(btn("设为默认",page.locator(".agent-menu")));
-        await codexRow.getByText("默认执行",{exact:true}).waitFor();
-        assert(fixture.nodes.find(n=>n.node_id==="desktop-a").default_worker_engine==="codex","default worker PATCH did not persist");
-        const openModel=async()=>{await click(detail().locator(".agent-more").first());await click(btn("模型设置",page.locator(".agent-menu")));};
-        await dialogMethods("模型设置",openModel);
-        await openModel();
-        const model=top().getByLabel("模型",{exact:false});
-        await model.locator("option[value=\"fixture/reasoning\"]").waitFor({state:"attached"});
-        await rect(model,"CLI model select");
+      assert.equal(await page.evaluate(() => window.authorizations), 0);
+      await btn("手机号登录").click();
+      await page.locator("input[type=tel]").fill("12345");
+      await page.getByRole("button", { name: /^选择国家或地区/ }).click();
+      await top.locator(":focus").waitFor();
+    } else if (scene === "member" || scene === "connector") {
+      await page.locator(".sidebar-pai-main").first().click();
+      if (await btn("展开 派派详情").isVisible()) await btn("展开 派派详情").click();
+      const memory = page.locator(".host-origin").filter({ hasText: "长期记忆" });
+      await check(memory);
+      assert.equal(await memory.locator("a,button,input,textarea,[role=button]").count(), 0);
+      if (scene === "connector") {
+        await btn("添加连接器").click();
+        await check(page.locator(".connector-kind-menu"));
+      }
+    } else if (scene === "search" || scene === "settings") {
+      await page.keyboard.press(scene === "search" ? "Control+k" : "Control+Comma");
+      await check(top);
+      if (scene === "search") await page.locator('[role=combobox]:focus').waitFor();
+      await capture();
+      await page.keyboard.press("Escape");
+      await top.waitFor({state:"hidden"});
+    } else {
+      await btn("设备", page.locator(width < 768 ? ".mobile-nav" : ".rail")).click();
+      if (width < 768) await page.getByText("书房电脑", {exact:true}).first().click();
+      const row = page.locator(".agent-compact-row").filter({ hasText: scene === "default" ? /codex/i : /Claude/ });
+      await row.locator(".agent-more").click();
+      if (scene === "default") {
+        await btn("设为默认",page.locator(".agent-menu")).click();
+        await row.getByText("默认执行",{exact:true}).waitFor();
+        assert.deepEqual(writes, [["/api/v1/nodes/desk-1", {default_worker_engine:"codex"}]]);
+      } else {
+        await btn("模型设置",page.locator(".agent-menu")).click();
+        const model = top.getByLabel("模型"), thinking = top.getByLabel("思考");
+        await check(model);
         await model.selectOption("fixture/reasoning");
-        const thinking=top().getByLabel("思考");
-        await rect(thinking,"thinking select");
+        await check(thinking);
         await thinking.selectOption("high");
-        await click(btn("保存",top()));
-        await page.locator("dialog").waitFor({state:"detached"});
-        assert((await detail().getByText("fixture/reasoning · 高",{exact:true}).count())===1,"saved model not shown");
-        const n=fixture.nodes.find(n=>n.node_id==="desktop-a");
-        n.default_worker_engine=null;
-        n.agents[0].model="";
-        n.agents[0].thinking="";
-      });
-      await closeAll();
+      }
     }
-  return { results, failures, errors };
-}
+    if (method) {
+      await check(top);
+      await check(btn("关闭", top));
+      await capture();
+      if (method === "save") {
+        await btn("保存", top).click();
+        await page.getByText("fixture/reasoning · 高", { exact: true }).waitFor();
+        assert.deepEqual(writes, [["/api/v1/nodes/desk-1/agents/" + "e".repeat(32), {model:"fixture/reasoning",thinking:"high"}]]);
+      } else if (method === "close") await btn("关闭", top).click();
+      else if (method === "backdrop") await page.mouse.click(1, 1);
+      else await page.keyboard.press("Escape");
+      await top.waitFor({state:"hidden"});
+      assert(!await page.evaluate(() => document.documentElement.dataset.modalOpen));
+      if (method !== "save") assert.deepEqual(writes, []);
+      if (scene === "login") {
+        assert.equal(await page.locator("input[type=tel]").inputValue(), "12345");
+        await page.locator(".phone-input-row button:focus").waitFor();
+      }
+    }
+    if (["member","connector","default"].includes(scene)) await capture();
+    results.push([size, theme, action]);
+  }
+  return { results, failures: [], errors };
+};

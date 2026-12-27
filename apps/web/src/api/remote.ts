@@ -1,3 +1,4 @@
+import { RemoteRequestError } from "./clientErrors";
 import { workspacePath } from "#workspace";
 import { canvasSpec } from "./canvasHost";
 import { coreCanvas } from "./canvasSurface";
@@ -74,9 +75,7 @@ import type { MemberConnector, MemberConnectorResult, MemberConnectorStatus, Con
 import { mcpClient, mcpPath } from "./mcp";
 import { nodeSecrets } from "./nodeSecrets";
 export const staleHost = (e:unknown) => e instanceof DOMException && e.name==="AbortError" && e.message==="Stale host response";
-export class RemoteRequestError extends Error {
-  constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
-}
+export { RemoteRequestError };
 type Row = { id: string; [key: string]: any }; // API wire rows are normalized at this boundary.
 type WorkspaceSnapshot = {
   show_onboarding_guide?:unknown;

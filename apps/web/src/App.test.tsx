@@ -28,6 +28,10 @@ import { clearAuth, initializeDesktopAuth } from "./api/auth";
 import { MemberSkillsDialog } from "./components/MemberSkillsDialog";
 
 const bridge = vi.hoisted(() => ({ desktop: undefined as DesktopBridge | undefined, apiOverride: undefined as SkiffApi | undefined }));
+// The SSO fixture reloads auth modules. Deferred panels still belong to the mounted shell.
+vi.mock("./components/Toast", original => original());
+vi.mock("./components/overlays", original => original());
+vi.mock("./api/clientErrors", original => original());
 vi.mock("./desktop", () => ({ get desktop() { return bridge.desktop; } }));
 
 const storage = vi.hoisted(() => {
@@ -88,6 +92,7 @@ async function render(width = 1440) {
     Object.assign(api,{hosts:fixtureHosts(JSON.parse(storage.getItem("skiff.preview.v2")??"null")??previewSeed())});
   }
   await act(async () => root.render(<App />));
+  await settlePanels();
 }
 function member(name: string) {
   const row = [...document.querySelectorAll<HTMLElement>(".sidebar-pai-main")].find(b => b.querySelector("strong")?.textContent === name)!;
@@ -97,7 +102,11 @@ function member(name: string) {
 function ownList(name: string) { return member(name).closest(".sidebar-pai")!.querySelector(".session-list"); }
 function compose(name:string) { return member(name).parentElement!.querySelector<HTMLButtonElement>(".sidebar-compose")!; }
 function confirmResend() { return click(document.querySelector<HTMLButtonElement>(".resend-dialog .primary")!); }
-function click(element: HTMLElement) { return act(async () => element.click()); }
+const settlePanels = () => act(async () => { await vi.dynamicImportSettled(); });
+async function click(element: HTMLElement) {
+  await act(async () => element.click());
+  await settlePanels();
+}
 async function typeText(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
   await act(async () => {
@@ -4413,7 +4422,10 @@ describe("global workspace search", () => {
   function dialog() { return document.querySelector<HTMLDialogElement>("dialog.global-search[open]")!; }
   function searchInput() { return dialog().querySelector<HTMLInputElement>('input[role="combobox"]')!; }
   function result(id:string) { return dialog().querySelector<HTMLButtonElement>(`[data-search-hit="${id}"]`)!; }
-  function shortcut(meta = true) {return act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",metaKey:meta,ctrlKey:!meta,bubbles:true,cancelable:true}))); }
+  async function shortcut(meta = true) {
+    await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",metaKey:meta,ctrlKey:!meta,bubbles:true,cancelable:true})));
+    await settlePanels();
+  }
   async function submit(query:string) { await typeText(searchInput(),query); await act(async()=>vi.advanceTimersByTimeAsync(225)); }
   it("updates visible search titles on session changes without stale highlight offsets",async()=>{
     const state=previewSeed();
@@ -5852,7 +5864,8 @@ it("Updates exposes the installed desktop version", async () => {
   await click(host.querySelector<HTMLButtonElement>(".loading-screen button.primary")!);
   expect(host.querySelector("[data-auth-state=signed-in]")).not.toBeNull();
   // Settings shortcut works independently of the sidebar layout.
-  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true })));
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true })));
+  await settlePanels();
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
   expect(settings.textContent).toContain("1.2.3 (12)");

@@ -6,7 +6,6 @@ import { onlineAgents } from "./models";
 import { previewRoute } from "./bootstrap";
 import { publicWorkspace } from "./publicWorkspace";
 import { decisionRef, emptySession, sessionWorkers } from "./sessions";
-import { paiCreationMessage } from "./paiCreation";
 import { previewAgentProbes } from "./agentModels";
 
 it.each([["zh","开发派派","我专注"],["en","Dev Pai","I work"]] as const)("keeps the developer's %s preview name consistent", (lang,name,voice) => {
@@ -32,32 +31,19 @@ it("simulates a fresh scan of online desktop and server devices, but rejects off
   await expect(api.probeNodeAgents("cloud")).rejects.toThrow();
 });
 
-it.each([
-  ["zh","名字叫「小鹿」，负责研究和活动资料整理。","小鹿","资料调研与分析"],
-  ["en","A design assistant named Nova for our team.","Nova","design"],
-] as const)("creates and reports a new Pai from Ella’s %s delegated request",async(lang,brief,name,focus)=>{
-  const seed=previewSeed(lang),storage=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
+it("treats a creation request as ordinary chat and deduplicates retries",async()=>{
+  const seed=previewSeed(),storage=new Map([["skiff.preview.v2",JSON.stringify(seed)]]);
   const api=createPreviewApi({getItem:k=>storage.get(k)||null,setItem:(k,v)=>{storage.set(k,v);}},0);
-  const description=brief+"\n"+(lang==="zh"?"请保持耐心，简明扼要，逐条解释行动和结果。":"Be patient, concise and explain each action and outcome. ").repeat(10)+"\nEND";
-  const content=paiCreationMessage(description,lang),id="a".repeat(32),key="b".repeat(32);
-  const onAccepted=vi.fn(),request={bot_id:"bot-secretary",new_session_id:id,client_message_id:key,content,agent_id:"",onAccepted};
+  const content="请帮我新建一位派派，根据以下说明为 TA 建立清晰的自我认知和自我介绍：\n\n整理研究资料";
+  const id="a".repeat(32);
+  const request={bot_id:"bot-secretary",new_session_id:id,client_message_id:"b".repeat(32),content,agent_id:""};
   await api.send(request,()=>{});
-  const next=await api.load(),created=next.bots.find(b=>b.name===name)!;
-  expect(next.bots).toHaveLength(seed.bots.length+1);
-  expect(created).toMatchObject({kind:"member",summary:expect.stringContaining(focus)});
-  expect(created.soul).toContain(description);
-  expect(created.summary).toMatch(/[。.]$/);
-  expect(created.summary!.length).toBeLessThanOrEqual(120);
-  const chat=next.sessions.find(s=>s.session_id===id)!;
-  expect(chat.bot_id).toBe("bot-secretary");
-  expect(chat.messages[0].content).toBe(content);
-  expect(chat.messages[1].content).toContain(created.summary);
-  expect(chat.messages[1].question_card).toBeUndefined();
-  expect(onAccepted).toHaveBeenCalledOnce();
   await api.send(request,()=>{});
-  expect((await api.load()).bots).toHaveLength(seed.bots.length+1);
-  await api.send({...request,new_session_id:"c".repeat(32),bot_id:"bot-orange"},()=>{});
-  expect((await api.load()).bots).toHaveLength(seed.bots.length+1);
+  const next=await api.load();
+  expect(next.bots).toHaveLength(seed.bots.length);
+  const messages=next.sessions.find(s=>s.session_id===id)!.messages;
+  expect(messages.map(m=>m.role)).toEqual(["user","assistant"]);
+  expect(messages[0].content).toBe(content);
 });
 
 it("keeps preview reset credits idempotent and refreshes the Codex quota",async()=>{
