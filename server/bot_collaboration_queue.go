@@ -384,6 +384,21 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			reply.Text = ""
 			reply.Thinking = ""
 		}
+		// Settle only after the active turn is locked, before classifying its reply.
+		// A successful worker alone does not prove that its task closed.
+		settled := false
+		if visible && !blocked && j.Kind == "receipt" && j.From == "device" && j.ResultStatus == "done" && exists(ctx, t, "SELECT"+cardBinding+`
+ AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=j.target_session_id AND m.id=j.origin_message_id AND m.queue_input ? 'reported_by')
+ AND j.id=$6 AND j.origin='owner_workbench' AND j.grant_ref IS NULL AND `+runningCard+`
+ AND EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.epoch,i.session_id,i.bot_id)=(j.user_id,j.task_id,j.task_epoch,j.target_session_id,j.to_bot_id)
+ AND i.status='doing')`, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID) {
+			reply.settleDevice = func() bool {
+				settleCard(ctx, t, j.User, j.ID, "done", summary, false)
+				settled = true
+				return exists(ctx, t, `SELECT FROM task_cards c JOIN items i ON (i.user_id,i.id,i.epoch)=(c.user_id,c.task_id,c.task_epoch)
+ WHERE c.user_id=$1 AND c.id=$2 AND c.status='done' AND i.status='done'`, j.User, j.ID)
+			}
+		}
 		var stored bool
 		stored, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
 		if stored {
@@ -394,7 +409,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		if stored && success {
 			committed = firstConfigured(replyID, j.ID)
 		}
-		if state != "running" {
+		if settled || state != "running" {
 			return
 		}
 		status := "done"

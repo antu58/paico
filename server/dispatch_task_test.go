@@ -11,7 +11,7 @@ import (
 // Replay a dispatch followed by a plain-text receipt, without relying on a
 // model to issue a separate task update. Use the real card/worker triggers.
 func TestDispatchTask(t *testing.T) {
-	for _, mode := range []string{"success", "failure", "blocked", "retry", "retry-failed", "retry-blocked", "parallel", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
+	for _, mode := range []string{"success", "covered", "failure", "blocked", "retry", "retry-failed", "retry-blocked", "parallel", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
@@ -70,6 +70,9 @@ func TestDispatchTask(t *testing.T) {
 			if callback && mode != "cancel" {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
 				j, _ := f.claim()
+				if mode == "explicit" {
+					exec(ctx, a.db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'Other',$3,$4,'done')", user, id(), j.Bot, f.origin)
+				}
 				switch mode {
 				case "retry-blocked":
 					if !a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "执行超时"}, nil) {
@@ -107,8 +110,34 @@ func TestDispatchTask(t *testing.T) {
 				if mode == "interrupted" {
 					err = context.DeadlineExceeded
 				}
+				if mode == "covered" {
+					changed(ctx, a.db, "UPDATE session_messages SET queue_input=queue_input || '{\"reported_by\":\"owner-reply\"}' WHERE session_id=$1 AND id=(SELECT origin_message_id FROM task_cards WHERE id=$2)", f.origin, j.ID)
+				}
 				if !a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "核对结果已收到"}, err) {
 					t.Fatal("receipt not stored")
+				}
+				if mode == "covered" {
+					a.collaborationDispatcher().releaseOutputs(ctx, time.Now().Add(time.Second))
+					f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant') AND NOT EXISTS(SELECT FROM notification_intents)", j.Turn)
+				}
+				if mode == "success" || mode == "explicit" {
+					closed := mode == "success"
+					f.fact("SELECT FROM task_cards WHERE id=$1 AND task_id=$2 AND turn_id=$3 AND origin='owner_workbench' AND grant_ref IS NULL AND kind='receipt' AND status='done'", j.ID, task, j.Turn)
+					f.fact("SELECT FROM items WHERE id=$1 AND done_means='' AND (status='done')=$2", task, closed)
+					f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done' AND actor_kind='system' AND evidence_ref NOT LIKE 'turn:%' HAVING count(*)=$2::boolean::int", task, closed)
+					d := a.collaborationDispatcher()
+					d.saveOutcome(j, chatModelReply{Text: "duplicate"}, nil)
+					d.releaseOutputs(ctx, time.Now().Add(time.Second))
+					msg := foregroundReplyID(f.origin, j.Turn)
+					f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' HAVING count(*)=1 AND bool_and(id=$3 AND content='核对结果已收到' AND status='sent' AND NOT interrupted AND NOT webhook_origin AND history_audience='' AND attachment_count=0)", f.origin, j.Turn, msg)
+					var important bool
+					var notices int
+					must(a.db.QueryRowContext(ctx, "SELECT m.important,(SELECT count(*) FROM notification_intents WHERE message_id=m.id) FROM session_messages m WHERE id=$1", msg).Scan(&important, &notices))
+					t.Logf("sent=true important=%t intents=%d systemDone=%t", important, notices, closed)
+					if important != closed {
+						t.Error("importance must match receipt settlement")
+					}
+					f.fact("SELECT FROM notification_intents WHERE user_id=$1 AND visible_session_id=$2 AND message_id=$3 HAVING count(*)=$4::boolean::int", user, f.origin, msg, closed)
 				}
 			}
 			switch mode {

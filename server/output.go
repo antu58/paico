@@ -30,12 +30,14 @@ const importantBlock = `j.kind='receipt' AND j.origin IN ('owner_workbench','sch
 
 // Only the closing turn may announce a one-shot schedule or a task with
 // acceptance criteria. A failed delivery on such a task needs attention too.
-const importantOutput = `SELECT FROM task_events e JOIN items i ON (i.user_id,i.id,i.epoch)=(e.user_id,e.task_id,e.epoch)
+const importantCompletion = `SELECT FROM task_events e JOIN items i ON (i.user_id,i.id,i.epoch)=(e.user_id,e.task_id,e.epoch)
  JOIN bot_sessions s ON (s.user_id,s.id,s.bot_id)=(i.user_id,i.session_id,i.bot_id)
- WHERE e.user_id=$1 AND i.session_id=$2 AND e.evidence_ref='turn:'||$3 AND e.event_type='task.done'
+ WHERE e.user_id=$3 AND i.session_id=$1 AND e.evidence_ref='turn:'||$2 AND e.event_type='task.done'
  AND e.actor_kind='pai' AND e.actor_id=i.bot_id AND i.status='done'
- AND ` + importantTask + `
- UNION ALL SELECT FROM task_cards j WHERE j.user_id=$1 AND j.target_session_id=$2 AND j.turn_id=$3 AND ` + importantBlock
+ AND ` + importantTask
+
+const importantOutput = importantCompletion + `
+ UNION ALL SELECT FROM task_cards j WHERE j.user_id=$3 AND j.target_session_id=$1 AND j.turn_id=$2 AND ` + importantBlock
 
 // Consume only inside the transaction inserting the visible message. Keep
 // tool data out of the owner's instruction and never rewrite an earlier reply.

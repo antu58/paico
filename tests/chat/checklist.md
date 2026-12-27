@@ -2,6 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。
 - [人工必核] 四端输入中文、粘贴、失焦、发送、断线后核对草稿、焦点、阅读位置，待决卡及时可见，多端租约独立。
 - [自动] `TestOutputHostBoundary`、`TestOutputRecovery`、`TestStopSessionAllScopedAndIdempotent` 用本地脚本化模型核对同轮背景数据、提交边界、失败后竞争释放与全停撤销。

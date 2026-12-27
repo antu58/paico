@@ -16,6 +16,7 @@
 - [自动] `TestDispatchTask/retry`、`TestHostDispatchConflict`：自动建单超时后在回执轮或原代受阻后重派，成功且回执处理完才结项并更新摘要。并行失败、续跑失败、其他阻断与显式管理任务不误结。
 - [自动] `Test671FailureReceipt/timeout`、`TestSingleLineFailureReceipt`：失败设备回执首句在聊天摘要和按卡展开正文合计只出现一次，操作建议、历史原文与派派收到的错误码不丢失。
 - [自动] `TestHostDispatchConflict`：派派在自己的受阻任务上重新派工，无活跃执行且无待决卡时原代恢复进行中，版本和状态事件各更新一次；拒绝重复执行、计划中或已关闭任务，模型得到可操作原因和结项后新建提示，日志只记脱敏分类。
+- [自动] `TestDispatchTask/success`、`TestDispatchTask/explicit` 主人工作台自动派工无验收条件，最后一张成功设备回执使本代任务由系统结项时，同轮答复只保存一次并生成一条重要消息提醒。重复结算不重发，显式父任务未结项时即使同会话其他任务已完成也只展示普通进度。`TestDispatchTask/covered` 已由主人直答覆盖的回执照常结项，不重复展示或通知。
 - [自动] `TestDispatchTask`：回放普通聊天自动建单、设备成功或失败、派派只回复的链路；最后回执前不结项，成功发一次完成事件，失败显示真实摘要且不伪装取消，不发新确认卡。无回执、取消和异常中断也按同一规则收口。
 - [自动] `TestDispatchTask`：续派、等待、已领取的等待轮未清时不提前结束，同会话无关轮次不阻塞，显式建单、明确继续推进和重开后的新代次不被旧回执关闭。
 - [自动] `TestCardCanceledDependencyReleasesParkedParent`：正常返回、前台超时或宿主离线后，停等父卡清除轮次和租约，取消最后一个待回调子卡会同步取消父卡。

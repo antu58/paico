@@ -170,7 +170,9 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			call := a.calls[token]
 			a.authorizeTool(ctx, call, "propose_transfer")
 			finish("已汇总发布规范")
-			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND content<>'' HAVING count(*)=0", f.origin, job.Turn)
+			f.fact(`SELECT FROM session_messages m JOIN notification_intents n ON n.message_id=m.id AND n.visible_session_id=m.session_id
+ WHERE m.session_id=$1 AND m.turn_id=$2 AND m.important AND m.content='已汇总发布规范'
+ AND NOT EXISTS(SELECT FROM pending_outputs WHERE session_id=$1 AND turn_id=$2) HAVING count(*)=1`, f.origin, job.Turn)
 			expectMCPError(t, 403, func() { a.authorizeTool(ctx, call, "propose_transfer") })
 			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='已汇总发布规范' HAVING count(*)=1", f.origin, job.Turn)
@@ -267,5 +269,38 @@ func TestDispatchProgress(t *testing.T) {
 		if (r["failure"] != nil) != (state == "failed" || state == "canceled") {
 			t.Fatal(state, r)
 		}
+	}
+}
+
+func TestDeviceHandoffIndependentCompletion(t *testing.T) {
+	for _, mode := range []string{"running", "fast", "other-session", "ordinary"} {
+		t.Run(mode, func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			session, criteria := f.origin, "verified"
+			if mode == "other-session" {
+				session = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+			} else if mode == "ordinary" {
+				criteria = ""
+			}
+			task := id()
+			exec(f.ctx, f.a.db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status,done_means) VALUES($1,$2,'Review',$3,$4,'doing',$5)", f.p.UserID, task, f.bots[0], session, criteria)
+			other := f.tool(f.sender, "create_task", map[string]any{"title": "Index"}, 201)["id"]
+			ack := f.tool(f.sender, "use_action", map[string]any{"action": "cards.send", "input": map[string]any{
+				"to": "device:fixture-host", "description": "Build index", "task_id": other, "need_callback": true,
+			}}, 202)
+			f.tool(f.sender, "use_action", map[string]any{"action": "tasks.update", "input": map[string]any{"task_id": task, "status": "done"}}, 200)
+			if mode != "running" {
+				exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded' WHERE id=$1", ack["activity"])
+			}
+			f.fact("SELECT FROM items WHERE id=$1 AND status='done'", task)
+			f.fact("SELECT FROM items WHERE id=$1 AND status<>'done'", other)
+			visible := mode == "running" || mode == "fast"
+			for range 2 {
+				f.a.finishPlainChat(f.p, f.origin, f.turn, "Review verified", "", true)
+			}
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND content='Review verified' HAVING count(*)=$3::boolean::int", f.origin, mid, visible)
+			f.fact("SELECT FROM notification_intents WHERE user_id=$1 AND visible_session_id=$2 AND message_id=$3 HAVING count(*)=$4::boolean::int", f.p.UserID, f.origin, foregroundReplyID(f.origin, f.turn), visible)
+			f.fact("SELECT FROM notification_intents HAVING count(*)=$1::boolean::int", visible)
+		})
 	}
 }

@@ -18,6 +18,7 @@ func chatFailureReason(err error, fallback string) string {
 }
 
 type chatModelReply struct {
+	settleDevice    func() bool
 	historyAudience string
 	background      bool
 	reported        []string

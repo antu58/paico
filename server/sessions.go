@@ -328,7 +328,7 @@ const deviceHandoff = `SELECT card.history_audience` + dispatchCard
 const dispatchCard = ` FROM session_messages card
 	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'`
 
-const settledHandoff = deviceHandoff + `
+const handoffRequest = deviceHandoff + `
 	 AND EXISTS(SELECT FROM task_cards r WHERE r.user_id=$3 AND r.origin_session_id=card.session_id
 	  AND r.origin_message_id=card.id AND r.kind='request' AND r.to_kind='device'
 	  AND (
@@ -339,7 +339,12 @@ const settledHandoff = deviceHandoff + `
 	     AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now())
 	     AND CASE WHEN d.kind='worker-decision' THEN d.target_id=r.id
 	              ELSE d.turn_id=$2 END)
-	  ))`
+	  )`
+
+const settledHandoff = handoffRequest + `)`
+
+// A fast receipt supersedes progress, but cannot speak for another task closed in this turn.
+const supersededProgress = handoffRequest + ` AND NOT EXISTS(` + importantCompletion + ` AND i.id<>r.task_id))`
 
 func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason string) string {
 	// Includes legacy in-flight rows after an upgrade. Delivery is final.
@@ -423,12 +428,15 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 
 	// A receipt or pending owner decision supersedes the dispatching turn's progress.
-	if content != "" && exists(ctx, t, settledHandoff, key, turn, p.UserID) {
+	if content != "" && exists(ctx, t, supersededProgress, key, turn, p.UserID) {
 		content = ""
 	}
 	important := false
 	if strings.TrimSpace(content) != "" && reply.historyAudience == "" {
-		important = exists(ctx, t, importantOutput, p.UserID, key, turn)
+		important = exists(ctx, t, importantOutput, key, turn, p.UserID)
+		if reply.settleDevice != nil && reply.settleDevice() {
+			important = true
+		}
 		if reply.background && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
