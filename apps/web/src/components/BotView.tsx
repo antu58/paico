@@ -553,10 +553,25 @@ export function BotView({
     return task && openRunning ? () => openRunning(id, task) : undefined;
   };
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
-  // A run with neither a task nor a message anchor is still manageable.
-  // Keep it in a separate activity section, with no speaker or chat time.
-  const anchored = new Set(session?.messages.map(deviceRequestId));
-  const standalone = session?.historyFocus ? [] : activeWorkers.filter(w=>!w.task_id && !anchored.has(w.id));
+  // Older executions may have a decision instead of a device request.
+  // Keep their status next to the latest decision, never at the end of history.
+  const requests = new Set(session?.messages.map(deviceRequestId));
+  const decisions = new Map(session?.messages.map(m=>[m.question_card?.worker_decision?.worker_id,m.message_id]));
+  const attached = new Map<string,WorkerSummary>();
+  const standalone: WorkerSummary[] = [];
+  if (!session?.historyFocus) for (const w of summaryById.values()) {
+    if (w.task_id || requests.has(w.id)) continue;
+    const decision = decisions.get(w.id);
+    if (decision && (isActiveWorker(w.status) || w.status==="canceled" || w.status==="cancelled")) attached.set(decision,w);
+    else if (isActiveWorker(w.status)) standalone.push(w);
+  }
+  const workerRow = (worker:WorkerSummary) => {
+    const record=state.workers.find(w=>w.worker_id===worker.id);
+    return <div key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
+      {record ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
+        : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
+    </div>;
+  };
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
@@ -695,7 +710,7 @@ export function BotView({
     };
   }, [Boolean(session),session?.topic_status]);
   const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
-    (session.messages.some(m => m.message_id === messageJump.messageId) || standalone.some(w=>w.id===messageJump.messageId)));
+    (session.messages.some(m => m.message_id === messageJump.messageId || attached.get(m.message_id)?.id === messageJump.messageId) || standalone.some(w=>w.id===messageJump.messageId)));
   useEffect(() => {
     if (!messageJump || !jumpMessagePresent) return;
     const target = document.getElementById("message-" + messageJump.messageId);
@@ -958,6 +973,7 @@ export function BotView({
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (isSystemNote(m))
                 return <SystemNote key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
+              const decisionWorker = attached.get(m.message_id);
               const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
               const approval = !workspace && m.question_card?.kind === "agent-approval";
@@ -1067,16 +1083,10 @@ export function BotView({
                     {timestamp}
                   </div>
                 </div>
-              )}</Fragment>;
+              )}{decisionWorker && workerRow(decisionWorker)}</Fragment>;
             })}
             {standalone.length>0 && <aside aria-label={zh?"设备执行":"Device activity"}>
-              {standalone.map(worker=>{
-                const record=state.workers.find(w=>w.worker_id===worker.id);
-                return <div key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-                  {record ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
-                    : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
-                </div>;
-              })}
+              {standalone.map(workerRow)}
             </aside>}
           </div>
         </div>

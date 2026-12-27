@@ -92,6 +92,15 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   const doc = new DOMParser().parseFromString(renderHistory(), "text/html");
   expect(doc.querySelectorAll('[data-message-id="original"] .handoff-card')).toHaveLength(1);
   expect(doc.querySelector("#message-old, #message-orphan")).toBeNull();
+  const decision = (id:string) => message(id, "", {card_status:"confirmed", question_card:{kind:"worker-decision",
+    worker_decision:{worker_id:"orphan",question_id:id,kind:"decision",title:"Choose",summary:"",options:[]}}});
+  session.messages.unshift(decision("earlier"), decision("later"));
+  state.workers.push({...old,worker_id:"orphan"});
+  const replay = new DOMParser().parseFromString(renderHistory(), "text/html");
+  expect(replay.querySelectorAll("#message-orphan")).toHaveLength(1);
+  const canceled = replay.querySelector("#message-orphan")!;
+  expect(canceled.compareDocumentPosition(replay.querySelector('[data-message-id="later"]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(canceled.compareDocumentPosition(replay.querySelector('[data-message-id="user"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const row = (id: string) => doc.querySelector(`[data-message-id="${id}"]`)!;
   for (const id of ["pure", "whitespace"]) {
     const element = row(id);
