@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -359,6 +361,7 @@ func managedLoop(t *testing.T, independent bool) {
 	srv := httptest.NewServer(f.h)
 	t.Cleanup(srv.Close)
 	jobs := make(chan protocol.Job, 2)
+	var workerState atomic.Int32
 	root := t.TempDir()
 	const persona = "友好回应\n先说结论"
 	recommended := id()
@@ -397,8 +400,16 @@ func managedLoop(t *testing.T, independent bool) {
 				}
 				return string(mustJSON(map[string]any{"soul": "profile", "description_zh": "翻译", "description_en": "Translate", "skill_ids": []string{recommended}, "recommended_ids": []string{recommended}})), nil
 			}
-			if independent && engine == "managed" && (d.Provider != "pool-a" || d.Model != "same" || d.Thinking != "medium" || d.Speed != "fast") {
-				return "", errors.New("wrong managed model")
+			if independent && engine == "managed" {
+				var req struct{ Message string }
+				must(json.Unmarshal(d.Input, &req))
+				want := "medium"
+				if req.Message == "platform route" {
+					want = "high"
+				}
+				if d.PlatformDefault != (want == "high") || d.SelectionRevision != digest("channel-chat") || d.Provider != "pool-a" || d.Model != "same" || d.Thinking != want || d.Speed != "fast" {
+					t.Error("actual managed model does not match the selected route")
+				}
 			}
 			if d.Engine != engine {
 				return "", errors.New("wrong turn engine")
@@ -456,8 +467,26 @@ func managedLoop(t *testing.T, independent bool) {
 				if m.Type != protocol.ResolveModel {
 					return k.Handle(m)
 				}
+				var query protocol.ModelQuery
+				must(json.Unmarshal(m.Payload, &query))
 				m.Type = protocol.ModelResolved
-				m.Payload = mustJSON(map[string]any{"source": "bot", "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": "medium", "speed": "priority", "context_window": 16384})
+				source, level, revision := "bot", "medium", digest("channel-chat")
+				if query.Kind == "worker" {
+					if query.Model != nil {
+						t.Error("execution source supplied by caller")
+					}
+					source, level, revision = "device", "high", digest("channel-one")
+					switch workerState.Load() {
+					case 1:
+						revision = digest("channel-two")
+					case 2:
+						m.Payload = mustJSON(map[string]any{})
+						return c.Send(m) == nil
+					}
+				} else if query.Model == nil {
+					source, level = "platform", "high"
+				}
+				m.Payload = mustJSON(map[string]any{"source": source, "provider": "pool-a", "provider_label": "Pool", "model_label": "Same", "model": "same", "thinking": level, "speed": "priority", "context_window": 16384, "selection_revision": revision})
 				return c.Send(m) == nil
 			}, Dispatch: func(j protocol.Job) {
 				jobs <- j
@@ -530,6 +559,9 @@ func managedLoop(t *testing.T, independent bool) {
 		call("POST", "/bots/"+bot+"/chat", "plainChat", `{"session_id":"`+session+`","message":"dispatch 中文周报","client_message_id":"`+id()+`"}`, 202)
 		select {
 		case j := <-jobs:
+			if independent && engine == protocol.ManagedEngine && (j.Provider != "pool-a" || j.Model != "same" || j.Thinking != "high" || j.Speed != "fast" || j.SelectionRevision != digest("channel-two")) {
+				t.Error("job lost the authorized managed selection")
+			}
 			if engine == protocol.ManagedEngine && (len(j.Skills) != 1 || j.Skills[0].ID != skill) {
 				t.Fatal("missing frozen worker skill")
 			}
@@ -544,6 +576,32 @@ func managedLoop(t *testing.T, independent bool) {
 		}
 	}
 	if independent {
+		current := a.routeExecution(ctx, a.db, p, bot, "pool")
+		if current.Status != "ready" || current.Provider != "pool-a" || current.Model != "same" || current.Thinking != "high" || current.Speed != "fast" {
+			t.Error("worker preview did not resolve the actual model")
+		}
+		if r := a.routeWorker(ctx, a.db, p, bot, "pool", protocol.ModelSelection{Model: "same"}, nil); r.Status != "override_unsupported" {
+			t.Fatal("accepted a caller-selected cloud source")
+		}
+		// A user-facing name and model can stay identical when the underlying source changes.
+		tx(ctx, a.db, func(t *sql.Tx) {
+			task := a.insertTask(ctx, t, p.UserID, bot, session, "doing", input{"title": mustJSON("approval")})
+			insertDecision(ctx, t, p.UserID, session, "", task, id(), "", map[string]any{"kind": "execution-route"}, executionState{Task: "approved work", Route: current}, current)
+		})
+		workerState.Store(1)
+		result := call("POST", "/sessions/"+session+"/execution", "confirmExecution", decisionInput(a.db, session, `{"confirm":true,"node_id":"pool"}`), 409)
+		if result["code"] != "ROUTE_CHANGED" || exists(ctx, a.db, "SELECT FROM workers WHERE session_id=$1 UNION ALL SELECT FROM decisions WHERE session_id=$1 AND status='pending'", session) {
+			t.Fatal("old card authorized another source")
+		}
+		workerState.Store(2)
+		if a.routeExecution(ctx, a.db, p, bot, "pool").Status == "ready" {
+			t.Fatal("disabled source is still ready")
+		}
+		call("POST", "/bots/"+bot+"/workers", "dispatchWorker", `{"task":"disabled","node_id":"pool"}`, 409)
+		if exists(ctx, a.db, "SELECT FROM workers WHERE bot_id=$1", bot) {
+			t.Fatal("disabled source accepted work")
+		}
+		workerState.Store(1)
 		if exists(ctx, a.db, "SELECT FROM node_agents WHERE user_id=$1 AND node_id='pool'", p.UserID) {
 			t.Fatal("managed directory created a CLI")
 		}
@@ -568,6 +626,18 @@ func managedLoop(t *testing.T, independent bool) {
 	run(bot, session, "desk", "claude")
 	if independent && !exists(ctx, a.db, `SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction'`, session) {
 		t.Fatal("managed window ignored")
+	}
+	if independent {
+		f.patchSelection("pool", bot, `{"chat_model":null}`, 200)
+		api := foregroundTestAPI{t, a, p, bot, session}
+		var previous int64
+		must(a.db.QueryRowContext(ctx, "SELECT engine_generation FROM bot_sessions WHERE id=$1", session).Scan(&previous))
+		for range 2 {
+			api.waitReply(api.send("platform route", "queue", nil, 202)["message_id"].(string), "done")
+			if !exists(ctx, a.db, `SELECT FROM bot_sessions WHERE id=$1 AND chat_provider='pool-a' AND chat_model='same' AND chat_thinking='high' AND chat_speed='fast' AND engine_generation=$2`, session, previous+1) {
+				t.Fatal("lost actual platform model or changed generation without changing model")
+			}
+		}
 	}
 	run(desk, call("POST", "/bots/"+desk+"/sessions", "createChatSession", "{}", 201)["id"].(string), "pool", "managed")
 	path := "/bots/" + bot

@@ -19,10 +19,12 @@ type ModelQuery struct {
 }
 type ModelResolution struct {
 	ModelSelection
-	ContextWindow int    `json:"context_window,omitempty"`
-	ProviderLabel string `json:"provider_label"`
-	ModelLabel    string `json:"model_label"`
-	Source        string `json:"source"`
+	// Opaque identity of a resolved managed route. Never accepted as a caller override.
+	SelectionRevision string `json:"selection_revision,omitempty"`
+	ContextWindow     int    `json:"context_window,omitempty"`
+	ProviderLabel     string `json:"provider_label"`
+	ModelLabel        string `json:"model_label"`
+	Source            string `json:"source"`
 }
 
 // Unknown or implausible token counts are equivalent to an omitted window.

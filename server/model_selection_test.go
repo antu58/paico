@@ -195,7 +195,7 @@ func TestHostModelSelection(t *testing.T) {
 	if got["default_worker_model"].(map[string]any)["permission"] != "fixture" || a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
 		t.Fatal("lost permission", got["default_worker_model"], a.routeExecution(ctx, a.db, p, bot, "desk"))
 	}
-	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Thinking: "max"}); r.Thinking != "max" || r.Speed != "fast" || r.Permission != "fixture" {
+	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Thinking: "max"}, nil); r.Thinking != "max" || r.Speed != "fast" || r.Permission != "fixture" {
 		t.Fatal(r)
 	}
 	h := a.hosts(ctx, a.db, p)["desk"]
@@ -210,7 +210,7 @@ func TestHostModelSelection(t *testing.T) {
 	if a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
 		t.Fatal("legacy edit relaxed permission")
 	}
-	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Engine: "pi-agent", Provider: "openai", Model: "same"}); r.Status != "permission_unavailable" {
+	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Engine: "pi-agent", Provider: "openai", Model: "same"}, nil); r.Status != "permission_unavailable" {
 		t.Fatal("override escaped owner permission", r)
 	}
 	patch(`{"default_worker_model":`+chat+`}`, 409)

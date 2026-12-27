@@ -408,7 +408,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 			if choice.Provider != "" {
 				override = &choice.ModelSelection
 			}
-			resolved = a.managedResolution(ctx, p, node, "chat", override)
+			resolved = h.conn.managedResolution(ctx, "chat", override)
 			if override != nil && resolved == nil {
 				panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
 			}

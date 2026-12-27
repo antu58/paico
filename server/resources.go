@@ -71,7 +71,10 @@ func (a *app) get(w http.ResponseWriter, r *http.Request, t string) {
 		if c, ok := row["chat_model"].(protocol.ModelSelection); ok {
 			override = &c
 		}
-		if resolved := a.managedResolution(r.Context(), who(r), row["host_node_id"].(string), "chat", override); resolved != nil {
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(who(r).UserID, row["host_node_id"].(string))]
+		a.nodesMu.Unlock()
+		if resolved := n.managedResolution(r.Context(), "chat", override); resolved != nil {
 			row["inherited"] = resolved.Source != "bot"
 			row["effective_chat_model"] = effectiveModel(*resolved)
 		}

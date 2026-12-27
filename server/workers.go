@@ -917,6 +917,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	}
 	var node *nodeConn
 	receipt := toolIntent(ctx)
+	bindings := a.managedWorkers(ctx, p, i.str("node_id"))
 	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -950,16 +951,13 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			explicit = firstConfigured(explicit, proposal.Route.NodeID)
 			require(explicit != "", 400, "select a device")
 		}
-		route := a.routeWorker(ctx, t, p, bot, explicit, workerOverride(i))
-		if origin.expected != nil {
-			expected := origin.expected.selection(explicit)
-			if route.Status != "ready" || expected == nil || !sameModel(expected, route.selection(explicit)) {
-				if origin.Activity != "" {
-					settleDecision(ctx, t, p.UserID, sourceSession, origin.Activity, "expired", nil)
-				}
-				stale = true
-				return
+		route := a.routeWorker(ctx, t, p, bot, explicit, workerOverride(i), bindings)
+		if origin.expected != nil && !origin.expected.approves(explicit, route) {
+			if origin.Activity != "" {
+				settleDecision(ctx, t, p.UserID, sourceSession, origin.Activity, "expired", nil)
 			}
+			stale = true
+			return
 		}
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
@@ -970,6 +968,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		call.checkIngressTarget(job.TaskID)
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
+		job.SelectionRevision = route.SelectionRevision
 		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
 		node = route.conn
 		job.NativeExecution = node.nativeExecution

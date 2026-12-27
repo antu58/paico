@@ -13,6 +13,7 @@ import (
 )
 
 type executionNode struct {
+	SelectionRevision   string                   `json:"selection_revision,omitempty"`
 	UpdateRequired      bool                     `json:"update_required,omitempty"`
 	Draining            bool                     `json:"draining,omitempty"`
 	ID                  string                   `json:"id"`
@@ -34,22 +35,23 @@ type executionCandidate struct {
 	Name   string `json:"name"`
 }
 type executionRoute struct {
-	Reasoning     string               `json:"reasoning,omitempty"`
-	InheritedFrom string               `json:"inherited_from,omitempty"`
-	Provider      string               `json:"provider,omitempty"`
-	Permission    string               `json:"permission,omitempty"`
-	Speed         string               `json:"speed,omitempty"`
-	Status        string               `json:"status"`
-	NodeID        string               `json:"node_id,omitempty"`
-	NodeName      string               `json:"node_name,omitempty"`
-	Engine        string               `json:"engine,omitempty"`
-	Model         string               `json:"model,omitempty"`
-	Thinking      string               `json:"thinking,omitempty"`
-	Message       string               `json:"message"`
-	Options       []executionNode      `json:"options"`
-	Candidates    []executionCandidate `json:"candidates,omitempty"`
-	CanAssociate  bool                 `json:"can_associate,omitempty"`
-	conn          *nodeConn
+	SelectionRevision string               `json:"selection_revision,omitempty"`
+	Reasoning         string               `json:"reasoning,omitempty"`
+	InheritedFrom     string               `json:"inherited_from,omitempty"`
+	Provider          string               `json:"provider,omitempty"`
+	Permission        string               `json:"permission,omitempty"`
+	Speed             string               `json:"speed,omitempty"`
+	Status            string               `json:"status"`
+	NodeID            string               `json:"node_id,omitempty"`
+	NodeName          string               `json:"node_name,omitempty"`
+	Engine            string               `json:"engine,omitempty"`
+	Model             string               `json:"model,omitempty"`
+	Thinking          string               `json:"thinking,omitempty"`
+	Message           string               `json:"message"`
+	Options           []executionNode      `json:"options"`
+	Candidates        []executionCandidate `json:"candidates,omitempty"`
+	CanAssociate      bool                 `json:"can_associate,omitempty"`
+	conn              *nodeConn
 }
 
 type executionRouteError struct {
@@ -119,8 +121,33 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	}
 	return executionNode{}, "select_node"
 }
+
+// Ask before taking the account write lock. Bind the answer to the exact
+// transport: a reconnect cannot inherit a previous connection's authority.
+func (a *app) managedWorkers(ctx context.Context, p actor, explicit string) map[*nodeConn]*protocol.ModelResolution {
+	a.nodesMu.Lock()
+	n := a.nodes[nodeKey(p.UserID, explicit)]
+	a.nodesMu.Unlock()
+	if n != nil {
+		if !n.resolveModels {
+			return nil
+		}
+		return map[*nodeConn]*protocol.ModelResolution{n: n.managedResolution(ctx, "worker", nil)}
+	}
+	var choices map[*nodeConn]*protocol.ModelResolution
+	for _, h := range a.userHosts(p) {
+		if h.resolveModels {
+			if choices == nil {
+				choices = make(map[*nodeConn]*protocol.ModelResolution)
+			}
+			choices[h] = h.managedResolution(ctx, "worker", nil)
+		}
+	}
+	return choices
+}
+
 func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
-	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{})
+	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{}, a.managedWorkers(ctx, p, explicit))
 }
 
 func workerOverride(i input) protocol.ModelSelection {
@@ -259,7 +286,7 @@ func (n executionNode) worker(override protocol.ModelSelection) (protocol.ModelS
 	return c, "ready"
 }
 
-func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit string, override protocol.ModelSelection) executionRoute {
+func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit string, override protocol.ModelSelection, managed map[*nodeConn]*protocol.ModelResolution) executionRoute {
 	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
@@ -268,6 +295,16 @@ func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit
 	for idx := range nodes {
 		n := &nodes[idx]
 		c, status := n.worker(override)
+		if status == "ready" && n.facts.ManagedModels {
+			m := managed[n.conn]
+			if m == nil {
+				status = "cloud_agent_setup_required"
+			} else {
+				c = m.ModelSelection
+				c.Engine = protocol.ManagedEngine
+				n.SelectionRevision = m.SelectionRevision
+			}
+		}
 		n.Selection = &c
 		n.status = status
 		if status == "ready" {
@@ -290,7 +327,10 @@ func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit
 	}
 	c, status := *selected.Selection, selected.status
 	route := executionRoute{Status: status, NodeID: selected.ID, NodeName: selected.Name, Engine: c.Engine, Provider: c.Provider, Model: c.Model,
-		Thinking: c.Thinking, Speed: c.Speed, Permission: c.Permission, Options: options, conn: selected.conn}
+		Thinking: c.Thinking, Speed: c.Speed, Permission: c.Permission, Options: options, conn: selected.conn, SelectionRevision: selected.SelectionRevision}
+	if m := managed[selected.conn]; m != nil && selected.SelectionRevision != "" {
+		route.InheritedFrom = m.Source
+	}
 	switch {
 	case !selected.Online:
 		route.Status = "node_offline"
@@ -301,6 +341,8 @@ func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit
 	case selected.Draining:
 		route.Status = "updating"
 		route.Message = localized(lang, "设备正在更新。", "Device updating.")
+	case status == "cloud_agent_setup_required":
+		route.Message = protocol.ExecutionFailure("cloud_provider_unavailable", 0, lang == "en").SuggestedAction
 	case status == "agent_unavailable":
 		name := c.Engine
 		for _, agent := range selected.facts.Agents {
@@ -335,17 +377,11 @@ func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 			fields[k] = mustJSON(q.Get(k))
 		}
 	}
-	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id"), workerOverride(fields))
-	if route.Status == "ready" {
-		if route.Engine == protocol.ManagedEngine {
-			if v := a.managedResolution(r.Context(), p, route.NodeID, "worker", nil); v != nil {
-				route.Provider, route.Model, route.Thinking, route.Speed, route.InheritedFrom = v.Provider, v.Model, v.Thinking, v.Speed, v.Source
-			}
-		}
-		if route.Provider != "" {
-			route.Reasoning = firstConfigured(route.Thinking, "off")
-			route.Speed = firstConfigured(route.Speed, "standard")
-		}
+	node := q.Get("node_id")
+	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), node, workerOverride(fields), a.managedWorkers(r.Context(), p, node))
+	if route.Status == "ready" && route.Provider != "" {
+		route.Reasoning = firstConfigured(route.Thinking, "off")
+		route.Speed = firstConfigured(route.Speed, "standard")
 	}
 	jsonOut(w, 200, route)
 }
@@ -404,20 +440,23 @@ func (a *app) executionTurn(ctx context.Context, p actor, bot, key, turn, messag
 
 // A choice may name only one of the devices displayed on the original card.
 // Old, unbound options cannot authorize a device chosen by today's defaults.
-func (r executionRoute) selection(node string) *protocol.ModelSelection {
+func (r executionRoute) approves(node string, current executionRoute) bool {
+	if current.Status != "ready" || current.NodeID != node || current.Engine == "" {
+		return false
+	}
+	chosen := protocol.ModelSelection{Engine: current.Engine, Provider: current.Provider, Model: current.Model, Thinking: current.Thinking, Speed: current.Speed, Permission: current.Permission}
 	switch r.Status {
 	case "ready":
-		if node == r.NodeID && r.Engine != "" {
-			return &protocol.ModelSelection{Engine: r.Engine, Provider: r.Provider, Model: r.Model, Thinking: r.Thinking, Speed: r.Speed, Permission: r.Permission}
-		}
+		saved := protocol.ModelSelection{Engine: r.Engine, Provider: r.Provider, Model: r.Model, Thinking: r.Thinking, Speed: r.Speed, Permission: r.Permission}
+		return node == r.NodeID && saved == chosen && r.SelectionRevision == current.SelectionRevision
 	case "select_node":
 		for _, opt := range r.Options {
 			if opt.ID == node {
-				return opt.Selection
+				return opt.Selection != nil && *opt.Selection == chosen && opt.SelectionRevision == current.SelectionRevision
 			}
 		}
 	}
-	return nil
+	return false
 }
 
 func (a *app) confirmExecution(w http.ResponseWriter, r *http.Request) {

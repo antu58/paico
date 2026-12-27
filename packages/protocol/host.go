@@ -108,6 +108,10 @@ type PaiPreparedPayload struct {
 }
 
 type TurnEngine struct {
+	// The host revalidates the resolved source at the first inference.
+	SelectionRevision string `json:"selection_revision,omitempty"`
+	PlatformDefault   bool   `json:"platform_default,omitempty"`
+
 	Provider         string `json:"provider,omitempty"`
 	Speed            string `json:"speed,omitempty"`
 	MessageID        string `json:"message_id"`

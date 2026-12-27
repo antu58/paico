@@ -222,6 +222,8 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
+	SelectionRevision string `json:"selection_revision,omitempty"`
+
 	ImageSession    string                  `json:"image_session,omitempty"`
 	Images          []json.RawMessage       `json:"images,omitempty"`
 	Permission      string                  `json:"permission,omitempty"`

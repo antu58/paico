@@ -41,6 +41,8 @@ type hostTurn struct {
 	n              *nodeConn
 	frame          protocol.Message
 	offer          protocol.TurnOfferPayload
+	preference     protocol.ModelSelection
+	previous       protocol.TurnEngine
 	grant          []string
 	call           callContext
 	seq            int64
@@ -59,13 +61,12 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	var setup string
 	var c hostChat
 	var previous protocol.TurnEngine
-	var used bool
 	must(q.QueryRowContext(ctx, `SELECT b.setup_status,b.host_node_id,b.host_epoch,b.chat_engine,b.chat_model,b.chat_thinking,b.chat_provider,b.chat_speed,
- s.chat_engine IS NOT NULL,coalesce(s.engine_generation,0),coalesce(s.chat_engine,''),coalesce(s.chat_model,''),coalesce(s.chat_thinking,''),coalesce(s.chat_provider,''),coalesce(s.chat_speed,'')
+ coalesce(s.engine_generation,0),coalesce(s.chat_engine,''),coalesce(s.chat_model,''),coalesce(s.chat_thinking,''),coalesce(s.chat_provider,''),coalesce(s.chat_speed,'')
  FROM bots b LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(b.user_id,b.id,$3)
  WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, j.bot, j.session).Scan(
 		&setup, &node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed,
-		&used, &previous.EngineGeneration, &previous.Engine, &previous.Model, &previous.Thinking, &previous.Provider, &previous.Speed))
+		&previous.EngineGeneration, &previous.Engine, &previous.Model, &previous.Thinking, &previous.Provider, &previous.Speed))
 	if a.seats != nil && seatDraining(ctx, q, p.UserID, node, node) {
 		return nil, hostError{"PAI_HOST_OFFLINE", node, true}
 	}
@@ -80,13 +81,25 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	if s != "ready" {
 		return nil, hostError{hostCode(s), node, true}
 	}
+	x := &hostTurn{
+		n: h.conn, preference: c.ModelSelection, previous: previous,
+		contextWindow: h.modelOption(c.ModelSelection).ContextWindow,
+		frame:         protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn},
+	}
+	x.offer.TurnEngine = turnEngine(c.ModelSelection, previous, j.messageID)
+	return x, hostError{node: node, send: true}
+}
+
+// Compare actual model fields before adding any per-message metadata.
+func turnEngine(c protocol.ModelSelection, previous protocol.TurnEngine, message string) protocol.TurnEngine {
 	e := protocol.TurnEngine{Provider: c.Provider, Speed: c.Speed, Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, EngineGeneration: previous.EngineGeneration}
-	if used && previous != e {
+	if previous.Engine != "" && previous != e {
 		e.EngineGeneration++
 	}
-	e.MessageID = j.messageID
-	return &hostTurn{n: h.conn, contextWindow: h.modelOption(c.ModelSelection).ContextWindow, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
+	e.MessageID = message
+	return e
 }
+
 func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
 	x, e := a.turnRoute(ctx, a.db, j)
 	if x == nil {
@@ -97,17 +110,24 @@ func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) host
 		e.code = "HOST_CHANGED"
 		return e
 	}
-	// Resolve managed defaults outside the transaction and before starting the offer deadline.
-	if v := x.offer.TurnEngine; v.Engine == protocol.ManagedEngine && mode != "internal" {
+	// Resolve the requested preference outside the account lock. The session
+	// records the actual choice, including when the Pai follows the platform.
+	if x.n.resolveModels && x.preference.Engine == protocol.ManagedEngine {
 		var override *protocol.ModelSelection
-		if v.Provider != "" {
-			override = &protocol.ModelSelection{Provider: v.Provider, Model: v.Model, Thinking: v.Thinking, Speed: v.Speed}
+		if x.preference.Provider != "" {
+			c := x.preference
+			c.Engine = ""
+			override = &c
 		}
-		if m := a.managedResolution(ctx, j.p, e.node, "chat", override); m != nil {
-			x.contextWindow = m.ContextWindow
-		} else if override != nil {
+		m := x.n.managedResolution(ctx, "chat", override)
+		if m == nil {
 			return hostError{"HOST_MODEL_UNAVAILABLE", e.node, true}
 		}
+		m.Engine = protocol.ManagedEngine
+		x.offer.TurnEngine = turnEngine(m.ModelSelection, x.previous, j.messageID)
+		x.offer.PlatformDefault = override == nil
+		x.offer.SelectionRevision = m.SelectionRevision
+		x.contextWindow = m.ContextWindow
 	}
 	x.frame.RequestID = id()
 	x.offer.Deadline = time.Now().Add(protocol.TurnOfferTimeout)
@@ -133,7 +153,7 @@ func (a *app) recheckHost(ctx context.Context, t *sql.Tx, j *foregroundJob) host
 		return e
 	}
 	old := j.host
-	if old == nil || old.n != x.n || old.frame.HostEpoch != x.frame.HostEpoch || old.offer.TurnEngine != x.offer.TurnEngine {
+	if old == nil || old.n != x.n || old.frame.HostEpoch != x.frame.HostEpoch || old.preference != x.preference || old.previous != x.previous {
 		e.code = "HOST_CHANGED"
 	} else if time.Now().After(old.offer.Deadline) {
 		e.code = "HOST_TIMEOUT"

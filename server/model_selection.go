@@ -12,16 +12,16 @@ import (
 
 // A live managed host resolves only public model metadata. Jobs still carry no
 // provider credentials or caller-selected execution override.
-func (a *app) managedResolution(ctx context.Context, p actor, node, kind string, override *protocol.ModelSelection) *protocol.ModelResolution {
-	a.nodesMu.Lock()
-	n := a.nodes[nodeKey(p.UserID, node)]
-	a.nodesMu.Unlock()
-	if n == nil || !n.resolveModels || n.expiresAt.Load() <= time.Now().UnixNano() {
+func (n *nodeConn) managedResolution(ctx context.Context, kind string, override *protocol.ModelSelection) *protocol.ModelResolution {
+	if n == nil || n.host == nil || !n.resolveModels || n.expiresAt.Load() <= time.Now().UnixNano() {
 		return nil
 	}
 	var out protocol.ModelResolution
 	code := n.askHost(ctx, protocol.Message{Type: protocol.ResolveModel, RequestID: id(), ConnectionID: n.generation, Payload: mustJSON(map[string]any{"kind": kind, "model": override})}, protocol.ModelResolved, 3*time.Second, &out)
-	if code != "" || out.Engine != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || out.Thinking != "" && !protocol.ValidThinkingLevel(out.Thinking) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+	if code != "" || out.Engine != "" || out.Permission != "" || !protocol.ValidProvider(out.Provider) || !protocol.ValidAgentModelID(out.Model) || out.Thinking != "" && !protocol.ValidThinkingLevel(out.Thinking) || !slices.Contains([]string{"bot", "device", "platform"}, out.Source) {
+		return nil
+	}
+	if !approvalHash.MatchString(out.SelectionRevision) || kind == "worker" && out.Source == "bot" {
 		return nil
 	}
 	if kind == "chat" && override == nil && out.Source != "platform" {
