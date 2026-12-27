@@ -40,16 +40,21 @@
 }
 ```
 
-```bash
-python3 deploy/local/login.py node-owner@skiff.test --output deploy/local/.local/access.token
-SKIFF_TOKEN="$(cat deploy/local/.local/access.token)" ./bin/node-runner -config /path/to/node.json
-```
+### Linux 无头登录
+
+管理员将二进制、Node 24、宿主模块与只读配置安装在状态目录之外。固定服务账号、HTTPS 源、本人 `user_id`、唯一 `node_id` 和持久的 `state_dir`（例如 `/var/lib/paico-node`）。目录由服务账号独占，权限 0700，父级须受信且全路径无符号链接。使用支持文件锁、原子重命名和目录同步的本地文件系统。首次升级从外部注票切换时，停用旧代理，删除服务的注票配置，按以下方式登录一次。
+
+停服后以同一服务账号在本机终端执行 `node-runner -config /etc/paico/node.json -session login`，交互输入邮箱和验证码。客户端使用已注册的 `skiff-local-cli` 和授权码 PKCE，只在状态目录的 `.session`（0600）保存刷新票和配置绑定摘要。禁止复制、归档或输出该文件和临时文件。访问票仅驻内存。
+
+服务管理器直接运行 `node-runner -config /etc/paico/node.json`。systemd 设置 `User`、`StateDirectory=paico-node`、`StateDirectoryMode=0700`、`UMask=0077`、`Restart=on-failure`、`RestartPreventExitStatus=2`。停服换包，保持账号、配置和状态目录不变，重启核对原设备重新在线。重连会重新握手。
+
+网络暂不可用会退避重试。退出码 2 时检查目录权限、独占进程和配置，登录缺失、损坏或已被撤销时重新登录。若服务端已轮换而本机在落盘前掉电，可能需再次验证。停服后用同一命令将 `login` 换为 `logout` 清除本地登录并尝试远端注销，或用 `reset` 离线清除本地登录。回退到旧版前先登出。以上操作保留节点标识及工作数据。
 
 ### Server 与桌面共用的派派宿主
 
 Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 HTTPS/WSS，不需要图形桌面、数据库或 Docker。保留稳定的 `node_id` 和私有持久 `state_dir`，在上述配置里增加 `"device_type":"server"`、`"host_node"`（同捆 Node 24 可执行文件绝对路径）和 `"host_module"`（同版 `runtime/bot-runtime/host.mjs` 绝对路径）。这两个路径只由本机管理员配置，文件须来自受信套件，不能放在可交给 Worker 改写的工作目录。编译可用 `CGO_ENABLED=0 go build -o bin/node-runner ./node-runner`。
 
-本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。由本机服务管理器守护 `node-runner -config <路径>`，通过受保护的环境注入设备票、私有标准输入续票，不写进配置、日志或启动链接。在线后可用同样的 `-local-cli enable -agent claude` 和本人票显式启用。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
+本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。Linux 上停服后以服务账号操作，启用用 `-local-cli enable -agent claude`，完成后重新启动服务。其他系统沿用原启动器和私有续票通道。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
 
 受限聊天仅使用已就绪且通过能力探测的托管 CLI。对话最低版本为 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。体检与启动对话时都核对实际可执行文件的版本和必需参数。探测失败或缺少参数时不声明 `supports_chat`，不影响已就绪的任务执行，也不改用 PATH 或别的引擎。
 

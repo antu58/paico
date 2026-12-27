@@ -62,3 +62,8 @@
 - [自动] `TestLoginProbeOutcome` 与 `TestLoginPTYExit` 验证登录成功探测与终端正常结束无论先后，始终不闪失败，成功只提示一次。非零退出、探测未就绪或无结束帧断连可见失败。取消后迟到事件不影响新会话，重试可成功。
 - [自动] `TestLinuxMounts` 和 `TestServerDiskInventory` 验证 Linux 根卷与任意目录下的真实数据卷分别计量。覆盖映射设备、转义路径、长挂载记录、同标识异盘、绑定挂载、子卷与单点读取失败，不计内存盘、循环设备和虚拟层，不上报路径。
 - [实拍复核] `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 采集手机授权成功到登录卡关闭期间不得出现会话结束或连接失败，断连后可重新发起登录。
+
+## Linux 无头 Server
+
+- [自动] `TestServerSessionProcess` 用回环身份与节点服务验证首次登录、重启、续期轮换、换包后同一账号和节点恢复、并发排他、暂时断网、撤销、登出及重置。输出不含验证码或票据。
+- [自动] `TestServerSessionFiles` 验证服务账号独占目录、文件类型、权限、属主、链接、损坏、中断及原子替换失败。

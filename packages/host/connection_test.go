@@ -126,3 +126,14 @@ func TestNativeHandshake(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeUnauthorized(t *testing.T) {
+	for _, status := range []int{401, 503} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+		_, _, err := host.Dial(t.Context(), srv.URL, "", protocol.Message{})
+		srv.Close()
+		if errors.Is(err, host.ErrUnauthorized) != (status == 401) {
+			t.Fatal("unexpected authentication classification")
+		}
+	}
+}
