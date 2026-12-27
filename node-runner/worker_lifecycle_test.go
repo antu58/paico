@@ -60,9 +60,9 @@ func TestZeroExitRequiresValidCompletion(t *testing.T) {
 		name, script, status string
 		permission           bool
 	}{
-		{"failed process permission", "printf '/Users/test/Downloads: Permission denied\n' >&2\nexit 7", "", true},
+		{"failed process permission", "printf '/Users/test/Downloads: Permission denied\n' >&2\nexit 7", "failed", true},
 		{"failed process guardrail", "printf 'Permission denied: protected node files or credentials\n' >&2\nexit 7", "failed", false},
-		{"structured failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"/Users/test/Desktop: Permission denied\"}'", "", true},
+		{"structured failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"/Users/test/Desktop: Permission denied\"}'", "failed", true},
 		{"structured guardrail failure", "printf '%s\n' '{\"type\":\"worker_result\",\"failed\":true,\"summary\":\"Permission denied: file identity changed\"}'", "failed", false},
 		{"success quoting permission", "printf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"Documentation quotes Permission denied\"}'", "succeeded", false},
 		{"success diagnostic text", "printf 'Permission denied\n' >&2\nprintf '%s\n' '{\"type\":\"worker_result\",\"summary\":\"Documentation complete\"}'", "succeeded", false},
@@ -73,16 +73,15 @@ func TestZeroExitRequiresValidCompletion(t *testing.T) {
 			conn, frames := workerSocket(t)
 			q := runJob(context.Background(), c, &cache{}, conn, j)
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-			if tc.permission {
-				if q == nil || q.Kind != "permission" {
-					t.Fatalf("expected permission card: %+v", q)
-				}
-				return
-			}
 			if q != nil {
 				t.Fatal(q)
 			}
 			result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			if tc.permission && (result.Failure == nil ||
+				result.Failure.Code != "access_denied" && result.Failure.Code != "workspace_permission_denied" ||
+				result.Failure.SuggestedAction == "" || strings.Contains(result.Log, "/Users/test")) {
+				t.Fatal("exited process must report a safe, actionable access failure")
+			}
 			if result.Status != tc.status {
 				t.Fatal(result)
 			}

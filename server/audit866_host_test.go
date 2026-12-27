@@ -348,7 +348,7 @@ func TestHostValidationRoutes(t *testing.T) {
 		{"update_task", `{"task_code":"T-1","status":"synthetic-private"}`, "invalid_enum", "status"},
 		{"dispatch_worker", `{"to":"device:desk","description":"test","synthetic-private":"Bearer synthetic-private"}`, "unknown_field", device},
 		{"dispatch_worker", `{"to":"device:desk"}`, "missing_field", "description"},
-		{"dispatch_worker", `{"to":"device:desk","description":"test","thinking":"ultra"}`, "invalid_enum", "thinking"},
+		{"dispatch_worker", `{"to":"device:desk","description":"test","thinking":"--ultra"}`, "invalid_field", "thinking"},
 		{"send_to_bot", `{"to":"pai:desk","description":"test","thinking":"max"}`, "forbidden_field", pai},
 		{"update_self_profile", `{}`, "invalid_combination", ""},
 		{"update_self_profile", `{"bot_id":"synthetic-private","summary":"wrong"}`, "unknown_field", "description_en, description_zh, persona, summary"},

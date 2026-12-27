@@ -151,12 +151,12 @@ func (r *Redis) Close() error {
 	return err
 }
 
-func (r *Redis) Publish(ctx context.Context, event Event) error {
+func (r *Redis) Publish(caller context.Context, event Event) error {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(caller, 3*time.Second)
 	defer cancel()
 	r.mu.Lock()
 	if r.closed {
@@ -172,6 +172,11 @@ func (r *Redis) Publish(ctx context.Context, event Event) error {
 		return ctx.Err()
 	case r.slots <- struct{}{}:
 		defer func() { <-r.slots }()
+	}
+	// A sibling can release a slot before the caller's cancellation reaches
+	// our timeout context. Never start a queued publish in that interval.
+	if err := caller.Err(); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err

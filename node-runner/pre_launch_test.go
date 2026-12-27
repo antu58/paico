@@ -147,8 +147,13 @@ func TestPreLaunchMarkerConsumedWithoutSessionRef(t *testing.T) {
 	j = confirmPreLaunch(t, ctx, c, cache, conn, frames, j, repo)
 	card := runJob(ctx, c, cache, conn, j)
 	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-	if card == nil || card.Kind != "permission" || card.SessionRef != "" {
-		t.Fatalf("expected permission error from already-started CLI: %+v", card)
+	if card != nil {
+		t.Fatal("exited process left an approval card")
+	}
+	result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+	if result.Status != "failed" || result.Failure == nil ||
+		result.Failure.Code != "access_denied" && result.Failure.Code != "workspace_permission_denied" {
+		t.Fatal("expected a terminal permission failure from the already-started CLI")
 	}
 	if _, err := os.Stat(sessionRefPath(c, j.ID)); !os.IsNotExist(err) {
 		t.Fatalf("pre-launch marker survived execution: %v", err)
