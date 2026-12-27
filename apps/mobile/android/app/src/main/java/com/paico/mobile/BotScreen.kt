@@ -624,7 +624,7 @@ private fun Chat(
             task.node_id == decision.node_id && task.task == decision.title && task.log_summary.isBlank()
         ) linkedWorkerIds += worker.id
     }
-    val unlinkedWorkers = workerRows.values.filter { it.task_id == null && it.id !in linkedWorkerIds }
+    val unlinkedWorkers = workerRows.values.filter { it.active && it.task_id == null && it.id !in linkedWorkerIds }
     val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }

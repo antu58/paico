@@ -15,6 +15,50 @@ class WorkerDecisionUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun canceledHistoryBeforeNextMessage() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val preview = PreviewEndpoint(false)
+        var sent = false
+        fun messages() = buildList {
+            add(Message("user", "Start", "start", createdAt = "2025-01-01T00:00:00Z").wire())
+            add(json("id" to "original", "role" to "assistant", "content" to "", "created_at" to "2025-01-02T00:00:00Z",
+                "task_card" to json("id" to "left", "kind" to "request", "from_kind" to "pai", "to_kind" to "device",
+                    "description" to "Run", "status" to "canceled", "created_seq" to 1, "created_at" to "2025-01-02T00:00:00Z")))
+            if (sent) add(Message("user", "Next", "next", createdAt = "2025-01-03T00:00:00Z").wire())
+        }
+        val workers = listOf("left", "right").map {
+            Worker(it, "bot-1", it, "canceled", "demo-mac", "codex", session_id = "s-1")
+        }
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                val session = json("id" to "s-1", "is_main" to true, "bot_id" to "bot-1", "status" to "idle", "messages" to messages())
+                return when (path.substringBefore('?')) {
+                    "/api/v1/workspace" -> preview.request(path, method, body).asJsonObject.apply {
+                        addProperty("cursor", "before")
+                        add("sessions", gson.toJsonTree(listOf(session)))
+                        add("workers", gson.toJsonTree(workers))
+                    }
+                    "/api/v1/workspace/delta" -> json("cursor" to "after", "sessions" to listOf(session), "workers" to workers, "session_ids" to listOf("s-1"))
+                    "/api/v1/sessions/s-1/messages" -> json("items" to messages())
+                    else -> preview.request(path, method, body)
+                }
+            }
+        }
+        compose.waitUntil(10000) { !model.loading && !model.busy }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
+        compose.waitUntil(10000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
+        compose.onNodeWithTag("activity-toggle-left").assertIsDisplayed()
+        compose.runOnIdle { sent = true; model.refresh() }
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Next").fetchSemanticsNodes().isNotEmpty() }
+        val next = compose.onNodeWithText("Next").fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithTag("activity-toggle-left").assertIsDisplayed()
+        assertTrue(card.fetchSemanticsNode().boundsInRoot.bottom <= next.top)
+        compose.onNodeWithTag("activity-toggle-right").assertDoesNotExist()
+        captureUxScreenshot("canceled-history")
+    }
+
     @Test fun lightChinese() = verify(Language.zh, Appearance.light)
     @Test fun darkEnglish() = verify(Language.en, Appearance.dark)
 

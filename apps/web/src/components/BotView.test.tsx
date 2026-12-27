@@ -39,7 +39,9 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   const bot = state.bots[0];
   const worker = {...state.workers[0], status: "running" as const};
   const created_at = new Date().toISOString();
-  state.workers = [{...worker,session_id:"worker-card-test",worker_id:"standalone",updated_at:created_at}];
+  const standalone = {...worker,session_id:"worker-card-test",worker_id:"standalone",task_id:null,updated_at:created_at};
+  const old = {...standalone,worker_id:"old",status:"canceled" as const};
+  state.workers = [standalone, old, {...old,worker_id:"orphan"}];
   const device = (id:string): NonNullable<Message["task_card"]> => ({id,kind:"request",from_kind:"pai",to_kind:"device",
     status:"running",description:"Run",created_seq:1,created_at,need_callback:true});
   const message = (message_id: string, content: string, fields: Partial<Message> = {}): Message =>
@@ -73,7 +75,7 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   const api = createPreviewApi({getItem: () => null, setItem: () => {}}, 0);
   const noop = () => {};
   const ok = async () => true;
-  const markup = renderToStaticMarkup(<BotView
+  const renderHistory = () => renderToStaticMarkup(<BotView
     state={state} bot={bot} session={session} sessions={[session]}
     selectSession={noop} mutate={ok}
     cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
@@ -81,7 +83,15 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
     attachmentError={noop} openList={noop} openNode={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}
   />);
-  const doc = new DOMParser().parseFromString(markup, "text/html");
+  session.next_before_cursor = "older";
+  const partial = new DOMParser().parseFromString(renderHistory(), "text/html");
+  expect(partial.querySelectorAll("#message-standalone")).toHaveLength(1);
+  expect(partial.querySelector("#message-old, #message-orphan")).toBeNull();
+  session.next_before_cursor = "";
+  session.messages.unshift(message("original", "", {task_card:{...device("old"),status:"canceled"}}));
+  const doc = new DOMParser().parseFromString(renderHistory(), "text/html");
+  expect(doc.querySelectorAll('[data-message-id="original"] .handoff-card')).toHaveLength(1);
+  expect(doc.querySelector("#message-old, #message-orphan")).toBeNull();
   const row = (id: string) => doc.querySelector(`[data-message-id="${id}"]`)!;
   for (const id of ["pure", "whitespace"]) {
     const element = row(id);

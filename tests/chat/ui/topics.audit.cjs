@@ -253,7 +253,9 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       workers.push(worker("active","running","row0"),worker("old","cancelled","row0"),worker("older","canceled","row0"));
       await reconnect();
       await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
-      assert.equal(await loc(".worker-card").count(),3);
+      assert.equal(await loc(".worker-card").count(),1);
+      await loc("#message-active .worker-card").waitFor();
+      assert.equal(await loc("#message-old, #message-older").count(),0);
       const work=loc('.pai-motion canvas[data-motion="work"]');
       await work.waitFor();
       const playing=await work.elementHandle();

@@ -556,8 +556,7 @@ export function BotView({
   // A run with neither a task nor a message anchor is still manageable.
   // Keep it in a separate activity section, with no speaker or chat time.
   const anchored = new Set(session?.messages.map(deviceRequestId));
-  const standalone = session?.historyFocus ? [] : linkedWorkers.filter(w=>
-    !w.task_id && !anchored.has(w.id) && (isActiveWorker(w.status) || w.status==="canceled" || w.status==="cancelled"));
+  const standalone = session?.historyFocus ? [] : activeWorkers.filter(w=>!w.task_id && !anchored.has(w.id));
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
