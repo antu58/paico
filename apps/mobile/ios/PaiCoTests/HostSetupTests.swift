@@ -645,14 +645,16 @@ extension HostSetupTests {
         let url = try XCTUnwrap(Bundle(for: HostSetupTests.self).url(forResource: "default-photos", withExtension: "json"))
         let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
         let photo = try XCTUnwrap(photos[SoftAvatarCatalog.ellaID])
-        for (language, dark, seconds) in [(Language.zh, false, 0), (.en, true, 12), (.zh, true, 83), (.en, false, 83)] {
+        for (language, dark, seconds, custom) in [(Language.zh, false, 0, false), (.en, true, 12, false),
+                                                  (.zh, true, 83, false), (.en, false, 83, false), (.zh, true, 0, true)] {
             let large = language == .en && !dark
             p.language = language
             var bot = try XCTUnwrap(app.workspace.bots.first)
             bot.name = large ? "Ella · Museum exhibition and public education project coordinator" : p.text("艾拉", "Ella")
-            bot.kind = .secretary
-            bot.avatar = photo
-            XCTAssertTrue(bot.hasHeaderMotion)
+            if custom { bot.name = "星拍" }
+            bot.kind = custom ? .member : .secretary
+            bot.avatar = custom ? try XCTUnwrap(photos["mascot:panda"]) : photo
+            XCTAssertNotNil(bot.animation(for: .work))
             app.workspace.bots = [bot]
             var chat = Conversation(id: "s", botID: bot.id, title: p.text("周末计划", "Weekend plans"))
             chat.next_before_cursor = ""
@@ -675,6 +677,21 @@ extension HostSetupTests {
             window.makeKeyAndVisible()
             if pad { window.frame = CGRect(x: 0, y: 0, width: large ? 840 : 1210, height: 834) }
             let name = "thinking-\(pad ? "pad" : "phone")-\(language.rawValue)-\(dark ? "dark" : "light")"
+            if custom {
+                let prefix = "custom-work-" + (pad ? "pad" : "phone")
+                app.conversations[0].active_turn_id = nil
+                try await screenshot(window, prefix + "-idle")
+                app.workspace.workers = [.init(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
+                                               engine: "", log_summary: "", session_id: "another-topic")]
+                XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+                try await screenshot(window, prefix + "-first")
+                try await Task.sleep(for: .milliseconds(850))
+                try await screenshot(window, prefix + "-second")
+                app.workspace.workers = []
+                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                try await screenshot(window, prefix + "-restored")
+                continue
+            }
             let now = ContinuousClock.now
             XCTAssertTrue(app.liveChatStreams.event(try streamEvent("start", 0, bot: bot.id), start: now - .seconds(seconds)))
             if seconds == 0 {

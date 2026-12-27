@@ -1081,7 +1081,7 @@ code {
   min-height: 68px;
 }
 .pai-motion { display: grid; place-items: center; width: 94px; height: 62px; }
-.pai-motion > img { object-fit: contain; width: 100%; height: 62px; }
+.pai-motion > :is(img, canvas) { object-fit: contain; width: 100%; height: 62px; }
 .topbar-actions {
   margin-left: auto;
   display: flex;
@@ -4297,7 +4297,7 @@ button.runtime-title:hover { color:var(--text); }
 @media (max-height: 480px) and (max-width: 767px) {
   .chat-area > .compact-chat-heading { min-height: 48px; }
   .pai-motion { width: 66px; height: 44px; }
-  .pai-motion > img { height: 44px; }
+  .pai-motion > :is(img, canvas) { height: 44px; }
   .pai-motion > .avatar { --avatar-size: 38px; }
   .chat-scroll .chat-inner:not(:has(> .empty:only-child)) { padding-bottom: max(24px, var(--overlay-height, 0px)); }
 }

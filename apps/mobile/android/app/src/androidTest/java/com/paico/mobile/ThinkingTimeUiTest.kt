@@ -2,6 +2,7 @@ package com.paico.mobile
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,8 +16,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
-internal fun defaultEllaPhoto() = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
-    .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(SoftAvatarCatalog.ELLA_ID) }
+internal fun defaultEllaPhoto() = defaultPhoto(SoftAvatarCatalog.ELLA_ID)
+
+private fun defaultPhoto(id: String) = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
+    .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(id) }
 
 class ThinkingTimeUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
@@ -54,7 +57,7 @@ class ThinkingTimeUiTest {
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
         fun idle(phase: String) {
             compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
-            assertEquals(original, model.workspace.secretary?.avatarId)
+            assertEquals(avatar, model.workspace.secretary?.avatarId)
             compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
             captureUxScreenshot("motion-$phase")
         }
@@ -87,6 +90,26 @@ class ThinkingTimeUiTest {
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
         compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
         captureUxScreenshot("motion-custom")
+
+        val custom = defaultPhoto("mascot:panda")
+        check(custom.startsWith("jelly:1:388DE4:1:"))
+        compose.runOnIdle { worker = false; avatar = custom; model.refresh() }
+        compose.waitUntil(6_000) { !model.busy && model.workspace.secretary?.avatarId == custom }
+        compose.runOnIdle { model.openChat("secretary", "main") }
+        idle("headphones-before")
+        compose.runOnIdle { worker = true; model.refresh() }
+        await("Work", "headphones-active")
+        val header = compose.onNodeWithTag("pai-motion-Work")
+        val instance = header.fetchSemanticsNode().id
+        val first = header.captureToImage().asAndroidBitmap()
+        compose.mainClock.advanceTimeBy(1_100)
+        check(!first.sameAs(header.captureToImage().asAndroidBitmap()))
+        captureUxScreenshot("motion-headphones-next")
+        compose.runOnIdle { model.openChat("secretary", "other") }
+        assertEquals(instance, header.fetchSemanticsNode().id)
+        captureUxScreenshot("motion-headphones-topic")
+        compose.runOnIdle { worker = false; model.refresh() }
+        idle("headphones-after")
     }
 
     @Test fun waitingForReply() {

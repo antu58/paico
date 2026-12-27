@@ -196,19 +196,38 @@ enum JellyPhoto {
 }
 
 extension Bot {
-    var hasHeaderMotion: Bool {
-        protected && (avatar == SoftAvatarCatalog.ellaID ||
-            (avatar?.hasPrefix("jelly:1:6068DE:0:-3300:-1600:") == true && JellyPhoto.image(avatar, ella: true) != nil))
+    func animation(for activity: HeaderMotion) -> HeaderMotion? {
+        if protected && avatar == SoftAvatarCatalog.ellaID { return activity }
+        guard let avatar, JellyPhoto.image(avatar, ella: protected) != nil else { return nil }
+        if avatar.hasPrefix("jelly:1:6068DE:0:-3300:-1600:") { return activity }
+        guard activity == .work else { return nil }
+        let fields = avatar.split(separator: ":", maxSplits: 4)
+        guard let rgb = Int(fields[2], radix: 16), let ornament = Int(fields[3]) else { return nil }
+        return .customWork(rgb: rgb, ornament: ornament)
     }
 }
 
-enum HeaderMotion: String { case idle = "nap", ponder, work }
+enum HeaderMotion: Hashable {
+    case idle, ponder, work, customWork(rgb: Int, ornament: Int)
+
+    var resource: String {
+        switch self {
+        case .idle: "nap"
+        case .ponder: "ponder"
+        case .work: "work"
+        case .customWork(_, let ornament): "work-\(ornament)"
+        }
+    }
+}
 
 extension AppState {
     func headerMotion(for bot: String) -> HeaderMotion {
         let owner = workspace.account?.user_id ?? hosts?.account?.userID
         func matches(_ chat: Conversation) -> Bool {
-            chat.botID == bot && (chat.user_id == nil || chat.user_id == owner)
+            chat.botID == bot && chat.deleting_at == nil && (chat.user_id == nil || chat.user_id == owner)
+        }
+        func owns(_ worker: Worker) -> Bool {
+            worker.bot_id == bot && (worker.user_id == nil || worker.user_id == owner)
         }
         // Active work can precede hydration of its session. An explicit mismatch always wins.
         func accepts(_ id: String?) -> Bool {
@@ -216,14 +235,21 @@ extension AppState {
             return matches(chat)
         }
         if workspace.workers.contains(where: {
-            $0.bot_id == bot && ($0.status == "running" || $0.status == "queued") && accepts($0.session_id)
+            owns($0) && ($0.status == "running" || $0.status == "queued") && accepts($0.session_id)
         }) || workspace.collaborations.contains(where: {
             $0.executing && (($0.from_bot_id == bot && $0.expectsReply && accepts($0.origin_session_id)) ||
                              ($0.to_bot_id == bot && accepts($0.target_session_id)))
         }) { return .work }
         var thinking = false
         for chat in conversations where matches(chat) {
-            if chat.executingWorkers || (chat.runtime_activity?.active_collaborations ?? 0) > 0 { return .work }
+            if (chat.runtime_activity?.active_collaborations ?? 0) > 0 { return .work }
+            if let workers = chat.runtime_activity?.running_workers, workers > 0 {
+                // SessionActivitySQL also counts devices waiting for a decision.
+                let waiting = workspace.workers.lazy.filter {
+                    owns($0) && $0.session_id == chat.id && $0.status == "waiting_user"
+                }.count
+                if workers > waiting { return .work }
+            }
             if chat.runtime_activity?.active_turn == true || activeReply(in: chat) != nil { thinking = true }
         }
         return thinking ? .ponder : .idle
@@ -240,18 +266,56 @@ actor HeaderFrames {
     private let source: CGImageSource
     private let motion: HeaderMotion
     private var frames: [Int: Frame] = [:]
+    private var sheet: CGImage?
 
     init?(_ motion: HeaderMotion) {
-        guard let url = Bundle.main.url(forResource: motion.rawValue, withExtension: "webp", subdirectory: "motion"),
-              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              CGImageSourceGetCount(source) > 1 else { return nil }
+        guard let url = Bundle.main.url(forResource: motion.resource, withExtension: "webp", subdirectory: "motion"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         self.motion = motion
         self.source = source
-        count = CGImageSourceGetCount(source)
+        if case .customWork = motion {
+            guard CGImageSourceGetCount(source) == 1 else { return nil }
+            count = 48
+        } else {
+            count = CGImageSourceGetCount(source)
+            guard count > 1 else { return nil }
+        }
+    }
+
+    // Tint one lossless sheet off the main thread. G is body shading, B is the highlight.
+    // CGContext premultiplies both channels by alpha, so the result must be capped at alpha too.
+    private func tint(_ rgb: Int) -> CGImage? {
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == 864, image.height == 432,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let color = [rgb >> 16, rgb >> 8 & 255, rgb & 255]
+        for y in 0..<image.height {
+            if Task.isCancelled { return nil }
+            let row = bytes.advanced(by: y * context.bytesPerRow)
+            for i in stride(from: 0, to: context.bytesPerRow, by: 4) where row[i] == 0 && row[i + 3] != 0 {
+                let shade = Int(row[i + 1]), highlight = Int(row[i + 2]), alpha = Int(row[i + 3])
+                for c in 0..<3 {
+                    row[i+c] = UInt8(min(alpha, (color[c] * shade + 64) / 128 + highlight))
+                }
+            }
+        }
+        return context.makeImage()
     }
 
     func frame(_ index: Int) -> Frame? {
+        guard (0..<count).contains(index) else { return nil }
         if let cached = frames[index] { return cached }
+        if case .customWork(let rgb, _) = motion {
+            if sheet == nil { sheet = tint(rgb) }
+            let rect = CGRect(x: index % 8 * 108, y: index / 8 * 72, width: 108, height: 72)
+            guard let image = sheet?.cropping(to: rect) else { return nil }
+            let frame = Frame(image: image, delay: .seconds(1.0 / 12))
+            frames[index] = frame
+            return frame
+        }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: 144,

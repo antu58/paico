@@ -1476,9 +1476,9 @@ struct ChatPortrait: View {
     var size: CGFloat = 48
 
     var body: some View {
-        let enabled = phase == .active && !paused && !reduced && !lowPower && bot.hasHeaderMotion &&
+        let enabled = phase == .active && !paused && !reduced && !lowPower &&
             state.paiPresence(bot)?.offline != true
-        let motion = enabled ? state.headerMotion(for: bot.id) : nil
+        let motion = enabled ? bot.animation(for: state.headerMotion(for: bot.id)) : nil
         ChatPortraitPlayback(bot: bot, size: size, motion: motion)
             .id(motion).id(bot.id).id(state.workspace.account?.user_id).id(state.draftGeneration)
             .accessibilityElement(children: .ignore)

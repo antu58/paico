@@ -56,14 +56,14 @@ import XCTest
     func testHeaderMotion() async throws {
         let state = try await fixture()
         var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
-        XCTAssertTrue(ella.hasHeaderMotion)
+        XCTAssertEqual(ella.animation(for: .work), .work)
         ella.avatar = "jelly:1:6068DE:1:-3300:-1600:other"
-        XCTAssertFalse(ella.hasHeaderMotion)
+        XCTAssertNil(ella.animation(for: .work))
         ella.avatar = "mascot:panda"
-        XCTAssertFalse(ella.hasHeaderMotion)
+        XCTAssertNil(ella.animation(for: .work))
         ella.avatar = "mascot:ella"
         ella.kind = .member
-        XCTAssertFalse(ella.hasHeaderMotion)
+        XCTAssertNil(ella.animation(for: .work))
 
         var topic = Conversation(id: "other", botID: bot, title: "Work")
         topic.active_turn_id = "turn"
@@ -107,6 +107,63 @@ import XCTest
             let last = await decoder.frame(frames - 1)
             XCTAssertNotNil(last)
         }
+    }
+
+    func testCustomHeaderMotion() async throws {
+        let state = try await fixture()
+        let url = try XCTUnwrap(Bundle(for: TopicsTests.self).url(forResource: "default-photos", withExtension: "json"))
+        let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        let photo = try XCTUnwrap(photos["mascot:panda"])
+        var member = Bot(id: bot, name: "Panda", avatar: photo)
+        XCTAssertNil(member.animation(for: .idle))
+        XCTAssertNil(member.animation(for: .ponder))
+        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0x388DE4, ornament: 1))
+        for ornament in 0...8 {
+            let clip = HeaderMotion.customWork(rgb: 0x388DE4, ornament: ornament)
+            let frames = try XCTUnwrap(HeaderFrames(clip))
+            XCTAssertEqual(frames.count, 48)
+            let first = await frames.frame(0)
+            let last = await frames.frame(47)
+            XCTAssertEqual(first?.image.width, 108)
+            XCTAssertEqual(last?.image.height, 72)
+            XCTAssertEqual(last?.delay, .seconds(1.0 / 12))
+        }
+        member.avatar = photos[SoftAvatarCatalog.ellaID]
+        XCTAssertNil(member.animation(for: .work))
+        member.avatar = "jelly:1:388DE4:1:0:0:bad"
+        XCTAssertNil(member.animation(for: .work))
+        let waiting = Worker(id: "wait", bot_id: bot, task: "", status: "waiting_user", node_id: "n",
+                             engine: "", log_summary: "", session_id: "old")
+        state.workspace.workers = [waiting]
+        state.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                       active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.conversations[0].runtime_activity?.running_workers = 2
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].runtime_activity?.running_workers = 1
+        state.conversations[1].active_turn_id = "thinking"
+        var first = waiting
+        first.id = "one"; first.status = "running"; first.session_id = "main"
+        var second = first
+        second.id = "two"; second.session_id = "before-hydration"
+        second.user_id = "other-owner"
+        state.workspace.workers.append(second)
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.workspace.workers.removeLast()
+        second.user_id = "owner"
+        state.conversations[1].deleting_at = "2026-12-25T03:00:00Z"
+        state.workspace.workers.append(first)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.conversations[1].deleting_at = nil
+        state.workspace.workers.append(second)
+        state.workspace.workers[1].status = "canceled"
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.activeConversation = "old"
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.workspace.workers[2].status = "succeeded"
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations[1].active_turn_id = nil
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
     }
 
     func testHeaderMotionNap() async throws {

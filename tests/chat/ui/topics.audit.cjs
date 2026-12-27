@@ -15,13 +15,16 @@ const phoneOnly = process.env.PAICO_PHONE_ONLY === "1";
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
-async function check(platform, width, theme, lang, chrome, count=31) {
+async function check(platform, width, theme, lang, chrome, count=31, portrait) {
   const app = platform === "electron", mobile = width < 768;
   const t = (zh, en) => lang === "zh" ? zh : en;
   const name = [platform, width, theme, lang].join("-");
   const bot=workspace.bots[0].id, user="fixture", now=new Date().toISOString();
   const row=(id,title,status="active")=>({id,user_id:user,bot_id:bot,title,is_main:!status,topic_status:status,
     updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
+  const height=portrait?872:820;
+  const workers=[];
+  const bots=portrait?[{...workspace.bots[0],avatar:portrait}]:workspace.bots;
   const main=row(workspace.onboarding.first_session_id,"default",null);
   const split={proposal_id:"proposal",status:"pending",title:t("项目排期","Project schedule"),context_summary:t("整理里程碑和交付日期。","Collect milestones and delivery dates.")};
   const message=(id,fields)=>({id,session_id:main.id,role:"assistant",content:"compatibility text",status:"sent",created_at:now,...fields});
@@ -71,7 +74,7 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     }
     const rows=[external,...topics,main];
     if(/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path))
-      return send({...workspace,sessions:rows.map(({topic_status,...s})=>s),tasks:[],skills:[],workers:[],schedules:[],connectors:[],notifications:[]});
+      return send({...workspace,bots,sessions:rows.map(({topic_status,...s})=>s),tasks:[],skills:[],workers,schedules:[],connectors:[],notifications:[]});
     const current=rows.find(s=>path.startsWith("/api/v1/sessions/"+s.id+"/"));
     if(current && path.endsWith("/read")){current.unread_count=0;return send({});}
     if(current && path.endsWith("/messages"))return send({items:current.messages,has_more:false});
@@ -130,11 +133,11 @@ async function check(platform, width, theme, lang, chrome, count=31) {
         env:{...process.env, SKIFF_WEB_URL:"", SKIFF_GATEWAY_URL:url, SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
       await assertDesktopUserData(browser, profile.userData);
       page = await browser.firstWindow();
-      await browser.evaluate(({BrowserWindow}, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 820), width);
+      await browser.evaluate(({BrowserWindow}, [w,h]) => BrowserWindow.getAllWindows()[0].setContentSize(w,h), [width,height]);
       await page.waitForLoadState();
     } else {
       relay = createPageServer({webRoot:resolve(desktop,"../web/dist"), packaged:true, gateway:()=>url, proxyFor:async()=>undefined});
-      browser = await chrome.newContext({viewport:{width,height:820}, hasTouch:mobile, serviceWorkers:"block"});
+      browser = await chrome.newContext({viewport:{width,height}, hasTouch:mobile, serviceWorkers:"block"});
       page = await browser.newPage();
       await page.goto(await relay.pageURL());
     }
@@ -232,6 +235,51 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       const first=el.querySelector(".session-tab"),last=el.querySelector(".topic-tabs .session-tab");
       return Math.abs(first.getBoundingClientRect().left+last.getBoundingClientRect().right-left-right)<2;
     }));
+    if(portrait){
+      await page.emulateMedia({reducedMotion:"no-preference"});
+      await tap(tab(1));await selected("row0");
+      const photo=loc('.pai-motion [data-avatar-mode="photo"] img');
+      const original=await photo.getAttribute("src");
+      await photo.evaluate(img=>img.decode());
+      await shot("photo");
+      const worker=(id,status,session_id)=>({id,bot_id:bot,session_id,task:"核对设计文件",engine:"codex",node_id:"mac",updated_at:now,status});
+      workers.push(worker("active","running","row0"),worker("old","cancelled","row0"),worker("older","canceled","row0"));
+      await reconnect();
+      await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
+      assert.equal(await loc(".worker-card").count(),3);
+      const work=loc('.pai-motion canvas[data-motion="work"]');
+      await work.waitFor();
+      const playing=await work.elementHandle();
+      const frame=()=>work.evaluate(c=>c.toDataURL());
+      const first=await frame();
+      await shot("work");
+      await page.waitForFunction(src=>document.querySelector(".pai-motion canvas").toDataURL()!==src,first);
+      workers.push(worker("other","running",main.id));
+      await reconnect();
+      await tap(tab(0));await selected(main.id);
+      await shot("across");
+      workers[0].status="canceled";
+      await reconnect();
+      await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
+      assert(await playing.evaluate(el=>el.isConnected));
+      await shot("remaining");
+      workers.at(-1).status="succeeded";
+      await reconnect();
+      await work.waitFor({state:"detached"});
+      await photo.evaluate(img=>img.decode());
+      assert.equal(await photo.getAttribute("src"),original);
+      await shot("restored");
+      workers[0].status="running";
+      await page.reload();
+      await work.waitFor();
+      await shot("reload");
+      await page.emulateMedia({reducedMotion:"reduce"});
+      await work.waitFor({state:"detached"});
+      await photo.waitFor();
+      assert.deepEqual(unexpected,[]);
+      console.log("PASS custom motion",name);
+      return;
+    }
     await shot("initial");
     if(width===960 || (app && width===1360)){
       const photo=loc('.pai-motion [data-avatar-mode="photo"] img');
@@ -656,6 +704,20 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       await check("chrome",360,"dark","en",chrome);
       return;
     }
+    // Use the real offline editor to capture an independent photo, never a customer avatar.
+    const editor=await chrome.newPage();
+    await editor.goto(require("node:url").pathToFileURL(resolve(desktop,"../../packages/jelly-avatar/editor.html")).href);
+    const portrait=await editor.evaluate(async()=>{
+      let saved;
+      window.Ella={postMessage:value=>{saved=JSON.parse(value).avatar}};
+      await window.ellaOpen("jelly:1:393878:1:-3300:-1600:","zh",true);
+      document.getElementById("capture").click();
+      document.getElementById("save").click();
+      return saved;
+    });
+    await editor.close();
+    assert.match(portrait,/^jelly:1:393878:1:/);
+    for(const platform of ["chrome","electron"])await check(platform,1291,"light","zh",chrome,4,portrait);
     await check("chrome",960,"dark","en",chrome,4);
     for (const width of [1360,360]) {
       await check("chrome",width,"light","zh",chrome);

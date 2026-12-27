@@ -17,16 +17,67 @@ function activity(sessions: Session[], state: Workspace, bot: string) {
   for (const s of sessions) {
     if (!owns(s)) continue;
     const a = s.runtime_activity;
-    if (s.background_running || a?.running_workers || a?.active_collaborations) return "work";
+    if (s.background_running || a?.active_collaborations) return "work";
+    // The server count also includes devices waiting for the owner to decide.
+    if (a?.running_workers) {
+      const waiting = state.workers.filter(w => w.session_id === s.session_id && w.status === "waiting_user").length;
+      if (a.running_workers > waiting) return "work";
+    }
     if (a?.active_turn || s.active_turn_id || s.replying) thinking = true;
   }
   // A workspace event can arrive before the topic directory contains its session.
-  const accepts = (id?: string | null) => !id || !state.sessions.some(s=>s.session_id===id && !owns(s));
+  const accepts = (id?: string | null) => !id || ![state.sessions,sessions].some(rows=>rows.some(s=>s.session_id===id && !owns(s)));
   if (state.workers.some(w=>w.bot_id===bot && isActiveWorker(w.status) && accepts(w.session_id)) ||
       state.collaborations?.some(c=>(c.status==="queued" || c.status==="running") &&
         ((c.to_bot_id===bot && accepts(c.target_session_id)) ||
          (c.from_bot_id===bot && c.expect_reply!==false && accepts(c.origin_session_id))))) return "work";
   return thinking ? "ponder" : undefined;
+}
+
+// The atlas reserves red=0 for the tintable body. Eyes, computer and
+// accessories are pre-rendered in the same scene and keep their own RGB.
+function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament: string}) {
+  const target = useRef<HTMLCanvasElement>(null);
+  const [ready,setReady] = useState(false);
+  useEffect(()=>{
+    const image = new Image();
+    let timer: number | undefined;
+    image.onload = () => {
+      const atlas = document.createElement("canvas");
+      atlas.width = image.width;
+      atlas.height = image.height;
+      const sheet = atlas.getContext("2d");
+      const output = target.current?.getContext("2d");
+      if (!sheet || !output || image.width !== 864 || image.height !== 432) return;
+      sheet.drawImage(image,0,0);
+      const pixels = sheet.getImageData(0,0,864,432);
+      const data = pixels.data;
+      const rgb = [0,2,4].map(i=>parseInt(color.slice(i,i+2),16));
+      for (let i=0;i<data.length;i+=4) {
+        if (!data[i+3] || data[i]) continue;
+        const light = data[i+1]/128, shine = data[i+2];
+        for (let k=0;k<3;k++) data[i+k] = Math.round(rgb[k]*light+shine);
+      }
+      sheet.putImageData(pixels,0,0);
+      const start = performance.now();
+      function draw() {
+        const elapsed = performance.now()-start;
+        const index = Math.floor(elapsed*12/1000);
+        const frame = index%48;
+        output!.clearRect(0,0,108,72);
+        output!.drawImage(atlas,frame%8*108,Math.floor(frame/8)*72,108,72,0,0,108,72);
+        timer = window.setTimeout(draw,Math.ceil((index+1)*1000/12-elapsed));
+      }
+      draw();
+      setReady(true);
+    };
+    image.src = new URL(`../../../../packages/jelly-avatar/motion/work-${ornament}.webp`,import.meta.url).href;
+    return ()=>{image.onload=null;window.clearTimeout(timer);};
+  },[color,ornament]);
+  return <>
+    {!ready && <Avatar bot={bot} size={54}/>}
+    <canvas ref={target} hidden={!ready} width={108} height={72} data-motion="work" aria-hidden="true"/>
+  </>;
 }
 
 export function PaiMotion({bot, state, sessions, offline}: {
@@ -36,11 +87,12 @@ export function PaiMotion({bot, state, sessions, offline}: {
   const [visible,setVisible] = useState(false);
   const [sleeping,setSleeping] = useState(false);
   const [loaded,setLoaded] = useState<Clip>();
-  const original = useMemo(()=>bot.kind === "secretary" && (bot.avatar === ellaAvatarId ||
-    (bot.avatar?.startsWith("jelly:1:6068DE:0:-3300:-1600:") && !!jellyImage(bot.avatar,true))),[bot.kind,bot.avatar]);
-  const eligible = original && !offline && navigator.hardwareConcurrency > 2;
+  const photo = useMemo(()=>jellyImage(bot.avatar,bot.kind==="secretary") ? bot.avatar!.split(":",4) : undefined,[bot.kind,bot.avatar]);
+  const original = bot.kind === "secretary" && (bot.avatar === ellaAvatarId ||
+    (!!photo && bot.avatar!.startsWith("jelly:1:6068DE:0:-3300:-1600:")));
+  const eligible = (original || !!photo) && !offline && navigator.hardwareConcurrency > 2;
   const busy = eligible && activity(sessions,state,bot.bot_id);
-  const clip = eligible && visible && (busy || (sleeping && "nap"));
+  const clip = original && eligible && visible && (busy || (sleeping && "nap"));
 
   useEffect(()=>{
     if (!eligible) return;
@@ -66,16 +118,18 @@ export function PaiMotion({bot, state, sessions, offline}: {
   },[eligible]);
 
   useEffect(()=>{
-    if (!visible || !eligible || busy) {setSleeping(false);return;}
+    if (!original || !visible || !eligible || busy) {setSleeping(false);return;}
     // Count one full cycle from the first decoded frame, even on a cold cache.
     if (sleeping && loaded !== "nap") return;
     if (!sleeping && loaded) {setLoaded(undefined);return;}
     const timer = setTimeout(()=>setSleeping(!sleeping),sleeping ? 8000 : 60000);
     return ()=>clearTimeout(timer);
-  },[visible,eligible,busy,sleeping,loaded]);
+  },[original,visible,eligible,busy,sleeping,loaded]);
 
   return <span className="pai-motion" ref={host}>
-    {(!clip || loaded !== clip) && <Avatar bot={bot} size={54}/>}
+    {!original && photo && visible && busy === "work"
+      ? <WorkPortrait key={photo[2]+photo[3]} bot={bot} color={photo[2]} ornament={photo[3]}/>
+      : (!clip || loaded !== clip) && <Avatar bot={bot} size={54}/>}
     {clip && <img key={clip} alt="" draggable={false} data-motion={clip} src={clips[clip]}
       hidden={loaded !== clip} onLoad={()=>setLoaded(clip)} onError={()=>{setLoaded(undefined);setSleeping(false);}}/>}
   </span>;

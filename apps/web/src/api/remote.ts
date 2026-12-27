@@ -770,7 +770,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }) ?? previous.schedules,
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
-      workers: workers ? workers.map((w) => ({
+      workers: workers ? workers.filter(w => !w.user_id || w.user_id === userId).map((w) => ({
         worker_id: w.id, updated_at:w.updated_at,
         session_id: w.session_id,
         task_id: w.task_id,

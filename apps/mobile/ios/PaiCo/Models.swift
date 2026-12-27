@@ -1216,6 +1216,7 @@ struct ExecutionRoute: Codable, Equatable {
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
 }
 struct Worker: Codable, Identifiable, Equatable {
+    var user_id: String? = nil
     var task_id: String? = nil
     var id: String; var bot_id: String; var task: String; var status: String
     var node_id: String; var engine: String; var log_summary: String

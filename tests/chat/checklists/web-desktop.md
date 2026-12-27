@@ -4,6 +4,8 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 覆盖同账号、同派派跨话题并发执行。耳机自定义照片和历史取消记录同屏，设备开始时优先显示工作，切话题与部分结束不重播，最后一个结束才恢复。初始载入与重连保持一致，等待用户、离线和减少动态不误播。九种饰品按照片颜色仅着色身体，眼睛、电脑和饰品保持原色。
+
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
 

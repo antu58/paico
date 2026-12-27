@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import com.google.gson.JsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -53,12 +54,63 @@ class PaiMotionTest {
         assertNull(motion(incoming.copy(status = "waiting_user"), idle))
     }
 
+    @Test fun knownWaitingWorkersAreNotActiveExecution() {
+        val paused = Worker("w", "pai", "job", "waiting_user", "node", "engine", session_id = work.id)
+        val state = Workspace(workers = listOf(paused))
+        fun motion(row: Conversation) = paiMotion("pai", "me", listOf(row), state) { false }
+        assertNull(motion(work))
+        assertEquals(PaiMotion.Ponder, motion(work.copy(activeTurnId = "reply")))
+        assertEquals(PaiMotion.Work, motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
+        assertNull(motion(work.copy(deletingAt = "now")))
+    }
+
     @Test fun activeDeviceMustBelongToCurrentOwner() {
         val worker = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
         assertNull(paiMotion("pai", "me", listOf(idle.copy(userId = "other")), Workspace(workers = listOf(worker))) { false })
     }
 
-    @Test fun onlyEllaWithoutACustomLook() {
+    @Test fun senderAndWorkerOwnershipSurvivePartialSnapshots() {
+        fun motion(snapshot: JsonObject, vararg rows: Conversation) =
+            paiMotion("pai", "me", rows.toList(), mergeWorkspace(Workspace(), snapshot)) { false }
+        fun order(from: String, expect: Boolean = true) = json("collaborations" to listOf(
+            json("id" to "order", "status" to "running", "from_bot_id" to from, "to_bot_id" to "other",
+                "origin_session_id" to idle.id, "target_session_id" to "remote", "expect_reply" to expect)))
+        assertEquals(PaiMotion.Work, motion(order("pai")))
+        assertNull(motion(order("pai", false)))
+        assertNull(motion(order("other"), idle))
+        assertNull(motion(order("pai"), idle.copy(botId = "other")))
+        assertNull(motion(order("pai"), idle.copy(userId = "other")))
+        assertNull(motion(json("workers" to listOf(json("id" to "w", "user_id" to "other",
+            "bot_id" to "pai", "status" to "running", "session_id" to "unknown")))))
+    }
+
+    @Test fun lastConcurrentWorkerWinsOverCancellationAndHistory() {
+        val first = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
+        val second = first.copy(id = "other", session_id = "unloaded")
+        fun snapshot(vararg workers: Worker) = json("workers" to workers.toList())
+        fun motion(state: Workspace, vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), state) { false }
+        val start = mergeWorkspace(Workspace(), snapshot(first, second), full = true)
+        assertEquals(PaiMotion.Work, motion(start, idle, turn))
+        val cancelled = first.copy(status = "canceled")
+        val live = mergeWorkspace(start, snapshot(second, cancelled))
+        assertEquals(PaiMotion.Work, motion(live, idle, turn))
+        assertEquals(PaiMotion.Work, motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
+        val done = mergeWorkspace(live, snapshot(cancelled, second.copy(status = "succeeded")))
+        assertEquals(PaiMotion.Ponder, motion(done, turn))
+        assertNull(motion(done, idle))
+    }
+
+    @Test fun recolorOnlyBodyKeepingAlphaAndHighlights() {
+        val rgb = 0x388DE4
+        assertEquals(0x7F388DE4, workPixel(0x7F008000, rgb))
+        assertEquals(0x7F1D4873, workPixel(0x7F004001, rgb))
+        assertEquals(0x7FFFFFFF, workPixel(0x7F00FFFF, rgb))
+        assertEquals(0x100000, workPixel(0x100000, rgb))
+        assertEquals(0x7F108000, workPixel(0x7F108000, rgb))
+        assertEquals(0x008000, workPixel(0x008000, rgb))
+    }
+
+    @Test fun legacyFlatPresetsKeepTheirOwnIdentity() {
         val ella = Bot("pai", "Ella", kind = "secretary", avatar = "mascot:ella")
         assertTrue(ella.canAnimate())
         assertFalse(ella.copy(avatar = "mascot:iris").canAnimate())

@@ -294,7 +294,7 @@ data class Skill(val id: String, val name: String, val description: String = "",
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
                   val engine: String, val log_summary: String = "", val model: String? = null, val thinking: String? = null,
-                  val session_id: String? = null, val task_id: String? = null) {
+                  val session_id: String? = null, val task_id: String? = null, val user_id: String? = null) {
     val active get() = status == "queued" || status == "running" || status == "waiting_user"
 }
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
@@ -373,13 +373,13 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
 data class BotCollaboration(val id: String, val title: String, val status: String, val to_bot_id: String,
                             val origin_session_id: String, val target_session_id: String,
                             val progress_note: String = "", val result_summary: String = "", val error_message: String = "",
-                            val expect_reply: Boolean = true, val task_id: String? = null) {
+                            val expect_reply: Boolean = true, val task_id: String? = null, val from_bot_id: String = "") {
     val active get() = status in setOf("queued", "running", "waiting_user")
     fun affectsSession(id: String) = target_session_id == id || (origin_session_id == id && expect_reply)
     companion object {
         fun from(row: JsonObject) = BotCollaboration(row.str("id"), row.str("title"), row.str("status"), row.str("to_bot_id"),
             row.str("origin_session_id"), row.str("target_session_id"), row.str("progress_note"), row.str("result_summary"), row.str("error_message"),
-            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null })
+            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null }, row.str("from_bot_id"))
     }
 }
 private fun JsonObject.plain(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
