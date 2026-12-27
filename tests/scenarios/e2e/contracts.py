@@ -32,7 +32,7 @@ CONTRACTS = {
     'S17': 'PaperboatMilestone BotCollaborationBackgroundPoolAndScopedWake',
     'S18': 'PaperboatInspectSteer InspectWorkerProgressRPC node/WorkerSteer node/LiveProgressEngineEvents',
     'S19': 'PaperboatStop CollaborationStopAbortsTargetAndWorker StopSessionAllScopedAndIdempotent node/WorkerProcessTreeCancellation node/DurableWorkerCancelBeforeStartAndRunning node/WorkerQueueFIFOReplayAndOfflineCancel',
-    'S20': 'PaperboatChange PaperboatLateChange node/DurableWorkerCommandAckAndQueuedReplay node/DurableWorkerReconcileDropsQueuedCommand',
+    'S20': 'PaperboatChange PaperboatLateChange node/WorkerSteerDuringCompletion node/DurableWorkerCommandAckAndQueuedReplay node/DurableWorkerReconcileDropsQueuedCommand',
     'S21': 'PaperboatInvalidated 671BackgroundFailureReceipt node/671ExecutionFailure',
     'S22': 'PaperboatBlocked PaperboatDeadline PaperboatSupersededStop PaperboatLatestApproval P1Wait',
     'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',

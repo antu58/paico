@@ -50,7 +50,6 @@ type workerSteps struct {
 	current   *queuedWorker
 	pending   *queuedWorker
 	interrupt context.CancelFunc
-	finished  bool
 }
 
 func (s *workerSteps) begin(ctx context.Context, j *protocol.Job) (context.Context, error) {
@@ -88,8 +87,7 @@ func (s *workerSteps) again() bool {
 	defer s.q.mu.Unlock()
 	s.interrupt()
 	s.interrupt = nil
-	s.finished = s.pending == nil
-	return !s.finished
+	return s.pending != nil
 }
 
 func (q *workerQueue) receipt(id, key string) string {
@@ -220,6 +218,11 @@ func (q *workerQueue) launchLocked() {
 			delete(q.running, j.ID)
 			delete(q.runningJobs, j.ID)
 			delete(q.steps, j.ID)
+			// A steer accepted after the last step check still owns a fresh
+			// execution. Only submit it once the previous reservation is gone.
+			if pending := steps.pending; pending != nil {
+				q.submitLocked(pending.job, pending.decisionKey, pending.commandID)
+			}
 			q.startLocked()
 		})
 	}
@@ -359,13 +362,9 @@ func (q *workerQueue) accept(m protocol.Message) error {
 	} else if steer {
 		next := queuedWorker{job: *m.Job, decisionKey: decision, commandID: key}
 		if s := q.steps[m.WorkerID]; s != nil {
-			if !s.finished {
-				s.pending = &next
-				if s.interrupt != nil {
-					s.interrupt()
-				}
-			} else if err = q.updateCommand(m.WorkerID, key, "handled"); err != nil {
-				return err
+			s.pending = &next
+			if s.interrupt != nil {
+				s.interrupt()
 			}
 		} else if i := slices.IndexFunc(q.pending, func(p queuedWorker) bool { return p.job.ID == m.WorkerID }); i >= 0 {
 			q.pending[i] = next

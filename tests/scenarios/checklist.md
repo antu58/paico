@@ -53,7 +53,7 @@
 - [自动] **S17** 「封面先给开发接着做，说明和库存也别等。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S17` 下游收到的是可用版本且实际开工，交出封面的派派和另一条独立支线此时都还在推进。只有并排的任务名不算。
 - [自动] **S18** 「做到哪儿了？先继续。现在保留编号，换成第二版。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S18` 先核真实进度且原进程未重开，再核旧动作停止、新要求只执行一次、原进度保留。
 - [自动] **S19** 「这版先停。没我同意别往下做，库存照常。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S19` 在跑分支真停，排队分支不开工，释放队列、重复停止和旧回执都不能重启它们。
-- [自动] **S20** 「封面改了，只换掉按旧封面做的部分。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S20` 核旧版停写、未开工的旧任务失效、保留可用进度。同一连接、同一作业的旧结果不能结算、覆盖进度或唤醒，授权新版后只交付一次。
+- [自动] **S20** 「封面改了，只换掉按旧封面做的部分。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S20` 核旧版停写、未开工的旧任务失效、保留可用进度。同一连接、同一作业的旧结果不能结算、覆盖进度或唤醒，授权新版后只交付一次。旧结果已发出、执行器尚未清理时接受的新版引导也必须执行，重复接收不重跑。
 - [自动] **S21** 「发现封面有误就主动告诉大家，别照错稿继续。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S21` 由上游发出带原因的失效信息，核受影响的在跑和排队工作，本轮只准停本派派在该失效分支内的旧作业，停后零写入、排队零启动，拒绝跨派、跨任务和跨代操作。
 - [自动] **S22** 「等不到签样就停在草稿，别去印，确认后再接着来。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S22` 核前置未齐、到期和解除条件的顺序。超时不等于成功，迟到旧结论不能授权新版本。主人登记等待时明确标识关联的设备活动，已改稿、未登记或后续新增的活动不得被旧超时取消。卡住与到期两种通知均须使在跑旧稿停写、排队旧稿零启动，无关工作照常完成。
 - [自动] **S23** 「旧稿要不要收起来等我决定，库存先核完。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S23` 核待决期间实际无关动作和独立结果。拍板前旧稿在原处，答后收起或保留分别核文件，重复答复不得再动。

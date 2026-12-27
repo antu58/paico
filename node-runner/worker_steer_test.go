@@ -164,3 +164,49 @@ esac`)
 		})
 	}
 }
+
+// Hold post-execution accounting after the old result is on the wire.
+// Core may have accepted new guidance before it reads that result.
+func TestWorkerSteerDuringCompletion(t *testing.T) {
+	c, j, _ := localFixture(t, "codex", `set -eu
+case "$(cat)" in *second*) text=latest ;; *) text=obsolete ;; esac
+echo '{"type":"thread.started","thread_id":"original"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"'${text}'"}}'
+echo '{"type":"turn.completed"}'`)
+	conn, frames := workerSocket(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	q := &workerQueue{ctx: ctx, config: c, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}, telemetry: &nodeTelemetry{}}
+	q.telemetry.codexMu.Lock()
+	release := sync.OnceFunc(q.telemetry.codexMu.Unlock)
+	defer release()
+	q.submitDispatch(j, "")
+	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+	if old := requireFrame(t, frames, protocol.WorkerResult, j.ID); old.Log != "obsolete" || old.DecisionID != "" {
+		t.Fatal("missing old result", old)
+	}
+	d := protocol.WorkerDecisionPayload{QuestionID: "second", Guidance: "second"}
+	j.ResumeHistory = append(j.ResumeHistory, d)
+	m := protocol.Message{Type: protocol.WorkerResume, WorkerID: j.ID, DecisionID: d.QuestionID, CommandID: "cmd-second", Job: &j, Decision: &d}
+	if err := q.accept(m); err != nil {
+		t.Fatal(err)
+	}
+	requireFrame(t, frames, protocol.WorkerCommandAck, j.ID)
+	release()
+	if started := requireFrame(t, frames, protocol.WorkerRunning, j.ID); started.DecisionID != d.QuestionID {
+		t.Fatal(started)
+	}
+	if result := requireFrame(t, frames, protocol.WorkerResult, j.ID); result.Log != "latest" || result.DecisionID != d.QuestionID {
+		t.Fatal(result)
+	}
+	wg.Wait()
+	if err := q.accept(m); err != nil {
+		t.Fatal(err)
+	}
+	requireFrame(t, frames, protocol.WorkerCommandAck, j.ID)
+	wg.Wait()
+	if len(frames) != 0 {
+		t.Fatal("duplicate accepted execution")
+	}
+}

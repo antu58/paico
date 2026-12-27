@@ -345,6 +345,18 @@ func paperUpstream(t *testing.T, blocked bool) {
 	child, dev, finishDev := d.handoff(visual, d.task(visual, "首版交接"), d.bots[2], "首版试排，失效即停")
 	p := d.race(dev, d.task(dev, "试排"))
 	finishDev("正在试排")
+	if !blocked {
+		// A different sender naming this task has no rights over the existing handoff.
+		d.action(d.sender, "cards.send", map[string]any{"to": "pai:" + child.Bot, "task_id": order.Task, "target_task_id": p.active.task, "description": "核对另一批任务", "need_callback": false}, 202)
+		other, _ := d.claim()
+		grant, token, done := d.a.startTestCard(t, other)
+		if slices.Contains(grant.AllowedTools, "cancel_worker") {
+			t.Fatal("unrelated sender received branch grant")
+		}
+		d.action(token, "executions.cancel", map[string]any{"activity": p.active.worker}, 403)
+		done("已记录")
+		d.moving(p.active, "one")
+	}
 	d.measure("trigger_us", 0)
 	var start time.Time
 	report, finish := visual, finishVisual
