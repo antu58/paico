@@ -44,9 +44,9 @@ type cliOperation struct {
 }
 
 type toolbox struct {
-	pi      piPool
-	piProbe piProbe
-	root    string
+	pi                  piPool
+	piProbe, codexProbe chatProbe
+	root                string
 	publisher
 	mu         sync.Mutex
 	pins       map[string]int
@@ -621,9 +621,10 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	latest := make(chan string, 1)
 	go func() { latest <- b.checkLatest(ctx, name) }()
 	var err error
-	var piChat bool
-	if name == "pi-agent" {
-		p.Version, piChat, err = b.probePi(ctx, e)
+	var chat bool
+	cached := name == "pi-agent" || name == "codex"
+	if cached {
+		p.Version, chat, err = b.probeChat(ctx, e)
 	} else {
 		p.Version, err = checkManagedVersion(ctx, e)
 	}
@@ -703,7 +704,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 		p.Status, p.Available, p.Runnable = "ready", true, true
 		p.Permissions = e.permissionModes(ctx, p.Version)
 		p.InteractiveApproval = len(p.Permissions) > 0
-		p.SupportsChat = piChat || name != "pi-agent" && e.supportsChat(ctx, p.Version)
+		p.SupportsChat = chat || !cached && e.supportsChat(ctx, p.Version)
 		if name == "codex" {
 			ch, ok := activeCodexChannel()
 			p.SupportsChat = p.SupportsChat && ok && (ch.ID == "openai" || ch.URL != "")

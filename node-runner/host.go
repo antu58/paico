@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antu58/paico/packages/host"
@@ -48,6 +49,53 @@ func restrictedChat(name, version string) bool {
 // Only option declarations count, not examples, wrapped descriptions or
 // similarly named switches. CLIs print either "-p, --print" or "--print, -p".
 var chatOption = regexp.MustCompile(`(?m)^[ \t]{0,8}(?:-[a-zA-Z], +)?(--[a-zA-Z0-9-]+)(?:[, \t\r]|$)`)
+
+// Only native, single-file managed adapters use this cache. Authentication,
+// provider, model and execution permission are checked outside it.
+type chatProbe struct {
+	sync.Mutex
+	path, version string
+	file          os.FileInfo
+}
+
+func sameFile(a, b os.FileInfo) bool {
+	return a == nil && b == nil || a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+func (b *toolbox) probeChat(ctx context.Context, e engine) (string, bool, error) {
+	var p *chatProbe
+	switch e.managed {
+	case "pi-agent":
+		p = &b.piProbe
+	case "codex":
+		p = &b.codexProbe
+	default:
+		version, err := checkManagedVersion(ctx, e)
+		return version, err == nil && e.supportsChat(ctx, version), err
+	}
+	p.Lock()
+	defer p.Unlock()
+	file, err := os.Lstat(e.Executable)
+	if err != nil || !file.Mode().IsRegular() || !filepath.IsAbs(e.Executable) || e.script != "" {
+		return "", false, checkFailure("self_test_missing")
+	}
+	if p.path == e.Executable && sameFile(file, p.file) {
+		return p.version, true, nil
+	}
+	if p.file != nil && e.managed == "pi-agent" {
+		b.pi.invalidate("", "")
+	}
+	p.file = nil
+	version, err := checkManagedVersion(ctx, e)
+	if err != nil || !e.supportsChat(ctx, version) {
+		return version, false, err
+	}
+	current, err := os.Lstat(e.Executable)
+	if err != nil || !sameFile(file, current) {
+		return "", false, checkFailure("self_test_mismatch")
+	}
+	p.path, p.version, p.file = e.Executable, version, file
+	return version, true, nil
+}
 
 func (e engine) supportsChat(ctx context.Context, version string) bool {
 	if !restrictedChat(e.managed, version) {
@@ -176,12 +224,8 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
-	if e.managed == "pi-agent" {
-		_, ok, _ = c.toolbox.probePi(ctx, e)
-	} else {
-		ok = e.supportsChat(ctx, managedVersion(ctx, e))
-	}
-	if !ok || ctx.Err() != nil {
+	_, ok, err := c.toolbox.probeChat(ctx, e)
+	if err != nil || !ok || ctx.Err() != nil {
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	pool := &c.toolbox.pi

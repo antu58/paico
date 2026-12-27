@@ -15,43 +15,6 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-// One immutable managed slot per runner. Never cache account or model readiness.
-type piProbe struct {
-	sync.Mutex
-	path, version string
-	file          os.FileInfo
-}
-
-func sameFile(a, b os.FileInfo) bool {
-	return a == nil && b == nil || a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
-}
-func (b *toolbox) probePi(ctx context.Context, e engine) (string, bool, error) {
-	p := &b.piProbe
-	p.Lock()
-	defer p.Unlock()
-	file, err := os.Lstat(e.Executable)
-	if err != nil || !file.Mode().IsRegular() || !filepath.IsAbs(e.Executable) {
-		return "", false, checkFailure("self_test_missing")
-	}
-	if p.path == e.Executable && sameFile(file, p.file) {
-		return p.version, true, nil
-	}
-	if p.file != nil {
-		b.pi.invalidate("", "")
-		p.file = nil
-	}
-	version, err := checkManagedVersion(ctx, e)
-	if err != nil || !e.supportsChat(ctx, version) {
-		return version, false, err
-	}
-	current, _ := os.Lstat(e.Executable)
-	if !sameFile(file, current) {
-		return "", false, checkFailure("self_test_mismatch")
-	}
-	p.path, p.version, p.file = e.Executable, version, file
-	return version, true, nil
-}
-
 type piPool struct {
 	sync.Mutex
 	clients map[*chatProcess]bool
