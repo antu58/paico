@@ -15,16 +15,25 @@ def tests(package):
     folder = ROOT / package.removesuffix("/...")
     pattern = "**/*_test.go" if package.endswith("/...") else "*_test.go"
     return {name for path in folder.glob(pattern)
-            for name in re.findall(r"(?m)^func (Test\w+)\(", path.read_text())}
+            for name in re.findall(r"(?m)^func ((?:Test|Benchmark)\w+)\(", path.read_text())}
 
 
 def check_go(args):
     packages = [arg for arg in args if arg.startswith("./")]
     names = set().union(*(tests(pkg) for pkg in packages))
-    pattern = args[args.index("-run") + 1]
+    for flag, kind in (("-run", "Test"), ("-bench", "Benchmark")):
+        if flag not in args:
+            continue
+        pattern = args[args.index(flag) + 1]
+        if flag == "-run" and pattern == "^$" and "-bench" in args:
+            continue
+        check_pattern(packages, pattern, {name for name in names if name.startswith(kind)})
+
+
+def check_pattern(packages, pattern, names):
     # The index uses a literal prefix with at most one group of alternatives.
     # Check each independently: one matching sibling can mask a retired test.
-    group = re.fullmatch(r"(\^?Test\w*)\(([^()]+)\)(\$?)", pattern)
+    group = re.fullmatch(r"(\^?(?:Test|Benchmark)\w*)\(([^()]+)\)(\$?)", pattern)
     if not group and ("(" in pattern or ")" in pattern):
         raise ValueError("请拆分复杂 Go 选择器")
     branches = pattern.split("|") if not group else [
@@ -73,8 +82,8 @@ def main():
                         api += 1
                     if re.fullmatch(r"Test[A-Z0-9]\w+", part) and part not in native:
                         raise ValueError("Go 选择器零命中")
-                    if "go test " in part and " -run" in part:
-                        check_go(shlex.split(part.split("go test ", 1)[1].replace("-run=", "-run ")))
+                    if "go test " in part and re.search(r" -(?:run|bench)(?:[ =]|$)", part):
+                        check_go(shlex.split(part.split("go test ", 1)[1].replace("-run=", "-run ").replace("-bench=", "-bench ")))
                         go += 1
                 except (ValueError, IndexError, re.error, SystemExit) as exc:
                     raise SystemExit(f"FAIL {rel}:{n}: {part} ({exc})") from None

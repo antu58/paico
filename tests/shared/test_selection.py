@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import unittest
 
@@ -32,6 +33,16 @@ class Selection(unittest.TestCase):
         for invalid in ('ui/../verify.py', '/tmp/verify.py', 'e2e/retired/smoke.mjs'):
             with self.assertRaises(SystemExit):
                 entry(invalid)
+
+    def test_benchmark_only_checks_real_names_even_when_regular_tests_are_disabled(self):
+        from check_release_exit import check_go
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "probe_test.go").write_text("package probe\nfunc BenchmarkMemory(b *testing.B) {}\n")
+            args = ["./" + os.path.relpath(tmp, TESTS.parent), "-run", "^$"]
+            check_go([*args, "-bench", "^BenchmarkMemory$"])
+            for flags in ([], ["-bench", "^BenchmarkMissing$"], ["-bench", "^TestMemory$"]):
+                with self.assertRaises(ValueError):
+                    check_go([*args, *flags])
 
     def test_matrix_requires_one_exact_case_or_explicit_all(self):
         script = """
