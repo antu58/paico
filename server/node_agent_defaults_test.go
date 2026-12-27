@@ -458,6 +458,9 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		t.Fatal(got)
 	}
 	toggle("true")
+	if readAgentProbeFrame(t, ws2).Type != protocol.HostSync {
+		t.Fatal("missing host refresh after resume")
+	}
 	call("POST", confirmPath, "confirmExecution", paused, 409)
 	assertRoute(route(""), "ready", "gemini", "fixture/model", "")
 	for _, field := range []string{"engine", "model", "provider", "thinking", "speed", "permission", "node", "unbound", "option", "missing"} {
