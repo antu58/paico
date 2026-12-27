@@ -13,6 +13,11 @@ class TopicsTest {
     private fun card(state: String) = json("id" to "p", "role" to "assistant", "content" to "fallback",
         "topic_split" to split(state, "t".takeIf { state == "accepted" }))
 
+    @Test fun closedTopicSummary() {
+        val summary = topic.copy(topicStatus = null, closedAt = "2025-01-01T00:00:00Z")
+        assertTrue(summary.mergeTopicState(topic).archivedSince(topic))
+    }
+
     @Test fun archiveTransitionKeepsExplicitHistoryVisits() {
         val archived = topic.copy(topicStatus = "archived")
         assertTrue(archived.archivedSince(topic))

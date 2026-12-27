@@ -771,9 +771,9 @@ struct Workbench: View {
         guard let id = currentBotID, let main = state.mainSession(id) else { return nil }
         return SessionTab(botID: id, sessionID: main.id)
     }
-    private var validTabs: Set<SessionTab> {
+    private func validTabs(includingArchived: Bool) -> Set<SessionTab> {
         let members = Set(state.workspace.bots.map(\.id))
-        return Set(state.conversations.filter { members.contains($0.botID) && $0.deleting_at == nil }.map {
+        return Set(state.conversations.filter { members.contains($0.botID) && $0.deleting_at == nil && (includingArchived || !$0.archived) }.map {
             SessionTab(botID: $0.botID, sessionID: $0.id)
         }).union(state.newChatDrafts.values.filter { members.contains($0.botID) }.map {
             SessionTab(botID: $0.botID, sessionID: $0.draftSessionId)
@@ -841,7 +841,7 @@ struct Workbench: View {
         .onChange(of: isTablet ? mainTab : nil, initial: true) { _, main in
             if let main, tabs.active == nil { tabs.open(main) }
         }
-        .onChange(of: validTabs) { _, valid in
+        .onChange(of: validTabs(includingArchived: false)) { _, valid in
             tabs.retain(valid)
         }
         .onChange(of: state.workspace.bots.map(\.id)) { _, ids in
@@ -1471,11 +1471,11 @@ struct Workbench: View {
         }
         guard let sessionID = sessionID ?? state.initialChat(for: botID) else { return }
         let tab = SessionTab(botID: botID, sessionID: sessionID)
-        guard validTabs.contains(tab) else { return }
+        guard validTabs(includingArchived: true).contains(tab) else { return }
         sidebarDrawer = false
         guard tabs.active != tab else { return }
         state.revealConversation(sessionID)
-        tabs.open(tab, temporary: state.newChatDraft(for: sessionID) != nil)
+        tabs.open(tab, temporary: state.newChatDraft(for: sessionID) != nil || state.chatConversation(sessionID)?.archived == true)
     }
 }
 
@@ -1806,7 +1806,9 @@ struct SessionTabBar: View {
 
     var body: some View {
         let main = self.main
-        let topics = tabs.wrappedValue.entries.filter { $0.botID == active.botID && $0 != main }
+        let topics = tabs.wrappedValue.entries.filter {
+            $0.botID == active.botID && $0 != main && ($0 == active || state.chatConversation($0.id)?.archived != true)
+        }
         VStack(spacing: 0) {
             if let source = state.chatConversation(active.id)?.channelLabel(p) {
                 Text(source).font(.caption).foregroundStyle(SkiffTheme.muted).lineLimit(1)
@@ -1838,7 +1840,9 @@ struct SessionTabBar: View {
         }
         .frame(maxWidth: .infinity)
         .onChange(of: active, initial: true) {
-            if tabs.wrappedValue.active != active { tabs.wrappedValue.open(active) }
+            if tabs.wrappedValue.active != active {
+                tabs.wrappedValue.open(active, temporary: state.chatConversation(active.id)?.archived == true)
+            }
             seed()
         }
         .onChange(of: main) { seed() }

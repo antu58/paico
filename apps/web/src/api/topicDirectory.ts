@@ -26,7 +26,23 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     const rows=new Map<string,Session>(),recent=new Map<string,string[]>(),mains=new Map<string,string>();
     const tabs=new Map<string,{open:string[];history:string[];closedBeforeLoad?:Set<string>}>();
     const positions:ReadingPositions=new Map();
-    const checkSelected=new Set<string>();
+    // Capture the status before a parallel detail read can replace the row.
+    const recheck=new Map<string,boolean>();
+    function scheduleCheck(key:string){
+      if(!recheck.has(key))recheck.set(key,find(key)?.topic_status==="archived");
+    }
+    const deletedIds=new Set<string>();
+    function retire(bot:string,id:string){
+      const group=tabs.get(bot);
+      if(group){
+        group.open=group.open.filter(key=>key!==id);
+        group.history=group.history.filter(key=>key!==id);
+        group.closedBeforeLoad?.add(id);
+      }
+      const list=recent.get(bot);
+      if(list)recent.set(bot,list.filter(key=>key!==id));
+      recheck.delete(id);
+    }
     const resolutions=new Map<string,TopicSplit>(),busy=new Set<string>();
     const visible=new Map<string,number>(),waiting=new Set<string>(),loading=new Set<string>();
     const failures=new Set<string>(),revisions=new Map<string,number>();
@@ -36,7 +52,10 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       if(!current() || rev!==revision(id) || !view.current.state?.bots.some(b=>b.bot_id===id&&!b.deleting_at))
         throw Error("Stale topic");
     };
-    const remember=(s:Session)=>rows.set(s.session_id,s);
+    const remember=(s:Session)=>{
+      deletedIds.delete(s.session_id);
+      rows.set(s.session_id,s);
+    };
     const find=(id:string)=>rows.get(id)??view.current.state?.sessions.find(s=>s.session_id===id);
     async function read(id:string,status:TopicStatus,limit:number,offset:number) {
       check(id);
@@ -51,13 +70,14 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     // Resolve a historic link by ID. Never infer "active" from run status,
     // a matching title, or absence from the first four.
     const missing=new Error("Topic unavailable");
-    async function resolve(id:string,target:string) {
+    async function locate(id:string,targets:Set<string>) {
+      const found=new Map<string,Session>();
       for(const status of ["active","archived"] as const) {
         const seen=new Set<string>();
         for(let offset=0;;){
           const page=await read(id,status,100,offset);
-          const item=page.items.find(s=>s.session_id===target);
-          if(item)return item;
+          for(const item of page.items)if(targets.has(item.session_id))found.set(item.session_id,item);
+          if(found.size===targets.size)return found;
           if(!page.has_more)break;
           const count=seen.size;
           page.items.forEach(s=>seen.add(s.session_id));
@@ -65,7 +85,12 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
           offset+=page.items.length;
         }
       }
-      throw missing;
+      return found;
+    }
+    async function resolve(id:string,target:string) {
+      const item=(await locate(id,new Set([target]))).get(target);
+      if(!item)throw missing;
+      return item;
     }
     function drain(){
       if(!current()||!client)return;
@@ -79,20 +104,25 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         void read(id,"active",4,0).then(async page=>{
           recent.set(id,page.items.map(s=>s.session_id));
           failures.delete(id);
-          const target=view.current.selected;
-          if(target && view.current.bot===id && checkSelected.delete(target) && find(target)?.is_main===false &&
-            !find(target)?.connector_kind && !recent.get(id)?.includes(target)){
-            const seq=view.current.sequence,previous=find(target)?.topic_status;
-            const item=await resolve(id,target).catch(error=>{
-              if(error!==missing)throw error;
-              rows.delete(target);
-              return undefined;
-            });
-            check(id,rev);
-            if(seq===view.current.sequence && target===view.current.selected &&
-               (!item || (previous==="active" && item.topic_status==="archived")))
+          // A lifecycle event may concern any open tab. Missing from the
+          // recent four alone says nothing about membership.
+          const targets=(tabs.get(id)?.open ?? []).filter(key=>recheck.has(key));
+          const selected=view.current.selected;
+          const pending=new Set(targets.filter(key=>{
+            const row=find(key);
+            return row?.bot_id===id && row.is_main===false && !row.connector_kind && !recent.get(id)?.includes(key);
+          }));
+          const found=pending.size ? await locate(id,pending) : new Map<string,Session>();
+          check(id,rev);
+          for(const target of pending){
+            const item=found.get(target);
+            if(item?.topic_status==="active" || (item && recheck.get(target) && target===selected))continue;
+            if(!item){rows.delete(target);deletedIds.add(target);positions.delete(target);}
+            retire(id,target);
+            if(view.current.bot===id && target===view.current.selected)
               view.current.navigate(page.main_session.session_id,id);
           }
+          targets.forEach(key=>recheck.delete(key));
         }).catch(()=>{if(revision(id)===rev)failures.add(id)}).finally(()=>{
           loading.delete(id);running--;
           if(current()){render();drain();}
@@ -109,7 +139,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     }
     function invalidate(id:string,target?:string){
       if(!current())return;
-      if(target && target===view.current.selected)checkSelected.add(target);
+      if(target && tabs.get(id)?.open.includes(target))scheduleCheck(target);
       revisions.set(id,revision(id)+1);
       if(timers.has(id))return;
       if(!visible.has(id) && id!==view.current.bot){recent.delete(id);return;}
@@ -120,7 +150,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       },80));
     }
     function recover(){
-      for(const id of visible.keys())invalidate(id,view.current.selected??undefined);
+      for(const group of tabs.values())group.open.forEach(scheduleCheck);
+      for(const id of visible.keys())invalidate(id);
       for(const id of recent.keys())if(!visible.has(id))recent.delete(id);
     }
     function synchronize(s:Session,proposal:string) {
@@ -151,6 +182,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         const topic=await client!.change(s,status);
         check(s.bot_id);
         remember(topic);invalidate(s.bot_id);
+        if(status==="archived")retire(s.bot_id,s.session_id);
         if(status==="archived" && view.current.selected===s.session_id && view.current.bot===s.bot_id){
           const main=mains.get(s.bot_id);
           if(main)view.current.navigate(main,s.bot_id);
@@ -207,7 +239,19 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         }finally{busy.delete(proposal);}
       },
     };
-    return {actions,rows,recent,mains,tabs,positions,failures,resolutions,watch,invalidate,recover,
+    return {actions,rows,recent,mains,tabs,positions,failures,resolutions,watch,invalidate,recover,deletedIds,
+      deleted(id:string){
+        const row=find(id);
+        if(!row || row.is_main)return;
+        retire(row.bot_id,id);
+        rows.delete(id);
+        deletedIds.add(id);
+        positions.delete(id);
+        const main=mains.get(row.bot_id);
+        if(main && view.current.bot===row.bot_id && view.current.selected===id)view.current.navigate(main,row.bot_id);
+        invalidate(row.bot_id);
+        render();
+      },
       async lookup(bot:string,id:string){
         try{await resolve(bot,id);render();}catch{ /* Unconfirmed sessions stay read-only. */ }
       },
@@ -223,6 +267,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
   useEffect(directory.mount,[directory]);
   useEffect(()=>{if(bot && !state?.offline)return directory.watch(bot)},[directory,bot,state?.offline]);
   const sessions=new Map((state?.sessions??[]).filter(s=>!s.user_id || s.user_id===owner).map(s=>[s.session_id,s]));
+  for(const id of directory.deletedIds)sessions.delete(id);
   const selectedRow=selected?sessions.get(selected):undefined;
   const recent=bot ? directory.recent.get(bot) : undefined;
   const ready=!!recent;

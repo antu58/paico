@@ -155,3 +155,62 @@ it.each(["archive","delete"])("falls back to Main after remote %s without treati
   expect(navigate).toHaveBeenCalledWith(main.session_id,id);
   expect(result.recent.get(id)).toEqual([]);
 });
+
+it.each(["archive","delete","reconnect"])("reconciles background tabs after %s despite stale workspace rows",async mode=>{
+  const {client,show,navigate}=await setup();
+  const kept={...target,session_id:"kept"};
+  const first=Array.from({length:4},(_,i)=>({...target,session_id:"other"+i}));
+  result.rows.set(kept.session_id,kept);
+  await show("kept");
+  await show("created");
+  await show("main");
+  vi.mocked(client.list).mockImplementation(async(_,status,limit)=>({
+    main_session:main,has_more:status==="active" && limit===4,
+    items:status==="active" ? limit===4 ? first : [...first,kept] : mode==="delete" ? [] : [{...target,topic_status:"archived"}]
+  }));
+  await act(async()=>{
+    if(mode==="reconnect")result.recover();
+    else {result.invalidate(id,"kept");result.invalidate(id,"created");}
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(result.tabIds).toEqual(["kept"]);
+  expect(navigate).not.toHaveBeenCalled();
+  vi.mocked(client.change).mockResolvedValue(target);
+  await act(async()=>{await result.actions.change(target,"active")});
+  expect(result.tabIds).toEqual(["kept"]);
+});
+
+it("keeps a failed change open and retires only successful deletes before a late page",async()=>{
+  const {show,client,navigate}=await setup();
+  await show("created");
+  vi.mocked(client.change).mockRejectedValueOnce(Error("busy"));
+  await act(async()=>{await expect(result.actions.change(target,"archived")).rejects.toThrow("busy")});
+  expect(result.tabIds).toEqual(["created"]);
+  let finish!:(page:Awaited<ReturnType<TopicClient["list"]>>)=>void;
+  vi.mocked(client.list).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+  const late=result.actions.page(id,"active",0);
+  act(()=>result.deleted("created"));
+  expect(result.tabIds).toEqual([]);
+  expect(navigate).toHaveBeenCalledWith("main",id);
+  finish({main_session:main,items:[target],has_more:false});
+  await expect(late).rejects.toThrow("Stale topic");
+  await show("main");
+  expect(result.actions.find("created")).toBeUndefined();
+  expect(result.actions.find("main")).toBeDefined();
+});
+
+it("retains reading position and falls back even when the archive panel refreshes first",async()=>{
+  const {show,client,navigate}=await setup();
+  await show("created");
+  result.positions.set("created",{top:80});
+  vi.mocked(client.list).mockImplementation(async(_,status)=>({
+    main_session:main,has_more:false,items:status==="archived"?[{...target,topic_status:"archived"}]:[]
+  }));
+  await act(async()=>{
+    result.invalidate(id,"created");
+    await result.actions.page(id,"archived",0);
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(navigate).toHaveBeenCalledWith("main",id);
+  expect(result.positions.get("created")).toEqual({top:80});
+});

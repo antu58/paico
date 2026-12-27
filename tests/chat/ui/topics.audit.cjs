@@ -164,7 +164,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      if (!process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty"].includes(step))
+      if (!process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
         await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
@@ -673,13 +673,18 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await button(details,t("进行中","Active")).click();
       const item=details.locator(".all-session-row").filter({has:page.getByText(remote.title,{exact:true})});
       await item.waitFor();
+      const tab=loc(".session-tab").filter({has:page.getByText(remote.title,{exact:true})});
+      await tab.waitFor();
       remote.topic_status="archived";notify("update");
       await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);
       await item.waitFor({state:"hidden"});await match.waitFor({state:"hidden"});
+      await tab.waitFor({state:"detached"});
+      await shot("archive-fallback");
       await button(details,t("已归档","Archived")).click();await item.waitFor();
       remote.topic_status="active";notify("update");
       await item.waitFor({state:"hidden"});await match.waitFor();
       await button(details,t("进行中","Active")).click();await item.waitFor();
+      assert.equal(await tab.count(),0);
       await match.click();
       topics.splice(topics.indexOf(remote),1);notify("delete");
       await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);
@@ -715,7 +720,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
   try {
     for (const [platform,width,theme,lang,count] of selected) {
       const photo=width===1291 && count===4;
-      if (platform==="chrome" || photo) chrome ??= await chromium.launch({channel:"chrome"});
+      if (platform==="chrome" || photo) chrome ??= await chromium.launch({channel:"chrome",args:["--use-mock-keychain"]});
       let portrait;
       if(photo){
         // Use the real offline editor to capture an independent photo, never a customer avatar.

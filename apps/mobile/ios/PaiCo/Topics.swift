@@ -78,7 +78,7 @@ extension TopicPage {
 }
 
 extension Conversation {
-    var archived: Bool { is_main == false && topic_status == "archived" }
+    var archived: Bool { is_main == false && (topic_status == "archived" || (topic_status == "active" && closed_at != nil)) }
 
     fileprivate func belongs(to bot: String, user: String?, status: String?) -> Bool {
         !id.isEmpty && botID == bot && user != nil && user_id == user && deleting_at == nil &&

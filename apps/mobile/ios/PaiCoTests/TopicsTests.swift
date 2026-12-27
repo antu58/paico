@@ -206,6 +206,14 @@ import XCTest
         XCTAssertEqual(count, nap.count)
     }
 
+    func testClosedTopicSummary() async throws {
+        let state = try await fixture()
+        var topic = try XCTUnwrap(state.chatConversation("old"))
+        topic.closed_at = "2025-01-01T00:00:00Z"
+        XCTAssertTrue(topic.archived)
+        XCTAssertFalse(try XCTUnwrap(state.mainSession(bot)).archived)
+    }
+
     func testTabHistory() async throws {
         let state = try await fixture()
         let main = SessionTab(botID: bot, sessionID: "main")

@@ -763,8 +763,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           const id=event.type==="session.updated"?event.resource_id:event.payload.session_id;
           const owner=typeof event.payload.bot_id==="string"?event.payload.bot_id:
             typeof id==="string"?workspaceRef.current?.sessions.find(s=>s.session_id===id)?.bot_id??topics.rows.get(id)?.bot_id:undefined;
-          if(event.type==="session.updated" && event.payload.operation==="delete")topics.rows.delete(event.resource_id);
-          if(owner)topics.invalidate(owner,event.type==="session.updated"?event.resource_id:undefined);
+          if(event.type==="session.updated" && event.payload.operation==="delete")topics.deleted(event.resource_id);
+          else if(owner)topics.invalidate(owner,event.type==="session.updated"?event.resource_id:undefined);
           if(event.type==="message.created" && event.payload.operation==="update" && typeof id==="string")
             topics.refreshProposal(id,event.resource_id);
         }
@@ -897,8 +897,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const next = await api.mutate(action);
       if(epoch!==authEpoch.current)return false;
       if (action.type === "session.delete") {
-        const deleted=topics.rows.get(action.session_id);
-        if(deleted){topics.rows.delete(action.session_id);topics.invalidate(deleted.bot_id);}
+        topics.deleted(action.session_id);
         localTurns.abort(action.session_id);
         const draft=drafts.byId(action.session_id);
         if(draft)drafts.remove(draft);

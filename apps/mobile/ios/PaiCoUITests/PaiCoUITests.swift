@@ -234,6 +234,16 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["skiff-history-session-pattern-read"].waitForNonExistence(timeout: 5))
         if pad { app.buttons["skiff-chat-member-details"].tap() }
         else { app.navigationBars.buttons.firstMatch.tap() }
+        XCTAssertTrue(last.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(main.isSelected)
+        screenshot("Topic-archive-fallback")
+        app.buttons["skiff-chat-member-details"].tap()
+        app.buttons["话题"].firstMatch.tap()
+        app.buttons["已归档"].firstMatch.tap()
+        let archived = app.buttons["skiff-history-session-pattern-read"]
+        XCTAssertTrue(archived.waitForExistence(timeout: 5))
+        archived.tap()
+        XCTAssertTrue(last.waitForExistence(timeout: 4))
         XCTAssertTrue(last.isSelected)
         let reactivate = app.buttons["重新激活"].firstMatch
         XCTAssertTrue(reactivate.waitForExistence(timeout: 4))

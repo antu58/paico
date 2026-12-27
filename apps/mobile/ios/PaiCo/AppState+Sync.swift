@@ -645,6 +645,7 @@ extension AppState {
                 let history = previous[id]?.history
                 if next[i].is_main == false, next[i].topic_status == nil {
                     next[i].topic_status = previous[id]?.topic_status
+                    if next[i].archived { next[i].topic_status = "archived" }
                 }
                 var messages = next[i].messages.mergingResources(from: history?.messages ?? [])
                 // A delayed snapshot cannot reopen a settled split.

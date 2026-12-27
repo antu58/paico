@@ -581,6 +581,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val selected = book.sessions.find { it.id == selection.conversation }
         book = book.copy(sessions = updated)
         if (updated.any { it.archivedSince(selected) }) selectBot(selection.bot)
+        topics.reconcile(emptySet())
         if (selection.conversation.isBlank()) topics.main(selection.bot)?.let { updateSelection(Selection(it.botId, it.id)) }
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
     }

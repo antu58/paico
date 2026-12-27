@@ -39,7 +39,7 @@ internal class TopicDirectory(private val model: AppModel) {
         val bot = target.bot
         if (bot.isBlank()) return
         val id = target.conversation.takeIf { it.isNotBlank() && sessions[it]?.isMain != true }
-        tabs[bot] = (tabs[bot] ?: TopicTabs()).visit(id, list(bot)?.ids)
+        tabs[bot] = (tabs[bot] ?: TopicTabs()).visit(id, rows(bot).map { it.id }.takeIf { list(bot) != null })
     }
 
     fun visible(target: Selection): SessionTabs {
@@ -75,7 +75,8 @@ internal class TopicDirectory(private val model: AppModel) {
         }
         tabs.toMap().forEach { (bot, state) ->
             val ids = state.open.filterTo(mutableSetOf()) { id ->
-                sessions[id]?.let { it.botId == bot && it.deletingAt.isEmpty() && it.isMain != true } == true
+                sessions[id]?.let { it.botId == bot && it.deletingAt.isEmpty() && it.isMain != true &&
+                    (it.topicStatus != "archived" || model.selection.conversation == id) } == true
             }
             if (ids.size < state.open.size) tabs[bot] = state.retain(ids)
         }
