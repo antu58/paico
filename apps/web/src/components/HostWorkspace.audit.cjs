@@ -39,6 +39,7 @@ function switchTo(key,guide=false){
   if(key==="first")state.nodes=[{...v.node.body,host_bot_ids:[]}];
   if(key==="managed")state.nodes[0].owned=true;
   if(state.onboarding.first_bot_id)state.sessions=[{id:session,bot_id:bot,title:"Weekly notes",status:"idle",
+    is_main:true,topic_status:null,user_id:account.user_id,
     updated_at:new Date().toISOString(),last_message_at:new Date().toISOString(),unread_count:0,messages:[]}];
 }
 function frame(type) {
@@ -989,10 +990,12 @@ async function audit(origin,electron) {
         if(electron)await page.addInitScript(rows=>{window.catalog=rows;},desk.agent_probes);
         state.sessions[0].messages=[{id:"2".repeat(32),role:"assistant",content:en?"Ready to review":"请查阅本周笔记",created_at:new Date().toISOString()}];
         await go(en);
+        if(width<768)await page.locator(".sidebar-pai-main").first().click();
         const draft=page.locator(".chat-area textarea").last();
         await draft.fill("draft 844");
         await stress(label+"-chat",[".app-shell",".assistant-message",".chat-area textarea",".send-button:enabled"]);
         assert.equal(await draft.inputValue(),"draft 844");
+        if(width<768)await page.locator(".mobile-list-button").click();
         await button(en?"Devices":"设备").click();
         if(managed)await visible(extension.banner);
         if(width<768 && managed)await stress(label+"-banner",[".device-node-card",extension.banner]);
@@ -1022,7 +1025,7 @@ async function audit(origin,electron) {
           await page.locator(".device-node-card").filter({hasText:en?extension.en:extension.zh}).first().click();
           const add=page.locator(".device-secrets .node-add-agent");
           await add.waitFor();
-          assert.equal(await add.innerText(),en?"Add":"添加");
+          assert.equal(await add.getAttribute("aria-label"),en?"Add environment variable":"添加环境变量");
           await stress(label+"-space",[".storage-meter",".storage-bar",".storage-legend",".device-models .model-row",
             ".device-secrets .node-add-agent",".device-secrets .agent-help"]);
           await add.click();
@@ -1045,7 +1048,6 @@ async function audit(origin,electron) {
         else await page.setViewportSize({width,height:844});
         switchTo("complete");
         patches=[];
-        Object.assign(state.sessions[0],{is_main:true,topic_status:null,user_id:account.user_id});
         const node=state.nodes[0],pai=state.bots[0],prefix=[managed?"managed":"physical",electron?"desktop":"web",en?"en":"zh"].join("-");
         if(managed){
           Object.assign(node,{device_type:"cloud",is_cloud_pc:true,managed_models:true,default_chat_engine:"managed"});
