@@ -1827,9 +1827,8 @@ describe("session close and history", () => {
     await menu("Dev recent");
     await click(document.querySelectorAll<HTMLButtonElement>(".agent-menu .edit-title-action")[1]);
     await settle();
-    expect(selected()).toBe("Dev recent");
-    expect(host.querySelector(".composer, .composer-wrap")).toBeNull();
-    expect(host.querySelector(".topic-archived")).not.toBeNull();
+    expect(selected()).toBe("Dev main");
+    expect(input().value).not.toBe("Topic draft");
     expect(history("Dev recent")).toBeNull();
     expect(findSession("开发派派","Dev recent")).toBeUndefined();
     expect(findSession("开发派派","Dev running")).toBeTruthy();
@@ -1842,6 +1841,7 @@ describe("session close and history", () => {
     await openHistory();
     await filter(true);
     await click(history("Dev recent"));
+    expect(host.querySelector(".topic-archived")).not.toBeNull();
     expect(input()).toBeNull();
     await menu("Dev recent");
     expect(document.querySelector(".agent-menu .danger, .agent-menu .lucide-pencil")).toBeNull();

@@ -80,7 +80,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
 		}
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
-		if tool != "create_pai" { // Pai creation consumes approval in its insert transaction.
+		if tool != "create_pai" && tool != "manage_topics" { // These actions consume their own approval under the user lock.
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
 			if tool != "trigger_update" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
 				resolveActionTarget(ctx, a.db, call, i)
@@ -106,7 +106,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "wait_once", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -166,6 +166,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "read_context":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.readContext(ctx, call, i))
+		return
+	case "manage_topics":
+		require(modelAction, 403, topicDenied)
+		taskResult(200, a.manageTopics(ctx, call, r, envelope, i))
 		return
 	case "suggest_topic_split", "list_topics", "read_topic", "send_topic":
 		require(modelAction, 403, topicDenied)

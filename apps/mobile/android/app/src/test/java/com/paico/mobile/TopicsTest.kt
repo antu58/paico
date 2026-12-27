@@ -13,6 +13,14 @@ class TopicsTest {
     private fun card(state: String) = json("id" to "p", "role" to "assistant", "content" to "fallback",
         "topic_split" to split(state, "t".takeIf { state == "accepted" }))
 
+    @Test fun archiveTransitionKeepsExplicitHistoryVisits() {
+        val archived = topic.copy(topicStatus = "archived")
+        assertTrue(archived.archivedSince(topic))
+        assertFalse(archived.archivedSince(archived))
+        assertFalse(topic.archivedSince(archived))
+        assertFalse(archived.archivedSince(topic.copy(id = "other")))
+    }
+
     @Test fun tabsOnlySeedOnceAndCloseInVisitOrder() {
         val recent = (1..5).map { "t$it" }
         val tabs = TopicTabs().visit(null, recent)

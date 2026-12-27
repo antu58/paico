@@ -16,7 +16,7 @@ type approvalWaiter struct {
 	answer chan string
 }
 
-func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input) {
+func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input, preview ...string) {
 	require(call.pass().execute, 403, "owner turn required")
 	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary", "host_node_id")
 	require(i["host_node_id"] == nil || call.host != nil, 400, "unexpected host")
@@ -32,6 +32,10 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 	spec, known := actionCatalog[action]
 	if action != "connectors.send" {
 		require(i["connector_id"] == nil && i["session_id"] == nil, 400, "unexpected destination")
+	}
+	if action == "topics.manage" {
+		require(target == "skiff" && len(preview) == 2, 403, "topic preview required")
+		spec.Label, spec.LabelEN = preview[0], preview[1]
 	}
 	pai := action == "pais.create"
 	if !pai {

@@ -45,7 +45,7 @@ internal class TopicDirectory(private val model: AppModel) {
     fun visible(target: Selection): SessionTabs {
         val bot = target.bot
         val rows = tabs[bot]?.open.orEmpty().mapNotNull { id ->
-            sessions[id]?.takeIf { it.botId == bot && it.isMain != true && it.deletingAt.isEmpty() &&
+            sessions[id]?.takeIf { (it.topicStatus != "archived" || id == target.conversation) && it.botId == bot && it.isMain != true && it.deletingAt.isEmpty() &&
                 (it.userId.isEmpty() || it.userId == model.workspaceAccount?.user_id) }
         }
         return (listOfNotNull(main(bot)) + rows).asTabs(target)
@@ -268,7 +268,7 @@ internal class TopicDirectory(private val model: AppModel) {
         }
         try {
             val target = find(repo, account.user_id, row.botId, row.id, statuses) {
-                current(repo, account, row.botId) && model.selection.conversation == row.id &&
+                stamp == revision(row.botId) && current(repo, account, row.botId) && model.selection.conversation == row.id &&
                     sessions[row.id]?.topicStatus == row.topicStatus
             }
             if (target != null) model.mergeTopics(listOf(target))
