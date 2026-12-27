@@ -104,10 +104,10 @@ export function DraftAttachments({drafts,api,disabled,remove,lang="zh",children}
   return <div className="draft-attachments" aria-label={zh?"待发送附件":"Attachments to send"}>{drafts.map(draft=>{
     const image=!draft.attachment?.deleting&&(draft.attachment?.kind==="image"||(!draft.attachment&&draft.file&&imageMimeTypes.has(draft.file.type)));
     const pending=(!draft.attachment&&!draft.retry)||draft.removing;
-    return <div className="draft-attachment" key={draft.key}>
+    return <div className={image?"draft-attachment draft-image":"draft-attachment"} key={draft.key}>
       {image?<AttachmentImage attachment={draft.attachment} file={draft.file} api={api} compact/>:draft.filename.endsWith(".txt")&&(draft.file||draft.attachment)?
         <TextDraftIcon file={draft.file} api={api} id={draft.attachment?.id} name={draft.filename} zh={zh}/>:<span className="draft-file-icon"><FileText size={20}/></span>}
-      <span className="attachment-file-details"><strong><Filename name={draft.filename}/></strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.retry&&(zh?"失败 · ":"Failed · ")}{draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>
+      {!image&&<span className="attachment-file-details"><strong><Filename name={draft.filename}/></strong><small>{pending&&<LoaderCircle className="attachment-spinner" size={12} aria-label={draft.removing?(zh?"正在取消":"Canceling"):(zh?"正在上传":"Uploading")}/>} {draft.retry&&(zh?"失败 · ":"Failed · ")}{draft.attachment?.deleting?(zh?"等待删除":"Pending removal"):formatStorage(draft.size_bytes)}</small></span>}
       {draft.retry&&<button type="button" className="icon-button" disabled={disabled} aria-label={(zh?"重试上传 ":"Retry upload ")+draft.filename} onClick={()=>void draft.retry?.()}><RefreshCw size={16}/></button>}
       <button type="button" className="icon-button draft-attachment-remove" title={zh?"移除附件":"Remove attachment"} aria-label={`${zh?"移除附件":"Remove attachment"} ${draft.filename}`} disabled={disabled||draft.removing} onClick={()=>remove(draft)}><X size={15}/></button>
     </div>;

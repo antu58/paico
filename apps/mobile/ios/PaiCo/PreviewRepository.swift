@@ -875,6 +875,9 @@ final class PreviewRepository: WorkspaceRepository {
     #if DEBUG
     private func previewGrowingReply(_ state: AppState, sessionID: String, botID: String, turn: String) -> Task<Void, Never> {
         Task { [weak state, weak self] in
+            if ProcessInfo.processInfo.arguments.contains("--preview-stream-images") {
+                do { try await Task.sleep(for: .seconds(7)) } catch { return }
+            }
             var body = "### Release notes"
             for token in 1...900 {
                 do { try await Task.sleep(for: .milliseconds(80)) } catch { return }

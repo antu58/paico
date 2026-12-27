@@ -99,7 +99,7 @@ struct HostInformation: View {
                 let scope = hosts.configuration(id, display: true)
                 if node.hasModelSettings || pai.chat_model?.selection != nil || (pai.effective_chat_model != nil && node.readyChatProbes.isEmpty) {
                     ModelSettingRow(host: node, target: .pai(id))
-                } else if scope != nil || pai.effective_chat_model != nil || (node.showModelAgent && pai.effective_chat != nil) {
+                } else if scope != nil || pai.effective_chat_model != nil || (node.usesLocalEngine && pai.effective_chat != nil) {
                     let legacy = pai.effective_chat_model == nil ? pai.effective_chat : nil
                     let value = pai.effective_chat_model?.selection ?? legacy.map {
                         ModelSelection(provider: "", model: $0.model ?? "", thinking: $0.thinking, engine: $0.engine)

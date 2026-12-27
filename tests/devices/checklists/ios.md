@@ -7,7 +7,7 @@
 - [自动] `PaiCoTests/ModelSettingsTests/testModelRegistration` 在隔离传输下仅本人在线实体设备同时声明 configure_agents 与 register_models 时开放。已启用引擎下可手填渠道键和模型 ID，重命名仅限 custom_provider 为真。渠道键和模型 ID 按 ValidAgentModelID 接受下划线开头、内部加号和 @，最多 200 个字符。拒绝连续两点、URL、盘符路径和绝对路径，渠道键另禁斜杠。无匹配目录时 PUT 只带引擎、来源、公开名称与模型，已知只带可用档位。核对 200 回执身份与能力；拒绝无权、陈旧、云端、内置来源改名、无效公开名和错配回执。七类错误均本地化且无后台原文，不改默认模型。
 - [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 核对中英深浅两端的模型登记表单，公开名称和模型字段输入后仍有标签，摘要和菜单的快速闪电在深浅背景均保持亮黄，标准无闪电，登记已知无能力模型时保留只读关闭和标准；失败提示不带后台原文、输入仍在、保存按钮不会重复提交。
 - [自动] `PaiCoTests/ModelSettingsTests/testServiceMarks` 核对引擎、厂商和模型分别取标，未知及自定义来源不借用品牌，custom_provider 为真时即使来源键是 openai 也不显示品牌，彩色资源不走模板。
-- [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 和 `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 在 iPhone 与 iPad 逐图核对中英深浅的管理智能体、登录面板、默认对话与执行，实体首层渠道以 Codex 图标配 OpenAI 或飞天橙子、Pi 图标配 OpenAI 并列可选。无独立引擎层、引擎文字或并排厂商图标。切渠道后仅列该来源模型，清空原档位；授权和保存按钮可达。
+- [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 和 `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 在 iPhone 与 iPad 逐图核对中英深浅的管理智能体、登录面板、默认对话与执行，首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 - [自动] `PaiCoTests/HostWorkspaceTests/testNodeProgressKeepsDisplayWithoutReusingGrants` 与 `ModelSettingsTests/testDeviceModelsSurviveSiblingChangeWithoutReusingAuthorization` 验证进度刷新不闪确认中、同号他机上下线不撤销当前授权。
 - [自动] `PaiCoTests/DeviceSecretsTests/testSecureFieldAndRevocation` 与 `DeviceStorageTests/testConfirmedReadingDuringUpdates` 验证密钥输入框保持与失权清场、存储分盘读数稳定。
 - [实拍复核] `PaiCoUITests/DeviceSecretsUITests/testDeviceSecrets` 与 `DeviceToolsUITests/testManagedAgentMenu`、`testManagedLogin` 在 iPhone 与 iPad 核对密钥单行添加、智能体菜单与登录状态。

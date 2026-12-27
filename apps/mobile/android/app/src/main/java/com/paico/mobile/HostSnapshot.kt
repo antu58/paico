@@ -168,7 +168,7 @@ internal fun JsonObject.modelOption() = ModelOption(text("provider"), optional("
     allows("custom_provider"), get("permissions")?.asJsonArray?.map {
         val mode = it.asJsonObject
         PermissionMode(mode.text("key"), mode.text("label"), mode.text("label_en"), mode.allows("default"))
-    }.orEmpty())
+    }.orEmpty(), optional("agent"))
 
 internal fun JsonObject.catalog(): List<ModelOption>? =
     get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { it.asJsonObject.modelOption() }

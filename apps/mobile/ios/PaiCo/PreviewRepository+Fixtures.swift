@@ -915,6 +915,23 @@ extension PreviewRepository {
             let sections = Array(repeating: content, count: 1 + index % 5)
             session.messages.append(.init(id: "resize-history-\(index)", user: false, content: sections.joined(separator: "\n\n")))
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-stream-images") {
+            let size = CGSize(width: 240, height: 320)
+            for index in 1...3 {
+                var request = ChatMessage(user: true, content: "Review image set \(index)")
+                request.attachments = (1...2).map { number in
+                    let id = "review-\(index)-\(number)"
+                    let data = UIGraphicsImageRenderer(size: size).pngData { context in
+                        (number == 1 ? UIColor.systemTeal : .systemIndigo).setFill()
+                        context.fill(CGRect(origin: .zero, size: size))
+                    }
+                    previewAttachmentBytes[id] = data
+                    return Attachment(id: id, filename: id + ".png", mime_type: "image/png",
+                                      size_bytes: Int64(data.count), kind: "image", content_url: "")
+                }
+                session.messages.append(request)
+            }
+        }
         state.conversations.upsert(session)
     }
     #endif

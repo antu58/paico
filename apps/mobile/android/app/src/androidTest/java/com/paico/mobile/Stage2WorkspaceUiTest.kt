@@ -100,8 +100,8 @@ class Stage2WorkspaceUiTest {
 
     @Test fun pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace() {
         val model = openPreview()
-        compose.runOnIdle { model.openNewConversation("bot-3") }
-        ready(model) { model.selection.bot == "bot-3" && model.selection.conversation.isNotBlank() }
+        compose.runOnIdle { model.openChat("bot-3", "s-audit-markdown") }
+        ready(model) { model.selection.bot == "bot-3" && model.selection.conversation == "s-audit-markdown" }
         compose.onNodeWithContentDescription("Add attachments").assertIsDisplayed().performClick()
         compose.onNodeWithText("Photo library").assertIsDisplayed()
         compose.onNodeWithText("Take photo").assertIsDisplayed()
@@ -138,11 +138,22 @@ class Stage2WorkspaceUiTest {
             ready(model) { model.book.sessions.single { it.id == session }.messages.any { it.attachments.isNotEmpty() } }
             compose.onNodeWithContentDescription("Preview image photo.png").assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription("Close image").assertIsDisplayed().performClick()
-            compose.openChatHistory()
-            compose.onNodeWithTag("session-actions-$session").performScrollTo().performClick()
-            compose.onNodeWithTag("session-delete-$session").performClick()
-            compose.onNodeWithText("Conversation attachments will also be deleted.", substring = true).assertIsDisplayed()
-            compose.onNodeWithText("Delete").performClick()
+            for (batch in 1..2) {
+                val photos = (1..3).map { jpeg.copyTo(File(folder, "batch-$batch-$it.png")) }
+                compose.runOnIdle { model.addAttachments(photos.map(::uri)) }
+                ready(model) { model.drafts(session).size == 3 && model.drafts(session).all { it.attachment != null } }
+                compose.onNodeWithText(photos[1].name).assertDoesNotExist()
+                captureUxScreenshot("draft-$batch")
+                compose.onNodeWithContentDescription("Remove attachment " + photos[1].name).performClick()
+                ready(model) { model.drafts(session).size == 2 }
+                compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
+                ready(model) { model.book.sessions.single { it.id == session }.messages.count { it.attachments.size == 2 } == batch }
+                compose.onNodeWithTag("chat-history").performTouchInput { swipeUp() }
+                compose.onNodeWithContentDescription("Preview image " + photos.last().name).assertIsDisplayed()
+                captureUxScreenshot("sent-$batch")
+            }
+            // Topic menus now archive. Exercise attachment cleanup through the preview repository.
+            compose.runOnIdle { model.deleteConversation(session) }
             ready(model) { model.book.sessions.none { it.id == session } }
             assertTrue(model.drafts(session).isEmpty())
         } finally { folder.deleteRecursively() }

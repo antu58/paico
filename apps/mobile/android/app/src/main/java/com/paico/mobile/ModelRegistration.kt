@@ -89,9 +89,19 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
             Text(title, style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModelField(t("渠道", "Channel"), "channel", channel, channels.map { it.source } + engines.map { "" to it },
-                    null, !busy, { key -> channels.find { it.source == key }?.vendor ?: t("新渠道", "New channel") },
-                    mark = { it.second?.let(::engineMark) }, description = { agentLabel(it.second) }) { key ->
+                ModelField(t("智能体", "Agent"), "agent", draft.engine, engines, null, !busy,
+                    { agentLabel(it) ?: it }, mark = ::engineMark) { engine ->
+                    if (draft.engine != engine) {
+                        channel = null
+                        draft = ModelSelection("", "", engine = engine)
+                        name = ""
+                        manual = false
+                        error = null
+                    }
+                }
+                if (draft.engine != null) ModelField(t("来源", "Source"), "channel", channel,
+                    channels.filter { it.engine == draft.engine }.map { it.source } + listOf("" to draft.engine),
+                    null, !busy, { key -> channels.find { it.source == key }?.vendor ?: t("新渠道", "New channel") }) { key ->
                     channel = key
                     draft = ModelSelection(key.first, "", engine = key.second)
                     name = channels.find { it.source == key }?.vendor.orEmpty()

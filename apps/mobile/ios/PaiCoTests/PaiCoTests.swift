@@ -1185,6 +1185,27 @@ final class ChatTimelineFollowTests: XCTestCase {
         XCTAssertFalse(outside(0, height: 0))
     }
 
+    func testBottomOffsetCorrectionWithoutSizeChange() {
+        var follow = ChatTimelineFollow()
+        _ = follow.update(layout(viewport: 500, height: 2800, bottom: 500))
+        XCTAssertTrue(follow.update(layout(viewport: 500, height: 2800, bottom: 596)))
+        follow.beginUserScroll()
+        XCTAssertFalse(follow.update(layout(viewport: 500, height: 2800, bottom: 780)))
+        follow.endUserScroll()
+        XCTAssertFalse(follow.update(layout(viewport: 500, height: 2800, bottom: 820)))
+    }
+
+    func testReleaseNearBottomAfterImageReflow() {
+        var follow = ChatTimelineFollow()
+        _ = follow.update(layout(viewport: 500, height: 2800, bottom: 500))
+        follow.beginUserScroll()
+        XCTAssertFalse(follow.update(layout(viewport: 500, height: 2880, bottom: 550)))
+        XCTAssertTrue(follow.endUserScroll())
+        XCTAssertFalse(follow.endUserScroll())
+        follow.beginUserScroll()
+        XCTAssertFalse(follow.endUserScroll(legacyMomentum: true))
+    }
+
     func testKeyboardResizeAndStreamingGrowWithoutUnpinningBottom() {
         var follow = ChatTimelineFollow()
         XCTAssertFalse(follow.update(layout(viewport: 680, height: 160, bottom: 160)), "Short history stays at the top")

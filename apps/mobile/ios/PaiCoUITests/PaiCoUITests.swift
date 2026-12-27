@@ -774,6 +774,43 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testConsecutiveImageSends() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-upload-fixture", "--preview-image-batches", "--preview-en", phone ? "--preview-light" : "--preview-dark"]
+        app.launch()
+        defer { app.terminate() }
+        if phone {
+            let row = app.buttons["skiff-member-row-preview-bot"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+        }
+        let add = app.buttons["skiff-composer-attachments"]
+        let history = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let send = app.buttons["skiff-send-message"]
+        for batch in 1...2 {
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            add.tap()
+            app.buttons["Choose files"].tap()
+            let remove = app.buttons["Remove attachment Batch-\(batch)-2.png"]
+            XCTAssertTrue(remove.waitForExistence(timeout: 6))
+            screenshot("Draft images \(batch)")
+            remove.tap()
+            XCTAssertTrue(remove.waitForNonExistence(timeout: 4))
+            XCTAssertTrue(send.waitForExistence(timeout: 5))
+            send.tap()
+            let image = history.images["Batch-\(batch)-3.png"].firstMatch
+            XCTAssertTrue(image.waitForExistence(timeout: 6))
+            screenshot("Sent images \(batch)")
+            history.swipeUp()
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                image.exists && history.frame.intersects(image.frame)
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 4), .completed)
+        }
+    }
+
     @MainActor func testLongPaste() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -3791,15 +3828,25 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
     }
 
+    @MainActor func testImageStreamBottom() { checkGrowingTranscript(images: true) }
+
+    @MainActor func testLargeImageStreamBottom() { checkGrowingTranscript(images: true, large: true) }
+
     @MainActor func testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown() {
+        checkGrowingTranscript(images: false)
+    }
+
+    @MainActor private func checkGrowingTranscript(images: Bool, large: Bool = false) {
         continueAfterFailure = false
         let app = XCUIApplication()
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         let original = XCUIDevice.shared.orientation
         if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
         defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = original } }
-        let theme = phone ? "light" : "dark"
+        let theme = phone != large ? "light" : "dark"
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-stream-resize", "--preview-en", "--preview-" + theme]
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+        if images { app.launchArguments.append("--preview-stream-images") }
         app.launch()
         let conversation = app.buttons["skiff-sidebar-session-preview-stream-resize"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 12))
@@ -3815,6 +3862,7 @@ final class PaiCoUITests: XCTestCase {
             guard element.exists else { return false }
             let frame = element.frame
             let visibleFrame = history.frame.intersection(app.frame)
+            if images && frame.maxY + 24 > min(visibleFrame.maxY, composer.frame.minY) { return false }
             return !frame.isEmpty && visibleFrame.insetBy(dx: -2, dy: -2).contains(frame)
         }
         func tailNumber() -> Int? {
@@ -3826,10 +3874,19 @@ final class PaiCoUITests: XCTestCase {
             return XCTWaiter.wait(for: [condition], timeout: seconds) == .completed
         }
 
+        if images {
+            XCTAssertTrue(history.images["review-3-2.png"].firstMatch.waitForExistence(timeout: 5))
+        }
         screenshot("Long history")
         composer.tap(); composer.typeText("Check the release")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         app.buttons["skiff-send-message"].tap()
+        if images {
+            let thinking = history.descendants(matching: .any)["skiff-chat-thinking"].firstMatch
+            history.swipeUp()
+            XCTAssertTrue(wait(4) { visible(thinking) })
+            screenshot("Image thinking")
+        }
         screenshot("Send")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch.waitForExistence(timeout: 5))
         screenshot("Running")
@@ -3847,7 +3904,7 @@ final class PaiCoUITests: XCTestCase {
 
         let checkpoints = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "History checkpoint "))
         var earlier: XCUIElement?
-        for _ in 0..<5 {
+        for _ in 0..<(images ? 10 : 5) {
             history.swipeDown(velocity: .fast)
             earlier = checkpoints.allElementsBoundByIndex.first(where: visible)
             if earlier != nil { break }
@@ -3862,7 +3919,7 @@ final class PaiCoUITests: XCTestCase {
         screenshot("Reading history during stream " + theme)
 
         var resumed: Int?
-        for _ in 0..<7 {
+        for _ in 0..<(images ? 14 : 7) {
             if let number = tailNumber() { resumed = number; break }
             history.swipeUp(velocity: .fast)
         }

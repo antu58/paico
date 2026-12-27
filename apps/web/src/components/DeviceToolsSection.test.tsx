@@ -148,7 +148,7 @@ it("adds a missing CLI, keeps the picker stable across refreshes and removes the
   const client=createPreviewApi(localStorage,0);
   const node=(await client.load()).nodes.find(n=>n.node_id==="node-linux")!;
   await act(async()=>root.render(<DeviceToolsSection node={{...node,online:true}} client={client} lang="zh"/>));
-  expect(host.textContent).toContain("暂无第三方工具");
+  expect(host.querySelector(".section-empty")).toBeNull();
   expect(host.textContent).not.toContain("GitHub");
   expect(host.querySelector(".device-tool button")).toBeNull();
   expect(host.querySelector('[aria-label="第三方工具使用说明"]')).not.toBeNull();
@@ -163,7 +163,7 @@ it("adds a missing CLI, keeps the picker stable across refreshes and removes the
   await click(".tool-more");
   await click(".agent-menu .danger");
   await click("dialog .danger");
-  expect(host.textContent).toContain("暂无第三方工具");
+  expect(host.querySelector(".section-empty")).toBeNull();
   expect(host.textContent).not.toContain("GitHub");
 });
 

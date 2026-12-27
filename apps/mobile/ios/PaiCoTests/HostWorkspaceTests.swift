@@ -1349,7 +1349,7 @@ extension HostWorkspaceTests {
             func option(_ agent: String, _ provider: String, _ name: String, _ model: String) -> [String: Any] {
                 var row: [String: Any] = ["provider": provider, "provider_label": name, "model": model, "model_label": "",
                     "thinking_levels": ["high"], "speed_levels": ["standard", "fast"], "supports_chat": true, "supports_worker": true]
-                if kind != "cloud" { row["engine"] = agent }
+                row[kind == "cloud" ? "agent" : "engine"] = agent
                 return row
             }
             let sol = option("codex", "custom", label, "gpt-6.3-sol")
@@ -1374,11 +1374,11 @@ extension HostWorkspaceTests {
         }
         func summary(_ context: ModelContext) throws -> String {
             let value = try XCTUnwrap(context.initial)
-            return value.summary(context.option(value), p, showAgent: context.showAgent)
+            return value.summary(context.option(value), p, showSource: context.ambiguous)
         }
         let desktop = try await load("desktop")
-        XCTAssertEqual(try summary(desktop), "Codex · 飞天橙子 · gpt-6.3-sol · 高 · 快速")
-        XCTAssertEqual(try summary(XCTUnwrap(hosts.modelContext("desk", .worker))), "Pi · OpenAI · gpt-6.3-astra · 高 · 标准")
+        XCTAssertEqual(try summary(desktop), "Codex · gpt-6.3-sol · 飞天橙子 · 高 · 快速")
+        XCTAssertEqual(try summary(XCTUnwrap(hosts.modelContext("desk", .worker))), "Pi · gpt-6.3-astra · 高")
         let same = try XCTUnwrap(desktop.options).filter { $0.providerName == "OpenAI" }
         XCTAssertEqual(Set(same.map(\.source)).count, 2)
         var writes: [ModelSelection] = []
@@ -1392,31 +1392,31 @@ extension HostWorkspaceTests {
             XCTAssertEqual(writes.last, value)
             current = try await load("desktop", saved: writes.last)
             XCTAssertEqual(current.initial, value)
-            XCTAssertEqual(try summary(current), (item.engine == "codex" ? "Codex" : "Pi") + " · OpenAI · gpt-6.3-astra · 高 · 标准")
+            XCTAssertEqual(try summary(current), (item.engine == "codex" ? "Codex" : "Pi") + " · gpt-6.3-astra · 高")
         }
         let renamed = try await load("desktop", label: "新名字")
-        XCTAssertEqual(try summary(renamed), "Codex · 新名字 · gpt-6.3-sol · 高 · 快速")
+        XCTAssertEqual(try summary(renamed), "Codex · gpt-6.3-sol · 新名字 · 高 · 快速")
         XCTAssertNil(hosts.revalidated(desktop))
         let server = try await load("server", label: "custom")
-        XCTAssertEqual(try summary(server), "Codex · custom · gpt-6.3-sol · 高 · 快速")
+        XCTAssertEqual(try summary(server), "Codex · gpt-6.3-sol · custom · 高 · 快速")
         let cloud = try await load("cloud")
-        XCTAssertFalse(cloud.showAgent)
-        XCTAssertEqual(try summary(cloud), "OpenAI · gpt-6.3-astra · 高 · 快速")
+        XCTAssertEqual(cloud.option(cloud.initial)?.agentID, "pi-agent")
+        XCTAssertEqual(try summary(cloud), "Pi · gpt-6.3-astra · 高 · 快速")
         XCTAssertNotEqual(hosts.current?.nodes["desk"]?.capabilities?.configure_chat, true)
         XCTAssertNil(try XCTUnwrap(cloud.initial).engine)
         XCTAssertNil(hosts.revalidated(server))
         p.language = .en
         let noLevels = ModelOption(provider: "custom", provider_label: " ", model: "test", model_label: "Demo",
                                    thinking_levels: [], speed_levels: [], supports_chat: true, supports_worker: false, engine: nil)
-        XCTAssertEqual(noLevels.value.summary(noLevels, p), "custom · Demo · Off · Standard")
-        XCTAssertEqual(noLevels.value.summary(nil, p), "custom · test · Unknown · Standard")
+        XCTAssertEqual(noLevels.value.summary(noLevels, p), "Demo")
+        XCTAssertEqual(noLevels.value.summary(nil, p), "test")
         let unlabeled: [String: Any] = ["provider": "openai", "model": "gpt-5.4", "thinking_levels": [],
                                         "speed_levels": ["standard"], "supports_chat": true, "supports_worker": true]
         let item = try JSONDecoder().decode(ModelOption.self, from: MockProtocol.json(unlabeled))
-        XCTAssertEqual(item.value.summary(item, p), "openai · gpt-5.4 · Off · Standard")
+        XCTAssertEqual(item.value.summary(item, p), "gpt-5.4")
         var stale = item.value
         stale.speed = "fast"
-        XCTAssertEqual(stale.summary(item, p), "openai · gpt-5.4 · Off · Unavailable")
+        XCTAssertEqual(stale.summary(item, p), "gpt-5.4")
         XCTAssertFalse(stale.showsFastIcon(in: item.speed_levels))
         var page = HostExample.page()
         var host = try XCTUnwrap((page["nodes"] as? [[String: Any]])?.first)
@@ -1435,6 +1435,8 @@ extension HostWorkspaceTests {
         let effective: [String: Any] = ["engine":"codex", "provider":"custom", "provider_label":"Orange",
             "model":"gpt-6.3-sol", "model_label":"Sol", "thinking":"high", "speed":"fast", "inherited":true]
         host["effective_chat_model"] = effective
+        bot["chat_model"] = NSNull()
+        page["bots"] = [bot]
         page["nodes"] = [host]
         try await hosts.refresh { _ in MockProtocol.json(page) }
         for target in [ModelTarget.chat, pai] {
@@ -1468,7 +1470,7 @@ extension HostWorkspaceTests {
         var wire: [String: Any] = ["provider":"channel-7", "model":"gpt-6.3-sol", "engine":"codex", "inherited": true,
             "provider_label": "飞天橙子", "model_label":"Sol", "thinking":"high", "reasoning":"low", "reasoning_effort":"medium", "speed":"fast"]
         func decode() throws -> EffectiveModel { try JSONDecoder().decode(EffectiveModel.self, from: MockProtocol.json(wire)) }
-        XCTAssertEqual(try decode().label(p), "飞天橙子 · Sol · 高 · 快速")
+        XCTAssertEqual(try decode().label(p), "Codex · Sol · 快速")
         wire["speed"] = "priority"
         let legacy = try JSONDecoder().decode(ModelSelection.self, from: MockProtocol.json(wire))
         XCTAssertEqual(try decode().selection, legacy)
@@ -1486,7 +1488,7 @@ extension HostWorkspaceTests {
         XCTAssertEqual(try decode().selection.thinking, "medium")
         wire["provider_label"] = nil
         wire["model_label"] = nil
-        XCTAssertEqual(try decode().label(p), "channel-7 · gpt-6.3-sol · 中 · 快速")
+        XCTAssertEqual(try decode().label(p), "Codex · gpt-6.3-sol · 快速")
     }
 
     func testModelRegistration() async throws {
@@ -1515,8 +1517,34 @@ extension HostWorkspaceTests {
             XCTAssertNil(state.registrationContext(try XCTUnwrap(hosts.current?.nodes["desk"])))
         }
         host["capabilities"] = ["configure_agents":true, "register_models":true]
-        snapshot["nodes"] = [host]
-        state.workspace = try await HostExample.install(snapshot, on: hosts)
+        func defaultsHeight(_ kind: String) async throws -> CGFloat {
+            host["device_type"] = kind
+            snapshot["nodes"] = [host]
+            state.workspace = try await HostExample.install(snapshot, on: hosts)
+            let device = try XCTUnwrap(hosts.current?.nodes["desk"])
+            XCTAssertNotNil(state.registrationContext(device))
+            let panel = DeviceModelDefaults(host: device).environmentObject(state).environmentObject(state.preferences)
+            let view = UIHostingController(rootView: panel)
+            let size = view.sizeThatFits(in: CGSize(width: 360, height: 500))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = view
+            window.frame = CGRect(x: 0, y: 0, width: size.width, height: size.height + 140)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let shot = XCTAttachment(image: image)
+            shot.name = kind + "-model-defaults"
+            shot.lifetime = .keepAlways
+            add(shot)
+            return size.height
+        }
+        let serverHeight = try await defaultsHeight("server")
+        let desktopHeight = try await defaultsHeight("desktop")
+        XCTAssertGreaterThan(serverHeight, 80)
+        XCTAssertEqual(desktopHeight - serverHeight, 44, accuracy: 1)
         // Keep the refresh queued so it cannot race with the PUT transport assertion.
         state.scene.active = false
         let original = try XCTUnwrap(hosts.current?.nodes["desk"])

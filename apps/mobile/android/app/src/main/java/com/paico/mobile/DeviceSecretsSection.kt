@@ -122,8 +122,7 @@ private fun SecretList(model: AppModel, node: Node, sync: HostSync, auth: AuthCl
     SecretHeading(model, node) {
         val label = model.t("添加环境变量", "Add environment variable")
         val add = { if (current()) editor = SecretEdit() }
-        if (rows.isEmpty() && enabled) MemberAddButton(model, label, "secret-add", status = null, onClick = add)
-        else DeviceAddAction(label, "secret-add", enabled, add)
+        DeviceAddAction(label, "secret-add", enabled, add)
     }
     if (state == SecretState.Saving) LinearProgressBar()
     rows.forEach { row ->

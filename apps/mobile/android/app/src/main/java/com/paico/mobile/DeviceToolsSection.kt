@@ -46,7 +46,6 @@ internal fun DeviceToolsSection(model: AppModel, node: Node) {
                 if (node.tools.any { it.manageable }) DeviceAddAction(addLabel, "device-tool-add", enabled) { picker = true }
             }
         }
-        if (added.isEmpty()) DeviceEmptyRow(model.t("暂无第三方工具", "No third-party tools"), Modifier.testTag("device-tools-empty"))
         added.forEach { tool ->
             HorizontalDivider(Modifier.padding(end = 14.dp), color = linear.hairline)
             Row(Modifier.fillMaxWidth().padding(end = 12.dp, top = 6.dp, bottom = 6.dp),

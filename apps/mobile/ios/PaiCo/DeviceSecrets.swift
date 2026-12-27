@@ -67,7 +67,7 @@ struct DeviceSecret: Decodable, Equatable {
     }
 
     var enabled: Bool { access == .live && task == nil && rows != nil }
-    var showsAddLabel: Bool { rows?.isEmpty == true && showsActions && failure == nil }
+
     var showsActions: Bool { enabled || (access == .pending && task == nil && rows != nil && state.hosts?.deviceDisplay != nil) }
 
     func clear() {
@@ -196,8 +196,7 @@ struct DeviceSecretsContent: View {
                     if model.task != nil { ProgressView().controlSize(.small) }
                     else {
                         Button { if model.enabled { model.edit = .init(row: nil) } } label: {
-                            if model.showsAddLabel { MemberAddLabel() }
-                            else { DeviceAddIcon() }
+                            DeviceAddIcon()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))

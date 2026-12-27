@@ -400,7 +400,7 @@ struct ModelRegistration: Equatable {
 extension AppState {
     func registrationContext(_ host: HostDevice) -> ModelRegistration? {
         guard let hosts, let owner = hosts.account, session?.origin == owner.origin, workspace.account?.user_id == owner.userID,
-              !pushSigningOut, host.owned == true, host.showModelAgent, host.online,
+              !pushSigningOut, host.owned == true, host.usesLocalEngine, host.online,
               host.capabilities?.configure_agents == true, host.capabilities?.register_models == true,
               hosts.current?.nodes[host.node_id] == host, host.agents?.contains(where: \.enabled) == true else { return nil }
         return ModelRegistration(host: host, owner: owner, generation: hosts.lease(host.node_id))

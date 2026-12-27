@@ -109,8 +109,8 @@ func TestHostModelFirstLoginLogout(t *testing.T) {
 	p, q := on("codex", "first"), on("claude", "sonnet")
 	check("first", p)
 	check("first", p, q)
-	check("sonnet", off, q)
-	check("", off)
+	check("first", off, q)
+	check("first", off)
 	check("first", p)
 }
 
@@ -198,6 +198,7 @@ func TestHostModelSelection(t *testing.T) {
 	if a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
 		t.Fatal("legacy edit relaxed permission")
 	}
+	patch(`{"default_worker_model":`+chat+`}`, 409)
 	f.patchSelection("desk", bot, `{"chat_model":`+guarded+`}`, 400)
 	check("pi-agent", "standard", "high")
 	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
@@ -223,20 +224,17 @@ func TestHostModelSelection(t *testing.T) {
 	row = platformObject(t, f.call(p.Subject, "GET", "/nodes/desk", "getNode", ""))
 	for _, key := range []string{"default_chat_model", "default_worker_model"} {
 		m := row[key].(map[string]any)
-		if m["engine"] == "codex" || m["provider"] != "openai" || m["reasoning"] != "high" || m["speed"] != "standard" {
-			t.Fatal("fallback", key, m)
+		if m["engine"] != "codex" || m["provider"] != "openai" || m["speed"] != "fast" {
+			t.Fatal("changed disabled source", key, m)
 		}
 	}
 	b := a.hostBot(ctx, a.db, p, bot)
-	if b["inherited"] != true || b["effective_chat"].(hostChat).Engine == "codex" {
-		t.Fatal("stale override")
+	if b["inherited"] == true || b["effective_chat"] != nil {
+		t.Fatal("stale override inherited another account")
 	}
 	x, _ := a.turnRoute(ctx, a.db, &foregroundJob{p: p, bot: bot, session: id()})
-	if x == nil || x.contextWindow != windows[x.offer.Engine] || x.offer.Engine == "codex" || x.offer.Model != "same" || x.offer.Speed != "standard" {
-		t.Fatal("invalid fallback wire selection")
-	}
-	if !exists(ctx, a.db, `SELECT FROM agent_nodes WHERE id='desk' AND default_worker_model->>'speed'='standard' AND default_chat_model->>'reasoning'='high'`) {
-		t.Fatal("incomplete persisted choice")
+	if x != nil {
+		t.Fatal("dispatched with a disabled source")
 	}
 }
 
@@ -308,5 +306,17 @@ func TestModelSpeedMigration(t *testing.T) {
 		if c.Speed != "fast" {
 			t.Error("legacy write", c.Speed)
 		}
+	}
+}
+
+func TestExplicitSourceUnavailable(t *testing.T) {
+	old := &protocol.ModelSelection{Engine: "codex", Provider: "removed", Model: "same"}
+	h := hostSnapshot{}
+	h.DefaultChatModel = &protocol.ModelSelection{Engine: "codex", Provider: "other", Model: "same"}
+	if got := h.resolveDefault(old, true); got == nil || *got != *old {
+		t.Error("lost explicit device source")
+	}
+	if got, status := h.effective(hostChat{ModelSelection: *old}); status == "ready" || got.Provider != old.Provider {
+		t.Error("silently changed bot source")
 	}
 }

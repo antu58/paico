@@ -62,6 +62,7 @@ function chat(value: unknown) {
 }
 export type ModelSelection = {provider:string; model:string; engine?:string; thinking?:string; speed?:string; permission?:string};
 export type ModelOption = ModelSelection & {
+  agent?:string;
   permissions?:{key:string;label:string;label_en:string;default?:boolean}[];
   provider_label:string; model_label:string; custom_provider?:boolean; thinking_levels:string[]; speed_levels:string[];
   supports_chat:boolean; supports_worker:boolean;
@@ -84,7 +85,7 @@ export function selection(value:unknown) {
 }
 export function modelOption(value:unknown):ModelOption {
   const m=row(value);
-  return {...modelFields(m),provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
+  return {...modelFields(m),...(!!m.agent && {agent:required(m.agent)}),provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
     ...(m.custom_provider===true && {custom_provider:true}),
     ...(!!m.permissions && {permissions:list(m.permissions,v=>{
       const p=row(v);

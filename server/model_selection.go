@@ -164,8 +164,8 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 				Speed:    protocol.ModelSpeed(speed)}
 		}
 	}
-	if old != nil && old.Permission != "" {
-		// Never replace an explicit policy with an unrestricted fallback.
+	if old != nil && (old.Provider != "" || old.Permission != "") {
+		// A missing account or permission is not consent to switch routes.
 		if score != 8 {
 			return old
 		}
@@ -267,7 +267,10 @@ func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string,
 			continue
 		}
 		c := parseSelection(raw, false)
-		if k == "default_worker_model" && c != nil && h.DefaultWorkerModel != nil && h.DefaultWorkerModel.Permission != "" && c.Permission == "" && c.Engine == h.DefaultWorkerModel.Engine {
+		if k == "default_worker_model" && c != nil && h.DefaultWorkerModel != nil && h.DefaultWorkerModel.Permission != "" && c.Permission == "" {
+			if c.Engine != h.DefaultWorkerModel.Engine {
+				panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})
+			}
 			c.Permission = h.DefaultWorkerModel.Permission
 		}
 		h.nativeModel(c)
