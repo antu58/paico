@@ -2104,22 +2104,43 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(composer.isEnabled)
             XCTAssertTrue(running.exists)
             screenshot("Chat queue replying " + suffix)
-            func type(_ text: String) {
-                composer.tap()
-                composer.typeText(text + ".")
+            func type(_ text: String, focus: Bool = true) {
+                if focus { composer.tap() }
+                composer.typeText(text)
                 XCTAssertTrue(send.isEnabled)
                 XCTAssertTrue(stop.exists)
                 XCTAssertFalse(interrupt.exists)
             }
+            // Keyboard transitions move the controls while a simulated tap is
+            // in flight. Wait for a stable frame without repeating any action.
+            func tapWhenStable(_ button: XCUIElement) {
+                let deadline = ProcessInfo.processInfo.systemUptime + 5
+                var frame = button.frame
+                var stableSince = ProcessInfo.processInfo.systemUptime
+                while ProcessInfo.processInfo.systemUptime < deadline {
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                    let current = button.frame
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if current != frame {
+                        frame = current
+                        stableSince = now
+                    } else if now - stableSince >= 0.6 && button.isHittable {
+                        button.tap()
+                        return
+                    }
+                }
+                XCTFail("Composer button did not settle: \(button.identifier)")
+            }
             let cancel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-cancel-"))
             type("Queue one")
-            stop.tap()
+            tapWhenStable(stop)
             XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 5))
-            type("Queue two")
-            stop.tap()
+            type("Queue two", focus: false)
+            tapWhenStable(stop)
+            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
             let sendNow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-interrupt-"))
             let canceled = cancel.firstMatch
-            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
+            XCTAssertTrue(canceled.waitForExistence(timeout: 5))
             XCTAssertEqual(cancel.count, 2)
             XCTAssertGreaterThanOrEqual(canceled.frame.height, 44)
             XCTAssertGreaterThanOrEqual(sendNow.firstMatch.frame.height, 44)
@@ -2138,7 +2159,7 @@ final class PaiCoUITests: XCTestCase {
             screenshot("Chat queue interrupted " + suffix)
             type("Interrupt draft")
             screenshot("Chat queue composer " + suffix)
-            send.tap()
+            tapWhenStable(send)
             XCTAssertFalse(sendNow.firstMatch.exists)
             XCTAssertTrue(replyStop.waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", zh ? "正在处理" : "Working on", "Interrupt draft")).firstMatch.waitForExistence(timeout: 5))
@@ -5328,7 +5349,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
     }
 
-    @MainActor private func screenshot(_ name: String) {
+    @MainActor func screenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

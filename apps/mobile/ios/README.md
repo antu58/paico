@@ -1,5 +1,7 @@
 # 派派协作 · iOS / iPadOS
 
+Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视图、语义色和资源，后者必须提供一个 `AppEdition`，负责当前目标的工作台路径和功能注册。测试夹具放在 `ApplicationTests/`。动效使用工程里的 `motion` 文件夹引用，新增资源随包走。
+
 这是用 SwiftUI 编写的 iPhone 和 iPad 客户端，支持 iOS / iPadOS 17 及以上。你可以在手机上确认电脑发来的操作请求，也可以在 iPad 上查看任务、会话和设备。
 
 ## 三步运行

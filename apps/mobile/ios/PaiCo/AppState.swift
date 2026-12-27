@@ -14,6 +14,13 @@ final class WorkspaceFeed {
     var deviceRevision = 0
 }
 
+enum AppEvent {
+    case connected, disconnected, conflict, failure, unconfirmed
+    case stream(LiveChatStreams.Entry?, LiveChatStreams.Entry?, started: Bool, delta: Bool)
+    case workers([Worker])
+    case conversations([Conversation])
+}
+
 @MainActor
 final class AppState: ObservableObject {
     let preferences: Preferences
@@ -25,7 +32,11 @@ final class AppState: ObservableObject {
     let feed = WorkspaceFeed()
     private let remoteHosts = HostWorkspace()
     var hosts: HostWorkspace? { preview ? nil : remoteHosts }
-    lazy var hostExtensions = makeHostExtensions()
+    lazy var hostExtensions = makeHostExtensions(hostRegistration())
+
+    func observe(_ event: @autoclosure () -> AppEvent) {
+        if !preview && !storage.isIsolated { AppEdition.observe?(event(), self) }
+    }
 
     func makeHostExtensions(_ registered: [HostSlot: HostExtensions.Content] = [:]) -> HostExtensions {
         HostExtensions(workspace: remoteHosts, registered: registered) { [weak self] in
@@ -71,7 +82,6 @@ final class AppState: ObservableObject {
     @Published var seatSubmitting = false
     @Published var subscription: SeatPresentation?
     var seatStream: Task<Void, Never>?
-    var seatSubscription: (@MainActor (@escaping () -> Void, @escaping () -> Void) -> AnyView)? { nil }
     @Published var session: AuthSession?
     @Published var identityProfile: IdentityPerson?
     @Published var endpoint: any WorkspaceRepository = RemoteWorkspaceRepository()

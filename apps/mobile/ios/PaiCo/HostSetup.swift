@@ -160,13 +160,13 @@ extension AppState {
     var paiDevices: [PaiDevice] {
         if preview {
             return workspace.listedDevices.filter(\.supportsAgents).map {
-                PaiDevice(id: $0.id, name: $0.displayName, cloud: $0.isCloud,
+                PaiDevice(id: $0.id, name: $0.localizedDisplayName(chinese: preferences.chinese), cloud: $0.isCloud,
                           configured: !$0.engines.isEmpty, available: $0.online && !$0.engines.isEmpty)
             }
         }
         return (hosts?.baseline?.nodes.values.compactMap { node -> PaiDevice? in
             guard node.host_attached, node.host_protocol == 1, node.owned == true else { return nil }
-            return PaiDevice(id: node.node_id, name: node.displayName, cloud: node.cloud,
+            return PaiDevice(id: node.node_id, name: node.cloud && node.alias?.isEmpty != false ? preferences.text(AppEdition.cloud.zh, AppEdition.cloud.en) : node.displayName, cloud: node.cloud,
                              configured: node.cloud || node.configuredAgent, available: node.canHostPai)
         } ?? []).sorted { ($0.priority, $0.name, $0.id) < ($1.priority, $1.name, $1.id) }
     }

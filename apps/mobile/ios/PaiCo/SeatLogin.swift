@@ -11,7 +11,7 @@ enum SeatExit: Error { case drained, replaced }
 
 // Shared by every REST operation, including requests that bypass Repository.
 @MainActor final class SeatAccess {
-    nonisolated static let subscriptionRequests: Set<String> = []
+    nonisolated static let subscriptionRequests = AppEdition.subscriptions
     weak var state: AppState?
     nonisolated init() {}
 

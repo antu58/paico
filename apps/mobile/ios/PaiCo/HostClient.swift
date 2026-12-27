@@ -11,7 +11,7 @@ extension AppState {
         let original = workspace.cursor
         if previous.cursor != hosts.cursor { hosts.requireFull() }
         var result: Workspace?
-        try await hosts.refresh(allowDisconnected: true, forceNodes: refreshNodes, validate: { data, page, _ in
+        try await hosts.refresh(workspace: AppEdition.workspace, allowDisconnected: true, forceNodes: refreshNodes, validate: { data, page, _ in
             guard canCommit(), self.session == session, self.workspace.cursor == original else { throw CancellationError() }
             let projection = try page.projection(data)
             result = projection.applying(to: previous)

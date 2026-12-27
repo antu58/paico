@@ -309,7 +309,7 @@ data class Skill(val id: String, val name: String, val description: String = "",
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
                   val engine: String, val log_summary: String = "", val model: String? = null, val thinking: String? = null,
-                  val session_id: String? = null, val task_id: String? = null, val user_id: String? = null) {
+                  val session_id: String? = null, val task_id: String? = null, val updated_at: String? = null, val user_id: String? = null) {
     val active get() = status == "queued" || status == "running" || status == "waiting_user"
 }
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,

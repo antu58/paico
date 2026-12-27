@@ -33,7 +33,7 @@ internal fun HostRoot(model: AppModel, client: HostClient) = key(client.sync.acc
 }
 
 internal fun HostNode.label(model: AppModel) =
-    if (cloud && displayName == id) model.t("云电脑", "Cloud Computer") else displayName
+    if (cloud && useCloudLabel) model.t(AppEdition.cloud, AppEdition.cloudEn) else displayName
 
 internal fun Modifier.paiStatus(model: AppModel, member: Bot): Modifier {
     val sync = model.hosts?.sync ?: return this

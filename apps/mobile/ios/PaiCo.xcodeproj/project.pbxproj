@@ -3,8 +3,11 @@
 	"archiveVersion" = 1;
 	"classes" = {
 	};
-	"objectVersion" = 56;
+	"objectVersion" = 77;
 	 "objects" = {
+        EA9920000000000000000001 = { isa = PBXFileSystemSynchronizedRootGroup; path = Application; sourceTree = "<group>"; };
+        EA9920000000000000000002 = { isa = PBXFileSystemSynchronizedRootGroup; path = ApplicationTests; sourceTree = "<group>"; };
+        EA9920000000000000000003 = { isa = PBXFileSystemSynchronizedRootGroup; path = ApplicationUITests; sourceTree = "<group>"; };
         D88904000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatLoginTests.swift; sourceTree = "<group>"; };
         D88905000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatAdmissionTests.swift; sourceTree = "<group>"; };
         D88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicsTests.swift; sourceTree = "<group>"; };
@@ -99,7 +102,7 @@
         DD0000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000011 = { isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = AC44A5EE06496B21A17CA082; remoteInfo = PaiCo; };
         DD0000000000000000000012 = { isa = PBXTargetDependency; target = AC44A5EE06496B21A17CA082; targetProxy = DD0000000000000000000011; };
-        DD0000000000000000000013 = { isa = PBXNativeTarget; buildConfigurationList = DD0000000000000000000007; buildPhases = (DD0000000000000000000008, DD0000000000000000000009, DD0000000000000000000010,); buildRules = (); dependencies = (DD0000000000000000000012,); name = PaiCoUITests; productName = PaiCoUITests; productReference = DD0000000000000000000003; productType = "com.apple.product-type.bundle.ui-testing"; };
+        DD0000000000000000000013 = { isa = PBXNativeTarget; buildConfigurationList = DD0000000000000000000007; buildPhases = (DD0000000000000000000008, DD0000000000000000000009, DD0000000000000000000010,); buildRules = (); dependencies = (DD0000000000000000000012,); fileSystemSynchronizedGroups = (EA9920000000000000000003,); name = PaiCoUITests; productName = PaiCoUITests; productReference = DD0000000000000000000003; productType = "com.apple.product-type.bundle.ui-testing"; };
         EE0000000000000000000001 = { isa = XCLocalSwiftPackageReference; relativePath = "../../../third_party/network-base-push-apple"; };
         EE0000000000000000000002 = { isa = XCSwiftPackageProductDependency; package = EE0000000000000000000001; productName = NetworkBasePush; };
         EE0000000000000000000003 = { isa = PBXBuildFile; productRef = EE0000000000000000000002; };
@@ -409,6 +412,9 @@
 		"AD936FCBED631FA67E05C3EA" = {
 			"isa" = "PBXGroup";
 			"children" = (
+                EA9920000000000000000001,
+                EA9920000000000000000002,
+                EA9920000000000000000003,
 				"7BC064E79D0D47DB8978CF50",
 				"5652941471EEF5B25819CDC3",
 				"48BA5869060C40ADB5964A48",
@@ -474,14 +480,12 @@
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SKIFF_BUNDLE_ID)";
-				"INFOPLIST_FILE" = "PaiCo/Info.plist";
+				"INFOPLIST_FILE" = "$(PAICO_APP_PLIST)";
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = development;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
-				"MARKETING_VERSION" = "1.0.2";
-				"CURRENT_PROJECT_VERSION" = "1";
 				"LD_RUNPATH_SEARCH_PATHS" = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -505,14 +509,12 @@
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"PRODUCT_NAME" = "$(TARGET_NAME)";
 				"PRODUCT_BUNDLE_IDENTIFIER" = "$(SKIFF_BUNDLE_ID)";
-				"INFOPLIST_FILE" = "PaiCo/Info.plist";
+				"INFOPLIST_FILE" = "$(PAICO_APP_PLIST)";
                 CODE_SIGN_ENTITLEMENTS = PaiCo/PaiCo.entitlements;
                 APS_ENVIRONMENT = production;
 				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
 				"ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME" = "AccentColor";
 				"GENERATE_INFOPLIST_FILE" = "NO";
-				"MARKETING_VERSION" = "1.0.2";
-				"CURRENT_PROJECT_VERSION" = "1";
 				"LD_RUNPATH_SEARCH_PATHS" = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -698,6 +700,7 @@
 			);
 			"name" = "PaiCo";
             packageProductDependencies = (CC0000000000000000000002, EE0000000000000000000002,);
+            fileSystemSynchronizedGroups = (EA9920000000000000000001,);
 			"productName" = "PaiCo";
 			"productReference" = "763D774377779C412BB71F6F";
 			"productType" = "com.apple.product-type.application";
@@ -766,6 +769,7 @@
 				"8CE3E71EF8635D2BF27913BB",
 			);
 			"name" = "PaiCoTests";
+            fileSystemSynchronizedGroups = (EA9920000000000000000002,);
 			"productName" = "PaiCoTests";
 			"productReference" = "00444E2C37DD529B70E931A2";
 			"productType" = "com.apple.product-type.bundle.unit-test";

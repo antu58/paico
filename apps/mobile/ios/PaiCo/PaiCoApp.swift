@@ -248,6 +248,7 @@ struct PaiCoApp: App {
             .onOpenURL { url in
                 notifications.receiveLink(url.absoluteString)
             }
+            .observingApp(state, phase: phase)
             .task(id: phase) {
                 if phase == .active {
                     await state.setSceneActive(true)
@@ -2258,6 +2259,7 @@ struct PrivacyPolicyView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    AdditionalPrivacySettings()
                     policy("适用范围", "Scope", "本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。", "This policy explains how the PaiCo client handles your account, workspace and device data.")
                     policy("账号与身份", "Account and identity", "登录使用邮箱或短信验证码。登录凭据存储于系统钥匙串，用于验证身份及保持登录。", "Sign-in uses an email or SMS verification code. Credentials are stored in the system Keychain to verify your identity and keep you signed in.")
                     policy("工作台数据", "Workspace data", "派派、会话、消息、附件、技能和连接器配置由服务端保存及同步。使用模型、设备或连接器功能时，相关内容会按你的操作提供给相应服务。", "Pais, conversations, messages, attachments, skills and connector settings are stored and synchronized by the service. When you use a model, device or connector, relevant content is sent to that service according to your actions.")

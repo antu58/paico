@@ -186,8 +186,8 @@ class HostClientTest {
             val body = when {
                 stream -> "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\nevent: resync-required\ndata: {}\n\n"
                 path == "/api/me" -> identity.toString()
-                path == "/api/v1/workspace" -> hostBody("complete").toString()
-                path == "/api/v1/workspace/delta" -> hostBody("resync").toString()
+                path == fixtureWorkspace -> hostBody("complete").toString()
+                path == "$fixtureWorkspace/delta" -> hostBody("resync").toString()
                 else -> ""
             }.toByteArray()
             it.responseHeaders.set("Content-Type", if (stream) "text/event-stream" else "application/json")

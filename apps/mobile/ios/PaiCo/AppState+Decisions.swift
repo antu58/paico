@@ -54,6 +54,7 @@ extension AppState {
             guard session == account else { return }
             switch error {
             case SkiffError.http(409, _), SkiffError.workspaceActionExpired:
+                observe(.conflict)
                 showLocalToast(zh: "申请状态已变更，请查看最新消息", en: "Request changed. Check the latest message.", resourceType: "message", resourceID: message.id)
             default: showLocalToast(zh: "未能确认申请，请检查连接", en: "Could not confirm. Check your connection.", resourceType: "message", resourceID: message.id)
             }

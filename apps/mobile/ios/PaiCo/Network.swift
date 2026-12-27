@@ -54,7 +54,7 @@ struct IdentityHTTPFailure: Codable {
 struct Gateway: Equatable {
     static let defaultOrigin = configuredOrigin(Bundle.main.object(forInfoDictionaryKey: "PaiCoGatewayOrigin") as? String)
     static func configuredOrigin(_ value: String?) -> String {
-        (try? Gateway(value ?? "").origin) ?? "https://paico.example.com"
+        (try? Gateway(value ?? "").origin) ?? AppEdition.fallbackOrigin
     }
     static let defaultClientID = "skiff-client"
     static let local = "http://127.0.0.1:28130"
@@ -99,7 +99,7 @@ protocol SessionStore {
 /// The normal app never shares its Keychain, preferences or files with automation.
 struct SkiffStorage {
     enum Mode: Equatable { case production, isolatedPersistent, isolatedFresh }
-    static let productionKeychainService = Bundle.main.bundleIdentifier ?? "com.paico.app"
+    static let productionKeychainService = Bundle.main.bundleIdentifier ?? AppEdition.bundleID
     static let testNamespace = productionKeychainService + ".uitests"
     static let current = SkiffStorage(
         mode: mode(environment: ProcessInfo.processInfo.environment, arguments: ProcessInfo.processInfo.arguments)

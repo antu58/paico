@@ -183,7 +183,7 @@ class UserAvatarTest {
             )
             val next = repo.load(previous = prev, refreshIdentity = false, refreshProfile = true)
             val deltaReq = server.takeRequest()
-            assertTrue(deltaReq.path.orEmpty().contains("/api/v1/workspace/delta?since=c-1"))
+            assertTrue(deltaReq.path.orEmpty().contains("$fixtureWorkspace/delta?since=c-1"))
             assertTrue(deltaReq.path.orEmpty().contains("domains=profile"))
             assertNull(next.profile?.avatar_sha256)
         } finally {

@@ -1,4 +1,7 @@
 // Keep the existing Local.xcconfig override keys for all PaiCo targets.
 SKIFF_BUNDLE_ID = com.paico.app
 SKIFF_GATEWAY_ORIGIN = https:/$()/paico.example.com
+MARKETING_VERSION = 1.0.2
+CURRENT_PROJECT_VERSION = 1
+PAICO_APP_PLIST = PaiCo/Info.plist
 #include? "Local.xcconfig"

@@ -5,9 +5,11 @@ import kotlinx.coroutines.*
 import org.junit.Test
 
 class AppUpdateTest {
+    private val nextBuild = BuildConfig.VERSION_CODE + 2
+
     private fun parse(link: String, forced: Boolean = false, dismissed: String? = null, beta: Boolean = true) =
         AppUpdate.parse(json("has_update" to true, "force_update" to forced, "latest" to json(
-            "release_id" to "r12", "version" to "1.0.2", "build_number" to 12,
+            "release_id" to "r12", "version" to BuildConfig.VERSION_NAME, "build_number" to nextBuild,
             "platform" to "android", "arch" to "universal", "channel" to "beta", "external_url" to link, "release_notes" to "Faster startup"
         )), beta, Gateway())?.takeIf { it.visible(dismissed) }
 
@@ -15,7 +17,7 @@ class AppUpdateTest {
         val gateway = Gateway("https://gateway.example.org")
         val details = "/store/apps/details?id=${BuildConfig.BASE_APPLICATION_ID}"
         val link = "https://play.google.com$details"
-        assertEquals("Version 1.0.2 (12) available · Beta", parse(link)?.title(true))
+        assertEquals("Version ${BuildConfig.VERSION_NAME} ($nextBuild) available · Beta", parse(link)?.title(true))
         for (forced in listOf(false, true)) {
             for (valid in listOf(link, "https://play.google.com:443$details"))
                 assertEquals(valid, parse(valid, forced)?.updateURL(gateway, forced))
@@ -94,7 +96,7 @@ class AppUpdateTest {
 
     @Test fun betaIncludesStableAndComparesVersionThenBuild() = kotlinx.coroutines.runBlocking<Unit> {
         val gateway = Gateway("https://gateway.example.org")
-        var betaBuild = 12
+        var betaBuild = nextBuild
         var betaVersion = BuildConfig.VERSION_NAME
         var touched = 0
         var arch = "universal"
@@ -106,19 +108,19 @@ class AppUpdateTest {
             HttpReply(json("has_update" to true, "force_update" to !beta, "latest" to json(
                 "platform" to if (beta) platform else "android", "arch" to if (beta) arch else "any",
                 "version" to if (beta) betaVersion else BuildConfig.VERSION_NAME, "release_id" to channel,
-                "build_number" to if (beta) betaBuild else 12, "channel" to channel)))
+                "build_number" to if (beta) betaBuild else nextBuild, "channel" to channel)))
         }
         assertEquals("stable", transport.releases(false, gateway).update?.id)
         assertEquals(0, touched)
         assertEquals("stable", transport.releases(true, gateway).update?.id)
-        betaBuild = 11
+        betaBuild = nextBuild - 1
         assertEquals("stable", transport.releases(true, gateway).update?.id)
-        betaBuild = 13
+        betaBuild = nextBuild + 1
         val winner = requireNotNull(transport.releases(true, gateway).update)
         assertEquals("beta", winner.id)
         assertTrue(winner.forced)
-        betaBuild = 10
-        betaVersion = "1.0.10"
+        betaBuild = 1
+        betaVersion = "${BuildConfig.VERSION_NAME.substringBefore('.').toInt() + 1}.0.0"
         assertEquals("beta", transport.releases(true, gateway).update?.id)
         arch = "x64"
         assertTrue(transport.releases(true, gateway).failed)

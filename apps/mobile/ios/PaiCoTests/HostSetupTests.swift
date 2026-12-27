@@ -28,7 +28,7 @@ final class HostSetupTests: XCTestCase {
         XCTAssertNotEqual(changed["idempotency_key"], key)
     }
 
-    @MainActor private func activeScene() async throws -> UIWindowScene {
+    @MainActor func activeScene() async throws -> UIWindowScene {
         if !UIApplication.shared.connectedScenes.contains(where: { $0.activationState == .foregroundActive }) {
             let active = expectation(forNotification: UIScene.didActivateNotification, object: nil)
             await fulfillment(of: [active], timeout: 15)

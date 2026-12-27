@@ -361,7 +361,8 @@ struct HostPage: Decodable {
     private(set) var account: AccountScope?
     private(set) var cursor: String?
     // Display only, including the read-only account surface. All capabilities require current.
-    private(set) var baseline: HostSnapshot?
+    @ObservationIgnored var onProjectionChange: (() -> Void)?
+    private(set) var baseline: HostSnapshot? { didSet { onProjectionChange?() } }
     private(set) var paiPresence: [String: PaiPresence] = [:]
     private(set) var readFailed = false
     private var projection = UUID()
@@ -590,7 +591,7 @@ struct HostPage: Decodable {
         invalidate()
     }
 
-    func refresh(allowDisconnected: Bool = false, forceNodes: Bool = false,
+    func refresh(workspace: String = Repository.base + "/workspace", allowDisconnected: Bool = false, forceNodes: Bool = false,
                  validate: (Data, HostPage, Bool) throws -> Void = { _, _, _ in },
                  using fetch: (String) async throws -> Data) async throws {
         guard let owner = account, connection != nil || allowDisconnected else { return }
@@ -609,13 +610,13 @@ struct HostPage: Decodable {
             let path: String
             if let since {
                 let domains = force ? "&domains=onboarding,nodes,bots" : ""
-                path = "/workspace/delta?since=" + HTTPClient.segment(since) + domains + "&message_limit=30"
+                path = workspace + "/delta?since=" + HTTPClient.segment(since) + domains + "&message_limit=30"
             } else {
-                path = "/workspace?message_limit=30"
+                path = workspace + "?message_limit=30"
             }
             let data: Data
             do {
-                data = try await fetch(Repository.base + path)
+                data = try await fetch(path)
                 try Task.checkCancellation()
             } catch {
                 guard owner == account, ticket == generation else { continue }

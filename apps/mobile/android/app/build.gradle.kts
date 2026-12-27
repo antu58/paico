@@ -81,6 +81,9 @@ android {
     }
     // Instrumentation must never target the installed production package/UID.
     testBuildType = "uiTest"
+    for (set in listOf("main", "test", "androidTest")) {
+        sourceSets.getByName(set).kotlin.srcDir("edition/$set")
+    }
     sourceSets.getByName("main").assets.directories.add(jellyAssets.get().asFile.path)
     sourceSets.getByName("androidTest").assets.directories.add("../../../../packages/protocol/testdata/host-v1")
     sourceSets.getByName("androidTest").assets.directories.add(testPhotos.get().asFile.path)

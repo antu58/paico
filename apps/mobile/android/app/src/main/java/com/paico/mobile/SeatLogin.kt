@@ -9,7 +9,8 @@ import kotlinx.coroutines.*
 import java.time.Instant
 
 // Registered at build time. Neither a server response nor a renderer can grant a route.
-internal val seatSubscriptionRequests: Set<String> = emptySet()
+internal typealias SeatSubscription = @androidx.compose.runtime.Composable (() -> Unit, () -> Unit) -> Unit
+internal val seatSubscriptionRequests = AppEdition.subscriptions
 private val subscriptionRoute = Regex("[A-Z]+ /api/[a-zA-Z0-9_~-]+(?:/[a-zA-Z0-9_~-]+)*")
 internal fun Set<String>.permitsSubscription(path: String, method: String): Boolean {
     val key = "$method $path"

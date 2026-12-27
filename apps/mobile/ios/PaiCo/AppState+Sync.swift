@@ -229,7 +229,10 @@ extension AppState {
         }
         switch signal {
         case .ready:
-            if !notificationReady { recoveryRevision += 1 }
+            if !notificationReady {
+                recoveryRevision += 1
+                observe(.connected)
+            }
             topics.recheck = activeConversation
             for bot in topics.loaded.keys { topics.invalidate(bot) }
             notificationReady = true
@@ -242,6 +245,7 @@ extension AppState {
             lastNotificationEventID = nil
             fallthrough
         case .disconnected:
+            if notificationReady { observe(.disconnected) }
             viewGeneration = ""
             viewLeaseTask?.cancel()
             notificationReady = false
@@ -295,7 +299,9 @@ extension AppState {
             let accepted = streams.event(event, start: started ? .now : nil)
             guard accepted, let turn = event.payload.turn_id else { return }
             liveChatStreams = streams
+            observe(.stream(previousStream, streams.entries[id], started: started, delta: event.type == "chat.stream.delta"))
             if event.type == "chat.stream.end" {
+                if event.payload.status == "failed" { observe(.failure) }
                 if streams.entries[id]?.visible != true, let index = conversations.firstIndex(where: { $0.id == id }),
                    conversations[index].active_turn_id == turn {
                     conversations[index].active_turn_id = nil
@@ -572,6 +578,7 @@ extension AppState {
            profile.default_locale != nil, preferences.language != profile.regionLanguage {
             preferences.language = profile.regionLanguage
         }
+        if !accountSwitched, previousAccountID != nil { observe(.workers(fresh.workers)) }
         if workspace != fresh { workspace = fresh }
         deviceTools.reconcile()
         if accountSwitched || profileChanged {
@@ -665,6 +672,7 @@ extension AppState {
             let removed = Set(conversations.map(\.id)).subtracting(next.map(\.id))
             if let id = canvasHost?.state.scope.session, removed.contains(id) || deletingSessionIDs.contains(id) { canvasHost = nil }
             localSends.removeAll { removed.contains($0.sessionID) || deletingSessionIDs.contains($0.sessionID) || deletingBotIDs.contains($0.bot.id) }
+            if !accountSwitched { observe(.conversations(next)) }
             conversations = next
         }
         else { reconcileCollapsedConversations(); stopBlockedThinking() }

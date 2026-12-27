@@ -1,5 +1,7 @@
 # 派派协作 · Android
 
+应用使用 `app/src/` 中的公共源码和 `app/edition/{main,test,androidTest}/` 对应的目标源码。每个目标直接编译一个 `AppEdition`，负责账号入口、工作台路由和设备扩展。缺工厂或重复定义都会编译失败。
+
 这是用 Kotlin 和 Jetpack Compose 编写的手机和平板客户端，支持 Android 11（API 30）及以上。你可以继续电脑上的会话，跟进任务，或在收到提醒后直接确认下一步操作。
 
 ## 三步运行

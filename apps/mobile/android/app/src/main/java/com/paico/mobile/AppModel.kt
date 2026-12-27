@@ -183,10 +183,19 @@ internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = fal
     }
 }
 
+internal interface AppObserver {
+    enum class Event { Connected, Disconnected, Conflict, Failure, Unconfirmed }
+    fun event(value: Event)
+    fun stream(model: AppModel, type: String, previous: LiveChatStreams.Entry?, next: LiveChatStreams.Entry?)
+    fun workspace(old: Workspace, next: Workspace, known: Map<String, Conversation>, sessions: List<Conversation>)
+    @androidx.compose.runtime.Composable fun Monitor(model: AppModel, window: android.view.Window)
+    @androidx.compose.runtime.Composable fun PrivacySettings(model: AppModel)
+}
+
 class AppModel internal constructor(application: Application, val gateway: Gateway,
                                     transport: Transport = HttpTransport(gateway),
-                                    private val hostExtensions: HostExtensions = HostExtensions(),
-                                    val seatSubscription: (@androidx.compose.runtime.Composable (() -> Unit, () -> Unit) -> Unit)? = null) : AndroidViewModel(application) {
+                                    private val hostExtensions: HostExtensions? = null,
+                                    val seatSubscription: SeatSubscription? = AppEdition.subscription) : AndroidViewModel(application) {
     // The production ViewModel always uses the official gateway. Tests can inject a fixture in code.
     constructor(application: Application) : this(application, Gateway())
     internal var clipboard: AppClipboard = SystemClipboard(application)
@@ -303,7 +312,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         deviceTools.reconcile()
     }
 
-    internal fun deviceToolsOnline(node: Node) = node.showsDeviceTools && node.online && (preview || toolNetworkAvailable)
+    internal fun deviceToolsOnline(node: Node) = node.showsDeviceTools && node.online && (preview || toolNetworkAvailable && AppEdition.permitsTools(this, node))
 
     internal fun attachDeviceTools(presentation: Any, node: String) {
         val account = workspace.account ?: return
@@ -1068,10 +1077,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun t(zh: String, en: String) = if (display.english()) en else zh
     fun nodeDisplayName(node: Node): String =
-        if (node.isCloud && node.displayName == node.node_id)
-            t("云电脑", "Cloud Computer") else node.displayName
+        if (node.isCloud && node.useCloudLabel)
+            t(AppEdition.cloud, AppEdition.cloudEn) else node.displayName
     fun nodeDisplayName(id: String?, fallback: String? = null): String? =
-        if (id == "cloud") t("云电脑", "Cloud Computer") else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
+        if (id == "cloud") t(AppEdition.cloud, AppEdition.cloudEn) else workspace.nodes.firstOrNull { it.node_id == id }?.let(::nodeDisplayName) ?: fallback
     fun memberName(bot: Bot) = if (hosts != null) bot.name else bot.displayName(display.english())
     fun memberName(id: String, fallback: String = "") = workspace.bots.firstOrNull { it.id == id }?.let(::memberName) ?: fallback
     fun changeLanguage(value: Language) {
@@ -1144,7 +1153,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             "SESSION_ID_CONFLICT" -> t("原会话已被占用，请在新会话中重新发送。", "This conversation ID is in use. Send again in the new conversation.")
             "INTENT_CONFLICT", "INTENT_CANCELED" -> t("消息已更改或取消，请检查会话后再发送。", "The message changed or was canceled. Check the conversation before sending again.")
             "SESSION_CLOSED" -> t("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
-            "CLOUD_NODE_PROTECTED" -> t("云电脑受保护，不可删除。", "Cloud Computer is protected.")
+            "CLOUD_NODE_PROTECTED" -> t(AppEdition.cloud + "受保护，不可删除。", AppEdition.cloudEn + " is protected.")
             "NODE_BUSY" -> t("设备仍有活动任务或未完成的文件传输，请完成后再删除。", "The device has active tasks or unfinished transfers. Wait for them before deleting.")
             "SCHEDULE_ALREADY_RUNNING" -> t("定时任务正在执行或等待执行。", "This scheduled task is running or waiting to run.")
             "SCHEDULE_LIMIT_REACHED" -> t("已达到活跃定时任务上限，请先暂停其他任务。", "Active schedule limit reached. Pause another task first.")
@@ -1334,7 +1343,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         avatarSource = GatewayAvatarSource(auth)
         val sync = HostSync(HostAccount(gateway.canonical, identity.user_id, ++hostLogin))
         sync.foreground(foreground)
-        val client = HostClient(sync, auth, hostExtensions)
+        val client = AppEdition.client(this, auth, sync, hostExtensions)
         repo.hostClient = { account ->
             if (repository !== repo) throw StaleHostRead()
             if (identity.user_id != account.user_id || identity.subject != account.subject) throw SessionExpired()
@@ -1454,6 +1463,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         invalidations = SnapshotInvalidations()
         startRealtime()
     }
+    internal val observer = AppEdition.observer(this)
     private fun thinkingNow() = if (foreground && toolNetworkAvailable && (preview || notificationConnected)) SystemClock.elapsedRealtime() else null
 
     private fun stopRealtime() {
@@ -1516,6 +1526,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                             hosts?.let(::saveDismissal)
                         }
                         if (!connected) liveChatStreams = liveChatStreams.pauseThinking(SystemClock.elapsedRealtime())
+                        if (!preview && connected != notificationConnected) {
+                            observer?.event(if (connected) AppObserver.Event.Connected else AppObserver.Event.Disconnected)
+                        }
                         notificationConnected = connected
                         renewView()
                     }
@@ -1590,6 +1603,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (turnChanged && chat?.messages?.persistedTurn(turn, messageId) == true) return
         val updated = liveChatStreams.accept(event, thinkingNow(), chat)
         if (updated === liveChatStreams) return
+        if (!preview) {
+            observer?.stream(this, event.type, previous, updated.entries[id])
+            if (event.type == "chat.stream.end" && event.payload.str("status") == "failed") observer?.event(AppObserver.Event.Failure)
+        }
         liveChatStreams = updated
         if (event.type == "chat.stream.end") {
             requestWorkspaceSync(refreshIdentity = true, sessionIds = setOf(id))
@@ -1735,6 +1752,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             userAvatarCache.clearAll()
             userAvatarVersion++
         }
+        if (sameAccount && !preview) observer?.workspace(workspace, next, known, projectedSessions)
         val profileChanged = workspace.profile != next.profile
         if (profileChanged && !preview && next.profile?.default_locale != null && next.profile.user_id == nextUserId) {
             applyLanguage(next.profile.language)
@@ -2647,7 +2665,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         catch (e: Exception) {
             if (repository !== repo) return null
             if (e is SessionExpired) { resetWorkspace(); return errorText(e) }
-            if (e is ApiFailure && e.status == 409) requestWorkspaceSync(forcedDomains = setOf("tasks"))
+            if (e is ApiFailure && e.status == 409) {
+                if (!preview) observer?.event(AppObserver.Event.Conflict)
+                requestWorkspaceSync(forcedDomains = setOf("tasks"))
+            }
             if (reopening) reopenTaskErrorText(e, display.english()) else taskErrorText(e, display.english())
         } finally {
             if (repository === repo) taskActionsInFlight = taskActionsInFlight - key
@@ -3253,6 +3274,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 requestWorkspaceSync(sessionIds = setOf(id))
                 return@launchChat
             }
+            if (!preview && !hostOffline) observer?.event(when {
+                uncertain -> AppObserver.Event.Unconfirmed
+                failure?.status == 409 -> AppObserver.Event.Conflict
+                else -> AppObserver.Event.Failure
+            })
             if (hostOffline || uncertain) {
                 outbox = outbox.fail(turn, if (hostOffline) LocalSend.Failure.HostOffline else LocalSend.Failure.Unconfirmed)
                 if (turn.reply != null) restoreSend(turn)

@@ -22,6 +22,7 @@ internal enum class HostResult { Applied, Stale, Resync, Failed }
 internal class HostSync(val account: HostAccount, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     companion object { const val ACQUISITION_MS = 30_000L }
     // A re-confirmed page is a new write lease even when every field is identical.
+    var onProjectionChange: (() -> Unit)? = null
     var baseline by mutableStateOf<HostSnapshot?>(null, referentialEqualityPolicy())
         private set
     private var request: HostRequest? = null
@@ -114,6 +115,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         cancelAcquisition()
         presented = false
         baseline = null
+        onProjectionChange?.invoke()
         offlineHosts = emptyMap()
         forceFull = true
         pending = emptyMap()
@@ -202,6 +204,7 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
         if (reply.has("onboarding")) projection++
         val previous = baseline
         baseline = snapshot
+        onProjectionChange?.invoke()
         pending = pending.filterValues { it > ticket.change }
         leases = leases.filterKeys { it in snapshot.nodes }
         confirmed = foreground && connected
@@ -214,7 +217,9 @@ internal class HostSync(val account: HostAccount, private val now: () -> Long = 
     fun lease(id: String) = (leases[id] ?: generation).takeIf { current?.nodes?.containsKey(id) == true }
 
     fun secretLease(node: Node): Long? {
-        val host = current?.nodes?.get(node.node_id) ?: return null
+        val page = current ?: return null
+        val host = page.nodes[node.node_id] ?: return null
+        if (node.isCloud && !AppEdition.permitsSecrets(host, page)) return null
         return lease(host.id)?.takeIf { host.owned && host.online && host.deviceType == node.device_type &&
             node.owned == true && node.online && !node.isTemporary }
     }

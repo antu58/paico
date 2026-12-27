@@ -3,7 +3,7 @@ import XCTest
 @testable import PaiCo
 
 @MainActor final class SeatLoginTests: XCTestCase {
-    private func fixture(limit: Int = 4, waiting: Bool = false) -> [String: Any] {
+    func fixture(limit: Int = 4, waiting: Bool = false) -> [String: Any] {
         let devices: [[String: Any]] = (0..<limit).map { i in
             ["seat_id": "d-\(i)", "kind": ["web", "tablet", "phone", "desktop"][i % 4],
              "name": ["Browser", "iPad", "Phone", "Computer"][i % 4] + " \(i)",
@@ -15,7 +15,7 @@ import XCTest
         return value
     }
 
-    private func app() throws -> AppState {
+    func app() throws -> AppState {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let store = EphemeralSessionStore()
         try store.write(.init(token: "test", email: "", expiresAt: Date().addingTimeInterval(900), origin: Gateway.local))
@@ -52,7 +52,6 @@ import XCTest
         XCTAssertNil(app.transportAccount)
         XCTAssertNil(app.notificationTask)
         XCTAssertFalse(app.signedIn)
-        XCTAssertNil(app.seatSubscription)
         let epoch = app.admission.epoch
         var close: (() -> Void)?, confirmed: (() -> Void)?
         let build: SeatSubscription = { a, b in close = a; confirmed = b; return AnyView(EmptyView()) }
@@ -182,7 +181,7 @@ import XCTest
                 XCTAssertTrue(activated)
                 registered += 1
                 return (201, Data())
-            case "/api/v1/workspace":
+            case AppFixture.workspace:
                 XCTAssertTrue(activated)
                 snapshots += 1
                 return (200, MockProtocol.json(HostExample.first.merging(["cursor": "initial",
@@ -251,7 +250,7 @@ import XCTest
                 app.admission = SeatAdmission()
                 _ = app.admission.apply(seat, epoch: app.admission.epoch)
                 let slot: SeatSubscription = { close, _ in AnyView(Button("Close", action: close)) }
-                let view = SeatLoginView(subscription: limit == 2 ? nil : slot)
+                let view = SeatLoginView(subscription: app.seatSubscription ?? (limit == 2 ? nil : slot))
                     .environmentObject(app).environmentObject(app.preferences)
                 window.rootViewController = UIHostingController(rootView: view)
                 window.makeKeyAndVisible()

@@ -137,6 +137,20 @@ enum HostExample {
         XCTAssertNil(HTTPClient(gateway: try Gateway(Gateway.local)).transport.configuration.urlCache)
     }
 
+    func testApplicationResources() throws {
+        for i in 0...8 {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "work-\(i)", withExtension: "webp", subdirectory: "motion"))
+            XCTAssertNotNil(UIImage(contentsOfFile: url.path))
+        }
+        for color in [LinearStyle.canvas, LinearStyle.selectionBg] {
+            var traits = EnvironmentValues()
+            traits.colorScheme = .light
+            let light = color.resolve(in: traits)
+            traits.colorScheme = .dark
+            XCTAssertNotEqual(light, color.resolve(in: traits))
+        }
+    }
+
     func testSnapshotsAndStaticExtensions() async throws {
         let workspace = Sample.connected()
         var calls = 0
@@ -862,7 +876,7 @@ extension HostWorkspaceTests {
                 case "/api/v1/nodes/register-device": return (200, Data())
                 case "/api/v1/transfers": return (200, MockProtocol.json([]))
                 case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
-                case "/api/v1/workspace", "/api/v1/workspace/delta":
+                case AppFixture.workspace, AppFixture.workspace + "/delta":
                     var result = try XCTUnwrap(examples[stage]?["body"] as? [String:Any])
                     if stage == "first" {
                         var nodes = try XCTUnwrap(result["nodes"] as? [[String:Any]])
@@ -1221,7 +1235,7 @@ extension HostWorkspaceTests {
             case "/api/me": return (200, MockProtocol.json(["subject":"fixture","user_id":"owner"]))
             case "/api/v1/transfers": return (200, MockProtocol.json([]))
             case "/api/v1/workspace/streams": return (200, MockProtocol.json(["streams":[]]))
-            case "/api/v1/workspace", "/api/v1/workspace/delta":
+            case AppFixture.workspace, AppFixture.workspace + "/delta":
                 if url.path.hasSuffix("delta") { XCTAssertTrue(url.query?.contains("onboarding,nodes,bots") == true) }
                 XCTAssertFalse(url.query?.contains("projects") == true)
                 let (available, code) = lock.withLock { reads += 1; return (synced, status) }

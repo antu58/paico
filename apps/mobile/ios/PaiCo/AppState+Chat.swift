@@ -298,6 +298,7 @@ extension AppState {
             @MainActor func fail(_ reason: LocalSend.Failure) {
                 guard let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
                 localSends[index].failure = reason
+                if case .unconfirmed = reason { observe(.unconfirmed) }
                 if send.reply != nil { restoreDraft(send) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 accepted = false
@@ -395,6 +396,8 @@ extension AppState {
                     fail(.unconfirmed)
                     return
                 }
+                if case SkiffError.http(409, _) = error { observe(.conflict) }
+                else { observe(.failure) }
                 restoreDraft(send)
                 discardRejected(send)
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }

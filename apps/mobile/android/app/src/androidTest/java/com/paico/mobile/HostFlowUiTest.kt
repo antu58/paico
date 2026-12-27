@@ -36,19 +36,19 @@ import org.junit.Rule
 import org.junit.Test
 
 /** Restore through AuthClient and a real local SSE connection. All data and credentials are synthetic. */
-class HostFlowUiTest {
+abstract class HostFlowFixture {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val events = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 10_000 }
-    private var stream: Socket? = null
+    internal var stream: Socket? = null
 
     @After fun close() {
         events.close()
         stream?.close()
     }
 
-    private fun connect() {
+    internal fun connect() {
         stream?.close()
         val socket = events.accept()
         stream = socket
@@ -59,12 +59,12 @@ class HostFlowUiTest {
             "event: ready\ndata: {\"protocol_version\":1,\"requires_snapshot\":true}\n\n").toByteArray())
     }
 
-    private fun shot(scene: String) {
+    internal fun shot(scene: String) {
         compose.waitForIdle()
         captureUxScreenshot("host-flow-$scene")
     }
 
-    private fun render(model: AppModel, content: @androidx.compose.runtime.Composable () -> Unit) = compose.setContent {
+    internal fun render(model: AppModel, content: @androidx.compose.runtime.Composable () -> Unit) = compose.setContent {
         val dark = model.display.appearance == Appearance.dark
         SideEffect {
             val bars = compose.activity.window.insetsController
@@ -74,9 +74,9 @@ class HostFlowUiTest {
         LinearTheme(dark) { content() }
     }
 
-    private val legacyRequests = mutableListOf<String>()
+    internal val legacyRequests = mutableListOf<String>()
 
-    private fun restoredModel(endpoint: Endpoint, extensions: HostExtensions = HostExtensions()): AppModel {
+    internal fun restoredModel(endpoint: Endpoint, extensions: HostExtensions? = null): AppModel {
         val gateway = Gateway("http://127.0.0.1:" + events.localPort, "fixture")
         val storage = AppStorage.current(compose.activity)
         storage.settings().edit().putString("language", "zh").putString("appearance", "light").commit()
@@ -94,6 +94,58 @@ class HostFlowUiTest {
         }
     }
 
+    internal class AcquisitionEndpoint(initial: String) : Endpoint by PreviewEndpoint(false) {
+        val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject
+        }
+        @Volatile var stage = initial
+        @Volatile var guide: Boolean? = initial != "complete"
+        @Volatile var dismissals = 0
+        @Volatile var extra = false
+        @Volatile var grant = true
+        @Volatile var reads = 0
+        private val preview = PreviewEndpoint(false)
+
+        override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+            check(path != "/api/v1/bots/first")
+            if (path == "/api/v1/workspace/onboarding") {
+                assertEquals("PATCH", method)
+                assertEquals(json("dismissed" to true), body)
+                dismissals++
+                guide = false
+                return json("show_onboarding_guide" to false)
+            }
+            if (method == "GET" && path.endsWith("/connectors")) return com.google.gson.JsonArray()
+            if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
+                return preview.request(path, method, body)
+            assertEquals("GET", method)
+            reads++
+            fun response(key: String) = cases.obj(key)!!.obj("body")!!.deepCopy()
+            return response(stage).apply {
+                guide?.let { addProperty("show_onboarding_guide", it) }
+                if (stage == "managed") rows("nodes").single().addProperty("owned", true)
+                val setup = obj("onboarding")!!
+                setup.add("extensions", json("host_acquisition" to grant, "node.list.banner" to grant))
+                if (stage == "first") {
+                    val desk = response("complete").rows("nodes").single().apply { remove("host_bot_ids") }
+                    add("nodes", gson.toJsonTree(listOf(desk)))
+                }
+                if (extra) {
+                    val other = response("managed").rows("nodes").single().apply {
+                        addProperty("owned", true)
+                        addProperty("name", "第二台设备")
+                    }
+                    getAsJsonArray("nodes").add(other)
+                    setup.getAsJsonArray("configured_host_node_ids").add("host-3")
+                    setup.getAsJsonArray("ready_host_node_ids").add("host-3")
+                }
+            }
+        }
+    }
+
+}
+
+class HostFlowUiTest : HostFlowFixture() {
     @Test fun deviceDetailOrder() {
         val page = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
@@ -620,55 +672,6 @@ class HostFlowUiTest {
         query.assertTextContains("")
         compose.onNodeWithTag("all-tasks").assertIsDisplayed()
         shot("other-account")
-    }
-
-    private class AcquisitionEndpoint(initial: String) : Endpoint by PreviewEndpoint(false) {
-        val cases = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
-            JsonParser.parseReader(it).asJsonObject
-        }
-        @Volatile var stage = initial
-        @Volatile var guide: Boolean? = initial != "complete"
-        @Volatile var dismissals = 0
-        @Volatile var extra = false
-        @Volatile var grant = true
-        @Volatile var reads = 0
-        private val preview = PreviewEndpoint(false)
-
-        override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-            check(path != "/api/v1/bots/first")
-            if (path == "/api/v1/workspace/onboarding") {
-                assertEquals("PATCH", method)
-                assertEquals(json("dismissed" to true), body)
-                dismissals++
-                guide = false
-                return json("show_onboarding_guide" to false)
-            }
-            if (method == "GET" && path.endsWith("/connectors")) return com.google.gson.JsonArray()
-            if (path.substringBefore('?') !in setOf("/api/v1/workspace", "/api/v1/workspace/delta"))
-                return preview.request(path, method, body)
-            assertEquals("GET", method)
-            reads++
-            fun response(key: String) = cases.obj(key)!!.obj("body")!!.deepCopy()
-            return response(stage).apply {
-                guide?.let { addProperty("show_onboarding_guide", it) }
-                if (stage == "managed") rows("nodes").single().addProperty("owned", true)
-                val setup = obj("onboarding")!!
-                setup.add("extensions", json("host_acquisition" to grant, "node.list.banner" to grant))
-                if (stage == "first") {
-                    val desk = response("complete").rows("nodes").single().apply { remove("host_bot_ids") }
-                    add("nodes", gson.toJsonTree(listOf(desk)))
-                }
-                if (extra) {
-                    val other = response("managed").rows("nodes").single().apply {
-                        addProperty("owned", true)
-                        addProperty("name", "第二台设备")
-                    }
-                    getAsJsonArray("nodes").add(other)
-                    setup.getAsJsonArray("configured_host_node_ids").add("host-3")
-                    setup.getAsJsonArray("ready_host_node_ids").add("host-3")
-                }
-            }
-        }
     }
 
     @Test fun workspaceBeforeDevicesAndNoGuessedGuide() {

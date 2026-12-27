@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
         com.paico.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
         if (savedInstanceState == null) handlePushIntent(intent)
         setContent {
+            model.observer?.Monitor(model, window)
             LaunchedEffect(model.page, model.taskDetail, model.globalSearchOpen, model.railMenu) { model.renewView() }
             LaunchedEffect(model.signedIn, model.preview) {
                 if (model.signedIn && !model.preview && Build.VERSION.SDK_INT >= 33 &&
@@ -1235,6 +1236,7 @@ internal fun PrivacyScreen(model: AppModel, wide: Boolean) {
 private fun PrivacyPolicyContent(model: AppModel, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(model.t("派派协作隐私政策", "PaiCo privacy policy"), style = MaterialTheme.typography.headlineSmall)
+        model.observer?.PrivacySettings(model)
         val sections = listOf(
             model.t("账号与工作区", "Account and workspace") to model.t(
                 "登录时使用邮箱和身份验证信息。派派协作在工作区中保存你创建的派派、会话、任务、技能和上传的附件，以提供跨端同步与协作。",

@@ -589,8 +589,8 @@ private fun DeletionDialog(model: AppModel, profile: JsonObject, request: Accoun
         text = {
             Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(model.t(
-                    "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
-                    "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone. Local project files on your computer won’t be affected."
+                    "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及${AppEdition.storage}中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
+                    "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored ${AppEdition.storageEn}. This can’t be undone. Local project files on your computer won’t be affected."
                 ), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
                 Text(model.t("个人访问令牌也将永久删除，所有设备将退出登录。",
                     "Your personal access tokens will also be permanently deleted, and you’ll be signed out on all devices."),

@@ -40,7 +40,7 @@ class MilestoneConnectorTest {
         val release = CountDownLatch(1)
         val workers = Executors.newCachedThreadPool()
         server.executor = workers
-        server.createContext("/api/v1/workspace") { exchange ->
+        server.createContext(fixtureWorkspace) { exchange ->
             exchange.use {
                 started.countDown()
                 release.await(10, TimeUnit.SECONDS)

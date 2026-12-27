@@ -359,7 +359,7 @@ struct Node: Codable, Identifiable, Equatable {
     var trimmedAlias: String { (alias ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     var displayName: String { trimmedAlias.isEmpty ? name : trimmedAlias }
     func localizedDisplayName(chinese: Bool) -> String {
-        if isCloud && !projectedHost { return chinese ? "云电脑" : "Cloud Computer" }
+        if isCloud && AppEdition.useCloudLabel(self) { return chinese ? AppEdition.cloud.zh : AppEdition.cloud.en }
         return displayName
     }
     var hasDistinctAlias: Bool { !trimmedAlias.isEmpty && trimmedAlias != name }
@@ -427,7 +427,7 @@ enum NodeDeletionProtection: Equatable {
     @MainActor func message(_ p: Preferences) -> String {
         switch self {
         case .browser: p.text("浏览器临时设备不可删除。", "Temporary browser devices cannot be deleted.")
-        case .cloud: p.text("云电脑受保护，不可删除。", "Cloud Computer is protected and cannot be deleted.")
+        case .cloud: p.text(AppEdition.deleteCloud.zh, AppEdition.deleteCloud.en)
         case .busy: p.text("设备有活动任务或未完成的文件传输，完成后才能删除。", "This device has active tasks or unfinished file transfers. Wait for them to finish before deleting.")
         case .missing: p.text("该设备已不存在。", "This device no longer exists.")
         }
@@ -1261,6 +1261,7 @@ struct ExecutionRoute: Codable, Equatable {
     var alternatives: [Candidate] { (candidates ?? []).filter { !$0.engine.isEmpty && $0.engine != engine } }
 }
 struct Worker: Codable, Identifiable, Equatable {
+    var updated_at: String? = nil
     var user_id: String? = nil
     var task_id: String? = nil
     var id: String; var bot_id: String; var task: String; var status: String
@@ -1533,7 +1534,7 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
          "size_bytes": size_bytes, "is_directory": is_directory]
     }
     func displayDevice(chinese: Bool) -> String {
-        node_id == "cloud" && device_name.isEmpty ? (chinese ? "云电脑" : "Cloud Computer") : device_name
+        node_id == "cloud" && device_name.isEmpty ? (chinese ? AppEdition.cloud.zh : AppEdition.cloud.en) : device_name
     }
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&

@@ -103,7 +103,6 @@ class SeatLoginTest {
     @Test fun subscriptionUsesOnlyExactStaticMethodAndPath() = runBlocking {
         val route = "/api/example"
         val allowed = setOf("GET $route", "POST $route/check")
-        assertTrue(seatSubscriptionRequests.isEmpty())
         assertTrue(allowed.permitsSubscription(route, "GET"))
         assertTrue(allowed.permitsSubscription("$route/check", "POST"))
         for (method in listOf("POST", "get", " GET", "GET ", "GET /api")) {

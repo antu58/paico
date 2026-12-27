@@ -242,7 +242,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                 method in setOf("POST", "PUT", "PATCH") -> ByteArray(0).toRequestBody(contentType)
                 else -> null
             }
-            val request = Request.Builder().url(gateway.transport + path).header("Accept", "application/json").apply {
+            val request = Request.Builder().url(gateway.transport + AppEdition.route(path)).header("Accept", "application/json").apply {
                 gateway.hostHeader?.let { header("Host", it) }
                 headers.forEach { (key, value) -> header(key, value) }
             }.method(method, payload).build()
@@ -773,7 +773,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
         val preference = method == "PATCH" && (path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
-        val hostRequest = path.registersModel(method) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
+        val hostRequest = AppEdition.isHostRequest(path) || path.registersModel(method) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
         val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
             (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
         val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel || path.endsWith("/workspace-action")) ownerGeneration else null

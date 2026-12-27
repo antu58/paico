@@ -1144,8 +1144,8 @@ private struct AccountDeletionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(p.text(
-                        "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及云电脑空间中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
-                        "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored on your Cloud Computer. This can’t be undone. Local project files on your computer won’t be affected."
+                        "注销后，你的账号和云端数据（包括历史消息、任务、技能、远程 MCP 及\(AppEdition.storage.zh)中的数据等）将永久清除，无法恢复。你电脑上的本地项目文件不受影响。",
+                        "Your account and all cloud data will be permanently deleted. This includes your message history, tasks, skills, remote MCP servers, and data stored \(AppEdition.storage.en). This can’t be undone. Local project files on your computer won’t be affected."
                     ))
                     .font(.callout.weight(.medium)).foregroundStyle(SkiffTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)

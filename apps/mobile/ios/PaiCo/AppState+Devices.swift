@@ -13,7 +13,7 @@ extension AppState {
         node.online && (preview ? node.supportsAgents : canUseHost(node.id, \.worker))
     }
 
-    func deviceToolsOnline(_ node: Node) -> Bool { node.showsDeviceTools && node.online && (preview || networkAvailable != false) }
+    func deviceToolsOnline(_ node: Node) -> Bool { node.showsDeviceTools && node.online && (preview || networkAvailable != false && permitsTools(on: node)) }
 
     func attachDeviceTools(_ presentation: UUID, node id: String) {
         guard let account = workspace.account else { return }
