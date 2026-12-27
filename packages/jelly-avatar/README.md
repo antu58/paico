@@ -30,3 +30,7 @@ Web 向 iframe 发送 `{type:"open",avatar,lang,ella,theme,embedded:true}`，原
 ## 模型来源
 
 八个饰品与伞体共用同一套母模。设计源包中 `source/pack.py` 从 Blender 4.5 的 `models/A01.blend` 至 `A08.blend` 导出第 1 帧网格、法线、颜色和遮挡。换模型时在设计源包内运行 `blender -b -P source/pack.py`，使用生成的 `source/mesh.txt` 更新本页 `unpack()` 中的 gzip Base64 参数。日常构建只用仓库内自包含页面。页面不含用户素材、外部脚本或外部模型地址。
+
+## 聊天顶部动画
+
+[motion](motion) 仅存放三端共用的透明 WebP 原片。默认艾拉空闲 60 秒偶尔播放一轮 nap（8 秒），思考用 ponder（7 秒），执行用 work（4 秒）。用户换色、选择饰品、改变机位时保留实际成片。资源仅在聊天顶部按需使用，列表、头像编辑与消息内容不参与播放。Web 由 Vite 编入带内容哈希的 assets，Apple 复制目录，Android 由 syncJellyEditor 同步。

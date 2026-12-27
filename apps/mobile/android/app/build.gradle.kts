@@ -24,11 +24,12 @@ require(URI(gatewayOrigin).run {
         rawQuery == null && rawFragment == null && path.isNullOrEmpty()
 }) { "Invalid gateway origin" }
 
-// Package only the shared offline editor and static preview, never the source scene or tooling.
+// Package the shared editor, preview and animated avatars, never the source scene or tooling.
 val jellyAssets = layout.buildDirectory.dir("generated/jellyAssets")
 val syncJellyEditor by tasks.registering(Sync::class) {
     from(rootProject.file("../../../packages/jelly-avatar/editor.html"))
     from(rootProject.file("../../../packages/jelly-avatar/first-pai.png"))
+    from(rootProject.file("../../../packages/jelly-avatar/motion")) { into("motion") }
     into(jellyAssets)
 }
 tasks.named("preBuild") { dependsOn(syncJellyEditor) }
