@@ -42,7 +42,8 @@ internal data class HostNode(
     val defaultWorkerModel: ModelSelection? = null, val managedModels: Boolean = false,
     val cloud: Boolean = deviceType == "cloud", val readyForBots: Boolean? = null,
     val configuredAgent: Boolean? = null, val effectiveChatModel: EffectiveModel? = null,
-    val effectiveWorkerModel: EffectiveModel? = null, val workerSelectionRequired: Boolean = false
+    val effectiveWorkerModel: EffectiveModel? = null, val workerSelectionRequired: Boolean = false,
+    val workerEnabled: Boolean? = null
 ) {
     val hasAgent get() = cloud || (configuredAgent ?: agents.any { it.enabled && it.ready &&
         it.authStatus in setOf("authenticated", "not_required") })
@@ -225,7 +226,8 @@ private fun JsonObject.hostNode(): HostNode {
         if (has("ready_for_bots")) flag("ready_for_bots") else null,
         if (has("has_configured_agent")) flag("has_configured_agent") else null,
         if (caps != null) effectiveModel("effective_chat_model") else null,
-        if (caps != null) effectiveModel("effective_worker_model") else null, allows("worker_selection_required")).also { node ->
+        if (caps != null) effectiveModel("effective_worker_model") else null, allows("worker_selection_required"),
+        if (managed && has("worker_enabled")) flag("worker_enabled") else null).also { node ->
         if (type == "cloud") require(node.modelCatalog.orEmpty().none { it.engine != null } &&
             node.defaultChatModel?.engine == null && node.defaultWorkerModel?.engine == null)
     }

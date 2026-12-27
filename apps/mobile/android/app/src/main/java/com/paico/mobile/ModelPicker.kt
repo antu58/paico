@@ -280,11 +280,11 @@ internal fun ModelDefaults(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelRow(
+internal fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
     deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
-    selectedEngine: String? = null, needsSelection: Boolean = false,
+    selectedEngine: String? = null, needsSelection: Boolean = false, workerEnabled: Boolean? = null,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
     fun t(zh: String, english: String) = if (en) english else zh
@@ -302,12 +302,16 @@ private fun ModelRow(
         speed = current.speed.takeUnless { it == "standard" && item?.speed_levels?.isEmpty() == true } ?: item?.initialSpeed())
     val empty = t("没有可用模型", "No models available")
     val unavailable = t("不可用", "Unavailable")
-    val missing = initial != null && catalog != null && effective == null && item?.accepts(initial) != true
+    val managedWorker = worker && deviceType == "cloud" && workerEnabled != null
+    // The name can be offered again after the original source has been revoked.
+    val sourceUnavailable = managedWorker && workerEnabled == true && value != null && effective == null
+    val missing = sourceUnavailable || initial != null && catalog != null && effective == null && item?.accepts(initial) != true
     val shown = initial?.presentation(options, en, deviceType, resolved)
     val fallback = when {
         selectedEngine != null -> listOfNotNull(agentLabel(selectedEngine),
             unavailable.takeIf { catalog?.none { it.engine == selectedEngine } == true }).joinToString(" · ")
         needsSelection -> t("请选择", "Choose")
+        managedWorker -> t("跟随平台默认", "Use platform default")
         catalog?.isEmpty() == true -> empty
         value != null || default != null -> t("不可用", "Unavailable")
         else -> t("未设置", "Not set")
@@ -323,13 +327,15 @@ private fun ModelRow(
     val saved = remember { value }
     val version = remember { revision }
     val initialOptions = remember { catalog }
-    var draft by remember { mutableStateOf(initial) }
+    val initialSwitch = remember { workerEnabled }
+    val reselect = remember { sourceUnavailable }
+    var draft by remember { mutableStateOf(initial.takeUnless { reselect }) }
     var reset by remember { mutableStateOf(false) }
     val resetLabel = if (physical(deviceType)) t("跟随设备默认", "Use device default") else t("跟随平台默认", "Use platform default")
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    var agent by remember { mutableStateOf(item?.agentId) }
+    var agent by remember { mutableStateOf(item?.agentId?.takeUnless { reselect }) }
     val selected = draft
     val active = options.option(selected)
     val valid = selected != null && active?.accepts(selected) == true &&
@@ -342,13 +348,14 @@ private fun ModelRow(
         failed -> t("无法加载模型", "Couldn’t load models")
         !online -> t("电脑已离线", "Computer offline")
         !allowed || error == 403 -> t("没有修改权限", "You can’t edit this setting")
-        version != revision || value != saved || initial != original || initialOptions != catalog || error in listOf(409, 412) ->
+        version != revision || value != saved || initial != original || initialOptions != catalog ||
+            initialSwitch != workerEnabled || reselect != sourceUnavailable || error in listOf(409, 412) ->
             t("设置已变化，请重新打开", "Settings changed. Reopen to continue.")
         save == null -> t("暂时无法保存", "Saving unavailable")
         else -> null
     }
-    val canReset = pai && saved != null && !loading && !busy && blocked == null
-    val enabled = if (reset) canReset else !busy && !loading && valid && selected != original && blocked == null
+    val canReset = (pai || managedWorker) && saved != null && !loading && !busy && blocked == null
+    val enabled = if (reset) canReset else !busy && !loading && valid && (reselect || selected != original) && blocked == null
     ModalBottomSheet(onDismissRequest = { if (!busy) open = false }, sheetGesturesEnabled = !busy,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = linear.floating, tonalElevation = 0.dp) {
@@ -391,6 +398,7 @@ private fun ModelRow(
                     reset -> resetLabel
                     catalog == null -> t("无法加载模型", "Couldn’t load models")
                     options.isEmpty() -> if (selected == null) empty else selected.model + " · " + unavailable
+                    reselect && selected == null -> t("原来源不可用，请重新选择", "Source unavailable. Choose again.")
                     original != null && original == selected && !valid ->
                         t("当前选择不可用，请重新选择", "This selection is unavailable. Choose again.")
                     else -> null

@@ -4,6 +4,8 @@
 
 原生工程位于 `apps/mobile/android/`，分别在手机与平板验证深浅主题与窄宽布局。
 
+- [自动] `HostSyncTest/managedWorkerSwitchKeepsAnExplicitFalse` 与 `ModelPickerUiTest/managedWorkerReconfirmsAReusedName` 验证托管执行明确关闭后仍保留原选择，同名新来源要手动重选，清空只恢复平台执行默认。
+
 - [自动] `HostSyncTest.nodeProgressKeepsDisplayWithoutReusingGrants` 与 `HostSyncTest.managedModelsKeepTheirGrantDuringSiblingUpdates` 验证下载进度不重挂视图且不复用旧代授权。
 - [自动] `SecretsApiTest`、`AgentConfigurationTest.managedCLITransitions` 与 `StorageBreakdownTest` 验证密钥条件新增 409、托管 CLI 四态转换与多盘占比核算。
 - [实拍复核] `HostFlowUiTest#deviceSecrets`、`ManageAgentsUiTest#managedCLI`、`DeviceToolsUiTest` 与 `ManagedLoginUiTest` 在手机与平板核对设备密钥空态/删空、智能体启停与工具授权界面。

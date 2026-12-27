@@ -40,6 +40,36 @@ class ModelPickerUiTest {
         captureUxScreenshot("model-$id")
     }
 
+    @Test fun managedWorkerReconfirmsAReusedName() {
+        val source = item.copy(engine = null, agent = "pi-agent", thinking = "high")
+        val saved = initial.copy(engine = null, speed = "standard")
+        val writes = mutableListOf<ModelSelection?>()
+        compose.setContent {
+            LinearTheme(en) {
+                Column(Modifier.systemBarsPadding()) {
+                    ModelRow(en, listOf(source), saved, true, worker = true, deviceType = "cloud",
+                        workerEnabled = true) { writes.add(it) }
+                }
+            }
+        }
+        tag("model-chat").assertDoesNotExist()
+        val row = tag("model-worker")
+        row.assert(hasContentDescription(if (en) "Unavailable" else "不可用", substring = true))
+        row.performClick()
+        tag("model-save").assertIsNotEnabled()
+        shot("source-changed")
+        choose("agent", 0)
+        choose("name", 0)
+        tag("model-save").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(saved), writes)
+        row.performClick()
+        tag("model-reset").performScrollTo().performClick()
+        tag("model-save").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(saved, null), writes)
+    }
+
     @Test fun registrationOnlyOnDesktop() {
         val type = mutableStateOf("server")
         compose.setContent {

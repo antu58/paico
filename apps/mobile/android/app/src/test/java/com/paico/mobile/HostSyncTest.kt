@@ -651,6 +651,25 @@ class HostSyncTest {
         assertFalse(sync.awaitingAcquisition)
     }
 
+    @Test fun managedWorkerSwitchKeepsAnExplicitFalse() {
+        val data = snapshot(type = "cloud", host = "personal")
+        val host = data.rows("nodes").single()
+        host.addProperty("managed_models", true)
+        host.add("default_worker_model", json("provider" to "org", "model" to "m"))
+        apply(data)
+        assertNull(sync.current!!.nodes["personal"]?.workerEnabled)
+        for (enabled in listOf(true, false)) {
+            host.addProperty("worker_enabled", enabled)
+            apply(data)
+            val current = sync.current!!.nodes.getValue("personal")
+            assertEquals(enabled, current.workerEnabled)
+            assertEquals("m", current.defaultWorkerModel?.model)
+        }
+        host.addProperty("managed_models", false)
+        apply(data)
+        assertNull(sync.current!!.nodes["personal"]?.workerEnabled)
+    }
+
     @Test fun managedModelsKeepTheirGrantDuringSiblingUpdates() {
         val registry = HostExtensions(managedAgents = { {} })
         val data = snapshot(type = "cloud", host = "pc-target")
