@@ -3,7 +3,7 @@ import {SeatGate} from "./components/SeatGate";
 import type {SeatView} from "./api/seats";
 import {WindowBar} from "./components/WindowControls";
 import {CreateHostedPai,PaiSetup} from "./components/PaiSetup";
-import {canSubmitChat,hostExtensions,seatSubscription} from "./api/hostMode";
+import {canSubmitChat,hostExtensions,seatSubscription} from "#host-mode";
 import {ModelWriters,modelWriters} from "./components/ModelPicker";
 import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";

@@ -1,3 +1,4 @@
+import { seatSubscriptionRequests } from "#workspace";
 import { basePath, callbackPath, nativeCallback, operationsPath } from "../routes";
 import { desktop, type DesktopAuthState } from "../desktop";
 import { isPreviewMode } from "./mode";
@@ -356,8 +357,6 @@ export async function validAuth():Promise<AuthSession|null>{
  if((current.refreshToken||desktop?.refreshAuthSession)&&current.expiresAt<=Date.now()+advance){try{return await refreshAccessToken();}catch(e){if(current.expiresAt>Date.now())return current;throw e;}}
  return current;
 }
-// Distribution builds may register exact "METHOD /api/path" pairs here.
-const seatSubscriptionRequests: ReadonlySet<string> = new Set<string>();
 const seatRequests = new Set(["GET /api/me","GET /api/v1/seats","GET /api/v1/seats/stream",
   "POST /api/v1/seats/swap","POST /api/v1/seats/cancel","POST /api/v1/seats/logout"]);
 export function seatRequestKey(url:string,method:string){

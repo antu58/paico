@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import {HostExtension} from "./HostExtensions";
-import {hostExtensions} from "../api/hostMode";
+import {hostExtensions} from "#host-mode";
 import { api } from "../api";
 import type {
   Bot,

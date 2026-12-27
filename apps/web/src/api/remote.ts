@@ -1,3 +1,4 @@
+import { workspacePath } from "#workspace";
 import { canvasSpec } from "./canvasHost";
 import { coreCanvas } from "./canvasSurface";
 import {hostCommands} from "./hostCommands";
@@ -225,7 +226,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       signal,
       ...(expectedStatus || nodeAction || titleRequest || path.endsWith("/chat") || path.includes("/messages?client_message_id=") ? {cache:"no-store",redirect:"error"} as const : {}),
       ...(sensitive ? {cache:"no-store",redirect:"error",keepalive:path.endsWith("/cancel")} as const : {}),
-      ...((path.startsWith("/api/v1/workspace")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
+      ...((path.startsWith(workspacePath)||path.startsWith("/api/v1/workspace/")||path.startsWith("/api/v1/bots")||path.startsWith("/api/v1/search?")||path==="/api/v1/me/profile"||path==="/api/me")?{cache:"no-store" as const}:{}),
       headers: {
         Accept: "application/json",
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -640,7 +641,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if(options.historyId)params.set("history_id",options.historyId);
       if(options.sessionIds?.length)params.set("session_ids",[...new Set(options.sessionIds)].join(","));
       try {
-        const delta=await request<WorkspaceSnapshot>("/api/v1/workspace/delta?"+params,"GET",undefined,signal);
+        const delta=await request<WorkspaceSnapshot>(workspacePath+"/delta?"+params,"GET",undefined,signal);
         if(!delta.resync_required && typeof delta.cursor==="string" && delta.cursor){
           if (hosts.snapshot || delta.host_schema_version !== undefined) hostState=batch.decode(delta,true);
           snapshot=delta;partial=true;
@@ -680,7 +681,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       if(userId && subject && generation===authGeneration())authenticated?.({...blank(),account,loading:true});
       const params=new URLSearchParams({message_limit:"30"});
       if(options?.historyId)params.set("history_id",options.historyId);
-      snapshot=await request<WorkspaceSnapshot>("/api/v1/workspace?"+params,"GET",undefined,signal);
+      snapshot=await request<WorkspaceSnapshot>(workspacePath+"?"+params,"GET",undefined,signal);
       if (hosts.snapshot || snapshot.host_schema_version !== undefined) {
         try { hostState=batch.decode(snapshot,false); }
         catch (error) {
@@ -861,7 +862,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   }
   function requirePhysical(id:string) {
     if(cache.nodes.some(n=>n.node_id===id && n.type==="cloud"))
-      throw Error(copy("云电脑不支持此操作","Unavailable on the cloud computer"));
+      throw Error(copy("此设备不支持该操作","This device does not support that action"));
   }
   function requireHostCapability(id:string,capability:"configure_agents"|"manage_cli"|"probe_agents") {
     const node=hosts.confirmed?.nodes.find(n=>n.node_id===id);

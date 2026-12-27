@@ -95,3 +95,17 @@ it("resolves a managed section once and keeps the complete summary when the prov
     expect(resolve).toHaveBeenCalledTimes(2);
   } finally { act(()=>root.unmount());vi.unstubAllGlobals(); }
 });
+
+it("builds the standalone client with explicit local dependencies and no remote extensions",async()=>{
+  const {hostExtensions,seatSubscription}=await import("#host-mode");
+  const {workspacePath,seatSubscriptionRequests,cloudName}=await import("#workspace");
+  const {IdentityPage}=await import("#identity-page");
+  const sync=new HostSync();
+  expect(typeof IdentityPage).toBe("function");
+  expect(hostExtensions(sync).registered).toEqual({});
+  expect(seatSubscription).toBeUndefined();
+  expect(seatSubscriptionRequests.size).toBe(0);
+  expect(workspacePath).toBe("/api/v1/workspace");
+  expect(cloudName("en","Lab")).toBe("Lab");
+  expect(cloudName("zh")).toBe("云电脑");
+});

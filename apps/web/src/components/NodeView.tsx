@@ -25,7 +25,7 @@ import { authGeneration } from "../api/auth";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
 import { deviceType, NodeActions } from "./NodeActions";
-import { hostExtensions } from "../api/hostMode";
+import { hostExtensions } from "#host-mode";
 import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
 import { DeviceDisks } from "./StorageMeter";
@@ -48,7 +48,9 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   // The snapshot only keeps the mounted section in place. Requests require a live grant.
   const cloud = node.device_type==="cloud" && baseline?.device_type==="cloud" && baseline.owned &&
     baseline.host_attached && baseline.managed_models && snapshot?.onboarding.extensions.node_detail &&
-    api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang});
+    (!connection || connection !== "denied" && node.owned && !node.ephemeral && !baseline.ephemeral) &&
+    api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang,
+      owner:state.account?.user_id,createdAt:node.created_at,readOnly:!!connection});
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
   const cached = canManageDevice(node,baseline) ? baseline : undefined;
   const physical = offline ? undefined : cached;

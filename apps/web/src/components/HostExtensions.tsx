@@ -50,7 +50,7 @@ export type HostExtensions = {
     "operations.userStatus"?: UserStatus;
     "operations.userRowActions"?: readonly UserRowAction[];
     // A pure resolver returns the complete agent section or declines this node.
-    "node.detail"?: (context: Extract<Context,{slot:"node.detail"}> & {deviceType:string}) => ReactElement | null;
+    "node.detail"?: (context: Extract<Context,{slot:"node.detail"}> & {deviceType:string; owner?:string; createdAt?:string; readOnly?:boolean}) => ReactElement | null;
   }>;
 };
 

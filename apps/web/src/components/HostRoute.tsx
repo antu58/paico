@@ -1,7 +1,8 @@
+import { cloudName } from "#workspace";
 import {createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from "react";
 import {api} from "../api";
 import {HostAcquisition,useHostAcquisition} from "./useHostAcquisition";
-import {hostExtensions} from "../api/hostMode";
+import {hostExtensions} from "#host-mode";
 import type {HostNode} from "../api/hostCommands";
 import type {RunnerStartup,Workspace} from "../api/models";
 import type {Lang} from "../preferences";
@@ -18,8 +19,8 @@ export type RefreshHost = (sessions?:string[])=>Promise<void>;
 export const RefreshHostContext=createContext<RefreshHost | undefined>(undefined);
 
 export function deviceName(node:HostNode,lang:Lang) {
-  return node.name || (node.device_type==="server" ? "Server" : node.device_type==="cloud"
-    ? lang==="zh"?"云电脑":"Cloud Computer" : lang==="zh"?"桌面电脑":"Desktop");
+  if (node.device_type==="cloud") return cloudName(lang,node.name);
+  return node.name || (node.device_type==="server" ? "Server" : lang==="zh"?"桌面电脑":"Desktop");
 }
 
 type Props={

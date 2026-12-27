@@ -88,12 +88,13 @@ function Verify({client, pending, close}: {client: AccountClient; pending: Verif
   </Modal>;
 }
 
-export function IdentityPage({login,extensions}: {login: boolean; extensions?:HostExtensions}) {
+type IdentityProps = {login: boolean; extensions?:HostExtensions; authorize?:typeof authorizeOperations};
+export function IdentityPage({login,extensions,authorize=authorizeOperations}: IdentityProps) {
   const language = useLanguagePreference();
-  return <ToastProvider lang={language[2]}><IdentityContent extensions={extensions} login={login} languagePreference={language}/></ToastProvider>;
+  return <ToastProvider lang={language[2]}><IdentityContent extensions={extensions} authorize={authorize} login={login} languagePreference={language}/></ToastProvider>;
 }
 
-function IdentityContent({login, extensions, languagePreference}: {login: boolean; extensions?:HostExtensions; languagePreference: ReturnType<typeof useLanguagePreference>}) {
+function IdentityContent({login, extensions, authorize, languagePreference}: IdentityProps & {authorize:typeof authorizeOperations; languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [language, setLanguage, lang] = languagePreference;
   const {show} = useToast();
   const [, setTheme, theme] = useThemePreference();
@@ -135,7 +136,7 @@ function IdentityContent({login, extensions, languagePreference}: {login: boolea
     if (login || started.current) return;
     started.current = true;
     const deny = () => { setSession(undefined); setNotFound(true); };
-    authorizeOperations(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
+    authorize(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
       .then(result => {setHash(location.hash); setSession(result);})
       .catch(deny);
   }, [login]);
