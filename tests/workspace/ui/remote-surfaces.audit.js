@@ -35,7 +35,8 @@ module.exports = async (page) => {
       isDesktop: true, hostname: "Mock desktop",
       serverSettings: async () => ({ baseUrl: location.origin, clientId: "test" }),
       authSession: async () => JSON.parse(sessionStorage.getItem("audit.desktop.session")),
-      runnerStatus: async () => ({ running: false, configured: false }),
+      runnerStatus: async () => ({ running: true, configured: true, node_id: "mock-local" }),
+      configureRunner: async () => ({configured:true}), startRunner: async () => ({running:true}),
       readAvatarCache: async () => null,
       authorize: async () => { window.authorizations++; },
     };
@@ -55,7 +56,7 @@ module.exports = async (page) => {
     if (path === "/api/me") return reply({ subject: "test", user_id: "1".repeat(32) });
     if (/\/workspace(\/delta)?$/.test(path)) return reply(fixture);
     if (path.endsWith("/topics")) return reply({ main_session: fixture.sessions[0], items: [], has_more: false });
-    if (path.endsWith("/secrets")) return reply({ node_id: n.node_id, secrets: [] });
+    if (path.endsWith("/secrets")) return reply({ node_id: n.node_id, online: true, secrets: [] });
     if (req.method() === "PATCH") {
       const body = req.postDataJSON();
       writes.push([path, body]);
