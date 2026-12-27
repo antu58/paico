@@ -4,12 +4,15 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +25,48 @@ class RunningBookmarkUiTest {
 
     @Test fun lightEnglish() = verify(Appearance.light, Language.en)
     @Test fun darkChinese() = verify(Appearance.dark, Language.zh)
+
+    @Test fun runningSummaries() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val dark = InstrumentationRegistry.getArguments().getString("theme") == "dark"
+        val longTask = if (dark) "ExhibitionCatalogue".repeat(12) else "整理展览目录\n\n" + "核对每幅作品的名称、编号和展厅位置。".repeat(10)
+        val fixture = PreviewEndpoint(false)
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?) =
+                fixture.request(path, method, body).also { response ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        response.asJsonObject.rows("workers").filter { it.str("session_id") == "s-3" }.forEach {
+                            it.addProperty("task", longTask)
+                            if (it.str("id") == "w-queued") it.addProperty("log_summary", "整理目录")
+                        }
+                    }
+                }
+        }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(if (dark) Appearance.dark else Appearance.light) }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "s-3") }
+        compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
+        compose.onNodeWithTag("runtime-device").performClick()
+        val row = compose.onNodeWithTag("running-worker-w-running")
+        val stop = compose.onNodeWithTag("stop-w-running")
+        val layouts = mutableListOf<TextLayoutResult>()
+        row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val title = layouts.first { it.layoutInput.text.text.contains(longTask.takeLast(24)) }
+        val lines = if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty()) 1 else 2
+        captureUxScreenshot("summaries")
+        assertEquals(lines, title.lineCount)
+        assertTrue(title.isLineEllipsized(lines - 1))
+        row.assertIsDisplayed()
+        val short = compose.onNodeWithTag("running-worker-w-queued").assertTextContains("整理目录", substring = true)
+        assertEquals(row.fetchSemanticsNode().boundsInRoot.center.y, stop.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        stop.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
+        short.performClick()
+        if (lines == 2) compose.onNodeWithTag("running-close").assertDoesNotExist()
+    }
 
     @Test fun rotatePhoneSheet() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]

@@ -2,6 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs apps/desktop/test/package-win.test.cjs` 链接、行内代码、英文引号开头的正文提前出字；隐藏消息及包装工具参数不得流出，Windows 清单须含公开流模块。
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
 - [自动] `TestInterruptBlockedTool` 工具释放前历史接口已返回正式正文，新消息中止同轮回环工具连接，后继轮独立结算。

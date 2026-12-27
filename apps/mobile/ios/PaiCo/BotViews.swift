@@ -1610,9 +1610,15 @@ private struct ChatActivityBar: View {
             let record = state.workspace.workers.first { $0.id == worker.id }
             let device = state.deviceWorkspace.nodes.first { $0.id == record?.node_id }
             let name = device?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
+            let task = state.workspace.tasks.first { task in
+                worker.task_id.map { task.id == $0 } ?? task.activities.contains { $0.id == worker.id }
+            }
+            let title = task?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !title.isEmpty { return (name, title) }
             let summary = NativeMarkdown.summary(worker.summary ?? "")
-            let title = record?.task ?? (summary.isEmpty ? p.text("设备任务", "Device task") : summary)
-            return (name, title)
+            if !summary.isEmpty && summary != worker.status { return (name, summary) }
+            let body = record?.task.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (name, body.isEmpty ? p.text("设备任务", "Device task") : body)
         case .collaboration(let order):
             let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
             let name = peer?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
@@ -1681,7 +1687,8 @@ private struct ChatActivityBar: View {
                         } else { Image(systemName: "laptopcomputer") }
                     }.frame(width: 28).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(details.title).font(.subheadline.weight(.medium))
+                        Text(details.title.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                            .font(.subheadline.weight(.medium)).lineLimit(2).truncationMode(.tail)
                         Text(details.name + " · " + status).font(.footnote).foregroundStyle(SkiffTheme.muted)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(SkiffTheme.muted)

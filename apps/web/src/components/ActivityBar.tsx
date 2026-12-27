@@ -79,7 +79,7 @@ export function ActivityBar({items, queue, lang, disabled, children, phone}: {
             return <div key={item.id} className="running-worker-row" data-kind={kind}>
               <button type="button" className="running-link" disabled={!item.open} onClick={() => { setSheet(false); item.open?.(); }}>
                 {device ? <Laptop size={24} aria-hidden/> : item.peer ? <Avatar bot={item.peer} size={24}/> : <BotIcon size={24} aria-hidden/>}
-                <span>{item.title}<small>{item.name} · {status}</small></span>
+                <span><span className="running-title">{item.title}</span><small>{item.name} · {status}</small></span>
                 <ChevronRight size={14} aria-hidden/>
               </button>
               {stop(item)}

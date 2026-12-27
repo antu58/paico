@@ -449,7 +449,9 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             val node = model.workspace.nodes.find { it.node_id == record?.node_id }
             val device = node?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
             val task = model.workspace.tasks.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
-            val title = task?.title ?: record?.task ?: markdownSummary(worker.summary).ifBlank { model.t("设备任务", "Device task") }
+            val title = task?.title.orEmpty().ifBlank {
+                markdownSummary(worker.summary).takeUnless { it == worker.status }.orEmpty()
+            }.ifBlank { record?.task.orEmpty() }.ifBlank { model.t("设备任务", "Device task") }
             add(ActivityControl(worker.id, "device", device, title, worker.status, node = node, pending = worker.id in model.cancelingWorkers, open = {
                 if (task != null) model.taskDetail = task
                 else model.openActivity(TaskActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
@@ -633,7 +635,8 @@ private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Uni
                 val status = if (!device && item.status == "running") model.t("协作中", "Collaborating")
                     else taskActivityStatusLabel(model, item.status)
                 Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = linear.ink)
+                    Text(item.title.trim().replace(Regex("\\s+"), " "), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = linear.ink)
                     Text("${item.name} · $status", style = MaterialTheme.typography.bodySmall, color = linear.muted)
                 }
                 Text("›", color = linear.muted)

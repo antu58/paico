@@ -859,8 +859,9 @@ extension PreviewRepository {
             var message = ChatMessage(user: false, content: "")
             message.task_card = .previewDevice(id, task: task, status: status)
             conversation.messages.append(message)
-            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: task, status: status,
-                                           node_id: "preview-mac", engine: "codex", log_summary: "", session_id: conversation.id))
+            let body = ProcessInfo.processInfo.environment["PREVIEW_WORKER_BODY"]
+            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: body ?? task, status: status,
+                node_id: "preview-mac", engine: "codex", log_summary: body != nil && status == "running" ? task : "", session_id: conversation.id))
         }
         conversation.runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 2,
             active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
