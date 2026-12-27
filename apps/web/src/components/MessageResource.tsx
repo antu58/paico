@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, File, FileImage, FileText, FileVideo, Files, FolderOpen } from "lucide-react";
 import { formatStorage } from "../api/storage";
-import type { Node } from "../api/models";
+import { canvasSpec, type CanvasClient } from "../api/canvasHost";
+import { CanvasResource } from "./CanvasResource";
+import type { Message, Node } from "../api/models";
 import { previewKind, type ResourceCard, type ResourceFile, type TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";
 import { Modal } from "./overlays";
@@ -72,7 +74,8 @@ async function preview(file: ResourceEntry, bytes: Uint8Array): Promise<Preview>
   throw Error("UNSUPPORTED");
 }
 
-export function MessageResource({card, body, client, update, zh, nodes, localNodeId, offline}: {
+export function MessageResource({card, canvas, body, client, update, zh, nodes, localNodeId, offline}: {
+  canvas?: {message:Message; client?:CanvasClient; owner:string; session:string};
   localNodeId?:string; offline?:boolean;
   card: ResourceCard; body: string; client: ResourceClient; update: (next: ResourceCard) => void; zh: boolean; nodes: Node[];
 }) {
@@ -80,6 +83,7 @@ export function MessageResource({card, body, client, update, zh, nodes, localNod
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState<number>();
   const [view, setView] = useState<Preview>();
+  const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [issues, setIssues] = useState(new Map<ResourceEntry, string>());
   const [busy, setBusy] = useState("");
@@ -214,31 +218,61 @@ export function MessageResource({card, body, client, update, zh, nodes, localNod
     </section>;
   }
   const current = card.versions.find(v => v.version === version) ?? card.versions.at(-1)!;
-  const entry = (file: ResourceEntry) => <div className="resource-row" key={current.version}>
-    <div className="resource-meta"><Filename name={safeFilename(file.name)}/>
-      <small>{formatStorage(file.size_bytes)}</small>
-      {issues.has(file) && <small className="resource-error">{issues.get(file)}</small>}
-    </div>
-    <button disabled={!!busy} aria-label={t("预览 ","Preview ") + file.name} title={t("预览","Preview")} onClick={() => inspect(file)}><Eye size={17}/></button>
-    <button disabled={!!busy} aria-label={t("下载 ","Download ") + file.name} title={t("下载","Download")} onClick={() => download([file])}><Download size={17}/></button>
+  const spec = canvas?.client && canvasSpec(canvas.message);
+  const canPreview = spec && spec.version === current.version;
+  const html = current.mime_type === "text/html";
+  const name = safeFilename(current.name);
+  const source = t("查看源码","View source");
+  const eye = t("预览","Preview");
+  const saveLabel = t("下载","Download");
+  const downloadButton = <button disabled={!!busy} aria-label={saveLabel+" "+name} title={saveLabel}
+    onClick={()=>download([current])}><Download/></button>;
+  const inspectButton = <button disabled={!!busy} aria-label={(html?source:eye)+" "+name} title={html?source:eye}
+    onClick={()=>inspect(current)}>{html?<CodeXml/>:<Eye/>}</button>;
+  const resume = () => { closeView(); setCollapsed(false); };
+  const previewButton = <button disabled={!!busy} aria-label={eye+" "+name} title={eye} onClick={resume}><Eye/></button>;
+  const fallback = <div className="artifact-actions">
+    {html && !canPreview && <small>{t("无法安全预览，仅提供源码","Safe preview unavailable. Source only.")}</small>}
+    {canPreview && collapsed && previewButton}
+    {inspectButton}{downloadButton}
   </div>;
-  return <section className="message-resource" aria-busy={!!busy}>
-      <div className="resource-row"><CodeXml size={17}/><strong>{card.title && card.title !== body ? card.title : t("作品","Artifact")}</strong>
+  return <section className="message-resource artifact-resource" aria-busy={!!busy}>
+    <div className="file-line">
+      <FileText/>
+      <div className="resource-meta">
+        {card.title && card.title !== body && card.title !== current.name && <strong>{card.title}</strong>}
+        <Filename name={name}/>
+        <small>{formatStorage(current.size_bytes)}</small>
+        {issues.has(current) && <small className="resource-error">{issues.get(current)}</small>}
+      </div>
+      <label className="artifact-version">
         <select value={current.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
           const chosen = card.versions[event.target.selectedIndex];
           setVersion(chosen.version);
-          void inspect(chosen);
+          resume();
+          if (chosen.version !== spec?.version && chosen.mime_type !== "text/html") void inspect(chosen);
         }}>{card.versions.map(v => <option key={v.version} value={v.version}>v{v.version}</option>)}</select>
-      </div>{entry(current)}
+        {card.versions.length > 1 && <ChevronDown aria-hidden/>}
+      </label>
+    </div>
     {progress}
-    {view && <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
+    {view ? <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
       {view.image
-        ? <ImagePreview src={view.image} title={safeFilename(view.file.name)} zh={zh} close={closeView}/>
-        : <PreviewSurface title={t("纯文本预览","Plain text preview")+" · "+safeFilename(view.file.name)} zh={zh} close={closeView}
-            actions={<button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded ? t("收起","Collapse") : t("展开","Expand")}</button>}>
+        ? <><div className="artifact-actions">{downloadButton}</div>
+            <ImagePreview src={view.image} title={name} zh={zh} close={closeView}/></>
+        : <PreviewSurface title={html?t("只读源码","Read-only source"):t("纯文本预览","Plain text preview")} zh={zh} close={closeView}
+            actions={<>{canPreview && previewButton}{downloadButton}
+              {!html && <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded ? t("收起","Collapse") : t("展开","Expand")}</button>}
+            </>}>
             <pre>{view.text || t("空文件","Empty file")}</pre>
           </PreviewSurface>}
-    </div>}
+    </div> : spec && canPreview && canvas?.client && !collapsed
+      ? <CanvasResource spec={spec} client={canvas.client} owner={canvas.owner} session={canvas.session}
+          zh={zh} close={()=>setCollapsed(true)} actions={<>{inspectButton}{downloadButton}</>}>
+          <small role="status">{t("无法安全预览，仅提供源码","Safe preview unavailable. Source only.")}</small>
+          {fallback}
+        </CanvasResource>
+      : fallback}
   </section>;
 }
 

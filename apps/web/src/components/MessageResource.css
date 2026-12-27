@@ -97,3 +97,22 @@
 .file-preview .markdown h2 { font-size: 1.23em; }
 .file-preview .markdown pre { margin-block: 14px; }
 .file-preview .markdown :not(pre) > code { border: 0; }
+
+.artifact-resource { container-type: inline-size; }
+.artifact-resource :is(.file-line,.artifact-actions,.preview-toolbar) svg {
+  color: var(--muted);
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75;
+}
+.artifact-resource .resource-meta strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.artifact-version { position: relative; flex: none; color: var(--muted); }
+.artifact-version select { appearance: none; max-width: none; background: transparent; color: inherit; border: 0; }
+.artifact-version select:enabled { padding-right: 24px; cursor: pointer; }
+.artifact-version svg { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.artifact-actions { display: flex; align-items: center; justify-content: flex-end; }
+.artifact-actions small { flex: 1; }
+.artifact-resource .preview-toolbar { flex-wrap: wrap; gap: 0; }
+.artifact-resource .preview-toolbar bdi { min-width: 48px; }
+.artifact-resource .preview-toolbar button:focus-visible { outline-offset: -3px; }
+.artifact-resource .preview-toolbar button:hover:enabled svg { color: var(--text); }

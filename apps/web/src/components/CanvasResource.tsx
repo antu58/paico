@@ -1,19 +1,17 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { canvasSpec, channel, permits, type CanvasClient, type Lease } from "../api/canvasHost";
-import type { Message } from "../api/models";
+import { channel, permits, type CanvasClient, type Lease, type Spec } from "../api/canvasHost";
 import { topDialog } from "./overlays";
 import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 
 // Keep the original resource as the only fallback. No srcdoc, HTML insertion,
 // ambient window listener or native bridge is exposed to untrusted content.
-export function CanvasResource({message,client,owner,session,zh,children}:{
-  message:Message; client?:CanvasClient; owner:string; session:string; zh:boolean; children:ReactNode;
+export function CanvasResource({spec,client,owner,session,zh,actions,close,children}:{
+  spec:Spec; client:CanvasClient; owner:string; session:string; zh:boolean;
+  actions:ReactNode; close:()=>void; children:ReactNode;
 }) {
-  const spec=client && canvasSpec(message);
   const target=useRef<HTMLDivElement>(null);
   const [zoom,setZoom]=useState(1);
   const [ready,setReady]=useState(false);
-  const [original,setOriginal]=useState(false);
   const [attempt,retry]=useState(0);
   const [failed,setFailed]=useState(false);
   const reload=()=>{setFailed(false);retry(n=>n+1);};
@@ -21,7 +19,7 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
   useLayoutEffect(()=>{
     setReady(false);
     const node=target.current;
-    if (!node || !spec || !client?.state.active(owner,session) || original) return;
+    if (!node || !client.state.active(owner,session)) { setFailed(true); return; }
     const instance=crypto.randomUUID(), controller=new AbortController();
     const {signal}=controller;
 
@@ -86,25 +84,22 @@ export function CanvasResource({message,client,owner,session,zh,children}:{
       document.removeEventListener("visibilitychange",refresh);
       stop();
     };
-  },[client,owner,session,identity,original,attempt]);
-  if (!spec || !client) return children;
-  if (original) return <>{children}<button type="button" className="secondary" onClick={()=>setOriginal(false)}>
-    {zh?"返回预览":"Back to preview"}
-  </button></>;
+  },[client,owner,session,identity,attempt]);
   const title=spec.mode==="snapshot" ? (zh?"网页快照":"Page snapshot") : (zh?"作品":"Artifact");
   return <>
-    {!ready && children}
+    {failed && !ready && children}
+    {!failed && !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
     {failed && !ready && <button type="button" className="secondary" onClick={reload}>
       {zh?"重新载入预览":"Reload preview"}
     </button>}
-    <section key={identity+attempt+String(failed)} hidden={!ready} className="message-resource">
-      <PreviewSurface title={title+" · v"+spec.version} zh={zh} actions={<>
-        <button type="button" onClick={()=>setOriginal(true)}>{zh?"原件":"Original"}</button>
+    <div key={identity+attempt+String(failed)} hidden={!ready}>
+      <PreviewSurface title={title} zh={zh} close={close} actions={<>
+        {actions}
         {spec.mode==="images" && <ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}
       </>}>
         <div ref={target} data-zoomed={zoom>1||undefined} style={{minHeight:96,overflow:"auto",
           ...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
       </PreviewSurface>
-    </section>
+    </div>
   </>;
 }

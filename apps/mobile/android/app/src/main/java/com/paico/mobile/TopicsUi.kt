@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -39,7 +38,7 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
         }
         list?.ids?.isEmpty() == true -> Text(
             if (archived) model.t("暂无已归档话题", "No archived topics") else model.t("暂无进行中的话题", "No active topics"),
-            color = linear.muted, style = MaterialTheme.typography.bodyMedium
+            color = linear.secondary, style = MaterialTheme.typography.bodyMedium
         )
     }
 }
@@ -53,10 +52,10 @@ internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (Stri
         FlowRow(Modifier.weight(1f)) {
             for (history in listOf(false, true)) {
                 val active = archived == history
-                LinearTextButton({ archived = history }, Modifier.heightIn(min = 48.dp).semantics { selected = active }
-                    .background(if (active) linear.selectionBg else Color.Transparent, LinearTokens.md)) {
+                LinearTextButton({ archived = history }, Modifier.heightIn(min = 48.dp).semantics { selected = active }) {
                     Text(if (history) model.t("已归档", "Archived") else model.t("进行中", "Active"),
-                        color = if (active) linear.ink else linear.muted)
+                        color = if (active) linear.ink else linear.secondary,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
         }
@@ -66,14 +65,19 @@ internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (Stri
         }
     }
     key(bot, archived) {
+        val rows = topics.rows(bot, archived)
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(10.dp)) {
-            items(topics.rows(bot, archived), key = { it.id }) { session ->
+            items(rows, key = { it.id }) { session ->
                 ConversationRow(model, session, model.selection.conversation == session.id) { select(session.id) }
                 TopicError(model, session.id)
             }
-            item { Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                TopicPageStatus(model, bot, archived)
-            } }
+            item {
+                val space = if (rows.isEmpty()) Modifier.fillParentMaxHeight().padding(bottom = 48.dp)
+                            else Modifier.padding(vertical = 16.dp)
+                Box(space.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TopicPageStatus(model, bot, archived)
+                }
+            }
         }
     }
 }

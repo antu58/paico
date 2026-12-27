@@ -381,7 +381,10 @@ class TopicsUiTest {
         tag("session-actions-new").performClick()
         tag("topic-archive-new").performClick()
         compose.waitUntil(10_000) { model.book.sessions.first { it.id == "new" }.topicStatus == "archived" }
-        compose.onNode(hasText("已归档") and hasAnyAncestor(hasTestTag("member-details"))).performClick()
+        val history = compose.onNode(hasText("已归档") and hasAnyAncestor(hasTestTag("member-details")))
+        history.assertIsNotSelected().assertHeightIsAtLeast(48.dp).performClick()
+        history.assertIsSelected()
+        tag("topic-add").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         compose.waitUntil(10_000) { model.topics.list("bot-1", archived = true)?.ids == listOf("new") }
         tag("session-actions-new").assertIsDisplayed()
         compose.closeChatMemberDetails("收起")

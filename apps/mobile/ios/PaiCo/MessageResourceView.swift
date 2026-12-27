@@ -57,7 +57,7 @@ import UniformTypeIdentifiers
 
     func read(_ items: [MessageResource.Item], card: MessageResource, state: AppState,
               sessionID: String, owner: UUID, folder: URL? = nil) {
-        stop()
+        if folder == nil { stop() } else { work?.cancel() }
         guard folder != nil || card.kind == .artifact else { return }
         work = Task {
             defer { if !Task.isCancelled { work = nil } }
@@ -228,14 +228,14 @@ struct MessageResourceView: View {
     }
 
     private func attach() {
-        guard card.kind == .artifact, controls.surface == nil, controls.version == nil, controls.preview == nil,
+        guard card.kind == .artifact, !controls.original, controls.surface == nil, controls.version == nil, controls.preview == nil,
               let host = state.canvasHost, state.draftGeneration == owner,
               let account = state.workspace.account?.user_id,
               host.state.scope == .init(account: account, session: sessionID),
               let row = state.conversations.first(where: { $0.id == sessionID })?.messages.first(where: { $0.id == card.id }),
               row.resource == card else { return }
         if let core = host as? CoreCanvasHost {
-            if !controls.original { core.load(card.id, controls) }
+            core.load(card.id, controls)
         } else { controls.surface = host.attach(row) }
     }
 
@@ -295,65 +295,47 @@ struct MessageResourceView: View {
 
     private var artifact: some View {
         let versions = card.versions ?? []
-        let selected = versions.first(where: { $0.version == controls.version }) ?? versions.last
         return VStack(alignment: .leading, spacing: 0) {
-            if let selected {
-                HStack {
-                    Label(card.title.isEmpty || card.title == bodyText ? p.text("作品", "Artifact") : card.title, systemImage: "doc.text")
-                        .fontWeight(.medium).lineLimit(2)
-                    Spacer()
+            if let item = versions.first(where: { $0.version == controls.version }) ?? versions.last {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(LinearStyle.muted)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !card.title.isEmpty, card.title != bodyText, card.title != item.name {
+                            Text(verbatim: card.title).fontWeight(.medium).lineLimit(2)
+                        }
+                        Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
                     Menu {
-                        ForEach(versions.reversed(), id: \.key) { item in
-                            Button("v" + item.key) {
-                                if item == versions.last, item.canvas != nil, state.canvasHost != nil {
-                                    controls.stop()
-                                    controls.original = false
-                                    controls.version = nil
-                                    attach()
-                                } else {
-                                    controls.version = item.version
-                                    preview(item)
-                                }
+                        ForEach(versions.reversed(), id: \.key) { version in
+                            Button("v" + version.key) {
+                                guard version != item else { return }
+                                let showingSource = controls.preview != nil
+                                controls.stop()
+                                controls.original = false
+                                controls.conflict = false
+                                controls.version = version == versions.last ? nil : version.version
+                                if controls.version == nil && version.canvas != nil { attach() }
+                                else if showingSource || version.mime_type != "text/html" { preview(version) }
                             }
                         }
                     } label: {
-                        HStack { Text("v" + selected.key); Image(systemName: "chevron.down").font(.caption) }
-                            .frame(minWidth: 44, minHeight: 44)
-                    }.disabled(versions.count == 1)
+                        HStack(spacing: 4) {
+                            Text("v" + item.key)
+                            if versions.count > 1 { Image(systemName: "chevron.down").font(.system(size: 12)) }
+                        }.foregroundStyle(LinearStyle.muted).frame(minWidth: 44, minHeight: 44)
+                    }.disabled(versions.count == 1).fixedSize()
                 }
-                if let surface = controls.surface, surface.lease.version == selected.version {
-                    HStack {
-                        if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
-                        Spacer()
-                        actionButton(p.text("原件", "Original")) { controls.original = true; controls.stop() }
-                        actionButton(p.text("全屏", "Full screen")) { pause(); controls.fullScreen = true }
+                if controls.conflict {
+                    actionButton(p.text("载入其他设备的修改", "Load changes from other device")) {
+                        controls.stop()
+                        controls.original = false
+                        controls.conflict = false
+                        attach()
                     }
-                    CanvasMount(controls: controls, overlay: false).id(ObjectIdentifier(surface.view))
-                        .frame(height: controls.panelHeight)
-                        .background {
-                            if controls.fullScreen {
-                                ResourceViewer(title: selected.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
-                                    controls.fullScreen = false
-                                }
-                            }
-                        }
-                } else {
-                    if controls.conflict {
-                        actionButton(p.text("载入其他设备的修改", "Load changes from other device")) {
-                            (state.canvasHost as? CoreCanvasHost)?.revoke(card.id)
-                            controls.conflict = false
-                            attach()
-                        }
-                    }
-                    if controls.original {
-                        actionButton(p.text("返回预览", "Back to preview")) {
-                            controls.stop()
-                            controls.original = false
-                            attach()
-                        }
-                    }
-                    file(selected)
                 }
+                artifactPreview(item)
             }
         }
     }
@@ -362,41 +344,59 @@ struct MessageResourceView: View {
         Text(verbatim: text).font(.caption).foregroundStyle(LinearStyle.muted)
     }
 
-    private func file(_ item: MessageResource.Item) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: item.name).lineLimit(2).truncationMode(.middle)
-                    let source = item.device_name.map { $0 + " · " } ?? ""
-                    caption(source + size(item.size_bytes))
+    @ViewBuilder private func artifactPreview(_ item: MessageResource.Item) -> some View {
+        let surface = controls.surface.flatMap { $0.lease.version == item.version ? $0 : nil }
+        let content = controls.previewKey == item.key ? controls.preview : nil
+        let html = item.mime_type == "text/html"
+        let canAttach = item.canvas != nil && controls.version == nil && state.canvasHost != nil
+        HStack(spacing: 0) {
+            caption(size(item.size_bytes))
+            Spacer(minLength: 0)
+            if surface == nil && canAttach && (controls.original || content != nil) {
+                icon(p.text("返回预览", "Back to preview"), "eye", item) {
+                    controls.stop()
+                    controls.original = false
+                    attach()
                 }
-                Spacer(minLength: 0)
-                icon(p.text("预览", "Preview"), "eye", item) { preview(item) }
-                icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
             }
-            if let code = controls.errors[item.key] { errorLabel(code) }
-            else if offline(item) { errorLabel("NODE_OFFLINE") }
-            if controls.previewKey == item.key, let preview = controls.preview {
-                HStack {
-                    if case .source = preview { caption(p.text("只读源码", "Read-only source")) }
-                    Spacer()
-                    icon(p.text("全屏", "Full screen"), "arrow.up.left.and.arrow.down.right", item) {
-                        pause()
-                        controls.fullScreen = true
-                    }
-                    icon(p.text("关闭", "Close"), "xmark", item) { controls.stop() }
+            if content == nil {
+                icon(html ? p.text("查看源码", "View source") : p.text("预览", "Preview"),
+                     html ? "chevron.left.forwardslash.chevron.right" : "eye", item) {
+                    controls.original = true
+                    preview(item)
                 }
+            }
+            icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
+            if surface != nil || content != nil {
+                icon(p.text("全屏", "Full screen"), "arrow.up.left.and.arrow.down.right", item) {
+                    pause()
+                    controls.fullScreen = true
+                }
+                icon(p.text("关闭预览", "Close preview"), "xmark", item) {
+                    controls.original = true
+                    controls.stop()
+                }
+            }
+        }
+        if let code = controls.errors[item.key] { errorLabel(code) }
+        if let surface {
+            if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
+            CanvasMount(controls: controls, overlay: false).id(ObjectIdentifier(surface.view))
+                .frame(height: controls.panelHeight)
                 .background {
                     if controls.fullScreen {
-                        ResourceViewer(title: item.name, preview: preview, zoom: $controls.zoom) {
+                        ResourceViewer(title: item.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
                             controls.fullScreen = false
                         }
                     }
                 }
-                switch preview {
+        } else if let content {
+            VStack(alignment: .leading, spacing: 2) {
+                switch content {
                 case .source(let text):
+                    caption(p.text("只读源码", "Read-only source"))
                     ScrollView {
-                        Text(verbatim: text).font(.caption.monospaced())
+                        Text(verbatim: text).font(.caption.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sourceHeight = $0 }
                     }.frame(height: min(264, sourceHeight))
@@ -404,7 +404,15 @@ struct MessageResourceView: View {
                     Image(decorative: image, scale: 1).resizable().scaledToFit().frame(maxHeight: 264)
                         .onTapGesture { pause(); controls.fullScreen = true }
                 }
+            }.background {
+                if controls.fullScreen {
+                    ResourceViewer(title: item.name, preview: content, zoom: $controls.zoom) {
+                        controls.fullScreen = false
+                    }
+                }
             }
+        } else if html && !working && !controls.original && controls.readCanvas == nil {
+            caption(p.text("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."))
         }
     }
 
@@ -419,7 +427,8 @@ struct MessageResourceView: View {
 
     private func icon(_ label: String, _ name: String, _ item: MessageResource.Item, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: name).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: name).font(.system(size: 16, weight: .regular)).foregroundStyle(LinearStyle.muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(label + " " + item.name)
     }
 

@@ -124,6 +124,8 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         private var sequence = 0L
         var doc by mutableStateOf<CanvasDocument?>(null)
             private set
+        var loading by mutableStateOf(false)
+            private set
         var selection by mutableStateOf(JsonObject())
             private set
         var unsaved by mutableStateOf(false)
@@ -147,6 +149,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
 
         fun stop() {
             reading?.cancel()
+            loading = false
             expiry?.cancel()
             coalesce?.cancel()
             doc = null
@@ -163,8 +166,10 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
 
         fun load() {
             reading?.cancel()
+            loading = false
             if (!current() || surfaces[key.message] !== this || !message.canvasEligible ||
                 message.resource?.items?.last() != item || !key.candidate(row, mode)) return
+            loading = true
             reading = scope.launch {
                 try {
                     val data = slots.withPermit {
@@ -210,6 +215,8 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
                     validateWindow(key, null)
                     grant = null
                     doc = null
+                } finally {
+                    if (isActive) loading = false
                 }
             }
         }
@@ -251,7 +258,7 @@ internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem): Ca
         surface = held
         onDispose { detach(held) }
     }
-    return surface?.takeIf { it.doc != null }
+    return surface
 }
 
 @Composable
@@ -272,10 +279,8 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
 // Closed display list. The only events originate in native Button and Slider controls.
 @Composable
 internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: ResourceItem) {
-    val doc = surface.doc ?: return
-    val viewport = rememberImageViewport(surface.key, doc.hash)
     val max = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(104f, 460f).dp
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    if (surface.conflict || surface.unsaved || canvasMode(item.canvas) == "snapshot") Row(verticalAlignment = Alignment.CenterVertically) {
         Text(when {
             surface.conflict -> model.t("作品已在别处修改", "Changed on another device")
             surface.unsaved -> model.t("更改未保存", "Changes not saved")
@@ -283,9 +288,6 @@ internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: Res
             else -> ""
         }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
         if (surface.conflict) LinearTextButton(surface::reload) { Text(model.t("载入新版", "Reload")) }
-        LinearTextButton({ model.canvasWindow = CanvasWindow(surface.key, doc.hash, viewport) }, Modifier.heightIn(min = 48.dp).testTag("canvas-expand")) {
-            Text(model.t("全屏", "Full screen"))
-        }
     }
     CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
 }

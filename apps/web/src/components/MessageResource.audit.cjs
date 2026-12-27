@@ -480,6 +480,10 @@ audit("live/version",{kind:"artifact"},async ({card,calls,shot,live})=>{
   assert.ok(versions.length>1);
   assert.equal(await card.locator("select").inputValue(),String(versions.at(-1).version));
   await card.locator("select").selectOption(String(versions[0].version));
+  if(versions[0].mime_type==="text/html") {
+    assert.deepEqual(calls,[]);
+    await card.locator("button:has(.lucide-code-xml)").click();
+  }
   const suffix = "versions/"+versions[0].version;
   const content = await (await live.get(live.path+"/"+suffix)).text();
   assert.equal(await card.locator("pre").textContent(),content);

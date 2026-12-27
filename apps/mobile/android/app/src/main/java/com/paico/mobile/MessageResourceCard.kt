@@ -1,6 +1,12 @@
 package com.paico.mobile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -20,6 +28,34 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+
+private enum class ArtifactIcon(val path: String) {
+    Document("M6 2H14L19 7V22H5V2Z M14 2V7H19 M9 12H15 M9 16H15"),
+    Eye("M2 12Q12 -2 22 12Q12 26 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12"),
+    Source("M7 7L2 12L7 17 M17 7L22 12L17 17 M14 4L10 20"),
+    Download("M12 3V16 M7 11L12 16L17 11 M4 20H20"),
+    Expand("M4 10V4H10 M4 4L10 10 M20 14V20H14 M20 20L14 14"),
+    Close("M5 5L19 19 M19 5L5 19"),
+    Chevron("M6 9L12 15L18 9")
+}
+
+@Composable
+private fun ArtifactGlyph(icon: ArtifactIcon, enabled: Boolean = true) {
+    val path = remember(icon) { PathParser().parsePathString(icon.path).toPath() }
+    val tint = if (enabled) linear.secondary else linear.weak
+    Canvas(Modifier.size(20.dp)) {
+        scale(size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+            drawPath(path, tint, style = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+private fun ArtifactAction(icon: ArtifactIcon, label: String, tag: String, enabled: Boolean, click: () -> Unit) {
+    IconButton(click, Modifier.size(48.dp).testTag(tag).semantics { contentDescription = label }, enabled) {
+        ArtifactGlyph(icon, enabled)
+    }
+}
 
 @Composable
 internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?, message: Message? = null) {
@@ -91,17 +127,33 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(card.title.takeUnless { it.isBlank() || it.trim() == body?.trim() || it == active.name } ?: model.t("作品", "Artifact"), Modifier.weight(1f), color = linear.ink,
-                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ArtifactGlyph(ArtifactIcon.Document)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    if (card.title.isNotBlank() && card.title.trim() != body?.trim() && card.title != active.name) {
+                        Text(card.title, color = linear.ink, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(active.name, style = MaterialTheme.typography.bodyMedium, color = linear.ink,
+                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
                 Box {
-                    LinearTextButton({ menu = true }, tap.testTag("resource-versions"), !busy && size > 1) {
-                        Text(if (size > 1) "v${active.version} ▾" else "v${active.version}")
+                    Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("resource-versions")
+                        .clickable(enabled = !busy && size > 1, role = androidx.compose.ui.semantics.Role.Button) { menu = true },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Text("v${active.version}", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
+                        if (size > 1) ArtifactGlyph(ArtifactIcon.Chevron)
                     }
                     LinearDropdownMenu(menu, { menu = false }) {
                         card.items.asReversed().forEach { item ->
                             LinearDropdownItem("v${item.version}", {
                                 menu = false
-                                if (active != item) { active = item; inspect(item) }
+                                if (active != item) {
+                                    val showingSource = preview != null
+                                    active = item
+                                    preview = null
+                                    content = ResourcePreview()
+                                    if (item.mime_type != "text/html" || (showingSource && item.canvas == null)) inspect(item)
+                                }
                             }, selected = item == active)
                         }
                     }
@@ -109,47 +161,60 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
             }
             key(active) {
                 val item = active
-                Text(item.name, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
                 val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
-                Text(info.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
                 error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
                 val host = model.canvasFor(session)
-                var original by remember(host, item) { mutableStateOf(false) }
-                val surface = if (host != null && item == card.items.last() && item.canvas != null &&
-                    message?.canvasEligible == true && !original && preview == null) {
-                    host.mountedSurface(message, item)
-                } else null
-                FlowRow {
-                    if (surface != null) LinearTextButton({ original = true }, tap) {
-                        Text(model.t("原件", "Original"))
+                var closed by remember(host, item) { mutableStateOf(false) }
+                var full by remember { mutableStateOf(false) }
+                val html = item.mime_type == "text/html"
+                val candidate = message?.takeIf { it.canvasEligible && item == card.items.last() && item.canvas != null }
+                val surface = if (candidate != null && !closed && preview == null) host?.mountedSurface(candidate, item) else null
+                val doc = surface?.doc
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(info.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                    if (candidate != null && host != null && (closed || preview != null)) {
+                        ArtifactAction(ArtifactIcon.Eye, model.t("返回预览", "Back to preview"), "canvas-return", !busy) {
+                            if (preview != null) inspect(item)
+                            closed = false
+                        }
                     }
-                    if (original && preview == null) LinearTextButton({ original = false }, tap) {
-                        Text(model.t("返回预览", "Back to preview"))
+                    if (preview == null) {
+                        ArtifactAction(if (html) ArtifactIcon.Source else ArtifactIcon.Eye,
+                            if (html) model.t("查看源码", "View source") else model.t("预览", "Preview"),
+                            "preview-${item.id}", !busy) { inspect(item) }
                     }
-                    if (surface == null) LinearTextButton({ inspect(item) }, tap.testTag("preview-${item.id}"), !busy) {
-                        Text(if (preview == item) model.t("关闭预览", "Close preview") else model.t("预览", "Preview"))
+                    ArtifactAction(ArtifactIcon.Download, model.t("下载", "Download"), "download-${item.id}", !busy) {
+                        download(listOf(item))
                     }
-                    LinearTextButton({ download(listOf(item)) }, tap.testTag("download-${item.id}"), !busy) {
-                        Text(model.t("下载", "Download"))
+                    if (doc != null || preview == item) {
+                        val viewport = rememberImageViewport(surface?.key, doc?.hash)
+                        ArtifactAction(ArtifactIcon.Expand, model.t("全屏", "Full screen"),
+                            if (doc != null) "canvas-expand" else "resource-expand", !busy) {
+                            if (surface != null && doc != null) model.canvasWindow = CanvasWindow(surface.key, doc.hash, viewport)
+                            else full = true
+                        }
+                        ArtifactAction(ArtifactIcon.Close, model.t("关闭预览", "Close preview"), "resource-close", !busy) {
+                            if (preview == item) inspect(item)
+                            closed = true
+                        }
                     }
                 }
-                if (surface != null) CanvasPanel(model, surface, item)
+                if (doc != null && surface != null) CanvasPanel(model, surface, item)
+                else if (html && preview == null && !closed && !busy) {
+                    if (surface?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else Text(model.t("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."),
+                        style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                }
                 if (preview == item) key(item) {
-                    var full by remember { mutableStateOf(false) }
                     val viewport = rememberImageViewport(session, card.id, item)
                     val image = content.bitmap?.asImageBitmap()
                     val source = content.text.ifEmpty { model.t("空文件", "Empty file") }
                     val blocks = remember(source) { resourceTextBlocks(source) }
                     val compact = rememberLazyListState()
                     val expanded = rememberLazyListState()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (image == null) model.t("纯文本预览", "Plain text preview") else model.t("图片", "Image"),
-                            Modifier.weight(1f), color = linear.muted, style = MaterialTheme.typography.labelMedium)
-                        LinearTextButton({ full = true }, tap.testTag("resource-expand")) {
-                            Text(model.t("全屏", "Full screen"))
-                        }
-                    }
+                    if (image == null) Text(if (html) model.t("只读源码", "Read-only source") else model.t("纯文本预览", "Plain text preview"),
+                        color = linear.muted, style = MaterialTheme.typography.labelMedium)
                     @Composable fun Source(fullscreen: Boolean) {
                         LazyColumn((if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = 160.dp)
                             .background(linear.canvas, LinearTokens.md)).testTag(if (fullscreen) "resource-full-source" else "resource-source"),

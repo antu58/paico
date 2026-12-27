@@ -194,6 +194,7 @@ extension AppState {
             guard let i = next.firstIndex(where: { $0.id == row.id }) else { next.append(row); continue }
             guard next[i].botID == row.botID, next[i].user_id == nil || next[i].user_id == row.user_id,
                   next[i].is_main == nil || next[i].is_main == row.is_main else { throw SkiffError.invalidResponse }
+            next[i].user_id = row.user_id
             next[i].is_main = row.is_main
             next[i].topic_status = row.topic_status
             next[i].closed_at = row.closed_at

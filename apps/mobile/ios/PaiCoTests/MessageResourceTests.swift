@@ -101,6 +101,14 @@ final class MessageResourceTests: XCTestCase {
         super.tearDown()
     }
 
+    private func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+        if let found = view as? T { return found }
+        for child in view.subviews {
+            if let found = find(type, in: child) { return found }
+        }
+        return nil
+    }
+
     private func render(_ name: String, _ state: AppState, _ card: MessageResource,
                         _ controls: MessageResourceControls, dark: Bool = false, thread: Bool = false) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -131,6 +139,14 @@ final class MessageResourceTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(220))
         let mounted = controls.surface?.view
+        if let panel = (state.canvasHost as? FixtureCanvasHost)?.panel, !controls.original {
+            XCTAssertTrue(mounted === panel.view)
+            if open {
+                let slider = try XCTUnwrap(find(UISlider.self, in: panel.view))
+                slider.value = 6
+                slider.sendActions(for: .valueChanged)
+            }
+        }
         let surface = open ? try XCTUnwrap(scene.windows.first { $0.isKeyWindow }) : window
         XCTAssertEqual(surface !== window, open)
         if let mounted {
@@ -154,6 +170,9 @@ final class MessageResourceTests: XCTestCase {
             if let mounted {
                 XCTAssertTrue(controls.surface?.view === mounted)
                 XCTAssertTrue(mounted.window === window)
+                if controls.surface is CanvasPanel {
+                    XCTAssertEqual(find(UISlider.self, in: mounted)?.value, 6)
+                }
             } else { XCTAssertNotNil(controls.preview) }
             XCTAssertEqual(controls.zoom.scale, scale)
         }
@@ -656,6 +675,42 @@ private final class ResourceLoopback: URLProtocol {
 }
 
 extension MessageResourceTests {
+    func testInlineArtifactPreview() async throws {
+        let html = """
+        {"schema":1,"id":"c","rev":1,"kind":"artifact","title":"设备状态设计稿","versions":[
+          {"version":1,"name":"device-status-card-redesign.html","mime_type":"text/html","size_bytes":27000,
+           "canvas":{"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}}]}
+        """
+        for (name, dark, full) in [("inline-light", false, false), ("inline-dark", true, false), ("panel-full", false, true)] {
+            let (app, card) = try await fixture(html, id: "c")
+            app.conversations[0].messages[0].status = "sent"
+            let host = FixtureCanvasHost(account: "one")
+            let grant: [String: Any] = [
+                "schema": 1, "owner": "one", "session_id": "s", "message_id": "c", "version": 1,
+                "mode": "isolated", "size_bytes": 27000, "expires_at": Date().addingTimeInterval(190).ISO8601Format(),
+                "sha256": String(repeating: "0", count: 64), "assets": [], "state": [String: Any](),
+                "state_rev": 0, "delivered_rev": 0, "edit_id": "", "saved_at": NSNull(),
+                "surface": [["kind": "heading", "text": "设备状态"],
+                            ["kind": "text", "text": "MacBook Pro · 在线"],
+                            ["kind": "range", "key": "limit", "max": 10, "value": 8, "text": "并发上限"]]
+            ]
+            let document = try CanvasDocument(JSONSerialization.data(withJSONObject: grant), scope: host.state.scope,
+                message: "c", item: XCTUnwrap(card.versions?.last), loginExpiry: .distantFuture)
+            host.panel = CanvasPanel(document, message: "c", version: 1, origin: "fixture")
+            app.canvasHost = host
+            let controls = MessageResourceControls()
+            controls.fullScreen = full
+            try await render(name, app, card, controls, dark: dark)
+            if full { continue }
+            XCTAssertEqual(host.presentations, 1)
+            XCTAssertNil(controls.preview)
+            controls.original = true
+            controls.stop()
+            try await render("inline-closed-\(dark)", app, card, controls, dark: dark)
+            XCTAssertEqual(host.presentations, 1)
+        }
+    }
+
     func testCanvasHostedCard() async throws {
         for mode in ["isolated", "snapshot"] {
             let kind = mode == "snapshot" ? mode : "html"
@@ -843,6 +898,7 @@ extension MessageResourceTests {
     let savedEditID: String? = nil
     let initial = Data(#"{"focus":"A"}"#.utf8)
     var presentations = 0
+    var panel: CanvasPanel?
     var bound = false
     var pending: (() throws -> Void)?
     private var report: ((Int, CanvasState.Change, Data) throws -> Void)?
@@ -859,9 +915,10 @@ extension MessageResourceTests {
         }, for: .touchUpInside)
     }
     func authorize(message: String, item: MessageResource.Item) -> CanvasSurface? {
-        guard message == "c", item.version == 2, let mode = item.canvas?.mode else { return nil }
+        guard message == "c", item.version == (panel?.lease.version ?? 2), let mode = item.canvas?.mode else { return nil }
         self.mode = mode
         presentations += 1
+        if let panel { return panel }
         view.isUserInteractionEnabled = mode == "isolated"
         button.setTitle("对比 A · B", for: .normal)
         return self
@@ -1033,13 +1090,6 @@ extension MessageResourceTests {
             shot.name = name
             shot.lifetime = .keepAlways
             add(shot)
-        }
-        func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
-            if let found = view as? T { return found }
-            for child in view.subviews {
-                if let found = find(type, in: child) { return found }
-            }
-            return nil
         }
         for mode in ["snapshot", "images", "isolated"] {
             let message = try XCTUnwrap(chat.messages.first { $0.canvasCandidate?.canvas?.mode == mode }, "Missing " + mode)

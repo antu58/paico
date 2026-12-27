@@ -84,34 +84,54 @@ struct TopicList: View {
     @State private var offset = 0
     @State private var more = false
     @State private var request = UUID()
-    @State private var loading = false
+    @State private var loading = true
     @State private var action: String?
     @State private var error: String?
     @State private var visible = false
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack {
-                Picker(p.text("状态", "Status"), selection: $archived) {
-                    Text(p.text("进行中", "Active")).tag(false)
-                    Text(p.text("已归档", "Archived")).tag(true)
-                }.pickerStyle(.segmented)
+            HStack(spacing: 16) {
+                ForEach([false, true], id: \.self) { history in
+                    let selected = archived == history
+                    Button { archived = history } label: {
+                        Text(history ? p.text("已归档", "Archived") : p.text("进行中", "Active"))
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
                 Button { creating = true } label: {
                     Image(systemName: "plus").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
+                .foregroundStyle(SkiffTheme.inkMuted)
                 .accessibilityLabel(p.text("新建话题", "New topic"))
                 .accessibilityIdentifier("skiff-new-topic")
             }
             .padding(.leading, 16).padding(.trailing, 8)
-            if let error, ids.isEmpty {
-                Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
-            }
             if ids.isEmpty {
-                if loading { ProgressView().frame(maxHeight: .infinity) }
-                else if error == nil {
-                    SkiffEmptyState(title: archived ? p.text("暂无已归档话题", "No archived topics") : p.text("暂无进行中话题", "No active topics"),
-                                    symbol: "bubble.left.and.bubble.right")
-                } else { Spacer() }
+                CenteredPanel {
+                    VStack(spacing: 10) {
+                        if loading {
+                            ProgressView()
+                        } else if let error {
+                            Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
+                        } else {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.title2.weight(.light))
+                                .foregroundStyle(SkiffTheme.weak)
+                                .accessibilityHidden(true)
+                            Text(archived ? p.text("暂无已归档话题", "No archived topics") : p.text("暂无进行中话题", "No active topics"))
+                                .font(.subheadline)
+                                .foregroundStyle(SkiffTheme.muted)
+                        }
+                    }
+                    .padding(.bottom, 48)
+                }
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {

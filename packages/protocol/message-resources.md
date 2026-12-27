@@ -24,7 +24,7 @@
 
 ## 画布 v1
 
-工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。原件下载规则不变。声明示例：
+工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。省略声明时 Core 按 `snapshot` 编译，只展示静态文字。历史无声明作品仅为当前版本提供快照候选，GET 授权编译成功才可展示。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
 
 ```json
 {"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}

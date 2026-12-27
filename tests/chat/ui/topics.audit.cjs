@@ -234,6 +234,47 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       assert((await list.boundingBox()).y>=strip.y+strip.height+4);
       await tap(tab(0));await selected(main.id);
     }
+    if(mobile && count<=1){
+      await button(loc(".compact-chat-heading"),t("展开 派派详情","Expand Pai Details")).tap();
+      const details=loc(".phone-pai");
+      await button(details,t("话题","Topics")).tap();
+      const filters=details.locator(".topic-filters");
+      await details.locator(count?".all-session-row":".sessions-empty:not([role])").first().waitFor();
+      const checkFilters=async archived=>{
+        const items=await filters.locator("button").evaluateAll(nodes=>nodes.map(node=>{
+          const {width,height,left,right}=node.getBoundingClientRect();
+          const {fontWeight,backgroundColor}=getComputedStyle(node);
+          return {width,height,left,right,fontWeight:Number(fontWeight),backgroundColor,pressed:node.getAttribute("aria-pressed")};
+        }));
+        assert(items.every((r,i)=>r.width>=44 && r.height>=44 && (!i || r.left>=items[i-1].right)));
+        assert.equal(items[archived].pressed,"true");
+        assert.equal(items[archived].backgroundColor,"rgba(0, 0, 0, 0)");
+        assert(items[archived].fontWeight>items[1-archived].fontWeight);
+      };
+      await checkFilters(0);
+      await shot("topics-active");
+      if(!count){
+        let releaseFailure;
+        const blocked=new Promise(resolve=>{releaseFailure=resolve;});
+        await page.route(/\/topics\?.*status=archived/,async route=>{
+          await blocked;
+          await route.fulfill({status:403,json:{}});
+        },{times:1});
+        await button(filters,t("已归档","Archived")).tap();
+        await details.getByRole("status").waitFor();
+        await shot("topics-loading");
+        releaseFailure();
+        await details.getByRole("alert").waitFor();
+        await shot("topics-failed");
+        await button(filters,t("进行中","Active")).tap();
+        await details.getByText(t("暂无进行中的话题","No active topics")).waitFor();
+      }
+      await button(filters,t("已归档","Archived")).tap();
+      await details.getByText(t("暂无已归档话题","No archived topics")).waitFor();
+      await checkFilters(1);
+      await shot("topics-archived-empty");
+      await button(details,t("返回","Back")).tap();
+    }
     if(count===4){
       const point=await track.evaluate(el=>{
         const first=el.querySelector(".session-tab");

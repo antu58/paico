@@ -144,6 +144,15 @@ import XCTest
         XCTAssertEqual(state.draftText(for: "main"), "Unsent")
     }
 
+    func testTopicPageRestoresMissingOwnerBeforeArchive() async throws {
+        let state = try await fixture()
+        state.conversations[0].user_id = nil
+        let page = MockProtocol.json(["main_session": row("main"), "items": [row("old")], "has_more": false])
+        MockProtocol.respond = { _ in (200, page) }
+        _ = try await state.fetchTopics(bot)
+        XCTAssertEqual(state.chatConversation("old")?.user_id, "owner")
+    }
+
     func testCreateAndArchive() async throws {
         let state = try await fixture()
         let max = String(repeating: "👩🏽‍💻", count: 15)

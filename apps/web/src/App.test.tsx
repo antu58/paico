@@ -4052,13 +4052,13 @@ it.each([false,true])("keeps failed sends, retrying the immutable intent or reco
   expect(host.querySelectorAll("#message-confirmed")).toHaveLength(1);
   expect(host.querySelector("#message-confirmed")).toBe(local);
 });
-it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation",async mode=>{
+it.each(["isolated","snapshot","denied","inactive"])("718 hosts %s in the real conversation",async mode=>{
   const workspace=await api.load(), owner=workspace.account!.user_id;
   const session=workspace.sessions.find(s=>s.session_id==="Secretary chat")!, id=session.session_id;
   const message=structuredClone(fixture718);
   if (mode==="snapshot") Object.assign(message.resource_card.versions[1].canvas!,{mode,kind:"snapshot"});
   session.messages=[message as Session["messages"][number]];
-  const state=new CanvasState(owner,id,()=>true,vi.fn(),vi.fn());
+  const state=new CanvasState(owner,id,()=>mode!=="inactive",vi.fn(),vi.fn());
   const flush=vi.fn(async()=>{}), restore=vi.fn(), source={}, close=vi.fn();
   const authorize=vi.fn<CanvasClient["authorize"]>(async(spec,instance)=>{
     let seq=0;
@@ -4091,16 +4091,30 @@ it.each(["isolated","snapshot","denied"])("718 hosts %s in the real conversation
   });
   bridge.apiOverride={...api,canvas:()=>client,resourceClient:()=>resources,load:async()=>workspace,sync:async()=>workspace,send};
   await render();
+  if(mode==="inactive"){
+    expect(authorize).not.toHaveBeenCalled();
+    expect(host.querySelector(".artifact-actions .lucide-code-xml")).toBeTruthy();
+    expect(resources.bytes).not.toHaveBeenCalled();
+    return;
+  }
   expect(authorize).toHaveBeenCalledOnce();
   const button=host.querySelector<HTMLButtonElement>(".fixture-718");
   if(mode==="denied"){
     expect(button).toBeNull();
     expect(close).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("style.html");
+    expect(resources.bytes).not.toHaveBeenCalled();
+    resources.bytes.mockResolvedValue(new TextEncoder().encode("<script>bad()</script>"));
+    await click(host.querySelector<HTMLButtonElement>("button:has(.lucide-code-xml)")!);
+    expect(host.querySelector("pre")?.textContent).toContain("<script>");
+    expect(host.querySelector(".artifact-resource script,iframe")).toBeNull();
     return;
   }
   const dialog=button!.closest("dialog")!;
-  await click(dialog.querySelector<HTMLButtonElement>(".preview-toolbar button[aria-label]")!);
+  expect(host.querySelector(".artifact-resource select")).toBeTruthy();
+  expect(dialog.querySelector(".lucide-download")).toBeTruthy();
+  expect(dialog.querySelector(".lucide-code-xml")).toBeTruthy();
+  await click(dialog.querySelector<HTMLButtonElement>("button[aria-label=全屏],button[aria-label=\"Full screen\"]")!);
   expect(dialog.open).toBe(true);
   await click(button!);
   await act(async()=>{dialog.dispatchEvent(new Event("cancel",{cancelable:true}));});

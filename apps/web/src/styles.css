@@ -2996,14 +2996,17 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   gap: 4px;
   padding-block: 12px 4px;
 }
+.panel-scroll:has(> .topic-filters):has(> .sessions-empty) { display: flex; flex-direction: column; }
+.topic-filters ~ .sessions-empty { margin-block: auto; padding-bottom: 56px; font-size: 14px; }
 .topic-filters > button[aria-pressed] {
   padding: 6px 10px;
   min-height: 30px;
   color: var(--muted);
-  border-radius: 8px;
   font-size: 13px;
+  font-weight: 400;
 }
-.topic-filters > button[aria-pressed=true] { color: var(--text); background: var(--selection-bg); font-weight: 500; }
+.topic-filters > button[aria-pressed=true] { color: var(--text); font-weight: 600; }
+.topic-filters > button[aria-pressed]:hover { color: var(--text); }
 .topic-filters .new-topic { margin-left: auto; }
 .topic-pages { justify-content: center; gap: 20px; }
 .all-session-text .history-title strong { white-space: normal; overflow-wrap: anywhere; }

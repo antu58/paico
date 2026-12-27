@@ -206,3 +206,49 @@ func TestCanvasImages(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactPreview(t *testing.T) {
+	f := syntheticResources(t)
+	body := "<h1>Devices</h1><p>Ready</p>" + strings.Repeat(" ", 27<<10)
+	args := canvasArgs(body, "snapshot")
+	delete(args, "canvas")
+	args["name"] = "device-status-card-redesign.html"
+	mid := f.action("artifact", args, 200)
+	path := resourceAPI + mid + "/versions/1/canvas"
+	if c := f.get(mid).Versions[0].Canvas; c == nil || c.Mode != "snapshot" {
+		t.Fatal("missing automatic snapshot")
+	}
+	for _, legacy := range []bool{false, true} {
+		if legacy {
+			exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=(queue_input #- '{resource_card,versions,0,canvas}') - 'canvas_checked' WHERE id=$1`, mid)
+		}
+		var row struct {
+			Card resourceCard `json:"resource_card"`
+		}
+		must(json.Unmarshal(one(f.ctx, f.a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, mid), &row))
+		if c := row.Card.Versions[0].Canvas; c == nil || c.Mode != "snapshot" || !c.Complete || c.Assets == nil {
+			t.Fatal("missing snapshot in chat", legacy)
+		}
+		w := callPlatform(t, f.a, "GET", path, "readCanvas", "", false, 200)
+		if !strings.Contains(w.Body.String(), "Devices") || strings.Contains(w.Body.String(), "<h1>") {
+			t.Fatal("expected native blocks")
+		}
+		callPlatform(t, f.a, "PUT", path, "saveCanvas", `{"edit_id":"e","base_rev":0,"state":{}}`, false, 403)
+	}
+	for _, bad := range []string{"<p>Test</p><script>alert(1)</script>", `<p onclick="go()">Test</p>`, `<iframe src="https://example.test"></iframe>`, body} {
+		args["content"] = bad
+		if bad == body {
+			args["canvas"] = map[string]any{"complete": false}
+		}
+		key := f.action("artifact", args, 200)
+		if f.get(key).Versions[0].Canvas != nil {
+			t.Fatal("invalid declaration or unsafe content admitted")
+		}
+		preview := resourceAPI + key + "/versions/1/canvas"
+		callPlatform(t, f.a, "GET", preview, "readCanvas", "", false, 403)
+		if bad != body {
+			exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input-'canvas_checked' WHERE id=$1`, key)
+			callPlatform(t, f.a, "GET", preview, "readCanvas", "", false, 410)
+		}
+	}
+}

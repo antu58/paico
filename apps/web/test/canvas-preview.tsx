@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ArrowUp, Moon, Sun } from "lucide-react";
 import { CanvasResource } from "../src/components/CanvasResource";
 import { CanvasState, type FrozenCanvas } from "../src/api/canvasState";
-import type { CanvasClient } from "../src/api/canvasHost";
+import { canvasSpec, type CanvasClient } from "../src/api/canvasHost";
 import type { Message } from "../src/api/models";
 import fixture from "../../../tests/fixtures/canvas/v1.json";
 import "../src/components/MessageResource.css";
@@ -49,6 +49,7 @@ const client:CanvasClient={state,async authorize(spec,instance) {
 }};
 
 function Demo() {
+  const [closed,collapse]=useState<string>();
   const [dark,theme]=useState(false),[offline,setOffline]=useState(false);
   const [text,draft]=useState("就按我调好的继续"),[receipt,setReceipt]=useState("");
   const [pending,hold]=useState<{key:string;canvas?:FrozenCanvas;text:string}>();
@@ -74,9 +75,12 @@ function Demo() {
       const id=i?"chart":"m";
       const message={...fixture,message_id:id,resource_card:{...fixture.resource_card,id}} as Message;
       return <article key={id}><b>派派</b><p>{content}</p>
-        <CanvasResource owner="example" session="chat" client={client} message={message} zh>
+        <section className="message-resource">
+        {closed===id?<button onClick={()=>collapse(undefined)}>返回预览</button>:
+        <CanvasResource owner="example" session="chat" client={client} spec={canvasSpec(message)!} zh actions={null} close={()=>collapse(id)}>
           <p>原件预览 · 本地示例</p>
-        </CanvasResource>
+        </CanvasResource>}
+        </section>
       </article>;
     })}
     <footer>

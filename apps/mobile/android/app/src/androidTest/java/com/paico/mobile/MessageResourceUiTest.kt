@@ -402,6 +402,21 @@ class MessageResourceUiTest {
         shot("running")
     }
 
+    @Test fun htmlWithoutGrantOffersSourceOnDemand() {
+        open("artifact", listOf(item.copy(name = "device-status-card-redesign.html", mime_type = "text/html",
+            version = 1L, id = "", device_name = "", size_bytes = 27000L)), dark = dark,
+            binary = mapOf("" to "<h1>Devices</h1>".padEnd(27000).toByteArray()))
+        tag("resource-source").assertDoesNotExist()
+        compose.onNodeWithText(if (dark) "Safe preview unavailable. Source available." else "安全预览不可用，可查看源码").assertIsDisplayed()
+        shot("artifact-fallback")
+        compose.onNodeWithContentDescription(if (dark) "View source" else "查看源码").performClick()
+        waitFor("resource-source")
+        shot("artifact-source")
+        compose.onNodeWithContentDescription(if (dark) "Close preview" else "关闭预览").performClick()
+        tag("resource-source").assertDoesNotExist()
+        assertEquals(1, reads.size)
+    }
+
     @Test fun switchVersion() {
         open("artifact", (1L..2L).map { item.copy(version = it, id = "", device_name = "") })
         tag("preview-").performClick()
@@ -413,9 +428,13 @@ class MessageResourceUiTest {
         tag("resource-expand").performClick()
         tag("resource-full-source").assertIsDisplayed()
         compose.onAllNodesWithText(source).assertCountEquals(2)
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.waitForIdle(300, 5000)
         shot("version-full")
         compose.onNodeWithContentDescription("退出全屏").performClick()
+        tag("resource-full-source").assertDoesNotExist()
         compose.onNodeWithText(source).assertIsDisplayed()
+        automation.waitForIdle(300, 5000)
         shot("version")
     }
 

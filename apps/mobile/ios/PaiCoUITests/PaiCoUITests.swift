@@ -2715,6 +2715,15 @@ final class PaiCoUITests: XCTestCase {
                 app.buttons.matching(NSPredicate(format: "label IN %@", ["话题", "Topics"])).firstMatch.tap()
                 let row = app.buttons["skiff-history-session-preview-recent"]
                 XCTAssertTrue(row.waitForExistence(timeout: 8))
+                let activeFilter = app.buttons[zh ? "进行中" : "Active"].firstMatch
+                let archiveFilter = app.buttons[zh ? "已归档" : "Archived"].firstMatch
+                let add = app.buttons["skiff-new-topic"]
+                XCTAssertTrue(activeFilter.isSelected)
+                for button in [activeFilter, archiveFilter, add] {
+                    XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+                    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+                }
+                XCTAssertLessThanOrEqual(archiveFilter.frame.maxX, add.frame.minX)
                 screenshot("history-\(language)-\(theme)")
                 row.press(forDuration: 0.8)
                 XCTAssertFalse(app.buttons[zh ? "删除会话" : "Delete conversation"].firstMatch.exists)
@@ -2730,7 +2739,10 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.buttons[zh ? "编辑话题标题" : "Edit topic title"].firstMatch.exists)
                 app.buttons[zh ? "重新激活" : "Reactivate"].firstMatch.tap()
                 XCTAssertTrue(row.waitForNonExistence(timeout: 5))
-                app.buttons[zh ? "进行中" : "Active"].firstMatch.tap()
+                XCTAssertTrue(archiveFilter.isSelected)
+                XCTAssertTrue(app.staticTexts[zh ? "暂无已归档话题" : "No archived topics"].waitForExistence(timeout: 5))
+                screenshot("empty-archived-\(language)-\(theme)")
+                activeFilter.tap()
                 XCTAssertTrue(row.waitForExistence(timeout: 5))
                 app.terminate()
             }

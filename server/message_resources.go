@@ -59,13 +59,27 @@ type resourceSource struct {
 	Chunks                      []string `json:"chunks,omitempty"`
 }
 type resourceRecord struct {
-	Card        resourceCard     `json:"resource_card"`
-	Sources     []resourceSource `json:"resource_sources,omitempty"`
-	TargetStamp string           `json:"resource_target,omitempty"`
-	Committing  string           `json:"resource_committing,omitempty"`
-	Turn        string           `json:"activity_turn_id"`
-	Session     string           `json:"-"`
+	Card          resourceCard     `json:"resource_card"`
+	CanvasChecked bool             `json:"canvas_checked,omitempty"`
+	Sources       []resourceSource `json:"resource_sources,omitempty"`
+	TargetStamp   string           `json:"resource_target,omitempty"`
+	Committing    string           `json:"resource_committing,omitempty"`
+	Turn          string           `json:"activity_turn_id"`
+	Session       string           `json:"-"`
 }
+
+const snapshotDeclaration = `{"schema":1,"kind":"snapshot","mode":"snapshot","complete":true,"assets":[]}`
+
+// Old published versions have no compilation result. Advertise only a read-only
+// candidate. GET /canvas must still compile the exact bytes under resourceScope.
+// Never retry a rejected declaration or expose a grant for an earlier version.
+const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
+ AND NOT (m.queue_input ? 'canvas_checked')
+ AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'
+ AND m.queue_input#>'{resource_card,versions,-1,canvas}' IS NULL
+ THEN jsonb_set(m.queue_input,'{resource_card,versions,-1,canvas}',
+ '` + snapshotDeclaration + `')
+ ELSE m.queue_input END`
 
 const resourceScope = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
  JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
@@ -76,7 +90,7 @@ const resourceScope = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.se
 func loadResource(ctx context.Context, q querier, p actor, key string) resourceRecord {
 	var rec resourceRecord
 	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT m.session_id,m.queue_input`+resourceScope, p.UserID, p.Subject, key).Scan(&rec.Session, &raw)
+	err := q.QueryRowContext(ctx, `SELECT m.session_id,`+resourceProjection+resourceScope, p.UserID, p.Subject, key).Scan(&rec.Session, &raw)
 	require(err != sql.ErrNoRows, 404, "NOT_FOUND: resource not found")
 	must(err)
 	must(json.Unmarshal(raw, &rec))
@@ -158,8 +172,13 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 				rec.Card.Versions[len(rec.Card.Versions)-1].Canvas = nil
 			}
 			v := artifactVersion{Version: len(rec.Card.Versions) + 1, resourceFile: resourceFile{name, int64(len(body)), i.str("mime_type")}}
-			if v.MIME == "text/html" && i["canvas"] != nil {
-				v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, i["canvas"])
+			rec.CanvasChecked = v.MIME == "text/html"
+			if rec.CanvasChecked {
+				raw := i["canvas"]
+				if raw == nil {
+					raw = json.RawMessage(snapshotDeclaration)
+				}
+				v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
 			}
 			rec.Card.Versions = append(rec.Card.Versions, v)
 		} else {
