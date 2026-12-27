@@ -19,7 +19,7 @@
 - [自动] `tests/operations/api/verify_quota_registration.py` 与 `TestTelemetryQuotaGroups`、`TestCloudFileRefs` 验证管理员预开户、云空间配额分组核算与文件引用边界。
 - [实拍复核] `tests/operations/ui/verify_operations_browser.cjs`、`tests/operations/ui/operations-entry-browser.audit.cjs` 与 `tests/operations/ui/operations-forms-browser.audit.cjs` 核对运维后台入口隐藏、管理员表单校验与错误提示。
 - [实拍复核] `tests/operations/ui/verify_quota_browser.py` 与 `tests/operations/ui/quota-group-browser.audit.cjs` 核对账号准入提示、配额分组、窗口与浮层边界。
-- [自动] `scripts/test_sync_platform_base.py` 验证平台基础同步逻辑。
+- [自动] `scripts/test_sync_platform_base.py` 核对锁定提交的归一化路径、Git 文件模式和文件内容 SHA-256。等长改写、改名、增加执行位、软链和旧清单均须拒绝，刷新只带入已核验的本地差异，上游同路径变化必须停止。
 - [人工必核] 每次 Core 或单基线升级前，按[单基线手册](../../ops/runbooks/database.md#恢复演练)完成受控逻辑备份、隔离恢复演练与回退负责人确认，且候选站点禁用缓存核对真实浏览器 PNG 解码与编辑回读。
 - [人工必核] 切换前后及回退后按[合同实检](../../ops/runbooks/deploy.md#合同实检)核对 Core ↔ Gateway 实际挂载与获批操作集（含 `manageDeviceTool`，不含本地审阅），方法、路径与授权 100% 匹配，反向排除未声明路由；只查源码、镜像或条目总数不得放行。
 - [人工必核] 核 `server/migrations/` 只含基线 `001_initial.sql`，禁止 `002+` 迁移；实际挂载、发布物与登记校验和零漂移。禁止为通过核验改库、补写校验和或修改 SQL。
@@ -33,3 +33,4 @@
 
 - [人工必核] 首字只接受前台实时 start 后的首个非空可见增量。按 <1、1–<5、5–<30 秒和 30 秒未出字四档互斥计次，超时后迟到不再计。快照、退后台、等待人工和断线导致时钟失效时丢样。超时分母为四档总和。意外断开按 ready 后首次失联计，分母为同期 ready 数，主动中止不计。跨日与独立丢包可能使比值超过 100%。
 - [人工必核] 长任务 ≥250 ms 每批一次。状态冲突按已确认的 409，发送拒绝和流失败按终态，发送后回查仍未确认才算无声挫败代理。最近 20 条中 60 秒内第三条上下文压缩且末条推进才算震荡。排队到失败相隔至少 45 秒作为派工停滞代理，遗漏运行中间态可能误判。仅统计次数，不推算受影响人数。桌面仅统计系统确认的渲染进程崩溃，关闭、挂起和推断退出不计。
+- [自动] `TestWorkloadOwnerAfterIssuerRename` 只在当前身份和操作权限有效后，给列明的服务映射历史存储归属。用户、其他服务、旧签发方、撤权和空配置不得借用权限。

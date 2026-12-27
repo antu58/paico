@@ -8,5 +8,68 @@
     "event-platform/tools",
     "push-platform"
   ],
-  "file_count": 253
+  "exporter": 2,
+  "file_count": 253,
+  "sha256": "9e89c768ac42f7a88e96bd0b3c81f3ec7c9c7a9b5ec231c59a90369e00a35df2",
+  "source_sha256": "38bb2231c1283beb372b3b8d5c269998c158bd11db0d7cb3219ea0f0df2aed65",
+  "adjustments": {
+    "file-platform/cmd/file-service/main.go": [
+      "100644",
+      "75e52a2b2d43f039600d19240ec443c18912e6c254eb0a2074d347b2c704ce6d"
+    ],
+    "file-platform/go.mod": [
+      "100644",
+      "dd0103f86c3afbb42432b9c1a8bf9c57cfab956b27501c23acc37e0fd78dea59"
+    ],
+    "file-platform/internal/files/http.go": [
+      "100644",
+      "177645900710e0354024f48facfeffbe7189df712e95cad884cb32f3669cb4a3"
+    ],
+    "file-platform/internal/files/locale.go": null,
+    "file-platform/internal/files/locale_test.go": null,
+    "file-platform/internal/files/service_authorization_test.go": [
+      "100644",
+      "fdcbd19fa3582ee65fec50b9862c3854f1f72cd13fcb87470d361408303765b3"
+    ],
+    "gateway/internal/gateway/gateway.go": [
+      "100644",
+      "9f7ac9311448c89a80b074c720ab875f91adcc0001692d55b3fb2d54b06c3057"
+    ],
+    "gateway/internal/gateway/operation_auth_test.go": [
+      "100644",
+      "9e59a84b8551f8bd60de7fbfdfccfa4c584c5f49dc8ad5b567cf12102df1bb80"
+    ],
+    "gateway/internal/gateway/proxy.go": [
+      "100644",
+      "0b949ad442f329151a4c217f193c3baffbea6eede903d8e93147f18c1eed897d"
+    ],
+    "gateway/internal/gateway/web_access.go": [
+      "100644",
+      "c8deb7b80af798e74f9f743f45ac63b10a1c2d5fb4f60cb0a0a3ece96cdc0d78"
+    ],
+    "gateway/internal/gateway/web_access_test.go": [
+      "100644",
+      "db7351091e8583905597f025827daac4c658b6c7076e820962c22a8eb871a356"
+    ],
+    "push-platform/internal/push/model.go": [
+      "100644",
+      "7d05786c4cc94e73abad6aab2fb91693c9ec27db4029ac2a7beff52fc2ae623e"
+    ],
+    "push-platform/internal/push/service_http_test.go": [
+      "100644",
+      "0916f3fd2c8e2615cc190434a6eee0ebe50370910d1b293cc7e89b7db7771f9e"
+    ],
+    "push-platform/internal/push/store_memory.go": [
+      "100644",
+      "f8c844874bea3f77210dbfa7127ef97ef23e678eed65845fe9082ad7a3105dce"
+    ],
+    "push-platform/internal/push/store_pg.go": [
+      "100644",
+      "01ee7aa51b1f6942d98d6f97abc695c4fcae5a553c78294cae90d4f5cea21725"
+    ],
+    "push-platform/internal/push/worker.go": [
+      "100644",
+      "0cbb6e42a66322add3772fa04a81b1156e8062d61a5e228240c54c25252c1cea"
+    ]
+  }
 }

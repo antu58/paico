@@ -94,9 +94,11 @@ func main() {
 	})
 
 	httpAPI := &files.HTTPServer{
-		Service:        service,
-		Auth:           auth,
-		AllowedOrigins: files.ParseOrigins(os.Getenv("FILE_DATA_ALLOWED_ORIGINS")),
+		Service:               service,
+		WorkloadOwnerIssuer:   strings.TrimSpace(os.Getenv("FILE_WORKLOAD_OWNER_ISSUER")),
+		WorkloadOwnerSubjects: strings.Fields(os.Getenv("FILE_WORKLOAD_OWNER_SUBJECTS")),
+		Auth:                  auth,
+		AllowedOrigins:        files.ParseOrigins(os.Getenv("FILE_DATA_ALLOWED_ORIGINS")),
 	}
 
 	controlHandler := httpAPI.ControlHandler()

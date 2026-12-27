@@ -28,4 +28,6 @@
 | 账号准入与云空间配额 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/api/verify_quota_registration.py`、`tests/operations/ui/verify_quota_browser.py`、`tests/operations/ui/quota-group-browser.audit.cjs` | 验证管理员开户、云空间配额限制、配额分组与提示浮层 |
 | 运维后台浏览器实测 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/operations/ui/verify_operations_browser.cjs`、`tests/operations/ui/operations-entry-browser.audit.cjs`、`tests/operations/ui/operations-forms-browser.audit.cjs` | 验证 `/operations/` 入口边界、管理员表单提交与普通用户拒绝 |
 | 服务端基线与配额原生单测 | `go test -race -count=1 ./server -run '^Test(WorkspaceBaselineFreshAndIdempotent\|TelemetryQuotaGroups\|CloudFileRefs\|CoreWithoutCloud\|HostDesktopReregistration)$'` | 核对启动拒绝错校验和、配额分组与云文件引用、开源无云管理边界与重登记 |
-| 平台同步 | `python3 -m unittest scripts/test_sync_platform_base.py` | 核对平台同步脚本 |
+| 平台同步 | `python3 -m unittest scripts/test_sync_platform_base.py` | 用 `python3 -B scripts/sync-platform-base.py --check` 复查已提交快照，数量相同也要拒绝路径、模式或正文漂移 |
+
+文件归属执行 `go -C platform/file-platform test -race -count=1 ./internal/files -run "^TestWorkload"`，核对存储归属与操作授权分开判定。

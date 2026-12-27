@@ -88,6 +88,47 @@ func (a *App) InternalRoutes() http.Handler {
         self.assertIn(b'/opt/Identity/migrations/', snapshot['Identity/Dockerfile'])
         self.assertEqual(len(snapshot) - 1, json.loads(snapshot['SYNC_MANIFEST.json'])['file_count'])
 
+    def test_same_count_drift(self):
+        root = self.exporter.OUTPUT
+        for change in ("content", "path", "mode", "symlink", "manifest"):
+            with self.subTest(change=change):
+                self.export()
+                path = root / "gateway/demo.go"
+                if change == "content":
+                    path.write_bytes(b"package evil\n")
+                elif change == "path":
+                    path.rename(path.with_name("renamed.go"))
+                elif change == "mode":
+                    path.chmod(0o755)
+                elif change == "symlink":
+                    path.unlink()
+                    path.symlink_to(self.source / "gateway/demo.go")
+                else:
+                    manifest = root / "SYNC_MANIFEST.json"
+                    record = json.loads(manifest.read_text())
+                    record.pop("sha256", None)
+                    manifest.write_text(json.dumps(record))
+                with self.assertRaises(SystemExit):
+                    self.exporter.check(root)
+
+    def test_reviewed_changes_never_mask_an_upstream_change(self):
+        self.export()
+        root = self.exporter.OUTPUT
+        path = root / "gateway/demo.go"
+        manifest = root / "SYNC_MANIFEST.json"
+        record = json.loads(manifest.read_text())
+        upstream = self.exporter.entries(root)
+        path.write_bytes(b"package local\n")
+        record.update(self.exporter.snapshot(root, upstream))
+        manifest.write_text(json.dumps(record))
+        self.assertEqual(self.export()["gateway/demo.go"], path.read_bytes())
+        self.put("gateway/demo.go", "package upstream")
+        self.git("add", ".")
+        self.commit()
+        with self.assertRaisesRegex(SystemExit, "gateway/demo.go"):
+            self.export()
+        self.assertEqual(path.read_bytes(), b"package local\n")
+
     def test_rejects_identity_without_admin_probe(self):
         self.put('Identity/internal/app/admin_session.go', 'package app')
         self.git('add', '.')

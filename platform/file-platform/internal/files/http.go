@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,10 @@ type HTTPServer struct {
 	Service        *Service
 	Auth           *Authenticator
 	AllowedOrigins map[string]bool
+
+	// Storage aliases apply only after the current issuer and operation are verified.
+	WorkloadOwnerIssuer   string
+	WorkloadOwnerSubjects []string
 }
 
 type controlHandler func(http.ResponseWriter, *http.Request, Principal) error
@@ -112,12 +117,20 @@ func (s *HTTPServer) control(operation string, handler controlHandler) http.Hand
 		w.Header().Set("X-Operation-ID", operation)
 		principal, err := s.Auth.Authenticate(r, operation)
 		if err == nil {
-			err = handler(w, r, principal)
+			err = handler(w, r, s.storagePrincipal(principal))
 		}
 		if err != nil {
 			writeError(w, r, err)
 		}
 	})
+}
+
+func (s *HTTPServer) storagePrincipal(p Principal) Principal {
+	if s.WorkloadOwnerIssuer != "" && p.Type == "SERVICE" && strings.HasPrefix(p.ID, "workload:") &&
+		p.Issuer != "" && p.Issuer == s.Auth.config.IdentityIssuer && slices.Contains(s.WorkloadOwnerSubjects, p.ID) {
+		p.Issuer = s.WorkloadOwnerIssuer
+	}
+	return p
 }
 
 func (s *HTTPServer) healthLive(operation string) http.HandlerFunc {
