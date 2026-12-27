@@ -236,8 +236,8 @@ it("blocks malformed, empty, loading, offline and unauthorized directories, canc
   expect(write).not.toHaveBeenCalled();
 });
 
-it("keeps confirmed values on rejection and requires a new choice on conflict",async()=>{
-  const write=vi.fn().mockRejectedValueOnce(new Error()).mockRejectedValueOnce({status:409});
+it.each([409,412])("keeps confirmed values on rejection and requires a new choice on conflict %i",async status=>{
+  const write=vi.fn().mockRejectedValueOnce(new Error()).mockRejectedValueOnce({status});
   act(()=>root.render(<DeviceModels {...props} onSave={write}/>));
   await click(rows()[0]);pick(2,2);
   await click(save());
@@ -409,8 +409,8 @@ it("prefers effective labels even when the catalog no longer lists that model",(
 it("closes registration on either capability loss, allows only custom renames and keeps errors local",async()=>{
   const sample=http.complete.body, desk=sample.nodes[0], refresh=vi.fn(async()=>{});
   const patch=vi.spyOn(api.hostCommands!,"chooseModel");
-  const draw=(register?:boolean,configure?:boolean)=>{
-    const state=decodeHosts({...sample,nodes:[{...desk,capabilities:{...desk.capabilities,configure_agents:configure,register_models:register},
+  const draw=(register?:boolean,configure?:boolean,host_revision=desk.host_revision)=>{
+    const state=decodeHosts({...sample,nodes:[{...desk,host_revision,capabilities:{...desk.capabilities,configure_agents:configure,register_models:register},
       model_catalog:[{...option,custom_provider:true},{...option,provider:"openai",provider_label:"OpenAI"}]}]});
     act(()=>root.render(<RefreshHostContext.Provider value={refresh}><HostModels node={state.nodes[0]} lang="en"/></RefreshHostContext.Provider>));
   };
@@ -444,8 +444,14 @@ it("closes registration on either capability loss, allows only custom renames an
   expect(document.querySelector<HTMLInputElement>('dialog input[name="model"]')?.value).toBe("test");
   put.mockResolvedValueOnce({...option,custom_provider:true,model:"test",model_label:"Verified",provider_label:"New",
     provider:"channel-7",thinking_levels:[],speed_levels:[]});
+  let finish!:()=>void;
+  refresh.mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve;}));
   await click(save());
   expect(refresh).toHaveBeenCalledOnce();
+  draw(true,true,"echo");
+  expect(document.querySelector('dialog [role="alert"]')).toBeNull();
+  expect(save().disabled).toBe(true);
+  await act(async()=>finish());
   expect(document.querySelector("dialog .model-value")?.textContent).toBe("New · Verified · Off · Standard");
   expect(patch).not.toHaveBeenCalled();
 });
