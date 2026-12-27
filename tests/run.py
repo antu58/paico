@@ -84,13 +84,11 @@ def main():
                      'desktop-window-audit.cjs': ('--legacy-overlay',)}.get(script.name, ())
             if (args and not action and (len(args) != 1 or args[0] not in flags)) or 'SKIFF_QA_TARGET' in os.environ:
                 sys.exit('该脚本不支持此选择器，不回退全量')
-        if 'SKIFF_QA_CASE' in os.environ and script.name not in (
-                'empty-center-browser.audit.cjs', 'history-feedback-browser.audit.cjs',
-                'topics.audit.cjs', 'session-title.audit.cjs', 'chat-queue-browser.audit.cjs',
-                'desktop-phone-auth-browser.audit.cjs', 'first-person-cards.audit.cjs', 'account-safety.audit.cjs',
-                'folder-permissions-browser.audit.cjs', 'section-help.audit.cjs', 'runner-reopen.audit.cjs',
-                'local-setup.audit.cjs', 'desktop-installs.audit.cjs'):
+        if 'SKIFF_QA_CASE' in os.environ and (
+                script.name == 'update-reset.audit.cjs' or '../../shared/browser.cjs' not in script.read_text()):
             sys.exit('该脚本不支持 SKIFF_QA_CASE')
+        if 'SKIFF_QA_MATRIX' in os.environ and script.name != 'global-search-browser.audit.cjs':
+            sys.exit('该脚本不支持 SKIFF_QA_MATRIX')
     if 'RUN_DIR' in os.environ:
         parent = Path(os.environ['RUN_DIR'])
         if parent.parent != TESTS / '.runs' or f'active {parent.relative_to(ROOT)}' not in records('list').splitlines():

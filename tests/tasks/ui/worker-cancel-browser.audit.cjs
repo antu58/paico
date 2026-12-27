@@ -9,13 +9,16 @@ const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4217/";
 mkdirSync(out, {recursive:true});
 
 async function run() {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["dark","light"], ["zh","en"], [["web",1440],["web",390],["desktop",1440],["desktop",1024]]);
   const browser = await chromium.launch({
     channel: "chrome",
     executablePath: process.env.CHROME_PATH,
     headless:true,
   });
   try {
-    for (const theme of ["dark","light"]) for (const lang of ["zh","en"]) for (const [desktop,width] of [[false,1440],[false,390],[true,1440],[true,1024]]) {
+    for (const [theme,lang,surface,width] of cases) {
+      const desktop = surface==="desktop";
       const mobile = width === 390;
       const t = (zh,en) => lang === "zh" ? zh : en;
       const prefix = `${desktop?"desktop":"web"}-${theme}-${lang}-${width}`;
@@ -93,7 +96,6 @@ async function run() {
         await checkBounds(popover);
         await checkBounds(rows.nth(0));
         await checkBounds(rows.nth(1));
-        await screenshot("bookmark");
         const stops=rows.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)});
         assert.equal(await stops.count(),2);
         await checkBounds(stops.first());

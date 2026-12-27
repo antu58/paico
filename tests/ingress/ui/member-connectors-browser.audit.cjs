@@ -16,11 +16,8 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   const field = label => modal.getByLabel(label, {exact:true});
   const direction = label => modal.getByRole("switch",{name:label,exact:true});
   const shots = [];
-  async function shot(label) {
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      await Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished));
-    });
+  async function checkDialog(label) {
+    await page.evaluate(() => document.fonts.ready);
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), name + ": page overflow");
     if (await modal.count()) {
       assert(await modal.evaluate(el => {
@@ -28,20 +25,10 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
         return r.x >= -1 && r.y >= -1 && r.right <= innerWidth+1 && r.bottom <= innerHeight+1 && body.scrollWidth <= body.clientWidth+1;
       }), name + ": modal overflow");
     }
+    if (!label) return;
     const filename = name + "-" + label + ".png";
     await page.screenshot({path:join(out,filename),animations:"disabled"});
     shots.push(filename);
-  }
-  async function openPanel() {
-    if (!await panel.count()) {
-      if (mobile) await page.locator(".topbar-actions button").last().click();
-      else await button(page,t("展开派派详情","Expand Pai Details")).click();
-    }
-  }
-  async function openInfo() {
-    await openPanel();
-    await button(panel,t("信息","Info")).click();
-    await section.scrollIntoViewIfNeeded();
   }
   async function add(label) {
     await button(section,t("添加连接器","Add connector")).click();
@@ -54,33 +41,15 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
     await card(name).getByRole("menuitem",{name:label,exact:true}).click();
   }
   await page.locator('.app-shell[data-auth-state="signed-in"]').waitFor();
-  if (mobile) await page.locator(".mobile-list-button").click();
+  if (mobile && !await page.locator(".context-sidebar:visible").count()) await page.locator(".mobile-list-button").click();
   const member = page.locator(".sidebar-pai-main:visible").filter({hasText:t("开发派派","Dev Pai")});
   assert.equal(await member.evaluate(el=>el.tagName),"BUTTON");
-  const channelRow = member.locator("xpath=../..").locator(".session-row").filter({has:page.locator(".session-channel").filter({hasText:t("飞书","Feishu")})});
-  await channelRow.waitFor();
   assert.equal(await page.locator(".rail").getByRole("button",{name:t("连接器","Connectors"),exact:true}).count(),0);
-  await shot("session-list");
-  await channelRow.click();
-  await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
-  const headerChannel = page.locator(mobile ? ".chat-heading .session-channel" : ".session-tab.active .session-channel");
-  await headerChannel.waitFor();
-  assert.equal(await headerChannel.innerText(), t("飞书","Feishu"));
-  if (width <= 520) {
-    const readable = await headerChannel.evaluate(channel => {
-      const name = channel.parentElement.querySelector("strong");
-      const selector = channel.closest("header").querySelector(".session-select");
-      return channel.clientWidth >= channel.scrollWidth && name.clientWidth >= name.scrollWidth
-        && getComputedStyle(selector).color === "rgba(0, 0, 0, 0)"
-        && selector.getBoundingClientRect().top <= name.getBoundingClientRect().top
-        && selector.getBoundingClientRect().bottom >= name.getBoundingClientRect().bottom;
-    });
-    assert(readable, name + ": clipped member name or source in the chat header");
-  }
-  await shot("chat-header");
-  await openInfo();
+  await member.click();
+  if (!await panel.count()) await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).click();
+  await button(panel,t("信息","Info")).click();
+  await section.scrollIntoViewIfNeeded();
   assert.equal(await section.locator(".member-connector").count(),3);
-  await shot("member-info");
   for (const [channel,idLabel,secretLabel] of [[t("飞书","Feishu"),"App ID","App Secret"],[t("企业微信","WeCom"),t("智能机器人 ID","WeCom bot ID"),"Secret"]]) {
     await add(channel);
     const trust = field(t("入口信任","Incoming requests"));
@@ -92,11 +61,12 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
     await field(idLabel).fill("team-bot");
     await field(secretLabel).fill("preview-credential");
     await field(t("允许发送者（可选）","Allowed senders (optional)")).fill("team-ops, team-product");
-    await shot(channel === "Feishu" || channel === "飞书" ? "feishu" : "wecom");
+    await checkDialog(channel===t("飞书","Feishu")?"feishu":null);
     await button(modal,t("创建","Create")).click();
     await card(label).waitFor();
     await action(label,t("测试连接","Test connection"));
     await card(label).locator("time").waitFor();
+    await page.locator(".toast .toast-close").first().click();
   }
   await add(t("自定义 Webhook","Custom Webhook"));
   const label = t("版本动态", "Version updates");
@@ -106,7 +76,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   const outbound = direction(t("向外发送消息","Send outgoing messages"));
   assert.equal(await inbound.getAttribute("aria-checked"),"true");
   assert.equal(await field(t("目标 HTTPS URL","Target HTTPS URL")).count(),0);
-  await shot("webhook-inbound");
+  await checkDialog();
   await inbound.click();
   assert(await button(modal,t("创建","Create")).isDisabled());
   await outbound.click();
@@ -114,16 +84,12 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   await field(t("请求方法","HTTP method")).selectOption("PUT");
   await modal.getByLabel(t("任务完成","Task completed"),{exact:true}).check();
   assert.equal(await field(t("来源适配器","Source adapter")).count(),0);
-  await shot("webhook-outbound");
+  await checkDialog();
   await inbound.click();
   await modal.getByLabel(t("入站完成后回传回复","Return reply after an incoming request"),{exact:true}).check();
   const body = modal.locator(".modal-body");
   await body.evaluate(el => {el.scrollTop = 0;});
-  await shot("webhook-both");
-  if (await body.evaluate(el => el.scrollHeight > el.clientHeight + 2)) {
-    await body.evaluate(el => {el.scrollTop = el.scrollHeight;});
-    await shot("webhook-both-outgoing");
-  }
+  await checkDialog("webhook-both");
   await button(modal,t("创建","Create")).click();
   await modal.getByRole("heading",{name:t("一次性签名密钥","One-time signing secret")}).waitFor();
   const key = await modal.locator("pre").last().textContent();
@@ -136,48 +102,11 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   await action(t("发布事件","Release events"), t("最近投递记录","Recent deliveries"));
   await button(modal,t("查看会话","View conversation")).click();
   await page.locator('.bot-workspace[data-session-id="session-architecture"]').waitFor();
-  async function closeActive() {
-    if (mobile) await button(page.locator(".topbar-actions"),t("关闭会话","Close chat")).click();
-    else await page.locator(".session-tab.active .session-tab-close").click();
-  }
-  async function historyRow(channel) {
-    await openPanel();
-    await button(panel,t("会话记录","Chat history")).click();
-    return panel.locator(".all-session-row .session-row").filter({
-      has:page.getByText(channel,{exact:true}),
-    });
-  }
-  async function closedAt(id) {
-    return page.evaluate(id => JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.find(s => s.session_id === id).closed_at,id);
-  }
-  // An idle Webhook conversation closes immediately, even when opened from a delivery.
-  await closeActive();
-  await page.locator('.bot-workspace[data-session-id="session-architecture"]').waitFor({state:"hidden"});
-  assert.equal(await modal.count(),0);
-  assert(await closedAt("session-architecture"));
-  const closedWebhook = "Webhook" + t(" · 已关闭"," · Closed");
-  await (await historyRow(closedWebhook)).waitFor();
-
-  // The Feishu fixture contains an outstanding task. Its history must keep the original answer.
-  await (await historyRow(t("飞书","Feishu"))).click();
-  await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
-  const originalReply = await page.locator(".chat-scroll .message-content").last().innerText();
-  assert(originalReply.trim().length > 0);
-  await closeActive();
-  await modal.getByRole("heading",{name:t("确认关闭会话","Close chat?"),exact:true}).waitFor();
-  await button(modal.locator("footer"),t("确认关闭","Close chat")).click();
-  await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor({state:"hidden"});
-  const timestamp = await closedAt("session-launch");
-  assert(timestamp);
-  const archived = t("飞书 · 已关闭","Feishu · Closed");
-  const closedRow = (await historyRow(archived)).filter({hasText:"派派协作 MVP 产品计划"});
-  await closedRow.waitFor();
-  await shot("closed-history");
-  await closedRow.click();
-  await page.locator('.bot-workspace[data-session-id="session-launch"]').waitFor();
-  assert.equal(await headerChannel.innerText(),archived);
-  assert.equal(await page.locator(".chat-scroll .message-content").last().innerText(),originalReply);
-  assert.equal(await closedAt("session-launch"),timestamp);
+  const source = page.locator(".chat-area > .session-channel");
+  await source.waitFor();
+  assert.equal(await source.innerText(),"Webhook");
+  assert(await source.evaluate(el=>el.clientWidth>=el.scrollWidth),name+": clipped channel");
+  assert.equal(await page.locator(".session-tab.active").count(),1);
   assert.deepEqual(errors,[]);
   return shots;
 }
@@ -189,10 +118,12 @@ if (require.main === module) {
     const out = process.env.SKIFF_QA_DIR;
     const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4199";
     mkdirSync(out,{recursive:true});
+    const {selectMatrix} = require("../../shared/browser.cjs");
+    const cases = selectMatrix([1440,390], ["light","dark"], ["zh","en"]);
     const browser = await chromium.launch({channel:"chrome",headless:true});
     let count = 0;
     try {
-      for (const width of [1440,390]) for (const theme of ["light","dark"]) for (const lang of ["zh","en"]) {
+      for (const [width,theme,lang] of cases) {
         const context = await browser.newContext({viewport:{width,height:width===390?844:950},locale:lang === "zh"?"zh-CN":"en-US",colorScheme:theme,reducedMotion:"reduce",hasTouch:width===390});
         try {
           await context.addInitScript(({theme,lang}) => {

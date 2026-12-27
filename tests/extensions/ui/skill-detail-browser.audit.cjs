@@ -1,4 +1,3 @@
-// Run against preview build: NODE_PATH=/path/to/playwright/node_modules python3 tests/run.py ui/skills/skill-detail-browser.audit.cjs
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
@@ -8,6 +7,8 @@ const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:49379/";
 mkdirSync(out,{recursive:true});
 
 async function run() {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix([1440,390], ["dark","light"], ["zh","en"]);
   const browser = await chromium.launch({
     channel: "chrome",
     executablePath: process.env.CHROME_PATH,
@@ -15,7 +16,7 @@ async function run() {
   });
   const results = [];
   try {
-    for (const theme of ["dark","light"]) for (const lang of ["zh","en"]) {
+    for (const [width,theme,lang] of cases) {
       const t = (zh,en) => lang==="zh"?zh:en;
       const context = await browser.newContext({viewport:{width:1440,height:1000},locale:t("zh-CN","en-US"),colorScheme:theme,reducedMotion:"reduce",serviceWorkers:"block"});
       const page = await context.newPage();
@@ -31,7 +32,7 @@ async function run() {
       const btn = (zh,en) => detail.getByRole("button",{name:t(zh,en),exact:true});
       const edit = async () => {await more().click();await menu.getByRole("button",{name:t("编辑","Edit"),exact:true}).click();};
       const top = async () => detail.locator(".detail-scroll").evaluate(el=>el.scrollTop=0);
-      const shot = async (name,width) => {
+      const shot = async name => {
         await page.evaluate(()=>document.fonts.ready);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Document overflow");
         assert.ok(await detail.locator(".detail-inner").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Detail overflow");
@@ -39,6 +40,7 @@ async function run() {
           const rect=await layer.boundingBox(), viewport=page.viewportSize();
           assert.ok(rect&&rect.x>=-1&&rect.y>=-1&&rect.x+rect.width<=viewport.width+1&&rect.y+rect.height<=viewport.height+1,"Layer overflow");
         }
+        if (name==="read" || name==="reference") return;
         const file=`${theme}-${lang}-${width}-${name}.png`;
         await page.screenshot({path:join(out,file),animations:"disabled"});
         results.push(file);
@@ -84,37 +86,30 @@ async function run() {
         await page.locator(".rail").getByRole("button",{name:t("技能","Skills"),exact:true}).click();
         await page.locator(".context-sidebar .list-row").filter({hasText:t("PaiCo设计风格","PaiCo Design Style")}).click();
         await readOnly();
-        const verifyStates = async width => {
-          await top();
-          await shot("read",width);
-          await more().click();
-          await menu.waitFor();
-          await shot("menu",width);
-          await page.keyboard.press("Escape");
-          assert.equal(await menu.count(),0);
-          await edit();
-          assert.equal(await more().count(),0);
-          assert.equal(await detail.locator("input[type=checkbox]").count(),0);
-          await top();
-          await shot("edit",width);
-          await detail.getByRole("textbox",{name:t("标签（逗号分隔）","Tags (comma separated)"),exact:true}).fill("discarded");
-          await btn("取消","Cancel").click();
-          await readOnly();
-          await top();
-        };
-        await verifyStates(1440);
-        // Inspect file expansion on a full-width viewport too.
+        if (width===390) await page.setViewportSize({width,height:844});
+        await top();
+        await shot("read");
+        await more().click();
+        await menu.waitFor();
+        await shot("menu");
+        await page.keyboard.press("Escape");
+        assert.equal(await menu.count(),0);
+        await edit();
+        assert.equal(await more().count(),0);
+        assert.equal(await detail.locator("input[type=checkbox]").count(),0);
+        await top();
+        await shot("edit");
+        await detail.getByRole("textbox",{name:t("标签（逗号分隔）","Tags (comma separated)"),exact:true}).fill("discarded");
+        await btn("取消","Cancel").click();
+        await readOnly();
+        await top();
         await detail.locator(".skill-reference-row").first().click();
         await detail.locator(".skill-reference-content .markdown").waitFor();
         await detail.locator(".skill-reference-content").scrollIntoViewIfNeeded();
-        await shot("reference",1440);
+        await shot("reference");
         await detail.locator(".skill-reference-row").first().click();
-        if ((theme==="dark"&&lang==="zh") || (theme==="light"&&lang==="en")) {
-          await page.setViewportSize({width:390,height:844});
-          await verifyStates(390);
-        }
         assert.deepEqual(errors,[]);
-        console.log(theme,lang,"passed");
+        console.log(width,theme,lang,"passed");
       } finally { await context.close(); }
     }
   } finally {

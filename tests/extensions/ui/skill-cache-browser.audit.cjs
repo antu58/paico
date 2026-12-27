@@ -10,9 +10,12 @@ const out=process.env.SKIFF_QA_DIR;
 assert.ok(out,"Set an isolated screenshot directory");mkdirSync(out,{recursive:true});
 
 async function main(){
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["dark","light"], ["zh","en"], ["wide","narrow"], ["web","desktop"]);
   const browser=await chromium.launch({channel:"chrome",headless:true,executablePath:process.env.CHROME_PATH});
   try{
-    for(const theme of ["dark","light"])for(const lang of ["zh","en"])for(const narrow of [false,true])for(const desktop of [false,true]){
+    for (const [theme,lang,screen,surface] of cases) {
+      const desktop = surface==="desktop", narrow = screen==="narrow";
       const t=(zh,en)=>lang==="zh"?zh:en;
       const context=await browser.newContext({viewport:narrow?{width:390,height:844}:{width:1152,height:810},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",reducedMotion:"reduce"});
       try{
@@ -44,7 +47,9 @@ async function main(){
         await geometry();
         if(!desktop)await page.screenshot({path:join(out,name+".png"),animations:"disabled"});
         await panel.getByRole("button",{name:t("清理缓存","Clear cache"),exact:true}).click();
-        await panel.getByRole("status").getByText(desktop?t("已清理 12 KB 技能缓存 · 1 项正在使用，已保留","Cleared 12 KB of skill cache · Kept 1 item in use"):t("已清理 24 KB 技能缓存","Cleared 24 KB of skill cache"),{exact:true}).waitFor();
+        const toast=page.locator(".toast [role=status]");
+        await toast.getByText(desktop?t("已清理 12 KB 技能缓存","Cleared 12 KB of skill cache"):t("已清理 24 KB 技能缓存","Cleared 24 KB of skill cache"),{exact:true}).waitFor();
+        if(desktop)await toast.getByText(t("已保留 1 项正在使用的缓存","Kept 1 item in use"),{exact:true}).waitFor();
         await panel.getByText(desktop?t("技能缓存 · 12 KB","Skill cache · 12 KB"):t("技能缓存 · 0 B","Skill cache · 0 B"),{exact:true}).waitFor();
         await geometry();
         if(desktop||theme==="light"&&lang==="en"&&narrow)await page.screenshot({path:join(out,name+(desktop?"":"-cleared")+".png"),animations:"disabled"});

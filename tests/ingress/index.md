@@ -16,6 +16,6 @@
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
 | 入站编号套件 `I-1`–`I-6` | `python3 tests/run.py api --suite ingress --dry-run`（定义见 `tests/ingress/api/cases.py`，单条如 `--case I-6`） | 覆盖待批隔离、只读边界、拒绝提权、看屏静默与五项计数全零 |
-| 连接器管理 UI（Web / 桌面） | `python3 tests/run.py tests/ingress/ui/member-connectors-browser.audit.cjs` 与 `tests/ingress/ui/desktop-member-connectors.audit.cjs` | 核对连接器配置表单、信任模式切换、Webhook 密钥遮蔽与复制 |
+| 连接器管理 UI（Web / 桌面） | `SKIFF_QA_CASE=390-light-zh python3 tests/run.py tests/ingress/ui/member-connectors-browser.audit.cjs` 或 `SKIFF_QA_CASE=light-zh python3 tests/run.py tests/ingress/ui/desktop-member-connectors.audit.cjs` | 核对连接器配置表单、信任模式切换、Webhook 密钥遮蔽与复制 |
 | 服务端入站与权限单测 | `go test -race -count=1 ./server -run '^Test(AdmissionDuplicateAndConcurrentDecision\|IMTerminalPublication\|IngressMemoryAndSecretGrants\|IngressGrantRevocation\|ActionBridgeReplay)$'` | 核对入站并发审批、终态回发、外部入口无权操作密钥 403 与策略变更失效 |
 | 移动端连接器实拍 | Android `MemberConnectorsUiTest#repeatWebhookCopy` | 核对移动端 Webhook 连续复制提示与遮蔽显示 |

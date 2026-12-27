@@ -1,5 +1,5 @@
 // VITE_MODE=preview npm run build && npm run preview -- --host 127.0.0.1 --port 49379
-// NODE_PATH=/path/to/playwright/node_modules python3 tests/run.py ui/skills/skills-browser.audit.cjs
+// SKIFF_QA_CASE=catalog-web-1440-light-zh NODE_PATH=/path/to/playwright/node_modules python3 tests/run.py ui/skills/skills-browser.audit.cjs
 // Every matrix case uses a new, isolated headless Chrome context.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -10,6 +10,9 @@ const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:49379/";
 mkdirSync(out,{recursive:true});
 
 async function run() {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const scenes = process.env.SKIFF_QA_CASE==="all" ? ["all"] : ["catalog","copy","custom","member"];
+  const cases = selectMatrix(scenes, [["web",1440],["web",390],["desktop",1440]], ["dark","light"], ["zh","en"]);
   const browser = await chromium.launch({
     channel: "chrome",
     executablePath:process.env.CHROME_PATH,
@@ -17,7 +20,7 @@ async function run() {
   });
   const results=[];
   try {
-    for (const platform of ["web","desktop"]) for (const theme of ["dark","light"]) for (const lang of ["zh","en"]) for (const width of platform==="web"?[1440,390]:[1440]) {
+    for (const [scene,platform,width,theme,lang] of cases) {
       const mobile=width===390, t=(zh,en)=>lang==="zh"?zh:en;
       const designName=t("PaiCo设计风格","PaiCo Design Style");
       const prefix=[platform,theme,lang,width].join("-");
@@ -37,6 +40,11 @@ async function run() {
       page.setDefaultTimeout(8000);
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
+      const done = () => {
+        assert.deepEqual(errors,[],prefix);
+        results.push({prefix,scene,passed:true});
+        console.log(prefix,scene,"passed");
+      };
       const shot=async name=>{
         await page.evaluate(()=>document.fonts.ready);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Document overflow");
@@ -44,7 +52,9 @@ async function run() {
           const r=await dialog.boundingBox();
           assert.ok(r && r.x>=-1 && r.y>=-1 && r.x+r.width<=width+1 && r.y+r.height<=(mobile?844:1000)+1,`Dialog overflow ${JSON.stringify(r)}`);
         }
-        await page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
+        if (scene==="all" || {catalog:["catalog","catalog-bottom"],copy:["copied","references"],
+            custom:["custom-markdown","custom"],member:["member-picker","member-mounted"]}[scene].includes(name))
+          await page.screenshot({path:join(out,`${prefix}-${name}.png`),animations:"disabled"});
       };
       const nav=name=>page.locator(mobile?".mobile-nav":".rail").getByRole("button",{name,exact:true}).click();
       const add=()=>page.locator(".add-skill-modal[open]");
@@ -59,7 +69,7 @@ async function run() {
           await page.locator(mobile?".topbar-actions":".workspace-titlebar-actions").getByRole("button",{name:mobile?"新建会话":t("新建会话","New chat"),exact:true}).click();
           await page.waitForFunction(()=>!!localStorage.getItem("skiff.preview.v2"));
         }
-        // Simulate old local cache with all nine internal skills and binding IDs,
+        // Simulate old local cache with six internal skills and binding IDs,
         // but no personal skills. Never touch an actual desktop profile.
         await page.evaluate(()=>{
           const state=JSON.parse(localStorage.getItem("skiff.preview.v2"));
@@ -108,6 +118,7 @@ async function run() {
         await row(designName).locator(".recommended-preview .markdown").waitFor();
         assert.equal(await row(designName).locator(".skill-reference-list li").count(),2);
         await shot("preview");
+        if (scene==="catalog") { done(); continue; }
         await row(designName).locator(".recommended-add").click();
         await row(designName).locator(".recommended-installed").waitFor();
         await page.locator(".toast").getByText(t(`已添加「${designName}」`,`Added “${designName}”`),{exact:true}).waitFor();
@@ -130,6 +141,7 @@ async function run() {
         await references.locator("button").first().click();
         await references.locator(".skill-reference-content .markdown").waitFor();
         await shot("references");
+        if (scene==="copy") { done(); continue; }
         await page.locator(".detail-title-row").getByRole("button",{name:t("技能更多操作","More skill actions"),exact:true}).click();
         await page.locator(".skill-menu").getByRole("button",{name:t("删除","Delete"),exact:true}).click();
         await page.locator("dialog[open] .danger").click();
@@ -145,9 +157,12 @@ async function run() {
         await add().getByRole("button",{name:t("链接导入","Import link"),exact:true}).click();
         await add().getByRole("textbox",{name:t("来源链接","Source URL"),exact:true}).waitFor();
         await shot("custom");
+        if (scene==="custom") { done(); continue; }
         await close(add());
         await nav(t("对话","Chats"));
         const panel=page.locator(".bot-panel:visible");
+        if (mobile && !await page.locator(".compact-chat-heading").isVisible())
+          await page.locator(".sidebar-pai-main:visible").first().click();
         if(!await panel.count()){
           await page.locator(mobile?".topbar-actions:visible":".workspace-titlebar-actions:visible").getByRole("button",{name:mobile?t("展开 派派详情","Expand Pai Details"):t("展开派派详情","Expand Pai Details"),exact:true}).click();
         }
@@ -165,9 +180,7 @@ async function run() {
         assert.equal(await panel.locator(".compact-row").count(),1);
         await shot("member-mounted");
         assert.equal(await page.locator(".rail").getByRole("button",{name:/admin|管理后台|运维控制台/i}).count(),0);
-        assert.deepEqual(errors,[],prefix);
-        results.push({prefix,passed:true});
-        console.log(prefix,"passed");
+        done();
       } catch(error){
         await page.screenshot({path:join(out,`${prefix}-failure.png`)});
         throw error;

@@ -17,13 +17,16 @@ async function audit(page, scene, width, theme, lang) {
   const prefix = [scene, width, theme, lang].join("-");
   const errors = [];
   page.on("pageerror", error => errors.push(error.stack));
-  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("console", msg => {
+    if (msg.type() === "error" && !(scene==="info" && theme==="dark" && msg.text().includes("503")
+        && msg.location().url===url.origin+"/api/v1/bots/member/connectors")) errors.push(msg.text());
+  });
   page.setDefaultTimeout(5000);
   const stamp = new Date().toISOString();
   const bot = {id:"member", name:"Pai", kind:"secretary", avatar:"mascot:A1", skill_ids:[]};
   const skill = {id:"review", name:"Review", version:1, description:"Check changes", tags:["QA"]};
   const state = {bots:[bot], skills:[skill], nodes:[], workers:[], tasks:[],
-    sessions:[{id:"chat", title:"Session", bot_id:bot.id, status:"idle", messages:[], updated_at:stamp, last_message_at:stamp}]};
+    sessions:[{id:"chat", title:"Main", bot_id:bot.id, user_id:"fixture", is_main:true, topic_status:null, status:"idle", messages:[], updated_at:stamp, last_message_at:stamp}]};
   if (scene === "info") {
     bot.avatar = "mascot:ella";
     bot.name = t("艾拉", "Ella");
@@ -52,12 +55,15 @@ async function audit(page, scene, width, theme, lang) {
       case "/api/me": return send({user_id:"fixture", subject:"fixture"});
       case "/api/v1/workspace": return send(state);
       case "/api/v1/workspace/streams": return send({streams:[]});
+      case "/api/v1/bots/member/topics":
+        return send({main_session:state.sessions[0], has_more:false, items:[
+          {...state.sessions[0], id:"topic", title:"Session", is_main:false, topic_status:"active"}]});
       case "/api/v1/bots/member/connectors":
         if (failConnectors) {
           failConnectors = false;
-          return route.fulfill({contentType:"application/json", body:"{"});
+          return route.fulfill({status:503, json:{}});
         }
-        return send(bot.connectors || []);
+        return send((bot.connectors || []).map(c => ({...c,name:"Recovered"})));
       case "/api/v1/bots/member": return send(Object.assign(bot, request.postDataJSON()));
       case "/api/v1/bots/member/skills": {
         writes.push(request.postDataJSON().skill_id);
@@ -122,7 +128,11 @@ async function audit(page, scene, width, theme, lang) {
       await page.locator(".skill-detail h1").getByText("Fixture", {exact:true}).waitFor();
     } else {
       if (!await panel.count()) {
-        if (width < 768) await page.locator(".topbar-actions button").last().click();
+        if (width < 768) {
+          const heading = page.locator(".compact-chat-heading");
+          if (!await heading.isVisible()) await page.locator(".sidebar-pai-main:visible").first().click();
+          await button(heading,t("展开 派派详情","Expand Pai Details")).click();
+        }
         else await button(page, t("展开派派详情", "Expand Pai Details")).click();
       }
       await button(panel, t("信息", "Info")).click();
@@ -137,10 +147,10 @@ async function audit(page, scene, width, theme, lang) {
         assert.equal(await panel.locator(".member-connector").count(), theme === "dark" ? 1 : 0);
         assert(await panel.locator(".panel-scroll").evaluate(el=>el.scrollWidth <= el.clientWidth));
         if (theme === "dark") {
-          const alert = panel.getByRole("alert");
-          await alert.waitFor();
-          await button(panel,t("重试","Retry")).click();
-          await alert.waitFor({state:"hidden"});
+          // The cached row stays visible while the failed read retries automatically.
+          await panel.locator(".member-connector").getByText("Recovered",{exact:true}).waitFor();
+          assert.equal(failConnectors,false);
+          assert.equal(await panel.getByRole("alert").count(),0);
         }
         const connector = button(panel, t("添加连接器", "Add connector"));
         await connector.waitFor();
@@ -161,7 +171,7 @@ async function audit(page, scene, width, theme, lang) {
         await panel.getByRole("menuitem").first().waitFor();
         await shot("menu");
         await page.keyboard.press("Escape");
-        await button(panel,t("会话记录","Chat history")).click();
+        await button(panel,t("话题","Topics")).click();
         await add.waitFor({state:"hidden"});
         await panel.getByText("Session",{exact:true}).waitFor();
         await button(panel,t("信息","Info")).click();
@@ -238,19 +248,22 @@ async function audit(page, scene, width, theme, lang) {
 }
 
 (async () => {
+  const {selectCases} = require("../../shared/browser.cjs");
+  const info = process.argv[2] === "info";
+  const sizes = info ? [[1440,"light","zh"],[1024,"dark","en"],[390,"light","zh"],[320,"dark","en"]]
+                     : [[1440,"light","zh"],[1440,"dark","en"],[390,"dark","zh"],[390,"light","en"]];
+  const cases = selectCases(sizes.flatMap(([width,theme,lang]) => {
+    const scenes = info ? ["info"] : ["save","retry","empty","unchanged","malformed"];
+    if (!info && width >= 768) scenes.push("manual","link");
+    return scenes.map(scene => [scene,width,theme,lang]);
+  }));
   const browser = await chromium.launch({channel:"chrome", headless:true});
-  console.log("Chrome", browser.version());
   try {
-    const info = process.argv[2] === "info";
-    for (const [width, theme, lang] of info ? [[1440,"light","zh"], [1024,"dark","en"], [390,"light","zh"], [320,"dark","en"]] : [[1440,"light","zh"], [1440,"dark","en"], [390,"dark","zh"], [390,"light","en"]]) {
-      const scenes = info ? ["info"] : ["save", "retry", "empty", "unchanged", "malformed"];
-      if (!info && width >= 768) scenes.push("manual", "link");
-      for (const scene of scenes) {
-        const page = await browser.newPage({viewport:{width, height:width < 768 ? 844 : 900}, locale:lang === "zh" ? "zh-CN" : "en-US",
-          colorScheme:theme, reducedMotion:"reduce", hasTouch:width < 768, serviceWorkers:"block"});
-        try { await audit(page, scene, width, theme, lang); }
-        finally { await page.close(); }
-      }
+    for (const [scene,width,theme,lang] of cases) {
+      const page = await browser.newPage({viewport:{width, height:width < 768 ? 844 : 900}, locale:lang === "zh" ? "zh-CN" : "en-US",
+        colorScheme:theme, reducedMotion:"reduce", hasTouch:width < 768, serviceWorkers:"block"});
+      try { await audit(page, scene, width, theme, lang); }
+      finally { await page.close(); }
     }
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,12 +1,17 @@
 // Real Chrome + Electron preview UI acceptance, using isolated contexts and profiles.
 // VITE_MODE=preview npm --prefix apps/web run dev -- --port 45381 --strictPort
 // npm --prefix apps/desktop run build
-// NODE_PATH=<Playwright node_modules> python3 tests/run.py ui/workspace/global-search-browser.audit.cjs
+// SKIFF_QA_CASE=chrome-light-zh-390 NODE_PATH=<Playwright node_modules> python3 tests/run.py ui/workspace/global-search-browser.audit.cjs
 const assert = require("node:assert/strict");
 const {mkdirSync} = require("node:fs");
 const {join, resolve} = require("node:path");
 const {chromium, _electron} = require("playwright");
 const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
+const {selectCases} = require("../../shared/browser.cjs");
+const {SKIFF_QA_CASE, SKIFF_QA_MATRIX} = process.env;
+assert(SKIFF_QA_CASE === undefined || SKIFF_QA_MATRIX === undefined, "conflicting selectors");
+const selected = SKIFF_QA_CASE ?? SKIFF_QA_MATRIX;
+const all = selected === "all";
 const out = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:45381/";
 const chromePath = process.env.CHROME_PATH;
@@ -23,7 +28,8 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   const name=`${desktop?"electron":"chrome"}-${theme}-${lang}-${width}`;
   const capture=async suffix=>{
     await page.mouse.move(1,1);
-    await page.screenshot({path:join(out,`${name}-${suffix}.png`)});
+    if (all || ["filters","history-jump"].includes(suffix))
+      await page.screenshot({path:join(out,`${name}-${suffix}.png`)});
   };
   const errors=[];const onError=e=>errors.push(e.message);page.on("pageerror",onError);
   page.setDefaultTimeout(8_000);
@@ -113,7 +119,6 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   const target=page.locator('[data-message-id="session-search-history-user"]');
   await target.locator("xpath=self::*[contains(@class,'search-message-highlight')]").waitFor();
   await page.waitForFunction(()=>{const b=document.querySelector('[data-message-id="session-search-history-user"]')?.getBoundingClientRect();const s=document.querySelector(".chat-scroll")?.getBoundingClientRect();return b&&s&&b.top>=s.top-1&&b.bottom<=s.bottom+1;});
-  await page.waitForTimeout(150);
   await capture("history-jump");
   await open();
   assert.equal(await input.inputValue(),"飞书 release");
@@ -185,19 +190,24 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   console.log("PASS "+name);
 }
 (async()=>{
-  const selected=process.env.SKIFF_QA_MATRIX;
-  const cases=(theme,lang,width,desktop)=>!selected||selected===(desktop?"electron":"chrome")||selected===`${desktop?"electron":"chrome"}-${theme}-${lang}-${width}`;
-  const browser=await chromium.launch({channel:"chrome",executablePath:chromePath,headless:true});
+  const rows=[];
+  for (const theme of ["light","dark"]) for (const lang of ["zh","en"]) {
+    for (const width of [1440,390]) rows.push(["chrome",theme,lang,width]);
+    for (const width of [1280,960]) rows.push(["electron",theme,lang,width]);
+  }
+  const cases=selectCases(rows,undefined,selected);
+  const web=cases.filter(([target])=>target==="chrome");
+  const browser=web.length && await chromium.launch({channel:"chrome",executablePath:chromePath,headless:true});
   try{
-    for(const theme of ["light","dark"])for(const lang of ["zh","en"])for(const width of [1440,390]){
-      if(!cases(theme,lang,width,false))continue;
+    for(const [,theme,lang,width] of web){
       const context=await browser.newContext({viewport:{width,height:width===390?844:900},colorScheme:theme,locale:lang==="zh"?"zh-CN":"en-US",hasTouch:width===390,reducedMotion:"reduce"});
       try{const page=await context.newPage();await page.goto(url);await audit(page,{theme,lang,width});}
       finally{await context.close();}
     }
-  }finally{await browser.close();}
+  }finally{if(browser)await browser.close();}
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
-    if(![1280,960].some(width=>cases(theme,lang,width,true)))continue;
+    const widths=cases.filter(([target,t,l])=>target==="electron" && t===theme && l===lang);
+    if(!widths.length)continue;
     const {userData:profile,cleanup}=resolveDesktopTestUserData();
     let app;
     try{
@@ -210,8 +220,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
       await assertDesktopUserData(app,profile);
       const page=await app.firstWindow();
       await page.locator('[data-auth-state="signed-in"]').waitFor();
-      for(const width of [1280,960]){
-        if(!cases(theme,lang,width,true)) continue;
+      for(const [,,,width] of widths){
         await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,840),width);
         await page.evaluate(()=>localStorage.removeItem("skiff.preview.v2"));
         await audit(page,{theme,lang,width,desktop:true});

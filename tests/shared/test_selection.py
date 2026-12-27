@@ -46,7 +46,7 @@ class Selection(unittest.TestCase):
 
     def test_matrix_requires_one_exact_case_or_explicit_all(self):
         script = """
-        const {selectCases} = require('./tests/shared/browser.cjs');
+        const {selectCases, selectMatrix} = require('./tests/shared/browser.cjs');
         const assert = require('node:assert/strict');
         const rows = [['chrome','dark'], ['mobile','light']];
         for (const bad of [undefined, '', 'chrome', '.*', 'ALL']) {
@@ -60,6 +60,10 @@ class Selection(unittest.TestCase):
         process.env.SKIFF_QA_CASE = 'all';
         assert.deepEqual(selectCases(rows), rows);
         assert.throws(() => selectCases([]));
+        const sizes = [[390,844],[1440,900]];
+        assert.equal(selectMatrix(sizes, ['light','dark']).length, 4);
+        process.env.SKIFF_QA_CASE='390-844-light';
+        assert.deepEqual(selectMatrix(sizes, ['light','dark']), [[390,844,'light']]);
         """
         subprocess.run(['node', '-e', script], cwd=TESTS.parent, check=True, timeout=5)
 
@@ -70,6 +74,8 @@ class Selection(unittest.TestCase):
         empty = 'workspace/ui/empty-center-browser'
         env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
         for script, args, extra, expected in (
+            ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'typo'}, 'No matching'),
+            ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'all','SKIFF_QA_CASE':'typo'}, 'conflicting'),
             (mcp, ['chrome', 'dark', ''], {}, 'Expected:'),
             (mcp, ['chrome', 'dark', 'unknown'], {}, 'Expected:'),
             (mcp, [], {'SKIFF_QA_TARGET': ''}, 'AssertionError'),

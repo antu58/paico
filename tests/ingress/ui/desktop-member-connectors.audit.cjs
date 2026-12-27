@@ -10,7 +10,9 @@ const {auditPage} = require("./member-connectors-browser.audit.cjs");
   const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4199";
   const out = process.env.SKIFF_QA_DIR;
   mkdirSync(out,{recursive:true});
-  for (const theme of ["light","dark"]) for (const lang of ["zh","en"]) {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const cases = selectMatrix(["light","dark"], ["zh","en"]);
+  for (const [theme,lang] of cases) {
     const {userData, cleanup} = resolveDesktopTestUserData();
     let desktop;
     try {
