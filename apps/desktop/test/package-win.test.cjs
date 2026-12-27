@@ -50,7 +50,7 @@ test("Windows zip rejects unsafe paths, metadata, default app, native addons and
 
 test("Explorer receives every PaiCo icon size in the original EXE resource group", t => {
   const { NtExecutable, NtExecutableResource, Resource, Data } = require("resedit");
-  const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+  const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
   const folder = mkdtempSync(resolve(require("node:os").tmpdir(), "paico-win-icon-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = resolve(folder, "PaiCo.exe");
@@ -61,10 +61,10 @@ test("Explorer receives every PaiCo icon size in the original EXE resource group
   resources.outputResource(exe);
   writeFileSync(file, Buffer.from(exe.generate()));
   const assets = resolve(folder, "resources/app/assets");
-  cpSync(resolve(__dirname, "../assets"), assets, { recursive: true });
   const { appIconPath, trayIconPath } = require("../dist/app-icon.js");
   const { installWindowsIcon } = require("../scripts/package-win.cjs");
-  installWindowsIcon(file, assets);
+  installWindowsIcon(file, assets, resolve(__dirname, "../assets"));
+  assert.deepEqual(readdirSync(assets).sort(), ["icon-dark.ico", "icon-light.ico", "tray-color.ico"]);
   const { entries } = NtExecutableResource.from(NtExecutable.from(readFileSync(file)));
   const [group] = Resource.IconGroupEntry.fromEntries(entries);
   assert.deepEqual([group.id, group.lang], [1, 1033]);
@@ -100,6 +100,6 @@ test("Explorer receives every PaiCo icon size in the original EXE resource group
   }
   const tray = Data.IconFile.from(readFileSync(trayIconPath(assets, "dark", "win32")));
   assert.deepEqual(tray.icons.map(icon => icon.data.bitmapInfo.width), sizes.slice(0,4));
-  writeFileSync(resolve(assets, "icon-light.ico"), Buffer.alloc(6));
-  assert.throws(() => installWindowsIcon(file, assets), /Invalid ICO/);
+  writeFileSync(resolve(folder, "icon-light.ico"), Buffer.alloc(6));
+  assert.throws(() => installWindowsIcon(file, assets, folder), /Invalid ICO/);
 });

@@ -1,11 +1,12 @@
-const { readFileSync, writeFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { PNG } = require("pngjs");
 const { NtExecutable, NtExecutableResource, Resource, Data } = require("resedit");
 
 // Match the Win32 small-icon format used by Electron itself. Keep the
 // approved pixels, but don't require PNG decoding for small HICONs.
-function windowsIcon(path, sizes) {
+function windowsIcon(sourceDir, assets, name, sizes) {
+  const path = join(sourceDir, name);
   const source = readFileSync(path);
   const file = Data.IconFile.from(source);
   if (source.readUInt16LE(0) !== 0 || file.icons.length !== sizes.length)
@@ -37,17 +38,16 @@ function windowsIcon(path, sizes) {
     }
     entry.data = Data.IconItem.from(size, size, dib);
   });
-  writeFileSync(path, Buffer.from(file.generate()));
+  writeFileSync(join(assets, name), Buffer.from(file.generate()));
   return file.icons;
 }
 
-function installWindowsIcon(executable, assets) {
+function installWindowsIcon(executable, assets, source) {
   const sizes = [16, 24, 32, 48, 64, 128, 256];
-  const light = join(assets, "icon-light.ico");
-  const icons = windowsIcon(light, sizes);
-  writeFileSync(join(assets, "icon.ico"), readFileSync(light));
-  windowsIcon(join(assets, "icon-dark.ico"), sizes);
-  windowsIcon(join(assets, "tray-color.ico"), sizes.slice(0, 4));
+  mkdirSync(assets, { recursive: true });
+  const icons = windowsIcon(source, assets, "icon-light.ico", sizes);
+  windowsIcon(source, assets, "icon-dark.ico", sizes);
+  windowsIcon(source, assets, "tray-color.ico", sizes.slice(0, 4));
 
   const exe = NtExecutable.from(readFileSync(executable));
   const resources = NtExecutableResource.from(exe);
