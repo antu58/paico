@@ -36,7 +36,7 @@ func nodeAgentProbes(input *[]protocol.AgentProbeStatus, detected []string, conf
 var agentVersionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][A-Za-z0-9.-]+)?\b`)
 
 func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus {
-	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed", InteractiveApproval: input.Engine == "codex" && input.InteractiveApproval}
+	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed"}
 	if input.Managed && protocol.ManagedCLI(input.Engine) {
 		p.Managed = true
 		p.SupportsChat = input.SupportsChat && (p.Engine == "codex" || p.Engine == "claude" || p.Engine == "gemini" || p.Engine == "pi-agent")
@@ -84,6 +84,24 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 		p.Available, p.Status = true, "available"
 	}
 	p.Runnable = p.Available
+	if p.Managed && p.Runnable && len(input.Permissions) <= 12 {
+		defaults := 0
+		for _, m := range input.Permissions {
+			if !protocol.ValidProvider(m.Key) || !protocol.PublicLabel(m.Label) || !protocol.PublicLabel(m.LabelEN) || protocol.HasPermission(p.Permissions, m.Key) {
+				p.Permissions = nil
+				break
+			}
+			if m.Default {
+				defaults++
+			}
+			p.Permissions = append(p.Permissions, m)
+		}
+		if defaults != 1 || len(p.Permissions) == 0 {
+			p.Permissions = nil
+		} else {
+			p.InteractiveApproval = true
+		}
+	}
 	levels := protocol.AgentThinkingLevels(p.Engine)
 	cleanThinking := func(level string) string {
 		if slices.Contains(levels, level) {

@@ -68,11 +68,24 @@ func (m *ModelOption) NormalizeSpeed() {
 // ModelSelection identifies the credential source as well as the model.
 // Managed hosts resolve provider IDs in their own pool, without a CLI.
 type ModelSelection struct {
-	Engine   string `json:"engine,omitempty"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
-	Thinking string `json:"thinking"`
-	Speed    string `json:"speed"`
+	Engine     string `json:"engine,omitempty"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+	Thinking   string `json:"thinking"`
+	Speed      string `json:"speed"`
+	Permission string `json:"permission,omitempty"`
+}
+
+// PermissionMode describes a native execution choice, never a chat tool grant.
+type PermissionMode struct {
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	LabelEN string `json:"label_en"`
+	Default bool   `json:"default,omitempty"`
+}
+
+func HasPermission(modes []PermissionMode, key string) bool {
+	return slices.ContainsFunc(modes, func(m PermissionMode) bool { return m.Key == key })
 }
 
 var providerLabels = map[string]string{"openai": "OpenAI", "openai-codex": "OpenAI Codex", "anthropic": "Anthropic", "google": "Google", "alibaba": "Alibaba Cloud", "moonshot": "Moonshot AI", "deepseek": "DeepSeek"}

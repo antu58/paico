@@ -148,7 +148,7 @@ private fun JsonObject.onboarding(): HostOnboarding {
 
 internal fun JsonObject.selection(key: String) = obj(key)?.let {
     ModelSelection(it.text("provider"), it.text("model"), it.optional("thinking")?.ifEmpty { null },
-        modelSpeed(it.optional("speed")), it.optional("engine"))
+        modelSpeed(it.optional("speed")), it.optional("engine"), it.optional("permission"))
 }
 
 private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
@@ -157,7 +157,7 @@ private fun JsonObject.effectiveModel(key: String): EffectiveModel? {
     val model = row.str("model").trim().ifEmpty { return null }
     val thinking = row.str("thinking").ifBlank { row.str("reasoning").ifBlank { row.str("reasoning_effort") } }
     return EffectiveModel(ModelSelection(provider, model, thinking.ifBlank { null },
-        modelSpeed(row.optional("speed")), row.optional("engine")), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") },
+        modelSpeed(row.optional("speed")), row.optional("engine"), row.optional("permission")), row.str("inherited_from").ifBlank { null }.takeIf { row.allows("inherited") },
         row.optional("provider_label"), row.optional("model_label"))
 }
 
@@ -165,7 +165,10 @@ internal fun JsonObject.modelOption() = ModelOption(text("provider"), optional("
     text("model"), optional("model_label").orEmpty(), ids("thinking_levels"),
     if (has("speed_levels") && ids("speed_levels").any { modelSpeed(it) == "fast" }) listOf("standard", "fast") else emptyList(),
     flag("supports_chat"), flag("supports_worker"), optional("engine"), optional("thinking"), modelSpeed(optional("speed")),
-    allows("custom_provider"))
+    allows("custom_provider"), get("permissions")?.asJsonArray?.map {
+        val mode = it.asJsonObject
+        PermissionMode(mode.text("key"), mode.text("label"), mode.text("label_en"), mode.allows("default"))
+    }.orEmpty())
 
 internal fun JsonObject.catalog(): List<ModelOption>? =
     get("model_catalog")?.takeUnless { it.isJsonNull }?.asJsonArray?.map { it.asJsonObject.modelOption() }

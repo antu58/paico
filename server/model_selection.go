@@ -50,7 +50,7 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 	const invalid = "invalid model selection"
 	require(json.Unmarshal(raw, &fields) == nil && json.Unmarshal(raw, &c) == nil, 400, invalid)
 	for k, v := range fields {
-		require((k == "engine" && !managed || k == "provider" || k == "model" || k == "thinking" || k == "reasoning" || k == "speed") && string(v) != "null", 400, invalid)
+		require((k == "engine" && !managed || k == "provider" || k == "model" || k == "thinking" || k == "reasoning" || k == "speed" || k == "permission" && !managed) && string(v) != "null", 400, invalid)
 	}
 	require((managed || validAgentKind(c.Engine)) && protocol.ValidProvider(c.Provider) && protocol.ValidAgentModelID(c.Model), 400, invalid)
 	if v, ok := fields["reasoning"]; ok {
@@ -58,6 +58,7 @@ func parseSelection(raw json.RawMessage, managed bool) *protocol.ModelSelection 
 		require(json.Unmarshal(v, &level) == nil && (fields["thinking"] == nil || c.Thinking == level), 400, invalid)
 		c.Thinking = level
 	}
+	require(fields["permission"] == nil || c.Permission != "", 400, invalid)
 	validateThinking(c.Thinking)
 	c.Speed = protocol.ModelSpeed(c.Speed)
 	require(c.Speed == "standard" || c.Speed == "fast", 400, invalid)
@@ -73,7 +74,11 @@ func (h hostFacts) catalog() []protocol.ModelOption {
 		}
 		for _, m := range p.Models {
 			if m.Provider != "" && m.Model != "" {
-				out = append(out, m.ModelOption)
+				option := m.ModelOption
+				if m.SupportsWorker && !h.ManagedModels && h.DeviceType != "cloud" {
+					option.Permissions = p.Permissions
+				}
+				out = append(out, option)
 			}
 		}
 	}
@@ -104,7 +109,7 @@ func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
 func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 	for _, m := range h.catalog() {
 		if m.Engine == c.Engine && m.Provider == c.Provider && m.Model == c.Model && (chat && m.SupportsChat || !chat && m.SupportsWorker) &&
-			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && m.SupportsSpeed(c.Speed) {
+			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && m.SupportsSpeed(c.Speed) && (c.Permission == "" || !chat && protocol.HasPermission(m.Permissions, c.Permission)) {
 			return true
 		}
 	}
@@ -158,6 +163,13 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 				Thinking: protocol.SuggestedLevel(m.ThinkingLevels, "", thinking, m.DefaultThinking, p.DefaultThinking, "medium"),
 				Speed:    protocol.ModelSpeed(speed)}
 		}
+	}
+	if old != nil && old.Permission != "" {
+		// Never replace an explicit policy with an unrestricted fallback.
+		if score != 8 {
+			return old
+		}
+		best.Permission = old.Permission
 	}
 	return best
 }
@@ -255,6 +267,9 @@ func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string,
 			continue
 		}
 		c := parseSelection(raw, false)
+		if k == "default_worker_model" && c != nil && h.DefaultWorkerModel != nil && h.DefaultWorkerModel.Permission != "" && c.Permission == "" && c.Engine == h.DefaultWorkerModel.Engine {
+			c.Permission = h.DefaultWorkerModel.Permission
+		}
 		h.nativeModel(c)
 		if c != nil && !h.supports(*c, k == "default_chat_model") {
 			panic(hostError{"HOST_MODEL_UNAVAILABLE", node, false})

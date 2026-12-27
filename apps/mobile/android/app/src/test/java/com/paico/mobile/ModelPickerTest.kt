@@ -8,6 +8,12 @@ class ModelPickerTest {
     private val option = ModelOption("org", "Vendor", "m", "Model", listOf("high"), listOf("standard", "fast"), true, false, "codex")
     private val choice = ModelSelection("org", "m", "high", "fast", "codex")
 
+    @Test fun nativePermissions() {
+        val model = option.copy(supports_worker = true, permissions = listOf(PermissionMode("custom", "甲", "A", true)))
+        assertTrue(model.accepts(choice.copy(permission = "custom")))
+        assertFalse(model.accepts(choice.copy(permission = "unknown")))
+    }
+
     @Test fun registrationReadback() {
         val row = option.copy(custom_provider = true)
         val blank = choice.copy(thinking = null, speed = null)

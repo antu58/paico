@@ -58,7 +58,7 @@ struct EffectiveModel: Decodable, Equatable {
     let provider, model: String
     let reasoning_effort, speed, inherited_from, engine: String?
     let inherited: Bool
-    var provider_label, model_label, thinking, reasoning: String?
+    var provider_label, model_label, thinking, reasoning, permission: String?
 }
 
 struct HostDevice: Decodable, Equatable {

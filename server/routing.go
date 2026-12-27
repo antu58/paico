@@ -31,6 +31,7 @@ type executionRoute struct {
 	Reasoning     string               `json:"reasoning,omitempty"`
 	InheritedFrom string               `json:"inherited_from,omitempty"`
 	Provider      string               `json:"provider,omitempty"`
+	Permission    string               `json:"permission,omitempty"`
 	Speed         string               `json:"speed,omitempty"`
 	Status        string               `json:"status"`
 	NodeID        string               `json:"node_id,omitempty"`
@@ -229,6 +230,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 		if h == nil || !h.supports(*c, false) {
 			return executionRoute{Status: "agent_unavailable", NodeID: selected.ID, Message: localized(lang, "默认执行模型不可用。", "Default execution model unavailable.")}
 		}
+		route.Permission = c.Permission
 		route.Provider, route.Model, route.Thinking, route.Speed = c.Provider, c.Model, c.Thinking, c.Speed
 	}
 	validateWorkerModel(route.Model)

@@ -382,6 +382,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 		if string(raw) != "null" {
 			if modern {
 				choice.ModelSelection = *parseSelection(raw, h.ManagedModels)
+				require(choice.Permission == "", 400, "invalid chat selection")
 				h.nativeModel(&choice.ModelSelection)
 			} else {
 				var fields input

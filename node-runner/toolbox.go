@@ -701,6 +701,8 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	p.Status = "needs_login"
 	if ready {
 		p.Status, p.Available, p.Runnable = "ready", true, true
+		p.Permissions = e.permissionModes(ctx, p.Version)
+		p.InteractiveApproval = len(p.Permissions) > 0
 		p.SupportsChat = piChat || name != "pi-agent" && e.supportsChat(ctx, p.Version)
 		if name == "codex" {
 			ch, ok := activeCodexChannel()

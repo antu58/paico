@@ -57,8 +57,8 @@ export function validModelId(id:string) {
 }
 
 // Only write selection fields, never labels, inheritance, or legacy read aliases.
-function modelBody({provider,model,engine,thinking,speed}:ModelSelection) {
-  return {provider,model,engine,thinking,speed};
+function modelBody({provider,model,engine,thinking,speed,permission}:ModelSelection) {
+  return {provider,model,engine,thinking,speed,permission};
 }
 
 function confirmedModel(raw:unknown,requested:ModelSelection|null) {
@@ -66,7 +66,7 @@ function confirmedModel(raw:unknown,requested:ModelSelection|null) {
   if(!saved || !requested)return saved===requested;
   return saved.provider===requested.provider && saved.engine===requested.engine && saved.model===requested.model &&
     (saved.thinking===requested.thinking || !requested.thinking && saved.thinking==="off") &&
-    (saved.speed===requested.speed || !requested.speed && saved.speed==="standard");
+    saved.permission===requested.permission && (saved.speed===requested.speed || !requested.speed && saved.speed==="standard");
 }
 
 const registrationCodes=["INVALID_INPUT","HOST_MODEL_UNSUPPORTED","HOST_MODEL_UNAVAILABLE",

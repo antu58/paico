@@ -23,6 +23,8 @@
 - 物理机托管 CLI 集成测试须使用独立临时 `HOME`、空 `state_dir` 及 `PAICO_TEST_CHAT_STATE`（可选 `PAICO_TEST_CODEX_BIN` 指向隔离官方包），严禁读取个人 `~/.codex` 或日常登录态。
 - 如本机使用多台隔离测试节点，节点 ID 与能力清单映射记入 `tests/devices/.local/nodes.json`（不含凭据与密钥值），执行前先过 `runs verify`。
 
+- 原生权限回放：本机 Node 24、隔离 PostgreSQL 16、`PAICO_TEST_CODEX` 与 `PAICO_TEST_CLAUDE` 指向本地可执行文件。模型响应仅由回环 HTTP 夹具提供。用 `go test -race -count=1 ./node-runner ./server -run 'Test(NativePermission|HostModelSelection|HostWorkerNative|WorkerDecisionConversationLifecycle)'`；未设置 CLI 路径时，独立实机协议项跳过，宿主联调退为进程协议夹具。
+
 ## 定向入口
 
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：

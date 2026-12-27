@@ -55,6 +55,7 @@ type nodeConn struct {
 	probePending          map[string]*agentProbePending
 	probeSending          int
 	toolSupported         bool
+	workerPermissions     bool
 	nativeExecution       bool
 	managedCLISupported   bool
 	registerModels        bool
@@ -192,6 +193,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
 		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
+		workerPermissions:     personal && m.WorkerPermissions,
 		nativeExecution:       personal && m.NativeExecution,
 		managedCLISupported:   personal && m.ManagedCLISupported,
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
@@ -281,8 +283,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				var stale []struct{ ID string }
 				must(json.Unmarshal(many(ctx, t, `SELECT DISTINCT w.id FROM workers w JOIN worker_commands c ON (w.user_id,w.node_id,w.id)=(c.user_id,c.node_id,c.worker_id)
                     WHERE w.user_id=$1 AND w.node_id=$2 AND w.status IN ('queued','running') AND c.command_type='worker_resume' AND c.started_at IS NULL
-                    AND (NOT $3 OR (c.delivered_at IS NULL AND c.payload #> '{job,native_execution_v1}' IS DISTINCT FROM 'true'::jsonb)
-                    OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution), &stale))
+                    AND (NOT $3 OR (w.permission<>'' AND NOT $4) OR (c.delivered_at IS NULL AND c.payload #> '{job,native_execution_v1}' IS DISTINCT FROM 'true'::jsonb)
+                    OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution, n.workerPermissions), &stale))
 				for _, w := range stale {
 					job := workerJob{Job: protocol.Job{ID: w.ID, NodeID: nid, UserID: p.UserID}}
 					stopWorkerTx(ctx, t, job, "", id(), localized(userLanguage(ctx, t, p.UserID), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request."))
@@ -510,11 +512,13 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		case protocol.WorkerReportChunk:
 			uploads.accept(ctx, a, p.UserID, nid, n.generation, m)
 		case protocol.WorkerQuestion:
-			if wire.Question == nil {
+			if wire.Question == nil || wire.Question.LiveRequest != "" && !n.workerPermissions {
 				continue
 			}
-			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) {
-				continue
+			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
+				if n.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: m.WorkerID, RequestID: wire.Question.LiveRequest, Status: "deny"}) != nil {
+					return
+				}
 			}
 		case protocol.WorkerRunning, protocol.WorkerResult, "running", "result":
 			if !validID.MatchString(m.WorkerID) {
@@ -624,6 +628,9 @@ func (a *app) finalizeFailedWorkers(user string, failures []string) {
 }
 
 func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, reason string, missing []string) []string {
+	if missing == nil {
+		cancelLivePermissions(ctx, t, user, node)
+	}
 	// Disconnects cannot invalidate a durable queue which has not started.
 	// An online node explicitly omitting a task, however, must not leave an
 	// already acknowledged command running forever.
@@ -878,7 +885,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
-	require(i["delivery_mode"] == nil && i["lease_id"] == nil, 400, "unsupported delivery option")
+	require(i["delivery_mode"] == nil && i["lease_id"] == nil && i["permission"] == nil, 400, "unsupported delivery option")
 	job.Task = i.raw("task")
 	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
 	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
@@ -898,7 +905,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			require(a.owner(ctx, t, p) && a.botAccess(ctx, t, p, bot), 403, "Pai access denied")
 		}
 		if saved := receipt.lookup(ctx, t); saved != "" {
-			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking,provider,speed FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.Provider, &job.Speed))
+			must(t.QueryRowContext(ctx, `SELECT id,coalesce(task_id,''),node_id,engine,local_path,model,thinking,provider,speed,permission FROM workers WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND session_id IS NOT DISTINCT FROM nullif($4,'')`, p.UserID, saved, bot, receipt.session).Scan(&job.ID, &job.TaskID, &job.NodeID, &job.Engine, &job.Path, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.Permission))
 			if job.Provider != "" {
 				job.Speed = protocol.ModelSpeed(job.Speed)
 			}
@@ -925,6 +932,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		a.nodesMu.Unlock()
 		require(node != nil, 409, "device offline")
 		job.NativeExecution = node.nativeExecution
+		job.Permission = route.Permission
+		require(job.Permission == "" || node.workerPermissions, 409, "update the device for native permissions")
 		require(node.TrustedCloud || job.NativeExecution, 409, "update the device for native execution")
 		job.Path = executionDirectory(ctx, t, p, node, job.NodeID, i.str("local_path"))
 		autoTask := job.TaskID == ""
@@ -998,7 +1007,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)))
-		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed)
+		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed,permission) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18,$19)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed, job.Permission)
 		if autoTask && sourceSession != "" && source == originOwner && grant == "" {
 			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
@@ -1074,7 +1083,7 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	i := readInput(w, r)
 	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
-	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed})
+	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed, "permission": job.Permission})
 }
 
 // The path belongs to the device, not to Core's operating system.

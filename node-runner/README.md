@@ -106,7 +106,9 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 起始目录不限制本机读取范围。拒绝选择本节点状态、工具箱和用户凭据根（SSH、AWS、GnuPG、钥匙串等），但这不是对同一系统用户或任意 shell 的隔离。不要在不信任的项目中运行全权限工具。设备密钥仍只按代号注入，不随普通会话续跑。
 
-物理执行的 Pi 可调用 bash；Codex 用 `danger-full-access` 和 `approval_policy="never"`；Agy、Claude 跳过交互授权；Gemini、Qwen 用 yolo，关闭工具沙箱。Agy 只复用精确匹配的单根项目。原生会话按引擎、真实路径、目录身份及 Agy 项目绑定 `native-v1`，不匹配时不重放。旧审阅请求直接拒绝。
+实体设备的默认执行模型按适配器探测结果显示权限。Codex 0.180.0 起探测 app-server stdio，只读和工作区编辑均指定 `on-request`、主人审批并核对返回的沙箱。Claude Code 2.1.100 起探测双向 stream-json，支持默认审批和接受编辑。只有实际请求授权的操作才出卡；原生规则已允许或拒绝的操作不额外拦截。授权仅响应当前请求，Codex 权限扩展按本轮发放。等待三分钟、断线或取消会终止执行，不重放批准。受限对话和云电脑不继承本机工具权限。
+
+未设置或选择完全访问时保留兼容行为。物理执行的 Pi 可调用 bash；Codex 用 `danger-full-access` 和 `approval_policy="never"`；Agy、Claude 跳过交互授权；Gemini、Qwen 用 yolo，关闭工具沙箱。Agy 只复用精确匹配的单根项目。原生会话按引擎、真实路径、目录身份及 Agy 项目绑定 `native-v1`，不匹配时不重放。旧审阅请求直接拒绝。
 
 云端仍在独立容器中扫描、隔离和发布工作区。设备选文件、成功执行后的文件引用与跨端传输独立校验来源、对象身份和大小；缺省家目录不作为文件共享根。
 

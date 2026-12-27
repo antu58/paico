@@ -129,6 +129,9 @@ func TestHostModelSelection(t *testing.T) {
 		if engine == "pi-agent" && cleanAgentProbe(probe).Models[0].Provider != "" {
 			t.Fatal("legacy probe would lose its qualified model")
 		}
+		if engine == "codex" {
+			probe.Permissions = []protocol.PermissionMode{{Key: "full", Label: "全部", LabelEN: "Full", Default: true}, {Key: "fixture", Label: "测试", LabelEN: "Fixture"}}
+		}
 		probe.PopulateModels()
 		probes = append(probes, probe)
 	}
@@ -175,6 +178,27 @@ func TestHostModelSelection(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
+	const guarded = `{"engine":"codex","provider":"openai","model":"same","speed":"fast","thinking":"high","permission":"fixture"}`
+	patch(`{"default_chat_model":`+guarded+`}`, 409)
+	patch(`{"default_worker_model":`+strings.Replace(guarded, "fixture", "", 1)+`}`, 400)
+	patch(`{"default_worker_model":`+strings.Replace(guarded, "fixture", "invalid", 1)+`}`, 409)
+	got := platformObject(t, patch(`{"default_worker_model":`+guarded+`}`, 200))
+	if got["default_worker_model"].(map[string]any)["permission"] != "fixture" || a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
+		t.Fatal("lost permission", got["default_worker_model"], a.routeExecution(ctx, a.db, p, bot, "desk"))
+	}
+	h := a.hosts(ctx, a.db, p)["desk"]
+	for idx := range h.Probes {
+		h.Probes[idx].Permissions = nil
+	}
+	if h.supports(*h.DefaultWorkerModel, false) || h.resolveDefault(h.DefaultWorkerModel, false).Permission != "fixture" {
+		t.Fatal("permission disappeared during probe refresh")
+	}
+	// An older client updating another dimension cannot silently clear the policy.
+	patch(`{"default_worker_model":`+strings.Replace(guarded, `,"permission":"fixture"`, "", 1)+`}`, 200)
+	if a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
+		t.Fatal("legacy edit relaxed permission")
+	}
+	f.patchSelection("desk", bot, `{"chat_model":`+guarded+`}`, 400)
 	check("pi-agent", "standard", "high")
 	f.patchSelection("desk", bot, `{"chat_model":`+worker+`}`, 200)
 	check("codex", "fast", "")

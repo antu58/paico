@@ -292,6 +292,7 @@ func parseWorkerQuestion(text string, cleanText func(string) string) *protocol.W
 var questionMarker = regexp.MustCompile(`"type"\s*:\s*"(?:device|worker)_question"`)
 
 func validatedWorkerQuestion(q protocol.WorkerQuestionPayload, cleanText func(string) string) *protocol.WorkerQuestionPayload {
+	q.LiveRequest = "" // Only the adapter may bind an in-flight native RPC.
 	if cleanText != nil {
 		q = cleanWorkerQuestionText(q, cleanText)
 	}

@@ -20,6 +20,7 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit, status }:
   const label = done ? (zh ? "已完成决策" : "Decision submitted")
     : status === "canceled" ? (zh ? "已取消" : "Canceled")
     : status ? (zh ? "已失效" : "Expired")
+    : card.live_request ? (zh ? "权限申请" : "Permission request")
     : permission ? (zh ? "系统权限受阻" : "Permission needed")
     : (zh ? "需要决策" : "Decision needed");
   const noteLabel = permission ? (zh ? "补充说明（可选）" : "Optional note…")
@@ -56,7 +57,7 @@ export function WorkerDecisionQuestion({ card, lang, disabled, submit, status }:
     <div className="worker-decision-body">
       <h3>{card.title}</h3>
       {status ? <>{done && <><p>{card.answer?.option_label}</p><p>{card.answer?.custom_input}</p></>}</>
-        : <p>{markdownSummary(card.summary)}</p>}
+        : <p>{card.live_request ? card.summary : markdownSummary(card.summary)}</p>}
     </div>
     {!status && <>
     {permission && (card.blocked_path || card.guide) && <div className="worker-decision-guide">

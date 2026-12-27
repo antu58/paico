@@ -384,7 +384,7 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 			exec(ctx, t, "UPDATE node_agents SET ready=$4 WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, a.agentReady(ctx, t, p.UserID, node, engine, enabled))
 		}
 		if i["model"] != nil || i["thinking"] != nil {
-			exec(ctx, t, `UPDATE agent_nodes n SET default_worker_model=NULL FROM node_agents a WHERE n.user_id=$1 AND n.id=$2 AND a.user_id=n.user_id AND a.node_id=n.id AND a.id=$3 AND a.engine=n.default_worker_engine AND n.default_worker_model IS NOT NULL`, p.UserID, node, key)
+			exec(ctx, t, `UPDATE agent_nodes n SET default_worker_model=NULL FROM node_agents a WHERE n.user_id=$1 AND n.id=$2 AND a.user_id=n.user_id AND a.node_id=n.id AND a.id=$3 AND a.engine=n.default_worker_engine AND NOT (n.default_worker_model ? 'permission')`, p.UserID, node, key)
 		}
 	})
 	if exists(ctx, a.db, "SELECT FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND engine='pi-agent'", p.UserID, node, key) {

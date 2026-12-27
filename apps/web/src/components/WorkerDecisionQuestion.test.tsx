@@ -18,6 +18,13 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 const card = (kind: "permission" | "decision", lang: "zh" | "en" = "zh") =>
   previewSeed(lang).sessions.find(s => s.session_id === "session-preview-" + kind)!.messages[1].question_card!.worker_decision!;
 
+it("shows native commands verbatim without treating shell characters as Markdown",async()=>{
+  const request={...card("permission"),live_request:"one",summary:"printf `date` **/*.md"};
+  await act(async()=>root.render(<WorkerDecisionQuestion card={request} lang="zh" disabled={false} submit={vi.fn()}/>));
+  expect(host.textContent).toContain(request.summary);
+  expect(host.textContent).toContain("权限申请");
+});
+
 it("renders an accessible permission request with path, guide and cancel option", async () => {
   const submit = vi.fn(async () => true);
   await act(async () => root.render(<WorkerDecisionQuestion card={card("permission")} lang="zh" disabled={false} submit={submit}/>));

@@ -31,7 +31,7 @@ func (i *secretInjection) prepare() string {
 	}
 	return instructions.String()
 }
-func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, started func()) (error, error) {
+func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, session *nativeSession, started func()) (error, error) {
 	if i.matcher != nil {
 		for _, c := range i.items {
 			cmd.Env = append(cmd.Env, c.Name+"="+string(c.Value))
@@ -46,6 +46,12 @@ func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, started fu
 	}
 	cmd.Stdout = io.MultiWriter(activity, cmd.Stdout)
 	cmd.Stderr = io.MultiWriter(activity, cmd.Stderr)
+	if session != nil {
+		if err := session.pipes(cmd); err != nil {
+			return err, nil
+		}
+		defer session.close()
+	}
 	err := cmd.Start()
 	if i.matcher != nil {
 		clear(cmd.Env[len(cmd.Env)-len(i.items):])
@@ -53,7 +59,11 @@ func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, started fu
 	}
 	if err == nil {
 		started()
-		err = cmd.Wait()
+		if session != nil {
+			err = session.run(cmd)
+		} else {
+			err = cmd.Wait()
+		}
 	}
 	var cleanup error
 	if stdout != nil {

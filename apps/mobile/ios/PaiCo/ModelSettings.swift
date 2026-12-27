@@ -60,7 +60,7 @@ private func modelSpeed(_ value: String?) -> String? {
 
 struct ModelSelection: Codable, Hashable {
     let provider, model: String
-    var thinking, speed, engine: String?
+    var thinking, speed, engine, permission: String?
 
     // Match the effective ID. Agy and Copilot can serve several model families.
     var brand: String? {
@@ -96,6 +96,7 @@ extension ModelSelection {
         provider = try c.decode(String.self, forKey: .provider)
         model = try c.decode(String.self, forKey: .model)
         engine = try c.decodeIfPresent(String.self, forKey: .engine)
+        permission = try c.decodeIfPresent(String.self, forKey: .permission)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking).flatMap { $0.isEmpty ? nil : $0 }
         if thinking == nil {
             enum Legacy: CodingKey { case reasoning, reasoning_effort }
@@ -131,7 +132,13 @@ enum BotModel: Codable, Equatable {
     }
 }
 
+struct PermissionMode: Decodable, Hashable {
+    let key, label, label_en: String
+    let `default`: Bool?
+}
+
 struct ModelOption: Decodable, Hashable {
+    var permissions: [PermissionMode]?
     let provider, provider_label, model, model_label: String
     let thinking_levels, speed_levels: [String]
     let supports_chat, supports_worker: Bool
@@ -155,6 +162,7 @@ struct ModelOption: Decodable, Hashable {
             guard let key, !key.isEmpty else { return false }
             return levels.contains(key)
         }
+        if let permission = choice.permission, permissions?.contains(where: { $0.key == permission }) != true { return false }
         return valid(choice.thinking, thinking_levels) && valid(choice.speed, speed_levels)
     }
 }
@@ -163,9 +171,10 @@ extension ModelOption {
     init(from decoder: Decoder) throws {
         enum Key: CodingKey {
             case provider, provider_label, model, model_label, thinking_levels, speed_levels, supports_chat, supports_worker, engine
-            case custom_provider, thinking, speed
+            case custom_provider, thinking, speed, permissions
         }
         let c = try decoder.container(keyedBy: Key.self)
+        permissions = try c.decodeIfPresent([PermissionMode].self, forKey: .permissions)
         custom_provider = try c.decodeIfPresent(Bool.self, forKey: .custom_provider)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
         speed = modelSpeed(try c.decodeIfPresent(String.self, forKey: .speed))
@@ -339,7 +348,7 @@ struct DeviceModelDefaults: View {
 
 extension EffectiveModel {
     var selection: ModelSelection {
-        ModelSelection(provider: provider, model: model, thinking: thinking ?? reasoning ?? reasoning_effort, speed: modelSpeed(speed), engine: engine)
+        ModelSelection(provider: provider, model: model, thinking: thinking ?? reasoning ?? reasoning_effort, speed: modelSpeed(speed), engine: engine, permission: permission)
     }
 
     @MainActor func label(_ p: Preferences) -> String? {
@@ -563,7 +572,11 @@ struct ModelPicker: View {
                  icon: selected.map { ServiceMark.image($0.brand) }) {
                 ForEach(models, id: \.model) { item in
                     Button {
-                        if selected != item || draft.map(item.accepts) != true { draft = item.initial }
+                        if selected != item || draft.map(item.accepts) != true {
+                            var next = item.initial
+                            next.permission = draft?.permission
+                            draft = next
+                        }
                     } label: {
                         Label { Text(item.name) } icon: { ServiceMark.image(item.brand) }
                     }
@@ -573,6 +586,15 @@ struct ModelPicker: View {
                 levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
                 levels("speed", p.text("速度", "Speed"), selected.speed_levels, \.speed)
                 if selected.speed_levels.contains("fast") { speedNotice(p) }
+                if context.target == .worker, context.showAgent, let modes = selected.permissions, !modes.isEmpty {
+                    let key = draft?.permission ?? modes.first(where: { $0.default == true })?.key
+                    let name = modes.first { $0.key == key }.map { p.text($0.label, $0.label_en) }
+                    menu("permission", p.text("权限", "Permissions"), name ?? p.text("不可用", "Unavailable")) {
+                        ForEach(modes, id: \.key) { mode in
+                            Button(p.text(mode.label, mode.label_en)) { draft?.permission = mode.key }
+                        }
+                    }
+                }
             }
         } footer: {
             if let draft, !draft.model.isEmpty, selected == nil || (context.initial == draft && selected?.accepts(draft) != true) {

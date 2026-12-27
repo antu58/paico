@@ -734,6 +734,7 @@ CREATE TABLE workers (
     task_title text DEFAULT ''::text NOT NULL,
     task_description text DEFAULT ''::text NOT NULL,
     started_at timestamptz,
+    permission text NOT NULL DEFAULT '',
     CONSTRAINT workers_pending_question_check CHECK ((status='waiting_user')=(pending_question_id IS NOT NULL) AND pending_question_id ~ '^[a-f0-9]{32}$'),
     CONSTRAINT workers_resume_history_check CHECK ((jsonb_typeof(resume_history) = 'array'::text)),
     CONSTRAINT workers_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'waiting_user'::text, 'succeeded'::text, 'failed'::text, 'canceled'::text]))),

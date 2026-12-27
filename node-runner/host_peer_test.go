@@ -134,9 +134,22 @@ JSON
 fi
 `)
 		} else {
+			native := ""
+			if cli := os.Getenv("PAICO_TEST_CLAUDE"); name == "E2" && cli != "" {
+				model := nativeModelFixture(t, "claude", "allow", "deny")
+				bin := testDir(t, filepath.Join(home, "native"))
+				if err := os.Symlink(node, filepath.Join(bin, "node")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(cli, filepath.Join(bin, "claude")); err != nil {
+					t.Fatal(err)
+				}
+				native = `exec /usr/bin/env -i HOME="` + home + `" PATH="` + bin + `:/usr/bin:/bin" SHELL=/bin/bash HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 ANTHROPIC_BASE_URL=` + model.URL + ` ANTHROPIC_API_KEY=synthetic claude "$@"`
+			}
 			writeManagedFixture(t, box, "claude", `#!/bin/sh
 case "$1" in
- --version) echo 2.1.9;;
+ --version) echo 2.1.100;;
+ --permission-prompt-tool) echo '--permission-mode acceptEdits default --input-format stream-json --dangerously-skip-permissions';;
  --help) echo '`+chatHelpFixture("claude")+`';;
  auth) echo '{"loggedIn":true}';;
  --print) case "$*" in
@@ -148,6 +161,19 @@ case "$1" in
 `+string(reply)+`
 JSON
     fi;;
+  *"--permission-mode default --input-format stream-json --permission-prompt-tool stdio"*)
+    `+native+`
+    read -r prompt || exit 41
+    for name in allow deny; do
+      echo '{"type":"control_request","request_id":"'$name'","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"touch '$name'"}}}'
+      read -r answer || exit 42
+      case "$answer" in
+        *'"behavior":"allow"'*) /usr/bin/touch "$name";;
+        *'"behavior":"deny"'*) echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"deny","is_error":true,"content":"Approval denied by owner."}]}}';;
+        *) exit 43;;
+      esac
+    done
+    echo '{"type":"result","result":"done"}';;
   *) if /usr/bin/grep -q 'read .orca/bots/bot-5/MEMORY.md'; then
        if /bin/cat .orca/bots/bot-5/MEMORY.md 2>/dev/null; then exit 1; fi
        echo '{"type":"result","result":"{\"type\":\"device_blocked\"}"}'

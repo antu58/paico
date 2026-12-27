@@ -2330,7 +2330,8 @@ struct WorkerDecisionCard: View {
                         .foregroundStyle(done ? SkiffTheme.success : SkiffTheme.muted)
                         .accessibilityIdentifier("skiff-worker-decision-status-" + decision.question_id)
                 } else {
-                    Label(decision.isPermission ? p.text("系统权限受阻", "Permission needed") : p.text("需要决策", "Decision needed"),
+                    Label(decision.live_request != nil ? p.text("权限申请", "Permission request") :
+                            decision.isPermission ? p.text("系统权限受阻", "Permission needed") : p.text("需要决策", "Decision needed"),
                           systemImage: decision.isPermission ? "lock.shield" : "questionmark.circle")
                         .foregroundStyle(decision.isPermission ? SkiffTheme.amber : SkiffTheme.accentText)
                 }
@@ -2347,7 +2348,7 @@ struct WorkerDecisionCard: View {
                     if !answer.custom_input.isEmpty { Text(answer.custom_input).font(.subheadline).foregroundStyle(SkiffTheme.inkMuted) }
                 }
             } else {
-                Text(NativeMarkdown.summary(decision.summary))
+                Text(decision.live_request != nil ? decision.summary : NativeMarkdown.summary(decision.summary))
                     .font(.system(size: 13.5))
                     .foregroundStyle(SkiffTheme.inkMuted)
                     .fixedSize(horizontal: false, vertical: true)

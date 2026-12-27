@@ -60,14 +60,16 @@ function chat(value: unknown) {
   const r = row(value);
   return {engine:required(r.engine), model:string(r.model ?? ""), thinking:string(r.thinking ?? "")};
 }
-export type ModelSelection = {provider:string; model:string; engine?:string; thinking?:string; speed?:string};
+export type ModelSelection = {provider:string; model:string; engine?:string; thinking?:string; speed?:string; permission?:string};
 export type ModelOption = ModelSelection & {
+  permissions?:{key:string;label:string;label_en:string;default?:boolean}[];
   provider_label:string; model_label:string; custom_provider?:boolean; thinking_levels:string[]; speed_levels:string[];
   supports_chat:boolean; supports_worker:boolean;
 };
 
 export function matchesOption(value:ModelSelection,option:ModelOption) {
   return option.provider===value.provider && option.engine===value.engine && option.model===value.model &&
+    (!value.permission || !!option.permissions?.some(m=>m.key===value.permission)) &&
     (option.thinking_levels.length ? option.thinking_levels.includes(value.thinking ?? "") : value.thinking===undefined) &&
     (option.speed_levels.length ? option.speed_levels.includes(value.speed ?? "") : value.speed===undefined);
 }
@@ -75,7 +77,7 @@ export function matchesOption(value:ModelSelection,option:ModelOption) {
 function modelFields(r:Row):ModelSelection {
   const thinking=r.thinking || r.reasoning || r.reasoning_effort;
   return {provider:required(r.provider),model:required(r.model),...(r.engine == null ? {} : {engine:required(r.engine)}),
-    ...(thinking ? {thinking:required(thinking)} : {}),...(r.speed ? {speed:modelSpeed(required(r.speed))} : {})};
+    ...(!!r.permission && {permission:required(r.permission)}),...(thinking ? {thinking:required(thinking)} : {}),...(r.speed ? {speed:modelSpeed(required(r.speed))} : {})};
 }
 export function selection(value:unknown) {
   return value == null ? value : modelFields(row(value));
@@ -84,6 +86,10 @@ export function modelOption(value:unknown):ModelOption {
   const m=row(value);
   return {...modelFields(m),provider_label:string(m.provider_label ?? ""),model_label:string(m.model_label ?? ""),
     ...(m.custom_provider===true && {custom_provider:true}),
+    ...(!!m.permissions && {permissions:list(m.permissions,v=>{
+      const p=row(v);
+      return {key:required(p.key),label:required(p.label),label_en:required(p.label_en),default:p.default===true};
+    })}),
     thinking_levels:unique(list(m.thinking_levels,required)),speed_levels:unique(list(m.speed_levels ?? [],required)).some(v=>modelSpeed(v)==="fast") ? ["standard","fast"] : [],
     supports_chat:flag(m.supports_chat),supports_worker:flag(m.supports_worker)};
 }

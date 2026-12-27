@@ -83,7 +83,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, WorkerPermissions: true, HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
 		readHostRegistration(t, conn)
 		return conn
 	}
@@ -184,6 +184,18 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	if len(j.Skills) != 1 || j.Skills[0].ID != personal || len(j.Skills[0].References) != 1 {
 		t.Fatal("initial dispatch leaked internal skill or lost manifest", j.Skills)
+	}
+	exec(ctx, db, "UPDATE workers SET permission='default' WHERE id=$1", worker)
+	for _, choice := range []string{"allow", "deny"} {
+		request := id()
+		send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: request, Title: "执行命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许本次"}, {ID: "deny", Label: "拒绝"}}}})
+		wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
+		qid := qidFor(worker)
+		decision(session, worker, qid, choice, "", 200)
+		response := read(protocol.WorkerPermissionResult)
+		if response.RequestID != request || response.Status != choice || response.WorkerID != worker || !exists(ctx, db, "SELECT FROM workers WHERE id=$1 AND status='running' AND resume_history='[]'", worker) {
+			t.Fatal("approval replayed as resume")
+		}
 	}
 	// Simulate a worker pinned by a release prior to the platform-skill
 	// separation. Resumption must not send that internal pin to the node.
@@ -443,6 +455,19 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		}
 		wait("SELECT 1 FROM bot_sessions WHERE id=$1 AND status='idle' AND active_turn_id IS NULL", session)
 	}()
+	// No other connection may inherit a pending native tool callback.
+	s, tr, w := dispatch("device")
+	read("dispatch")
+	if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
+		t.Fatal("planner")
+	}
+	exec(ctx, db, "UPDATE workers SET permission='default' WHERE id=$1", w)
+	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: id(), Title: "命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许"}, {ID: "deny", Label: "拒绝"}}}})
+	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", w)
+	pending := qidFor(w)
+	ws.Close()
+	wait("SELECT FROM workers WHERE id=$1 AND status='failed' AND pending_question_id IS NULL", w)
+	decision(s, w, pending, "allow", "", 409)
 	var bots int
 	must(db.QueryRowContext(ctx, "SELECT count(*) FROM bots WHERE user_id=$1", user).Scan(&bots))
 	if bots != 1 {

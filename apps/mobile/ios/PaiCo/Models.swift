@@ -1078,6 +1078,7 @@ private extension KeyedDecodingContainer {
     }
 }
 struct WorkerDecision: Codable, Equatable {
+    var live_request: String? = nil
     struct Answer: Codable, Equatable { var option_label: String; var custom_input: String }
     var answer: Answer? = nil
     struct Option: Codable, Identifiable, Equatable {

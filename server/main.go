@@ -754,6 +754,7 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE bots SET setup_status='failed',setup_error='Setup interrupted by server restart' WHERE setup_status='initializing';"); err != nil {
 		return err
 	}
+	cancelLivePermissions(ctx, t, "", "")
 	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
  log_summary=CASE WHEN `+recoveryChinese+` THEN '服务重启，任务中断' ELSE 'Task interrupted by a service restart.' END
  FROM users u

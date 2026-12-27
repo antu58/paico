@@ -181,12 +181,14 @@ func ValidSkillReferencePath(p string) bool {
 type WorkerOption struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
+	LabelEN     string `json:"label_en,omitempty"`
 	Style       string `json:"style,omitempty"`
 	Description string `json:"description,omitempty"`
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
 type WorkerQuestionPayload struct {
+	LiveRequest      string         `json:"live_request,omitempty"`
 	SessionRef       string         `json:"session_ref,omitempty"`
 	QuestionID       string         `json:"question_id,omitempty"`
 	Kind             string         `json:"kind"`
@@ -215,6 +217,7 @@ const ProviderPool = "00000000000000000000000000000000"
 type Job struct {
 	ImageSession    string                  `json:"image_session,omitempty"`
 	Images          []json.RawMessage       `json:"images,omitempty"`
+	Permission      string                  `json:"permission,omitempty"`
 	NativeExecution bool                    `json:"native_execution_v1,omitempty"`
 	LegacyDelivery  string                  `json:"delivery_mode,omitempty"` // Reject pre-native queued review jobs.
 	SecretRefs      []string                `json:"secret_refs,omitempty"`
@@ -239,21 +242,22 @@ type Job struct {
 const MaxInlineInstructionBytes = 32 << 10
 
 const (
-	WorkerRunning         = "worker_running"
-	WorkerQuestion        = "worker_question"
-	WorkerResume          = "worker_resume"
-	WorkerCancel          = "worker_cancel"
-	WorkerCommandAck      = "worker_command_ack"
-	WorkerReconcile       = "worker_reconcile"
-	WorkerReconcileResult = "worker_reconcile_result"
-	WorkerResult          = "worker_result"
-	WorkerProgressRead    = "worker_progress_read"
-	WorkerProgressResult  = "worker_progress_result"
-	WorkerReportChunk     = "worker_report_chunk"
-	WorkerSkill           = "worker_skill"
-	MaxReportChunkBytes   = 32 << 10 // transport frame, not a report limit
-	MaxWorkerSummaryChars = 1600
-	MaxWorkerSummaryBytes = MaxWorkerSummaryChars * utf8.UTFMax
+	WorkerRunning          = "worker_running"
+	WorkerPermissionResult = "worker_permission_result"
+	WorkerQuestion         = "worker_question"
+	WorkerResume           = "worker_resume"
+	WorkerCancel           = "worker_cancel"
+	WorkerCommandAck       = "worker_command_ack"
+	WorkerReconcile        = "worker_reconcile"
+	WorkerReconcileResult  = "worker_reconcile_result"
+	WorkerResult           = "worker_result"
+	WorkerProgressRead     = "worker_progress_read"
+	WorkerProgressResult   = "worker_progress_result"
+	WorkerReportChunk      = "worker_report_chunk"
+	WorkerSkill            = "worker_skill"
+	MaxReportChunkBytes    = 32 << 10 // transport frame, not a report limit
+	MaxWorkerSummaryChars  = 1600
+	MaxWorkerSummaryBytes  = MaxWorkerSummaryChars * utf8.UTFMax
 )
 
 // WorkerLiveProgress is an ephemeral, read-only observation of a worker on
@@ -380,19 +384,20 @@ func BoundWorkerSummary(s string) string {
 
 // ModelOption is safe to project to an owner without runtime or credential details.
 type ModelOption struct {
-	ContextWindow  int      `json:"context_window,omitempty"`
-	CustomProvider bool     `json:"custom_provider,omitempty"`
-	Thinking       string   `json:"thinking,omitempty"`
-	Speed          string   `json:"speed,omitempty"`
-	Engine         string   `json:"engine,omitempty"`
-	Provider       string   `json:"provider"`
-	ProviderLabel  string   `json:"provider_label"`
-	Model          string   `json:"model"`
-	ModelLabel     string   `json:"model_label"`
-	ThinkingLevels []string `json:"thinking_levels"`
-	SpeedLevels    []string `json:"speed_levels"`
-	SupportsChat   bool     `json:"supports_chat"`
-	SupportsWorker bool     `json:"supports_worker"`
+	ContextWindow  int              `json:"context_window,omitempty"`
+	CustomProvider bool             `json:"custom_provider,omitempty"`
+	Thinking       string           `json:"thinking,omitempty"`
+	Speed          string           `json:"speed,omitempty"`
+	Engine         string           `json:"engine,omitempty"`
+	Provider       string           `json:"provider"`
+	ProviderLabel  string           `json:"provider_label"`
+	Model          string           `json:"model"`
+	ModelLabel     string           `json:"model_label"`
+	ThinkingLevels []string         `json:"thinking_levels"`
+	Permissions    []PermissionMode `json:"permissions,omitempty"`
+	SpeedLevels    []string         `json:"speed_levels"`
+	SupportsChat   bool             `json:"supports_chat"`
+	SupportsWorker bool             `json:"supports_worker"`
 }
 
 type AgentModelCapability struct {
@@ -480,6 +485,7 @@ type AgentProbeStatus struct {
 	Managed             bool                   `json:"managed,omitempty"`
 	LatestVersion       string                 `json:"latest_version,omitempty"`
 	Progress            *CLIProgress           `json:"progress,omitempty"`
+	Permissions         []PermissionMode       `json:"permissions,omitempty"`
 	InteractiveApproval bool                   `json:"interactive_approval"`
 	Engine              string                 `json:"engine"`
 	Found               bool                   `json:"found"`
@@ -516,6 +522,7 @@ type WorkerUsage struct {
 type Message struct {
 	RunnerBusy bool `json:"runner_busy,omitempty"`
 	NodeVersion
+	WorkerPermissions           bool                `json:"worker_permissions_v1,omitempty"`
 	NativeExecution             bool                `json:"native_execution_v1,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
 	ResolveModels               bool                `json:"resolve_models,omitempty"`

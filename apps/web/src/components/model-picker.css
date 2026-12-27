@@ -17,7 +17,7 @@
 }
 .model-fast { color:#ffbf00; }
 .model-fields { margin:0; min-width:0; }
-.model-fields label { margin-block:6px; }
+.model-fields label { display:block; margin-block:6px; }
 .model-fields :is(input,select) { margin-top:5px; }
 .model-fields select { display:block; overflow-wrap:anywhere; }
 .model-fields p { color:var(--muted); }

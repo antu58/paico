@@ -230,6 +230,7 @@ export function isWorkerCancellation(option: WorkerDecisionOption): boolean {
     (option.style === "danger" && /cancel|reject|deny/.test(id));
 }
 export type WorkerDecisionCard = {
+  live_request?: string;
   worker_id: string;
   question_id: string;
   kind: "permission" | "decision";

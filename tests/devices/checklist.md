@@ -1,5 +1,8 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] `TestHostModelSelection`、`TestNativePermissionCodex`、`TestNativePermissionClaude`、`TestHostWorkerNative/permissions`、`TestWorkerDecisionConversationLifecycle`：按探测保存实体执行权限，对话、未知模式和丢失能力不放宽。原生请求只在当前连接、当前作业的原卡允许本次或拒绝，不重启执行；拒绝后不得另弹系统目录权限卡；取消、超时及断线不留进程或可重放授权。
+- [人工必核] Web、桌面、iOS 和 Android 用相同目录切换引擎与用途，权限仅列所选执行适配器声明的档位，保存重开一致；检查深浅色、窄屏、长名和原卡命令与路径。
+
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] `TestWorkerExecutionTimeout`：实体执行的标准输出、错误流或心跳事件持续到达时跨越空闲阈值仍成功；静默 10 分钟或累计 1 小时均以 execution_timeout 结束，节点在线不替子进程续期。

@@ -1410,6 +1410,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
                 val badge = when {
                     done -> model.t("✓  已完成决策", "✓  Decision submitted")
                     !active -> cardStatusText(model, status?.takeUnless { it == "pending" } ?: "expired")
+                    decision.live -> model.t("权限申请", "Permission request")
                     permission -> model.t("权限受阻", "Permission blocked")
                     else -> model.t("？ 需要决策", "?  Decision required")
                 }
@@ -1420,7 +1421,7 @@ private fun WorkerDecisionCard(model: AppModel, sessionId: String, message: Mess
                 if (!node.isNullOrBlank()) Text(node, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
             if (decision.title.isNotBlank()) Text(decision.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            val summary = remember(decision.summary) { markdownSummary(decision.summary) }
+            val summary = if (decision.live) decision.summary else remember(decision.summary) { markdownSummary(decision.summary) }
             if (active && summary.isNotBlank() && summary != decision.title) {
                 Text(summary, color = linear.muted, style = MaterialTheme.typography.bodyMedium)
             }

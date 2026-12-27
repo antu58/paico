@@ -32,6 +32,8 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。首次启用与目录变化时分别补齐并持久化默认。无效覆盖回退本机可用默认，读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
 
+实体执行选项的 `permissions[]` 由适配器声明，含 `key,label,label_en,default`。仅 `default_worker_model.permission` 接受同一目录中的键；同引擎旧客户端省略时保留已选值。任务派发时冻结，能力缺失不降级。对话和云端不接受本机权限。带 `live_request` 的 `worker-decision` 原卡在当前设备连接上等待，主人答复提交后经 `worker_permission_result` 唤醒原调用，不创建恢复命令；取消或断线不放行。
+
 ### 受信托管宿主（可选）
 
 默认不接受 `cloud` 或 `managed` 自报。启用时仅 Core 和受信签发服务持有独立的 `PAICO_TRUSTED_MANAGED_HOST_SECRET`（至少 32 字节随机密钥，按环境变量原始 UTF-8 字节使用，不解码）。签发服务须复核启用状态和节点归属。仅在隔离服务网络开放 `/internal/v1/managed-host`，跨机使用加密传输。单个 `X-Pai-Managed-Host` 只在该入口生效，不下发密钥或断言给节点和用户，不记录请求头。公共节点和用户接口仍由网关鉴权。

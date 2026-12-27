@@ -348,14 +348,15 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
                           val title: String, val summary: String, val node_id: String? = null,
                           val node_name: String? = null, val guide: String? = null, val blocked_path: String? = null,
                           val options: List<WorkerDecisionOption> = emptyList(), val allow_custom_input: Boolean = false,
-                          val answer: WorkerAnswer? = null) {
+                          val answer: WorkerAnswer? = null, val live: Boolean = false) {
     companion object {
         fun from(row: JsonObject) = WorkerDecision(row.str("worker_id"), row.str("question_id"), row.str("kind"),
             row.str("title"), row.str("summary"), row.str("node_id").ifBlank { null }, row.str("node_name").ifBlank { null },
             row.str("guide").ifBlank { null }, row.str("blocked_path").ifBlank { null },
             row.rows("options").map { WorkerDecisionOption(it.str("id"), it.str("label"), it.str("style").ifBlank { null },
                 it.str("description").ifBlank { null }, it.str("recommended") == "true") },
-            row.str("allow_custom_input") == "true", row.obj("answer")?.let { WorkerAnswer(it.str("option_label"), it.str("custom_input")) })
+            row.str("allow_custom_input") == "true", row.obj("answer")?.let { WorkerAnswer(it.str("option_label"), it.str("custom_input")) },
+            row.str("live_request").isNotBlank())
     }
     val actionable get() = worker_id.isNotBlank() && question_id.isNotBlank() && kind in setOf("permission", "decision")
     fun optionsWithCancellation(cancelLabel: String): List<WorkerDecisionOption> {

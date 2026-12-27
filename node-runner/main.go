@@ -516,6 +516,9 @@ func safeEnv() []string {
 
 func codexArguments(j protocol.Job) []string {
 	// --sandbox belongs to exec, not the resume subcommand.
+	if j.Permission != "" && j.Permission != "danger-full-access" {
+		return []string{"app-server", "--listen", "stdio://"}
+	}
 	args := []string{"exec", "--sandbox", "danger-full-access"}
 	if j.SessionRef != "" {
 		args = append(args, "resume", j.SessionRef)
@@ -581,7 +584,12 @@ func executionArguments(j protocol.Job, e engine, discovery ...modelDiscovery) [
 	case "codex":
 		return codexArguments(j)
 	case "claude":
-		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose"}
+		if j.Permission == "" || j.Permission == "bypassPermissions" {
+			args = append(args, "--dangerously-skip-permissions")
+		} else {
+			args = append(args, "--permission-mode", j.Permission, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
+		}
 		if j.SessionRef != "" {
 			args = append(args, "--resume", j.SessionRef)
 		}
@@ -665,6 +673,7 @@ func executionArguments(j protocol.Job, e engine, discovery ...modelDiscovery) [
 }
 
 type connection struct {
+	permissions  sync.Map
 	starts       *sync.Map
 	generation   string
 	secrets      *devicesecrets.Store
@@ -837,6 +846,15 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 		failCode(code, 0)
 		return
+	}
+	var interactive bool
+	if j.Permission != "" {
+		modes := e.permissionModes(ctx, managedVersion(ctx, e))
+		if !protocol.HasPermission(modes, j.Permission) {
+			fail("native permission unavailable")
+			return
+		}
+		interactive = j.Permission != modes[0].Key
 	}
 	withSecrets := len(j.SecretRefs) > 0
 	_, rules, err := routerContextFor(c, withSecrets)
@@ -1055,7 +1073,9 @@ launchStep:
 	if j.Engine == "kimi" && e.managed == "" {
 		result.sessionRef = progressFirst(promptJob.SessionRef, j.ID)
 	}
-	cmd := exec.CommandContext(stepCtx, e.Executable, e.commandArgs(args)...)
+	processCtx, stopProcess := context.WithCancel(stepCtx)
+	defer stopProcess()
+	cmd := exec.CommandContext(processCtx, e.Executable, e.commandArgs(args)...)
 	prompt := workerPrompt(promptJob, files)
 	if j.Engine == "agy" {
 		frame, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
@@ -1099,7 +1119,16 @@ launchStep:
 	}
 	idle := cmp.Or(c.workerIdle, host.WorkerIdleTimeout)
 	timer := time.AfterFunc(idle, func() { expire(context.DeadlineExceeded) })
-	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, func() {
+	var session *nativeSession
+	if interactive {
+		session = &nativeSession{ctx: processCtx, cancel: stopProcess, job: promptJob, prompt: prompt, ask: func(detail string, turn bool) (bool, error) {
+			if detail == "" || len(detail) > 1200 || result.redactCredentials(detail) != detail {
+				return false, nil
+			}
+			return conn.requestPermission(stepCtx, j.ID, detail, turn)
+		}}
+	}
+	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, session, func() {
 		stage = "execute"
 		if conn.starts != nil {
 			conn.starts.Delete(task)
@@ -1362,6 +1391,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.DeviceSecretKey = store.PublicKey()
 	registration.WorkerLiveProgressSupported = true
 	registration.WorkerSteerSupported = true
+	registration.WorkerPermissions = true
 	registration.MessageResources = true
 	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
@@ -1460,6 +1490,10 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 				if operations.seatFence(m.RequestID, m.Type == "seat_drain") {
 					wg.Go(func() { operations.reportSeat(m.RequestID) })
 				}
+				return true
+			}
+			if m.Type == protocol.WorkerPermissionResult {
+				conn.answerPermission(m)
 				return true
 			}
 			if m.Type == protocol.DeviceSecrets {

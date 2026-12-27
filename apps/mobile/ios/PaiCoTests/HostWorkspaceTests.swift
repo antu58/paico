@@ -1445,6 +1445,18 @@ extension HostWorkspaceTests {
         XCTAssertEqual(override.labels?.model_label, "Override")
     }
 
+    func testPermissionSelection() throws {
+        let data = Data(#"{"provider":"one","model":"m","thinking_levels":[],"supports_chat":false,"supports_worker":true,"permissions":[{"key":"custom","label":"甲","label_en":"A","default":true}]}"#.utf8)
+        let item = try JSONDecoder().decode(ModelOption.self, from: data)
+        var choice = item.initial
+        choice.permission = "unknown"
+        XCTAssertFalse(item.accepts(choice))
+        choice.permission = item.permissions?.first?.key
+        XCTAssertEqual(choice.permission, "custom")
+        XCTAssertTrue(item.accepts(choice))
+        XCTAssertEqual(try JSONDecoder().decode(ModelSelection.self, from: JSONEncoder().encode(choice)), choice)
+    }
+
     func testEffectiveModelLabels() throws {
         let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         p.language = .zh

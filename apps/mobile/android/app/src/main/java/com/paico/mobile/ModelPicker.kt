@@ -29,8 +29,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+internal data class PermissionMode(val key: String, val label: String, val labelEn: String, val default: Boolean)
+
 internal data class ModelSelection(
-    val provider: String, val model: String, val thinking: String? = null, val speed: String? = null, val engine: String? = null
+    val provider: String, val model: String, val thinking: String? = null, val speed: String? = null, val engine: String? = null,
+    val permission: String? = null
 ) {
     val source get() = provider to engine
     // Match the effective ID. Agy and Copilot can serve several model families.
@@ -62,6 +65,7 @@ internal data class ModelSelection(
         engine?.let { addProperty("engine", it) }
         thinking?.let { addProperty("thinking", it) }
         speed?.let { addProperty("speed", it) }
+        permission?.let { addProperty("permission", it) }
     }
 }
 
@@ -69,7 +73,8 @@ internal data class ModelOption(
     val provider: String, val provider_label: String, val model: String, val model_label: String,
     val thinking_levels: List<String>, val speed_levels: List<String>,
     val supports_chat: Boolean, val supports_worker: Boolean, val engine: String? = null,
-    val thinking: String? = null, val speed: String? = null, val custom_provider: Boolean = false
+    val thinking: String? = null, val speed: String? = null, val custom_provider: Boolean = false,
+    val permissions: List<PermissionMode> = emptyList()
 ) {
     val source get() = provider to engine
     val brand get() = if (custom_provider) null else ModelSelection(provider, model, engine = engine).brand
@@ -79,7 +84,8 @@ internal data class ModelOption(
         fun matches(levels: List<String>, value: String?) =
             if (levels.isEmpty()) value == null else !value.isNullOrBlank() && value in levels
         return choice.source == source && choice.model == model &&
-            matches(thinking_levels, choice.thinking) && matches(speed_levels, choice.speed)
+            matches(thinking_levels, choice.thinking) && matches(speed_levels, choice.speed) &&
+            (choice.permission == null || permissions.any { it.key == choice.permission })
     }
 }
 
@@ -362,7 +368,17 @@ private fun ModelRow(
                         mark = { id -> models.find { it.model == id }?.brand }) {
                         if (it != selected?.model) draft = selected?.copy(model = it, thinking = null, speed = models.first { row -> row.model == it }.initialSpeed())
                     }
-                    if (active != null && selected != null) ModelLevels(en, active, selected, !busy) { draft = it }
+                    if (active != null && selected != null) {
+                        ModelLevels(en, active, selected, !busy) { draft = it }
+                        if (worker && deviceType != "cloud" && active.permissions.isNotEmpty()) {
+                            val modes = active.permissions
+                            val key = selected.permission ?: modes.find { it.default }?.key
+                            ModelField(t("权限", "Permissions"), "permission", modes.find { it.key == key }, modes,
+                                t("不可用", "Unavailable"), !busy, { t(it.label, it.labelEn) }) {
+                                draft = selected.copy(permission = it.key)
+                            }
+                        }
+                    }
                 }
                 val hint = blocked ?: when {
                     error != null -> t("保存失败，请重试", "Couldn’t save. Try again.")

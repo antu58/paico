@@ -450,6 +450,20 @@ it("closes registration on either capability loss, allows only custom renames an
   expect(patch).not.toHaveBeenCalled();
 });
 
+it("uses permission keys and labels from the selected execution adapter only",async()=>{
+  const permissions=[{key:"native_a",label:"甲",label_en:"Fixture A",default:true},{key:"native_b",label:"乙",label_en:"Fixture B"}];
+  const write=vi.fn();
+  act(()=>root.render(<DeviceModels {...props} model_catalog={[{...option,permissions}]} default_worker_model={props.default_chat_model} onSave={write}/>));
+  await click(rows()[1]);
+  expect(fields()[4].value).toBe("native_a");
+  expect(fields()[4].options[1].text).toBe("Fixture B");
+  pick(4,1);
+  await click(save());
+  expect(JSON.stringify(write.mock.calls)).toContain("native_b");
+  await click(rows()[0]);
+  expect(fields()).toHaveLength(4);
+});
+
 it("separates physical chat and worker permissions",async()=>{
   const sample=http.complete.body, desk=sample.nodes[0];
   const writer={scope:"t",device:()=>vi.fn()};

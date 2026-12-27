@@ -23,7 +23,13 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		return false
 	}
 	q.Title = a.collaborationSummary(q.Title, 120)
-	q.Summary = a.collaborationSummary(q.Summary, 1200)
+	if q.LiveRequest != "" {
+		if !validID.MatchString(q.LiveRequest) || q.Kind != "permission" || q.AllowCustomInput || len(q.Summary) > 1200 || q.Summary != a.receiptSafeText(q.Summary) {
+			return false
+		}
+	} else {
+		q.Summary = a.collaborationSummary(q.Summary, 1200)
+	}
 	q.QuestionID = id()
 	q.NodeID = node
 	sessionRef := ""
@@ -41,7 +47,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			(SELECT queue_input->>'activity_turn_id' FROM session_messages WHERE session_id=w.session_id AND id=w.message_id)
 			FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			WHERE w.user_id=$1 AND w.id=$2 AND w.node_id=$3 AND w.status IN ('queued','running')
-			AND n.online AND n.connection_id=$4 AND $4<>'' FOR UPDATE OF w`, user, worker, node, generation).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot, &turn)
+			AND n.online AND n.connection_id=$4 AND $4<>'' AND ($5='' OR w.permission<>'') FOR UPDATE OF w`, user, worker, node, generation, q.LiveRequest).Scan(&session, &q.NodeName, &rounds, &path, &task, &bot, &turn)
 		if err == sql.ErrNoRows {
 			return
 		}
@@ -62,7 +68,18 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 			terminal = true
 			return
 		}
-		localizeDeviceQuestion(userLanguage(ctx, t, user), &q)
+		lang := userLanguage(ctx, t, user)
+		if q.LiveRequest != "" {
+			must(t.QueryRowContext(ctx, "SELECT name FROM bots WHERE user_id=$1 AND id=$2", user, bot).Scan(&q.Title))
+			for i, o := range q.Options {
+				if region.Language(lang) == region.English && protocol.PublicLabel(o.LabelEN) {
+					q.Options[i].Label = o.LabelEN
+				}
+				q.Options[i].LabelEN = ""
+			}
+		} else {
+			localizeDeviceQuestion(lang, &q)
+		}
 		if task == "" {
 			task = a.insertTask(ctx, t, user, bot, session.String, "doing", input{"title": mustJSON(textPreview(q.Title, 120))})
 			changed(ctx, t, "UPDATE workers SET task_id=$3 WHERE user_id=$1 AND id=$2 AND task_id IS NULL", user, worker, task)
@@ -87,6 +104,19 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		a.cleanupDeletedSkills(context.WithoutCancel(ctx), user)
 	}
 	return stored
+}
+
+// A live RPC cannot be resumed on another connection. Retire its card and
+// return the job to the normal interrupted-worker recovery in the same tx.
+func cancelLivePermissions(ctx context.Context, t *sql.Tx, user, node string) {
+	var live []struct{ User, Session, Activity, Worker string }
+	must(json.Unmarshal(many(ctx, t, `SELECT w.user_id AS "User",w.session_id AS "Session",d.id AS "Activity",w.id AS "Worker"
+	FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+	WHERE w.status='waiting_user' AND d.payload_json#>>'{card,worker_decision,live_request}' IS NOT NULL AND ($1='' OR (w.user_id=$1 AND w.node_id=$2)) FOR UPDATE OF w,d`, user, node), &live))
+	for _, v := range live {
+		settleDecision(ctx, t, v.User, v.Session, v.Activity, "canceled", nil)
+		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL WHERE user_id=$1 AND id=$2", v.User, v.Worker)
+	}
 }
 
 // Only translate built-in device prompts. Model and owner text stays verbatim.
@@ -164,8 +194,8 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	var status, questionID string
 	var question, history []byte
 	job.ID, job.UserID, job.TaskID = worker, p.UserID, task
-	err := t.QueryRowContext(ctx, `SELECT w.bot_id,node_id,engine,local_path,task,model,thinking,provider,speed,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
-			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &status, &questionID, &question, &history, &job.SessionRef)
+	err := t.QueryRowContext(ctx, `SELECT w.bot_id,node_id,engine,local_path,task,model,thinking,provider,speed,permission,w.status,COALESCE(pending_question_id,''),(d.payload_json#>'{card,worker_decision}')-'worker_id',resume_history,session_ref
+			FROM workers w JOIN decisions d ON `+pendingWorkerDecision+` WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.task_id=$4 AND d.id=$5 FOR UPDATE OF w,d`, p.UserID, worker, session, job.TaskID, activity).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.Permission, &status, &questionID, &question, &history, &job.SessionRef)
 	require(err != sql.ErrNoRows, 409, "task does not belong to this conversation")
 	must(err)
 	require(status == "waiting_user" && questionID == qid, 409, "question is no longer pending")
@@ -219,6 +249,20 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 		return "canceled", ""
 	}
+	if q.LiveRequest != "" {
+		a.nodesMu.Lock()
+		node := a.nodes[nodeKey(p.UserID, job.NodeID)]
+		a.nodesMu.Unlock()
+		require(node != nil && node.workerPermissions && exists(ctx, t, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online AND connection_id=$3", p.UserID, job.NodeID, node.generation), 409, "device disconnected")
+		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL,updated_at=now() WHERE user_id=$1 AND id=$2", p.UserID, worker)
+		syncWorker(ctx, t, p.UserID, worker)
+		onTransactionCommit(t, func() {
+			if node.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: worker, RequestID: q.LiveRequest, Status: chosen.ID}) != nil {
+				node.ws.Close()
+			}
+		})
+		return "running", ""
+	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
 	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,local_path=$6,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking, job.Path)
@@ -268,7 +312,7 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 		a.nodesMu.Lock()
 		node := a.nodes[nodeKey(job.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
-		require(!job.NativeExecution || node == nil || node.nativeExecution, 409, "请更新设备后再恢复。 Update the device before resuming.")
+		require(!job.NativeExecution || node == nil || node.nativeExecution && (job.Permission == "" || node.workerPermissions), 409, "请更新设备后再恢复。 Update the device before resuming.")
 		if len(images) > 0 {
 			require(node != nil && node.workerImages, 409, "image_unavailable")
 			job.ImageSession = session
@@ -322,10 +366,10 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 		}
 		var status, session, question, summary, generation, owner string
 		var history, refs []byte
-		err := t.QueryRowContext(ctx, `SELECT w.bot_id,w.node_id,w.engine,w.local_path,w.task,w.model,w.thinking,w.provider,w.speed,coalesce(w.task_id,''),w.status,coalesce(w.session_id,''),coalesce(w.pending_question_id,''),w.log_summary,w.resume_history,w.session_ref,n.owner_subject,coalesce(n.connection_id,''),c.secret_refs
+		err := t.QueryRowContext(ctx, `SELECT w.bot_id,w.node_id,w.engine,w.local_path,w.task,w.model,w.thinking,w.provider,w.speed,w.permission,coalesce(w.task_id,''),w.status,coalesce(w.session_id,''),coalesce(w.pending_question_id,''),w.log_summary,w.resume_history,w.session_ref,n.owner_subject,coalesce(n.connection_id,''),c.secret_refs
  FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
  JOIN task_cards c ON (c.user_id,c.id)=(w.user_id,w.id)
- WHERE w.user_id=$1 AND w.id=$2 FOR UPDATE OF w`, p.UserID, worker).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.TaskID, &status, &session, &question, &summary, &history, &job.SessionRef, &owner, &generation, &refs)
+ WHERE w.user_id=$1 AND w.id=$2 FOR UPDATE OF w`, p.UserID, worker).Scan(&job.BotID, &job.NodeID, &job.Engine, &job.Path, &job.Task, &job.Model, &job.Thinking, &job.Provider, &job.Speed, &job.Permission, &job.TaskID, &status, &session, &question, &summary, &history, &job.SessionRef, &owner, &generation, &refs)
 		if call != nil {
 			require(err != sql.ErrNoRows && call.Bot == job.BotID && call.Session == session, 403, "task access denied")
 			result["accepted"] = false

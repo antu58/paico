@@ -99,8 +99,8 @@ function option(value:ModelSelection,options:ModelOption[]) {
 }
 function concrete(value:ModelSelection,options:ModelOption[]):ModelSelection {
   const item=option(value,options);
-  const {provider,engine,model,thinking,speed}=value;
-  return {provider,model,...(engine && {engine}),
+  const {provider,engine,model,thinking,speed,permission}=value;
+  return {provider,model,...(engine && {engine}),...(permission && {permission}),
     ...(thinking && item?.thinking_levels.length!==0 && {thinking}),
     ...((item?.speed_levels.length!==0 || speed && speed!=="standard") && {speed:speed || "standard"})};
 }
@@ -159,7 +159,7 @@ function ModelRow(props:RowProps) {
   </>;
 }
 
-function ModelEditor({physical,effective,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave}:RowProps & {
+function ModelEditor({target,physical,effective,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave}:RowProps & {
   physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
 }) {
   const zh=lang==="zh";
@@ -173,6 +173,8 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
   const models=draft ? options.filter(m=>source(m)===source(draft)) : [];
   const channel=draft && providers.get(source(draft));
   const model=draft && option(draft,models);
+  const modes=physical && target==="worker" ? model?.permissions : undefined;
+  const permission=draft?.permission ?? modes?.find(m=>m.default)?.key;
   const previous=draft && effective && source(draft)===source(effective) ? effective : undefined;
   const provider=channel?.provider_label || previous?.provider_label || draft?.provider || "";
   const choose=zh?"请选择":"Choose";
@@ -186,7 +188,7 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
     : !onSave && !checking ? (zh?"暂时无法更改":"Changes unavailable") : "";
   const valid=!!draft && !!model && (!physical || !!draft.engine) && matchesOption(draft,model);
   const changed=!value || !!draft &&
-    (draft.engine!==value.engine || draft.provider!==value.provider || draft.model!==value.model || draft.thinking!==value.thinking || draft.speed!==value.speed);
+    (draft.engine!==value.engine || draft.provider!==value.provider || draft.model!==value.model || draft.thinking!==value.thinking || draft.speed!==value.speed || draft.permission!==value.permission);
   const disabled=conflict || checking || busy || !online || !model_catalog || !onSave || !changed || !valid;
   return <Modal title={title} close={close} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
     onSubmit={async event=>{
@@ -225,7 +227,7 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
         </select>
       </label>
       <label>{zh?"模型":"Model"}
-        <select className="brand-select" data-mark={model && modelBrand(model)} disabled={!models.length} value={draft?.model ?? ""} onChange={e=>draft && select({provider:draft.provider,...(draft.engine && {engine:draft.engine}),model:e.target.value,...(models.find(m=>m.model===e.target.value)?.speed_levels.includes("fast") && {speed:"standard"})})}>
+        <select className="brand-select" data-mark={model && modelBrand(model)} disabled={!models.length} value={draft?.model ?? ""} onChange={e=>draft && select({provider:draft.provider,...(draft.engine && {engine:draft.engine}),model:e.target.value,...(draft.permission && {permission:draft.permission}),...(models.find(m=>m.model===e.target.value)?.speed_levels.includes("fast") && {speed:"standard"})})}>
           <option value="" disabled>{choose}</option>
           {draft?.model && !model && <option disabled value={draft.model}>{previous?.model_label || draft.model} · {unavailable}</option>}
           {models.map(m=><option key={m.model} value={m.model} data-mark={modelBrand(m)}>{m.model_label || m.model}</option>)}
@@ -233,6 +235,12 @@ function ModelEditor({physical,effective,lang,online,conflict,pending:checking,t
       </label>
       </>}
       {draft && model && <Levels lang={lang} model={model} draft={draft} select={select}/>}
+      {draft && !!modes?.length && <label>{zh?"权限":"Permissions"}
+        <select value={permission ?? ""} onChange={e=>select({...draft,permission:e.target.value})}>
+          {!modes.some(m=>m.key===permission) && <option disabled value={permission ?? ""}>{unavailable}</option>}
+          {modes.map(m=><option key={m.key} value={m.key}>{zh?m.label:m.label_en}</option>)}
+        </select>
+      </label>}
       {(error || status) && <p role="status">{error || status}</p>}
     </fieldset>
   </Modal>;
