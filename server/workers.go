@@ -564,7 +564,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 			verified := terminal && uploads.finish(m)
 			var preference nodePreference
-			var session sql.NullString
+			var session string
+			var accepted bool
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
@@ -591,31 +592,33 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
 					}
 				}
-				res, err := t.ExecContext(ctx, `UPDATE workers SET status=$4,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,pending_question_id=NULL,updated_at=clock_timestamp() WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user')) AND EXISTS(SELECT 1 FROM agent_nodes n WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$6)`, p.UserID, nid, m.WorkerID, status, summary, n.generation, retire)
+				var task string
+				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
+                    pending_question_id=NULL,updated_at=clock_timestamp()
+                    WHERE user_id=$1 AND node_id=$2 AND id=$3 AND (status IN ('queued','running') OR ($7 AND status='waiting_user'))
+                    AND EXISTS(SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$6)
+                    RETURNING coalesce(session_id,''),coalesce(task_id,''),bot_id,engine,updated_at`,
+					p.UserID, nid, m.WorkerID, status, summary, n.generation, retire).
+					Scan(&session, &task, &preference.bot, &preference.engine, &preference.completed)
+				if err == sql.ErrNoRows {
+					return // Late result or replaced connection. No side effects.
+				}
 				must(err)
-				count, err := res.RowsAffected()
-				must(err)
-				if count > 0 && !terminal {
+				accepted = true
+				if !terminal {
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
-				if count > 0 && terminal {
-					must(t.QueryRowContext(ctx, "SELECT session_id FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&session))
-					if status == "succeeded" {
-						preference = nodePreference{user: p.UserID, node: nid, worker: m.WorkerID}
-						must(t.QueryRowContext(ctx, "SELECT bot_id,engine,updated_at FROM workers WHERE user_id=$1 AND id=$2", p.UserID, m.WorkerID).Scan(&preference.bot, &preference.engine, &preference.completed))
-					}
-				}
-				if count > 0 {
-					syncWorker(ctx, t, p.UserID, m.WorkerID)
-				}
+				syncWorkerActivity(ctx, t, p.UserID, m.WorkerID, session, status, task)
 			})
-			if terminal {
-				a.cleanupDeletedSkills(ctx, p.UserID)
+			if !terminal || !accepted {
+				continue
 			}
-			if session.Valid {
+			a.cleanupDeletedSkills(ctx, p.UserID)
+			if session != "" {
 				a.collaborationDispatcher().signal()
 			}
-			if preference.bot != "" {
+			if status == "succeeded" {
+				preference.user, preference.node, preference.worker = p.UserID, nid, m.WorkerID
 				a.queuePreference(preference)
 			}
 		default:
@@ -902,7 +905,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	require(permission == "full" || permission == "plain_chat" && issued, 403, "read-only context cannot submit tasks")
 	require(p.Expires.After(time.Now()), 401, "expired initiating user")
 	started := time.Now()
-	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot), Skills: []protocol.Skill{}}
+	job := protocol.Job{ID: id(), UserID: p.UserID, BotID: safeID(bot)}
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil && i["permission"] == nil, 400, "unsupported delivery option")
@@ -1050,22 +1053,8 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
 		}
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
-		syncWorker(ctx, t, p.UserID, job.ID)
-		rows, err := t.QueryContext(ctx, `SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both') ORDER BY s.id,v.version`, p.UserID, bot)
-		must(err)
-		for rows.Next() {
-			var s protocol.Skill
-			var refs []byte
-			must(rows.Scan(&s.ID, &s.Name, &s.Description, &s.Version, &s.Hash, &refs))
-			must(json.Unmarshal(refs, &s.References))
-			job.Skills = append(job.Skills, s)
-		}
-		e := rows.Err()
-		rows.Close()
-		must(e)
-		for _, s := range job.Skills {
-			exec(ctx, t, "INSERT INTO worker_skills VALUES($1,$2,$3,$4)", p.UserID, job.ID, s.ID, s.Version)
-		}
+		syncWorkerActivity(ctx, t, p.UserID, job.ID, sourceSession, "queued", job.TaskID)
+		job.Skills = bindWorkerSkills(ctx, t, p.UserID, bot, job.ID)
 		requireNotDraining(ctx, t, p.UserID, job.NodeID, job.NodeID)
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
@@ -1115,6 +1104,33 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 	}
 	return job
+}
+
+// The exact versions we send are the ones pinned by this statement. A
+// concurrent edit cannot change a reference manifest after selection.
+func bindWorkerSkills(ctx context.Context, t *sql.Tx, user, bot, worker string) []protocol.Skill {
+	rows, err := t.QueryContext(ctx, `WITH selected AS MATERIALIZED (
+        SELECT s.id,s.name,s.description,v.version,v.content_hash,v.references_manifest FROM skills s
+        JOIN bot_skills b ON (b.user_id,b.skill_id)=(s.user_id,s.id)
+        JOIN LATERAL (SELECT version,content_hash,references_manifest FROM skill_versions
+            WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true
+        WHERE s.user_id=$1 AND b.bot_id=$2 AND s.deleted_at IS NULL AND NOT s.builtin AND s.scope IN ('worker','both')
+    ), pinned AS (
+        INSERT INTO worker_skills(user_id,worker_id,skill_id,version)
+        SELECT $1,$3,id,version FROM selected RETURNING skill_id)
+    SELECT s.* FROM selected s JOIN pinned p ON p.skill_id=s.id ORDER BY s.id`, user, bot, worker)
+	must(err)
+	defer rows.Close()
+	skills := []protocol.Skill{}
+	for rows.Next() {
+		var s protocol.Skill
+		var refs []byte
+		must(rows.Scan(&s.ID, &s.Name, &s.Description, &s.Version, &s.Hash, &refs))
+		must(json.Unmarshal(refs, &s.References))
+		skills = append(skills, s)
+	}
+	must(rows.Err())
+	return skills
 }
 
 func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {

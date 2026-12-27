@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度（tasks）
 
+隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestWorkerRoundTrips$'`，20 项技能随同一派工固定版本。成功、重复及旧连接回执只结算一次，保持原会话、派派和执行偏好。
+
 跨派长报告与分段读取见[共通清单](checklist.md)。
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)

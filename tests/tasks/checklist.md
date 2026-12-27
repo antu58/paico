@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] `TestWorkerRoundTrips` 20 项技能随同一派工固定版本。成功、重复及旧连接回执只结算一次，保持原会话、派派和执行偏好。
+
 - [自动] `TestTaskEventCursor`、`TestP1Wait` 对照两个同时等待的委派，领取和主人接管均追加可按旧游标读到的动态，不重复唤醒，不回传私有等待条件。
 - [自动] `TestNativeDispatchContract`、`TestWorkerDecisionConversationLifecycle`、`Handoff.test.tsx`：单次设备派工仅传 thinking=max，提交、持久行、原卡与回执、断线后审批恢复沿用本次模型和强度，保留会话及历史。后继无覆盖任务走原默认，其他目标拒绝覆盖。
 
