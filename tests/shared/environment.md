@@ -33,6 +33,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 - 桌面启动和成员技能保存用根路径正式构建的本机预览，设备状态和表单用 `VITE_MODE=preview` 的 Vite 服务。运营公开页使用 `VITE_BASE_PATH=/skiff/` 成品，扩展、桌面标志用一次性夹具。
 
 - 消息时间与复制按钮位置选 `390-dark-zh`，桌面可选 `1280-light-en`，复制行为只走 `repeat-copy.audit.cjs chrome dark copy` 的隔离剪贴板。键盘收起与旋转选 `zh-dark`。
+- 设备快捷菜单用 `web-light-zh`、`narrow-dark-en` 或 `electron-light-zh`。设置与点对点脚本只选 `settings-light-zh`、`transfer-dark-en` 或 `compact-light-zh`，页头布局由工作台对应页面检查。
 - 任务布局、重开、完整流和设备别名可选 `chrome-390-light-zh`，布局语言按固定案例选择。任务标签用 `mobile-light`，运行标记用 `chrome-390-light-zh`。只验任务不用连带启动桌面端。
 
 ## 固定资源与安全边界
