@@ -162,11 +162,12 @@ func TestConnectOnDemandAgentProbeConcurrentDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if m := read(); m.Type != "register" || !m.ProbeAgentsSupported || m.DetectedEngines == nil || slices.Contains(*m.DetectedEngines, "zcode") {
+	registration := read()
+	if m := registration; m.Type != "register" || len(m.CatalogRevision) != 64 || !m.ProbeAgentsSupported || m.DetectedEngines == nil || slices.Contains(*m.DetectedEngines, "zcode") {
 		t.Fatalf("register: %+v", m)
 	}
 	write(protocol.Message{Type: "registered", NativeExecution: true, NodeID: c.NodeID})
-	if m := read(); m.Type != "heartbeat" || slices.Contains(*m.DetectedEngines, "zcode") {
+	if m := read(); m.Type != "heartbeat" || m.CatalogRevision != registration.CatalogRevision || m.DetectedEngines != nil || m.AgentProbes != nil || m.ActiveWorkerIDs == nil {
 		t.Fatalf("initial heartbeat: %+v", m)
 	}
 	// Install after registration. A slow version probe must not hold up
@@ -284,4 +285,49 @@ func TestDesktopToolboxCatalog(t *testing.T) {
 	if _, ok := resolveExecutionEngine(c, "zcode"); !ok {
 		t.Fatal("server lost configured adapter")
 	}
+}
+
+func TestCatalogHeartbeat(t *testing.T) {
+	conn, frames := workerSocket(t)
+	d := &agentDiscovery{tools: []protocol.DeviceTool{{ID: "github", Manageable: true}}}
+	conn.discovery = d
+	var revision string
+	send := func(want bool) {
+		t.Helper()
+		probes, err := conn.sendHeartbeat(protocol.Message{RunnerBusy: true}, nil)
+		if err != nil || probes == nil {
+			t.Fatal("lost login snapshot", err)
+		}
+		m := requireFrame(t, frames, "heartbeat", "")
+		if len(m.CatalogRevision) != 64 || (revision != m.CatalogRevision) != want || (m.AgentProbes != nil) != want || (m.DetectedEngines != nil) != want {
+			t.Errorf("catalog changed=%v, expected=%v, revision bytes=%d", (m.AgentProbes != nil), want, len(m.CatalogRevision))
+		}
+		if m.ActiveWorkerIDs == nil || !m.RunnerBusy {
+			t.Fatal("suppressed liveness")
+		}
+		if (revision == "") != (len(m.Tools) > 0) {
+			t.Errorf("unexpected tool directory traffic")
+		}
+		revision = m.CatalogRevision
+	}
+	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Available: true}, {Engine: "claude"}}
+	d.publish(1, &[]string{"codex"}, &probes)
+	send(true)
+	other := []protocol.AgentProbeStatus{probes[1], probes[0]}
+	d.publish(2, &[]string{"codex"}, &other)
+	send(false)
+	d.publish(1, &[]string{}, &[]protocol.AgentProbeStatus{})
+	send(false)
+	off := slices.Clone(other)
+	off[1].Available = false
+	d.publish(3, &[]string{"codex"}, &off)
+	send(true)
+	send(false)
+	d.publish(4, &[]string{}, &[]protocol.AgentProbeStatus{})
+	send(true)
+	send(false)
+	conn, frames = workerSocket(t)
+	conn.discovery = d
+	revision = ""
+	send(true)
 }

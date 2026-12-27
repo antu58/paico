@@ -3,9 +3,12 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -479,6 +482,19 @@ type AgentProbeStatus struct {
 	DefaultThinking     string                 `json:"default_thinking,omitempty"`
 }
 
+// CatalogRevision identifies a complete discovery result. Adapter enumeration
+// order is immaterial. Keep the declared display order of models and levels.
+func CatalogRevision(probes []AgentProbeStatus) string {
+	rows := slices.Clone(probes)
+	slices.SortFunc(rows, func(a, b AgentProbeStatus) int { return strings.Compare(a.Engine, b.Engine) })
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		panic(err)
+	} // AgentProbeStatus contains only JSON value types.
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 const NodeProtocol = 1
 
 type NodeVersion struct {
@@ -543,6 +559,7 @@ type Message struct {
 	Tools           []DeviceTool           `json:"tools,omitempty"`
 	Tool            string                 `json:"tool,omitempty"`
 	ToolLogin       *DeviceToolLogin       `json:"tool_login,omitempty"`
+	CatalogRevision string                 `json:"catalog_revision,omitempty"`
 	AgentProbes     *[]AgentProbeStatus    `json:"agent_probes,omitempty"`
 	Question        *WorkerQuestionPayload `json:"question,omitempty"`
 	Decision        *WorkerDecisionPayload `json:"decision,omitempty"`

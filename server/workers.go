@@ -65,8 +65,9 @@ type nodeConn struct {
 	steerSupported        bool
 	disconnected          bool
 	engines               map[string]bool
-	// Only the socket read loop accesses the previous explicit missing set.
-	missingWorkers []string
+	// The socket read loop owns both baselines for this generation.
+	catalogRevision string
+	missingWorkers  []string
 }
 
 func (n *nodeConn) send(m any) error {
@@ -199,7 +200,12 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
-		reportedEngines:       reported, registrationDone: make(chan struct{}),
+		reportedEngines:       reported,
+		registrationDone:      make(chan struct{}),
+		catalogRevision:       protocol.CatalogRevision(probes),
+	}
+	if m.AgentProbes == nil {
+		n.catalogRevision = "legacy:" + n.catalogRevision
 	}
 	if m.HostProtocol != 0 {
 		if m.HostProtocol != protocol.HostProtocol || !personal && !trusted {
@@ -669,23 +675,35 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		!n.TrustedCloud && (slices.Contains(m.Engines, protocol.ManagedEngine) || m.Capabilities != nil && m.Capabilities.DeviceType == "cloud") {
 		return false
 	}
-	detected, valid := detectedEngines(m.DetectedEngines)
-	if !valid {
-		return false
-	}
 	a.nodesMu.Lock()
 	engines := n.engines
 	a.nodesMu.Unlock()
 	personal := !n.TrustedCloud && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
-	configured := engines
-	if personal && m.AgentProbes == nil && n.reportedEngines != nil {
-		configured = n.reportedEngines
-		detected = legacyPersonalDetection(detected, configured)
+	var probes []protocol.AgentProbeStatus
+	revision := n.catalogRevision
+	if m.AgentProbes != nil || m.DetectedEngines != nil {
+		detected, valid := detectedEngines(m.DetectedEngines)
+		if !valid {
+			return false
+		}
+		configured := engines
+		if personal && m.AgentProbes == nil && n.reportedEngines != nil {
+			configured = n.reportedEngines
+			detected = legacyPersonalDetection(detected, configured)
+		}
+		probes, valid = nodeAgentProbes(m.AgentProbes, detected, configured)
+		if !valid {
+			return false
+		}
+		// A supplied hash is never proof of availability. Compare only what
+		// the server validated, including replies from older runners.
+		revision = protocol.CatalogRevision(probes)
+		if m.AgentProbes == nil {
+			revision = "legacy:" + revision
+		}
 	}
-	probes, valid := nodeAgentProbes(m.AgentProbes, detected, configured)
-	if !valid {
-		return false
-	}
+	catalogChanged := revision != n.catalogRevision
+	cloudChanged := n.TrustedCloud && m.Engines != nil && engines[protocol.ManagedEngine] != (len(m.Engines) > 0)
 	var active []string
 	if m.ActiveWorkerIDs != nil {
 		active = *m.ActiveWorkerIDs
@@ -727,10 +745,10 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if n.toolSupported {
 			storeDeviceTools(ctx, t, user, node, m.Tools)
 		}
-		if m.DetectedEngines != nil || m.AgentProbes != nil {
+		if catalogChanged {
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", user, node, probeJSON(probes))
 		}
-		if n.TrustedCloud && m.Engines != nil || personal && (m.AgentProbes != nil || m.DetectedEngines != nil) {
+		if cloudChanged || personal && catalogChanged {
 			// Explicit probes replace external readiness; legacy discovery
 			// augments the advertised startup capability on personal devices.
 			next := probeReadyEngines(probes)
@@ -738,9 +756,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 				if len(m.Engines) != 0 {
 					next[protocol.ManagedEngine] = true
 				}
-				if engines[protocol.ManagedEngine] != next[protocol.ManagedEngine] {
-					exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
-				}
+				exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
 			}
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, user, node, next)
@@ -757,7 +773,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if personal && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
 		}
-		if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
+		if catalogChanged && m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 			notifyDeviceJoined(ctx, t, user, node)
 		}
 		if m.ActiveWorkerIDs == nil {
@@ -793,6 +809,9 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		}
 		n.missingWorkers = missing
 	})
+	if updated {
+		n.catalogRevision = revision
+	}
 	a.finalizeFailedWorkers(user, failures)
 	return updated
 }

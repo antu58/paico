@@ -274,36 +274,33 @@ func (a *app) storeAgentProbeResult(ctx context.Context, p actor, node string, n
 			}
 		}
 	}()
-	a.nodesMu.Lock()
+	revision := protocol.CatalogRevision(probes)
 	next := probeReadyEngines(probes)
-	a.nodesMu.Unlock()
 	updated := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		res, err := t.ExecContext(ctx, `UPDATE agent_nodes SET agent_probes=$4::jsonb
-			WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND supports_agents
-			AND id<>'cloud' AND device_type IN ('desktop','server') AND owner_subject=$5
-			AND connection_expires_at>now()
-			AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$5)`,
-			p.UserID, node, n.generation, probeJSON(probes), p.Subject)
-		must(err)
-		count, err := res.RowsAffected()
-		must(err)
-		if count != 1 {
+		if !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3 AND online AND supports_agents
+ AND id<>'cloud' AND device_type IN ('desktop','server') AND owner_subject=$4 AND connection_expires_at>now()
+ AND EXISTS(SELECT FROM users WHERE id=$1 AND subject=$4) FOR UPDATE`, p.UserID, node, n.generation, p.Subject) {
 			return
 		}
+		updated = true
 		storeDeviceTools(ctx, t, p.UserID, node, tools)
+		if n.catalogRevision == revision {
+			return
+		}
+		exec(ctx, t, `UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2`, p.UserID, node, probeJSON(probes))
 		registerReadyAgents(ctx, t, p.UserID, node, next)
 		refreshExternalAgentReadiness(ctx, t, p.UserID, node, next)
 		if n.host != nil {
 			a.markHostReady(ctx, t, p, node)
 		}
 		notifyDeviceJoined(ctx, t, p.UserID, node)
-		updated = true
 	})
 	if !updated {
 		return "AGENT_PROBE_OFFLINE"
 	}
+	n.catalogRevision = revision
 	a.nodesMu.Lock()
 	n.engines = next
 	a.nodesMu.Unlock()
