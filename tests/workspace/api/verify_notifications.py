@@ -10,7 +10,7 @@ import time
 import urllib.request
 
 from login import API, Client, login_registered as login
-from shared.host_fixture import device_fixture
+from shared.host_fixture import create_bot, device_fixture
 
 
 class Stream:
@@ -135,7 +135,7 @@ def main():
     a.wait("task.updated", p)
     assert task["epoch"] == epoch + 1 and task["status"] == "doing"
     with device_fixture(owner) as host:
-        bot = req("/bots", "POST", {"host_node_id":host,"name":"Notify Pai"}, 201)["id"]
+        bot = create_bot(owner, host, "Notify Pai")["id"]
     a.wait("bot.created", bot)
     req("/bots/" + bot, "PATCH", {"avatar":"mascot:video"})
     a.wait("bot.updated", bot)

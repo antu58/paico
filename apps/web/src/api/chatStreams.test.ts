@@ -110,6 +110,22 @@ it("fences late old end, start, snapshot and deltas after an interrupt has start
   expect(visibleChat(applyStreamEvent(nextChat,piece("end",2,{status:"canceled"},"next")),nextSession)).toBeUndefined();
 });
 
+it("keeps the follow-up stream across worker, configuration and stale history updates",()=>{
+  const old=applyStreamEvent(new Map(),piece("start",0));
+  const canceled=applyStreamEvent(old,piece("end",1,{status:"canceled"}));
+  const current={...session,active_turn_id:"follow"};
+  const workers=[{...workspace.workers[0],session_id:"s",bot_id:"b",status:"running" as const}];
+  const started=applyStreamEvent(canceled,piece("start",0,{},"follow"));
+  const waiting=settleLiveChats(started,started,{...workspace,workers,sessions:[current]});
+  expect(conversationReply(waiting,current)).toMatchObject({turn_id:"follow",reply:""});
+  const live=applyStreamEvent(waiting,piece("delta",1,{delta:"new"},"follow"));
+  for(const type of ["bot.updated","node.updated","worker.updated"])
+    expect(applyStreamEvent(live,{...piece("start",0),type})).toBe(live);
+  const refreshed=settleLiveChats(live,old,{...workspace,workers});
+  expect(conversationReply(refreshed,current)).toMatchObject({turn_id:"follow",reply:"new"});
+  expect(applyStreamEvent(refreshed,piece("end",2,{status:"canceled"}))).toBe(refreshed);
+});
+
 it("keeps public steps separate without restarting thinking or ending the live turn",()=>{
   const steps=["one","two"].map((content,i)=>({message_id:String(i),created_at:startedAt,role:"assistant" as const,content,activity_turn_id:"turn"}));
   const chat={...session,messages:steps};

@@ -19,7 +19,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["--event-contract"]:
     raise SystemExit(0)
 
 from login import API, Client, login_registered as login
-from shared.host_fixture import ROOT, device_fixture, eventually
+from shared.host_fixture import ROOT, create_bot, device_fixture, eventually
 
 BASE = "/api/v1"
 
@@ -88,12 +88,12 @@ def verify(owner, other, node):
     request("/bots/"+secretary,"PATCH",{"avatar":"mascot:ella"})
     check("27 selectable static Pai avatars (26 ordinary and Ella exclusive), logical file references, short-lived PNG download, protected deletion and avatar updates")
     assert {skill["name"] for skill in request("/bots/" + secretary + "/skills")} == {"device-onboarding"}
-    request("/bots/" + secretary, "DELETE", expected=409)
-    member = request("/bots", "POST", {"host_node_id":node,"name": "独立开发派派", "description": "开发和文档"}, 201)
-    peer = request("/bots", "POST", {"host_node_id":node,"name": "独立测试派派", "description": "测试与验收"}, 201)
+    other.request(BASE + "/bots/" + secretary, "DELETE", expected=404)
+    member = create_bot(owner, node, "独立开发派派", "开发和文档")
+    peer = create_bot(owner, node, "独立测试派派", "测试与验收")
     request("/tasks", "POST", {"description": "a"}, 400)
     assert member["kind"] == peer["kind"] == "member"
-    check("OIDC user isolation, protected secretary, independent members")
+    check("OIDC user isolation, cross-account deletion rejected, independent members")
 
     assert len(request("/bots")) == 3
     body = {"title": "复核 🌿 Release", "description": "交付清单", "client_request_id": secrets.token_hex(12)}

@@ -13,7 +13,7 @@ import sys
 CONFIG = Path(os.environ.get("SKIFF_LOCAL_CONFIG_DIR", Path(__file__).resolve().parents[3] / "deploy/local"))
 sys.path.insert(0, str(CONFIG))
 from login import login_registered as login
-from shared.host_fixture import device_fixture, eventually, send, reply
+from shared.host_fixture import create_bot, device_fixture, eventually, send, reply
 
 
 def check_sessions():
@@ -25,18 +25,20 @@ def check_sessions():
 
 
 def sessions_for(owner, other, node):
-    base = "/api/v1"
-    bot = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Ordinary Chat Fixture"}, 201)["id"]
-    bot2 = owner.request(base + "/bots", "POST", {"host_node_id":node,"name": "Other Pai"}, 201)["id"]
+    bot = create_bot(owner, node, "Ordinary Chat Fixture")["id"]
+    bot2 = create_bot(owner, node, "Other Pai")["id"]
     bot_path = f"/api/v1/bots/{bot}"
     bot2_path = f"/api/v1/bots/{bot2}"
     sessions = bot_path + "/sessions"
     sp = lambda sid: f"/api/v1/sessions/{sid}"
     def list_sessions():
-        return owner.request(sessions)["items"]
+        return [s for s in owner.request(sessions)["items"] if not s["is_main"]]
     def session(sid):
         return next(x for x in list_sessions() if x["id"] == sid)
     try:
+        for path in (bot_path, bot2_path):
+            main = owner.request(path + "/topics")["main_session"]
+            owner.request(sp(main["id"]), "DELETE", expected=409)
         assert list_sessions() == []
         first = owner.request(sessions, "POST", {}, 201)
         a = first["id"]
@@ -74,9 +76,11 @@ def sessions_for(owner, other, node):
         stopped = owner.request(sp(b) + "/stop", "POST", {"turn_id": turn})
         assert stopped["stopped_turn_id"] == turn
         assert session(b)["status"] == "idle" and len(owner.request(sp(b) + "/messages")["items"]) == 1
-        # Deletion is final even while an ordinary reply is being returned.
+        # Busy topics reject deletion until their observed turn stops.
         send(owner, bot, a, "delete old reply")
         eventually(lambda: session(a)["status"] == "running")
+        owner.request(sp(a), "DELETE", expected=409)
+        owner.request(sp(a) + "/stop", "POST", {"turn_id": session(a)["active_turn_id"]})
         owner.request(sp(a), "DELETE", expected=204)
         owner.request(sp(a) + "/messages", expected=404)
         assert all(x["id"] != a for x in list_sessions())

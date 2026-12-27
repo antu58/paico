@@ -12,7 +12,7 @@ from pathlib import Path
 
 from login import API, Client, login_registered
 from workspace.api.verify_notifications import Stream
-from shared.host_fixture import device_fixture, send, reply
+from shared.host_fixture import create_bot, device_fixture, send, reply
 
 
 PROJECT = os.environ.get("SKIFF_COMPOSE_PROJECT", "")
@@ -83,8 +83,9 @@ def main():
 def check_attachments(owner, other, uid, node):
     stream = Stream(owner, uid)
     stream.wait("ready")
-    bot = owner.request("/api/v1/bots", "POST", {"host_node_id":node,"name": "附件验收", "description": "分析图片和文件"}, 201)["id"]
+    bot = create_bot(owner, node, "附件验收", "分析图片和文件")["id"]
     bp = f"/api/v1/bots/{bot}"
+    owner.request(bp + "/topics")  # Reserve main before creating disposable topics.
     draft_path = lambda att: f'/api/v1/attachments/{att["id"]}'
     session_path = lambda sid: f"/api/v1/sessions/{sid}"
 

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from login import API
+from shared.api_common import bot_request, ready_bot
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,6 +45,12 @@ def device_fixture(owner):
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     process.kill()
+
+
+def create_bot(owner, node, name, purpose="隔离回环验收"):
+    row = owner.request("/api/v1/bots", "POST", bot_request(node, name, purpose), 201)
+    path = "/api/v1/bots/" + row["id"]
+    return eventually(lambda: ready_bot(owner.request(path)))
 
 
 def send(owner, bot, session, message, attachments=(), expected=202):

@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from chat.api.cases import check_replies
-from shared.api_common import Blocked, Check, Client, Fixture, NoRedirect, ROOT, WaitExpired, external, require, uid, validate_options
+from shared.api_common import Blocked, Check, Client, Fixture, NoRedirect, ROOT, WaitExpired, bot_request, external, require, uid, validate_options
 
 
 def connect(*, require_model=True):
@@ -87,9 +87,10 @@ def smoke(api, case):
     try:
         if not api.host:
             raise Blocked('请指定专用 PAICO_E2E_HOST')
-        bot = created('/bots', {'host_node_id': api.host, 'name': f.tag, 'persona': '仅回答本轮合成问题，不操作设备或外发。'})
+        bot = created('/bots', bot_request(api.host, f.tag, '仅回答本轮合成问题，不操作设备或外发。'))
         path = '/bots/' + bot
         cleanup.append(path)
+        f.wait_bot(bot)
         question = '只回复 ' + marker
         if case == 'web':
             source = 'https://www.rfc-editor.org/rfc/rfc9457.txt'
@@ -98,7 +99,6 @@ def smoke(api, case):
         if case == 'memory':
             seed = created(path + '/sessions', {'title': f.tag})
             f.sessions[seed] = bot
-            cleanup.append('/sessions/' + seed)
             f.chat(seed, '请长期记住：合成验收代号为 ' + marker + '。')
             require(marker in f.memory(bot), '记忆未提交')
             question = '我的合成验收代号是什么？只回复代号。'
@@ -111,7 +111,6 @@ def smoke(api, case):
             question = '按已挂载技能处理合成验收请求，只回复验收代号。'
         sid = created(path + '/sessions', {'title': f.tag})
         f.sessions[sid] = bot
-        cleanup.append('/sessions/' + sid)
         if case == 'reply':
             try:
                 check_replies(f, bot, sid)

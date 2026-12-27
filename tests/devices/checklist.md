@@ -1,6 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
-- [自动] `TestWorkerPermissionBoundary`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功不挂起；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
+- [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestHostModelSelection`、`TestNativePermissionCodex`、`TestNativePermissionClaude`、`TestHostWorkerNative/permissions`、`TestWorkerDecisionConversationLifecycle`：按探测保存实体执行权限，对话、未知模式和丢失能力不放宽。原生请求只在当前连接、当前作业的原卡允许本次或拒绝，不重启执行；拒绝后不得另弹系统目录权限卡；取消、超时及断线不留进程或可重放授权。
 - [人工必核] Web、桌面、iOS 和 Android 用相同目录切换引擎与用途，权限仅列所选执行适配器声明的档位，保存重开一致；检查深浅色、窄屏、长名和原卡命令与路径。
 
@@ -44,6 +44,7 @@
 - [自动] `go test ./packages/host ./server -run 'Native|WorkerDecision|DispatchTask'`：新旧 Core × 实体节点四格，仅双向声明原生能力且作业带标记可在 HOME 首发、恢复。重连丢弃旧恢复，取消、状态与升级仍可用。
 - [自动] `go test -race ./node-runner -run ResourceReveal`：两张独立揭示票并发兑换各一次，过期、重放、换号、文件替换均不得返回路径。
 - [人工必核] 四端选在线实体机，留空起始目录仍可确认，粘贴含空格的长路径时随宽度折行且不插入换行符，切换设备不沿用旧路径。旧目录申请和畸形卡只读，不引导重试、不出现确认入口或待处理提醒，正常技能、更新、禁用与提问卡仍可操作。
+- [自动] `TestNodeAgentWorkerDefaults`：设备默认配置与实际派工帧、持久作业一致，派派对话设置不覆盖执行参数。核对禁用、重新启用与删除后默认引擎和来源的有效性。
 - [自动] `TestNodeAgentWorkerDefaults`、`TestTaskDirectoryBoundariesAndLegacyAllowedRepos`：旧配置可读，设备不上传目录白名单；新增和修改智能体忽略旧空命令，拒绝非空命令，响应不含命令。
 
 - [自动] `TestP2PTransferEndToEnd`：真实接收端注册后，传输完成通知的目标与标题使用本次登记的设备名；macOS 系统名覆盖配置名时仍须核对进度、完成和保存路径。
@@ -55,7 +56,7 @@
 ### 实体设备智能体登录
 - [自动] `TestLoginProxyPassword`、`TestLoginProxyPasswordStream` 验证登录 PTY 单独回显的 1～5 字节、6 字节及更长代理密码、UTF-8、编码变体与完整地址均被遮蔽，任意字节切分不提前泄露，结束刷新保留普通文本，空密码不参与匹配。`TestLoginProxyAuthority` 覆盖无协议代理与单字符密码，任何分片不泄漏单独回显、不破坏正常授权链接。
 - [自动] `TestLoginProxy`、`TestLoginRefresh`、`TestLoginPrompt`、`TestManagedCLILoginAndDispatch` 验证仅主人设备代理在下一次登录覆盖同名大小写进程变量，删除后回退，派派专属、任务引用与危险变量隔离，交互输出不回显代理。
-- [自动] `TestLoginPTY`、`TestLoginStatusEvidence`、`TestLoginFrame`、`TestLoginClose` 验证零退出、明确 HTTP 403、未知非零、取消、超时、启动失败与旧节点错误，关闭帧只携带安全原因。
+- [自动] `TestLoginPTY`、`TestLoginStatusEvidence`、`TestLoginFrame`、`TestLoginClose` 验证登录子进程退出原因不被 PTY 的 EOF 覆盖；零退出、明确 HTTP 403、未知非零、取消、超时、启动失败与旧节点错误，关闭帧只携带安全原因。
 - [人工必核] Web、Electron、iOS、Android 用本地登录夹具验证授权可继续，失败后断连不覆盖原因，旧节点无错误时提示查看状态，重试清空旧原因。
 
 ### 托管登录收尾与 Linux 分盘
@@ -68,6 +69,7 @@
 - [实拍复核] `HostWorkspace.audit.cjs --device-detail`、`DeviceToolsUITests/testOfflineDeviceToolsMatrix` 和 `DeviceToolsUiTest#offlineDeviceToolsMatrix`。已授权的桌面设备可登记模型，无头服务器保留默认模型选择并隐藏登记入口。依次检查智能体、第三方工具、环境变量。空白副标题不占高，额度保留。工具为空仅显示标题、帮助与添加，失败仍可见。
 
 ### 智能体与模型
+- [自动] `ModelPicker.test.tsx` 验证默认执行和对话保存时，自己的登记回推不报「设置已变化」；真实外部版本冲突阻止覆盖。见[选模清单](../chat/checklist.md)。
 - [自动] `ModelPicker.test.tsx -t unified` 同智能体单来源直列，多来源按稳定来源 ID 分组，同名模型按来源保存，改名保持身份，失效来源禁止提交。云端目录声明的智能体可见，纯对话无执行权限，切换模型按能力刷新思考、快速与权限。
 - [人工必核] 四端深浅色及窄屏逐一查看实体、无头及云端设备和派派详情。核对智能体彩标、长模型名、仅歧义显示来源、非默认强度及快速闪电。工具与环境变量均为加号且读屏可辨。切换宿主、继承和覆盖后核对回读与实际路由，来源删除不得换账号，能力缺失不得扩大权限。
 
