@@ -4,6 +4,7 @@
 
 本清单覆盖跨端共通的工作台同步、首派创建、通知语义与事件总线契约；四端 UI 与平台交互差异见分端清单。
 
+- [自动] `TestJellyFirstPai` 首派专用入口接受艾拉色照片，普通创建保留专属色限制，可用普通照片。
 - [自动] `TestPaiBootstrapAndCleanup` 与 `tests/shared/test_e2e_harness.py`：普通建派要求用途和幂等键，重放复用原派，初始化失败不开始对话；清场仅回收本次资源。首派仍走独立入口。
 - [自动] `TestNotificationSummary`、`TestNoticeGroupingAndTwoMinuteFallback` 校验普通正文不生成提醒，重要结果与原卡同轮合并，校验首段、Markdown、中文与组合 emoji 截断、图片和文件、空白与敏感信息回退，推送、桌面和重连摘要一致，待决卡优先。
 - [自动] `tests/workspace/api/check_contract.py` 离线校验事件主题、版本与契约声明一致，无漂移。

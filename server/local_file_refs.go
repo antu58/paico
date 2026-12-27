@@ -23,6 +23,19 @@ type localFileRef struct {
 	IsDirectory bool   `json:"is_directory"`
 }
 
+func (ref localFileRef) imageMIME() string {
+	if !ref.IsDirectory {
+		var item resourceItem
+		item.Name = ref.Name
+		item.classify()
+		switch item.MIME {
+		case "image/png", "image/jpeg", "image/webp", "image/gif":
+			return item.MIME
+		}
+	}
+	return ""
+}
+
 func parseLocalFiles(i input) []localFileRef {
 	if i["local_files"] == nil {
 		return nil

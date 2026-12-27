@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"log"
 	"time"
+
+	"github.com/lib/pq"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -50,6 +54,41 @@ func sendAttachment(ctx context.Context, n *nodeConn, t protocol.Transfer, conte
 	require(ack != nil && ack.ID == t.ID && ack.FileSize == t.FileSize && ack.SHA256 == t.SHA256 && ack.FileName == t.FileName && absoluteDevicePath(ack.SavedPath) && localFileText(ack.SavedPath, 2048), 409, "DELIVERY_UNKNOWN: missing attachment receipt")
 	committed = true
 	return ack.SavedPath
+}
+
+const uploadMessage = `m.session_id=u.session_id AND m.queue_input->'local_files' @>
+ jsonb_build_array(jsonb_build_object('node_id',u.node_id,'path',u.saved_path))`
+const draftUpload = `NOT u.deleting AND u.saved_path IS NOT NULL
+ AND NOT EXISTS (SELECT FROM session_attachments a WHERE a.id=u.id)
+ AND NOT EXISTS (SELECT FROM session_messages m WHERE ` + uploadMessage + `)`
+
+// Device drafts have no server-side removal event or creation timestamp.
+// Retire only copies unreferenced on two daily passes. A restart resets the grace period.
+func (a *app) sweepUploadDrafts(previous map[string][]string) (next map[string][]string) {
+	defer func() {
+		if recover() != nil {
+			log.Print("chat draft cleanup interrupted")
+		}
+	}()
+	ctx := context.Background()
+	for user, ids := range previous {
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, user)
+			exec(ctx, t, `UPDATE chat_uploads u SET deleting=true WHERE u.user_id=$1 AND u.id=ANY($2) AND `+draftUpload, user, pq.Array(ids))
+		})
+		a.cleanupUploads(ctx, user, "")
+	}
+	rows, err := a.db.QueryContext(ctx, `SELECT u.user_id,u.id FROM chat_uploads u WHERE `+draftUpload)
+	must(err)
+	defer rows.Close()
+	next = map[string][]string{}
+	for rows.Next() {
+		var user, key string
+		must(rows.Scan(&user, &key))
+		next[user] = append(next[user], key)
+	}
+	must(rows.Err())
+	return next
 }
 
 // Only server-issued identities cross the deletion boundary, never a path

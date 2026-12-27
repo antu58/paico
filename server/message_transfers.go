@@ -148,7 +148,7 @@ func transferError(v any) string {
 	if e, ok := v.(apiError); ok {
 		code, _, _ := strings.Cut(e.message, ":")
 		switch code {
-		case "NODE_OFFLINE", "NOT_FOUND", "FILE_CHANGED", "TOO_LARGE", "ACCESS_REVOKED", "CONFLICT", "BUSY", "UNSUPPORTED", "CANCELED", "SOURCE_RETAINED", "DELIVERY_UNKNOWN":
+		case "NODE_OFFLINE", "NOT_FOUND", "CLOUD_STORAGE_QUOTA_EXCEEDED", "FILE_CHANGED", "TOO_LARGE", "ACCESS_REVOKED", "CONFLICT", "BUSY", "UNSUPPORTED", "CANCELED", "SOURCE_RETAINED", "DELIVERY_UNKNOWN":
 			return code
 		}
 	}
@@ -163,7 +163,7 @@ func (a *app) transferItem(p actor, rec *resourceRecord, idx int) (failure strin
 	defer func() {
 		if e := recover(); e != nil {
 			failure = transferError(e)
-			if uncertain != "" && failure != "BUSY" && failure != "CONFLICT" {
+			if uncertain != "" && failure != "BUSY" && failure != "CONFLICT" && failure != "CLOUD_STORAGE_QUOTA_EXCEEDED" {
 				failure = uncertain
 			}
 		}

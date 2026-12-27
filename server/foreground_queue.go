@@ -49,8 +49,12 @@ func foregroundOptions(i input) input {
 
 func (a *app) requireWritableChat(ctx context.Context, q querier, p actor, session string) string {
 	bot := a.chatSessionBot(ctx, q, p, session)
-	require(exists(ctx, q, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id)
-		WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL`, p.UserID, session), 409, deletionInProgress)
+	var archived bool
+	err := q.QueryRowContext(ctx, `SELECT s.closed_at IS NOT NULL FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id)
+		WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL`, p.UserID, session).Scan(&archived)
+	require(err != sql.ErrNoRows, 409, deletionInProgress)
+	must(err)
+	require(!archived, 409, "TOPIC_ARCHIVED: 请先恢复话题")
 	return bot
 }
 
@@ -102,6 +106,11 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	explicitQueue := i.yes("explicit_queue")
 	intent := delivery
+	target := optionalSessionID(i, "turn_id")
+	if target != "" {
+		require(delivery == "interrupt" && j.session != "", 400, "invalid interrupt target")
+		intent += "/" + target
+	}
 	if explicitQueue {
 		require(delivery == "queue" && clientMessageID != "", 400, "invalid queue intent")
 		intent = "enqueue"
@@ -138,6 +147,9 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			require(exists(ctx, t, "SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND NOT (queue_input ? 'canceling')", j.session, mid), 409, "INTENT_CANCELED: message was removed")
 			j.messageID = mid
 			accepted = a.chatAccepted(ctx, t, j)
+		} else if delivery == "interrupt" && newSessionID == "" && target == "" {
+			// Older clients omit the observed turn. Freeze the pre-offer baseline across retries.
+			must(t.QueryRowContext(ctx, "SELECT coalesce(active_turn_id,'') FROM bot_sessions WHERE id=$1", j.session).Scan(&target))
 		}
 	})
 	if accepted != nil {
@@ -236,7 +248,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			j.options["canvas_states"] = mustJSON(states)
 		}
 		queued = delivery == "queue" && (active || explicitQueue || exists(ctx, t, "SELECT FROM session_messages m WHERE session_id=$1 AND "+foregroundRunnable, j.session))
-		selected := a.bindChatAttachments(ctx, t, p, bot, j.session, j.messageID, attachmentIDs)
+		selected := a.bindChatAttachments(ctx, t, p, bot, j.session, j.messageID, attachmentIDs, localFiles)
 		for _, meta := range selected {
 			j.attachments = append(j.attachments, meta.attachmentMetadata)
 		}
@@ -250,8 +262,8 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !queued {
-			if active {
-				stopped = a.stopChatTurnTx(ctx, t, p, j.session)
+			if delivery == "interrupt" {
+				stopped = a.stopChatTurnTx(ctx, t, p, j.session, target)
 			}
 			a.activateHost(ctx, t, j)
 			launch = true
@@ -362,7 +374,7 @@ func (d *foregroundDispatcher) claimAccount(ctx context.Context, user string) (j
 		must(json.Unmarshal(options, &j.options))
 		job = j
 	})
-	if job != nil && !d.app.claimHost(ctx, job, false) {
+	if job != nil && !d.app.claimHost(ctx, job, nil) {
 		return nil
 	}
 	return

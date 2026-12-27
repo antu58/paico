@@ -518,6 +518,13 @@ func (a *app) cleanTransfers(now time.Time) {
 	}
 }
 func (a *app) expireTransfers() {
+	go func() {
+		var drafts map[string][]string
+		for {
+			drafts = a.sweepUploadDrafts(drafts)
+			time.Sleep(24 * time.Hour)
+		}
+	}()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for now := range ticker.C {

@@ -77,6 +77,7 @@ func TestJellyFirstPai(t *testing.T) {
 		t.Fatal("invalid first avatar must allow correction")
 	}
 	photo := strings.Replace(jellyFixture(t, 128), "138883", "6068DE", 1)
+	callPlatformAs(t, a, sub, "POST", "/api/v1/bots", "create_bots", `{"name":"Member","purpose":"Help","idempotency_key":"member","host_node_id":"fixture-host","avatar":"`+photo+`"}`, false, 400)
 	for i, code := range []int{201, 200, 409} {
 		avatar := photo
 		if i == 2 {

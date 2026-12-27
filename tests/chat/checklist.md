@@ -3,6 +3,10 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
+- [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
+- [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
+- [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。
+- [自动] `TestQuotaTransfer` 云空间不足保留专用错误码，释放空间后可重试。
 - [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。
 - [自动] `TestPublicReplyTiming` 同一轮首个可见字固定等待时长，断线快照、替换、确认与下一轮都不重置旧时钟。流式传输不写逐字历史。
 - [自动] `TestConversationBatches` 在多会话同时变动时验证消息和活动轮各一次批量读取，交换两列不匹配、删除留墓碑。
@@ -59,7 +63,7 @@
 - [自动] `node --test runtime/bot-runtime/host*.test.mjs`、`TestTurnFinishUsage`、`TestHostUsage`、`TestPiHostUsage`：本机 Pi（含池化）、Codex、Claude、Gemini 逐调用合计实际输入、缓存与含思考输出；同一轮工具调用不漏不重，未知省略，失败不泄漏内容，过期和重放终帧不记账。
 
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs`：Pi 完整成功正文在退出前只发布一次；截断或包裹的 JSON 工具请求、推理块、异常、空回复、原生工具均不可见。首轮仅授权索引与核心契约；三次独立回放直调与查后调用，拒绝未授权发现、越权目标和记忆写入。
-- [自动] `TestTurnAdmissionSnapshot`、`TestForegroundPreferenceRace` 核对直发只读取目标宿主，其他设备损坏的旧目录不会阻塞。同连接同代次准备期间改选只重新确认一次，重复变更、迁移和撤权不落消息。
+- [自动] `TestTurnAdmissionSnapshot`、`TestForegroundPreferenceRace` 核对直发只读取目标宿主，其他设备损坏的旧目录不会阻塞。同连接同代次准备期间改选只重新确认一次，重复变更、迁移和撤权不落消息。无目标轮次的旧客户端在宿主预检期间遇到新轮也不得打断。
 - [自动] `TestPiPreferenceChange` 验证修改默认值时在跑的 Pi 回复自然完成，新轮启用新设置，显式停止仍立即撤销上游。
 - [自动] `TestPiHostPool`、`TestHostLoop` 与 `TestHostInvalidate`：同用户、派派、会话、权限、模型档位和工作区才复用 Pi，重置上下文；取消、超时、异常、撤权、删除与切换立即失效，空闲超期和容量淘汰必须清理进程与目录。
 

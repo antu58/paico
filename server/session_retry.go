@@ -36,7 +36,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		bot = a.chatSessionBot(ctx, t, p, key)
+		bot = a.requireWritableChat(ctx, t, p, key)
 		var messageStatus string
 		var oldTurn sql.NullString
 		var expectedAttachments int

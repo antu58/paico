@@ -112,3 +112,52 @@ func TestDeviceImageDispatch(t *testing.T) {
 	send(nil, 0)
 	f.fact("SELECT FROM workers w JOIN task_cards c USING(id) WHERE w.node_id=$1 AND jsonb_array_length(c.attachments)=0", target)
 }
+
+func TestChatUploadLifecycle(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	var b bytes.Buffer
+	must(png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 3, 2))))
+	root := t.TempDir()
+	upload := func() localFileRef {
+		key := id()
+		path := filepath.Join(root, "PaiCo", f.p.UserID, f.origin, key, "shot.png")
+		must(os.MkdirAll(filepath.Dir(path), 0700))
+		must(os.WriteFile(path, b.Bytes(), 0600))
+		exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,'fixture-host',$3,'shot.png',$4,$5,$6)`, key, f.p.UserID, f.origin, b.Len(), digest(b.String()), path)
+		return localFileRef{NodeID: "fixture-host", DeviceName: "Laptop", Name: "shot.png", SizeBytes: int64(b.Len()), Path: path}
+	}
+	send := func(file localFileRef, delivery string, status int) map[string]any {
+		return api.call(f.a.plainChat, "POST", api.bot, string(mustJSON(map[string]any{"session_id": f.origin, "client_message_id": id(), "delivery": delivery, "local_files": []localFileRef{file}})), "", status)
+	}
+	sent := upload()
+	next := f.observeHost()
+	send(sent, "interrupt", 202)
+	frame := next(protocol.TurnStart)
+	var payload protocol.TurnStartPayload
+	must(json.Unmarshal(frame.Payload, &payload))
+	payload.SessionID = frame.SessionID
+	images, err := host.TurnImages(payload, root, "PaiCo", f.p.UserID)
+	if err != nil || len(images) != 1 || !bytes.Equal(images[0].Data, b.Bytes()) {
+		t.Errorf("verified screenshot missing: %v", err)
+	}
+	canceled := upload()
+	mid := send(canceled, "queue", 202)["message_id"].(string)
+	api.call(f.a.cancelQueuedMessage, "DELETE", f.origin, "", mid, 204)
+	if exists(f.ctx, f.a.db, "SELECT FROM chat_uploads WHERE saved_path=$1 AND NOT deleting", canceled.Path) {
+		t.Error("canceled copy retained")
+	}
+	draft := upload()
+	reused := upload()
+	pending := f.a.sweepUploadDrafts(nil)
+	f.fact("SELECT FROM chat_uploads WHERE saved_path=$1 AND NOT deleting", draft.Path)
+	send(reused, "queue", 202)
+	f.a.sweepUploadDrafts(pending)
+	f.fact("SELECT FROM chat_uploads WHERE saved_path=$1 AND NOT deleting", reused.Path)
+	if exists(f.ctx, f.a.db, "SELECT FROM chat_uploads WHERE saved_path=$1 AND NOT deleting", draft.Path) {
+		t.Error("abandoned draft retained")
+	}
+	f.fact("SELECT FROM chat_uploads WHERE saved_path=$1 AND NOT deleting", sent.Path)
+	draft.Path = filepath.Join(root, "unbound.png")
+	send(draft, "queue", 409)
+}

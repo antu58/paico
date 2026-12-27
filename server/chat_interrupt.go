@@ -16,8 +16,9 @@ type stoppedChatTurn struct {
 
 // Caller holds the account and session locks. Fence the exact model turn;
 // workers, collaboration relations and confirmation state are independent.
-func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string) (stopped stoppedChatTurn) {
+func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string, target ...string) (stopped stoppedChatTurn) {
 	must(t.QueryRowContext(ctx, `SELECT coalesce(active_turn_id,''),coalesce(active_turn_generation,0) FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, session).Scan(&stopped.turn, &stopped.generation))
+	require(len(target) == 0 || stopped.turn == target[0], 409, "TURN_CHANGED: 当前轮次已变化")
 	if stopped.turn == "" {
 		return
 	}
@@ -229,7 +230,13 @@ func (a *app) removeQueuedMessage(ctx context.Context, conn *sql.Conn, p actor, 
 	defer cancel()
 	tx(cleanup, conn, func(t *sql.Tx) {
 		userLock(cleanup, t, p.UserID)
-		changed(cleanup, t, `DELETE FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued'`, session, message)
+		var files []byte
+		must(t.QueryRowContext(cleanup, `DELETE FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' RETURNING queue_input->'local_files'`, session, message).Scan(&files))
+		if len(files) > 0 {
+			exec(cleanup, t, `UPDATE chat_uploads u SET deleting=true WHERE u.user_id=$1 AND u.session_id=$2
+ AND $3::jsonb @> jsonb_build_array(jsonb_build_object('node_id',u.node_id,'path',u.saved_path,'source','transferred'))
+ AND `+draftUpload, p.UserID, session, string(files))
+		}
 		// The canceled message may have supplied the conversation's most
 		// recent preview. Reproject it from remaining authoritative messages.
 		exec(cleanup, t, `UPDATE bot_sessions SET updated_at=now(),
@@ -261,11 +268,17 @@ func (a *app) interruptWithQueuedMessage(w http.ResponseWriter, r *http.Request)
 	j := &foregroundJob{p: p, session: session, messageID: message, turn: id()}
 	j.bot = a.requireWritableChat(ctx, a.db, p, session)
 	var opts []byte
-	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' AND "+foregroundRunnable, session, message).Scan(&j.message, &j.expectedAttachments, &opts)
+	var target string
+	err := a.db.QueryRowContext(ctx, "SELECT content,attachment_count,queue_input,(SELECT coalesce(active_turn_id,'') FROM bot_sessions WHERE id=$1) FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='user' AND "+foregroundRunnable, session, message).Scan(&j.message, &j.expectedAttachments, &opts, &target)
 	require(err != sql.ErrNoRows, 404, "queued message not found")
 	must(err)
 	must(json.Unmarshal(opts, &j.options))
-	require(a.claimHost(ctx, j, true), 409, "message is no longer queued")
+	if r.ContentLength != 0 {
+		if observed := optionalSessionID(readInput(w, r), "turn_id"); observed != "" {
+			target = observed
+		}
+	}
+	require(a.claimHost(ctx, j, &target), 409, "message is no longer queued")
 	go a.startHost(j)
 	jsonOut(w, 202, a.chatAccepted(ctx, a.db, j))
 }

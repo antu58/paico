@@ -462,3 +462,12 @@ func TestCloudResourceScope(t *testing.T) {
 		t.Fatalf("activity root widened to %q", src.Root)
 	}
 }
+
+func TestQuotaTransfer(t *testing.T) {
+	const code = "CLOUD_STORAGE_QUOTA_EXCEEDED"
+	var item resourceItem
+	item.finish(transferError(apiError{status: 413, message: code + ": resource unavailable"}))
+	if item.Error != code || !item.Retryable {
+		t.Fatalf("quota reported as %s", item.Error)
+	}
+}

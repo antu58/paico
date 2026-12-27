@@ -60,6 +60,9 @@ func TestDispatchTask(t *testing.T) {
 				result, _ = normalizeWorkerResult("succeeded", `{"type":"device_blocked"}`)
 			}
 			finish(worker, result)
+			if mode == "explicit" {
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('设备执行已完成','Device execution completed')", f.origin)
+			}
 			if parallel != "" {
 				finish(parallel, "succeeded")
 			}

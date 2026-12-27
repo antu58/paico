@@ -33,7 +33,7 @@ func TestTurnAdmissionSnapshot(t *testing.T) {
 }
 
 func TestForegroundPreferenceRace(t *testing.T) {
-	for _, mode := range []string{"one change", "two changes", "revoked", "moved"} {
+	for _, mode := range []string{"one change", "two changes", "revoked", "moved", "new turn"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAgentProbeFixture(t)
 			a, p, ctx := f.a, f.p, t.Context()
@@ -48,7 +48,13 @@ func TestForegroundPreferenceRace(t *testing.T) {
 			sync := readAgentProbeFrame(t, ws)
 			must(ws.WriteJSON(hostEnvelope(protocol.HostState, sync, protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{{ID: bot, HostEpoch: 1, State: "ready"}}})))
 			queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
-			done := foregroundTestAPI{t, a, p, bot, session}.asyncSend("one message")
+			api := foregroundTestAPI{t, a, p, bot, session}
+			delivery := "queue"
+			if mode == "new turn" {
+				delivery = "interrupt"
+				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, id())
+			}
+			done := api.asyncDelivery("one message", delivery)
 			first := readAgentProbeFrame(t, ws)
 			if first.Type != protocol.TurnOffer {
 				t.Fatal(first.Type)
@@ -57,6 +63,8 @@ func TestForegroundPreferenceRace(t *testing.T) {
 				exec(ctx, a.db, `UPDATE bots SET chat_engine='codex',chat_provider='openai',chat_model=$2 WHERE id=$1`, bot, model)
 			}
 			switch mode {
+			case "new turn":
+				exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", session, id())
 			case "moved":
 				exec(ctx, a.db, `UPDATE bots SET host_epoch=host_epoch+1 WHERE id=$1`, bot)
 			case "revoked":

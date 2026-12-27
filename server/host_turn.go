@@ -164,7 +164,8 @@ func (a *app) recheckHost(ctx context.Context, t *sql.Tx, j *foregroundJob) host
 	}
 	return e
 }
-func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) bool {
+func (a *app) claimHost(ctx context.Context, j *foregroundJob, target *string) bool {
+	interrupt := target != nil
 	mode := "queue"
 	if interrupt {
 		mode = "interrupt"
@@ -195,7 +196,7 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) b
 			return
 		}
 		if interrupt {
-			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session)
+			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session, *target)
 		} else if !exists(ctx, t, "SELECT"+a.foregroundReady()+foregroundAccountFree+" AND s.user_id=$1 AND m.id=$2", j.p.UserID, j.messageID) {
 			return
 		}
@@ -359,25 +360,10 @@ func (a *app) startHost(j *foregroundJob) {
 			x.textUploads = append(x.textUploads, upload)
 			documents = append(documents, map[string]string{"filename": name, "message_id": "upload-" + upload, "read_action": "context.read"})
 		}
-		if files := j.options["local_files"]; files != nil {
-			var refs []localFileRef
-			must(json.Unmarshal(files, &refs))
-			for _, ref := range refs {
-				require(ref.NodeID == l.node && !x.n.TrustedCloud, 409, "HOST_CHANGED")
-				if !pass.direct || ref.Source != "transferred" || !pasteFilename.MatchString(ref.Name) {
-					continue
-				}
-				var upload string
-				err := t.QueryRowContext(ctx, `SELECT id FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND node_id=$3 AND saved_path=$4
-                    AND filename=$5 AND size_bytes=$6 AND NOT deleting`, p.UserID, j.session, l.node, ref.Path, ref.Name, ref.SizeBytes).Scan(&upload)
-				mustUnlessNoRows(err)
-				require(err == nil, 409, "attachment unavailable")
-				addText(upload, ref.Name)
-			}
-			payload["local_files"] = files
-		}
+		var imageBytes int64
+		imageCount := 0
 		if j.expectedAttachments > 0 {
-			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
+			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.size_bytes::text AS size_bytes,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
 				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
@@ -385,16 +371,43 @@ func (a *app) startHost(j *foregroundJob) {
 				for _, raw := range data.Resources {
 					var resource struct {
 						ID, Filename string
+						Size         int64  `json:"size_bytes,string"`
 						MIME         string `json:"mime_type"`
 					}
 					must(json.Unmarshal(raw, &resource))
 					if strings.HasPrefix(resource.MIME, "image/") {
+						imageCount++
+						imageBytes += resource.Size
 						x.imageIDs = append(x.imageIDs, resource.ID)
 					} else if pasteFilename.MatchString(resource.Filename) {
 						addText(resource.ID, resource.Filename)
 					}
 				}
 			}
+		}
+		if files := j.options["local_files"]; files != nil {
+			var refs []localFileRef
+			must(json.Unmarshal(files, &refs))
+			for _, ref := range refs {
+				require(ref.NodeID == l.node && !x.n.TrustedCloud, 409, "HOST_CHANGED")
+				mime := ref.imageMIME()
+				if !pass.direct || ref.Source != "transferred" || mime == "" && !pasteFilename.MatchString(ref.Name) {
+					continue
+				}
+				var upload, hash string
+				err := t.QueryRowContext(ctx, `SELECT id,sha256 FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND node_id=$3 AND saved_path=$4
+                    AND filename=$5 AND size_bytes=$6 AND NOT deleting`, p.UserID, j.session, l.node, ref.Path, ref.Name, ref.SizeBytes).Scan(&upload, &hash)
+				mustUnlessNoRows(err)
+				require(err == nil, 409, "attachment unavailable")
+				if mime == "" {
+					addText(upload, ref.Name)
+				} else {
+					imageCount++
+					imageBytes += ref.SizeBytes
+					data.Resources = append(data.Resources, mustJSON(map[string]string{"id": upload, "filename": ref.Name, "path": ref.Path, "sha256": hash, "mime_type": mime}))
+				}
+			}
+			payload["local_files"] = files
 		}
 		if len(documents) > 0 {
 			payload["text_uploads"] = documents
@@ -436,16 +449,31 @@ func (a *app) startHost(j *foregroundJob) {
 					}
 				}
 				// Attach previous images only to inference, never to worker grants.
-				slices.Reverse(x.pendingInputs)
-				var images []json.RawMessage
-				must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
+				// Pending inputs are newest first. Reserve the whole current message.
+				var candidates []json.RawMessage
+				must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,a.size_bytes::text AS size_bytes,u.saved_path AS path,u.sha256 FROM session_attachments a
  LEFT JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id) AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting
  WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=ANY($3) AND a.mime_type LIKE 'image/%'
- ORDER BY array_position($3::text[],a.message_id),a.created_at,a.id`, p.UserID, j.session, pq.Array(x.pendingInputs), l.node), &images))
-				if len(images)+len(x.imageIDs) > protocol.MaxChatAttachments {
-					failure = cliInputTooLarge
-					return
+ ORDER BY array_position($3::text[],a.message_id),a.created_at DESC,a.id DESC LIMIT $5`, p.UserID, j.session, pq.Array(x.pendingInputs), l.node, protocol.MaxChatAttachments+1), &candidates))
+				images := candidates[:0]
+				for _, raw := range candidates {
+					var img struct {
+						Path string
+						Size int64 `json:"size_bytes,string"`
+					}
+					must(json.Unmarshal(raw, &img))
+					if img.Path == "" || imageCount >= protocol.MaxChatAttachments || imageBytes+img.Size > protocol.MaxChatImageBytes {
+						continue
+					}
+					images = append(images, raw)
+					imageCount++
+					imageBytes += img.Size
 				}
+				if len(images) < len(candidates) {
+					payload["omitted_history_images"] = true
+					data.Input = mustJSON(payload)
+				}
+				slices.Reverse(images)
 				data.Resources = append(images, data.Resources...)
 			}
 		}

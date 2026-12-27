@@ -330,10 +330,10 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /sessions/{id}/title/generate | `{}`；仅返回 `{title}`，按当前语言用所属宿主总结近期有效对话，不带工具或记忆。取消请求中止独立轮次。不产生聊天记录或改名事件；422 INSUFFICIENT_CONTEXT、409 PAI_HOST_OFFLINE / HOST_MODEL_UNAVAILABLE / HOST_AGENT_UNAVAILABLE、429 CLI_QUOTA_EXHAUSTED、504 HOST_TIMEOUT、502 TITLE_GENERATION_FAILED |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，接受返回 202；已成功重试返回已有回复，并发 409 |
-| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；接收返回 202 `{session_id,message_id,queued,session,message}`，缺键返回 400。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
+| POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",turn_id?,execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；接收返回 202 `{session_id,message_id,queued,session,message}`，缺键返回 400。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
 | DELETE /sessions/{id}/queue/{messageId} | 取消仍为 queued 的用户消息，释放已绑定附件；成功 204，消息已开始执行返回 409、附件清理失败返回 503 可重试 |
-| POST /sessions/{id}/queue/{messageId}/interrupt | 立即中止当前回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
+| POST /sessions/{id}/queue/{messageId}/interrupt | 可传 `{turn_id}`，中止对应回复并优先认领指定 queued 消息，其它排队项仍按原顺序保留；202 `{session_id,message_id,queued:false,session,message}`，消息已开始执行返回 409 |
 | POST /sessions/{id}/question | 410 `PROJECT_BOOTSTRAP_REMOVED` |
 | POST /sessions/{id}/worker-decision | `{task_id,activity_id,worker_id,question_id,option_id,custom_input?}`；仅处理本会话当前 `waiting_user` 问题，服务器核验设备归属、任务和原卡；续跑返回 `queued`，取消返回 `canceled`，已失效返回 409 |
 | GET /bots/{id}/execution-route?node_id=&account_id= | ExecutionRoute（账户内设备）；显式 node_id 也可匹配节点名 |
@@ -348,6 +348,8 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
 每个话题独立按 `position` 升序展示，允许跳号。排队输入在实际认领时取得新位置，编辑内容保留原位。`revision` 表示当前话题版本，`turn_revision` 标记最近一次发轮，轮次结束后保留。消息时间只用于显示。同轮回复用 `reply_to_message_id`，活动卡用 `activity_turn_id` 对应用户消息的 `turn_id`。
+
+直发 `delivery:"interrupt"` 和队列提升可传观察到的 `turn_id`。不传时记下服务端收到请求时的活动轮，宿主准备期间轮次变化返回 409 `TURN_CHANGED`。归档话题发送或重试前需先恢复，否则返回 409 `TOPIC_ARCHIVED`。
 
 消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 
@@ -396,9 +398,9 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 | GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
-会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点声明 `chat_uploads` 后可接收会话上传和 `delete_upload`；会话删除后由原节点按身份清理，离线重连补清。本机 `reference` 不进入账本。
+会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点声明 `chat_uploads` 后可接收会话上传和 `delete_upload`；会话删除后由原节点按身份清理，离线重连补清。本机 `reference` 不进入账本。取消排队时清理不再引用的直传副本。每天核查一次，连续两次未被消息或附件引用的直传副本按同一身份清理，重启重新计时。
 
-`attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。`turn.start.resources` 仅含本轮绑定的附件 ID、文件名和宿主机落盘路径，不内联文件字节或文件服务凭据。
+`attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。PNG、JPEG、WebP、GIF 图片使用 `attachment_ids` 或同会话托管直传回执。裸路径返回 409 `CHAT_IMAGE_UPLOAD_REQUIRED`。托管图片与本轮附件合计最多 5 个，图片总量 ≤40 MiB。宿主按会话和摘要校验原图。未答历史优先保留近期图片，超过剩余容量时传 `omitted_history_images:true`，历史图片不授予派工权限。
 
 **设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
 
@@ -606,7 +608,7 @@ python3 tests/run.py ui/notifications/verify_notifications_browser.py
 
 附件回归使用 `node --test runtime/bot-runtime/attachments.test.mjs` 和 `go test ./server -run Attachment`。
 
-`devices.list`（`online_only?`） 仅返回当前账户执行节点精简字段，不含凭据、命令或目录。未绑定来源的兼容事项 `needs-you`/`blocked` 在派派会话生成决策消息，处理后重算需要你。
+`devices.list`（`online_only?`） 仅返回当前账户执行节点精简字段。就绪实体设备列出 `model_catalog[].{engine,provider,model,thinking_levels}` 与可用的 `default_worker_model`，单次覆盖不改默认。未绑定来源的兼容事项 `needs-you`/`blocked` 在派派会话生成决策消息，处理后重算需要你。
 
 
 ## 离线消息推送
