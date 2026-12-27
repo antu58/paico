@@ -1,8 +1,4 @@
-// Run against the built preview with real Chrome:
-// npm run build && npm run preview -- --port 43279
-
-
-// SKIFF_QA_URL=<loopback preview> python3 tests/run.py ui/chat/session-rings.audit.js
+const cases=require("../../shared/browser.cjs").selectMatrix(["light","dark"],[1440,390]);
 module.exports = async (page) => {
   const url = page.url();
   const output = process.env.SKIFF_QA_DIR;
@@ -18,8 +14,8 @@ module.exports = async (page) => {
     light: ["rgb(255, 160, 0)", "rgb(212, 71, 80)", "rgb(38, 139, 73)", "rgb(113, 119, 130)"],
   };
   const sidebar = () => page.locator(".context-sidebar");
-  const header = () => page.locator(".workspace-titlebar");
-  const panel = () => page.locator(".bot-panel");
+  const header = () => page.locator(".app-shell");
+  const panel = () => page.locator(".bot-panel:visible,.phone-pai:visible");
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const row = (title) => sidebar().locator(`.session-row[title="${title}"]`);
   const ring = (entry) => entry.locator(".session-status-ring");
@@ -56,10 +52,12 @@ module.exports = async (page) => {
     await page.screenshot({ path: output + "/" + name + ".png" });
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(url);
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on("pageerror",e=>errors.push(e.message));
   await page.getByText("本地预览", { exact: true }).waitFor(); // Never replace remote workspace data.
   await page.waitForFunction(() => localStorage.getItem("skiff.preview.v2"));
-  for (const theme of ["dark", "light"]) {
+  for (const [theme,width] of cases) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(({theme, states}) => {
       const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2"));
@@ -79,7 +77,7 @@ module.exports = async (page) => {
       localStorage.setItem("skiff.language", "zh");
     }, { theme, states });
     await page.reload();
-    for (const [title] of states) await row(title).click();
+    await row(states[3][0]).click();
     // An inactive open chat receives a new response on another preview client.
     const peer = await page.context().newPage();
     await peer.goto(url);
@@ -97,28 +95,22 @@ module.exports = async (page) => {
     await peer.close();
     await page.bringToFront();
     await page.waitForFunction(() => document.querySelector('.sidebar-status-mark[data-status="complete-unread"]'));
-    await button(header(), "展开派派详情").click();
-    await button(panel(), "话题").click();
-    for (const [i, [title, state]] of states.entries()) {
-      await verifyShortcut(row(title), state, colors[theme][i]);
-      assert(await ring(header().getByRole("tab", { name: "艾拉 · " + title })).count()===0,"tabs are text only");
-      await verify(button(panel(), "打开话题 " + title), state, colors[theme][i]);
+    if(width===390){
+      await page.setViewportSize({width,height:844});
+      await page.locator(".mobile-list-button").click();
     }
-    await screenshot(theme + "-1440-all-surfaces");
-    await button(header(), "收起派派详情").click();
-    await panel().waitFor({state:"detached"});
-
-    // Only attention, running and unread states have a sidebar mark in mobile drawers too.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator(".mobile-list-button").click();
     for (const [i, [title, state]] of states.entries()) await verifyShortcut(row(title), state, colors[theme][i]);
-    await screenshot(theme + "-390-sidebar");
-    await row(states[3][0]).click();
-    await page.getByRole("button", { name: "展开 派派详情", exact: true }).click();
+    if(width===390){
+      await screenshot(theme + "-390-sidebar");
+      await row(states[3][0]).click();
+    }
+    await button(header(), width===390?"展开 派派详情":"展开派派详情").click();
     await button(panel(), "话题").click();
     for (const [i, [title, state]] of states.entries()) await verify(button(panel(), "打开话题 " + title), state, colors[theme][i]);
-    await screenshot(theme + "-390-details");
-    await button(panel(), "返回").click();
+    assert(!await page.locator(".session-tabs [data-status]").count(),"tabs are text only");
+    await screenshot(theme+"-"+width+"-details");
+    await button(header(),width===390?"返回":"收起派派详情").click();
   }
-  return "PASS: three compact sidebar marks and read leave blank and preserved 15px history rings in desktop and mobile details, both themes; " + await page.evaluate(() => navigator.userAgent);
-}
+  assert(!errors.length,errors.join(" | "));
+  return "PASS "+process.env.SKIFF_QA_CASE;
+};

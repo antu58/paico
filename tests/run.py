@@ -121,7 +121,7 @@ def execute(run, target, args, script, api, scene, action):
             command.append(str(TESTS / 'shared/browser.cjs'))
         command.append(str(script))
     missing = []
-    local = (script.name.startswith('verify_') and script.name not in ('verify_events.py', 'verify_upgrade.py', 'verify_reset_cards_browser.cjs')) or (
+    local = (script.name.startswith('verify_') and script.name not in ('verify_events.py', 'verify_upgrade.py', 'verify_reset_cards_browser.cjs', 'verify_decoupled_layout.cjs')) or (
         target == 'workspace/e2e/verify.py' and args != ['--event-contract'])
     if local and script.suffix == '.py':
         config = ROOT / 'deploy/local'

@@ -6,13 +6,21 @@ const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../ap
 const url = new URL(process.env.SKIFF_QA_URL);
 assert.equal(url.hostname,"127.0.0.1");
 
-async function check(desktop) {
+const cases=require("../../shared/browser.cjs").selectCases(
+  ["chrome","electron"].flatMap(surface=>[true,false].flatMap(wide=>[true,false].map(zh=>{
+    const dark=zh!==wide;
+    const name=[surface,zh?"zh":"en",dark?"dark":"light",wide?"split":"large"].join("-");
+    return {surface,wide,zh,dark,name};
+  }))),row=>row.name);
+
+async function check(surface) {
+  const desktop=surface==="electron";
   const profile = desktop && resolveDesktopTestUserData();
   let app;
   try {
     app = desktop ? await _electron.launch({
       executablePath:require("../../../apps/desktop/node_modules/electron"),
-      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData],
+      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain"],
       env:{...process.env,SKIFF_WEB_URL:url.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},
     }) : await chromium.launch({channel:"chrome"});
     if (desktop) await assertDesktopUserData(app,profile.userData);
@@ -24,8 +32,7 @@ async function check(desktop) {
     await page.goto(base);
     await page.locator("[data-auth-state=signed-in]").waitFor();
     assert.equal(await page.evaluate(()=>!!window.skiffDesktop?.isDesktop),desktop);
-    for (const wide of [true,false]) for (const zh of [true,false]) {
-      const dark = zh !== wide;
+    for (const {wide,zh,dark,name} of cases.filter(row=>row.surface===surface)) {
       const width = wide ? 1380 : desktop ? 1040 : 320;
       if (desktop) await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setContentSize(w,800),width);
       else await page.setViewportSize({width,height:800});
@@ -73,7 +80,6 @@ async function check(desktop) {
       assert.equal(await pills.nth(1).getAttribute("aria-label"),full);
       assert.equal(await pills.nth(2).innerText(),zh?"记忆已更新 · 共变更 4 项":"Memory updated · 4 changes");
       assert.equal(await page.locator(".memory-save-hint,.toast,.memory-update :is(button,a,[tabindex])").count(),0);
-      const name=[desktop?"electron":"chrome",zh?"zh":"en",dark?"dark":"light",wide?"split":"large"].join("-");
       const shot=suffix=>page.screenshot({path:join(process.env.SKIFF_QA_DIR,name+suffix+".png"),animations:"disabled",scale:"css"});
       await shot("-counts");
       const metrics=await pills.evaluateAll(items=>items.map(el=>{
@@ -127,4 +133,4 @@ async function check(desktop) {
     if(profile)profile.cleanup();
   }
 }
-check(false).then(()=>check(true)).catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{for(const surface of new Set(cases.map(row=>row.surface)))await check(surface);})().catch(error=>{console.error(error);process.exitCode=1;});
