@@ -130,6 +130,10 @@ async function openHistory(lang: "zh" | "en" = "zh") {
 function closeDetails() { return click(document.querySelector<HTMLButtonElement>(".bot-panel .panel-close") ?? titleButton("收起派派详情")); }
 function tabs() { return [...host.querySelectorAll<HTMLButtonElement>(".session-tab-select")]; }
 function tab(title: string) { return tabs().find(b => b.querySelector(".session-tab-title")?.textContent === title)!; }
+async function closeTab(title:string) {
+  await act(async()=>tab(title).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true})));
+  await click(document.querySelector<HTMLButtonElement>(".agent-menu .session-tab-close")!);
+}
 function findSession(name: string, title: string) {
   return [...(ownList(name)?.querySelectorAll<HTMLButtonElement>(".session-row")||[])].find(b => b.title === title)!;
 }
@@ -1243,7 +1247,7 @@ describe("workspace title bar", () => {
     await render();
     await openDetails();
     const sync = api.hosts!, base = sync.confirmed!;
-    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .assistant-message > .avatar img, .member-avatar-button img")];
+    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .pai-motion .avatar img, .member-avatar-button img")];
     const sources = avatars.map(img=>img.src);
     const badge = () => document.querySelector(".member-profile-heading .pai-offline");
     const check = (offline:boolean) => {
@@ -1282,27 +1286,17 @@ describe("workspace title bar", () => {
     expect(document.querySelector(".pai-offline, .avatar img[data-offline]")).toBeNull();
   });
 
-  it.each([["zh", "派派协作"], ["en", "PaiCo"]] as const)("shows the %s browser brand as an icon only and uses 18px navigation glyphs", async (lang, name) => {
+  it.each([["zh", "派派协作"], ["en", "PaiCo"]] as const)("starts the %s browser rail with search and uses 18px navigation glyphs", async (lang, name) => {
     localStorage.setItem("skiff.language", lang);
     await render();
     expect(host.querySelector(".app-shell")?.classList.contains("browser-shell")).toBe(true);
     expect(host.querySelector(".workspace-brand")).toBeNull();
     const rail = host.querySelector(".rail")!;
-    const brand = rail.querySelector<HTMLButtonElement>(".rail-brand")!;
-    expect(rail.firstElementChild).toBe(brand);
-    expect(brand.textContent).toBe("");
-    expect(brand.getAttribute("aria-label")).toBe(name);
+    expect(rail.querySelector("button")).toBe(rail.querySelector(".search-rail-button"));
     expect(document.title).toBe(name);
-    expect(brand.querySelector(".app-icon")?.getAttribute("src")).toMatch(/\/icon-dark\.svg$/);
-    expect(host.querySelector(".workspace-titlebar-leading svg.lucide-panel-left-close")).not.toBeNull();
-    expect([...host.querySelectorAll(".workspace-titlebar-leading > button")].map(b => b.getAttribute("aria-label"))).toEqual(lang === "zh" ? ["新建派派", "收起左侧栏"] : ["New Pai", "Collapse sidebar"]);
-    for (const button of host.querySelectorAll(".workspace-titlebar-leading > button")) {
-      expect(button.querySelector("svg")?.getAttribute("width")).toBe("17");
-      expect(button.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.6");
-    }
-    for (const button of host.querySelectorAll(".workspace-titlebar-actions > button")) {
-      expect(button.querySelector("svg")?.getAttribute("width")).toBe(button.matches(".session-more") ? "17" : "18");
-    }
+    expect(host.querySelector(".workspace-titlebar")).toBeNull();
+    expect(host.querySelector(".chat-sidebar .sidebar-head")?.contains(titleButton(lang==="zh"?"收起左侧栏":"Collapse sidebar"))).toBe(true);
+    expect(host.querySelector(".chat-sidebar .sidebar-new-pai")).not.toBeNull();
     const buttons = rail.querySelectorAll(".rail-button");
     expect(buttons).toHaveLength(6);
     expect([...buttons].map(button=>button.getAttribute("aria-label"))).toEqual(lang==="zh"
@@ -1316,32 +1310,30 @@ describe("workspace title bar", () => {
     expect(rail.querySelectorAll('.rail-button.active[aria-current="page"]')).toHaveLength(1);
     expect(rail.querySelector(".rail-bottom > .account-wrap > .account-button")).not.toBeNull();
   });
-  it("keeps the browser rail and logo while removing the titlebar on every non-chat page", async () => {
+  it("keeps the browser rail on non-chat pages and restores the folded list", async () => {
     await render();
-    const brand = host.querySelector<HTMLButtonElement>(".rail-brand")!;
-    expect(brand.querySelector("img")?.getAttribute("src")).toMatch(/\/icon-dark\.svg$/);
+    const rail = host.querySelector(".rail");
     await click(titleButton("收起左侧栏"));
     expect(host.querySelector(".browser-shell.sidebar-folded")).not.toBeNull();
-    expect(host.querySelector(".workspace-titlebar-leading svg.lucide-panel-left-open")).not.toBeNull();
-    expect([...host.querySelectorAll(".workspace-titlebar-leading > button")].map(b => b.getAttribute("aria-label"))).toEqual(["展开左侧栏"]);
+    expect(titleButton("展开左侧栏").classList.contains("panel-anchor")).toBe(true);
     for (const page of ["任务", "技能", "设备"]) {
       await click(titleButton(page));
       expect(host.querySelector(".browser-shell.content-shell")).not.toBeNull();
-      expect(host.querySelector(".workspace-titlebar")).toBeNull();
+      expect(host.querySelector(".workspace-titlebar,.bot-panel")).toBeNull();
       const container = ["设备", "技能"].includes(page) ? ".context-sidebar" : ".main-area";
       expect(host.querySelector(container + " .workspace-page-title")?.textContent).toBe(page);
-      expect(host.querySelector(".rail-brand")).toBe(brand);
-      expect(brand.textContent).toBe("");
+      expect(host.querySelector(".rail")).toBe(rail);
     }
-    await click(brand);
-    expect(host.querySelector(".browser-shell.chat-shell .workspace-titlebar")).not.toBeNull();
+    await click(titleButton("对话"));
+    await click(titleButton("展开左侧栏"));
+    expect(host.querySelector(".chat-sidebar")).not.toBeNull();
   });
   it.each([
     ["darwin", "left", 80, true], ["linux", "left", 80, true],
     ["linux", "none", 0, false], ["win32", "right", 0, true],
   ] as const)("keeps the %s desktop rail below the titlebar (%s controls)", async (platform, controlsSide, insetLeft, immersive) => {
     bridge.desktop = {isDesktop:true,hostname:"Local",runnerStatus:async()=>({running:false,configured:false}),
-      windowChrome:{platform,immersive,controlsSide,titleBarHeight:42,insetLeft,insetRight:0,customWindowControls:platform==="win32"},
+      windowChrome:{platform,immersive,controlsSide,titleBarHeight:44,insetLeft,insetRight:0,customWindowControls:platform==="win32"},
     } as unknown as DesktopBridge;
     localStorage.setItem("skiff.language", "en");
     await render();
@@ -1349,13 +1341,13 @@ describe("workspace title bar", () => {
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
     expect(titlebar.dataset.controlsSide).toBe(controlsSide);
     expect(titlebar.style.getPropertyValue("--titlebar-inset-left")).toBe(`${insetLeft}px`);
-    expect(titlebar.parentElement?.style.getPropertyValue("--titlebar-height")).toBe(immersive ? "42px" : "");
+    expect(titlebar.parentElement?.style.getPropertyValue("--titlebar-height")).toBe(immersive ? "44px" : "");
     expect(titlebar.querySelector(".browser-chat-title")).toBeNull();
     expect(host.querySelector(".context-sidebar .sidebar-head h2")?.textContent).toBe("Chats");
     expect(host.querySelector(".context-sidebar .sidebar-head button[aria-label=\"New Pai\"]")).not.toBeNull();
     const brand = titlebar.querySelector(".workspace-brand")!;
     expect(brand.textContent).toBe("PaiCo");
-    expect(Boolean(brand.querySelector(".app-icon"))).toBe(platform==="win32");
+    expect(brand.querySelector(".app-icon")).toBeNull();
     expect(titlebar.querySelectorAll(".window-controls button")).toHaveLength(platform==="win32"?3:0);
     for (const page of ["Tasks", "Skills", "Devices"]) {
       await click(titleButton(page));
@@ -1369,37 +1361,51 @@ describe("workspace title bar", () => {
       expect(host.querySelector(".rail-brand")).toBeNull();
     }
   });
-  it.each([[767, false], [768, true]] as const)("shows desktop tabs at width %s only when wide", async (width, visible) => {
+  it.each([767,768])("centers topics in the chat only when a topic is open at width %s", async width => {
     await render(width);
     if(width<768)await click(member("艾拉"));
-    expect(Boolean(host.querySelector(".session-tabs"))).toBe(visible);
-    expect(host.querySelector(".session-select")).toBeNull();
-    if (!visible) expect(host.querySelector(".chat-heading strong")?.textContent).toBe("艾拉");
+    expect(host.querySelector(".session-tabs,.session-select")).toBeNull();
+    if(width<768)await openDrawer();
+    await click(member("开发派派"));
+    expect(host.querySelector(".chat-area .session-tabs")?.contains(tab("主会话"))).toBe(true);
   });
-  it("keeps Main and the detail toggle in the center without a new chat button and the bell above the avatar", async () => {
+  it("anchors Web toggles on the cards and keeps the bell above the avatar", async () => {
     await render();
-    const center = host.querySelector(".workspace-titlebar-center")!;
-    const panel = host.querySelector(".workspace-titlebar-panel");
-    expect(center.firstElementChild?.className).toBe("session-tabs");
-    expect(center.contains(tab("主会话"))).toBe(true);
     expect(titleButton("新建会话")).toBeNull();
-    expect(panel).toBeNull();
     expect(titleButton("通知中心").nextElementSibling).toBe(host.querySelector(".account-wrap"));
-    expect(document.querySelector(".bot-panel")).toBeNull();
+    expect(host.querySelector(".bot-panel")).toBeNull();
+    expect(titleButton("展开派派详情").classList.contains("panel-anchor")).toBe(true);
     await openDetails();
-    expect(document.querySelector(".bot-workspace > .bot-panel .tabs")).not.toBeNull();
-    expect(center.contains(titleButton("收起派派详情"))).toBe(true);
-    await click(titleButton("收起派派详情"));
-    expect(host.querySelector(".workspace-titlebar-panel")).toBeNull();
-    expect([...center.querySelectorAll(".workspace-titlebar-actions button")].map(b => b.getAttribute("aria-label"))).toEqual(["展开派派详情"]);
-    await click(titleButton("展开派派详情"));
-    expect(center.contains(tab("主会话"))).toBe(true);
-    expect(titleButton("新建会话")).toBeNull();
-    expect(center.contains(titleButton("收起派派详情"))).toBe(true);
+    expect(host.querySelector(".bot-workspace > .bot-panel .tabs")?.contains(titleButton("收起派派详情"))).toBe(true);
     await closeDetails();
-    await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
-    expect(host.querySelector(".workspace-titlebar-panel, .session-tabs, .context-sidebar")).toBeNull();
-    expect(titleButton("收起左侧栏")).toBeNull();
+    await click(titleButton("任务"));
+    expect(host.querySelector(".workspace-titlebar,.session-tabs,.context-sidebar,.panel-anchor")).toBeNull();
+  });
+  it("preserves the original topic, draft and sidebar while switching rail details", async () => {
+    await render();
+    await click(findSession("开发派派","Dev recent"));
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await typeText(input,"Keep this");
+    await click(titleButton("收起左侧栏"));
+    const panel=await openDetails();
+    const profile = host.querySelector<HTMLButtonElement>(".account-button")!;
+    await click(profile);
+    const layer=document.querySelector<HTMLDialogElement>("dialog.rail-layer[open]")!;
+    expect(layer.querySelector(".account-identity")).toBeNull();
+    const options=layer.querySelectorAll<HTMLButtonElement>(".account-options button");
+    await click(options[0]);
+    expect(layer.querySelector(".account-name-row")).toBeTruthy();
+    await click(layer.querySelector<HTMLElement>(".rail-shade")!);
+    expect(layer.open).toBe(true);
+    await click(options[1]);
+    expect(layer.querySelector(".settings-content")).toBeTruthy();
+    expect(layer.querySelector(".account-options button")).toBe(options[0]);
+    await click(layer.querySelector<HTMLButtonElement>(".rail-back")!);
+    expect(layer.isConnected).toBe(false);
+    expect(selected()).toBe("Dev recent");
+    expect(panel.isConnected && input.isConnected).toBe(true);
+    expect(input.value).toBe("Keep this");
+    expect(host.querySelector(".chat-sidebar")).toBeNull();
   });
   it.each([1440, 1199, 1000, 960, 959, 834, 768, 510, 390])("keeps the active chat mounted beside nonmodal Web details at %spx", async width => {
     await render(width);
@@ -1495,12 +1501,21 @@ describe("workspace title bar", () => {
     expect(findSession("开发派派","新会话")).toBeUndefined();
     expect(details("新会话")).toBeNull();
   });
+  it("centers the Pai without repeating identity or reserving a Main row", async()=>{
+    await render();
+    expect(host.querySelector(".chat-area > .compact-chat-heading .pai-motion")).toBeTruthy();
+    expect(host.querySelector(".session-tabs")).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.placeholder).toBe("发消息");
+    await click(member("开发派派"));
+    expect(host.querySelector(".chat-area > .session-tabs")).toBeTruthy();
+    expect(host.querySelector(".session-tab-close, .chat-inner .user-avatar, .assistant-message > .avatar")).toBeNull();
+  });
   it("keeps open topics per Pai, closes locally in visit order and never reopens on replay", async () => {
     await render();
     const titles=()=>tabs().map(t=>t.textContent);
-    const close=(name:string)=>click(tab(name).parentElement!.querySelector<HTMLButtonElement>(".session-tab-close")!);
+    const close=closeTab;
     const input=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-    expect(titles()).toEqual(["主会话"]);
+    expect(titles()).toEqual([]);
     await click(member("开发派派"));
     expect(titles()).toEqual(["主会话","Dev recent","Dev previous","Dev unread","Dev needs you"]);
     expect(tab("主会话").parentElement!.querySelector(".session-tab-close")).toBeNull();
@@ -1524,7 +1539,7 @@ describe("workspace title bar", () => {
     expect(titles()).toEqual(["主会话","Research history"]);
     await click(member("开发派派"));
     await act(async()=>{window.dispatchEvent(new StorageEvent("storage",{key:"skiff.preview.v2"}));await vi.advanceTimersByTimeAsync(150);});
-    expect(titles()).toEqual(["主会话"]);
+    expect(titles()).toEqual([]);
     await click(findSession("开发派派","Dev previous"));
     expect(input().value).toBe("Keep this");
     await click(tab("主会话"));
@@ -1532,7 +1547,7 @@ describe("workspace title bar", () => {
     await click(tab("Dev previous"));
     await act(async()=>tab("Dev previous").dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true})));
     expect(selected()).toBe("Dev main");
-    expect(document.activeElement).toBe(tab("主会话"));
+    expect(document.activeElement).toBe(host.querySelector(".chat-heading"));
   });
   it("opens from member details, removes deleted sessions and members, and independently toggles both sidebars", async () => {
     const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -1566,7 +1581,7 @@ describe("workspace title bar", () => {
     await typeText(document.querySelector<HTMLInputElement>(".member-delete-modal input")!, "我确认删除开发派派");
     await click(document.querySelector<HTMLButtonElement>(".member-delete-modal .modal-footer .danger")!);
     expect(document.querySelector("dialog[open]")?.textContent).toContain("已删除「开发派派」");
-    expect(tabs()).toHaveLength(1);
+    expect(tabs()).toHaveLength(0);
     expect(selected()).toBe("Secretary chat");
     await click(document.querySelector<HTMLButtonElement>("dialog[open] .modal-footer button")!);
     await act(async () => vi.advanceTimersByTimeAsync(120));
@@ -1638,7 +1653,7 @@ describe("workspace title bar", () => {
   it.each(["darwin", "win32"])("preserves %s window controls and a single chat toolbar at 125% zoom", async platform => {
     const windows = platform === "win32";
     bridge.desktop = {isDesktop: true, hostname: "Local", runnerStatus: async () => ({running:false,configured:false}),
-      windowChrome: {platform, immersive:true, titleBarHeight:42, controlsSide: windows ? "right" : "left",
+      windowChrome: {platform, immersive:true, titleBarHeight:44, controlsSide: windows ? "right" : "left",
         customWindowControls: windows, insetLeft: windows ? 0 : 80, insetRight:0}} as unknown as DesktopBridge;
     await render(624);
     await click(member("艾拉"));
@@ -1650,7 +1665,7 @@ describe("workspace title bar", () => {
   });
   it.each([['left', 'darwin', 80, 0], ['right', 'win32', 0, 0]] as const)("reserves the %s window-controls inset and syncs resolved theme", async (side, platform, left, right) => {
     const setTitleBarTheme = vi.fn().mockResolvedValue(undefined);
-    bridge.desktop = { isDesktop: true, hostname: "Local", runnerStatus: async () => ({running: false, configured: false}), windowChrome: {platform, immersive: true, titleBarHeight: 42, controlsSide: side, customWindowControls: platform === "win32", insetLeft: left, insetRight: right}, setTitleBarTheme } as unknown as DesktopBridge;
+    bridge.desktop = { isDesktop: true, hostname: "Local", runnerStatus: async () => ({running: false, configured: false}), windowChrome: {platform, immersive: true, titleBarHeight: 44, controlsSide: side, customWindowControls: platform === "win32", insetLeft: left, insetRight: right}, setTitleBarTheme } as unknown as DesktopBridge;
     await render();
     const titlebar = host.querySelector<HTMLElement>(".workspace-titlebar")!;
     expect(host.querySelector(".bot-workspace > .bot-panel")).not.toBeNull();
@@ -1661,24 +1676,20 @@ describe("workspace title bar", () => {
     expect(titlebar.style.getPropertyValue("--titlebar-inset-right")).toBe("");
     expect(titlebar.lastElementChild?.className).toBe("workspace-titlebar-center");
     expect(titlebar.querySelector(".workspace-titlebar-center")?.contains(titleButton("收起派派详情"))).toBe(true);
-    expect(titlebar.querySelector(".workspace-titlebar-center")?.contains(tab("主会话"))).toBe(true);
+    expect(titlebar.querySelector(".session-tabs")).toBeNull();
     expect(titleButton("新建会话")).toBeNull();
     await click(titleButton("收起派派详情"));
     expect(titlebar.lastElementChild?.className).toBe("workspace-titlebar-center");
     expect(titlebar.lastElementChild?.contains(titleButton("展开派派详情"))).toBe(true);
-    expect(titlebar.lastElementChild?.contains(tab("主会话"))).toBe(true);
+    expect(titlebar.querySelector(".session-tabs")).toBeNull();
     expect(titleButton("新建会话")).toBeNull();
     expect(titlebar.style.getPropertyValue("--titlebar-inset-right")).toBe("");
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("dark");
-    if (platform === "win32") expect(titlebar.querySelector(".workspace-brand img")?.getAttribute("src")).toBe("/icon-dark.svg");
     await act(async () => { systemLight = true; themeListeners.forEach(fn => fn()); });
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("light");
-    if (platform === "win32") expect(titlebar.querySelector(".workspace-brand img")?.getAttribute("src")).toBe("/icon-light.svg");
     await click(host.querySelector<HTMLButtonElement>('.account-button')!);
-    const menu = document.querySelector<HTMLElement>('.popover[aria-label="用户菜单"]')!;
-    expect(menu.querySelector(".account-identity strong")?.textContent).toBe("开发派派");
-    expect(menu.querySelector(".account-identity small")?.textContent).toBe("preview@skiff.local");
-    expect(menu.querySelector(".menu-divider")).toBeTruthy();
+    const menu = document.querySelector<HTMLElement>("dialog.rail-layer[open]")!;
+    expect(menu.querySelector(".account-identity")).toBeNull();
     expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","设置","退出登录"]);
     expect(menu.querySelector(".pai-engine-header, .cloud-storage")).toBeNull();
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
@@ -1698,7 +1709,7 @@ describe("workspace title bar", () => {
     for (const selector of ["bot-panel"]) {
       const rules = css.match(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`))?.[1];
       expect(rules).toContain("width: var(--bot-panel-width)");
-      if(selector==="bot-panel")expect(rules).toContain("border-left: 1px solid var(--line)");
+      expect(rules).not.toContain("border-left");
     }
     expect(css).toContain("-webkit-app-region: no-drag");
     expect(css).toContain("--status-running: #ffbf37");
@@ -1717,37 +1728,13 @@ describe("workspace title bar", () => {
     expect(css.match(/\.all-session-row > \.session-row\s*\{([^}]+)\}/)?.[1]).toContain("padding: 8px 6px 8px 10px;");
     expect(css.match(/\.all-session-row > \.session-row\s*\{([^}]+)\}/)?.[1]).toContain("gap: 10px;");
   });
-  it("keeps the rail dimensions consistent and only spans the viewport in browser mode", () => {
+  it("keeps the rail dimensions consistent across desktop platforms", () => {
     const css = readFileSync(stylesPath, "utf8");
-    expect(css).toContain("--rail-width: 48px;");
+    expect(css).toContain("--rail-width: 60px;");
+    expect(css).toContain("--titlebar-height: 44px;");
     expect(css).toContain("grid-template-columns: var(--rail-width) var(--sidebar-width) minmax(0, 1fr);");
     expect(css).toContain("grid-template-columns: var(--rail-width) minmax(0, 1fr);");
-    expect(css).toContain("--titlebar-leading-width: calc(var(--rail-width) + var(--sidebar-width));");
-    const rail = css.match(/\.rail\s*\{([^}]+)\}/)?.[1];
-    expect(rail).toContain("padding: 8px 0;");
-    expect(rail).toContain("align-items: center;");
-    expect(rail).not.toContain("border-right");
-    for (const selector of ["rail-button", "account-button"]) {
-      const rules = css.match(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`))?.[1];
-      expect(rules).toContain("width: 32px;");
-      expect(rules).toContain("height: 32px;");
-    }
-    expect(css.match(/\.account-wrap\s*\{([^}]+)\}/)?.[1]).not.toContain("padding:");
-    const active = css.match(/\.rail-button\.active\s*\{([^}]+)\}/)?.[1];
-    expect(active).toContain("background: var(--rail-active-bg);");
-    expect(active).not.toContain("border-left");
     expect(css).not.toMatch(/\.rail-button\.active::?before/);
-    const browserRail = css.match(/\.browser-shell > \.rail\s*\{([^}]+)\}/)?.[1];
-    expect(browserRail).toContain("grid-column: 1;");
-    expect(browserRail).toContain("grid-row: 1 / -1;");
-    expect(browserRail).toContain("box-shadow: 1px 0 0 var(--line);");
-    expect(css.match(/\.rail-brand\s*\{([^}]+)\}/)?.[1]).toContain("height: 42px;");
-    expect(css).toContain(".browser-shell > .workspace-titlebar { grid-column: 2 / -1; grid-row: 1; }");
-    expect(css).toContain(".browser-shell.content-shell { grid-template-rows: minmax(0, 1fr); }");
-    const browserContent = css.match(/\.browser-shell\.content-shell > :is\(\.main-area,\.context-sidebar\)\s*\{([^}]+)\}/)?.[1];
-    expect(browserContent).toContain("border-top: 0;");
-    expect(browserContent).toContain("border-left: 0;");
-    expect(browserContent).toContain("border-top-left-radius: 0;");
   });
 });
 
@@ -1850,7 +1837,7 @@ describe("session close and history", () => {
     expect(input().value).toBe("Topic draft");
     expect(findSession("开发派派","Dev recent")).toBeTruthy();
     await reload();
-    expect(tabs()).toHaveLength(1);
+    expect(tabs()).toHaveLength(0);
     expect(selected()).toBe("Secretary chat");
   });
   it.each([
@@ -1877,7 +1864,7 @@ describe("session close and history", () => {
     await openHistory();
     await click(history(title));
     expect(tab(title)).toBeTruthy();
-    expect(tab(title).parentElement?.querySelector(".session-tab-close")).toBeTruthy();
+    expect(tab(title).getAttribute("aria-keyshortcuts")).toContain("Delete");
     await click(tab("主会话"));
     expect(tab(title)).toBeTruthy();
     expect(history(title)).not.toBeNull();
@@ -2713,6 +2700,8 @@ describe("global notifications and async member deletion", () => {
       expect(bell().querySelector(".notification-dot")).not.toBeNull();
       expect(bell().nextElementSibling).toBe(host.querySelector(".account-wrap"));
       await click(bell());
+      expect(action("重试")).toBeUndefined();
+      await click(center().querySelector<HTMLButtonElement>(".notification-item")!);
       expect(center().textContent).toContain("仍有任务在执行。");
       expect(center().textContent).toContain("尝试 1 次");
       await click(action("重试"));
@@ -2746,10 +2735,10 @@ describe("global notifications and async member deletion", () => {
       expect(status()?.textContent).toContain("完成清理");
       await act(async () => vi.advanceTimersByTimeAsync(3300));
       expect(status()).toBeNull();
-      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"})));
+      await act(async () => center().dispatchEvent(new Event("cancel")));
       expect(center()).toBeNull();
       await click(bell());
-      await act(async () => document.querySelector(".chat-area")!.dispatchEvent(new Event("pointerdown",{bubbles:true})));
+      await click(center().querySelector<HTMLElement>(".rail-shade")!);
       expect(center()).toBeNull();
       await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
       expect(bell()).toBeTruthy();
@@ -2790,6 +2779,7 @@ describe("global notifications and async member deletion", () => {
     expect(status()?.textContent).toContain("发送成功");await click(status()!.querySelector("button")!);expect(status()).toBeNull();
     await event("notification.created",{...notification,id:"transfer-failure",kind:"transfer.failed",retry_action:"",resource_type:"transfer",resource_id:"file-3"});
     expect(bell().querySelector(".notification-dot")).not.toBeNull();await click(bell());
+    await click(center().querySelector<HTMLButtonElement>(".notification-item")!);
     expect(action("重试")).toBeUndefined();expect(action("忽略")).toBeTruthy();
   });
   it("removes a Pai from active navigation when another client deletes it",async()=>{
@@ -2832,7 +2822,7 @@ describe("global notifications and async member deletion", () => {
     expect(findSession("开发派派","老会话")).toBeUndefined();
     await click(tab("主会话"));
     expect(tab("老会话")).toBeTruthy();
-    await click(tab("老会话").parentElement!.querySelector<HTMLButtonElement>(".session-tab-close")!);
+    await closeTab("老会话");
     expect(tab("老会话")).toBeUndefined();
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开话题 老会话"]')!);
     expect(tab("老会话")).toBeTruthy();
@@ -2847,7 +2837,7 @@ describe("custom window controls", () => {
     let maximizeChanged: (value:boolean)=>void = () => {};
     const minimizeWindow = vi.fn(async()=>{}), toggleMaximizeWindow = vi.fn(async()=>true), closeWindow = vi.fn(async()=>{});
     const unlisten = vi.fn();
-    bridge.desktop = {isDesktop:true,hostname:"Mock",runnerStatus:async()=>({running:false,configured:false}),windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:42,customWindowControls:true,insetLeft:0,insetRight:0}, minimizeWindow,toggleMaximizeWindow,closeWindow,isWindowMaximized:async()=>false,onWindowMaximizedChanged:(listener:(value:boolean)=>void)=>{maximizeChanged=listener;return unlisten;}} as unknown as DesktopBridge;
+    bridge.desktop = {isDesktop:true,hostname:"Mock",runnerStatus:async()=>({running:false,configured:false}),windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:44,customWindowControls:true,insetLeft:0,insetRight:0}, minimizeWindow,toggleMaximizeWindow,closeWindow,isWindowMaximized:async()=>false,onWindowMaximizedChanged:(listener:(value:boolean)=>void)=>{maximizeChanged=listener;return unlisten;}} as unknown as DesktopBridge;
     await render();
     const controls = () => host.querySelector(".window-controls")!;
     expect([...controls().querySelectorAll("button")].map(b=>b.getAttribute("aria-label"))).toEqual(["最小化","最大化","关闭窗口"]);
@@ -2871,7 +2861,7 @@ describe("custom window controls", () => {
     expect(controls().parentElement).toBe(host.querySelector(".workspace-titlebar-center .workspace-titlebar-actions"));
     act(()=>root.unmount()); expect(unlisten).toHaveBeenCalled();
     root=createRoot(host);
-    bridge.desktop={...bridge.desktop,windowChrome:{platform:"darwin",immersive:true,controlsSide:"left",titleBarHeight:42,customWindowControls:false,insetLeft:80,insetRight:0}} as DesktopBridge;
+    bridge.desktop={...bridge.desktop,windowChrome:{platform:"darwin",immersive:true,controlsSide:"left",titleBarHeight:44,customWindowControls:false,insetLeft:80,insetRight:0}} as DesktopBridge;
     await render();
     expect(controls()).toBeNull();
     act(()=>root.unmount()); root=createRoot(host); bridge.desktop=undefined; await render();
@@ -3191,7 +3181,7 @@ it("opens the embedded account center in preview without navigating or signing o
   const dialog=document.querySelector<HTMLDialogElement>(".account-center-modal")!;
   expect(dialog.open).toBe(true);expect(dialog.textContent).toContain("昵称 · 点击修改");
   expect(dialog.textContent).toContain("个人访问令牌");
-  await click(dialog.querySelector<HTMLButtonElement>(".modal-title .icon-button")!);
+  await click(dialog.querySelector<HTMLButtonElement>(".rail-back")!);
   expect(document.querySelector(".account-center-modal")).toBeNull();
   expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
   expect(external).not.toHaveBeenCalled();
@@ -3240,8 +3230,8 @@ it("uses the system for favicon and the effective app theme for branding, with n
   localStorage.setItem("skiff.appIconVariant.v2","light");
   localStorage.setItem("skiff.appIconVariant","dark");
   await render();
-  const assertIcons=(system: "light" | "dark", app = system)=>{
-    expect(host.querySelector(".rail-brand img")?.getAttribute("src")).toBe(`/icon-${app}.svg`);
+  const assertIcons=(system: "light" | "dark", app = "system")=>{
+    expect(document.documentElement.dataset.theme).toBe(app);
     expect(document.querySelector("link[data-app-favicon]")?.getAttribute("href")).toBe(`/icon-${system}.svg`);
   };
   const setSystem=async(light:boolean)=>act(async()=>{systemLight=light;themeListeners.forEach(fn=>fn());});
@@ -3261,7 +3251,7 @@ it("uses the system for favicon and the effective app theme for branding, with n
   await selectTheme("dark");
   assertIcons("light","dark");
   await setSystem(false);
-  assertIcons("dark");
+  assertIcons("dark","dark");
   await selectTheme("light");
   assertIcons("dark","light");
   const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
@@ -3643,8 +3633,8 @@ it("localizes only the default protected member, without renaming it or changing
   expect(heading()).toBe("Ella");
   expect(member("Ella").querySelector(":scope > svg")).toBeNull();
   expect(ownList("Ella")).toBeNull();
-  expect(host.querySelector(".workspace-titlebar-leading h2")?.textContent).toBe("Chats");
-  expect(host.querySelector(".context-sidebar .sidebar-head")).toBeNull();
+  expect(host.querySelector(".chat-sidebar .sidebar-head h2")?.textContent).toBe("Chats");
+  expect(host.querySelectorAll(".context-sidebar .sidebar-head")).toHaveLength(1);
   const panel=await openDetails("en");
   expect([...panel.querySelectorAll(".tabs button[aria-pressed]")].map(b=>b.textContent)).toEqual(["Info","Topics"]);
   expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe("Ella");
@@ -3666,7 +3656,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   const userMessage=()=>({message_id:"live-user",role:"user" as const,turn_id:turn,content:"从另一个端发来的问题",created_at:at()});
   const finalMessage=()=>({message_id:"live-assistant",role:"assistant" as const,turn_id:turn,content:"第一段第二段",created_at:at()});
   const bubbles=()=>host.querySelectorAll(".assistant-message[data-live-stream=true]");
-  const elapsed=()=>host.querySelector(".message-author .thinking-time")?.textContent || "";
+  const elapsed=()=>host.querySelector(".stream-thinking .thinking-time")?.textContent || "";
   const tick=(ms:number)=>act(async()=>vi.advanceTimersByTimeAsync(ms));
   const compaction=()=>({message_id:"m1",role:"system",status:"sent",content:"",created_at:at(),
     context_compaction:{summarized_messages:18}} as const);
@@ -3862,7 +3852,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(bubbles()).toHaveLength(1);
     const waiting = bubbles()[0];
     expect(waiting.querySelectorAll(".stream-thinking i")).toHaveLength(3);
-    expect(waiting.querySelector(".avatar")).toBeTruthy();
+    expect(waiting.querySelector(".avatar")).toBeNull();
     expect(host.querySelector(".session-runtime")).toBeNull();
     expect(host.querySelector(".stop-response")?.getAttribute("aria-label")).toBe(lang==="zh"?"停止回复":"Stop response");
     await tick(3000);
@@ -3871,9 +3861,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(elapsed()).toBe("");
     const bubble=bubbles()[0];
     expect(bubble).toBe(waiting);
-    const author=bubble.querySelector(".message-author")!;
-    expect(author.textContent).toBe(name);
-    expect(author.childElementCount).toBe(0);
+    expect(bubble.querySelector(".message-author")).toBeNull();
+    expect(heading()).toBe(name);
     expect(bubble.querySelector(".stream-thinking")).toBeNull();
     expect(bubble.querySelector(".markdown")?.textContent).toBe("First token");
     expect(bubble.querySelector("p > .stream-cursor")).toBeTruthy();
@@ -3885,8 +3874,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(host.querySelector(".stream-thinking")).toBeNull();
     await f.sendEvent(event("end",4,{status:"canceled"}));
     expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
-    expect(author.textContent).toBe(name);
-    expect(author.childElementCount).toBe(0);
+    expect(bubble.querySelector(".message-author")).toBeNull();
+    expect(heading()).toBe(name);
   });
   it("restores a mid-generation prefix on ready and immediately hands off to durable rows before the final response",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
@@ -5062,7 +5051,7 @@ describe("unused chat drafts",()=>{
    const first=selected();
    await typeText(input(),text);
    expect(member("艾拉").textContent).not.toContain("草稿");
-   expect(tab("主会话").getAttribute("aria-selected")).toBe("true");
+   expect(tab("主会话")).toBeUndefined();
    expect(tab("草稿")).toBeUndefined();
    await click(findSession("开发派派","Dev recent"));
    expect(temporary()).toHaveLength(0);
@@ -5494,7 +5483,7 @@ describe("unused chat drafts",()=>{
    await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("退出登录"))!);
    const login=[...host.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="进入预览")!;
    await click(login);await click(main());
-   expect(tab("主会话").getAttribute("aria-selected")).toBe("true");expect(input().value).toBe("");
+   expect(tab("主会话")).toBeUndefined();expect(input().value).toBe("");
  });
 });
 
@@ -5505,7 +5494,7 @@ it("invalidates the member's in-memory chat draft on deletion and all draft text
  await render();await typeText(input(),"private text in a durable chat");await click(member("研究员"));const removed=selected();await typeText(input(),"deleted member text");
  const closeResearch=async()=>{
    expect(tab("Research history")).toBeTruthy();
-   await click(host.querySelector<HTMLButtonElement>(".session-tab-close")!);
+   await closeTab("Research history");
    expect(tab("Research history")).toBeUndefined();
  };
  await closeResearch();

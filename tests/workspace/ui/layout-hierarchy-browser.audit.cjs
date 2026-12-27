@@ -45,9 +45,9 @@ async function audit(page,platform,theme,lang,width,height) {
       return {top:box.y,height:box.height,centers,merged:!!el.closest(".workspace-titlebar"),overflow:el.scrollWidth-el.clientWidth};
     });
     result.headers[name]=data;
-    assert.equal(data.top,platform==="chrome" ? 0 : 43); // 42px window bar + 1px content border
-    assert.equal(data.height,42);
-    assert.ok(data.centers.length && data.centers.every(y=>y===data.top+21),JSON.stringify(data));
+    assert.equal(data.top,platform==="chrome" ? 16 : 44);
+    assert.equal(data.height,platform==="chrome" ? 62 : 56);
+    assert.ok(data.centers.length && data.centers.every(y=>y===data.top+data.height/2),JSON.stringify(data));
     assert.equal(data.merged,false);
     assert.equal(data.overflow,0);
     assert.equal(await loc(".workspace-titlebar").count(),Number(platform!=="chrome"));
@@ -58,7 +58,7 @@ async function audit(page,platform,theme,lang,width,height) {
       localStorage.setItem("skiff.theme",theme);
       if(platform==="windows") window.skiffDesktop={
         isDesktop:true,hostname:"Fixture",
-        windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:42,insetLeft:0,insetRight:0,customWindowControls:true},
+        windowChrome:{platform:"win32",immersive:true,controlsSide:"right",titleBarHeight:44,insetLeft:0,insetRight:0,customWindowControls:true},
         serverSettings:async()=>({baseUrl:location.origin,clientId:"layout",proxyMode:"direct",proxyUrl:""}),
         runnerStatus:async()=>({running:false,configured:false}),setTitleBarTheme:async()=>{},isWindowMaximized:async()=>false,
       };

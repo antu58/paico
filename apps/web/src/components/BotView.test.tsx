@@ -86,8 +86,8 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   for (const id of ["pure", "whitespace"]) {
     const element = row(id);
     expect(element.querySelector(".markdown")).toBeNull();
-    expect(element.querySelector(".message-author")?.textContent).toBe(bot.name);
-    expect(element.querySelector(':scope > .avatar-size-36[data-variant="circle"]')).not.toBeNull();
+    expect(element.getAttribute("aria-label")).toBe(bot.name);
+    expect(element.querySelector(".message-author, :scope > .avatar")).toBeNull();
     expect(element.querySelector(".handoff-card")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
     expect(element.querySelector(".handoff-card + .message-time > time")).not.toBeNull();
@@ -98,7 +98,7 @@ it("attributes pure worker cards to the current Pai, renders mixed historical me
   expect(row("attached").querySelector(".message-attachments + .message-time > time")).not.toBeNull();
   expect(row("question").querySelector(".question-card + .message-time > time")).not.toBeNull();
   expect(row("collaboration").querySelector(".collaboration-card + .message-time > time")).not.toBeNull();
-  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .avatar + .message-content .worker-card + .message-time > time")).toHaveLength(1);
+  expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .message-content .worker-card + .message-time > time")).toHaveLength(1);
   for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
     const times = row(id).querySelectorAll("time");
     expect(times).toHaveLength(1);
@@ -158,7 +158,7 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
   expect(host.textContent).toContain("回看原对话");
   expect(host.textContent).toContain("Done");
   expect(host.textContent).not.toContain("compat");
-  if(phone) expect(host.querySelector(".chat-heading strong")?.textContent).toBe(bot.name);
+  expect(host.querySelector(".chat-heading strong")?.textContent).toBe(bot.name);
   scroll.scrollTop=40;
   await act(async()=>scroll.dispatchEvent(new Event("scroll")));
   await render(main);

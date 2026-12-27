@@ -15,9 +15,79 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
+internal fun defaultEllaPhoto() = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
+    .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(SoftAvatarCatalog.ELLA_ID) }
+
 class ThinkingTimeUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun headerMotion() {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        val fixture = PreviewEndpoint(false)
+        var worker = false
+        val original = defaultEllaPhoto()
+        check(original.startsWith("jelly:"))
+        var avatar = original
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?) =
+                fixture.request(path, method, body).also { result ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        result.asJsonObject.rows("bots").first { it.str("id") == "secretary" }.addProperty("avatar", avatar)
+                        val main = Conversation("main", "secretary", isMain = true, beforeCursor = "",
+                            messages = listOf(Message("user", "核对清单", "request"), Message("assistant", "清单已更新。", "reply")))
+                        val other = Conversation("other", "secretary", "会议记录", beforeCursor = "",
+                            runtimeActivity = RuntimeActivity(worker, false, if (worker) 1 else 0, 0, 0, 0))
+                        result.asJsonObject.add("sessions", gson.toJsonTree(listOf(main.wire(), other.wire())))
+                    }
+                }
+        }
+        compose.setContent { LinearTheme(false) { AuthStateContent(model) } }
+        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("secretary", "main") }
+        fun await(clip: String, shot: String = clip) {
+            compose.waitUntil(6_000) { compose.onAllNodesWithTag("pai-motion-$clip").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("pai-motion-$clip").assertIsDisplayed()
+            captureUxScreenshot("motion-$shot")
+        }
+        compose.onNodeWithTag("pai-header").assertIsDisplayed()
+        fun idle(phase: String) {
+            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
+            assertEquals(original, model.workspace.secretary?.avatarId)
+            compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
+            captureUxScreenshot("motion-$phase")
+        }
+        idle("before")
+        compose.runOnIdle { worker = true; model.refresh() }
+        await("Work", "active")
+        compose.runOnIdle { worker = false; model.refresh() }
+        idle("after")
+        compose.mainClock.advanceTimeBy(60_100)
+        await("Nap")
+        compose.runOnIdle {
+            model.receiveLiveStream(WorkspaceEvent("1", "chat.stream.start", "other",
+                json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 0)))
+        }
+        compose.onNodeWithTag("pai-motion-Nap").assertDoesNotExist()
+        await("Ponder")
+        val node = compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id
+        compose.runOnIdle { model.openChat("secretary", "other") }
+        assertEquals(node, compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id)
+        compose.runOnIdle { worker = true; model.refresh() }
+        await("Work")
+        compose.runOnIdle { model.setActive(false) }
+        compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
+        compose.runOnIdle {
+            avatar = "mascot:lion"
+            model.setActive(true)
+            model.refresh()
+        }
+        compose.waitUntil(6_000) { model.workspaceBots.first { it.id == "secretary" }.avatarId == "mascot:lion" }
+        compose.onNodeWithTag("pai-header").assertIsDisplayed()
+        compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
+        captureUxScreenshot("motion-custom")
+    }
 
     @Test fun waitingForReply() {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
@@ -32,10 +102,16 @@ class ThinkingTimeUiTest {
                     if (path.substringBefore('?') == "/api/v1/workspace") {
                         if (scale > 1f) response.asJsonObject.rows("bots").first { it.str("id") == "secretary" }
                             .addProperty("name", longName)
+                        response.asJsonObject.getAsJsonArray("sessions").add(
+                            Conversation("main", "secretary", isMain = true, beforeCursor = "").wire())
                         val ask = Message("user", "帮我整理一下会议记录。", "ask", turnId = "turn")
                         response.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }.apply {
                             addProperty("bot_id", "secretary")
                             addProperty("connector_kind", "")
+                            addProperty("connector_id", "")
+                            addProperty("external_chat_id", "")
+                            addProperty("is_main", false)
+                            addProperty("topic_status", "active")
                             addProperty("title", "会议记录")
                             addProperty("active_turn_id", "turn")
                             addProperty("status", "running")
@@ -73,6 +149,8 @@ class ThinkingTimeUiTest {
         }
         val dots = compose.onNodeWithTag("chat-thinking", useUnmergedTree = true)
         val timer = compose.onNodeWithTag("chat-thinking-time", useUnmergedTree = true)
+        compose.onNodeWithTag("session-tab-main").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
         stream("start", 0)
         val before = dots.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         timer.assertDoesNotExist()

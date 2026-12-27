@@ -267,7 +267,7 @@ struct WorkspaceList: View {
             listContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background((embeddedSidebar && area != .bots ? SkiffTheme.sidebar : area == .nodes ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
+        .background((embeddedSidebar ? Color.clear : area == .nodes ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         .navigationTitle(embeddedSidebar ? "" : area.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -423,6 +423,7 @@ struct WorkspaceList: View {
         let short = state.recentTopics(bot.id)
         let deleting = state.deletingBotIDs.contains(bot.id)
         let selected = main != nil && selectedSession == main?.id
+        let selection = embeddedSidebar ? SkiffTheme.tabletListSelection : SkiffTheme.hover
         let name = bot.displayName(chinese: p.chinese)
         let status = main.map { SidebarSessionStatus.resolve($0, collaborations: w.collaborations) }
         return VStack(alignment: .leading, spacing: 2) {
@@ -438,7 +439,7 @@ struct WorkspaceList: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(minHeight: 48)
-                .background(selected ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(selected ? selection : Color.clear, in: RoundedRectangle(cornerRadius: embeddedSidebar ? 7 : 10, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -452,7 +453,7 @@ struct WorkspaceList: View {
                 let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
                 target(bot.id, conversation: c.id) {
                     SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
-                        .background(isSelected ? SkiffTheme.selectionBg : Color.clear,
+                        .background(isSelected ? selection : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -502,6 +503,7 @@ struct WorkspaceList: View {
     @ViewBuilder private func target<Label: View>(_ id: String, conversation: String? = nil, @ViewBuilder label: () -> Label) -> some View {
         if let select {
             Button { select(id, conversation) } label: { label() }
+                .hoverEffect(.highlight, isEnabled: embeddedSidebar)
         } else {
             NavigationLink(value: Destination(id: id, conversation: conversation)) { label() }
         }
@@ -1242,7 +1244,7 @@ struct TaskListView: View {
     }
 }
 
-enum AvatarVariant { case transparent, circle, message }
+enum AvatarVariant { case transparent, circle }
 
 struct MemberAvatar: View {
     @EnvironmentObject private var state: AppState
@@ -1293,7 +1295,7 @@ struct RowInfo: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(minHeight: 44)
-        .background(selected ? SkiffTheme.selectionBg : Color.clear,
+        .background(selected ? SkiffTheme.tabletListSelection : Color.clear,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -1313,7 +1315,6 @@ struct BotAvatar: View {
         let scale: CGFloat = switch variant {
         case .transparent: SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID)
         case .circle: 0.86
-        case .message: 1
         }
         Group {
             if let image = photo ?? SoftAvatarCatalog.shared.flatImage(id, highResolution: size * displayScale > 256) ?? SoftAvatarCatalog.shared.flatImage(SoftAvatarCatalog.defaultID) {
@@ -1360,10 +1361,11 @@ struct SidebarSessionLabel: View {
 
     var body: some View {
         HStack(spacing: SidebarGeometry.gap) {
-            Text("#").font(.body).foregroundStyle(SkiffTheme.weak)
+            Text("#").font(.body.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
             Text(conversation.displayTitle(chinese: p.chinese))
-                .font(.subheadline.weight(selected || conversation.unread ? .medium : .regular))
+                .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
                 .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -1460,5 +1462,60 @@ struct WorkspaceDetail: View {
         .navigationTitle(area.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .background(SkiffTheme.canvas.ignoresSafeArea())
+    }
+}
+
+struct ChatPortrait: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let bot: Bot
+    var paused = false
+    var size: CGFloat = 48
+
+    var body: some View {
+        let enabled = phase == .active && !paused && !reduced && !lowPower && bot.hasHeaderMotion &&
+            state.paiPresence(bot)?.offline != true
+        let motion = enabled ? state.headerMotion(for: bot.id) : nil
+        ChatPortraitPlayback(bot: bot, size: size, motion: motion)
+            .id(motion).id(bot.id).id(state.workspace.account?.user_id).id(state.draftGeneration)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(bot.displayName(chinese: p.chinese))
+            .accessibilityValue(state.paiStatusLabel(bot))
+            .accessibilityIdentifier("skiff-chat-portrait")
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+    }
+}
+
+private struct ChatPortraitPlayback: View {
+    let bot: Bot
+    let size: CGFloat
+    let motion: HeaderMotion?
+    @State private var frame: CGImage?
+
+    var body: some View {
+        Group {
+            if let frame {
+                Image(decorative: frame, scale: 1).resizable().scaledToFit()
+            } else {
+                MemberAvatar(bot: bot, size: size)
+            }
+        }
+        .frame(width: size * 1.5, height: size)
+        .task {
+            guard let motion else { return }
+            repeat {
+                if motion == .idle {
+                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                }
+                guard let decoder = HeaderFrames(motion) else { return }
+                await decoder.play { frame = $0 }
+                frame = nil
+            } while motion == .idle && !Task.isCancelled
+        }
     }
 }

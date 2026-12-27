@@ -48,7 +48,7 @@
 
 ### 派派头像
 
-构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，加载失败时关闭编辑器并提示重试，保留原头像。列表和消息只显示本地静态图或已保存的照片。
+构建时 Gradle 自动把 [共享编辑器](../../../packages/jelly-avatar/editor.html) 打入 APK。编辑器使用系统 WebView 离线渲染，加载失败时关闭编辑器并提示重试，保留原头像。列表只显示本地静态图或已保存的照片。聊天正文省略重复头像，顶栏仅为原版艾拉按当前派派的全部会话状态播放动画。自定义头像、离线、低内存、省电或关闭动画时保留静态形象。
 
 用 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.JellyPhotoTest --tests com.paico.mobile.SoftAvatarCatalogTest --tests com.paico.mobile.HostClientTest` 检查照片边界、旧 ID 与新建派派请求。按下面的截图步骤，选 `MemberProfileUiTest#jellyPhotoRequiresConfirmationAndCanRetryOrRestore` 验证实拍、重试、取消、重开和渲染失败回退；手机竖屏选 `MemberProfileUiTest#rotateAvatarEditor` 检查横竖屏切换时的布局、视角和饰品；选 `HostFlowUiTest#firstAvatarIsDraftUntilCreation` 验证提交前仅保存草稿。两项均使用隔离测试数据。
 
@@ -74,7 +74,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 验证账号后直接进入工作台，设备注册、状态检查和首次同步在后台进行。首次教学可随时点「暂不」，之后可在「设备 → 添加设备」查看接入方法，或点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
 
-按上面的隔离截图步骤在手机和平板分别运行 `TopicsUiTest#navigation` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对侧栏主会话和话题状态、固定主标签、横滑、关闭重开、阅读位置与草稿，另用 `TopicsUiTest#mainAndTopics` 核对拆分、归档与恢复。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认个人头像未变，英文长名保留离线标签。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
+按上面的隔离截图步骤在手机和平板分别运行 `TopicsUiTest#navigation` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对侧栏主会话和话题状态、固定主标签、横滑、关闭重开、阅读位置与草稿，另用 `TopicsUiTest#mainAndTopics` 核对拆分、归档与恢复。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认聊天正文不重复头像，英文长名保留离线标签。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 
@@ -111,6 +111,8 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${OUT##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。
 
+- `railOverlay` 核对平板通知和我的两级菜单，以及返回原话题后草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
+- 用 `ThinkingTimeUiTest#headerMotion` 在开启动画的设备上检查跨话题打断打盹、切换时保持播放、工作优先、后台停止和带饰品头像静态回退。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest` 检查跨账号和派派隔离。
 - `adaptiveChatWindow` 验证长标题、热区、横滚、切换、关闭与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
 - `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
 - `hiddenTabLifecycleAndProtectedHistoryDeletion` 验证长按后台标签、取消和确认、从历史恢复及删除保护。纯逻辑用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTabsTest`。

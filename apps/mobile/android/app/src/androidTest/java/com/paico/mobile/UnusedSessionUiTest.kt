@@ -338,6 +338,7 @@ class UnusedSessionUiTest {
         }
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
         if (wide) {
+            compose.onNodeWithTag("session-tab-${first.conversation}").performTouchInput { longClick() }
             compose.onNodeWithTag("session-tab-close-${first.conversation}").performClick()
             compose.onNodeWithText("Close conversation?").assertDoesNotExist()
             compose.onNodeWithTag("chat-composer").assertDoesNotExist()

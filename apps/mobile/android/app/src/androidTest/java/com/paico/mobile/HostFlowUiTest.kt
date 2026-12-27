@@ -12,7 +12,6 @@ import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
@@ -1392,10 +1391,10 @@ class HostFlowUiTest {
             return center.blue - center.red > 0.2f
         }
         val owner = compose.onNodeWithTag("chat-avatar-default", useUnmergedTree = true)
-        val original = owner.captureToImage().asAndroidBitmap()
+        owner.assertDoesNotExist()
         compose.openChatMemberDetails("详情")
         val info = compose.onNodeWithText("信息")
-        val history = compose.onNodeWithText("会话记录")
+        val history = compose.onNodeWithText("话题")
         info.assertIsSelected().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithText("所属设备").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
@@ -1418,7 +1417,7 @@ class HostFlowUiTest {
         badge.assertDoesNotExist()
         compose.onAllNodes(hasStateDescription("离线"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         capture("welcome-offline")
-        assertEquals(true, original.sameAs(owner.captureToImage().asAndroidBitmap()))
+        owner.assertDoesNotExist()
         setOffline(false)
         capture("welcome-restored")
         compose.openChatMemberDetails("详情")
@@ -1449,7 +1448,7 @@ class HostFlowUiTest {
         compose.onNodeWithText("Device").assertIsDisplayed()
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
         capture("info-dark")
-        compose.onNodeWithText("Chat history").performClick().assertIsSelected()
+        compose.onNodeWithText("Topics").performClick().assertIsSelected()
         capture("history-dark")
         compose.onNode(hasTestTag("conversation-row-$session") and detail).performClick()
         if (InstrumentationRegistry.getArguments().getString("viewport") == "tablet") compose.closeChatMemberDetails()

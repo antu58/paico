@@ -153,29 +153,11 @@ internal fun NotificationBell(model: AppModel) {
                     Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)
                         .size(7.dp).clip(CircleShape)
                         .background(linear.unreadDot)
-                        .border(1.dp, linear.tabletShell, CircleShape)
+                        .border(1.dp, linear.canvas, CircleShape)
                         .testTag("notification-pending-dot")
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun NotificationSheet(model: AppModel) {
-    ModalBottomSheet(
-        onDismissRequest = { model.notificationOpen = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = linear.floating,
-        tonalElevation = 0.dp,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
-    ) {
-        ToastDialogHost()
-        LinearSheetTopBar(model, model.t("通知", "Notifications"), "notification-top-bar") {
-            model.notificationOpen = false
-        }
-        ErrorBanner(model)
-        NotificationList(model, Modifier.fillMaxWidth().heightIn(max = 540.dp))
     }
 }
 
@@ -199,29 +181,34 @@ internal fun NotificationList(model: AppModel, modifier: Modifier) {
                     shape = LinearTokens.md, border = linearBorder, color = linear.panel, tonalElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(row.title(model.display.english()), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
-                        Text(row.message(model.display.english()), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                        val time = runCatching {
-                            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                                .withZone(ZoneId.systemDefault()).format(Instant.parse(row.updatedAt))
-                        }.getOrDefault(row.updatedAt)
-                        Text(time, style = MaterialTheme.typography.labelSmall, color = linear.weak)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
-                            LinearTextButton(
-                                onClick = { model.dismissNotification(row.id) }, enabled = !model.busy,
-                                modifier = Modifier.testTag("notification-dismiss-${row.id}")
-                            ) { Text(model.t("忽略", "Dismiss")) }
-                            if (row.canRetry) LinearSecondaryButton(
-                                onClick = { model.retryNotification(row.id) },
-                                enabled = !model.busy && row.id !in model.retryingNotifications,
-                                modifier = Modifier.height(48.dp).testTag("notification-retry-${row.id}"),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                            ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelMedium) }
-                        }
-                    }
+                    NotificationBody(model, row)
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun NotificationBody(model: AppModel, row: UserNotification) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(row.title(model.display.english()), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = linear.ink)
+        Text(row.message(model.display.english()), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+        val time = runCatching {
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .withZone(ZoneId.systemDefault()).format(Instant.parse(row.updatedAt))
+        }.getOrDefault(row.updatedAt)
+        Text(time, style = MaterialTheme.typography.labelSmall, color = linear.weak)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+            LinearTextButton(
+                onClick = { model.dismissNotification(row.id) }, enabled = !model.busy,
+                modifier = Modifier.testTag("notification-dismiss-${row.id}")
+            ) { Text(model.t("忽略", "Dismiss")) }
+            if (row.canRetry) LinearSecondaryButton(
+                onClick = { model.retryNotification(row.id) },
+                enabled = !model.busy && row.id !in model.retryingNotifications,
+                modifier = Modifier.height(48.dp).testTag("notification-retry-${row.id}"),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) { Text(model.t("重试", "Retry"), style = MaterialTheme.typography.labelMedium) }
         }
     }
 }

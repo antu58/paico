@@ -64,8 +64,8 @@ async function check(page,platform,theme,lang) {
   const verify=async(author,actions)=>{
     await page.locator(".activity-toggle").first().waitFor();
     const rows=page.locator(".assistant-message:has(.activity-toggle)");
-    assert.deepEqual(await rows.locator(".message-author").allTextContents(),actions.map(()=>author));
-    assert.equal(await rows.locator(":scope > .avatar").count(),actions.length);
+    assert.equal(await page.locator(".chat-heading strong").textContent(),author);
+    assert.equal(await rows.locator(":scope > .avatar,.message-author").count(),0);
     const headings=await rows.locator(".activity-heading").allTextContents();
     actions.forEach((label,i)=>assert.ok(headings[i].startsWith(label),headings[i]));
     assert.ok(await rows.locator(".activity-toggle").evaluateAll(buttons=>buttons.every(b=>b.clientHeight<=46 && b.scrollWidth<=b.clientWidth+1)));

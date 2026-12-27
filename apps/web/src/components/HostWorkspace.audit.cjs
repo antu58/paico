@@ -289,7 +289,7 @@ async function audit(origin,electron) {
     }).observe(document,{childList:true,subtree:true});
     window.power=awake=>[...powerListeners].forEach(listener=>listener(awake));
     if(electron && !window.skiffDesktop)window.skiffDesktop={isDesktop:true,
-      windowChrome:{platform:win?"win32":"darwin",immersive:true,titleBarHeight:42,controlsSide:win?"right":"left",
+      windowChrome:{platform:win?"win32":"darwin",immersive:true,titleBarHeight:44,controlsSide:win?"right":"left",
         customWindowControls:win,insetLeft:win?0:80,insetRight:0},
       hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
       onViewChange:listener=>{powerListeners.add(listener);return ()=>powerListeners.delete(listener);},
@@ -568,10 +568,9 @@ async function audit(origin,electron) {
       {id:"2".repeat(32),role:"assistant",content:en?"Review the designs on Friday.":"周五一起看设计稿。",created_at:now},
     ];
     await go(en);
-    await visible(".assistant-message > .avatar img");
+    await visible(".pai-motion > .avatar img");
     await paiStatus.filter({hasText:/在线|Online/}).waitFor();
-    if(phone)assert.equal(await page.locator(".chat-heading strong").innerText(),en?"Ella":"艾拉");
-    else assert.equal(await page.locator(".session-tab-title").first().innerText(),chat.title);
+    assert.equal(await page.locator(".chat-heading strong").textContent(),en?"Ella":"艾拉");
     const info=async()=>{
       if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
       await visible(".member-profile-heading");
@@ -588,7 +587,7 @@ async function audit(origin,electron) {
       await visible(".member-avatar-button [data-avatar-mode=photo]");
       await page.locator(".toast-close").click();
     }
-    const avatar=page.locator(".assistant-message > .avatar img").first();
+    const avatar=page.locator(".pai-motion > .avatar img").first();
     const src=await avatar.getAttribute("src");
     for(const phase of ["online","offline","restored"]){
       const off=phase==="offline";
@@ -599,7 +598,7 @@ async function audit(origin,electron) {
           effective_chat:off?null:v.complete.body.bots[0].effective_chat});
         await afterSync(()=>emit("node.updated"));
       }
-      await page.waitForFunction(off=>document.querySelector(".assistant-message > .avatar img")?.hasAttribute("data-offline")===off,off);
+      await page.waitForFunction(off=>document.querySelector(".pai-motion > .avatar img")?.hasAttribute("data-offline")===off,off);
       assert.equal(await avatar.getAttribute("src"),src);
       assert.equal(await page.locator(".pai-origin,.host-issue,.user-avatar [data-offline]").count(),0);
       if(phone){
@@ -609,7 +608,7 @@ async function audit(origin,electron) {
       const badge=page.locator(".member-profile-heading .pai-offline");
       assert.equal(await badge.count(),off?1:0);
       if(off)assert.equal(await badge.innerText(),en?"Offline":"离线");
-      const images=page.locator(".sidebar-pai-main img,.assistant-message > .avatar img,.member-avatar-button img");
+      const images=page.locator(".sidebar-pai-main img,.pai-motion > .avatar img,.member-avatar-button img");
       await images.evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
       assert(await images.evaluateAll((imgs,off)=>imgs.length>=2 && imgs.every(img=>img.naturalWidth &&
         getComputedStyle(img).filter===(off?"grayscale(1)":"none") && getComputedStyle(img).opacity==="1"),off));

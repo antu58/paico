@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,16 +32,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal fun resourceListWidth(available: Dp) = (available - 320.dp).coerceIn(208.dp, WorkspaceListWidth)
 
 @Composable
 internal fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
     detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},
-    listWidth: Dp = 264.dp,
     emptyDetail: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
@@ -55,23 +58,35 @@ internal fun Split(
             containerColor = background,
             actions = actions
         )
-        // Resizing only changes the space assigned to each pane, not its composition identity.
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            if (!fullDetail) {
-                Column(if (wide) Modifier.width(listWidth).fillMaxHeight().background(linear.navigation) else Modifier.fillMaxSize()) {
-                    if (wide) LinearTopBar(
-                        title = { Text(pageTitle(model, page), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        containerColor = linear.navigation,
-                        actions = actions
-                    )
-                    Box(Modifier.weight(1f).fillMaxWidth()) { list() }
+        var collapsed by rememberSaveable(page) { mutableStateOf(false) }
+        val listState = rememberSaveableStateHolder()
+        // Removing the list saves its scroll position without detaching the detail or covering its actions.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val listWidth = resourceListWidth(maxWidth)
+            Row(Modifier.fillMaxSize()) {
+                if (wide && collapsed) {
+                    Box(Modifier.width(56.dp).padding(top = 10.dp).height(56.dp), contentAlignment = Alignment.Center) {
+                        PanelToggle(model, false, page = page) { collapsed = false }
+                    }
+                } else if (wide) {
+                    Column(Modifier.width(listWidth).testTag("resource-list").workspaceList()) {
+                        LinearTopBar(
+                            title = { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            expandedHeight = 56.dp, containerColor = Color.Transparent,
+                            navigationIcon = { PanelToggle(model, true, page = page) { collapsed = true } },
+                            actions = actions
+                        )
+                        Box(Modifier.weight(1f).fillMaxWidth()) { listState.SaveableStateProvider(page.name, list) }
+                    }
+                } else if (!selected) {
+                    Box(Modifier.fillMaxSize()) { listState.SaveableStateProvider(page.name, list) }
                 }
-                if (wide) VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
-            }
-            if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
-                if (selected) detail()
-                else if (emptyDetail != null) emptyDetail()
-                else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+                if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
+                    if (selected) detail()
+                    else if (emptyDetail != null) emptyDetail()
+                    else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+                }
             }
         }
     }
@@ -92,9 +107,7 @@ private fun SidebarListRow(
     wide: Boolean, modifier: Modifier = Modifier
 ) {
     Column(
-        modifier.fillMaxWidth()
-            .clip(LinearTokens.md)
-            .background(if (selected) linear.selected else Color.Transparent)
+        modifier.fillMaxWidth().sidebarRow(wide, selected)
             .clickable(onClick = open)
             .padding(horizontal = 10.dp, vertical = if (wide) 9.dp else 11.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -102,7 +115,7 @@ private fun SidebarListRow(
         Text(
             title,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-            color = linear.ink,
+            color = if (wide && !selected) linear.muted else linear.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -409,8 +422,8 @@ internal fun NodeListCard(
         DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
     }
     Row(
-        Modifier.fillMaxWidth().clip(if (wide) LinearTokens.md else RoundedCornerShape(16.dp))
-            .background(if (!wide) ProfileStyle.card else if (selected) linear.selectionBg else Color.Transparent),
+        Modifier.fillMaxWidth().then(if (wide) Modifier.sidebarRow(true, selected)
+            else Modifier.clip(LinearTokens.xl).background(ProfileStyle.card)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -427,9 +440,9 @@ internal fun NodeListCard(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(model.nodeDisplayName(node), fontWeight = FontWeight.SemiBold,
+                    Text(model.nodeDisplayName(node), fontWeight = if (wide && selected) FontWeight.Bold else FontWeight.SemiBold,
                         style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                        color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (wide && !selected) linear.muted else linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).testTag("node-name-" + node.node_id))
                     if (!node.isCloud && model.nodeOperations?.localNode == node.node_id) {
                         Text(model.t("本机", "This device"), color = linear.railActiveFg,

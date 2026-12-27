@@ -5,11 +5,12 @@
 // SKIFF_QA_URL=<loopback preview> python3 tests/run.py ui/members/rail-and-member-panel.audit.js
 module.exports = async (page) => {
   const url = page.url();
+  page.setDefaultTimeout(5000);
   const output = process.env.SKIFF_QA_DIR;
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const rail = () => page.locator(".rail");
   const panel = () => page.locator(".bot-workspace > .bot-panel");
-  const header = () => page.locator(".workspace-titlebar");
+  const header = () => page.locator(".app-shell");
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   async function verifyRail(sidebarWidth) {
     await rail().evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))));
@@ -33,13 +34,13 @@ module.exports = async (page) => {
         sidebarX: sidebar?.x, sidebarWidth: sidebar?.width, mainX: main.x,
       };
     });
-    assert(geometry.width === 48 && geometry.avatarWidth === 32 && geometry.avatarHeight === 32, JSON.stringify(geometry));
-    assert(geometry.left === 8 && geometry.right === 8 && geometry.bottom === 8, "Avatar gutters must all be 8px: " + JSON.stringify(geometry));
-    assert(geometry.buttons.every(b => b.x === geometry.avatarX && b.width === 32 && b.height === 32 && b.iconWidth === 18 && b.iconHeight === 18), "Rail controls not aligned");
+    assert(geometry.width === 60 && geometry.avatarWidth === 40 && geometry.avatarHeight === 40, JSON.stringify(geometry));
+    assert(geometry.left === 10 && geometry.right === 10 && geometry.bottom === 22, "Avatar gutters misaligned: " + JSON.stringify(geometry));
+    assert(geometry.buttons.every(b => b.x === geometry.avatarX && b.width === 40 && b.height === 40 && b.iconWidth === 18 && b.iconHeight === 18), "Rail controls not aligned");
     assert(geometry.selectedBefore === "none" && geometry.selectedAfter === "none" && geometry.selectedBorderLeft === "0px", "Selection stripe exists");
     assert(geometry.selectedBg !== "rgba(0, 0, 0, 0)" && geometry.selectedColor !== geometry.unselectedColor, "Missing selected background or icon contrast");
-    if (sidebarWidth) assert(geometry.sidebarX === 48 && geometry.sidebarWidth === sidebarWidth && geometry.mainX === 48 + sidebarWidth, "Sidebar tracks misaligned");
-    else assert(geometry.mainX === 48, "Collapsed/profile track misaligned");
+    if (sidebarWidth) assert(geometry.sidebarX === 60 && geometry.sidebarWidth === sidebarWidth && geometry.mainX === 60 + sidebarWidth, "Sidebar tracks misaligned");
+    else assert(geometry.mainX === 60, "Collapsed/profile track misaligned");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "Horizontal overflow");
     return [geometry.left, geometry.right, geometry.bottom];
   }
@@ -47,8 +48,6 @@ module.exports = async (page) => {
   await page.goto(url);
   await page.evaluate(() => localStorage.setItem("skiff.language", "zh"));
   await page.reload();
-  await page.getByText("本地预览", { exact: true }).waitFor();
-  await button(header(), "新建会话").click();
   await page.waitForFunction(() => localStorage.getItem("skiff.preview.v2"));
   for (const theme of ["dark", "light"]) {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -86,14 +85,12 @@ module.exports = async (page) => {
     });
     await peer.close();
     await page.bringToFront();
-    await page.locator(".session-tabs .complete-unread").waitFor();
-    const padding = await verifyRail(248);
+    await page.locator(".sidebar-session-row[title=测试报告] [data-status=complete-unread]").waitFor();
+    const padding = await verifyRail(220);
     assert(await header().locator(".workspace-brand").count() === 0, "Browser brand text remains");
-    assert(await rail().locator(".rail-brand").innerText() === "", "Browser brand must be icon only");
-    const brand = await rail().locator(".rail-brand .app-icon").boundingBox();
-    assert(brand.width === 26 && brand.height === 26 && brand.x === 11 && brand.y === 8, "Brand icon not centered in the 48×42px region");
+    assert(await rail().locator(".rail-button").first().getAttribute("aria-label")==="全局搜索","Search not first");
     await button(header(), "展开派派详情").click();
-    await button(panel(), "会话记录").click();
+    await button(panel(), "话题").click();
     assert(await panel().locator(".panel-title, .bot-identity, .avatar").count() === 0, "Redundant panel header");
     assert(!await panel().locator(".panel-close").count() && !await page.locator("dialog[open]").count(), "Unexpected modal details");
     assert(await panel().evaluate(el => el.firstElementChild.classList.contains("tabs")), "Tabs must be first");
@@ -130,8 +127,8 @@ module.exports = async (page) => {
     await page.locator('.session-list .session-row[title="项目计划"]').click();
 
     // The repositioned bottom account control still opens within the viewport.
-    await button(rail(), "用户菜单").click();
-    const menu = page.locator('.popover[aria-label="用户菜单"]');
+    await button(rail(), "我的").click();
+    const menu = page.locator('.rail-layer .rail-list');
     await menu.waitFor();
     await menu.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
     const box = await menu.boundingBox();
@@ -142,13 +139,17 @@ module.exports = async (page) => {
     await button(header(), "展开左侧栏").click();
     await button(rail(), "任务").click();
     await verifyRail(0);
-    await button(rail(), "设备").click();
-    await verifyRail(292);
-    await button(rail(), "对话").click();
-    for (const [width, sidebarWidth] of [[1240, 228], [1024, 208], [768, 208]]) {
+    for (const width of [1920, 1440, 1200, 1199, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 });
-      if (await panel().isVisible()) await button(header(), "收起派派详情").click();
-      await verifyRail(sidebarWidth);
+      for (const name of ["设备", "技能", "MCP 服务", "对话"]) {
+        await button(rail(), name).click();
+        if (await panel().isVisible()) await button(header(), "收起派派详情").click();
+        await verifyRail(width < 1200 ? 200 : 220);
+        if (name==="技能") {
+          const label=page.locator(".context-sidebar .list-row-text strong").first();
+          assert(await label.getAttribute("title")===await label.innerText(),"Skill tooltip missing");
+        }
+      }
     }
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileDetail = page.locator(".topbar-actions [aria-label$='派派详情']");
@@ -162,7 +163,7 @@ module.exports = async (page) => {
     await page.screenshot({ path: output + "/" + theme + "-390-detail.png" });
     await back.click();
     await panel().waitFor({ state: "detached" });
-    assert(padding.join("/") === "8/8/8", "Rail padding mismatch");
+    assert(padding.join("/") === "10/10/22", "Rail padding mismatch");
   }
-  return "PASS: 48px rail; 32px controls; 18px glyphs; avatar gutters 8/8/8; stripe absent; icon-only browser brand; panel tabs, secretary protection and responsive layouts; " + await page.evaluate(() => navigator.userAgent);
+  return "PASS: 60px rail; 40px controls; 18px glyphs; avatar gutters 10/10/22; stripe absent; search first; panel tabs, secretary protection and responsive layouts; " + await page.evaluate(() => navigator.userAgent);
 }

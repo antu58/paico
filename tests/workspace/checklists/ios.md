@@ -7,7 +7,8 @@
 - [自动] `HostSetupTests/testSetupPanel`、`HostSetupTests/testPaiLifecycleAppearance`、`PaiCoTests/testLifecycleNativeScreensInBothAppearances`、`PaiCoTests/testOptimisticOutboxNativeScreens` 在前台加载主会话和话题，重试不重复、显式草稿与主会话隔离，确认后本地气泡不重复。
 
 - [自动] `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 验证平板外壳、左轨选中底和图标的深浅色值，保留原有品牌强调色。
-- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作区只左上圆角、右底贴边，各页保留自身画布。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
+- [实拍复核] `PaiCoUITests/NodeQuotaUITests/testDevicesAndSkillsNavigationMatrix` 在 iPad 中英深浅下切换到非默认设备，收起列表后读屏找不到设备行、按钮位置固定且详情保持，重新展开仍是原设备，搜索及技能入口可用。
+- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作台浅色纯白、深色随主题，对话、设备、技能和 MCP 常驻左列表用不透明浅灰 16pt 圆角，无投影和玻璃，只有展开的派派信息左侧有单线，保留各页内部分组。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
 - [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 逐图核对 iPad 常规高度下 1000pt 起可显示三栏，720–999pt 先收列表，低于 720pt 走单页，暂收不覆盖手动偏好，调整窗口不重复请求已加载的消息。
 - [实拍复核] `PaiCoTests/HostSetupTests/testChatIdentity`、`PaiCoUITests/PaiCoUITests/testInlineInspector`、`testCompactInspectorBack`：iPad 1210pt 右栏 304pt，聊天 874→570pt，顶栏、消息和输入区一起让位，无压暗；逐图核对转屏、大字、窄窗单页返回。
 - [实拍复核] iPhone 跑 `PaiCoUITests/PaiCoUITests/testPhonePaiInformation` 与 `testPaiDetailsHistoryNavigation`，逐图确认信息和记录独占一页，原生分段控件上下边缘（距中心约 22pt）均可切换，原生返回或选会话后输入区可用。
@@ -24,3 +25,7 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskTabs` 逐图检查手机「我的」账号和用量后首行可进任务，待处理标记与列表一致，无任务时入口仍在。打开筛选、详情，返回保留列表位置和筛选，再返回我的。`PaiCoTests/HostSetupTests/testTaskWindowChanges` 逐图检查分栏、窄窗切换保留任务页和详情，任务移出活动列表后只弹回一层，原筛选和搜索仍在。窗口高度缩至 360 pt 后，将侧栏滚到底，通知和头像中心仍可触达。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 在已断开硬件键盘的平板上设置 `TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1`，待软键盘完全展开后逐图检查平板横竖屏任务筛选、输入值保持；左轨可滚动，通知和头像触区在键盘上方，不能只依赖可点击断言。
 - [人工必核] 任务、搜索与通知在 iPad 窄窗和分栏切换时沿用当前页面，聊天和搜索直达任务详情返回原来源。通知点击冷启等待会话恢复，断线重连不串号，退出或换号不带出原列表和详情。
+
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 检查通知与我的入口原位关闭、左侧渐隐虚化和无卡菜单。进入二级详情后左栏先左移再上移，切换条目不重播；点二级空白不退，左上返回原话题、侧栏和草稿仍在。
+- [人工必核] iPad 横竖屏和大字下验证菜单、通知处理、隐私及账号设置、保存和取消、按 Esc 退出；横向压窄或全屏打开信息时无重叠，回到设备、任务或会话保持原选择和滚动位置。设备、技能和 MCP 列表收放控件固定在原锚点，收起后原详情和选中项保留，非聊天页无派派栏。
+- [自动] `PaiCoTests/HostSetupTests/testChatIdentity` 与 `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 核对浅深主题的列表、选中底和分隔线颜色。检查 1、2 和多项列表宽度稳定，派派、话题和设备整行浅色选中底 #EEF0F4、深色 #1D2026、圆角 7pt，文字略加粗，点击和焦点仍独立，左轨和正文同底，展开时右栏同底且仅左缘一条内缩细线，收起后无残线。核对横屏信息首行空白处的亮度变化，深色中文在线、浅色英文离线均不得有高反差横纹。用 `PaiCoUITests/PaiCoUITests/testInspectorMaterial` 实拍展开、滚动和重开，检查两侧内缘无正文透字，头像与收放按钮可操作。

@@ -29,6 +29,18 @@ class JellyPhotoTest {
         }
     }
 
+    @Test fun onlyTheOriginalEllaPhotoCanUseTheHeaderClips() {
+        val original = photo.replace("9659C9:8", "6068DE:0")
+        val ella = Bot("pai", "Ella", kind = "secretary", avatar = original)
+        assertTrue(ella.canAnimate())
+        assertFalse(ella.copy(kind = "member").canAnimate())
+        for (avatar in listOf(photo, original.replace("6068DE", "9659C9"), original.replace(":0:", ":8:"),
+                original.replace("-3300", "-3200"), original.replace("-1600", "1200"))) {
+            assertNotNull(jellyPhoto(avatar))
+            assertFalse(ella.copy(avatar = avatar).canAnimate())
+        }
+    }
+
     @Test fun anotherWorkspaceReaderGetsThePhotoAndCanRestoreAPreset() = runBlocking {
         val fixture = PreviewEndpoint(true)
         val writer = Repository(fixture, "test")

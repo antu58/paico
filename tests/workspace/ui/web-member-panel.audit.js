@@ -9,7 +9,7 @@ module.exports = async (page) => {
   const assert = (ok, message) => { if (!ok) throw Error(message); };
   const button = (scope, name) => scope.getByRole("button", {name, exact:true});
   const panel = p => p.locator(".bot-workspace > .bot-panel");
-  const titlebar = p => p.locator(".workspace-titlebar");
+  const shell = p => p.locator(".app-shell");
   const settle = p => p.evaluate(async () => {
     await document.fonts.ready;
     await Promise.allSettled(document.getAnimations()
@@ -40,7 +40,7 @@ module.exports = async (page) => {
         const left = platform === "darwin";
         window.skiffDesktop = {
           isDesktop:true, hostname:"Fixture",
-          windowChrome:{platform,immersive:true,controlsSide:left?"left":"right",titleBarHeight:42,insetLeft:left?80:0,insetRight:0,customWindowControls:!left},
+          windowChrome:{platform,immersive:true,controlsSide:left?"left":"right",titleBarHeight:44,insetLeft:left?80:0,insetRight:0,customWindowControls:!left},
           serverSettings:async()=>({baseUrl:location.origin,clientId:"panel-audit",proxyMode:"direct",proxyUrl:""}),
           runnerStatus:async()=>({running:false,configured:false}),
           setTitleBarTheme:async()=>{}, isWindowMaximized:async()=>false,
@@ -49,7 +49,6 @@ module.exports = async (page) => {
     }, {platform,theme});
     p.setDefaultTimeout(5000);
     await p.goto(url);
-    await button(titlebar(p), "新建会话").click();
     await p.waitForFunction(() => localStorage.getItem("skiff.preview.v2"));
     await p.evaluate(() => {
       const state = JSON.parse(localStorage.getItem("skiff.preview.v2")), date = new Date().toISOString();
@@ -79,7 +78,7 @@ module.exports = async (page) => {
     try {
       await fixture(p,platform,theme);
       const web = platform === "web", details = panel(p);
-      const toggle = name => button(titlebar(p), name + "派派详情").click();
+      const toggle = name => button(shell(p), name + "派派详情").click();
       assert(await details.isVisible() === !web, "Wrong initial panel state");
       if (!web) await toggle("收起");
       await settle(p);
@@ -88,17 +87,17 @@ module.exports = async (page) => {
       await toggle("展开");
       await details.waitFor();
       await settle(p);
-      const bounds = await details.boundingBox(), header = await titlebar(p).boundingBox();
+      const bounds = await details.boundingBox(), inset = web ? 16 : 20;
       const {chat,composer} = await chatGeometry(p);
-      assert(bounds.y === (web ? 0 : header.height) && bounds.x + bounds.width === width &&
-        bounds.y + bounds.height === height, "Inline panel bounds: "+JSON.stringify(bounds));
-      assert(chat.width + bounds.width === before.chat.width && chat.x + chat.width === bounds.x &&
+      assert(bounds.y === (web ? 16 : 44) && bounds.x + bounds.width === width-inset &&
+        bounds.y + bounds.height === height-inset, "Inline panel bounds: "+JSON.stringify(bounds));
+      assert(chat.width + bounds.width + inset === before.chat.width && chat.x + chat.width === bounds.x &&
         composer.x + composer.width <= bounds.x, "Details overlap chat or composer");
       assert(!await p.locator("dialog[open],html[data-modal-open],.bot-panel .panel-close").count(), "Modal details");
-      await button(details,"会话记录").click();
+      await button(details,"话题").click();
       await shot(p,name+"-sessions");
       assert(await details.locator(".all-session-row").count()===4,"Missing history rows");
-      assert(await details.locator(".session-delete svg.lucide-trash2").count()===4,"Missing row delete controls");
+      assert(await details.locator(".topic-more").count()===4,"Missing topic controls");
       await p.locator(".composer textarea").click();
       await p.keyboard.press("Escape");
       assert(await details.isVisible(), "Chat interaction dismissed details");

@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -190,7 +189,7 @@ internal fun ColumnScope.ChatComposer(
     val editorInteraction = remember(target) { MutableInteractionSource() }
     val editorFocused by editorInteraction.collectIsFocusedAsState()
     val composerBorder by animateColorAsState(
-        if (editorFocused) linear.strongBorder else linear.border, tween(150), label = "composer border"
+        if (editorFocused) linear.strongBorder else linear.border.copy(alpha = .65f), tween(150), label = "composer border"
     )
     val value = remember(target) { TextFieldState(input) }
     LaunchedEffect(target, input) {
@@ -234,6 +233,8 @@ internal fun ColumnScope.ChatComposer(
     val gutter = if (LocalWide.current) 24.dp else 14.dp
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         history()
+        Box(Modifier.fillMaxWidth().height(28.dp)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, linear.canvas))))
         val mentionRows = ((maxHeight - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
         Column(
             Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
@@ -245,22 +246,19 @@ internal fun ColumnScope.ChatComposer(
             }
         }
     }
-    BoxWithConstraints(
+    Box(
         Modifier.fillMaxWidth().background(linear.canvas).testTag("chat-composer")
             .imePadding().padding(horizontal = gutter, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        // Use the actual pane after IME and system insets. Long drafts scroll inside the field.
         val inputStyle = MaterialTheme.typography.bodyLarge
-        val lineHeight = with(LocalDensity.current) { inputStyle.lineHeight.toDp() }
-        val maxDraftLines = ((maxHeight * 0.24f) / lineHeight).toInt().coerceIn(1, 5)
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -332,14 +330,14 @@ internal fun ColumnScope.ChatComposer(
                                 }
                                 .focusRequester(focusRequester).testTag("composer-input").semantics(mergeDescendants = true) {},
                             interactionSource = editorInteraction,
-                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxDraftLines),
+                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                             textStyle = inputStyle.copy(color = linear.ink),
                             cursorBrush = SolidColor(linear.ink),
                             decorator = { field ->
                                 Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
                                     if (input.isBlank()) {
                                         Text(
-                                            if (reply != null) model.t("输入回复", "Reply") else model.t("输入消息", "Message"),
+                                            if (reply != null) model.t("输入回复", "Reply") else model.t("发消息", "Message"),
                                             color = linear.secondary,
                                             style = inputStyle
                                         )

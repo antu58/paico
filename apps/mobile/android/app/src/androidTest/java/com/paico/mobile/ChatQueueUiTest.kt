@@ -111,7 +111,7 @@ class ChatQueueUiTest {
         // The original 409 must not restore the accepted old draft or mark it failed.
         assertTrue(session().messages.none { it.status == "failed" })
         assertEquals(1, session().messages.count { it.id == jumpId })
-        input.assertTextContains(t("输入消息", "Message"))
+        input.assertTextContains(t("发消息", "Message"))
         val secondTurn = requireNotNull(session().activeTurnId)
         input.performTextInput(direct)
         send.assertIsEnabled().performClick()

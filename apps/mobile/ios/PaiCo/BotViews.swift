@@ -299,6 +299,7 @@ struct BotChat: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabletChatWindow) private var tabletWindow
+    @Environment(\.chatObscured) private var obscured
     var bot: Bot
     var requestedSession: String?
     var startNewSession = false
@@ -362,7 +363,7 @@ struct BotChat: View {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
             if showsConversationToolbar, let current {
-                let tabs = SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), compact: true, choose: choose)
+                let tabs = SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), choose: choose)
                 if #available(iOS 26.0, *), phone {
                     tabs.scrollEdgeEffectHidden(for: .top)
                 } else {
@@ -376,7 +377,6 @@ struct BotChat: View {
                     } else {
                         CenteredPanel {
                             VStack(spacing: 14) {
-                                MemberAvatar(bot: bot, size: 56, variant: .circle)
                                 Text(p.text("开始一段新对话", "Start a conversation"))
                                     .font(.headline)
                                     .foregroundStyle(SkiffTheme.ink)
@@ -446,16 +446,12 @@ struct BotChat: View {
         .toolbar {
             if showsConversationToolbar {
                 ToolbarItem(placement: .principal) {
-                    Text(headerTitle).font(.headline)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .lineLimit(1)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(state.paiStatusLabel(bot))
+                    ChatPortrait(bot: bot, paused: detailsSheet || runningTask != nil || photo != nil, size: 42)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
-                    Button(p.text("派派详情", "Pai Details"), systemImage: phone ? "ellipsis" : "info.circle") { detailsSheet = true }
+                    Button(p.text("派派详情", "Pai Details"), systemImage: "ellipsis") { detailsSheet = true }
                         .accessibilityIdentifier("skiff-chat-member-details")
                 }
             }
@@ -555,9 +551,9 @@ struct BotChat: View {
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification))) { _ in
             today = Calendar.current.startOfDay(for: .now)
         }
-        .onChange(of: phase) { _, phase in
+        .onChange(of: phase == .active && !obscured) { _, onScreen in
             if let selected {
-                if phase == .active && visible { activateIfVisible(selected) }
+                if onScreen && visible { activateIfVisible(selected) }
                 else { state.leaveConversation(selected, owner: activationOwner, preserveComposer: true) }
             }
         }
@@ -608,7 +604,7 @@ struct BotChat: View {
     }
     private func activateIfVisible(_ id: String) {
         Task {
-            guard visible, selected == id, phase == .active else { return }
+            guard visible, !obscured, selected == id, phase == .active else { return }
             await state.activateConversation(id, owner: activationOwner)
         }
     }
@@ -789,29 +785,16 @@ struct BotChat: View {
                 let local = outbox.first { $0.message.id == message.id }
                 let topic = message.topicCard(in: session)
                 let text = topic == nil ? message.transcriptText : nil
-                HStack(alignment: .top, spacing: message.user ? 10 : 8) {
+                HStack(alignment: .top, spacing: 0) {
                     if message.user { Spacer(minLength: 28) }
-                    else if topic != nil { Color.clear.frame(width: 36, height: 1) }
-                    else { MemberAvatar(bot: bot, size: 36, variant: .message) }
                     VStack(alignment: .leading, spacing: 7) {
-                        if topic == nil && (!message.user || message.source?.label(p) != nil || message.interrupted == true) {
+                        if topic == nil && (message.source?.label(p) != nil || message.interrupted == true || (message.replyQuestion && message.card_status == "confirmed")) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                if message.user, let source = message.source?.label(p) {
+                                if let source = message.source?.label(p) {
                                     Text(source)
                                         .font(.footnote.weight(.medium))
                                         .foregroundStyle(SkiffTheme.muted)
                                         .accessibilityIdentifier("skiff-message-source-" + message.id)
-                                } else if !message.user {
-                                    Text(bot.displayName(chinese: p.chinese))
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(SkiffTheme.muted)
-                                        .lineLimit(message.id == waiting?.id || message.id == live?.id ? 1 : nil)
-                                    if message.id == waiting?.id, phase == .active, let entry,
-                                       entry.stream.turn_id == session.active_turn_id, entry.stream.bot_id == bot.id,
-                                       !state.stoppingTurns.contains(entry.stream.turn_id), !state.stoppingSessions.contains(session.id),
-                                       state.paiPresence(bot)?.offline != true, case .running(let start) = entry.thinking {
-                                        ThinkingTime(start: start, chinese: p.chinese)
-                                    }
                                 }
                                 questionBadge(message, in: session)
                                 if message.interrupted == true {
@@ -829,7 +812,15 @@ struct BotChat: View {
                             quoteLine(reply.quote(in: session), session: session)
                         }
                         if message.id == waiting?.id {
-                            ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
+                            HStack(spacing: 8) {
+                                ChatThinkingLabel(title: p.text("正在思考", "Thinking"))
+                                if phase == .active, let entry,
+                                   entry.stream.turn_id == session.active_turn_id, entry.stream.bot_id == bot.id,
+                                   !state.stoppingTurns.contains(entry.stream.turn_id), !state.stoppingSessions.contains(session.id),
+                                   state.paiPresence(bot)?.offline != true, case .running(let start) = entry.thinking {
+                                    ThinkingTime(start: start, chinese: p.chinese)
+                                }
+                            }
                         } else if message.id == live?.id, let entry {
                             StreamText(signal: entry.signal, state: state, sessionID: session.id)
                                 .id(ObjectIdentifier(entry.signal))
@@ -901,13 +892,6 @@ struct BotChat: View {
                     .background(message.user ? SkiffTheme.userBubble : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .overlay {
-                        if message.user {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .overlay {
                         if searchHighlight?.messageID == message.id {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
                                 .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
@@ -922,11 +906,7 @@ struct BotChat: View {
                         canReply: topic == nil && Self.showsComposer(for: session) && message.replyTarget != nil,
                         reply: { selectReply(message, in: session) }))
                     .frame(maxWidth: message.user ? 560 : nil, alignment: .trailing)
-                    if message.user {
-                        let name = state.identityProfile?.name ?? state.workspace.account?.name ?? ""
-                        UserAvatarView(size: 28, fallbackInitial: name.isEmpty ? p.text("我", "Me") : String(name.prefix(1)).uppercased(),
-                                       identifierPrefix: "skiff-chat-avatar")
-                    } else { Spacer(minLength: 0) }
+                    if !message.user { Spacer(minLength: 0) }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("skiff-chat-message-" + message.id)
@@ -967,16 +947,9 @@ struct BotChat: View {
                     if let growing { row(growing, proxy: proxy) }
                     ForEach(local) { row($0.message, proxy: proxy) }
                     ForEach(standalone) { worker in
-                        HStack(alignment: .top, spacing: 8) {
-                            MemberAvatar(bot: bot, size: 36, variant: .message)
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(bot.displayName(chinese: p.chinese)).font(.caption.weight(.medium))
-                                    .foregroundStyle(SkiffTheme.muted).padding(.top, 4)
-                                workerCard(worker)
-                            }
-                        }
-                        .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
-                        .id("run-" + worker.id)
+                        workerCard(worker)
+                            .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)
+                            .id("run-" + worker.id)
                     }
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
@@ -1016,6 +989,10 @@ struct BotChat: View {
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0) }))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, SkiffTheme.canvas], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24).allowsHitTesting(false)
+            }
             .accessibilityIdentifier("skiff-chat-message-list")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 guard selected == session.id, width > 0 else { return }
@@ -1224,7 +1201,7 @@ struct BotChat: View {
     private var answering: Bool { selected.flatMap { state.replyDrafts[$0] }?.question == true }
 
     private var composerField: some View {
-        let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发送消息", "Message")
+        let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发消息", "Message")
         return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
                               reference: composerRef, onPaste: { bytes in
             guard !answering, let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return false }
@@ -1352,17 +1329,17 @@ struct BotChat: View {
         }
         .padding(4)
         .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(SkiffTheme.composerBg)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.line, lineWidth: SkiffTheme.hairline)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.hairlineBorder, lineWidth: SkiffTheme.hairline)
                 .allowsHitTesting(false)
         }
         .animation(.easeInOut(duration: 0.15), value: composerFocused)
         .frame(maxWidth: 740)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, composerFocused ? 8 : 12)
         .frame(maxWidth: .infinity)
@@ -3485,8 +3462,8 @@ struct BotPanel: View {
                         tab(p.text("话题", "Topics"), info: false)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) { SkiffHairlineDivider() }
-                    .padding(.horizontal, 16)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 54)
                 } else {
                     Picker(p.text("派派详情", "Pai Details"), selection: $information) {
                         Text(p.text("信息", "Information")).tag(true)
@@ -3518,7 +3495,7 @@ struct BotPanel: View {
                 TopicList(bot: bot.id, selection: selectedSession, choose: choose)
             }
         }
-        .background(inline ? SkiffTheme.sidebar : ProfileStyle.canvas)
+        .background(inline ? Color.clear : ProfileStyle.canvas)
     }
 
     private func tab(_ title: String, info: Bool) -> some View {
@@ -4176,6 +4153,19 @@ struct TabletComposer: UIViewRepresentable {
     let submit: (Bool) -> Void
 
     final class Editor: UITextView, UITextViewDelegate {
+        // TextKit rounds line fragments independently, so four font.lineHeights can clip the last line.
+        private var limit: (font: UIFont, height: CGFloat)?
+        func fourLineHeight(for font: UIFont) -> CGFloat {
+            if let limit, limit.font == font { return limit.height }
+            let sample = UITextView()
+            sample.font = font
+            sample.textContainerInset = .zero
+            sample.text = "A\nA\nA\nA"
+            let height = sample.sizeThatFits(CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude)).height
+            limit = (font, height)
+            return height
+        }
+
         var onSubmit: ((Bool) -> Void)?
         var onTextChange: ((String) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
@@ -4302,6 +4292,6 @@ struct TabletComposer: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width, let font = uiView.font else { return nil }
         let natural = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(min(font.lineHeight * 5, max(font.lineHeight, natural.height))))
+        return CGSize(width: width, height: ceil(min(uiView.fourLineHeight(for: font), max(font.lineHeight, natural.height))))
     }
 }

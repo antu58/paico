@@ -88,7 +88,7 @@ struct NodeListRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(node.localizedDisplayName(chinese: p.chinese))
-                                .font(.system(size: compact ? 14 : 16, weight: .semibold))
+                                .font(.system(size: compact ? 14 : 16, weight: compact && !selected ? .medium : .semibold))
                                 .foregroundStyle(SkiffTheme.ink).lineLimit(1)
                             if !node.isCloud && node.id == state.localNodeID {
                                 Text(p.text("本机", "This device"))
@@ -113,12 +113,13 @@ struct NodeListRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .hoverEffect(.highlight, isEnabled: compact)
             .accessibilityIdentifier("skiff-node-row-" + node.id)
             if !node.isCloud, state.hosts == nil || state.hosts?.baseline?.nodes[node.id]?.owned == true { NodeRowMenu(node: node).disabled(state.hosts != nil && state.hosts?.deviceDisplay?.nodes[node.id] == nil)
                 .allowsHitTesting(state.hosts == nil || state.hosts?.current?.nodes[node.id] != nil).padding(.trailing, compact ? 0 : 6) }
         }
-        .background(compact ? (selected ? SkiffTheme.selectionBg : Color.clear) : ProfileStyle.card,
-                    in: RoundedRectangle(cornerRadius: compact ? 8 : 16, style: .continuous))
+        .background(compact ? (selected ? SkiffTheme.tabletListSelection : Color.clear) : ProfileStyle.card,
+                    in: RoundedRectangle(cornerRadius: compact ? 7 : 16, style: .continuous))
     }
 }
 

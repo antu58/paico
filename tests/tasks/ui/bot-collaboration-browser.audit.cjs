@@ -121,7 +121,7 @@ async function audit(browser,origin,v) {
       localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
       localStorage.setItem("skiff.auth.session",JSON.stringify({token:"isolated-fixture",name:"Tester",email:"fixture@example.test",expiresAt:Date.now()+900000}));
       if (desktop) window.skiffDesktop={isDesktop:true,hostname:"Fixture Mac",appVersion:"0.1",
-        windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+        windowChrome:{platform:"darwin",immersive:true,titleBarHeight:44,controlsSide:"left",insetLeft:75,insetRight:0},
         serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture",proxyMode:"direct",proxyUrl:""}),
         runnerStatus:async()=>({running:true,node_id:"local"}),configureRunner:async()=>({running:true}),startRunner:async()=>({running:true}),stopRunner:async()=>({running:false}),readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{}};
     },v);
@@ -163,12 +163,12 @@ async function audit(browser,origin,v) {
 
     await openChat("stream-only");
     const bubble=page.locator("[data-live-stream=true]");
-    const author=bubble.locator(".message-author");
+    const author=page.locator(".chat-heading strong");
     const thinking=page.getByRole("button",{name:t("停止回复","Stop response"),exact:true});
     await thinking.waitFor();
     await bookmark.waitFor({state:"detached"});
     assert.equal(await bubble.locator(".stream-thinking i").count(),3);
-    assert.equal(await bubble.locator(".avatar").count(),1);
+    assert.equal(await bubble.locator(".avatar,.message-author").count(),0);
     assert.equal(await page.locator(".session-runtime").count(),0);
     await bounds(thinking);await capture("thinking");
     const first=t("已整理发布清单。","The release checklist is ready.");

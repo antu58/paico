@@ -352,7 +352,7 @@ class GlobalSearchUiTest {
         tag("nav-Notifications").assertIsSelected()
         captureUxScreenshot("notifications-outer")
         compose.runOnIdle { width.value = 600.dp }
-        awaitTag("notification-top-bar")
+        awaitTag("notification-center")
         captureUxScreenshot("notifications-inner")
         compose.runOnIdle { m.notificationOpen = false }
         tag("rail-Tasks").assertIsSelected()

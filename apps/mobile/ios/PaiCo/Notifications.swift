@@ -514,26 +514,18 @@ struct NotificationStream {
 struct NotificationBell: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    enum Placement { case toolbar, rail }
-    var placement: Placement = .toolbar
-
+    let action: () -> Void
     var body: some View {
-        Button { state.showsNotificationCenter = true } label: {
-            let bell = Image(systemName: state.hasPendingNotifications ? "bell.badge" : "bell")
-            switch placement {
-            case .toolbar:
-                bell
-            case .rail:
-                NavigationIcon.notifications.image(size: 20)
-                    .foregroundStyle(SkiffTheme.muted)
-                    .overlay(alignment: .topTrailing) {
-                        if state.hasPendingNotifications {
-                            Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
-                        }
+        Button(action: action) {
+            NavigationIcon.notifications.image(size: 20)
+                .foregroundStyle(SkiffTheme.muted)
+                .overlay(alignment: .topTrailing) {
+                    if state.hasPendingNotifications {
+                        Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
                     }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(p.text("通知中心", "Notifications"))
         .accessibilityValue(state.hasPendingNotifications ? p.text("有待处理通知", "Pending notifications") : "")
@@ -555,19 +547,28 @@ struct NotificationCenterSheet: View {
     }
 }
 
+enum NotificationSelection: Hashable {
+    case update, notice(String)
+}
+
 struct NotificationList: View {
+    var selection: NotificationSelection?
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     var body: some View {
+        let notices = state.pendingNotifications.filter { selection == nil || selection == .notice($0.id) }
+        let update = state.appUpdate != nil && (selection == nil || selection == .update)
         VStack(spacing: 0) {
-            if !state.hasPendingNotifications {
-                SkiffEmptyState(title: p.text("暂无待处理通知", "No pending notifications"), symbol: "bell")
+            if !update && notices.isEmpty {
+                let title = state.hasPendingNotifications ? p.text("该通知已处理", "Notification resolved") :
+                    p.text("暂无待处理通知", "No pending notifications")
+                SkiffEmptyState(title: title, symbol: "bell")
                     .accessibilityIdentifier("skiff-notifications-empty")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        UpdateCard()
-                        ForEach(state.pendingNotifications) { notice in
+                        if update { UpdateCard() }
+                        ForEach(notices) { notice in
                             SkiffCard {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(notice.displayTitle(chinese: p.chinese))
@@ -612,7 +613,7 @@ struct NotificationList: View {
         .navigationTitle(p.text("通知中心", "Notifications"))
         .navigationBarTitleDisplayMode(.inline)
         .recoveringRead(id: state.workspace.account?.user_id) {
-            if let error = await state.refreshNotifications() { throw error }
+            if selection == nil, let error = await state.refreshNotifications() { throw error }
             return true
         }
         .alert(p.text("提示", "Notice"), isPresented: Binding(

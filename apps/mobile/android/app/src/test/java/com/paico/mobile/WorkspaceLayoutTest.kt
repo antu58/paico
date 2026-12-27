@@ -38,6 +38,7 @@ class WorkspaceLayoutTest {
             val shell = layout(page)
             assertTrue(shell.rail)
             assertEquals(page == Page.Bots, shell.wide)
+            assertEquals(fold, shell.railFold)
             assertEquals(PaddingValues(end = 440.dp), shell.singlePane)
         }
         assertFalse(layout(Page.Search).rail)
@@ -56,11 +57,32 @@ class WorkspaceLayoutTest {
         assertEquals(PaddingValues(top = 440.dp), bottom.singlePane)
     }
 
-    @Test fun railColorsAreIndependentOfListAndComposer() {
-        assertEquals(Color(0xFFEFF1F4), LinearLight.tabletShell)
+    @Test fun resourceListSharesChatWidthAndReservesDetailSpace() {
+        assertEquals(268.dp, resourceListWidth(1200.dp - RailWidth))
+        for (width in listOf(600, 620, 648, 720, 960, 1280)) {
+            val room = width.dp - RailWidth
+            val list = resourceListWidth(room)
+            assertTrue(list in 208.dp..268.dp)
+            assertTrue(room - list >= 320.dp)
+        }
+    }
+
+    @Test fun tabletRailDetailInsetsMatch() {
+        assertEquals(48.dp, RailDetailInset)
+        assertTrue(RailDetailInset < RailWidth + 24.dp)
+    }
+
+    @Test fun sharedCanvasKeepsDistinctRailFeedback() {
+        assertEquals(Color.White, LinearLight.canvas)
+        assertEquals(Color(0xFFF8F9FB), LinearLight.workspaceList)
+        assertEquals(Color(0xFFEEF0F4), LinearLight.workspaceSelection)
+        assertEquals(Color(0xFFE8EBEF), LinearLight.inspectorLine)
         assertEquals(Color(0xFFDFE3E9), LinearLight.railSelection)
         assertEquals(Color(0xFF252C39), LinearLight.railSelectionInk)
-        assertEquals(Color(0xFF15181E), LinearDark.tabletShell)
+        assertEquals(Color(0xFF08090A), LinearDark.canvas)
+        assertEquals(Color(0xFF101114), LinearDark.workspaceList)
+        assertEquals(Color(0xFF1D2026), LinearDark.workspaceSelection)
+        assertEquals(Color(0xFF202329), LinearDark.inspectorLine)
         assertEquals(Color(0xFF2A303A), LinearDark.railSelection)
         assertEquals(Color(0xFFF0F3F8), LinearDark.railSelectionInk)
         for (palette in listOf(LinearLight, LinearDark)) {

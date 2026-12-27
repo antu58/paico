@@ -40,6 +40,7 @@ class NotificationNavigationUiTest {
             val failure = model.notificationCenter.pending.single()
             val name = model.workspace.bots.single { it.id == "bot-1" }.name
             compose.onNodeWithText(if (english) "Could not delete Pai $name" else "删除派派「$name」失败").assertIsDisplayed()
+            if (model.notificationOpen) compose.onNodeWithTag("notice-entry-${failure.id}").performClick()
             captureUxScreenshot("pai-deletion-notice-${language.name}")
             compose.onNodeWithTag("notification-retry-${failure.id}").performClick()
             compose.waitUntil(10_000) { !model.busy && model.notificationCenter.pending.single().attempts == 2 }
@@ -147,6 +148,7 @@ class NotificationNavigationUiTest {
                 ready { model.selection.conversation == "s-4" }
                 currentTabs()
                 compose.onNodeWithTag("session-tab-s-4").assertIsSelected()
+                compose.onNodeWithTag("session-tab-s-4").performTouchInput { longClick() }
                 compose.onNodeWithTag("session-tab-close-s-4").performClick()
                 ready { "s-4" in model.sessionShelf.hidden }
                 assertTrue(model.sessionTabs.entries.none { it.conversation == "s-4" })
@@ -198,6 +200,7 @@ class NotificationNavigationUiTest {
             compose.notificationEntry().performClick()
             val failure = model.notificationCenter.pending.single()
             compose.onNodeWithText("仍有任务正在执行，请等待完成或停止后再重试。").assertIsDisplayed()
+            if (wide) compose.onNodeWithTag("notice-entry-${failure.id}").performClick()
             compose.onNodeWithTag("notification-retry-${failure.id}").assertIsEnabled()
             shot("$name-notifications")
             compose.onNodeWithTag("notification-retry-${failure.id}").performClick()

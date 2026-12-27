@@ -14,7 +14,7 @@
 - [实拍复核] `MemberProfileUiTest#rotateAvatarEditor`、`SidebarB2UiTest#busyLightAndDark` 与 `PaiInformationUiTest#phonePaiInformation` 采集手机和平板深浅截图，核对转屏头像编辑、侧栏对齐与派派信息页。
 - [实拍复核] `LauncherAssetsUiTest` 在手机和平板密度下核对三只彩色水母分离、单色伞盖空心与双眼实心。
 - [人工必核] 在 Android 最低支持版本与当前版本实机或隔离模拟器核验从首次接入到首聊、同号另端免刷新与跨端头像更新回读。
-- [实拍复核] `SessionTabsUiTest#primaryRailSelection` 与 `#widePaiDetailsToggleUsesLocalizedAccessibilityLabels` 在平板按搜索、对话、设备、任务、技能、MCP 服务依次核对位置与实际入口，通知在头像上方。逐图核对深浅中英、切页及右栏开合。状态栏背后与左轨同底，白色工作区仅左上小圆角、右下贴边，保留页内画布和会话选中。左轨仅当前项浅灰底加粗线框，无侧线，读屏选中且触区至少 48dp。
+- [实拍复核] `SessionTabsUiTest#primaryRailSelection` 与 `#widePaiDetailsToggleUsesLocalizedAccessibilityLabels` 在平板按搜索、对话、设备、任务、技能、MCP 服务依次核对位置与实际入口，通知在头像上方。逐图核对深浅中英、切页及右栏开合。状态栏、左轨、对话与派派信息同白或同深底。仅聊天右栏展开时左沿有一条上下留白的淡竖线，收起后无残线，收放按钮无投影且可点，保留页内画布和会话选中。左轨仅当前项浅灰底加粗线框，无侧线，读屏选中且触区至少 48dp。
 - [实拍复核] `SessionTabsUiTest#adaptiveChatWindow` 在手机和窄分屏逐图核对原生底栏及进入聊天时隐藏，返回恢复，无左轨、灰底或圆角。
 - [自动] `NotificationCenterTest.primaryRoutesAndDetailNavigation`、`SchedulesTest` 验证第三项为通知，搜索、任务列表、定时任务与聊天详情隐藏底栏，平板沿用左轨。
 - [实拍复核] `GlobalSearchUiTest#lightChinese`、`GlobalSearchUiTest#darkEnglish` 逐图检查手机对话首页右上搜索、加号顺序，搜索自动聚焦、键盘、筛选、结果跳转与返回恢复。核对底栏第三项通知的绿色待处理点、独立页面的真实列表，打开不误清，处理后消失。英文窄屏大字放不下 Notifications 时改用 Alerts，页标题和读屏仍是 Notifications；宽屏仅在左轨头像上方显示铃铛。
@@ -26,3 +26,9 @@
 - [实拍复核] `GlobalSearchUiTest#shortRailWithKeyboard` 横屏短窗弹出软键盘，铃铛和头像固定在键盘上方并完整可点，上方六项可滚动访问，无重叠、遮挡。
 - [实拍复核] `GlobalSearchUiTest#rotateTaskDetail` 在手机任务详情横竖旋转，核对同一详情、列表滚动位置及「我的」选中；转横后不能误显左轨。
 - [实拍复核] `HostFlowUiTest#concreteChatModel` 逐图核对派派信息页继承、改选及设备回退后的模型、强度与速度。显示和读屏均无渠道、图标占位或前置分隔符，窄屏允许换行。建派仅选设备，不增加模型设置。
+
+- [实拍复核] `SessionTabsUiTest#railOverlay` 检查平板通知及我的在左下原位开关，保留一级渐进虚化与二级全屏虚化，一级点空白退出，二级列表左移上移，空白不退出，返回保留话题、草稿和侧栏状态。二级左列距安全区左边和上边各 48 dp，右侧详情不重叠，账号中心仅保留浮层返回，切换二级项目时列表不再移动。浮层遮挡时向当前和另一会话投递消息，两条均未读；关闭后只确认当前会话已读。用 `WorkspaceLayoutTest` 检查竖直铰链两侧能容纳列表和详情时，浮层按铰链分栏。
+
+- [自动] `WorkspaceLayoutTest.resourceListSharesChatWidthAndReservesDetailSpace` 检查宽窗列表与对话同宽，600 dp 临界宽度仍给详情保留至少 320 dp。
+- [实拍复核] `SessionTabsUiTest#resourcePanels` 和 `#foldDeviceKeepsDetail` 检查平板设备、技能与 MCP 列表采用同款浅灰或对应深底及选中反馈，无边框、投影和分栏竖线，收放按钮锚点固定，收起后不遮详情，展开后保留列表位置、所选项目及设备操作上下文，窄窗保持原生返回。
+- [实拍复核] `SessionTabsUiTest#sparseWorkspace` 对照平板 1、2、4 个派派和设备。左列表与标题共用不透明底（浅色 #F8F9FB，深色 #101114）、16 dp 圆角，派派、话题和设备整行选中底 #EEF0F4 或 #1D2026、7 dp 圆角，标题加深加粗，无竖条、描边和阴影，保留独立悬停和键盘焦点反馈，配合 `TopicsUiTest#navigation` 核对多话题，内容增减不改变列表和右栏位置。仅展开的右栏左沿有 #E8EBEF 或 #202329 的细线。

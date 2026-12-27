@@ -26,7 +26,7 @@ async function run() {
           localStorage.setItem("skiff.language",lang);
           if (desktop) window.skiffDesktop = {
             isDesktop:true, appVersion:"0.1.0", hostname:"Fixture Mac",
-            windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+            windowChrome:{platform:"darwin",immersive:true,titleBarHeight:44,controlsSide:"left",insetLeft:75,insetRight:0},
             runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac",os_version:"macOS 15.4"}),
             serverSettings:async()=>({baseUrl:"http://127.0.0.1:4217",clientId:"fixture",proxyMode:"system",proxyUrl:""}),
             readAvatarCache:async()=>null,writeAvatarCache:async()=>true,setTitleBarTheme:async()=>{},
@@ -74,8 +74,8 @@ async function run() {
         await cards.nth(1).waitFor();
         const pure=page.locator(".assistant-message#message-fixture-running");
         assert.equal(await pure.locator(".markdown").count(),0);
-        assert.equal(await pure.locator(".message-author").innerText(),t("开发派派","Dev Pai"));
-        assert.equal(await pure.locator(":scope > .avatar").count(),1);
+        assert.equal(await page.locator(".chat-heading strong").textContent(),t("开发派派","Dev Pai"));
+        assert.equal(await pure.locator(":scope > .avatar,.message-author").count(),0);
         assert.equal(await pure.locator(".worker-card").count(),1);
         assert.equal(await page.locator('[data-message-id="fixture-reply"] .markdown').count(),1);
         const queue=cards.first();

@@ -1,0 +1,138 @@
+.dialog-surface.rail-layer {
+  --start: 84px;
+  --end: 48px;
+  --top: clamp(90px, 20dvh, 240px);
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.dialog-surface.rail-layer.native { --end: 56px; --top: clamp(114px, 20dvh, 240px); }
+.dialog-surface.rail-layer::backdrop { background: transparent; }
+body:has(.rail-layer[open]) :is(.rail,.panel-anchor,.workspace-titlebar .window-controls) { visibility: hidden; }
+.rail-shade { position: absolute; inset: 0; }
+.rail-shade::before, .rail-shade::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transition: opacity .22s;
+}
+.rail-shade::before {
+  width: 40%;
+  background: linear-gradient(to top,color-mix(in srgb,var(--bg) 96%,transparent),color-mix(in srgb,var(--bg) 68%,transparent));
+  backdrop-filter: blur(16px) saturate(.6);
+  mask-image: linear-gradient(to right,black 65%,transparent);
+}
+.rail-shade::after { opacity: 0; }
+.expanded .rail-shade::after {
+  background: color-mix(in srgb,var(--bg) 93%,transparent);
+  backdrop-filter: blur(32px) saturate(.5);
+  opacity: 1;
+}
+.expanded .rail-shade::before { opacity: 0; }
+.rail-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  display: flex;
+  justify-content: flex-end;
+  -webkit-app-region: drag;
+}
+.rail-layer .rail-bottom { position: absolute; bottom: 22px; left: 0; width: 60px; }
+.rail-layer .rail-close { width: 40px; height: 40px; }
+.rail-list {
+  position: absolute;
+  left: var(--start);
+  bottom: 20px;
+  width: min(23vw, 300px);
+  max-height: calc(100dvh - var(--top) - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rail-layer .rail-list > button {
+  display: block;
+  flex: none;
+  text-align: left;
+  min-height: 46px;
+  padding: 8px 0;
+  background: transparent;
+  font-size: clamp(16px,1.24vw,19px);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+.rail-list > button :is(strong,span) {
+  display: block;
+  font: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.rail-list > button span { color: var(--muted); font-size: .83em; margin-top: 4px; }
+.rail-list .notification-empty { padding: 8px 0; text-align: left; font-size: 16px; }
+.rail-layer.expanded .rail-list {
+  left: var(--end);
+  top: var(--top);
+  bottom: auto;
+  animation: rail-lift 565ms both;
+}
+@keyframes rail-lift {
+  from { transform: translate(calc(var(--start) - var(--end)),calc(100dvh - var(--top) - 20px - 100%)); animation-timing-function: cubic-bezier(.25,.6,.3,1); }
+  36.28% { transform: translateY(calc(100dvh - var(--top) - 20px - 100%)); animation-timing-function: cubic-bezier(.36,0,.18,1); }
+  to { transform: none; }
+}
+.rail-layer.expanded .rail-list > button:not([aria-current=page]) { color: var(--muted); }
+.rail-layer .rail-list > button:hover { background: transparent; color: var(--accent-text); }
+.rail-back {
+  position: absolute;
+  top: 18px;
+  left: calc(var(--end) - 12px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+.rail-back:hover { background: var(--hover); }
+.native .rail-back { top: 56px; }
+.rail-detail {
+  position: absolute;
+  top: var(--top);
+  bottom: 20px;
+  left: max(32vw, calc(50% - 300px), calc(var(--end) + 23vw + 18px));
+  width: min(62vw, 800px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  animation: rail-appear 155ms ease-out both;
+}
+@keyframes rail-appear { from { opacity: 0; } }
+.rail-detail > h2 { margin: 0 0 24px; font-size: clamp(24px,2vw,32px); font-weight: 600; }
+.rail-detail .account-center-layout { height: auto; flex-direction: column; }
+.rail-detail .account-center-nav { flex-direction: row; flex-wrap: wrap; width: auto; border: 0; background: none; padding: 0 0 16px; }
+.rail-layer .rail-detail .account-center-content { height: auto; overflow: visible; padding: 0; background: transparent; }
+.rail-detail .profile-card { background: var(--surface); }
+.rail-detail .notification-item { background: transparent; padding: 8px 0; }
+.rail-detail .notification-item strong { font-size: clamp(22px,2vw,32px); }
+.rail-detail .notification-item p { font-size: 16px; line-height: 1.65; margin-block: 14px; }
+.rail-detail .notification-actions { margin-top: 20px; }
+.rail-detail .notification-actions button { min-height: 40px; font-size: 14px; }
+@media (pointer:coarse) {
+  .rail-layer .rail-bottom button { min-width:44px; min-height:44px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .rail-layer.expanded .rail-list, .rail-detail { animation: none; }
+  .rail-shade::before, .rail-shade::after { transition: none; }
+}

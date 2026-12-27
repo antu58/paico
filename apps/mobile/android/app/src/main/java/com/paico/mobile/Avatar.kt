@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class AvatarVariant { Transparent, Circle, Message }
+internal enum class AvatarVariant { Transparent, Circle }
 
 private val grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
@@ -74,7 +74,6 @@ internal fun Avatar(
             val scale = when (variant) {
                 AvatarVariant.Transparent -> catalogue.transparentScale(if (photo != null) avatarId else id)
                 AvatarVariant.Circle -> 0.86f
-                AvatarVariant.Message -> 1f
             }
             Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit,
                 colorFilter = if (offline) grayscale else null)

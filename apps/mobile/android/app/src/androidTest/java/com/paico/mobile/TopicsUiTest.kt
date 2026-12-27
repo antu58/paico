@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -137,33 +138,44 @@ class TopicsUiTest {
         openTab("t4")
         tag("session-tab-t4").performClick()
         tag("session-tab-t4").assertIsSelected()
-        val close = bounds("session-tab-close-t4")
-        val width = (close.right - bounds("session-tab-t4").left) / compose.density.density
+        tag("session-tab-close-t4").assertDoesNotExist()
+        val width = bounds("session-tab-t4").width / compose.density.density
         println("selected width $width dp, main x ${x / compose.density.density} dp")
         assertTrue(width <= 201f)
-        tag("session-tab-close-t4").assertTouchTarget()
+        tag("session-tab-t4").assertTouchTarget()
         assertEquals(x, bounds("session-tab-m1").left, 1f)
         shot("scrolled")
+        if (wide) {
+            val row = tag("conversation-row-t4").assertIsSelected().fetchSemanticsNode().boundsInRoot
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            for (x in listOf(row.left.toInt() + 3, row.right.toInt() - 3)) {
+                assertEquals(LinearLight.workspaceSelection, pixels[x, row.center.y.toInt()])
+            }
+        }
         openTab("t1")
         tag("session-tab-t1").performClick()
         tag("composer-input").assertTextContains("草稿内容")
         tag("message-msg-9").assertIsDisplayed()
         val before = writes.toList()
         tag("session-tabs-scroll").performScrollToIndex(1)
+        tag("session-tab-t2").performTouchInput { longClick() }
         tag("session-tab-close-t2").assertTouchTarget().performClick()
         assertEquals("t1", model.selection.conversation)
         assertEquals(before, writes)
         tag("session-tabs-scroll").performScrollToIndex(0)
-        tag("session-tab-close-t1").performClick()
+        tag("session-tab-t1").performTouchInput { longClick() }
+        tag("session-tab-close-t1").assertTouchTarget().performClick()
         assertEquals("t4", model.selection.conversation)
         tag("session-tab-m1").performClick()
         for (id in listOf("t3", "t4")) {
             tag("session-tabs-scroll").performScrollToIndex(0)
-            tag("session-tab-close-$id").performClick()
+            tag("session-tab-$id").performTouchInput { longClick() }
+            tag("session-tab-close-$id").assertTouchTarget().performClick()
         }
         compose.runOnIdle { model.topics.receive(null); model.selectBot("bot-1") }
         compose.waitUntil(5_000) { model.topics.list("bot-1")?.revision == model.topics.revision("bot-1") }
         assertEquals(listOf("m1"), ids())
+        tag("session-tab-m1").assertDoesNotExist()
         shot("closed")
         compose.openChatHistory("详情")
         await("topic-more")
@@ -192,7 +204,8 @@ class TopicsUiTest {
             shot("outer-notification")
             val pane = (compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density / 2 - 6).dp
             compose.runOnIdle { outer = false; fold = WorkspaceFold(true, pane, pane + 12.dp) }
-            await("rail-Bots")
+            await("rail-overlay-close")
+            tag("rail-Bots").assertDoesNotExist()
             await("notification-center")
             tag("primary-bottom-nav").assertDoesNotExist()
             shot("inner-notification")
@@ -221,7 +234,7 @@ class TopicsUiTest {
         await("composer-input")
         assertEquals(listOf("m3"), ids())
         tag("session-tabs-scroll").assertDoesNotExist()
-        if (!wide) tag("session-tab-m3").assertDoesNotExist()
+        tag("session-tab-m3").assertDoesNotExist()
         shot("empty")
         compose.runOnIdle { model.logout() }
         compose.waitUntil(10_000) { !model.signedIn && !model.busy }

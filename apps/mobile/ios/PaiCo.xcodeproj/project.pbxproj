@@ -50,8 +50,10 @@
         E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
         E11A00000000000000000002 = { isa = PBXBuildFile; fileRef = E11A00000000000000000001; };
         E11A00000000000000000003 = { isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../packages/jelly-avatar/editor.html"; sourceTree = SOURCE_ROOT; };
+        E11A00000000000000000007 = { isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/jelly-avatar/motion"; sourceTree = SOURCE_ROOT; };
         E11A00000000000000000005 = { isa = PBXFileReference; lastKnownFileType = image.png; path = "../../../packages/jelly-avatar/first-pai.png"; sourceTree = SOURCE_ROOT; };
         E11A00000000000000000004 = { isa = PBXBuildFile; fileRef = E11A00000000000000000003; };
+        E11A00000000000000000008 = { isa = PBXBuildFile; fileRef = E11A00000000000000000007; };
         E11A00000000000000000006 = { isa = PBXBuildFile; fileRef = E11A00000000000000000005; };
         "AA0000000000000000001051" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/FlatAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001052" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001051"; };
@@ -69,6 +71,8 @@
         DA6620000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenUsageTests.swift; sourceTree = "<group>"; };
         DA7650000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountUsageTests.swift; sourceTree = "<group>"; };
         DA7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSetupTests.swift; sourceTree = "<group>"; };
+        EA9720000000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../../../server/assets/default-photos.json"; sourceTree = SOURCE_ROOT; };
+        EA9720000000000000000002 = {isa = PBXBuildFile; fileRef = EA9720000000000000000001; };
         DC7130000000000000000005 = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/protocol/testdata/host-v1"; sourceTree = SOURCE_ROOT; };
         DC7130000000000000000006 = {isa = PBXBuildFile; fileRef = DC7130000000000000000005; };
         DC8140000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStorageTests.swift; sourceTree = "<group>"; };
@@ -293,6 +297,7 @@
                 E11A00000000000000000001,
                 E11A00000000000000000003,
                 E11A00000000000000000005,
+                E11A00000000000000000007,
                 "AA0000000000000000001061",
                 "BB0000000000000000000001",
                 "BB0000000000000000000003",
@@ -374,6 +379,7 @@
 				DC7130000000000000000003,
 				DC7680000000000000000003,
                 DC7130000000000000000005,
+                EA9720000000000000000001,
 				D88904000000000000000001,
 				D88905000000000000000001,
 				D88000000000000000000001,
@@ -670,6 +676,7 @@
                 "AA0000000000000000001052",
                 E11A00000000000000000004,
                 E11A00000000000000000006,
+                E11A00000000000000000008,
                 "AA0000000000000000001062",
                 F10000000000000000000004,
                 "BB0000000000000000000006",
@@ -741,6 +748,7 @@
 			"files" = (
                 F20000000000000000000004,
                 DC7130000000000000000006,
+                EA9720000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;
 		};
