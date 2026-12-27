@@ -101,14 +101,16 @@ func parseConfig(path string) (config, error) {
 	if !filepath.IsAbs(c.StateDir) || filepath.Clean(c.StateDir) != c.StateDir {
 		return c, errors.New("absolute state_dir required")
 	}
-	if err = os.MkdirAll(c.StateDir, 0700); err != nil {
-		return c, err
+	if runtime.GOOS != "linux" || c.DeviceType == "desktop" {
+		if err = os.MkdirAll(c.StateDir, 0700); err != nil {
+			return c, err
+		}
+		c.StateDir, err = filepath.EvalSymlinks(c.StateDir)
+		if err != nil {
+			return c, err
+		}
+		c.toolbox = newToolbox(c.StateDir)
 	}
-	c.StateDir, err = filepath.EvalSymlinks(c.StateDir)
-	if err != nil {
-		return c, err
-	}
-	c.toolbox = newToolbox(c.StateDir)
 	for name, e := range c.Engines {
 		if !slices.Contains(externalEngines, name) {
 			return c, fmt.Errorf("unsupported engine %s", name)
@@ -1528,6 +1530,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	})
 }
 func main() {
+	session := flag.String("session", "", "Linux Server: login, logout or reset")
 	detached := flag.Bool("desktop-control", false, "use authenticated detached desktop control")
 	parent := flag.Bool("desktop-parent", false, "drain on desktop stdin EOF")
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")
@@ -1564,6 +1567,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if runtime.GOOS == "linux" && c.DeviceType == "server" {
+		_ = os.Unsetenv("SKIFF_TOKEN")
+		if err := runServerSession(c, *session, *action, *cli); err != nil {
+			log.Print(err)
+			os.Exit(2)
+		}
+		return
+	}
+	if *session != "" {
+		log.Fatal("session requires Linux Server")
+	}
 	token := os.Getenv("SKIFF_TOKEN")
 	_ = os.Unsetenv("SKIFF_TOKEN")
 	if *action != "" {
@@ -1583,19 +1597,11 @@ func main() {
 	cachedOSVersion()
 	tokens := newTokenSource(token)
 	if c.DeviceType == "server" || c.DeviceType == "desktop" && filepath.Base(filepath.Dir(c.StateDir)) == "node-state" && filepath.Base(c.StateDir) == c.UserID {
-		state, err := os.OpenRoot(c.StateDir)
+		lock, err := tokens.lockCache(c)
 		if err != nil {
-			log.Fatal("could not open local desktop state")
-		}
-		lock, err := lockDesktopCache(state)
-		info, statErr := state.Stat(".")
-		state.Close()
-		if err != nil || statErr != nil {
 			log.Fatal("local desktop skill cache is busy")
 		}
 		defer lock.Close()
-		tokens.local = c
-		tokens.maintenance = &desktopCacheMaintenance{stateDir: c.StateDir, stateInfo: info}
 	}
 	if *detached {
 		if tokens.local.DeviceType != "desktop" {
@@ -1624,22 +1630,59 @@ func main() {
 			}
 		}()
 	}
+	runConnections(ctx, c, tokens, samples, nil)
+}
+
+func (t *tokenSource) lockCache(c config) (*os.File, error) {
+	state, err := os.OpenRoot(c.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	defer state.Close()
+	info, err := state.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	lock, err := lockDesktopCache(state)
+	if err != nil {
+		return nil, err
+	}
+	t.local = c
+	t.maintenance = &desktopCacheMaintenance{stateDir: c.StateDir, stateInfo: info}
+	return lock, nil
+}
+
+func runConnections(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, rejected chan<- struct{}) error {
 	for ctx.Err() == nil {
-		if err = connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
+		if err := connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
 			if deviceRevoked(err) {
+				if rejected != nil {
+					return err
+				}
 				fmt.Fprintln(tokens.output(), "SKIFF_REVOKED")
-				return
+				return nil
 			}
 			if ctrl := tokens.control; ctrl != nil && ctrl.draining.Load() {
-				return
+				return nil
 			}
-			log.Printf("connection lost: %v", err)
+			if rejected == nil {
+				log.Printf("connection lost: %v", err)
+			} else {
+				log.Print("节点连接中断，稍后重试")
+				if errors.Is(err, host.ErrUnauthorized) {
+					select {
+					case rejected <- struct{}{}:
+					default:
+					}
+				}
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-tokens.updates:
 		case <-time.After(5 * time.Second):
 		}
 	}
+	return nil
 }

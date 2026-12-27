@@ -19,6 +19,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+var ErrUnauthorized = errors.New("node authorization rejected")
+
 // Transport carries ordered JSON frames for one authenticated generation.
 // Implementations must bound I/O and unblock pending reads on Close.
 type Transport interface {
@@ -90,8 +92,11 @@ func Dial(ctx context.Context, server, token string, registration protocol.Messa
 		u.Scheme = "ws"
 	}
 	u.Path = "/ws/node"
-	ws, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + token}})
+	ws, resp, err := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": []string{"Bearer " + token}})
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return nil, reply, ErrUnauthorized
+		}
 		return nil, reply, err
 	}
 	// Jobs may carry up to 50 bounded skill manifests, not their bodies.

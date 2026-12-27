@@ -51,3 +51,7 @@
 
 离线回归（隔离 HOME）运行 `go test ./node-runner ./packages/protocol/telemetry -run '^Test(LoginPTYExit|LoginProbeOutcome|ManagedCLILoginAndDispatch|LinuxSources|LinuxMounts)$'` 和 `npm --prefix apps/web test -- ManagedLogin.test.ts`。Linux 挂载回放使用合成容量，可跨平台运行。
 服务端分盘透传和所有者边界用 `go test ./server -run "^TestServerDiskInventory$"`，iOS 定向运行 `DeviceToolsTests/testManagedLoginEnd`，Android 运行 `DeviceToolsTest.loginCloseOrdering`。
+
+## Linux 无头 Server
+
+隔离 Linux 容器仅开回环，用空 HOME 与私有临时目录。将两次构建的 `go build ./node-runner` 产物分别放在 /testbin/runner 和 /testbin/replacement，在 /usr/local/bin/node 准备 Node 24，将 runtime/bot-runtime 下的 host.mjs、public.mjs、actions/catalog.json 按相对路径放入 /testbin，执行 `go test -count=1 -v ./node-runner -run '^TestServerSession'`。进程用例使用合成 OIDC 与 WebSocket 服务，核对注册身份和刷新顺序。文件属主反例需容器内 root。

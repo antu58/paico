@@ -5,6 +5,7 @@ description: "Host v1 接入、智能体与模型来源、受信托管宿主、�
 tags: [节点执行器, Go, Agents, Worker, 远程协作]
 status: draft
 sources:
+  - { id: server-session, resource: "本仓库 node-runner/server_session_linux.go、node-runner/session_files.go、node-runner/server_session_linux_test.go", title: "Linux 无头登录与重连" }
   - { id: copies, resource: "本仓库 server/message_resources.go、server/message_transfers.go、server/workers.go", title: "消息资源授权与复制" }
   - { id: seats, resource: "本仓库 server/seats.go、server/seat_services.go、server/seats_test.go、node-runner/seat.go", title: "席位准入与排空交接" }
   - id: model-selection
@@ -49,7 +50,7 @@ sources:
   - id: agy-models
     resource: "本仓库 node-runner/agent_probe.go、node-runner/main.go、packages/protocol/agy.go、server/agy_preferences.go、server/devices.go、server/routing.go"
     title: "Agy 家族模型探测、Worker 参数还原及设备配置规范化"
-generated: { by: "codex/gpt-6", at: "2026-12-27T05:49:39Z" }
+generated: { by: "codex/gpt-6", at: "2026-12-27T06:07:55Z" }
 ---
 
 # 节点体系与生命周期
@@ -57,6 +58,8 @@ generated: { by: "codex/gpt-6", at: "2026-12-27T05:49:39Z" }
 电脑注册为节点（Node），可以作为派派的宿主（Host）。接到异步派工时，目标节点启动一个智能体执行实例（Worker）。同一节点可同时运行多个 Worker，派派的宿主和执行节点可以不同。
 
 `node-runner` 通过 `packages/host` 注册、续票和发送心跳。Worker 状态与活跃列表共用连接写锁，节点管理进程、执行目录与命令持久化。[^host][^runner]
+
+Linux 无头 Server 通过本机邮箱验证和授权码 PKCE 登录。服务账号独占持久状态目录，将刷新票绑定到网关、账号和节点。每次启动和续期均先换票并原子保存，再用内存访问票连接。断网保留登录，明确撤销后重新验证。换包与停服操作见[无头登录](../../../node-runner/README.md#linux-无头登录)。[^server-session]
 
 桌面、无头 Server 和受信云宿主在 `/ws/node` 注册时必须声明 `host_protocol=1`。缺失或小于 1 时，Core 在写入 `agent_nodes` 前以 WS 1008 `HOST_PROTOCOL_UPGRADE_REQUIRED` 关闭连接；iOS 和 Android 文件传输不声明宿主协议。[^managed-host]
 
