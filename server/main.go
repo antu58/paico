@@ -800,11 +800,11 @@ func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
 	return t.Commit()
 }
 
-func main() {
+func startServer(usage func(context.Context, deviceUsage)) {
 	if err := region.Validate(); err != nil {
 		log.Fatal(err)
 	}
-	a := &app{root: env("WORKSPACE_ROOT", "/data/workspaces"), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), sourceSecret: os.Getenv("PAICO_SOURCE_SECRET"), extensions: configuredExtensions(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
+	a := &app{deviceUsage: usage, root: env("WORKSPACE_ROOT", "/data/workspaces"), issuer: os.Getenv("IDENTITY_ISSUER"), gatewayIP: os.Getenv("GATEWAY_IP"), sourceSecret: os.Getenv("PAICO_SOURCE_SECRET"), extensions: configuredExtensions(), nodes: map[string]*nodeConn{}, calls: map[string]callContext{}, avatars: newAvatarStore()}
 	if len(os.Args) > 1 && os.Args[1] == "contract" {
 		a.contract()
 		return

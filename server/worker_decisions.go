@@ -206,7 +206,7 @@ func localizeDeviceQuestion(lang string, q *protocol.WorkerQuestionPayload) {
 		q.Summary = "The operating system blocked access to the selected folder."
 		q.Guide = "Allow PaiCo to access the folder in system settings, then retry."
 	case "云电脑访问受限":
-		q.Title = "Cloud Computer access restricted"
+		q.Title = cloudNameEN + " access restricted"
 		q.Summary = "The destination is restricted or requires additional permission."
 		q.Guide = "Check the destination in the working directory and retry."
 	case "待执行任务过多":

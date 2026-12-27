@@ -92,3 +92,4 @@
 - [自动] `TestWorkerEnginePriority`、`TestExecutionRoutePreference`、`TestWorkerSelectionIntent`、`TestNodeAgentWorkerDefaults` 覆盖未选、手动清空、唯一与多个候选、失效重连、旧卡变更、明确重选后的回执。`TestDispatchReadinessBatch` 对照多引擎的 SQL 次数，旧连接或未经授权的引擎不入选。
 - [自动] `TestManagedChatNeverUsesNodeDefault` 校验托管对话只取派派覆盖和平台默认，忽略存量节点偏好。个人设备与无头服务器仍可使用设备默认。
 - [自动] `TestCatalogHeartbeat`、`TestCatalogWrites`、`TestCatalogDelivery` 计数真实连接中的目录与 PG16 列更新。重连、登录变化、显式空目录各发送一次，重复与乱序快照不重写；失败未送达的目录可重试，伪造修订不能隐藏退出，心跳仍续期并上报活跃作业。
+- [自动] `TestCloudFileRefs` 验证入口提供的设备名与归属不混用。GitHub 设备登录和分块接收复用同一套协议，认证开关、安装和落盘目录仍由各宿主决定。

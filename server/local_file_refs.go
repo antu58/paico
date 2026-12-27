@@ -40,7 +40,7 @@ func parseLocalFiles(i input) []localFileRef {
 			session, name, ok := strings.Cut(strings.TrimPrefix(ref.Path, "/uploads/"), "/")
 			require(!ref.IsDirectory && strings.HasPrefix(ref.Path, "/uploads/") && ok && validID.MatchString(session) && protocol.ValidUploadName(name) && name == ref.Name, 400, "invalid cloud file path")
 			if ref.DeviceName == "" {
-				ref.DeviceName = "云电脑"
+				ref.DeviceName = cloudName
 			}
 		}
 		require(localFileText(ref.DeviceName, 128), 400, "invalid local file device name")
