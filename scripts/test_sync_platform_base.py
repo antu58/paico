@@ -1,9 +1,11 @@
 """Offline regression tests for the one-way platform export."""
 from contextlib import redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -88,6 +90,12 @@ func (a *App) InternalRoutes() http.Handler {
         self.assertIn(b'/opt/Identity/migrations/', snapshot['Identity/Dockerfile'])
         self.assertEqual(len(snapshot) - 1, json.loads(snapshot['SYNC_MANIFEST.json'])['file_count'])
 
+    def test_digest_encoding(self):
+        content = "e" * 64
+        entries = {"folder/b": ["100755", content], "a": ["100644", content]}
+        stream = f"100644 a\0{content}\n100755 folder/b\0{content}\n".encode()
+        self.assertEqual(self.exporter.digest(entries), hashlib.sha256(stream).hexdigest())
+
     def test_same_count_drift(self):
         root = self.exporter.OUTPUT
         for change in ("content", "path", "mode", "symlink", "manifest"):
@@ -110,6 +118,9 @@ func (a *App) InternalRoutes() http.Handler {
                     manifest.write_text(json.dumps(record))
                 with self.assertRaises(SystemExit):
                     self.exporter.check(root)
+                with self.assertRaises(SystemExit):
+                    self.export()
+                shutil.rmtree(root)
 
     def test_reviewed_changes_never_mask_an_upstream_change(self):
         self.export()

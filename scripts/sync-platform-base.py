@@ -220,7 +220,7 @@ def entries(root):
 def digest(entries):
     digest = hashlib.sha256()
     for name, (mode, content) in sorted(entries.items()):
-        digest.update(f'{mode} {name}\\0{content}\\n'.encode())
+        digest.update(f'{mode} {name}\0{content}\n'.encode())
     return digest.hexdigest()
 
 
@@ -238,18 +238,24 @@ def check(root):
     actual = entries(root)
     check_identity_probe(root / 'Identity/internal/app')
     record = json.loads((root / 'SYNC_MANIFEST.json').read_text())
+    if not isinstance(record, dict) or not isinstance(record.get('adjustments'), dict):
+        raise SystemExit('Invalid platform manifest')
     upstream = actual.copy()
     for name, original in record.get('adjustments', {}).items():
         if name not in actual:
             raise SystemExit(f'Unknown platform adjustment: {name}')
         if original is None:
             del upstream[name]
-        else:
+        elif (isinstance(original, list) and len(original) == 2 and original[0] in ('100644', '100755')
+              and isinstance(original[1], str) and re.fullmatch('[0-9a-f]{64}', original[1]) and original != actual[name]):
             upstream[name] = original
+        else:
+            raise SystemExit(f'Invalid platform adjustment: {name}')
     if (record.get('modules') != list(MODULES) or not all((root / module / 'go.mod').is_file() for module in MODULES)
             or record.get('exporter') != 2 or record.get('file_count') != len(actual)
             or record.get('sha256') != digest(actual) or record.get('source_sha256') != digest(upstream)):
         raise SystemExit('Incomplete platform snapshot or inconsistent manifest (path, mode or SHA-256)')
+    return record
 
 
 def sync(source):
@@ -271,29 +277,23 @@ def sync(source):
         fixture.write_bytes((ASSETS / 'events-test.json').read_bytes())
         upstream = entries(stage)
         record = {'date': date.today().isoformat(), 'commit': rev[:12], 'modules': MODULES}
-        previous = OUTPUT / 'SYNC_MANIFEST.json'
-        if previous.is_symlink():
-            raise SystemExit('Refusing to follow a linked manifest')
-        if previous.is_file():
-            prior = json.loads(previous.read_text())
+        if OUTPUT.exists():
+            prior = check(OUTPUT)
             if prior['commit'] == record['commit']:
                 record['date'] = prior['date']
             # Never discard a reviewed local change or mask an upstream edit.
-            if prior.get('adjustments'):
-                check(OUTPUT)
-                for name, original in prior['adjustments'].items():
-                    if upstream.get(name) != original:
-                        raise SystemExit(f'Review overlapping platform changes: {name}')
-                    target = stage / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(OUTPUT / name, target)
+            for name, original in prior['adjustments'].items():
+                if upstream.get(name) != original:
+                    raise SystemExit(f'Review overlapping platform changes: {name}')
+                target = stage / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(OUTPUT / name, target)
+                target.chmod(0o755 if (OUTPUT / name).stat().st_mode & 0o111 else 0o644)
         record.update(snapshot(stage, upstream))
         (stage / 'SYNC_MANIFEST.json').write_text(json.dumps(record, indent=2) + '\n')
         check(stage)
         backup = Path(temp) / 'old'
         if OUTPUT.exists():
-            if not previous.is_file():
-                raise SystemExit('Refusing to replace an unmanaged platform directory')
             OUTPUT.rename(backup)
         try:
             stage.rename(OUTPUT)
