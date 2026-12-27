@@ -207,8 +207,7 @@ export async function subscribeWorkspace(
             if (!event || event.type !== type || event.user_id !== userId || !event.event_id || seen.has(event.event_id)) return;
             seen.add(event.event_id);
             if (seen.size > 2048) seen.delete(seen.values().next().value!);
-            if (type === "memory.save.status") return;
-            if (type === "bot.memory.changed") event.payload = {};
+            if (type === "memory.save.status" || type === "bot.memory.changed") return;
             if (type === "message.created" && event.payload?.role === "system")
               event.payload = {session_id:event.payload.session_id};
             onChange(event);

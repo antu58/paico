@@ -276,12 +276,6 @@ extension AppState {
         hosts.requireFull()
         requestSync(workspace: true, transfers: false, immediate: true, refreshNodes: true)
     }
-
-    func readHostMemory(_ path: String) async throws -> Data {
-        let (data, response) = try await auth.binary(path)
-        guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
-        return data
-    }
 }
 
 extension AppState {
@@ -291,7 +285,7 @@ extension AppState {
         switch context.target {
         case .pai(let id):
             guard node.capabilities?.configure_chat == true, node.capabilities?.chat == true,
-                  current.bots[id]?.availability.memoryAvailable == true else { return nil }
+                  current.bots[id]?.availability.storageReady == true else { return nil }
         case .chat, .worker:
             guard node.device_type != "cloud", context.target == .worker ?
                 node.capabilities?.configure_agents == true : node.canConfigureChat else { return nil }

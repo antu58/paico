@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,8 +53,10 @@ func TestMemorySummaryBudget(t *testing.T) {
 			if err != nil || len(page) > hotLimit || strings.Contains(page, "归档校对") || len(facts) < min(n, 500) || !strings.Contains(page, locked) {
 				t.Fatalf("index has %d of %d, %d bytes, locked visible=%v, err=%v", len(facts), n, len(page), strings.Contains(page, locked), err)
 			}
-			if r, err := p.read(""); err != nil || *r.Content != page || r.ContentHash != checksum(page) {
-				t.Fatal("model and owner indexes diverged", err)
+			result := a.tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: json.RawMessage(`{}`)})
+			var index struct{ Content string }
+			if !result.OK || json.Unmarshal(result.Result, &index) != nil || index.Content != page {
+				t.Fatal("the memory tool and the turn saw different indexes")
 			}
 			target := "m_0000005a"
 			r := a.tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"entry_id": target})})
@@ -63,12 +66,10 @@ func TestMemorySummaryBudget(t *testing.T) {
 			if _, err = p.commit(t.Context(), nonce(), []Change{{Entry: target, Revision: 1, Forget: true, Evidence: nonce()}}, nil); err != nil {
 				t.Fatal(err)
 			}
-			if row, err := p.read(""); err != nil || strings.Contains(*row.Content, target) {
+			if _, next, err := p.beginMemory(nonce(), nonce(), nil); err != nil || strings.Contains(next, target) {
 				t.Fatal("stale derived summary", err)
 			}
-			if row, err := p.read(target); err != nil || row.Code != protocol.CodeMemoryEntryNotFound {
-				t.Fatal("withdrawn body", err)
-			}
+			requireForgotten(t, p, target)
 		})
 	}
 }
@@ -111,11 +112,11 @@ func TestMemoryJournalHistory(t *testing.T) {
 	if _, err := p.commit(t.Context(), nonce(), []Change{{Body: "改用周五", Evidence: nonce()}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	idx, err := p.read("")
+	_, idx, err := p.beginMemory(nonce(), nonce(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts, err := parseFacts(*idx.Content)
+	facts, err := parseFacts(idx)
 	if err != nil {
 		t.Fatal(err)
 	}

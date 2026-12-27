@@ -641,15 +641,15 @@ func managedLoop(t *testing.T, independent bool) {
 	}
 	run(desk, call("POST", "/bots/"+desk+"/sessions", "createChatSession", "{}", 201)["id"].(string), "pool", "managed")
 	path := "/bots/" + bot
-	queueEventually(t, func() bool {
-		w := f.call(p.Subject, "GET", path+"/memory", "getMemory", "")
-		return w.Code == 200 && w.Header().Get("Cache-Control") == "private, no-store" && strings.Contains(w.Body.String(), "中文周报")
-	})
-	foregroundTestAPI{t: t, a: a, p: p}.call(a.memory, "PUT", bot, "{}", "", 405)
+	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["memory_updated_at"] != nil })
+	page, err := os.ReadFile(filepath.Join(root, "hosts", digest(srv.URL+"\x00"+p.UserID+"\x00pool"), bot, "MEMORY.md"))
+	if err != nil || !strings.Contains(string(page), "中文周报") {
+		t.Fatal("managed memory was not committed on its own host", err)
+	}
 	assertProbeHTTP(t, f.call(p.Subject, "PATCH", path, "update_bots", `{"chat":{"engine":"claude"}}`), 409, "HOST_MANAGED")
 	stop()
 	assertProbeHTTP(t, f.call(p.Subject, "PATCH", path, "update_bots", `{"chat":null}`), 409, "HOST_MANAGED")
-	assertProbeHTTP(t, f.call(p.Subject, "GET", path+"/memory", "getMemory", ""), 409, "PAI_HOST_OFFLINE")
+	hostRead(t, a)(p, "bots/"+bot+"/memory", http.StatusNotFound)
 	assertProbeHTTP(t, f.call(p.Subject, "POST", path+"/chat", "plainChat", `{"session_id":"`+session+`","message":"offline","client_message_id":"off"}`), 409, "PAI_HOST_OFFLINE")
 }
 

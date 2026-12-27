@@ -153,9 +153,6 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 					v.(func(protocol.Message, func(protocol.Message) error))(m, send)
 				}
 				continue
-			case protocol.MemoryRead:
-				page := "仅用于记忆页的标记" + m.BotID
-				reply = hostEnvelope(protocol.MemoryResult, m, protocol.MemoryResultPayload{Content: &page, ContentHash: digest(page)})
 			case protocol.TurnOffer:
 				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true})
 			default:

@@ -272,7 +272,7 @@ func (k *Kernel) invalidate(bot, session string) {
 }
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.MemoryRead, protocol.UpkeepResult:
+	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.UpkeepResult:
 	default:
 		return false
 	}
@@ -325,16 +325,6 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		return true
 	}
 	switch m.Type {
-	case protocol.MemoryRead:
-		var r protocol.MemoryReadPayload
-		if json.Unmarshal(m.Payload, &r) != nil {
-			return true
-		}
-		v, err := p.read(r.EntryID)
-		if err != nil {
-			v = protocol.MemoryResultPayload{Code: protocol.CodeHostStorageUnavailable}
-		}
-		k.reply(m, protocol.MemoryResult, v)
 	case protocol.UpkeepResult:
 		k.applyNight(m, p)
 	case protocol.TurnOffer:

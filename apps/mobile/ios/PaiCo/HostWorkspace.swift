@@ -139,7 +139,7 @@ struct HostPai: Decodable, Equatable {
     enum Availability: String, Decodable {
         case ready, host_offline, host_initializing, storage_unavailable, agent_unavailable, model_unavailable, moving
 
-        var memoryAvailable: Bool {
+        var storageReady: Bool {
             self == .ready || self == .agent_unavailable || self == .model_unavailable
         }
     }
@@ -195,6 +195,13 @@ struct HostSnapshot: Equatable {
     let onboarding: HostOnboarding
     fileprivate(set) var nodes: [String: HostDevice]
     fileprivate(set) var bots: [String: HostPai]
+
+    func memorySummary(for id: String) -> PaiMemorySummary? {
+        guard let pai = bots[id], pai.host_online, pai.availability.storageReady,
+              let node = nodes[pai.host_node_id], node.online, node.owned == true,
+              node.capabilities?.memory_read == true, node.host_revision != nil else { return nil }
+        return pai.memorySummary
+    }
 
     fileprivate mutating func exclude(_ key: String) {
         let id = String(key.dropFirst(2))
@@ -351,16 +358,6 @@ struct HostPage: Decodable {
         let authEpoch: UUID
     }
 
-    struct MemoryScope: Hashable {
-        let account: AccountScope
-        let botID, nodeID, revision: String
-        let epoch: Int64
-        let connection: UUID
-        let generation: UUID
-        let invalidation: UUID?
-        let entryID: String?
-    }
-
     private(set) var account: AccountScope?
     private(set) var cursor: String?
     // Display only, including the read-only account surface. All capabilities require current.
@@ -384,7 +381,6 @@ struct HostPage: Decodable {
     private(set) var generation = UUID()
     var modelWriter: ((ModelContext) -> ModelWriter?)?
     private var forceDomains = true
-    private var memoryGeneration: [String: UUID] = [:]
     private var syncing: UUID?
     private var pending = false
 
@@ -415,10 +411,6 @@ struct HostPage: Decodable {
         }
     }
 
-    func memorySummary(_ scope: MemoryScope) -> PaiMemorySummary? {
-        guard scope == memoryScope(botID: scope.botID) else { return nil }
-        return current?.bots[scope.botID]?.memorySummary
-    }
     var checking = false
     private var pendingTargets: [String: UUID] = [:]
     private var nodeGeneration: [String: UUID] = [:]
@@ -539,7 +531,6 @@ struct HostPage: Decodable {
         arrival = nil
         generation = UUID()
         forceDomains = true
-        memoryGeneration.removeAll()
         nodeGeneration.removeAll()
         pendingTargets.removeAll()
     }
@@ -562,9 +553,6 @@ struct HostPage: Decodable {
         case .changed(let event):
             guard event.user_id == source.userID, connection != nil else { return false }
             switch event.type {
-            case "bot.memory.changed":
-                if baseline?.bots[event.resource_id] != nil { memoryGeneration[event.resource_id] = UUID() }
-                return false
             case "node.registered", "node.updated", "node.agent.updated", "node.deleted", "bot.created", "bot.updated", "bot.deleted":
                 let node = event.type.hasPrefix("node.")
                 let id = event.type == "node.agent.updated" ? event.payload.node_id ?? "" : event.resource_id
@@ -573,7 +561,6 @@ struct HostPage: Decodable {
                 let version = UUID()
                 pendingTargets[key] = version
                 if node { nodeGeneration[id] = version }
-                else { memoryGeneration[id] = version }
                 if event.type == "bot.created" { cursor = nil }
                 if event.type.hasSuffix(".deleted") {
                     generation = UUID()
@@ -666,7 +653,6 @@ struct HostPage: Decodable {
                     nodeGeneration = nodeGeneration.filter { next.nodes[$0.key] != nil }
                     projection = UUID()
                     updateEntries(next.onboarding)
-                    memoryGeneration = memoryGeneration.filter { next.bots[$0.key] != nil }
                 } else if force || since == nil {
                     throw SkiffError.invalidResponse
                 } else {
@@ -686,17 +672,6 @@ struct HostPage: Decodable {
                 pending = true
             }
         } while pending && syncing == syncID && owner == account && (connection != nil || allowDisconnected) && !Task.isCancelled
-    }
-
-    func memoryScope(botID: String, entryID: String? = nil) -> MemoryScope? {
-        guard let account, let connection, let current, let pai = current.bots[botID],
-              pai.host_online, pai.availability.memoryAvailable,
-              let node = current.nodes[pai.host_node_id], node.owned == true,
-              node.capabilities?.memory_read == true, let revision = node.host_revision,
-              entryID.map({ HostSnapshot.validID($0) || $0.wholeMatch(of: /m_[a-f0-9]{6,16}/) != nil }) ?? true else { return nil }
-        return MemoryScope(account: account, botID: botID, nodeID: pai.host_node_id, revision: revision,
-                           epoch: pai.host_epoch, connection: connection,
-                           generation: lease(node.node_id), invalidation: memoryGeneration[botID], entryID: entryID)
     }
 }
 
@@ -756,7 +731,7 @@ extension HostWorkspace {
     func configuration(_ id: String, display: Bool = false) -> Configuration? {
         guard let account, let current = display ? baseline : current, let bot = current.bots[id], bot.host_online,
               let node = current.nodes[bot.host_node_id], !node.hasModelSettings, bot.chat_model?.selection == nil, !node.chatProbes.isEmpty,
-              let revision = node.host_revision, bot.availability.memoryAvailable else { return nil }
+              let revision = node.host_revision, bot.availability.storageReady else { return nil }
         return Configuration(owner: account, bot: id, node: node.node_id, revision: revision,
                              epoch: bot.host_epoch, generation: lease(node.node_id))
     }

@@ -24,7 +24,7 @@ function start() {
 }
 
 it("freezes only the affected entities and drains a flood without reviving old grants",()=>{
-  const s=start(), state=s.snapshot!, lease=s.memory(pai)!;
+  const s=start(), state=s.snapshot!, lease=s.lease("desk")!;
   for(let i=0;i<30;i++){
     const ticket=s.begin();
     s.event({type:"node.agent.updated",resource_id:"agent",payload:{node_id:"other"}});
@@ -33,16 +33,15 @@ it("freezes only the affected entities and drains a flood without reviving old g
     expect(s.snapshot?.nodes).toBe(state.nodes);
     expect(s.snapshot?.bots).toBe(state.bots);
     expect(s.confirmed?.nodes[0]).toBe(state.nodes[0]);
-    expect(s.memory(pai)?.signal).toBe(lease.signal);
+    expect(s.lease("desk")).toBe(lease);
   }
   const read=s.begin();
   s.event({type:"node.updated",resource_id:"desk"});
   read.publish(read.decode(fixture(),true));
-  expect(lease.signal.aborted).toBe(true);
   expect(s.confirmed?.nodes).toEqual([]);
-  expect(s.memory(pai)).toBeUndefined();
+  expect(s.lease("desk")).toBeUndefined();
   s.begin().publish(state);
-  expect(s.memory(pai)?.signal).not.toBe(lease.signal);
+  expect(s.lease("desk")).not.toBe(lease);
   const confirmed=s.confirmed;
   s.event({type:"transfer.signal",resource_id:"transfer"});
   expect(s.requiresFull).toBe(false);
@@ -107,7 +106,7 @@ it("keeps configured Server, offline and explicitly disabled independent of firs
   batch.publish(batch.decode({...raw,nodes:[{...offline.nodes[0],online:true}],
     bots:[{...raw.bots[0],online:false,availability:"agent_unavailable",effective_chat:null}],
     onboarding:{...raw.onboarding,ready_host_node_ids:[]}},true));
-  expect(sync.memory(pai)).toBeDefined();
+  expect(sync.deviceDisplay?.nodes[0].capabilities.memory_read).toBe(true);
 });
 
 it("reads only known extension grants and strips provider data, probes and write capabilities on cloud",()=>{
@@ -144,26 +143,24 @@ it("only advances a matching baseline and rejects malformed or stale whole batch
 });
 
 it("requires ready and a later complete read, revokes before processing changes, and rejects late results",()=>{
-  const s=start(), pending=s.begin(), old=s.memory(pai)!;
+  const s=start(), pending=s.begin();
   s.connection(false);
-  expect(old.signal.aborted).toBe(true);
   expect(s.confirmed).toBeUndefined();
   s.connection(true);
-  expect(s.memory(pai)).toBeUndefined();
+  expect(s.lease("desk")).toBeUndefined();
   expect(()=>pending.publish(decodeHosts(fixture()))).toThrow();
   const next=s.begin();
   expect(next.domains).toEqual(["onboarding","nodes","bots"]);
   next.publish(next.decode(fixture(),true));
-  const read=s.memory(pai)!;
-  s.event({type:"bot.memory.changed",resource_id:pai});
-  expect(read.signal.aborted).toBe(true);
-  const replacement=s.memory(pai)!;
+  s.event({type:"bot.updated",resource_id:pai});
+  expect(s.confirmed?.bots).toEqual([]);
+  expect(s.lease("desk")).toBeDefined();
   s.event({type:"node.agent.updated",resource_id:"agent"});
-  expect(replacement.signal.aborted).toBe(true);
+  expect(s.confirmed).toBeUndefined();
   const latest=s.begin(), raw=fixture();
   raw.nodes[0].capabilities.memory_read=false;
   latest.publish(latest.decode(raw,true));
-  expect(s.memory(pai)).toBeUndefined();
+  expect(s.deviceDisplay?.nodes[0].capabilities.memory_read).toBe(false);
   s.event({type:"future.unknown",resource_id:"node"});
   expect(s.requiresFull).toBe(true);
   expect(s.confirmed).toBeUndefined();
@@ -201,15 +198,15 @@ it("requires a new connection and snapshot after a hidden window, freeze, sign-o
   for (const name of ["visibilitychange","freeze","pagehide","skiff:auth-cleared","skiff:auth-restored","offline","abort"]) {
     const sync=start(), stream=new AbortController();
     sync.watchLifecycle(stream.signal);
-    const old=sync.memory(pai)!;
+    expect(sync.lease("desk")).toBeDefined();
     if(name==="abort") stream.abort();
     else (["visibilitychange","freeze"].includes(name) ? document : window).dispatchEvent(new Event(name));
-    expect(old.signal.aborted).toBe(true);
+    expect(sync.lease("desk")).toBeUndefined();
     const logout=name.startsWith("skiff:auth-");
     expect(!!sync.snapshot).toBe(!logout);
     const batch=sync.begin();
     batch.publish(batch.decode(fixture(),!logout));
-    expect(sync.memory(pai)).toBeUndefined();
+    expect(sync.lease("desk")).toBeUndefined();
     stream.abort();
   }
 });

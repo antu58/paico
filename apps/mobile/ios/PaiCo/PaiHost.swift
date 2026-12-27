@@ -4,37 +4,6 @@ struct PaiMemorySummary: Equatable {
     let updated_at: String?
 }
 
-extension HostWorkspace {
-    // Only this visible-page request can decode memory. Never put the response on a store.
-    func readMemory(_ scope: MemoryScope, using fetch: (String) async throws -> Data) async throws -> String {
-        struct Page: Decodable {
-            struct Entry: Decodable {
-                let entry_id, body: String
-            }
-            let host_node_id, host_revision: String
-            let host_epoch: Int64
-            let content: String?
-            let entries: [Entry]?
-        }
-        guard scope == memoryScope(botID: scope.botID, entryID: scope.entryID) else { throw SkiffError.invalidResponse }
-        try Task.checkCancellation()
-        let query = scope.entryID.map { "?entry_id=" + $0 } ?? ""
-        let data = try await fetch(Repository.base + "/bots/" + scope.botID + "/memory" + query)
-        try Task.checkCancellation()
-        guard scope == memoryScope(botID: scope.botID, entryID: scope.entryID),
-              let page = try? JSONDecoder().decode(Page.self, from: data),
-              page.host_node_id == scope.nodeID, page.host_epoch == scope.epoch, page.host_revision == scope.revision
-        else { throw SkiffError.invalidResponse }
-        if let id = scope.entryID {
-            guard let entries = page.entries, entries.count == 1, entries[0].entry_id == id,
-                  page.content == nil else { throw SkiffError.invalidResponse }
-            return entries[0].body
-        }
-        guard let content = page.content, page.entries == nil else { throw SkiffError.invalidResponse }
-        return content
-    }
-}
-
 struct PaiPresence: Equatable {
     let node: String
     let epoch: Int64
@@ -70,8 +39,7 @@ struct HostInformation: View {
         let unavailable = p.text("暂不可用", "Unavailable")
         guard let page = hosts.deviceDisplay, let pai = page.bots[id] else { return unavailable }
         guard pai.host_online else { return p.text("设备离线", "Device offline") }
-        guard pai.availability.memoryAvailable, let node = page.nodes[pai.host_node_id], node.owned == true,
-              node.capabilities?.memory_read == true, node.host_revision != nil, let summary = pai.memorySummary else { return unavailable }
+        guard let summary = page.memorySummary(for: id) else { return unavailable }
         guard let raw = summary.updated_at else { return p.text("暂无长期记忆", "No memory yet") }
         let date = Conversation.parseDate(raw)
         guard date != .distantPast else { return unavailable }

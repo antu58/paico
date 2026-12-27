@@ -60,7 +60,7 @@ internal val WorkspaceEvent.runtimeActivity: RuntimeActivity?
 /** Durable messages, including system rows, are read back through workspace sync. */
 internal fun WorkspaceEvent?.invalidatesWorkspace() =
     this == null || (!type.startsWith("transfer.") && !type.startsWith("chat.stream.") &&
-        type != "bot.memory.changed" && type != "token_usage.updated")
+        type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.")
 internal fun WorkspaceEvent?.workspaceDomains(): Set<String> = when {
@@ -271,13 +271,13 @@ internal class EventCursor(private val userId: String) {
         private set
 
     fun accept(frame: SseFrame): WorkspaceEvent? {
-        if (frame.event == "memory.save.status") return null
+        if (frame.event == "memory.save.status" || frame.event == "bot.memory.changed") return null
         val body = runCatching { JsonParser.parseString(frame.data).asJsonObject }.getOrNull() ?: return null
         val id = body.str("event_id")
         if (id.isEmpty() || id.any { it !in '0'..'9' } || frame.id != id ||
             body.str("type") != frame.event || body.str("user_id") != userId || !seen.add(id)) return null
         if (seen.size > 2048) seen.remove(seen.first())
-        if (frame.event != "bot.memory.changed") lastEventId = id
+        lastEventId = id
         val payload = body.obj("payload") ?: JsonObject()
         when {
             frame.event.startsWith("bot.") -> payload.entrySet().clear()

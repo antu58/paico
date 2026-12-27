@@ -451,8 +451,7 @@ extension HostSetupTests {
             page["bots"] = [row]
             app.workspace = try await HostExample.install(page, on: hosts)
             let bot = try XCTUnwrap(app.workspace.bots.first)
-            let scope = try XCTUnwrap(hosts.memoryScope(botID: bot.id))
-            let summary = try XCTUnwrap(hosts.memorySummary(scope))
+            let summary = try XCTUnwrap(hosts.deviceDisplay?.memorySummary(for: bot.id))
             XCTAssertEqual(summary.updated_at, p.chinese ? "2026-05-08T07:30:00Z" : nil)
             let device = try XCTUnwrap(app.workspace.nodes.first)
             try await render("device", NavigationStack { NodeDetail(node: device) })

@@ -137,8 +137,7 @@ func TestSecretSourceCrossTurnProtection(t *testing.T) {
 	save["input"].(map[string]string)["value"] = other
 	f.tool(f.sender, "use_action", save, 409)
 	f.tool(f.sender, "remember_fact", map[string]any{"fact": other}, 403)
-	api := foregroundTestAPI{t, a, p, c.Bot, f.origin}
-	api.call(a.memory, "POST", c.Bot, string(mustJSON(map[string]string{"content": value})), "", 405)
+	assertNoMemoryRoutes(t, a, p, c.Bot, value)
 	f.tool(f.sender, "remember_fact", note, 403)
 	f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input ? 'sensitive' AND content<>$2", mid, original)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND title<>$2 AND last_message_preview<>$3", f.origin, textPreview(original, 24), textPreview(original, 160))
@@ -222,11 +221,7 @@ func TestHostSecretSourceCommitAndNightCursor(t *testing.T) {
 	if start.MemoryMode == "read_write" || strings.Contains(string(following.Payload), secret) || finish(following).MemoryWrite {
 		t.Fatal("source leaked across turns")
 	}
-	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
-		if response := api.call(a.memory, method, f.bots[0], string(mustJSON(map[string]string{"content": secret})), "", 405); len(response) > 0 {
-			t.Fatal("mutation reflected content")
-		}
-	}
+	assertNoMemoryRoutes(t, a, f.p, f.bots[0], secret)
 	var stamp string
 	must(a.db.QueryRow("SELECT clock_timestamp()::text").Scan(&stamp))
 	for _, v := range []struct {

@@ -68,17 +68,17 @@ class HostAccessUiTest {
     private val first = "a".repeat(32)
     private val second = "b".repeat(32)
 
-    private fun HostSync.update(online: Boolean, moved: Boolean = false, grant: Boolean = false) {
+    private fun HostSync.update(online: Boolean, moved: Boolean = false, grant: Boolean = false, memoryAccess: Boolean = true) {
         val host = if (moved) "nas" else "studio"
         val node = json("node_id" to host, "name" to if (moved) "Home NAS" else "Studio PC",
             "device_type" to "server", "host_protocol" to 1, "owned" to true, "host_attached" to true,
             "host_configured" to true, "host_ready" to false, "host_revision" to host, "online" to online,
-            "all_agents_disabled" to true, "capabilities" to json("memory_read" to true))
+            "all_agents_disabled" to true, "capabilities" to json("memory_read" to memoryAccess))
         val bots = listOf(first, second).map {
             json("id" to it, "name" to "Orbit", "kind" to if (it == first) "secretary" else "member",
                 "host_node_id" to host, "host_epoch" to if (moved) 2 else 1, "host_online" to online,
                 "availability" to if (online) "agent_unavailable" else "host_offline", "online" to false,
-                "chat" to null, "effective_chat" to null)
+                "chat" to null, "effective_chat" to null, "memory_updated_at" to null)
         }
         val onboarding = json("stage" to "complete", "ever_configured" to true, "setup_host_node_id" to host,
             "configured_host_node_ids" to listOf(host), "ready_host_node_ids" to emptyList<String>(),
@@ -110,8 +110,7 @@ class HostAccessUiTest {
 
     @Test fun memorySummaryRequiresLivePermission() {
         val sync = host("A").apply { update(false) }
-        val client = HostClient(sync, PreviewEndpoint(false),
-            HostExtensions(memorySummary = { json("updated_at" to null) }))
+        val client = HostClient(sync, PreviewEndpoint(false), HostExtensions())
         compose.setContent {
             Theme(false) { MemorySummaryRow(false, client, sync.baseline!!.bots.getValue(first)) }
         }
@@ -120,7 +119,12 @@ class HostAccessUiTest {
         text("暂无").assertIsDisplayed()
         compose.onNodeWithTag("host-memory").assertHasNoClickAction()
         compose.runOnIdle { sync.connectionReady(false) }
+        text("暂无").assertIsDisplayed()
+        compose.runOnIdle {
+            sync.connectionReady(true)
+            sync.update(true, memoryAccess = false)
+        }
         text("暂无").assertDoesNotExist()
-        text("确认中…").assertIsDisplayed()
+        text("暂不可用").assertIsDisplayed()
     }
 }

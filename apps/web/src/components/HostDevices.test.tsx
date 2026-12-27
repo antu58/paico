@@ -79,7 +79,7 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(account).not.toBeNull();
   const stale=(online:boolean)=>{
     expect(sync.confirmed?.nodes.find(n=>n.node_id===desk.node_id)).toBeUndefined();
-    expect(sync.memory(id)).toBeUndefined();
+    expect(sync.lease(desk.node_id)).toBeUndefined();
     expect(document.querySelector("select")).not.toBeNull();
     expect(badge()?.textContent).toBe(online ? undefined : "Offline");
     expect(document.querySelector(".host-origin")).toBe(computer);
@@ -100,7 +100,7 @@ it("keeps the origin and account read mounted without retaining live access",()=
       const batch=sync.begin();
       act(()=>batch.publish(batch.decode({host_schema_version:1,cursor:"delta"},true)));
       expect(document.querySelector("select")).not.toBeNull();
-      expect(!!sync.memory(id)).toBe(online);
+      expect(sync.confirmed?.bots[0].host_online).toBe(online);
       expect(badge()?.textContent).toBe(online ? undefined : "Offline");
       expect(document.querySelector("output")).toBe(account);
       expect(read).toHaveBeenCalledTimes(1);

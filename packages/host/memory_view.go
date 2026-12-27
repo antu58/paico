@@ -61,7 +61,7 @@ func (p *primary) view(full bool) (*memoryView, error) {
 	base, m := v.base, v.meta
 	v.index = factIndex(v.facts, m.Entries, hotLimit)
 	if base[hot].Size()+base[cold].Size()+base[stateFile].Size()+base[tomb].Size() > 16<<20 {
-		p.cached = &memoryView{base: base, meta: metadata{Change: m.Change, Last: m.Last}, index: v.index}
+		p.cached = &memoryView{base: base, index: v.index}
 	} else {
 		p.cached = v
 	}
@@ -166,40 +166,4 @@ func factIndex(facts []fact, entries map[string]version, limit int) memoryIndex 
 	index.text = page.String()
 	index.invalid = !protocol.SafeEvidence(index.text)
 	return index
-}
-
-func (p *primary) read(entry string) (out protocol.MemoryResultPayload, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.available() {
-		return out, os.ErrNotExist
-	}
-	v, err := p.view(entry != "")
-	if err != nil {
-		return out, err
-	}
-	out.MemoryChange = v.meta.Change
-	out.LastUpkeepDate = v.meta.Last
-	if entry == "" {
-		text := v.index.text
-		if !v.index.safe(p) {
-			return out, errSensitiveMemory
-		}
-		out.Content = &text
-		out.ContentHash = checksum(text)
-		return out, nil
-	}
-	for _, f := range v.facts {
-		if f.id != entry {
-			continue
-		}
-		if !p.safe(f.body) {
-			return out, errSensitiveMemory
-		}
-		version := v.meta.Entries[entry]
-		out.Entries = []protocol.MemoryEntry{{EntryID: entry, Body: f.body, Revision: int64(max(1, version.Revision)), OwnerLocked: version.Locked}}
-		return out, nil
-	}
-	out.Code = protocol.CodeMemoryEntryNotFound
-	return out, nil
 }

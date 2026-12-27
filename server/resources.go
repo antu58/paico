@@ -215,10 +215,3 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, t string) {
 	a.deleteMember(ctx, p, key, nil)
 	w.WriteHeader(204)
 }
-func (a *app) memory(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	p, ctx, bot := who(r), r.Context(), safeID(r.PathValue("id"))
-	require(a.botAccess(ctx, a.db, p, bot), 404, "Pai not found")
-	w.Header().Set("Cache-Control", "private, no-store")
-	a.readHostMemory(w, r, p, bot)
-}

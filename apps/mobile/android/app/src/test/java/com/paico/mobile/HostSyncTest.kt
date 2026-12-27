@@ -54,7 +54,7 @@ class HostSyncTest {
     private fun event(type: String) = sync.event(WorkspaceEvent("1", type,
         if (type == "node.agent.updated") entry else if (type.startsWith("node.")) sync.baseline?.nodes?.keys?.firstOrNull() ?: "desk" else bot,
         json("node_id" to "desk")))
-    private fun lease() = sync.memoryLease(bot, null)
+    private fun lease() = sync.current?.bots?.get(bot)?.takeIf { it.hostOnline }?.let { sync.lease(it.hostId) }
 
     @Test fun setupNeedsLiveOwnedDeviceAndReadyStatus() {
         val page = snapshot()
@@ -98,7 +98,7 @@ class HostSyncTest {
         pai.addProperty("setup_status", "ready")
         apply(page)
         assertTrue(sync.current!!.canChat(bot))
-        assertTrue(memorySummaryText(true, HostExtensions().memorySummary(lease()!!)).startsWith("2026-05"))
+        assertTrue(memorySummaryText(true, sync.deviceDisplay!!.memorySummary(bot)).startsWith("2026-05"))
         val empty = snapshot(complete = false)
         empty.obj("onboarding")!!.addProperty("stage", "complete")
         empty.obj("onboarding")!!.addProperty("can_create_first", false)
@@ -123,10 +123,10 @@ class HostSyncTest {
         assertEquals("high", inherited.value.thinking)
         assertEquals("A · Fast", inherited.summary(true))
         assertEquals(pai.effectiveChatModel, sync.current!!.nodes.getValue("desk").effectiveWorkerModel)
-        assertEquals("暂无", memorySummaryText(false, json("updated_at" to null)))
+        assertEquals("暂无", memorySummaryText(false, PaiMemorySummary(null)))
         assertEquals("暂不可用", memorySummaryText(false, null))
-        assertEquals("Unavailable", memorySummaryText(true, json("updated_at" to "bad")))
-        assertTrue(memorySummaryText(true, json("updated_at" to "2026-05-01T12:00:00Z")).startsWith("2026-05"))
+        assertEquals("Unavailable", memorySummaryText(true, PaiMemorySummary("bad")))
+        assertTrue(memorySummaryText(true, PaiMemorySummary("2026-05-01T12:00:00Z")).startsWith("2026-05"))
     }
 
     @Test fun offlineAvatarRequiresConfirmedMatchingHost() {
@@ -419,11 +419,9 @@ class HostSyncTest {
         assertNotEquals(original, lease())
     }
 
-    @Test fun staleWorkAndMemoryAreRevokedBeforeReread() {
+    @Test fun staleWorkIsRevokedBeforeReread() {
         apply(snapshot())
         var prior = lease()!!
-        event("bot.memory.changed")
-        assertNotEquals(prior, lease())
         for (type in listOf("node.registered", "node.updated", "node.agent.updated", "node.deleted",
             "bot.created", "bot.updated", "bot.deleted", "profile.updated")) {
             val old = sync.begin()!!
@@ -458,25 +456,27 @@ class HostSyncTest {
         assertNull(sync.begin())
     }
 
-    @Test fun memoryReadsCheckEveryOwnerFieldAndEntry() {
-        for (status in listOf("host_initializing", "storage_unavailable", "moving")) {
-            apply(snapshot(availability = status))
-            assertNull(lease())
+    @Test fun memorySummaryFollowsTheLastConfirmedSnapshot() {
+        val time = "2026-05-01T12:30:00Z"
+        fun update(page: JsonObject) {
+            page.rows("bots").single().addProperty("memory_updated_at", time)
+            apply(page)
         }
-        apply(snapshot(permission = false))
-        assertNull(lease())
-        apply(snapshot(disabled = true))
-        val lease = lease()!!
-        val reply = json("host_node_id" to "desk", "host_epoch" to 1, "host_revision" to "R", "content" to marker)
-        assertEquals(marker, lease.content(reply))
-        for (key in listOf("host_node_id", "host_revision", "host_epoch", "content"))
-            assertTrue(runCatching { lease.content(reply.deepCopy().apply { remove(key) }) }.isFailure)
-        assertNull(sync.memoryLease(bot, "../"))
-        val byId = sync.memoryLease(bot, entry)!!
-        assertTrue(byId.path.endsWith("?entry_id=$entry"))
-        reply.add("entries", gson.toJsonTree(listOf(json("entry_id" to entry, "revision" to 2, "body" to marker))))
-        assertEquals(marker, byId.content(reply))
-        assertTrue(runCatching { byId.copy(entryId = bot).content(reply) }.isFailure)
+        for (status in listOf("host_initializing", "storage_unavailable", "moving")) {
+            update(snapshot(availability = status))
+            assertNull(sync.deviceDisplay!!.memorySummary(bot))
+        }
+        update(snapshot(disabled = true))
+        assertEquals(time, sync.deviceDisplay!!.memorySummary(bot)?.updatedAt)
+        assertFalse(sync.deviceDisplay.toString().contains(marker))
+        sync.connectionReady(false)
+        assertNull(sync.current)
+        assertEquals(time, sync.deviceDisplay!!.memorySummary(bot)?.updatedAt)
+        sync.connectionReady(true)
+        update(snapshot(permission = false))
+        assertNull(sync.deviceDisplay!!.memorySummary(bot))
+        sync.close()
+        assertNull(sync.deviceDisplay)
     }
 
     @Test fun readCannotReturnAfterLogoutOrUseCache() = runBlocking {
@@ -492,14 +492,12 @@ class HostSyncTest {
             assertEquals("GET", method)
             assertNull(body)
             assertEquals("no-store", headers["Cache-Control"])
-            assertEquals("/api/v1/bots/$bot/memory?entry_id=$entry", path)
+            assertEquals("/api/v1/workspace?message_limit=30", path)
             auth.clearSession()
-            HttpReply(json("content" to marker))
+            HttpReply(snapshot())
         })
         assertNotNull(auth.restore())
-        apply(snapshot())
-        val request = sync.memoryLease(bot, entry)!!
-        val result = runCatching { auth.request(request.path) }
+        val result = runCatching { auth.request("/api/v1/workspace?message_limit=30") }
         assertEquals(1, requests)
         assertTrue(result.exceptionOrNull() is SessionExpired)
     }

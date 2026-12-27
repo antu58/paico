@@ -84,8 +84,7 @@ func TestMemoryIndependentOfCoreStorage(t *testing.T) {
 	if got := api.call(a.workspaceSnapshot, "GET", "", "", "", 200); got["nodes"] == nil {
 		t.Fatal("workspace unavailable")
 	}
-	api.call(a.memory, "POST", f.bots[0], `{"content":"quota unavailable"}`, "", 405)
-	api.call(a.memory, "GET", f.bots[0], "", "", 200)
+	assertNoMemoryRoutes(t, a, f.p, f.bots[0], "quota unavailable")
 	release := a.fileLocks.lock(f.p.UserID)
 	defer release()
 	ready := make(chan struct{})

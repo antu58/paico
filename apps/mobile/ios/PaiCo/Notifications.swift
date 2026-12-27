@@ -168,7 +168,6 @@ struct WorkspaceEvent: Decodable, Equatable {
 
         enum CodingKeys: String, CodingKey { case task_id, activity_id, operation, source_node_id, target_node_id, status, kind, session_id, bot_id, turn_id, turn_revision, waiting_ms, thinking_ms, seq, delta, text, message_id, version, node_id, runtime_activity }
         init(from decoder: Decoder, event: String) throws {
-            guard event != "bot.memory.changed" else { return }
             let c = try decoder.container(keyedBy: CodingKeys.self)
             session_id = try? c.decodeIfPresent(String.self, forKey: .session_id)
             if event == "message.created" { return } // Re-read this session from the workspace delta.
@@ -209,7 +208,7 @@ struct WorkspaceEvent: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         event_id = try c.decode(String.self, forKey: .event_id)
         type = try c.decode(String.self, forKey: .type)
-        guard type != "memory.save.status" else { throw SkiffError.invalidResponse }
+        guard type != "memory.save.status", type != "bot.memory.changed" else { throw SkiffError.invalidResponse }
         user_id = try c.decode(String.self, forKey: .user_id)
         resource_type = try c.decode(String.self, forKey: .resource_type)
         resource_id = try c.decode(String.self, forKey: .resource_id)
@@ -535,7 +534,7 @@ struct NotificationStream {
                                   let id = frame.id, id == event.event_id,
                                   !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
                                   seen.insert(id).inserted {
-                            if event.type != "bot.memory.changed" { lastEventID = id }
+                            lastEventID = id
                             order.append(id)
                             if order.count > 2048 { seen.remove(order.removeFirst()) }
                             await signal(.changed(event))

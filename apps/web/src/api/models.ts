@@ -477,7 +477,6 @@ export type RunnerStartup = "pending" | "ready" | "failed";
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
-  readHostMemory?: import("./hostMemory").ReadHostMemory;
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
   mcp: import("./mcp").McpClient;

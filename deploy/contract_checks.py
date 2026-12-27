@@ -136,12 +136,11 @@ def verify_host_contract(contract):
             path = op["path_template"]
             if path.startswith(("/api/v1/projects", "/api/v1/project-groups", "/api/v1/cloud/", "/api/v1/admin/cloud-", "/internal/")) or path in (
                 "/api/v1/chat-resources", "/api/v1/me/token-usage",
-            ) or (path == "/api/v1/bots/{id}/memory" and op["method"] != "GET"):
+            ) or path.startswith("/api/v1/bots/{id}/memory"):
                 raise SystemExit("Unexpected legacy operation in Core contract")
     _verify_skiff_operations(contract, {
         ("POST", "/api/v1/bots/first", "createFirstPai"),
         ("GET", "/api/v1/nodes/{nodeId}", "getNode"),
-        ("GET", "/api/v1/bots/{id}/memory", "getMemory"),
         ("PATCH", "/api/v1/bots/{id}", "update_bots"),
         ("PATCH", "/api/v1/sessions/{id}/state", "updateChatSession"),
         ("GET", "/api/v1/bots/{id}/topics", "listTopics"),

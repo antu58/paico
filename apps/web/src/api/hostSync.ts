@@ -12,11 +12,8 @@ const ordinary = new Set(["session.updated","message.created","task.updated","wo
 const hostEvents = new Set(["node.registered","node.updated","node.deleted","node.agent.updated",
   "bot.created","bot.updated","bot.deleted","profile.updated"]);
 
-export type MemoryLease = {
-  bot: string; node: string; epoch: number; revision: string; generation: number; signal: AbortSignal;
-};
 type PaiPresence = {host:string; epoch:number; status:"online"|"offline"|"unavailable"};
-let nextRead = 0, nextSession = 0;
+let nextSession = 0;
 
 // One instance per authenticated service session. Replace it on account change.
 // A generation fence is necessary even when the new opaque cursor is identical.
@@ -43,7 +40,6 @@ export class HostSync {
   private change = 0;
   private grant?: HostSnapshot;
   private full = false;
-  private reads = new Map<string,{controller: AbortController; generation: number}>();
 
   private listeners = new Set<() => void>();
   observe = (listener: () => void) => {
@@ -51,7 +47,7 @@ export class HostSync {
     return () => { this.listeners.delete(listener); };
   };
 
-  // Display only. Never derive command or memory permissions from this getter.
+  // Display only. Never derive command permissions from this getter.
   get deviceIssue() { return this.denied ? "denied" : this.reconnecting && !this.presented ? "interrupted" : undefined; }
   get snapshot() { return this.current; }
   get requiresFull() { return this.full; }
@@ -73,14 +69,6 @@ export class HostSync {
     return pai?.host === host ? pai.status : undefined;
   }
 
-  private retire(bot?: string) {
-    for (const [key,read] of this.reads) {
-      if (bot && key !== bot) continue;
-      this.reads.delete(key);
-      read.controller.abort();
-    }
-  }
-
   invalidate(full = false) {
     this.sequence++;
     this.epoch=++this.change;
@@ -88,7 +76,6 @@ export class HostSync {
     this.grant = undefined;
     this.dirty = true;
     this.full ||= full;
-    this.retire();
     this.listeners.forEach(notify => notify());
   }
 
@@ -147,12 +134,7 @@ export class HostSync {
     if (type === "token_usage.updated") {
       this.usageRevision++;
       this.listeners.forEach(notify => notify());
-    } else if (type === "bot.memory.changed") {
-      this.retire(resource_id);
-      this.grant = undefined;
-      this.listeners.forEach(notify => notify());
-    }
-    else if (hostEvents.has(type)) {
+    } else if (hostEvents.has(type)) {
       if (type==="profile.updated") return this.invalidate();
       const node = type.startsWith("node.");
       const id = type==="node.agent.updated" ? payload?.node_id : resource_id;
@@ -167,7 +149,6 @@ export class HostSync {
       const state=this.current;
       if (!state) return;
       const affected=state.bots.filter(b=>node ? b.host_node_id===id : b.id===id);
-      for (const bot of affected) this.retire(bot.id);
       if (type.endsWith(".deleted")) {
         this.sequence++;
         for (const bot of affected) this.presence.delete(bot.id);
@@ -209,10 +190,6 @@ export class HostSync {
           this.reconnecting = false;
         }
         for (const id of this.leases.keys()) if(!result.nodes.some(n=>n.node_id===id))this.leases.delete(id);
-        for (const id of this.reads.keys()) {
-          const a = before && readable(before,id), b = readable(result,id);
-          if (!a || !b || a.epoch !== b.epoch || a.node !== b.node || a.revision !== b.revision) this.retire(id);
-        }
         const presence = new Map<string,PaiPresence>();
         for (const bot of result.bots) {
           const last = this.presence.get(bot.id);
@@ -225,25 +202,4 @@ export class HostSync {
       },
     };
   }
-
-  displaysMemory(bot:string) {
-    return !!this.deviceDisplay && !!readable(this.deviceDisplay,bot);
-  }
-
-  memory(bot: string): MemoryLease | undefined {
-    const state = this.confirmed;
-    const target = state && readable(state,bot);
-    if (!target) return;
-    let read = this.reads.get(bot);
-    if (!read) this.reads.set(bot,read = {controller:new AbortController(),generation:++nextRead});
-    return {...target,bot,generation:read.generation,signal:read.controller.signal};
-  }
-}
-
-function readable(state: HostSnapshot, id: string) {
-  const bot = state.bots.find(b => b.id === id);
-  if (!bot?.host_online || !["ready","agent_unavailable","model_unavailable"].includes(bot.availability)) return;
-  const node = state.nodes.find(n => n.node_id === bot.host_node_id);
-  if (node?.online && node.capabilities.memory_read && node.host_revision)
-    return {node:node.node_id,epoch:bot.host_epoch,revision:node.host_revision};
 }

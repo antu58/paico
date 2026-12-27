@@ -269,7 +269,6 @@ extension AppState {
                 settleDecision(sessionID: event.resource_id, task: task, activity: activity, status: status)
             }
         }
-        if event.type == "bot.memory.changed" { return }
         lastNotificationEventID = event.event_id
         if event.type == "session.updated", let activity = event.payload.runtime_activity,
            let index = conversations.firstIndex(where: { $0.id == event.resource_id && $0.revision == nil }) {

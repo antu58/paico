@@ -210,7 +210,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		if night != nil {
 			source = "upkeep"
 		}
-		m.Change = &protocol.MemoryChange{At: time.Now().UTC(), Source: source}
+		m.Change = &memoryChange{At: time.Now().UTC(), Source: source}
 	}
 	return files, m, nil
 }

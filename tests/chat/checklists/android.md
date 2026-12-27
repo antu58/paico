@@ -30,7 +30,7 @@
 - [实拍复核] 隔离包 `MemoryUpdateUiTest#conversationPills` 在窄屏与宽屏、深浅色中英文和大字下逐图核对「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、柔灰居中，无数字、头像、时间、操作、动画、进度、Toast 或遮挡。`MemoryUpdateUiTest#contextPosition` 检查长历史在底部与中途插入后阅读位置、焦点和草稿稳定。
 - [自动] `(cd apps/mobile/android && ./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.MemoryUpdateTest)` 验证空正文系统消息按添加、更正、移除顺序显示净数量，省零，三类汇总；拒绝异常、无变化、失败、旧保存事件和串会话数据。重复、乱序、分页、切号和重连回读均不重复、不改变预览或未读，不结束流式回复。同一时刻有记忆消息时整组按消息 ID 排序，其余同刻保持原序。空系统消息不留横线，单独插入记忆消息不触发滚底。
 - [实拍复核] 独立测试包在手机和宽屏分栏运行 `MemoryUpdateUiTest#conversationPills`，逐张核对浅深色、中英和大字下胶囊相对聊天列居中、窄列自动汇总及换行、读屏保留明细，切会话后无残留，流式正文完整，无操作入口、顶部提示或 Toast。
-- [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对 14 种必需事件均存在且允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，授权后的记忆列表及单条回读可用。
+- [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对设备、派派、账号和流式消息的必需事件，允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，记忆只从派派资料读取最后更新时间。
 
 ## 文件引用卡异地预览与下载
 

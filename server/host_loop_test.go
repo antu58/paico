@@ -129,7 +129,7 @@ func hostLoop(t *testing.T, drop bool) {
 	started := make(chan protocol.Message, 12)
 	var starts, invalidations atomic.Int32
 	var invalidatedSession atomic.Value
-	var timeout, noRead atomic.Bool
+	var timeout atomic.Bool
 	var h1 *host.Connection
 	canceled := make(chan string, 4)
 	rt := host.Runtime{Invalidate: func(bot, session string) {
@@ -191,7 +191,7 @@ func hostLoop(t *testing.T, drop bool) {
 			defer close(done)
 			defer k.Close()
 			_ = c.Run(child, host.Loop{Load: idleHostLoad, Handle: func(m protocol.Message) bool {
-				if m.Type == protocol.TurnOffer && timeout.Load() || m.Type == protocol.MemoryRead && noRead.Load() {
+				if m.Type == protocol.TurnOffer && timeout.Load() {
 					return true
 				}
 				if m.Type == protocol.TurnStart {
@@ -382,10 +382,6 @@ func hostLoop(t *testing.T, drop bool) {
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='completed'", session)
 	})
-	queueEventually(t, func() bool {
-		r := f.call(p.Subject, "GET", "/bots/"+bot+"/memory", "getMemory", "")
-		return r.Code == 200 && r.Header().Get("Cache-Control") == "private, no-store" && strings.Contains(r.Body.String(), "中文周报")
-	})
 	if exists(ctx, a.db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('memory_revisions','bot_memory_events','bot_memory_save_requests')") {
 		t.Fatal("memory copied")
 	}
@@ -398,12 +394,10 @@ func hostLoop(t *testing.T, drop bool) {
 		if strings.HasPrefix(line, "event: ") {
 			seen[strings.TrimPrefix(line, "event: ")] = true
 		}
-		if seen["bot.memory.changed"] && strings.HasPrefix(line, "data: ") {
-			var event eventbus.Event
-			must(json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event))
-			if event.UserID != p.UserID || event.ResourceID != bot || string(event.Payload) != "{}" {
-				t.Fatal("invalid memory invalidation")
-			}
+		if seen["bot.memory.changed"] {
+			t.Fatal("duplicate memory event")
+		}
+		if seen["chat.stream.end"] {
 			break
 		}
 	}
@@ -415,13 +409,13 @@ func hostLoop(t *testing.T, drop bool) {
 	if !exists(ctx, a.db, `SELECT FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='bot.updated' AND occurred_at>=$3`, p.UserID, bot, at) {
 		t.Fatal("memory timestamp not invalidated")
 	}
-	if !seen["ready"] || !seen["bot.memory.changed"] || !seen["chat.stream.start"] || !seen["chat.stream.end"] {
+	if !seen["ready"] || !seen["chat.stream.start"] || !seen["chat.stream.end"] {
 		t.Fatalf("missing SSE: %v", seen)
 	}
-	api.call(a.memory, "PUT", bot, `{}`, "", 405)
-	noRead.Store(true)
-	assertProbeHTTP(t, f.call(p.Subject, "GET", "/bots/"+bot+"/memory", "getMemory", ""), 504, "HOST_TIMEOUT")
-	noRead.Store(false)
+	dir := filepath.Join(root, "hosts", digest(srv.URL+"\x00"+p.UserID+"\x00H1"), bot)
+	if page, err := os.ReadFile(filepath.Join(dir, "MEMORY.md")); err != nil || !strings.Contains(string(page), "中文周报") {
+		t.Fatal("chat did not commit the local fact", err)
+	}
 	execAgent := one(ctx, a.db, "SELECT id FROM node_agents WHERE node_id='E2'")
 	var row input
 	must(json.Unmarshal(execAgent, &row))
@@ -460,7 +454,11 @@ func hostLoop(t *testing.T, drop bool) {
 	for _, seq := range []int64{3, 2, 1} {
 		must(h1.Send(hostEnvelope(protocol.TurnStream, active, protocol.TurnStreamPayload{Seq: seq, Delta: &stale})))
 	}
-	api.call(a.memory, "GET", bot, "", "", 200) // socket barrier
+	// The next heartbeat is ordered after the suspect frames on this socket.
+	must(h1.Send(protocol.Message{Type: "heartbeat", OSVersion: "frame-barrier"}))
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, `SELECT FROM agent_nodes WHERE user_id=$1 AND id='H1' AND os_version='frame-barrier'`, p.UserID)
+	})
 	live := a.chatStreams.get(p.UserID, session, active.TurnID)
 	if live == nil {
 		t.Fatal("stale finish")
@@ -515,7 +513,9 @@ func hostLoop(t *testing.T, drop bool) {
 	if before != counts() {
 		t.Fatal("offline side effect")
 	}
-	api.call(a.memory, "GET", bot, "", "", 409)
+	if memoryDate() != at {
+		t.Fatal("offline changed the committed timestamp")
+	}
 	if replay := f.call(p.Subject, "POST", "/bots/first", "createFirstPai", original); replay.Code != 200 || !strings.Contains(replay.Body.String(), `"replayed":true`) {
 		t.Fatal("missing replay")
 	}
@@ -524,7 +524,6 @@ func hostLoop(t *testing.T, drop bool) {
 		t.Fatal("offline onboarding regression")
 	}
 	// Seed a note only on the disconnected device. It has never been a chat message.
-	dir := filepath.Join(root, "hosts", digest(srv.URL+"\x00"+p.UserID+"\x00H1"), bot)
 	marker := "private-" + id()
 	entry := "m_" + id()[:12]
 	fpage, err := os.OpenFile(filepath.Join(dir, "MEMORY.md"), os.O_APPEND|os.O_WRONLY, 0600)
@@ -534,11 +533,7 @@ func hostLoop(t *testing.T, drop bool) {
 	must(fpage.Close())
 	disconnectAgain := connect("H1")
 	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
-	page := f.call(p.Subject, "GET", "/bots/"+bot+"/memory?entry_id="+entry, "getMemory", "")
-	if page.Code != 200 || !strings.Contains(page.Body.String(), marker) {
-		t.Fatal("local entry not readable")
-	}
-	assertProbeHTTP(t, f.call(p.Subject, "GET", "/bots/"+bot+"/memory?entry_id="+id(), "getMemory", ""), 404, "MEMORY_ENTRY_NOT_FOUND")
+	hostRead(t, a)(p, "bots/"+bot+"/memory?entry_id="+entry, http.StatusNotFound)
 	if strings.Contains(string(mustJSON(snapshot())), marker) || exists(ctx, a.db, `SELECT FROM session_messages WHERE content LIKE '%'||$1||'%' UNION ALL SELECT FROM event_outbox WHERE payload::text LIKE '%'||$1||'%'`, marker) {
 		t.Fatal("local memory copied to Core")
 	}
@@ -568,7 +563,9 @@ func hostLoop(t *testing.T, drop bool) {
 	if a.hostBot(ctx, a.db, p, bot)["availability"] != "agent_unavailable" || snapshot()["onboarding"].(map[string]any)["stage"] != "complete" {
 		t.Fatal("removed history")
 	}
-	api.call(a.memory, "GET", bot, "", "", 200)
+	if memoryDate() == nil {
+		t.Fatal("disabling the last agent hid the timestamp")
+	}
 	disconnectAgain()
 	connect("H1")
 	if !exists(ctx, a.db, `SELECT FROM node_agents WHERE node_id='H1' AND NOT enabled`) {

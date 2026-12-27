@@ -80,12 +80,15 @@ internal data class HostChat(val engine: String, val model: String, val thinking
         return listOfNotNull(name, title.takeIf { it.isNotBlank() }, effort).joinToString(" · ")
     }
 }
+// A missing summary is unavailable. An explicit null timestamp means no changes yet.
+internal data class PaiMemorySummary(val updatedAt: String?)
+
 internal data class HostPai(
     val id: String, val name: String, val kind: String, val hostId: String, val epoch: Long, val hostOnline: Boolean,
     val online: Boolean, val availability: PaiAvailability, val chat: HostChat?, val effectiveChat: HostChat?,
     val chatModel: ModelSelection? = null, val hasChatModel: Boolean = false,
     val effectiveChatModel: EffectiveModel? = null, val setupStatus: String? = null,
-    val setupError: String? = null, val memorySummary: JsonObject? = null
+    val setupError: String? = null, val memorySummary: PaiMemorySummary? = null
 )
 
 internal data class HostSnapshot(
@@ -99,6 +102,16 @@ internal data class HostSnapshot(
             it.hasAgent -> 2
             else -> 3
         } }
+
+    fun memorySummary(botId: String): PaiMemorySummary? {
+        val pai = bots[botId] ?: return null
+        val host = nodes[pai.hostId] ?: return null
+        if (!host.owned || !host.online || !pai.hostOnline || !host.capabilities.memoryRead || host.revision.isBlank()) return null
+        return when (pai.availability) {
+            PaiAvailability.ready, PaiAvailability.agent_unavailable, PaiAvailability.model_unavailable -> pai.memorySummary
+            else -> null
+        }
+    }
 
     fun canChat(botId: String): Boolean {
         val pai = bots[botId] ?: return false
@@ -252,7 +265,7 @@ internal fun JsonObject.hostPai(): HostPai {
         if (hasModel && !has("effective_chat")) null else chat("effective_chat"),
         selection("chat_model"), hasModel, effectiveModel("effective_chat_model"),
         optional("setup_status"), optional("setup_error"),
-        get("memory_updated_at")?.let { JsonObject().apply { add("updated_at", it) } })
+        get("memory_updated_at")?.let { PaiMemorySummary(if (it.isJsonNull) null else it.stringValue()) })
 }
 
 internal val JsonObject.showGuide: Boolean?
@@ -300,20 +313,4 @@ internal fun JsonObject.hostSnapshot(previous: HostSnapshot?, forceDomains: Bool
     return HostSnapshot(cursor, setup,
         nodes.mapValues { (id, row) -> previous?.nodes?.get(id)?.takeIf { reuse && "n:$id" !in pending && it == row } ?: row },
         bots.mapValues { (id, row) -> previous?.bots?.get(id)?.takeIf { reuse && "b:$id" !in pending && it == row } ?: row }, showGuide)
-}
-
-internal data class MemoryLease(
-    val account: HostAccount, val paiId: String, val hostId: String, val epoch: Long, val revision: String,
-    val connection: Long, val generation: Long, val invalidation: Long, val entryId: String?, val summary: JsonObject? = null
-) {
-    val path get() = "/api/v1/bots/$paiId/memory" + (entryId?.let { "?entry_id=$it" } ?: "")
-
-    fun content(reply: JsonObject): String {
-        require(reply.text("host_node_id") == hostId && reply.number("host_epoch") == epoch &&
-            reply.text("host_revision") == revision)
-        if (entryId == null) return requireNotNull(reply.optional("content"))
-        val entry = reply.rows("entries").single()
-        require(entry.text("entry_id") == entryId && entry.number("revision") > 0)
-        return requireNotNull(entry.optional("body"))
-    }
 }

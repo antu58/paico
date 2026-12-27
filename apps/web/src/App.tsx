@@ -719,9 +719,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(event.type==="chat.stream.end"||(next!==previous&&(event.type==="chat.stream.start"||previous.get(parsed.session_id)?.turn_id!==parsed.turn_id))){
           sessionIds.add(parsed.session_id);schedule();
         }
-      } else if(event.type==="bot.memory.changed"){
-        domains.add("bots");
-        schedule();
       } else {
         if(event.type==="notice.ready"){void deliverReminder(event).catch(()=>{});return;}
         if(event.type==="notice.closed"){

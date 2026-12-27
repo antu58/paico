@@ -49,13 +49,18 @@ type primary struct {
 	cached *memoryView
 }
 
+type memoryChange struct {
+	At     time.Time `json:"at"`
+	Source string    `json:"source"`
+}
+
 type metadata struct {
 	net     protocol.MemoryChangedPayload
 	Bot     string                        `json:"bot"`
 	Epoch   int64                         `json:"epoch"`
 	Last    string                        `json:"last_upkeep_date"`
 	Cursor  protocol.UpkeepContextPayload `json:"cursor"`
-	Change  *protocol.MemoryChange        `json:"memory_change,omitempty"`
+	Change  *memoryChange                 `json:"memory_change,omitempty"`
 	Entries map[string]version            `json:"entries"`
 }
 

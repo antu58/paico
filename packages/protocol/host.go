@@ -14,7 +14,6 @@ const (
 
 	MaxHostFrameBytes = 256 << 10
 	TurnOfferTimeout  = 3 * time.Second
-	MemoryReadTimeout = 5 * time.Second
 
 	HostInvalidate = "host.invalidate"
 	HostSync       = "host.sync"
@@ -32,8 +31,6 @@ const (
 	TurnCommitted  = "turn.committed"
 	HostToolCall   = "tool.call"
 	HostToolResult = "tool.result"
-	MemoryRead     = "memory.read"
-	MemoryResult   = "memory.result"
 	MemoryChanged  = "memory.changed"
 	UpkeepContext  = "upkeep.context"
 	UpkeepResult   = "upkeep.result"
@@ -223,32 +220,6 @@ type ToolResultPayload struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Code   string          `json:"code,omitempty"`
-}
-
-type MemoryReadPayload struct {
-	EntryID string `json:"entry_id,omitempty"`
-}
-
-type MemoryEntry struct {
-	EntryID     string `json:"entry_id"`
-	Revision    int64  `json:"revision"`
-	Body        string `json:"body"`
-	OwnerLocked bool   `json:"owner_locked"`
-}
-
-type MemoryChange struct {
-	At     time.Time `json:"at"`
-	Source string    `json:"source"`
-}
-
-// Core adds host_node_id, host_epoch and host_revision after rechecking ownership.
-type MemoryResultPayload struct {
-	LastUpkeepDate string        `json:"last_upkeep_date,omitempty"`
-	Content        *string       `json:"content,omitempty"`
-	ContentHash    string        `json:"content_hash,omitempty"`
-	Entries        []MemoryEntry `json:"entries,omitzero"`
-	MemoryChange   *MemoryChange `json:"memory_change"`
-	Code           string        `json:"code,omitempty"`
 }
 
 const MaxMemoryChanges = 16

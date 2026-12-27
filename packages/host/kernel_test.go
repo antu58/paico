@@ -14,6 +14,28 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestNoStandaloneMemoryRead(t *testing.T) {
+	gen, bot := nonce(), nonce()
+	k, err := NewKernel(t.Context(), t.TempDir(), "service", nonce(), "desk", gen, Runtime{}, func(m protocol.Message) error {
+		t.Errorf("unexpected reply %s outside a turn", m.Type)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	p, err := openPrimary(k.root, bot, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.stores[bot] = p
+	for _, payload := range []string{`{}`, `{"entry_id":"m_000001"}`} {
+		if k.Handle(protocol.Message{Type: "memory.read", RequestID: nonce(), ConnectionID: gen, BotID: bot, HostEpoch: 1, Payload: json.RawMessage(payload)}) {
+			t.Error("accepted an out-of-turn memory read")
+		}
+	}
+}
+
 func TestDesktopDrainTurns(t *testing.T) {
 	bot, gen := nonce(), nonce()
 	var answer protocol.TurnReadyPayload
@@ -226,8 +248,7 @@ func TestHostPrimary(t *testing.T) {
 	if ok, e := p.commit(ctx, "edit", []Change{c}, nil); ok == nil || e != nil {
 		t.Fatal(e)
 	}
-	r, e := p.read(c.Entry)
-	if e != nil || len(r.Entries) != 1 || r.Entries[0].Revision != 2 || r.Entries[0].Body != c.Body {
+	if text, v := committedFact(t, p, c.Entry); v.Revision != 2 || text != c.Body {
 		t.Fatal("revision")
 	}
 	p.close()
@@ -249,9 +270,7 @@ func TestHostPrimary(t *testing.T) {
 	if _, err = p.commit(ctx, "forget", []Change{c}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if r, e = p.read(c.Entry); e != nil || r.Code != protocol.CodeMemoryEntryNotFound {
-		t.Fatal("forgotten entry returned")
-	}
+	requireForgotten(t, p, c.Entry)
 	if ok, e := p.commit(ctx, "night", []Change{{Evidence: mid, Body: "中文周报"}}, &checkpoint{"2026-12-20", marshal(struct{}{})}); e != errForgotten || ok != nil {
 		t.Fatal("resurrection")
 	}
@@ -261,7 +280,7 @@ func TestHostPrimary(t *testing.T) {
 		t.Fatal("late write")
 	}
 	if err := os.Rename(filepath.Join(p.dir, hot), filepath.Join(p.dir, "absent")); err == nil {
-		if _, err = p.read(""); err == nil {
+		if _, _, err = p.beginMemory(nonce(), nonce(), nil); err == nil {
 			t.Fatal("read detached primary")
 		}
 		if ok, err := p.commit(ctx, "orphan", []Change{{Body: "lost", Evidence: mid}}, nil); err == nil || ok != nil {
@@ -329,7 +348,7 @@ func TestHostNight(t *testing.T) {
 	send(protocol.HostSync, cfg)
 	<-frames
 	k.Handle(req)
-	if page, _ := p.read(""); *page.Content != "" {
+	if _, page, err := p.beginMemory(nonce(), nonce(), nil); err != nil || page != "" {
 		t.Fatal("late upkeep after disable")
 	}
 	k.config.UpkeepEnabled = true
@@ -344,7 +363,11 @@ func TestHostNight(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing catch-up")
 	}
-	if page, e := p.read(""); e != nil || strings.Count(*page.Content, "每周五中文周报") != 1 || strings.Contains(*page.Content, "T-123") || page.MemoryChange.Source != "upkeep" {
+	m, err := p.meta()
+	if err != nil || m.Change == nil || m.Change.Source != "upkeep" {
+		t.Fatal("missing upkeep watermark", err)
+	}
+	if _, page, e := p.beginMemory(nonce(), nonce(), nil); e != nil || strings.Count(page, "每周五中文周报") != 1 || strings.Contains(page, "T-123") {
 		t.Fatal("night commit")
 	}
 	if j, e := p.load("memory/journal/2026-12.md"); e != nil || !strings.Contains(j, "T-123") {
@@ -402,8 +425,7 @@ func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("CAS winners %d", count)
 	}
-	row, err := p.read(entry)
-	if err != nil || len(row.Entries) != 1 || row.Entries[0].Revision != 2 {
+	if text, v := committedFact(t, p, entry); v.Revision != 2 || !strings.HasPrefix(text, "修改-") {
 		t.Fatal("unreadable cold entry")
 	}
 	if ok, err := p.commit(ctx, nonce(), []Change{{Entry: entry, Revision: 2, Evidence: nonce(), Forget: true}}, nil); err != nil || ok == nil {
@@ -412,12 +434,12 @@ func TestHostConcurrentMemoryAndWithdrawal(t *testing.T) {
 	if ok, err := p.commit(ctx, nonce(), []Change{{Body: "must roll back", Evidence: nonce()}, {Entry: entry, Revision: 2, Body: "resurrect", Evidence: mid}}, nil); err == nil || ok != nil {
 		t.Fatal("stale edit allowed")
 	}
-	page, err := p.read("")
-	if err != nil || strings.Count(*page.Content, "\n") != 64 || strings.Contains(*page.Content, "修改-") || strings.Contains(*page.Content, "must roll back") {
+	_, page, err := p.beginMemory(nonce(), nonce(), nil)
+	if err != nil || strings.Count(page, "\n") != 64 || strings.Contains(page, "修改-") || strings.Contains(page, "must roll back") {
 		t.Fatal("stale or unbounded page")
 	}
 	file, err := os.ReadFile(filepath.Join(p.dir, "MEMORY.md"))
-	if err != nil || string(file) != *page.Content || page.ContentHash != checksum(string(file)) {
+	if err != nil || string(file) != page {
 		t.Fatal("projection lost a concurrent commit")
 	}
 }

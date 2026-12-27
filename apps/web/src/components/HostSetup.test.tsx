@@ -127,7 +127,7 @@ it("keeps a neutral visual slot for a managed engine without a local mark",async
 it("renders only a scoped summary date or explicit null, retaining it on disconnect but clearing it on revocation",()=>{
   const sync=new HostSync();
   vi.spyOn(api,"hosts","get").mockImplementation(()=>sync);
-  const read=vi.spyOn(api,"readHostMemory");
+  expect(api).not.toHaveProperty("readHostMemory");
   const state=decodeHosts(vectors.complete.body);
   sync.connection(true);
   sync.begin().publish(state);
@@ -147,10 +147,9 @@ it("renders only a scoped summary date or explicit null, retaining it on disconn
   expect(document.querySelector(".host-origin button, .host-origin svg, dialog")).toBeNull();
   act(()=>sync.connection(false));
   expect(text()).toContain("2026");
-  expect(sync.memory(state.bots[0].id)).toBeUndefined();
+  expect(sync.confirmed).toBeUndefined();
   state.nodes[0].capabilities.memory_read=false;
   act(()=>{sync.connection(true);sync.begin().publish({...state});});
   expect(text()).toContain("暂不可用");
   expect(text()).not.toContain("2026");
-  expect(read).not.toHaveBeenCalled();
 });

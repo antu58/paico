@@ -25,7 +25,7 @@ func (e hostError) write(w http.ResponseWriter) {
 		status = 403
 	case "HOST_TIMEOUT":
 		status = 504
-	case "HOST_NOT_FOUND", "MEMORY_ENTRY_NOT_FOUND":
+	case "HOST_NOT_FOUND":
 		status = 404
 	case "INVALID_INPUT", "INVALID_CLIENT_MESSAGE_ID":
 		status = 400

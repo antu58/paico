@@ -614,7 +614,6 @@ func (a *app) routes() []route {
 	add("DELETE", base+"/nodes/{nodeId}", "deleteNode", a.deleteNode)
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
 	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
-	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)
 
 	add("GET", base+"/bots/{id}/skills", "listBotSkills", a.botSkills)
 	add("GET", base+"/skills/{id}/versions", "listSkillVersions", a.skillVersions)

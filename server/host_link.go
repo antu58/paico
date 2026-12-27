@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/antu58/paico/server/eventbus"
 )
 
 type hostWait struct {
@@ -146,7 +145,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 }
 func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
+	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
 	default:
 		return false
 	}
@@ -197,7 +196,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			a.markHostReady(ctx, t, p, l.node)
 			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) VALUES('node.updated',$1,'node',$2,'{}')`, p.UserID, l.node)
 		})
-	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryResult, protocol.TurnFinish:
+	case protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.TurnFinish:
 		l.mu.Lock()
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()
@@ -210,7 +209,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			}
 		}
 	case protocol.MemoryChanged:
-		var changed bool
+		// The bot.updated event already carries the timestamp invalidation.
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
 			if !a.hostOwns(ctx, t, n, m) {
@@ -220,11 +219,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 				return
 			}
 			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
-			changed = true
 		})
-		if changed && a.liveBus != nil {
-			_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
-		}
 	case protocol.UpkeepContext:
 		if a.hostOwns(ctx, a.db, n, m) {
 			a.hostUpkeep(ctx, n, m)

@@ -3729,9 +3729,9 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     const change={...event("start",0),type:"message.created",resource_type:"message",resource_id:"memory",
       payload:{session_id:streamID,operation:"insert",role:"system",created_at:memory.created_at,memory_update:memory.memory_update}};
     const pills=()=>host.querySelectorAll(".memory-update");
-    await f.sendEvent({...change,type:"bot.memory.changed",resource_type:"bot",resource_id:"bot-orange"},150);
+    await f.sendEvent({...change,type:"bot.updated",resource_type:"bot",resource_id:"bot-orange",payload:{}},150);
     expect(pills()).toHaveLength(0);
-    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:["bots"],sessionIds:[]}));
+    expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({domains:expect.arrayContaining(["bots"]),sessionIds:[]}));
     f.revise({messages:[user,memory]});
     await f.sendEvent(change,150);
     expect(f.sync).toHaveBeenLastCalledWith(expect.objectContaining({sessionIds:[streamID]}));

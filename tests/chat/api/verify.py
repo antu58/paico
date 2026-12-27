@@ -100,7 +100,7 @@ def smoke(api, case):
             f.sessions[seed] = bot
             cleanup.append('/sessions/' + seed)
             f.chat(seed, '请长期记住：合成验收代号为 ' + marker + '。')
-            require(marker in f.memory(bot), '记忆未提交')
+            f.until(lambda: f.memory_updated_at(bot), '记忆未提交')
             question = '我的合成验收代号是什么？只回复代号。'
         if case == 'skill':
             skill = created('/skills', {'name': f.tag, 'scope': 'bot',

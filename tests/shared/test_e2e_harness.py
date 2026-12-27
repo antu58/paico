@@ -190,13 +190,44 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.cli('--dry-run')[0], 2)
         self.assertEqual(self.server.calls, [])
 
+    def test_memory_reads_only_the_timestamp_and_recalls_in_a_new_chat(self):
+        api = Mock()
+        f = Fixture(api)
+        for row in ({}, {'id': 'other', 'memory_updated_at': None},
+                    {'id': 'pai', 'memory_updated_at': None, 'memory': 'private'}):
+            api.get.return_value = row
+            with self.assertRaises(Check):
+                f.memory_updated_at('pai')
+        api.get.return_value = {'id': 'pai', 'memory_updated_at': None}
+        self.assertIsNone(f.memory_updated_at('pai'))
+        api.get.assert_called_with('/bots/pai')
+        with patch.object(f, 'session', return_value='fresh') as session, patch.object(f, 'chat') as chat:
+            f.recall('pai', '我的周报代号是什么？')
+            session.assert_called_once_with('pai')
+            self.assertEqual(chat.call_args.args[0], 'fresh')
+            self.assertIn('我的周报代号是什么？', chat.call_args.args[1])
+
+    def test_memory_index_requires_real_counts_and_no_duplicates(self):
+        f = Mock()
+        valid = dict(items=120, bytes=32768, duplicate_ids=0, file_pointers=0)
+        for invalid in [dict(bytes=32769), dict(items=0), dict(duplicate_ids=1),
+                        dict(file_pointers=1), dict(bytes=True), dict(entries=['body'])]:
+            f.evidence.return_value = [{**valid, **invalid}]
+            with self.assertRaises(Check):
+                runner.memory.index_bytes(f, 'pai')
+        f.evidence.return_value = [valid]
+        self.assertEqual(runner.memory.index_bytes(f, 'pai'), 32768)
+
     def test_memory_upkeep_requires_committed_change(self):
         from memory.api.cases import upkeep_change
         f = Mock()
-        for source, expected in [('chat', None), ('upkeep', 'now')]:
-            f.api.get.return_value = {'memory_change': {'source': source, 'at': 'now'}}
+        for expected in (None, '2026-12-26T01:00:00Z'):
+            f.evidence.return_value = [expected]
             self.assertEqual(upkeep_change(f, 'pai'), expected)
-            f.api.get.assert_called_with('/bots/pai/memory')
+            f.evidence.assert_called_with('memory_upkeep_at', ['pai'])
+        f.evidence.return_value = [{'summary': 'private'}]
+        with self.assertRaises(Check):
+            upkeep_change(f, 'pai')
 
     def test_blocked_preflight_and_missing_measurement(self):
         with patch('socket.socket.connect', side_effect=AssertionError), \
@@ -372,7 +403,7 @@ class Harness(unittest.TestCase):
             link = dict(origin_session_id=origin, from_bot_id=a, to_bot_id=b,
                         target_session_id=sid, status=status)
             f.api.get.side_effect = [{'items': [link]}, {'items': [dict(id=sid, source_bot_id=source)]}]
-            f.memory.side_effect = [initial, alternate, page, last]
+            f.recall.side_effect = [initial, alternate, page, last]
             f.chat.side_effect = ['', first, follow]
             with patch.object(runner.memory, 'uid', side_effect=marks):
                 runner.memory.collaboration(f)
@@ -397,33 +428,35 @@ class Harness(unittest.TestCase):
 
     def test_m3_requires_both_complete_versions_and_withdrawal_without_observer(self):
         key, tail, new = uid(), uid()[:8], uid()[:8]
-        page = f'- [{key}] 2026-12-26 发布约定：预演与复核'
-        for broken in (0, 1, 2, 3):
+        for broken in ('', 'first', 'second', 'id', 'retained', 'withdrawn'):
             f = Mock()
             f.pair.return_value = (uid(), uid())
-            f.memory.side_effect = [page, page, '']
-            f.chat.side_effect = ['', tail, '', new, '', '无。']
-            f.api.call.return_value = {'code': 'BAD' if broken == 3 else 'MEMORY_ENTRY_NOT_FOUND'}
 
-            def read(url):
-                self.assertTrue(url.endswith('?entry_id=' + key))
-                rev = f.api.get.call_count
+            def read(bot, question):
+                self.assertEqual(bot, f.pair.return_value[0])
+                self.assertNotIn(tail, question)
+                self.assertNotIn(new, question)
+                n = f.recall.call_count
+                if n > 2:
+                    return tail if (n == 3 and broken == 'retained') or (n == 4 and broken == 'withdrawn') else '无。'
                 body = f.chat.call_args_list[0].args[1].split('\n', 1)[1]
-                if rev == 2:
+                if n == 2:
+                    self.assertIn(key, question)
                     body = body[:-8] + new
-                if rev == broken:
+                if (n == 1 and broken == 'first') or (n == 2 and broken == 'second'):
                     body = body[:50] + body[51:]
-                row = {'entry_id': key, 'revision': rev, 'body': body}
-                return {'entries': [row]}
+                return (uid() if n == 2 and broken == 'id' else key) + '\n' + body
 
-            f.api.get.side_effect = read
+            f.recall.side_effect = read
             with patch.object(runner.memory, 'uid', side_effect=[tail, new]):
                 if broken:
-                    with self.assertRaisesRegex(Check, '中段|撤回后'):
+                    with self.assertRaisesRegex(Check, '中段|撤回后|原 ID'):
                         runner.memory.long_entry(f)
                 else:
                     runner.memory.long_entry(f)
-                    f.api.call.assert_called_once_with('GET', f'/bots/{f.pair.return_value[0]}/memory?entry_id={key}', expected=(404,))
+                    self.assertEqual(f.recall.call_count, 4)
+                    self.assertIn(key, f.recall.call_args.args[1])
+                    f.api.get.assert_not_called()
                     f.evidence.assert_not_called()
 
     def test_t10_rejects_leaked_title_or_hidden_403(self):

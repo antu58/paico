@@ -1088,6 +1088,7 @@ class HostFlowUiTest {
                     rows("bots").singleOrNull()?.apply {
                         addProperty("name", name)
                         addProperty("setup_status", setup)
+                        addProperty("memory_updated_at", "2026-04-07T12:30:00Z")
                         if (setup == "failed") addProperty("setup_error", "设备存储空间不足")
                         add("effective_chat_model", json("provider" to "Example", "model" to "Orbit 1",
                             "reasoning_effort" to "high", "speed" to "fast", "inherited" to true, "inherited_from" to "device"))
@@ -1099,7 +1100,7 @@ class HostFlowUiTest {
                 else -> preview.request(path, method, body)
             }
         }
-        val model = restoredModel(endpoint, HostExtensions(memorySummary = { json("updated_at" to "2026-04-07T12:30:00Z") }))
+        val model = restoredModel(endpoint)
         render(model) { AuthStateContent(model) }
         connect()
         fun tag(key: String) = compose.onNodeWithTag(key)

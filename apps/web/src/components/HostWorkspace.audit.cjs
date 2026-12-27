@@ -178,7 +178,7 @@ const server=http.createServer(async(req,res)=>{
     switchTo("first");
     return send({});
   }
-  if(path===v.memory.path){reads++;return send({...v.memory.body,content:"Private fixture 713 / "+reads});}
+  if(path.endsWith("/memory")){reads++;return send({},404);}
   if(req.method==="PATCH" && path===v.bot.path){
     if(JSON.parse(body).avatar){
       assert.deepEqual(Object.keys(JSON.parse(body)),["avatar"]);
@@ -251,7 +251,7 @@ async function audit(origin,electron) {
   const errors=[];
   page.on("request",request=>{
     const path=new URL(request.url()).pathname;
-    if(path===v.create_first.path || path===v.memory.path)errors.push(path);
+    if(path===v.create_first.path || path.endsWith("/memory"))errors.push(path);
     if(/\/(cloud|chat-resources|token-usage|providers|cloud-storage|cloud-providers)(\/|$)/.test(path))errors.push(path);
   });
   page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
@@ -1066,6 +1066,10 @@ async function audit(origin,electron) {
         await paiStatus.waitFor();
         if(width===390)await page.locator(".sidebar-pai-main").first().click();
         if(!await page.locator(".host-profile").isVisible())await page.getByRole("button",{name:/展开\s*派派详情|Expand Pai Details/}).first().click();
+        const memory=page.locator(".host-profile .host-origin").filter({hasText:/长期记忆|Long-term memory/});
+        await memory.getByText(/2026/).waitFor();
+        assert.equal(await memory.locator("a,button,input,textarea,[role=button]").count(),0);
+        assert.equal(reads,0);
         const row=page.locator(".host-profile .model-row"),selects=page.locator(".model-fields select"),save=page.locator("dialog .primary");
         const fields=[managed?"Pi":"Codex",option.model_label,en?"Medium":"中"];
         const fastSwitch=page.locator(".model-fields [role=switch]");
@@ -1977,7 +1981,7 @@ async function audit(origin,electron) {
     await visible('.member-avatar-button [data-avatar-id="mascot:design"]');
     assert.equal(await button("长期记忆").count(),0);
     await page.locator(".host-profile").getByText("长期记忆").waitFor();await shot("web-memory");
-    emit("bot.memory.changed");
+    emit("bot.updated");
     online=false;for(const stream of streams)stream.end();
     await page.locator(".host-profile").getByText("暂不可用",{exact:true}).first().waitFor();await shot("web-disconnect");
     online=true;await afterSync(()=>{for(const stream of streams)stream.end();});
@@ -2045,7 +2049,6 @@ async function audit(origin,electron) {
     await form.waitFor({state:"detached"});
     await visible(".host-options");
     assert.equal(await composer.count(),0);
-    assert(await page.evaluate(()=>![JSON.stringify(sessionStorage),JSON.stringify(localStorage)].some(v=>v.includes("Private fixture 713"))));
     await shot("web-switch");
     account=v.identity.body;
   } catch(error) {

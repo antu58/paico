@@ -5,7 +5,6 @@ import {hostCommands} from "./hostCommands";
 import {systemZone} from "./systemZone";
 import { authGeneration } from "./auth";
 import {SeatSession, type Seat} from "./seats";
-import { readHostMemory } from "./hostMemory";
 import { HostSync } from "./hostSync";
 import { InvalidHostSnapshot, setupStatus, type HostSnapshot } from "./hostSnapshot";
 import { currentLanguage } from "../preferences";
@@ -1112,11 +1111,6 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     mode: "remote", canvas, topics, seats,
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,currentHosts),
-    readHostMemory(lease, signal, entry) {
-      if (hosts.memory(lease.bot)?.signal !== lease.signal || accountGeneration !== authGeneration())
-        throw new DOMException("Expired memory lease","AbortError");
-      return readHostMemory(base,lease,signal,entry);
-    },
     mcp: mcpClient(async <T>(path:string,method:string,body?:unknown,signal?:AbortSignal)=>{
       const identity=authIdentity();
       if (!identity || (cacheIdentity && identity!==cacheIdentity)) throw new RemoteRequestError("Account changed",401);

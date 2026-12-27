@@ -239,8 +239,15 @@ class Fixture:
     def chat(self, sid, message):
         return self.reply(sid, self.send(sid, message)['message_id'])['content']
 
-    def memory(self, bot):
-        return self.api.get(f'/bots/{bot}/memory')['content']
+    def memory_updated_at(self, bot):
+        row = self.api.get(f'/bots/{bot}')
+        require(row.get('id') == bot and 'memory_updated_at' in row
+                and not row.keys() & {'memory', 'memory_change', 'memory_entries', 'memory_hash', 'last_memory_upkeep_at'},
+                '派派资料只能显示记忆最后更新时间')
+        return row['memory_updated_at']
+
+    def recall(self, bot, question):
+        return self.chat(self.session(bot), '只查本派派当前的长期记忆，不搜索历史会话，不修改记忆。' + question)
 
     def tasks(self, sid):
         return self.api.get('/tasks?status=all&session_id=' + sid)['tasks']

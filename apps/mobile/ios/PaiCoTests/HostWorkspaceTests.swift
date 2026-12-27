@@ -119,33 +119,22 @@ enum HostExample {
 @MainActor final class HostWorkspaceTests: XCTestCase {
     typealias Sample = HostExample
 
-    func testMemoryTransportAndEntryScope() async throws {
+    func testMemorySummaryDoesNotFetchOrRetainBody() async throws {
         let workspace = Sample.connected()
-        try await workspace.refresh { _ in MockProtocol.json(Sample.page()) }
-        let entry = String(repeating: "d", count: 32)
-        let scope = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot, entryID: entry))
-        let gateway = try Gateway(Gateway.local)
-        XCTAssertNil(HTTPClient(gateway: gateway).transport.configuration.urlCache)
-        let http = HTTPClient(gateway: gateway, transport: MockProtocol.session())
         let marker = UUID().uuidString
-        defer { MockProtocol.respond = nil }
-        MockProtocol.respond = { request in
-            XCTAssertEqual(request.httpMethod, "GET")
-            XCTAssertEqual(request.url?.query, "entry_id=" + entry)
-            XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
-            XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-store")
-            return (200, MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": "r",
-                                            "entries": [["entry_id": entry, "body": marker]]]))
+        var page = Sample.page()
+        var bots = try XCTUnwrap(page["bots"] as? [[String:Any]])
+        bots[0]["memory_updated_at"] = "2026-05-08T07:30:00Z"
+        bots[0]["memory"] = marker
+        page["bots"] = bots
+        try await workspace.refresh { path in
+            XCTAssertEqual(path, "/api/v1/workspace?message_limit=30")
+            return MockProtocol.json(page)
         }
-        let value = try await workspace.readMemory(scope) { try await http.request($0) }
-        XCTAssertEqual(value, marker)
-        MockProtocol.respond = { _ in (403, MockProtocol.json(["error": marker, "code": marker])) }
-        do {
-            _ = try await workspace.readMemory(scope) { try await http.request($0) }
-            XCTFail("Denied read succeeded")
-        } catch {
-            XCTAssertFalse(String(reflecting: error).contains(marker))
-        }
+        XCTAssertEqual(workspace.deviceDisplay?.memorySummary(for: Sample.bot)?.updated_at, "2026-05-08T07:30:00Z")
+        XCTAssertFalse(String(reflecting: workspace.baseline).contains(marker))
+        XCTAssertThrowsError(try Sample.event("bot.memory.changed", marker: marker))
+        XCTAssertNil(HTTPClient(gateway: try Gateway(Gateway.local)).transport.configuration.urlCache)
     }
 
     func testSnapshotsAndStaticExtensions() async throws {
@@ -243,7 +232,7 @@ enum HostExample {
                     XCTAssertNotNil(registry.view(.accountExtensions))
                     XCTAssertNotNil(registry.view(.nodeListBanner))
                     XCTAssertNil(hosts.current?.nodes["desk"])
-                    XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+                    XCTAssertNil(hosts.current?.bots[Sample.bot])
                     XCTAssertFalse(hosts.canChat(Sample.bot))
                 }
                 try await publish(online)
@@ -291,19 +280,19 @@ enum HostExample {
         XCTAssertNil(registry.view(.accountExtensions))
     }
 
-    func testSiblingEventsDoNotRetireMemoryOrStarveReadback() async throws {
+    func testSiblingEventsPreserveDisplayAndReadback() async throws {
         let hosts = Sample.connected()
         try await hosts.refresh { _ in MockProtocol.json(Sample.page()) }
-        let lease = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        let lease = hosts.lease("desk")
         for _ in 0..<30 {
             try await hosts.refresh { _ in
                 XCTAssertTrue(hosts.receive(try Sample.event("node.agent.updated", id: "other"), from: Sample.account))
                 return MockProtocol.json(Sample.page())
             }
-            XCTAssertEqual(hosts.memoryScope(botID: Sample.bot), lease)
+            XCTAssertEqual(hosts.lease("desk"), lease)
         }
         XCTAssertFalse(hosts.receive(try Sample.event("transfer.signal"), from: Sample.account))
-        XCTAssertEqual(hosts.memoryScope(botID: Sample.bot), lease)
+        XCTAssertEqual(hosts.lease("desk"), lease)
     }
 
     func testNodeProgressKeepsDisplayWithoutReusingGrants() async throws {
@@ -313,7 +302,7 @@ enum HostExample {
             XCTAssertTrue(hosts.receive(try Sample.event("node.updated", id: "desk"), from: Sample.account))
             XCTAssertEqual(hosts.deviceDisplay?.nodes["desk"]?.host_revision, String(step - 1))
             XCTAssertNil(hosts.current?.nodes["desk"])
-            XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+            XCTAssertNil(hosts.current?.bots[Sample.bot])
             try await hosts.refresh { path in
                 XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
                 return MockProtocol.json(Sample.page(revision: String(step)))
@@ -342,7 +331,7 @@ enum HostExample {
                 XCTAssertTrue(hosts.canChat(Sample.bot, display: true))
                 XCTAssertFalse(hosts.readFailed)
                 XCTAssertFalse(hosts.canChat(Sample.bot))
-                XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+                XCTAssertNil(hosts.current?.bots[Sample.bot])
             }
             try await hosts.refresh { path in
                 XCTAssertTrue(path.contains("/delta?"))
@@ -388,26 +377,26 @@ enum HostExample {
             return MockProtocol.json(Sample.page())
         }
         try await workspace.refresh(using: fullSnapshot)
-        let original = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        let original = workspace.generation
         XCTAssertFalse(workspace.receive(try Sample.event("chat.stream.delta"), from: Sample.account))
-        XCTAssertEqual(workspace.memoryScope(botID: Sample.bot), original)
+        XCTAssertEqual(workspace.generation, original)
         try await workspace.refresh { _ in
             XCTAssertTrue(workspace.receive(try Sample.event("future.unknown"), from: Sample.account))
             return MockProtocol.json(Sample.page())
         }
         XCTAssertNil(workspace.cursor)
-        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertNil(workspace.current?.bots[Sample.bot])
         try await workspace.refresh(using: fullSnapshot)
-        let renewed = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
+        let renewed = workspace.generation
         XCTAssertNotEqual(renewed, original)
         XCTAssertFalse(workspace.receive(.resyncRequired, from: Sample.account))
         XCTAssertNil(workspace.cursor)
-        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertNil(workspace.current?.bots[Sample.bot])
         try await workspace.refresh { _ in XCTFail("No connection"); return Data() }
         XCTAssertTrue(workspace.receive(.ready, from: Sample.account))
         XCTAssertNil(workspace.current)
         try await workspace.refresh(using: fullSnapshot)
-        XCTAssertNotEqual(try XCTUnwrap(workspace.memoryScope(botID: Sample.bot)), renewed)
+        XCTAssertNotEqual(workspace.generation, renewed)
     }
 
     func testDiscardPartialAndLatePages() async throws {
@@ -455,54 +444,33 @@ enum HostExample {
 
     func testMemoryAccessAndRevocation() async throws {
         let workspace = Sample.connected()
-        let bot = Sample.bot
-        try await workspace.refresh { _ in MockProtocol.json(Sample.page(disabled: true)) }
-        let scope = try XCTUnwrap(workspace.memoryScope(botID: bot))
-        XCTAssertNil(workspace.memoryScope(botID: bot, entryID: "../escape"))
-        let marker = UUID().uuidString
-        let page = MockProtocol.json(["host_node_id": "desk", "host_epoch": 1, "host_revision": "r", "content": marker])
-        let content = try await workspace.readMemory(scope) { path in
-            XCTAssertEqual(path, "/api/v1/bots/" + bot + "/memory")
-            return page
+        let date = "2026-05-08T07:30:00Z"
+        func page(canRead: Bool) throws -> Data {
+            var raw = Sample.page(disabled: true, canRead: canRead)
+            var bots = try XCTUnwrap(raw["bots"] as? [[String: Any]])
+            bots[0]["memory_updated_at"] = date
+            raw["bots"] = bots
+            return MockProtocol.json(raw)
         }
-        XCTAssertEqual(content, marker)
-        let changed = try Sample.event("bot.memory.changed", marker: marker)
-        XCTAssertFalse(String(reflecting: changed).contains(marker))
-        do {
-            _ = try await workspace.readMemory(scope) { _ in
-                XCTAssertFalse(workspace.receive(changed, from: Sample.account))
-                return page
-            }
-            XCTFail("Late memory was accepted")
-        } catch {}
-        XCTAssertNotEqual(workspace.memoryScope(botID: bot), scope)
+        try await workspace.refresh { _ in try page(canRead: true) }
+        XCTAssertEqual(workspace.deviceDisplay?.memorySummary(for: Sample.bot)?.updated_at, date)
         for event in ["node.updated", "node.agent.updated", "bot.updated", "profile.updated"] {
             XCTAssertTrue(workspace.receive(try Sample.event(event), from: Sample.account))
-            XCTAssertNil(workspace.memoryScope(botID: bot))
+            XCTAssertNil(workspace.current?.bots[Sample.bot])
             try await workspace.refresh { path in
                 XCTAssertTrue(path.contains("domains=onboarding,nodes,bots"))
-                return MockProtocol.json(Sample.page())
+                return try page(canRead: true)
             }
         }
-        let current = try XCTUnwrap(workspace.memoryScope(botID: bot))
-        do {
-            _ = try await workspace.readMemory(current) { _ in
-                XCTAssertFalse(workspace.receive(.disconnected, from: Sample.account))
-                return page
-            }
-            XCTFail("A disconnected read survived")
-        } catch {}
+        XCTAssertFalse(workspace.receive(.disconnected, from: Sample.account))
+        XCTAssertEqual(workspace.deviceDisplay?.memorySummary(for: Sample.bot)?.updated_at, date)
         XCTAssertTrue(workspace.receive(.ready, from: Sample.account))
-        XCTAssertNil(workspace.memoryScope(botID: bot))
-        try await workspace.refresh { _ in MockProtocol.json(Sample.page(canRead: false)) }
-        XCTAssertNil(workspace.memoryScope(botID: bot))
+        try await workspace.refresh { _ in try page(canRead: false) }
+        XCTAssertNil(workspace.deviceDisplay?.memorySummary(for: Sample.bot))
         try await workspace.refresh { _ in MockProtocol.json(Sample.page(node: "next", epoch: 2)) }
-        let moved = try XCTUnwrap(workspace.memoryScope(botID: bot))
-        do {
-            _ = try await workspace.readMemory(moved) { _ in page }
-            XCTFail("Old host content survived a move")
-        } catch {}
-        XCTAssertFalse(String(reflecting: workspace.current).contains(marker))
+        XCTAssertNil(workspace.deviceDisplay?.memorySummary(for: Sample.bot))
+        workspace.reset(nil)
+        XCTAssertNil(workspace.deviceDisplay)
     }
 }
 
@@ -525,7 +493,7 @@ extension HostWorkspaceTests {
     func testFrozenHostVectors() async throws {
         let examples = try HostVectors.http()
         let decoder = JSONDecoder()
-        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 50)
+        XCTAssertEqual(try decoder.decode([String:HostVectors.HTTP].self, from: HostVectors.data("http")).count, 48)
         let workspace = Sample.connected()
         for key in ["zero","attached","first","offline","disabled","managed","unknown_extension","zero_agents","complete","removed","unchanged"] {
             let data = MockProtocol.json(try XCTUnwrap(examples[key]?["body"]))
@@ -534,14 +502,9 @@ extension HostWorkspaceTests {
             XCTAssertFalse(page.onboarding.extensions?.permits(.acquire) == true)
             if key == "first" || key == "managed" { XCTAssertTrue(page.onboarding.can_create_first) }
             if key == "complete" {
-                let scope = try XCTUnwrap(workspace.memoryScope(botID: Sample.bot))
-                let memory = try await workspace.readMemory(scope) { path in
-                    XCTAssertEqual(examples["memory"]?["path"] as? String, path)
-                    return MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"]))
-                }
-                XCTAssertTrue(memory.contains("周报"))
+                XCTAssertEqual(page.memorySummary(for: Sample.bot)?.updated_at, "2026-12-22T03:00:00Z")
             } else {
-                XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+                XCTAssertNil(page.memorySummary(for: Sample.bot))
                 XCTAssertFalse(page.nodes.values.contains(where: \.canConfigureChat))
             }
         }
@@ -578,13 +541,13 @@ extension HostWorkspaceTests {
         }
         let events = try decoder.decode(Events.self, from: HostVectors.data("sse")).events.filter { $0.event != "memory.save.status" }
         let required: Set = ["ready", "node.updated", "node.registered", "node.deleted", "node.agent.updated",
-                             "bot.created", "bot.updated", "bot.deleted", "bot.memory.changed", "profile.updated",
+                             "bot.created", "bot.updated", "bot.deleted", "profile.updated",
                              "chat.stream.start", "chat.stream.delta", "chat.stream.snapshot", "chat.stream.end"]
         XCTAssertTrue(required.isSubset(of: events.map(\.event)))
         for frame in events where frame.event != "ready" { XCTAssertEqual(frame.event, frame.data?.type) }
         struct Failure: Decodable { struct Body: Decodable { let code: String }; let body: Body }
         let errors = try decoder.decode([Failure].self, from: HostVectors.data("errors"))
-        XCTAssertEqual(Set(errors.map(\.body.code)).count, 24)
+        XCTAssertEqual(Set(errors.map(\.body.code)).count, 23)
     }
 }
 
@@ -631,7 +594,7 @@ extension HostWorkspaceTests {
         try await workspace.refresh { _ in MockProtocol.json(offline) }
         XCTAssertTrue(workspace.canChat(Sample.bot))
         XCTAssertNil(workspace.configuration(Sample.bot))
-        XCTAssertNil(workspace.memoryScope(botID: Sample.bot))
+        XCTAssertNil(workspace.deviceDisplay?.memorySummary(for: Sample.bot))
         devices[0]["capabilities"] = ["chat":false]
         offline["nodes"] = devices
         try await workspace.refresh { _ in MockProtocol.json(offline) }
@@ -972,7 +935,8 @@ extension HostWorkspaceTests {
                     return (200, MockProtocol.json(["items":[message], "has_more":false]))
                 case "/api/v1/bots/" + Sample.bot + "/memory":
                     memoryReads += 1
-                    return (200, MockProtocol.json(try XCTUnwrap(examples["memory"]?["body"])))
+                    XCTFail("Info must not request personal memory")
+                    return (404, Data())
                 case "/api/v1/bots/" + Sample.bot:
                     if request.httpMethod == "DELETE" {
                         XCTAssertNil(request.url?.query)
@@ -1075,9 +1039,8 @@ extension HostWorkspaceTests {
         }
         guard firstStatus == 200 else { return }
         XCTAssertTrue(hosts.canChat(Sample.bot))
-        let scope = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
-        let content = try await hosts.readMemory(scope, using: state.readHostMemory)
-        XCTAssertTrue(content.contains("周报"))
+        XCTAssertEqual(lock.withLock { memoryReads }, 0)
+        XCTAssertEqual(hosts.deviceDisplay?.memorySummary(for: Sample.bot)?.updated_at, "2026-12-22T03:00:00Z")
         let choice = HostChoice(engine: "codex", model: "model-a", thinking: "low")
         let configuration = try XCTUnwrap(hosts.configuration(Sample.bot))
         XCTAssertFalse(HostChoice(engine: "codex", model: "missing").valid(in: try XCTUnwrap(hosts.current?.nodes["desk-1"])))
@@ -1085,19 +1048,18 @@ extension HostWorkspaceTests {
         try await waitFor { hosts.current != nil }
         XCTAssertEqual(lock.withLock { edits }, 1)
         state.setDraftText("Unsent fixture", sessionID: sid)
-        let beforeEvent = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        let beforeEvent = hosts.lease("desk-1")
         HostStream.send("id: 7\nevent: node.updated\ndata: {\"event_id\":\"7\",\"type\":\"node.updated\",\"user_id\":\"\(uid)\",\"resource_type\":\"node\",\"resource_id\":\"desk-1\",\"occurred_at\":\"2026-12-22T03:00:00Z\",\"payload\":{}}\n\n")
         try await waitFor {
-            guard let next = hosts.memoryScope(botID: Sample.bot) else { return false }
-            return next != beforeEvent
+            hosts.current?.bots[Sample.bot] != nil && hosts.lease("desk-1") != beforeEvent
         }
-        let beforeDisconnect = try XCTUnwrap(hosts.memoryScope(botID: Sample.bot))
+        let beforeDisconnect = hosts.lease("desk-1")
         HostStream.finish()
         try await waitFor { hosts.current == nil }
         XCTAssertFalse(hosts.canChat(Sample.bot))
-        XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+        XCTAssertNil(hosts.current?.bots[Sample.bot])
         try await waitFor { hosts.current != nil }
-        XCTAssertNotEqual(hosts.memoryScope(botID: Sample.bot), beforeDisconnect)
+        XCTAssertNotEqual(hosts.lease("desk-1"), beforeDisconnect)
         XCTAssertEqual(state.draftText(for: sid), "Unsent fixture")
         do {
             try await state.saveHostChoice(choice, scope: configuration)
@@ -1108,7 +1070,7 @@ extension HostWorkspaceTests {
         XCTAssertEqual(state.conversations.first?.id, sid)
         state.resetWorkspace()
         XCTAssertNil(hosts.account)
-        XCTAssertNil(hosts.memoryScope(botID: Sample.bot))
+        XCTAssertNil(hosts.current?.bots[Sample.bot])
         XCTAssertEqual(state.draftText(for: sid), "")
     }
 }

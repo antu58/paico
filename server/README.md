@@ -21,7 +21,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 - `POST /bots/first` 必填 name、host_node_id，可选 avatar。预留成功后一个事务写入首派、欢迎会话、消息和原意图收据。初建 201；同意图 200、replayed 为真；异意图 409 FIRST_PAI_EXISTS，按 first_bot_id 回读。`POST /bots` 也可从空工作台创建。`PATCH /bots/{id}` 的 `chat_model` 覆盖或 null 需带 `X-Pai-Host-Epoch` 和 `X-Pai-Host-Revision`，过期 409 HOST_CHANGED，不允许 PATCH 改主。
 - `POST /bots/{id}/chat` 先验原收据，后做 3 秒接手预检；离线 409 PAI_HOST_OFFLINE，超时 504 HOST_TIMEOUT，均为 accepted:false。事务提交才接收，回 202 后才执行。丢 ACK 以原 client_message_id 和相同正文重查；掉线后已提交的排队项转失败，不跨代开工。仅用户显式调用 `POST /sessions/{id}/retry` 重试可重试项。工具按 Core 发放的本轮 grant 复核；创建派派的原卡含目标节点。
 - 工具参数校验失败（400/422）返回 `invalid_arguments`（`pais.update_profile` 为 `INVALID_ARGUMENT`）。Host 将 `result.reason` 和 `result.message` 随工具结果送入模型续轮。校验点直接给出分类。设备派工携带非空 `options` 返回 `forbidden_field`，附件类型错误可定位到 `attachments[0]`，长度或数量越界返回 `invalid_length`，枚举越界返回 `invalid_enum`。提示只含固定文案、契约字段和生成的数组下标。陌生字段报 `unknown_field`，提示列出当前契约对象的字段，不回显陌生键和值。`cards.send` 的这两类错误都只列出必填字段及匹配目标的字段，回调后端必须获本轮授权并匹配目标。没有 `list_secrets` 时隐藏 `secret_refs`。移除提示只能点名本轮公开的契约字段。未分类错误与原始错误响应统一返回 `invalid_input`。日志只记固定事件、错误码和分类。
-- `GET /bots/{id}/memory` 可带 entry_id，仅在线本人请求、5 秒超时，回包复核归属与权限，private, no-store。写入返回 405；停用最后一个 Agent 不删除历史，在线仍可读记忆。SSE `bot.memory.changed` 仅带空对象，撤下旧页后按需重读；node 与 bot 事件合并刷新三域。个人记忆与夜间游标只在[宿主](../node-runner/README.md#独立运行)。
+- 主人在对话中让派派记住、查找、更正或忘掉。信息页只显示最后更新时间，不提供独立的记忆读写接口。个人记忆与夜间整理游标仅保存在[宿主](../node-runner/README.md#独立运行)。
 - 已准入轮次均可读写本派派记忆。宿主先暂存，Core 成功持久化回复或任务卡后以 `turn.committed` 确认消息或卡 ID 和 `memory_write:true`。宿主提交后回报净变更，Core 只更新一次时间与事件，不存正文。
 
 ### 设备与派派选模
@@ -57,9 +57,9 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 ## 工作台快照
 
-设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。读取宿主记忆不扫描 Core 文件目录。
+设备连接、回调凭据和按账号的文件写入分别加锁。附件远端分块传输期间释放数据库事务。
 
-`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，记忆正文按需读取 `GET /api/v1/bots/{id}/memory`。顶层 `tasks` 返回所有未完成任务；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
+`GET /api/v1/workspace` 返回当前用户的完整工作台快照，含 `cursor`、`bots`、`skills`、`nodes`、`tasks`、`workers`、`sessions`、`notifications`、`schedules` 与 `schedule_limits`。各资源列表为数组。`Bot` 附带 `connectors` 和 `skill_ids:string[]`，长期记忆只提供 `memory_updated_at`。顶层 `tasks` 返回所有未完成任务；Skill 附带最新版本 `content`；Session 附带 `messages`（按时间排序）、`draft_attachments`；Connector 附带 `bindings`（含有效状态）、`configured` 与 `status`，不返回凭据。节点结构与 GET /nodes 一致。首次加载、账号切换或游标失效时使用全量接口；平时按下文增量同步。单资源 CRUD 与消息历史接口保持独立。
 
 Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs/okf/services/业务事实投递.md#账号注销) 按签发方和主体匹配。停用后拒绝新连接、外部入站和执行。
 
@@ -124,7 +124,7 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 
 ## 派派个人记忆
 
-每个派派的明文目录由 `packages/host` 管理。授权工作台、派派列表和详情的 `memory_updated_at` 为 RFC3339 时间或 `null`，通过 `bot.updated` 同步；展示更新时间无需拉取正文。在线本人读取返回 `memory_change`（时间与来源）和 `last_upkeep_date`，热页另带 `content_hash`，按 `entry_id` 可读热页或归档中的一条事实。Core 只保存整理偏好、提供获准的增量上下文并中转本人在线读请求。`bot.memory.changed` 只失效视图。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
+每个派派有独立的宿主目录。派派只在获准轮次读写自己的记忆，提交后通过 `bot.updated` 刷新派派资料。工作台、派派列表和详情只提供 `memory_updated_at`，值为 RFC3339 时间或 `null`。Core 保留整理偏好并提供获准的增量上下文，不保存或转发记忆主本。模型选择来自宿主的已授权 Agent，Core 不持有推理账号，未启用时不回退到平台模型。
 
 ## 定时任务
 
@@ -151,7 +151,6 @@ Core 用 [tool_policy.go](tool_policy.go) 的唯一策略表 `policyMatrix` 生�
 | POST /bots/{id}/retry-setup | 仅 failed 原地重试，202 Bot。通过 bot.updated 回读 setup_status、setup_error、description、description_zh、description_en、mcp_server_ids |
 | PATCH /bots/{id} | `{name?,summary?,persona?,avatar?,chat?}`；200 `Bot` |
 | DELETE /bots/{id} | 204；含首派和最后一位，宿主离线则重连补清目录；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；未完成的任务须先完成或取消，否则 409；清理派派会话 |
-| GET /bots/{id}/memory | 本人在线只读，返回主本页和哈希；按 `?entry_id=…` 读单条。未命中返回 `MEMORY_ENTRY_NOT_FOUND`；不支持写入。 |
 | GET /bots/{id}/collaborators?query=&role= | `{resolved_scope,items:[{bot_id,name,summary,kind}]}` |
 
 `bots.kind` 仅有 `secretary`（首派）和 `member`（普通派派）。
@@ -553,7 +552,7 @@ GET `/nodes/{nodeId}/tools/login/current` 按本人设备查尚未过期的会�
 
 ### 派派个人记忆保存轻提示
 
-`bot.memory.changed` 只用于失效，事件不传原文。客户端撤下旧内容，按当前账号、宿主和派派重新读取。
+记忆提交后，信息页随派派资料刷新最后更新时间。原会话的 `message.created` 只带净变更计数，失败、零净变更和后台整理不生成提示。
 
 事件范例（空行结束帧）：
 
@@ -570,7 +569,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 | node.agent.updated | node_agent | Agent 增改删、登录或就绪变化；node_id、engine、auth_status、ready |
 | notice.ready / notice.closed | session | 展示或关闭本地提醒，以 payload.notice_id 幂等；ready 另含 bot_id、session_id、title、body、needs_you |
 | task.updated | task | 任务增改删、关联动态变化，不新增离线推送 |
-| bot.created / bot.updated / bot.deleted | bot | 增改删、头像/技能挂载变更 |
+| bot.created / bot.updated / bot.deleted | bot | 增改删、头像、技能挂载或记忆更新时间变更 |
 | profile.updated | profile | 本人资料、头像更新/清空；operation；补同步 profile |
 | session.updated | session | 增改删、消息摘要、未读/已读/进行中/需要你；bot_id、status、unread_count、needs_you |
 | collaboration.updated | collaboration | 协作状态或进度更新，载荷为 `operation`、来源 `session_id` 与 `expect_reply`。 |

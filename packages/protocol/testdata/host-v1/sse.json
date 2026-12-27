@@ -114,19 +114,6 @@
       }
     },
     {
-      "id": "127",
-      "event": "bot.memory.changed",
-      "data": {
-        "event_id": "127",
-        "type": "bot.memory.changed",
-        "user_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "resource_type": "bot",
-        "resource_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "occurred_at": "2026-12-22T03:00:00Z",
-        "payload": {}
-      }
-    },
-    {
       "id": "128",
       "event": "profile.updated",
       "data": {

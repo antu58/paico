@@ -162,7 +162,7 @@ func TestHostMemoryFiles(t *testing.T) {
 	if page, _ := p.load(hot); len(page) > hotLimit || strings.Contains(page, id) || !strings.Contains(archive, id) {
 		t.Fatal("archive cap")
 	}
-	if row, e := p.read(id); e != nil || len(row.Entries) != 1 || row.Entries[0].Body != facts[0].body {
+	if text, _ := committedFact(t, p, id); text != facts[0].body {
 		t.Fatal("cold read")
 	}
 	a = local()
@@ -199,6 +199,30 @@ func testMemoryTurn(t *testing.T, p *primary) *memoryTurn {
 	return a
 }
 
+// Read through the same tool a Pai receives at the start of a new turn.
+func committedFact(t *testing.T, p *primary, id string) (string, version) {
+	t.Helper()
+	result := testMemoryTurn(t, p).tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"entry_id": id})})
+	var hits []struct {
+		ID     string `json:"entry_id"`
+		Text   string
+		Locked bool `json:"owner_locked"`
+	}
+	state, err := p.meta()
+	if err != nil || !result.OK || json.Unmarshal(result.Result, &hits) != nil || len(hits) != 1 || hits[0].ID != id || hits[0].Locked != state.Entries[id].Locked {
+		t.Fatal("committed fact unavailable or mismatched", result.Code, err)
+	}
+	return hits[0].Text, state.Entries[id]
+}
+
+func requireForgotten(t *testing.T, p *primary, id string) {
+	t.Helper()
+	r := testMemoryTurn(t, p).tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"entry_id": id})})
+	if r.OK || r.Code != protocol.CodeMemoryEntryNotFound {
+		t.Fatal("expected a missing entry in the next turn", r.Code)
+	}
+}
+
 func TestHostMemoryMultiline(t *testing.T) {
 	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
 	if err != nil {
@@ -221,12 +245,12 @@ func TestHostMemoryMultiline(t *testing.T) {
 		if _, err := p.commit(t.Context(), a.operation, a.changes, nil); err != nil {
 			t.Fatal(err)
 		}
-		page, err := p.read("")
-		if err != nil || strings.Count(*page.Content, "\n") != 1 || !strings.HasSuffix(*page.Content, " 项目架构\n") {
+		turn, page, err := p.beginMemory(nonce(), nonce(), nil)
+		if err != nil || strings.Count(page, "\n") != 1 || !strings.HasSuffix(page, " 项目架构\n") {
 			t.Fatal("bad summary")
 		}
-		a = testMemoryTurn(t, p)
-		return factPattern.FindStringSubmatch(strings.TrimSpace(*page.Content))[1]
+		a = turn
+		return factPattern.FindStringSubmatch(strings.TrimSpace(page))[1]
 	}
 	call("remember_fact", map[string]string{"fact": " \r\n" + strings.ReplaceAll(body, "\n", "\r\n") + " \t"})
 	id := commit()
@@ -244,8 +268,8 @@ func TestHostMemoryMultiline(t *testing.T) {
 	if commit() != id {
 		t.Fatal("changed id")
 	}
-	row, err := p.read(id)
-	if err != nil || len(row.Entries) != 1 || row.Entries[0].Revision != 2 || row.Entries[0].Body != "项目架构\n- 二版" {
+	text, v := committedFact(t, p, id)
+	if v.Revision != 2 || text != "项目架构\n- 二版" {
 		t.Fatal("lost edit")
 	}
 	if r := stale.tool(protocol.ToolCallPayload{Tool: "forget_fact", Args: marshal(map[string]string{"entry_id": id})}); r.Code != "MEMORY_CONFLICT" {
@@ -255,9 +279,7 @@ func TestHostMemoryMultiline(t *testing.T) {
 	if _, err = p.commit(t.Context(), a.operation, a.changes, nil); err != nil {
 		t.Fatal(err)
 	}
-	if row, _ = p.read(id); row.Code != protocol.CodeMemoryEntryNotFound {
-		t.Fatal("withdrawal")
-	}
+	requireForgotten(t, p, id)
 }
 
 func TestHostMemoryErrors(t *testing.T) {
@@ -406,8 +428,8 @@ func TestHostLegacyMemory(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		r, e := p.read(key)
-		if e != nil || len(r.Entries) != 1 || r.Entries[0].Revision != 2 || !r.Entries[0].OwnerLocked || r.Entries[0].Body != "current" {
+		text, v := committedFact(t, p, key)
+		if v.Revision != 2 || !v.Locked || text != "current" {
 			t.Fatal("lossy migration")
 		}
 		if page, _ := p.load(hot); strings.Count(page, "\n") != 1 || !strings.Contains(page, key) {

@@ -27,20 +27,20 @@ it("accepts the shared HTTP projections without granting implicit capabilities",
   expect(decodeHosts(raw).nodes[0].capabilities.memory_read).toBe(true);
 });
 
-it("keeps the transport layers separate and retires the affected lease on shared SSE",()=>{
-  expect([frames.length,Object.keys(http).length,errors.length]).toEqual([27,50,24]);
-  const events=sse.events.filter(e=>e.event!=="memory.save.status");
+it("keeps the transport layers separate and invalidates only affected hosts on shared SSE",()=>{
+  expect([frames.length,Object.keys(http).length,errors.length]).toEqual([23,48,23]);
+  const events=sse.events;
   expect(events.map(e=>e.event)).toEqual(expect.arrayContaining([
     "ready","node.updated","node.registered","node.deleted","node.agent.updated","bot.created","bot.updated",
-    "bot.deleted","bot.memory.changed","profile.updated","chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
+    "bot.deleted","profile.updated","chat.stream.start","chat.stream.delta","chat.stream.snapshot","chat.stream.end",
   ]));
   const sync=new HostSync();
   for (const event of events) {
     if(!event.data || !event.data.type || !event.data.resource_id)continue;
     sync.connection(true);
     sync.begin().publish(decodeHosts(http.complete.body));
-    const lease=sync.memory(http.bot.body.id)!;
+    const id=http.bot.body.id;
     sync.event({type:event.data.type,resource_id:event.data.resource_id});
-    if(/^(node|bot|profile)\./.test(event.event))expect(lease.signal.aborted,event.event).toBe(true);
+    if(/^(node|bot|profile)\./.test(event.event))expect(sync.confirmed?.bots.some(b=>b.id===id),event.event).toBeFalsy();
   }
 });
