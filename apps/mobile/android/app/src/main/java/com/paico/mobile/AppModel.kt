@@ -2748,7 +2748,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removed.forEach(::clearSessionAttachments)
         attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
             val local = drafts(session.id)
-            val reserved = outbox.rows.filter { it.id == session.id && (!it.failed || it.reply == null) }.flatMap { it.attachments }.map { it.id }.toSet()
+            val reserved = outbox.rows.filter { it.id == session.id }.flatMap { it.attachments }.map { it.id }.toSet() -
+                local.mapNotNull { it.attachment?.id }.toSet()
             val authoritative = session.draft_attachments.filterNot { it.id in reserved }
                 .associateBy { it.id }.toMutableMap()
             fun slot(attachment: Attachment, key: String) =
@@ -3189,16 +3190,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         deliver(turn)
     }
 
-    private fun restoreSend(turn: LocalSend) {
+    private fun restoreSend(turn: LocalSend): Boolean {
         val draft = sessionDraft(turn.target)
-        val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
-        val slots = (drafts(turn.id) + turn.slots).distinctBy { it.attachment?.id ?: it.deviceFile?.key ?: it.localId }
-        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
-        else if (textRevisions[turn.id] == turn.revision) {
+        if (textRevisions[turn.id] != turn.revision || composerText(turn.target).isNotEmpty() || hasDrafts(turn.id)) {
+            if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(submitting = false))
+            return false
+        }
+        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = turn.text, submitting = false))
+        else {
             realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
             turn.reply?.let { replyDrafts[turn.id] = it }
         }
-        setDrafts(turn.id, slots)
+        setDrafts(turn.id, turn.slots)
+        return true
     }
 
     private fun deliver(turn: LocalSend) = launchChat(turn.target) { repo, id ->
@@ -3265,9 +3269,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 }
                 canvasFor(turn.id)?.invalidate()
             }
-            turn.canvas?.discard(turn)
-            outbox = outbox.finish(turn)
-            restoreSend(turn)
+            if (restoreSend(turn)) {
+                turn.canvas?.discard(turn)
+                outbox = outbox.finish(turn)
+            } else outbox = outbox.fail(turn, LocalSend.Failure.Rejected)
             if (failure?.status == 409) {
                 val hint = deviceFailureHint(code.orEmpty())
                     ?: ("消息未发送，请核对会话和内容。" to "Message not sent. Check the conversation and content.")

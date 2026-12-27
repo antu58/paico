@@ -1200,11 +1200,30 @@ describe("member sidebar navigation", () => {
     expect(ownList("开发派派")).not.toBeNull();
     expect(ownList("艾拉")).toBeNull();
   });
+  it("waits for focus and an uncovered transcript before acknowledging unread messages",async()=>{
+    const state=await api.load();
+    state.sessions[0].unread_count=1;
+    const mutate=vi.spyOn(api,"mutate");
+    bridge.apiOverride={...api,load:async()=>state};
+    const focus=vi.spyOn(document,"hasFocus").mockReturnValue(false);
+    await render();
+    await act(async()=>vi.advanceTimersByTimeAsync(1));
+    expect(mutate).not.toHaveBeenCalledWith(expect.objectContaining({type:"session.read"}));
+    const preview=document.body.appendChild(document.createElement("dialog"));
+    preview.open=true;
+    focus.mockReturnValue(true);
+    await act(async()=>{window.dispatchEvent(new Event("focus"));await vi.advanceTimersByTimeAsync(1);});
+    expect(mutate).not.toHaveBeenCalledWith(expect.objectContaining({type:"session.read"}));
+    await act(async()=>{preview.remove();});
+    await act(async()=>vi.advanceTimersByTimeAsync(1));
+    expect(mutate).toHaveBeenCalledWith({type:"session.read",session_id:"Secretary chat"});
+  });
   it("does not lose a Main click while a read acknowledgement is in flight", async () => {
     const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     fixture.sessions[0].unread_count = 1;
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     const original = api.mutate.bind(api);
+    vi.spyOn(document,"hasFocus").mockReturnValue(true);
     let releaseRead: () => void = () => {};
     const mutate = vi.spyOn(api, "mutate").mockImplementation(async action => {
       if (action.type === "session.read") await new Promise<void>(resolve => { releaseRead = resolve; });
@@ -1485,6 +1504,7 @@ describe("workspace title bar", () => {
     expect(document.querySelector(".bot-panel")).toBeNull();
   });
   it("keeps independent sidebar marks and detail rings off the tabs", async () => {
+    vi.spyOn(document,"hasFocus").mockReturnValue(true);
     // The desktop inline panel is visible alongside the shortcuts.
     bridge.desktop = {isDesktop:true, hostname:"Mock desktop", runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
     const fixture = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
@@ -2959,6 +2979,18 @@ describe("device activity and directed messages", () => {
     expect(host.querySelector(".composer-overlay + form.composer")).not.toBeNull();
   });
 
+  it("retries the original failed queued message without re-posting it",async()=>{
+    const state=await api.load();
+    state.sessions[0].messages=[{message_id:"original",content:"queue",role:"user",created_at:new Date().toISOString(),status:"failed"}];
+    const mutate=vi.spyOn(api,"mutate").mockResolvedValue(state);
+    bridge.apiOverride={...api,load:async()=>state};
+    await render();
+    const button=host.querySelector<HTMLButtonElement>(".user-message .failed-turn button");
+    expect(button).toBeTruthy();
+    await click(button!);
+    expect(mutate).toHaveBeenCalledWith({type:"session.retry",session_id:state.sessions[0].session_id,message_id:"original"});
+  });
+
   it("retains the failure status but offers retry only for forwarded and ordinary input", async () => {
     const fixture = activity("en","single");
     const chat = fixture.sessions[0];
@@ -3696,6 +3728,28 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   const tick=(ms:number)=>act(async()=>vi.advanceTimersByTimeAsync(ms));
   const compaction=()=>({message_id:"m1",role:"system",status:"sent",content:"",created_at:at(),
     context_compaction:{summarized_messages:18}} as const);
+  it("recovers a stream gap after a rejected first read without another event",async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
+    await f.sendEvent(event("start",0),150);
+    f.activeStreams.mockClear().mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue([{session_id:streamID,bot_id:"bot-orange",turn_id:turn,seq:3,text:"完整正文"}]);
+    await f.sendEvent(event("delta",3,{delta:"文"}),2000);
+    expect(f.activeStreams).toHaveBeenCalledTimes(2);
+    expect(bubbles()[0].textContent).toContain("完整正文");
+  });
+  it("bounds gap reads and takes the final transcript even after exhausted retries",async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    f.revise({status:"running",active_turn_id:turn,messages:[userMessage()]});
+    await f.sendEvent(event("start",0),150);
+    f.activeStreams.mockClear().mockRejectedValue(Error("offline"));
+    await f.sendEvent(event("delta",3,{delta:"文"}),10000);
+    expect(f.activeStreams).toHaveBeenCalledTimes(4);
+    f.revise({status:"idle",active_turn_id:null,messages:[userMessage(),finalMessage()]});
+    await f.sendEvent(event("end",4,{status:"completed",message_id:"live-assistant"}),150);
+    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".chat-scroll")?.textContent).toContain(finalMessage().content);
+  });
   it("shows thinking time only after three active seconds and keeps it across sessions, reconnect and context compaction",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();
@@ -4247,6 +4301,7 @@ it("locks one admission per conversation even on repeated clicks and preserves l
   expect(button().disabled).toBe(true);
   await act(async()=>reject(new RemoteRequestError("rejected",400)));
   expect(input.value).toBe("next question");
+  expect(host.querySelector('[data-local-send="failed"]')?.textContent).toContain("same question");
   expect(button().disabled).toBe(false);
 });
 it("allows independent foreground turns in different conversations and keeps each in its original transcript", async () => {
@@ -5456,6 +5511,25 @@ describe("unused chat drafts",()=>{
    expect(temporary()).toHaveLength(0);expect(input().value).toBe("");
    expect(storedSessions().find(s=>s.session_id===id)?.messages.filter(m=>m.role==="user").map(m=>m.content)).toEqual(["Edited after rejection"]);
  });
+ it("keeps rejected attachments with the failed message while the next draft is edited",async()=>{
+   mockImageUrls();
+   let reject!:(e:Error)=>void;
+   const send=vi.spyOn(api,"send").mockImplementationOnce(()=>new Promise((_,no)=>{reject=no;}));
+   await render();
+   await selectFiles([new File(["a"],"first.png",{type:"image/png"})]);
+   await act(async()=>vi.advanceTimersByTimeAsync(150));
+   await typeText(input(),"first");await click(sendButton());
+   await typeText(input(),"second");
+   await act(async()=>reject(new RemoteRequestError("rejected",400)));
+   expect(input().value).toBe("second");
+   expect(send.mock.calls[0][0].attachment_ids).toHaveLength(1);
+   await click(host.querySelector<HTMLButtonElement>(".send-failure")!);
+   await confirmResend();
+   expect(send.mock.calls[1][0]).toMatchObject({content:"first",attachment_ids:send.mock.calls[0][0].attachment_ids});
+   expect(input().value).toBe("second");
+   await click(sendButton());
+   expect(send.mock.calls[2][0]).toMatchObject({content:"second",attachment_ids:[]});
+ });
  it("710 resends the same Main session and ordered attachments without a second upload",async()=>{
    mockImageUrls();
    const upload=vi.spyOn(api,"uploadAttachment");
@@ -5722,7 +5796,7 @@ describe("desktop local file references", () => {
     await click(titleButton("定位本机文件 build.tar"));
     expect(revealLocalFile).toHaveBeenCalledWith(archive.path,"node-mac");
   });
-  it("references local images and never uploads pathless clipboard data", async () => {
+  it("references local picks and uploads clipboard screenshots with their original bytes", async () => {
     markLocalNode();
     const pickChatFiles=vi.fn(async()=>({local_files:[archive,{...archive,name:"picked.png",path:"/picked.png"}],skipped:false}));
     const pickedFolder=new File([],"assets");
@@ -5738,11 +5812,13 @@ describe("desktop local file references", () => {
     await transfer(form,"drop",[pickedFolder,droppedPhoto]);
     await transfer(form.querySelector("textarea")!,"paste",[pastedPhoto]);
     expect(inspectLocalPaths).toHaveBeenNthCalledWith(1,[pickedFolder,droppedPhoto]);
-    expect(inspectLocalPaths).toHaveBeenNthCalledWith(2,[pastedPhoto]);
-    expect(upload).not.toHaveBeenCalled();
+    expect(inspectLocalPaths).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+    expect(upload.mock.calls[0][0]).toBe(pastedPhoto);
     expect(nodeApi.send).not.toHaveBeenCalled();
     expect(form.querySelectorAll(".draft-local-file")).toHaveLength(4);
     await click(titleButton("发送消息"));
+    expect(send.mock.calls[0][0].attachment_ids).toHaveLength(1);
     expect(send.mock.calls[0][0]).toMatchObject({local_files:[archive,{name:"picked.png"},{...folder,node_id:"node-mac"},{name:"dropped.png"}]});
   });
   it("shows historical references as read-only in Web and routes ordinary Web drops to the Pai host", async () => {

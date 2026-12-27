@@ -92,13 +92,24 @@ export function createPushNotifications(options: PushClientOptions, bridge: Desk
       createNotification:payload=>({on:()=>{},show:()=>{void bridge.notifyPush!({title:payload.title,body:payload.body,deepLink:payload.deepLink||"skiff://home",...(payload.tag?{noticeId:payload.tag}:{})}).catch(()=>{});}})
     }});
     const dispose=bridge.onPushNavigate?.(navigate);
-    return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),dispose:()=>{dispose?.();void bridge.clearPushNotices?.().catch(()=>{});}};
+    return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),close:(tag:string)=>void bridge.clearPushNotices?.(tag).catch(()=>{}),dispose:()=>{dispose?.();void bridge.clearPushNotices?.().catch(()=>{});}};
   }
-  const sdk=new WebPushClient({...options,suppressWhenFocused:false,onNavigate:link=>navigate(link||"skiff://home")});
+  const active=new Map<string,Notification>();
+  const close=(tag:string)=>{active.get(tag)?.close();active.delete(tag);};
+  const notificationCtor=typeof Notification==="undefined" ? undefined : class extends Notification {
+    constructor(title:string,options?:NotificationOptions) {
+      super(title,options);
+      const tag=options?.tag;
+      if(!tag)return;
+      active.set(tag,this);
+      this.onclose=()=>{if(active.get(tag)===this)active.delete(tag);};
+    }
+  };
+  const sdk=new WebPushClient({...options,notificationCtor,suppressWhenFocused:false,onNavigate:link=>navigate(link||"skiff://home")});
   const permission=()=>{
     if (sdk.getPermission()==="default") void sdk.requestPermission().catch(()=>{});
   };
   // Browser permission requests are only reliable on a user gesture.
   document.addEventListener("click",permission,{once:true});
-  return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),dispose:()=>document.removeEventListener("click",permission)};
+  return {notify:(payload:LocalNotificationPayload)=>sdk.notify(payload),close,dispose:()=>{document.removeEventListener("click",permission);active.forEach((_,tag)=>close(tag));}};
 }

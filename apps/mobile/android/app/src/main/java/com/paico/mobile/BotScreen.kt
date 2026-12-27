@@ -1063,7 +1063,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                 Text(src, style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (turn?.failed == true) SendFailureIndicator(model, turn)
+                if (turn?.failed == true && conversation.topicStatus != "archived") SendFailureIndicator(model, turn)
                 Surface(
                     shape = RoundedCornerShape(16.dp, 16.dp, 5.dp, 16.dp),
                     color = if (highlighted) androidx.compose.ui.graphics.lerp(linear.userBubble, linear.selectionBg, pulse) else linear.userBubble,
@@ -1113,6 +1113,7 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
         text = {
             Text(when {
                 !model.toolNetworkAvailable -> model.t("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending.")
+                turn.failure == LocalSend.Failure.Rejected -> model.t("消息未发送，要重发吗？", "Message not sent. Resend?")
                 turn.failure == LocalSend.Failure.Offline -> model.t("发送时网络未连接，要重发吗？", "You were offline. Resend this message?")
                 turn.failure == LocalSend.Failure.HostOffline -> model.t("派派所在的设备已离线，请在设备上线后重发。", "This Pai’s device is offline. Resend when it’s online.")
                 else -> model.t("未能确认消息是否送达，要重发吗？", "Delivery couldn’t be confirmed. Resend this message?")
@@ -1131,15 +1132,15 @@ private fun SendFailureIndicator(model: AppModel, turn: LocalSend) {
 
 @Composable
 private fun MessageStatusFooter(model: AppModel, conversation: Conversation, message: Message, user: Boolean) {
-    if (message.replyFailed || (message.source != null && message.canRetryDelivery)) {
+    if (message.replyFailed || message.canRetryDelivery) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val reason = message.error.ifBlank {
-                if (user) model.t("发送失败，请重试", "Delivery failed. Try again.")
+                if (user) model.t("发送失败", "Delivery failed")
                 else message.text.ifBlank { model.t("回复失败，请重试", "The reply failed. Try again.") }
             }
             val hint = deviceFailureHint(reason)?.let { model.t(it.first, it.second) } ?: reason
             Text(hint, color = linear.danger, style = MaterialTheme.typography.labelMedium)
-            if (message.allowsRetry) {
+            if (message.allowsRetry && conversation.topicStatus != "archived") {
                 LinearSecondaryButton(
                     onClick = { model.retryMessage(conversation.id, message.id) },
                     modifier = Modifier.testTag("retry-${message.id}"),

@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {LoaderCircle} from "lucide-react";
 import {api} from "../api";
 import {cleanClientError} from "../api/clientErrors";
-import {ellaAvatarId,unusedAvatar} from "../api/avatars";
+import {unusedAvatar} from "../api/avatars";
 import {PaiRejected,configuredForPai,readyForCreation,validName,type HostNode} from "../api/hostCommands";
 import type {Bot} from "../api/models";
 import type {Lang} from "../preferences";
@@ -44,7 +44,6 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   const live=useHostDevices(),baseline=useHostBaseline();
   const nodes=baseline?.nodes.filter(n=>n.owned && !n.ephemeral && n.host_attached && ["desktop","server","cloud"].includes(n.device_type)).sort((a,b)=>rank(a)-rank(b))??[];
   const [avatar,setAvatar]=useState<string>();
-  const [first]=useState(!bots.length);
   const [name,rename]=useState(""),[purpose,describe]=useState(""),[selected,select]=useState(guide?.preferred??"");
   const [warning,warn]=useState(false);
   const [receipt,confirm]=useState<string>();
@@ -90,7 +89,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
     {receipt ? <p role="status">{busy ? (zh?"正在同步派派…":"Syncing Pai…") :
       (zh?"暂未同步到新派派，稍后可在对话列表查看。":"Your new Pai will appear in Chats after syncing.")}</p> :
       <fieldset className="host-creation pai-create" disabled={locked}>
-        <NewPaiAvatar value={avatar} fallback={first?ellaAvatarId:unusedAvatar(bots.map(bot=>bot.avatar))} lang={lang} ella={first} change={setAvatar}/>
+        <NewPaiAvatar value={avatar} fallback={unusedAvatar(bots.map(bot=>bot.avatar))} lang={lang} change={setAvatar}/>
         <label>{zh?"派派名称":"Pai name"}
           <input required autoComplete="off" value={name} onChange={e=>rename(e.target.value)} placeholder={zh?"输入名字":"Enter a name"}/>
         </label>

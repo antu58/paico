@@ -297,8 +297,9 @@ extension AppState {
     }
     func reconcileDrafts(sessionID: String, attachments: [Attachment]?) {
         guard let attachments else { return }
-        let inFlight = Set(localSends.filter { $0.sessionID == sessionID && (!$0.failed || $0.reply == nil) }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
         let existing = drafts(for: sessionID)
+        let inFlight = Set(localSends.filter { $0.sessionID == sessionID }.flatMap { $0.slots.compactMap { $0.attachment?.id } })
+            .subtracting(existing.compactMap { $0.attachment?.id })
         let available = attachments.filter { !inFlight.contains($0.id) }
         var remaining = Set(available.map(\.id))
         func slot(_ attachment: Attachment, key: String) -> PendingAttachment {

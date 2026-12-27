@@ -58,6 +58,8 @@ class DeviceAliasTest {
         assertEquals("Workstation", repo.load().nodes.single { it.node_id == mac.node_id }.alias)
         assertEquals("", repo.renameNode(saved, ""))
         assertEquals("Mac Studio", repo.load().nodes.single { it.node_id == mac.node_id }.displayName)
+        // This preview device has several ready engines. Only configured devices are route options.
+        repo.setDefaultWorker(saved, "codex")
         val session = repo.createConversation("bot-1")
         repo.renameNode(mac, "Office Mac")
         repo.chat("bot-1", "Review release notes", session.id, execute = true)

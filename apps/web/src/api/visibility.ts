@@ -21,9 +21,13 @@ export function viewStream(base:string) {
   };
 }
 
+const covered=()=>!!document.querySelector('[aria-modal="true"],dialog[open]');
+export function canReadChat() {
+  return document.visibilityState==="visible" && document.hasFocus() && !covered();
+}
+
 export async function viewing() {
-  if (!visible || document.visibilityState!=="visible" || !document.hasFocus() ||
-      document.querySelector('[aria-modal="true"],dialog[open]')) return 60000;
+  if (!visible || !canReadChat()) return 60000;
   const idle=desktop ? await desktop.viewIdle?.().catch(()=>60000) ?? 60000 : Date.now()-lastInput;
   return Math.min(60000,Math.max(0,idle));
 }
@@ -56,10 +60,10 @@ async function report() {
   }).catch(()=>{});
 }
 
-export function displayChat(session:string|null) {
+export function displayChat(session:string|null, onVisibility?:(visible:boolean)=>void) {
   visible=session||"";
-  void report();
-  const changed=()=>void report();
+  const changed=()=>{onVisibility?.(canReadChat());void report();};
+  changed();
   const input=(e:Event)=>{
     if(!e.isTrusted)return;
     const wake=Date.now()-lastInput>=50000;
@@ -72,10 +76,10 @@ export function displayChat(session:string|null) {
   states.forEach(k=>window.addEventListener(k,changed));
   document.addEventListener("visibilitychange",changed);
   const off=desktop?.onViewChange?.(changed);
-  let covered=!!document.querySelector('[aria-modal="true"],dialog[open]');
+  let wasCovered=covered();
   const observer=new MutationObserver(()=>{
-    const next=!!document.querySelector('[aria-modal="true"],dialog[open]');
-    if(covered!==next){covered=next;changed();}
+    const next=covered();
+    if(wasCovered!==next){wasCovered=next;changed();}
   });
   observer.observe(document.body,{childList:true,subtree:true,attributeFilter:["open","aria-modal"]});
   return ()=>{
@@ -83,7 +87,7 @@ export function displayChat(session:string|null) {
     inputs.forEach(k=>window.removeEventListener(k,input));
     states.forEach(k=>window.removeEventListener(k,changed));
     document.removeEventListener("visibilitychange",changed);
-    visible="";composerTyping(false);changed();
+    visible="";composerTyping(false);void report();
   };
 }
 

@@ -20,7 +20,7 @@ export type LocalTurn = Intent & {
   clientMessageId: string;
   startedAt: string;
   accepted?: string;
-  failed: false | "offline" | "unconfirmed" | "hostOffline";
+  failed: false | "offline" | "rejected" | "unconfirmed" | "hostOffline";
 };
 
 // Never put provisional messages in a workspace snapshot or match by content.

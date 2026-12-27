@@ -45,7 +45,7 @@ internal data class LocalSend(
     val explicitQueue: Boolean = false,
     val canvas: CanvasSession? = null
 ) {
-    enum class Failure { Offline, HostOffline, Unconfirmed }
+    enum class Failure { Offline, HostOffline, Unconfirmed, Rejected }
     val failed get() = failure != null
     val id get() = target.conversation
     val attachments = slots.mapNotNull { it.attachment }

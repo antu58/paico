@@ -72,11 +72,13 @@ extension AppState {
         submittedDrafts[send.sessionID] = send.id
     }
 
-    private func restoreDraft(_ send: LocalSend) {
-        guard submittedDrafts[send.sessionID] == send.id else { return }
+    @discardableResult
+    private func restoreDraft(_ send: LocalSend) -> Bool {
+        guard submittedDrafts[send.sessionID] == send.id, drafts(for: send.sessionID).isEmpty else { return false }
         restoreDraftIfEmpty(sessionID: send.sessionID, text: send.message.content, attachments: send.slots)
         selectReply(send.reply, in: send.sessionID)
         submittedDrafts[send.sessionID] = send.id
+        return true
     }
 
     // Outbox entries never enter the authoritative workspace or assistant streams.
@@ -93,7 +95,7 @@ extension AppState {
         let agent: AgentChoice?
         let interrupt: Bool
         let explicitQueue: Bool
-        enum Failure { case offline, hostOffline, unconfirmed }
+        enum Failure { case offline, hostOffline, unconfirmed, rejected }
         var failure: Failure?
         var failed: Bool { failure != nil }
 
@@ -298,7 +300,7 @@ extension AppState {
             @MainActor func fail(_ reason: LocalSend.Failure) {
                 guard let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
                 localSends[index].failure = reason
-                if send.reply != nil { restoreDraft(send) }
+                if send.reply != nil && reason != .rejected { restoreDraft(send) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 accepted = false
             }
@@ -395,8 +397,8 @@ extension AppState {
                     fail(.unconfirmed)
                     return
                 }
-                restoreDraft(send)
-                discardRejected(send)
+                if restoreDraft(send) { discardRejected(send) }
+                else { fail(.rejected) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 if case SkiffError.http(409, "HOST_AGENT_UNAVAILABLE") = error {
                     showLocalToast(zh: "请在派派所在设备上启用并登录支持对话的智能体。", en: "Enable a chat agent and sign in on this Pai’s device.",
@@ -512,7 +514,7 @@ extension AppState {
     func retryMessage(sessionID: String, messageID: String) async -> Bool {
         guard let current = conversations.first(where: { $0.id == sessionID }), !turnIsActive(in: current) else { return false }
         return await perform(chatSession: sessionID) {
-            guard let c = conversations.firstIndex(where: { $0.id == sessionID }),
+            guard let c = conversations.firstIndex(where: { $0.id == sessionID && !$0.archived }),
                   let m = conversations[c].messages.firstIndex(where: { $0.id == messageID && $0.allowsRetry }) else { throw SkiffError.invalidInput }
             try await endpoint.retry(self, sessionID: sessionID, messageID: messageID, c: c, m: m)
         }

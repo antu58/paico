@@ -176,6 +176,11 @@ it("keeps the tutorial on gaps, follows a confirmed device, and closes an untouc
   expect(document.querySelector("input")).toBeNull();
   act(()=>document.querySelector<HTMLButtonElement>("dialog .primary")!.click());
   expect(document.querySelector(".pai-create input")).not.toBeNull();
+  act(()=>document.querySelector<HTMLButtonElement>(".member-avatar-button")!.click());
+  const frame=document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!;
+  const post=vi.spyOn(frame.contentWindow!,"postMessage");
+  act(()=>frame.dispatchEvent(new Event("load")));
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ella:false,avatar:expect.not.stringMatching(/mascot:ella/)}),"*");
   draw(true,false);draw(true,true);
   expect(document.querySelector("dialog")).toBeNull();
   expect(api.hostCommands!.dismissGuide).not.toHaveBeenCalled();

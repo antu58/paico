@@ -88,7 +88,14 @@ describe("push integration",()=>{
       expect(focus).toHaveBeenCalled();
       expect(instance?.close).toHaveBeenCalled();
       expect(navigate).toHaveBeenCalledWith(deepLink);
+      notices.notify({title:"PaiCo",body:"Card",deepLink,tag:"card"});
+      const card=instance!;
+      notices.notify({title:"PaiCo",body:"Other",deepLink,tag:"other"});
+      notices.close("card");
+      expect(card.close).toHaveBeenCalledOnce();
+      expect(instance?.close).not.toHaveBeenCalled();
       notices.dispose();
+      expect(instance?.close).toHaveBeenCalledOnce();
     }finally{focus.mockRestore();vi.unstubAllGlobals();}
   });
   it("passes Electron notices through native IPC and dispatches click navigation",()=>{

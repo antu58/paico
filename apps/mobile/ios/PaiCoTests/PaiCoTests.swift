@@ -2122,6 +2122,12 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(app.chatConversation(id)?.messages.filter { $0.user }.count, 1)
             XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
             try await capture(sceneName + "-Confirmed")
+            let index = try XCTUnwrap(app.conversations.firstIndex { $0.id == id })
+            var queued = try XCTUnwrap(app.conversations[index].messages.first { $0.user })
+            queued.status = "failed"
+            app.conversations[index].messages = [queued]
+            XCTAssertTrue(queued.allowsRetry)
+            try await capture(sceneName + "-QueueFailure")
             show(MemberInformation(bot: bot), app: app)
             try await capture(sceneName + "-Host")
         }
@@ -2131,6 +2137,17 @@ final class PaiCoTests: XCTestCase {
                 Attachment(id: key, filename: key, mime_type: "text/plain", size_bytes: 1, kind: "file", content_url: ""))
         }
         let ref = DeviceFileRef(node_id: "desktop", device_name: "Desktop", name: "notes", path: "/notes", size_bytes: 3, is_directory: false)
+        app.attachmentDrafts[id] = slots
+        app.setDraftText("setup", sessionID: id)
+        let rejected = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "setup", dispatch: false, agent: nil))
+        app.setDraftText("next", sessionID: id)
+        await app.deliver(rejected)
+        app.reconcileDrafts(sessionID: id, attachments: slots.compactMap(\.attachment))
+        XCTAssertEqual(app.localSends.first?.slots, slots)
+        XCTAssertEqual(app.draftText(for: id), "next")
+        XCTAssertTrue(app.drafts(for: id).isEmpty)
+        app.discardSend(rejected.id)
+        app.setDraftText("", sessionID: id)
         app.attachmentDrafts[id] = slots + [.init(filename: "notes", size: 3, image: false, deviceFile: ref)]
         let first = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil, interrupt: true))
         XCTAssertNil(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
@@ -2164,7 +2181,9 @@ final class PaiCoTests: XCTestCase {
         app.setDraftText("later", sessionID: draft)
         await app.deliver(setup)
         XCTAssertEqual(app.draftText(for: draft), "later")
-        XCTAssertTrue(app.localSends.isEmpty)
+        XCTAssertEqual(app.localSends.first?.message.content, "setup")
+        XCTAssertTrue(app.localSends.first?.failed == true)
+        app.discardSend(setup.id)
         app.setDraftText("conflict", sessionID: draft)
         _ = await app.send(bot: bot, conversation: draft, message: "conflict", dispatch: false, agent: nil)
         let replacement = try XCTUnwrap(app.newChat(bot.id))

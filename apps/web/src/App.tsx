@@ -26,7 +26,7 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { displayChat, presentOnce, viewing } from "./api/visibility";
+import { canReadChat, displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, parsePushLink, validPushTarget, type PushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
 import type { SearchPosition } from "./components/GlobalSearch";
@@ -198,7 +198,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     }
   },[state]);
-  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Set<string>; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
+  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Map<string,"ready"|"closed">; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
   const schedulePush = useRef<(() => void) | undefined>(undefined);
   const openPush = useRef<(target:PushTarget|null)=>void>(()=>{});
   function queuePush(target:PushTarget|null) {
@@ -229,7 +229,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(authIdentity()!==identity || pushRef.current!==binding)return;
       queuePush(parsePushLink(link));
     });
-    const binding={presence,notices,seen:new Set<string>(),active};
+    const binding={presence,notices,seen:new Map<string,"ready"|"closed">(),active};
     pushRef.current=binding;
     const update=()=>void presence.update();
     const stop=()=>presence.stop();
@@ -304,7 +304,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   const userAvatarUrl = useUserAvatar(state?.account?.user_id, state?.profile, api.readUserAvatar);
   const [documentVisible, setDocumentVisible] = useState(
-    () => !document.hidden,
+    canReadChat,
   );
   const [selected, setSelected] = useState<Partial<Record<Page, string>>>({});
   const mobile = useMediaQuery("(max-width: 767px)");
@@ -522,15 +522,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshingHosts = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
+    const rememberNotice=(seen:Map<string,"ready"|"closed">,tag:string,status:"ready"|"closed")=>{
+      if(seen.size>=1024)seen.delete(seen.keys().next().value!);
+      seen.set(tag,status);
+    };
     const deliverReminder=async(event:WorkspaceEvent)=>{
       const push=pushRef.current, next=workspaceRef.current;
       if(!push||!next)return;
       const notice=eventPush(event,next,lang==="en");
-      if(!notice?.tag||push.seen.has(notice.tag))return;
-      if(push.seen.size>=1024)push.seen.delete(push.seen.values().next().value!);
-      push.seen.add(notice.tag);
+      const tag=notice?.tag;
+      if(!tag||push.seen.has(tag))return;
+      rememberNotice(push.seen,tag,"ready");
       if(shouldSuppress(notice,(await viewing())<60000,visibleChatRef.current))return;
-      await presentOnce(event.user_id+"."+notice.tag,()=>{if(push===pushRef.current)push.notices.notify(notice);});
+      await presentOnce(event.user_id+"."+tag,()=>{
+        if(push===pushRef.current&&push.seen.get(tag)==="ready")push.notices.notify(notice);
+      });
     };
     const schedule = () => {
       pending = true;
@@ -631,7 +637,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let connected=false;
     const tracking=()=>(api.mode==="preview" || connected) && !document.hidden && navigator.onLine!==false;
     const pause=()=>updateLiveChats(pauseThinking(liveChatsRef.current));
-    const restoreStreams=()=>{
+    let restoreTimer:ReturnType<typeof setTimeout>|undefined;
+    const restoreStreams=(retry=0)=>{
+      clearTimeout(restoreTimer);
       if(!api.activeStreams||!isCurrent())return;
       if(restoring){restoreAgain=true;return;}
       const attempt=new AbortController();restoring=attempt;
@@ -642,10 +650,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         updateLiveChats(next);
         for(const [id,chat] of next)if(!chat.closed&&chat!==before.get(id))sessionIds.add(id);
         if(sessionIds.size)schedule();
-      }).catch(()=>{/* A later ready event or sequence gap retries restoration. */}).finally(()=>{
+      }).catch(()=>{ /* Keep the prefix until the next snapshot. */ }).finally(()=>{
         if(restoring!==attempt)return;
         restoring=undefined;
-        if(restoreAgain&&isCurrent()){restoreAgain=false;restoreStreams();}
+        if(!isCurrent())return;
+        if(restoreAgain){restoreAgain=false;restoreStreams();return;}
+        const gaps=()=>[...liveChatsRef.current.values()].some(row=>row.gap&&!row.closed&&!row.ended);
+        if(retry<3 && gaps())restoreTimer=setTimeout(()=>{
+          if(gaps())restoreStreams(retry+1);
+        },500*2**retry);
       });
     };
     const resync = () => {
@@ -733,9 +746,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(event.type==="notice.ready"){void deliverReminder(event).catch(()=>{});return;}
         if(event.type==="notice.closed"){
           const tag=event.payload.notice_id;
-          if(typeof tag==="string"&&/^[a-f0-9]{32}$/.test(tag)){
-            pushRef.current?.seen.add(tag);
-            void desktop?.clearPushNotices?.(tag).catch(()=>{});
+          const push=pushRef.current;
+          if(push&&typeof tag==="string"&&/^[a-f0-9]{32}$/.test(tag)){
+            rememberNotice(push.seen,tag,"closed");
+            push.notices.close(tag);
           }
           return;
         }
@@ -794,7 +808,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("paico:host-resume",resume);
       schedulePush.current = undefined;
       requestDeviceSync.current = undefined;
-      controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
+      controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();clearTimeout(restoreTimer);
       clearTimeout(timer);
       window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", foreground);
@@ -1179,11 +1193,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   },[state,botId,sessionId,selectedSession,session?.session_id,creation,draftSession]);
   useEffect(() => {
-    const listener = () => setDocumentVisible(!document.hidden);
-    document.addEventListener("visibilitychange", listener);
-    return () => document.removeEventListener("visibilitychange", listener);
-  }, []);
-  useEffect(() => {
     if (
       !session ||
       !session.unread_count || inHistory || chatTask || searchTask ||
@@ -1196,7 +1205,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
-      if (cancelled) return;
+      if (cancelled || !canReadChat()) return;
       if (session.revision===undefined && mutationLock.current) {
         timer = setTimeout(read, 150);
         return;
@@ -1305,7 +1314,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const viewedSession = page === "bots" && !inHistory && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
-  useEffect(()=>displayChat(viewedSession),[viewedSession,state?.account?.user_id]);
+  useEffect(()=>displayChat(viewedSession,setDocumentVisible),[viewedSession,state?.account?.user_id]);
   useEffect(()=>setChatTask(undefined),[sessionId,page]);
   const taskDetail=chatTask&&state?.tasks.find(t=>t.id===chatTask);
   const hit=searchTask?.account===state?.account?.user_id ? searchTask?.task : undefined;
@@ -1571,16 +1580,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch (e) {
       if (controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id||
         !workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) return true;
-      const restore=()=>{
-        if(epoch!==authEpoch.current||controller.signal.aborted)return false;
-        settle?.(false);
-        if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
-        if(retry){
-          if(!draft&&!reply&&!drafts.composer(id).read())drafts.composer(id).setText(content);
-          drafts.localFiles(id).add(localFiles);
-        }
-        return false;
-      };
       if (turn.accepted) return true;
       if(e instanceof RemoteRequestError && e.status===409 && e.code==="PAI_HOST_OFFLINE" && !e.message_id){
         localTurns.fail(turn,"hostOffline");
@@ -1618,17 +1617,27 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         return true; // The outbox now owns the text and all references.
       }
       report(e.status===409?"conflict":"failure");
-      restore();
+      // Only an untouched composer can take the whole rejected intent back.
+      const files=drafts.localFiles(id);
+      const reserved=localTurns.reservedAttachments(id);
+      const changed=files.files.length || attachmentDrafts.hasOtherFiles(id,reserved);
+      const current=drafts.composer(id);
+      const emptyRetry=retry && !reply && !current.read() && !current.reply;
+      if(!changed && (draft ? !draft.text : settle?.(false) || emptyRetry)){
+        if(draft)drafts.update(draft,{clientMessageId:undefined,text:originalText||content});
+        else if(emptyRetry)current.setText(content);
+        if(retry)files.add(localFiles);
+      }else localTurns.fail(turn,"rejected");
       const {code}=e;
       const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
       noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "HOST_AGENT_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
         : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
-      return false;
+      return !!turn.failed;
     } finally {
       // Ambiguous replies retain their original key for manual retry or a late SSE.
-      settle?.(!reply||!turn.failed||!!turn.accepted);
+      settle?.(!reply||!turn.failed||turn.failed==="rejected"||!!turn.accepted);
       if(draft)drafts.update(draft,{submitting:false});
       if(!turn.failed)localTurns.finish(turn);
     }

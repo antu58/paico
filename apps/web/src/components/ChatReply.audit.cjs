@@ -39,6 +39,7 @@ if(action==="failure") {
   const old=t("模型未返回答复","The model returned no reply.");
   messages.splice(1,3,...[t("模型请求超时，请重试","Model request timed out. Try again."),old].map((error,i)=>
     row("failure"+i,"assistant",i?old:"",{error,status:"failed",reply_to_message_id:mine.id,retryable:true})));
+  messages.push(row("queue","user",t("发送会议记录","Send the notes"),{status:"failed"}));
 }
 const draft = action==="retry"?t("十点见。","Let's meet at ten."):t("先看东馆。","East Gallery first.");
 if (action==="long") pai.content+=t("本月每周一至周五，从上午九点开放到下午五点。","Open Monday through Friday, from nine in the morning until five.").repeat(3);
@@ -225,7 +226,7 @@ async function verify(page,shot) {
   if(action==="failure") {
     for(const m of messages.slice(1)) {
       await msg(m.id).locator(".failed-turn button:enabled").waitFor();
-      assert.equal((await msg(m.id).innerText()).split(m.error).length,2);
+      assert.equal((await msg(m.id).innerText()).split(m.error || m.content).length,2);
     }
     return shot("failure");
   }

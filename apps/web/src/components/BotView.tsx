@@ -152,6 +152,7 @@ function SendFailure({reason,offline,zh,retry,authorized}:{authorized:boolean;re
       <h2 id="resend-title">{zh?"发送失败":"Send failed"}</h2>
       <p>{offline||navigator.onLine===false
         ? (zh?"网络未连接，请联网后重发。":"You’re offline. Reconnect before resending.")
+        : reason==="rejected" ? (zh?"消息未发送，要重发吗？":"Message not sent. Resend?")
         : reason==="offline" ? (zh?"发送时网络未连接，要重发吗？":"You were offline. Resend this message?")
         : reason==="hostOffline" ? (zh?"派派所在的设备已离线，请在设备上线后重发。":"This Pai’s device is offline. Resend when it’s online.")
         : (zh?"未能确认消息是否送达，要重发吗？":"Delivery couldn’t be confirmed. Resend this message?")}</p>
@@ -981,7 +982,16 @@ export function BotView({
               const question=isQuestion(m);
               const answer=question && m.card_status==="confirmed" && answers.get(m.message_id);
               const failed = m.role === "assistant" && m.status === "failed";
+              const deliveryFailed = m.role === "user" && m.status === "failed";
               const reason = failed && (m.error?.trim() || m.content.trim());
+              const failure = (failed || deliveryFailed) && <div className="failed-turn">
+                <small role="status">{deliveryFailed ? (zh ? "发送失败" : "Delivery failed") : reason ? cleanClientError(reason, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
+                {!readOnly && m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
+                  setSending(true);
+                  try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
+                  finally { setSending(false); }
+                }}>{zh ? "重试" : "Retry"}</button>}
+              </div>;
               const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
               const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || approval || collaboration ||
@@ -1006,6 +1016,7 @@ export function BotView({
                       <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {markdown}
+                      {failure}
                       {local?.failed && <SendFailure authorized={!readOnly && available} reason={local.failed} offline={state.offline} zh={zh} retry={()=>retryLocal(local)}/>}
                     </div>
                     {timestamp}
@@ -1027,14 +1038,7 @@ export function BotView({
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={readOnly ? undefined : id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
-                      : failed ? <div className="failed-turn">
-                      <small role="status">{reason ? cleanClientError(reason, lang) : (zh ? "回复失败，请重试" : "The reply failed. Try again.")}</small>
-                      {m.retryable !== false && m.source?.kind !== "collaboration" && <button type="button" className="secondary" disabled={disabled} onClick={async () => {
-                        setSending(true);
-                        try { await mutate({type:"session.retry", session_id:session.session_id, message_id:m.message_id}); }
-                        finally { setSending(false); }
-                      }}>{zh ? "重试" : "Retry"}</button>}
-                    </div> : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
+                      : failed ? failure : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
@@ -1167,7 +1171,13 @@ export function BotView({
                     if(file)files.push(file);
                   }
                 }
-                if(files.length){e.preventDefault();attachFiles(files);return;}
+                if(files.length){
+                  e.preventDefault();
+                  // Clipboard images may be generated blobs with no Electron path.
+                  if(sameHost && files.every(isChatImage))void addFiles(files);
+                  else attachFiles(files);
+                  return;
+                }
                 if(!session||composerDisabled||composing.current||answering||e.currentTarget.matches(":read-only"))return;
                 const text=e.clipboardData.getData?.("text/plain");
                 if(!text || text.length<=2000 || Array.from(text.slice(0,4001)).length<=2000)return;
