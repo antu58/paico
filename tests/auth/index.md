@@ -43,6 +43,6 @@
 
 ## 满额登录
 
-Web 与 Electron 共用界面。运行 `npm --prefix apps/web test -- seats.test.ts SeatGate.test.tsx`。本地构建 `npm --prefix apps/web run build` 后，安装 apps/desktop 锁定依赖后在独立 Chrome 与 Electron 渲染进程上执行 `python3 tests/run.py tests/auth/ui/seat-login.audit.cjs`，由脚本隔离合成登录与席位事件。原生及候选包另按分端清单和共通清单验证。
+Web 与 Electron 共用界面。运行 `npm --prefix apps/web test -- seats.test.ts SeatGate.test.tsx`。本地执行 `npm --prefix apps/web run build`，按需安装桌面端锁定依赖。定点执行 `SKIFF_QA_CASE=chrome-390-busy python3 tests/run.py tests/auth/ui/seat-login.audit.cjs`。短屏末行选 `chrome-320-end`，桌面忙机选 `electron-1120-busy`，由脚本隔离合成登录与席位事件。原生及候选包另按分端清单和共通清单验证。
 
 Apple 端选择 `PaiCoTests/SeatAdmissionTests`、`PaiCoTests/SeatLoginTests`（含 `testScreens`）。Android 选择 `com.paico.mobile.SeatLoginTest`、`com.paico.mobile.SeatLoginUiTest`，设备测试仅使用隔离安装与独立数据。

@@ -50,7 +50,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 
 ## 离线命令与共享脚本
 
-`--list`、`--dry-run` 不分配记录、不读取凭据、不访问服务。负选择器自测需 Node 与可解析的 Playwright、fflate，只对非法参数验证拒绝，不能启动浏览器。Python 回环夹具只绑定临时本机端口。同一个聚合进程每种 Go 程序只编一次，进程、账号与数据目录仍按用例隔离。
+`--list`、`--dry-run` 不分配记录、不读取凭据、不访问服务。负选择器自测需 Node 与可解析的 Playwright、fflate，只对非法参数验证拒绝，不能启动浏览器。Python 回环夹具只绑定临时本机端口。同进程复用同一份模拟宿主程序，进程、账号与数据目录仍按用例隔离。
 
 ```sh
 python3 -B tests/check_release_exit.py

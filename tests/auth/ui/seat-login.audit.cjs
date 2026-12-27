@@ -33,7 +33,7 @@ async function check(browser,width,height,lang,theme,limit,desktop=false) {
       loginId:"test",token:"fixture",email:"test@example.test",expiresAt:Date.now()+900000
     }));
     if(desktop){
-      window.skiffDesktop={isDesktop:true,windowChrome:{immersive:true,titleBarHeight:42,insetLeft:80},
+      window.skiffDesktop={isDesktop:true,windowChrome:{immersive:true,titleBarHeight:44,insetLeft:80},
         serverSettings:async()=>({baseUrl:location.origin,clientId:"skiff-client"}),
         authState:async()=>({status:"authenticated",session:JSON.parse(localStorage.getItem("skiff.auth.session"))}),
         clearAuthSession:async()=>{},runnerStatus:async()=>{window.runnerRead=true;return {running:false};}
@@ -75,6 +75,7 @@ async function check(browser,width,height,lang,theme,limit,desktop=false) {
     const box=await cancel.boundingBox();
     assert(box&&box.x>=0&&box.y>=0&&box.y+box.height<=height&&box.height>=44);
     assert(await page.locator(".seat-gate").evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+    if(limit===4 && (name==="home" || name==="list") && process.env.SKIFF_QA_CASE!=="all")return;
     await page.screenshot({animations:"disabled",path:join(process.env.SKIFF_QA_DIR,[width,theme,lang,limit,name].join("-")+".png")});
   };
   try{
@@ -140,12 +141,20 @@ async function check(browser,width,height,lang,theme,limit,desktop=false) {
   }finally{if(!desktop)await context.close();}
 }
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome"});
+  const scenes=require("../../shared/browser.cjs").selectCases([
+    ["chrome",390,844,"zh","light",4],["chrome",1440,900,"zh","dark",4],
+    ["chrome",320,380,"zh","dark",20],["chrome",1024,680,"en","light",20],
+    ["chrome",390,720,"en","dark",2],["chrome",1280,760,"zh","light",2],
+    ["electron",1120,760,"zh","light",4],["electron",780,560,"en","dark",20]
+  ],([client,width,,,,limit])=>[client,width,limit===4?"busy":limit===20?"end":"login"].join("-"));
+  let browser;
   try{
-    for(const scene of [[390,844,"zh","light",4],[1440,900,"zh","dark",4],[320,380,"zh","dark",20],
-      [1024,680,"en","light",20],[390,720,"en","dark",2],[1280,760,"zh","light",2]])await check(browser,...scene);
-  }finally{await browser.close();}
-  for(const scene of [[1120,760,"zh","light",4],[780,560,"en","dark",20]]){
+    for(const [client,...scene] of scenes)if(client==="chrome"){
+      browser??=await chromium.launch({channel:"chrome"});
+      await check(browser,...scene);
+    }
+  }finally{await browser?.close();}
+  for(const [client,...scene] of scenes)if(client==="electron"){
     const profile=resolveDesktopTestUserData();
     let electron;
     try{
