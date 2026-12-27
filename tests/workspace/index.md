@@ -41,3 +41,5 @@
 | 头像与首派原生单测 | `go test -count=1 ./server -run '^Test(Jelly.*\|NormalizeBotAvatarID\|Avatar.*\|BotAvatarWritesAndSequentialAllocation\|RetiredAvatarsAreReadOnly\|PaiBootstrapAndCleanup)$'` | 校验 27 张头像分配、旧编号只读、异常图拒绝与首派初始化 |
 | 前端实时同步与组件单测 | `npm --prefix apps/web test -- notifications.test.ts workspaceSync.test.ts avatars.test.ts HostSetup.test.tsx HostAcquisition.test.tsx` | 覆盖 SSE 重连、工作台差量合入、头像写后回读与首派引导（源码位于 `apps/web/src/`） |
 | 桌面图标原生单测 | `node --test apps/desktop/test/app-icon.test.cjs apps/desktop/test/mac-app-icon.test.cjs apps/desktop/test/package-win.test.cjs` | 校验桌面打包图标资源与摘要 |
+
+推送摘要使用 Go 的 `-overlay` 将[本产品用例](fixtures/testdata/summary_test.go)仅在测试进程映射到平台包。执行 `go -C platform/push-platform test -race -count=1 -overlay ../../tests/workspace/fixtures/apns.json ./internal/push -run '^TestSummaryAlert$'`，导入树不包含本地测试。发布连接执行 `go test -race -count=1 ./server/eventbus -run TestRedisPublisher`。
