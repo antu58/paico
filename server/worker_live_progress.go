@@ -142,7 +142,7 @@ func (a *app) workerProgressRow(ctx context.Context, call callContext, worker st
 		greatest(0,floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint,
 		n.online,COALESCE(n.connection_id,'')
 		FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-		LEFT JOIN decisions d ON `+pendingWorkerDecision+`
+		LEFT JOIN decisions d ON `+pendingWorkerDecision+` AND (d.expires_at IS NULL OR d.expires_at>clock_timestamp())
 		WHERE w.user_id=$1 AND w.bot_id=$2 AND w.id=$3`, call.Actor.UserID, call.Bot, worker).
 		Scan(&row.WorkerID, &row.TaskID, &row.SessionID, &row.NodeID, &row.NodeName, &row.Engine, &row.Provider, &row.Model, &row.Thinking, &row.Status, &row.TaskSummary, &row.LogSummary, &failure, &row.PendingQuestion, &row.StartedAt, &row.ElapsedSeconds, &row.online, &row.generation)
 	require(!errors.Is(err, sql.ErrNoRows), 403, "task access denied")

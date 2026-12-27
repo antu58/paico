@@ -203,9 +203,15 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	}
 	for _, choice := range []string{"allow", "deny"} {
 		request := id()
-		send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: request, Title: "执行命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许本次"}, {ID: "deny", Label: "拒绝"}}}})
+		send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &protocol.WorkerQuestionPayload{Kind: "permission", ExpiresAt: time.Now().Add(time.Minute), LiveRequest: request, Title: "执行命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许本次"}, {ID: "deny", Label: "拒绝"}}}})
 		wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", worker)
 		qid := qidFor(worker)
+		if !exists(ctx, db, `SELECT FROM decisions d JOIN agent_nodes n ON n.user_id=d.user_id AND n.id='device'
+        WHERE d.target_id=$1 AND d.status='pending' AND d.expires_at>now() AND d.expires_at<=now()+interval '1 minute'
+        AND d.payload_json#>>'{proposal,connection_id}'=n.connection_id AND d.payload_json#>>'{proposal,request_id}'=$2
+        AND (d.payload_json->'card')::text NOT LIKE '%'||$2||'%'`, worker, request) {
+			t.Fatal("live permission missing deadline or private receiver binding")
+		}
 		decision(session, worker, qid, choice, "", 200)
 		response := read(protocol.WorkerPermissionResult)
 		if response.RequestID != request || response.Status != choice || response.WorkerID != worker || !exists(ctx, db, "SELECT FROM workers WHERE id=$1 AND status='running' AND resume_history='[]'", worker) {
@@ -479,7 +485,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
 		t.Fatal("planner")
 	}
-	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: id(), Title: "命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许"}, {ID: "deny", Label: "拒绝"}}}})
+	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w, Question: &protocol.WorkerQuestionPayload{Kind: "permission", ExpiresAt: time.Now().Add(time.Minute), LiveRequest: id(), Title: "命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许"}, {ID: "deny", Label: "拒绝"}}}})
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", w)
 	pending := qidFor(w)
 	ws.Close()
@@ -491,4 +497,49 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatalf("execution created visible member records: %d", bots)
 	}
 	wait("SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='worker.updated'", user)
+}
+
+func TestWorkerPermissionLifecycle(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, db, user := f.ctx, f.a.db, f.p.UserID
+	generation := id()
+	exec(ctx, db, "UPDATE agent_nodes SET online=true,connection_id=$2,connection_expires_at=now()+interval '1 hour' WHERE user_id=$1 AND id='desk'", user, generation)
+	makeWorker := func() string {
+		worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", f.doing(f.sender))
+		exec(ctx, db, "UPDATE workers SET permission='read-only' WHERE id=$1", worker)
+		return worker
+	}
+	question := protocol.WorkerQuestionPayload{Kind: "permission", Title: "Operation", Summary: "Please review", Options: []protocol.WorkerOption{{ID: "allow", Label: "Allow"}, {ID: "deny", Label: "Deny"}}}
+	noBridge := makeWorker()
+	if !f.a.workerQuestion(ctx, user, "desk", generation, noBridge, &question) || !exists(ctx, db, `SELECT FROM workers w WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_unavailable'
+     AND NOT EXISTS(SELECT FROM decisions WHERE target_id=w.id)`, noBridge) {
+		t.Error("dead process created an actionable approval")
+	}
+	question.LiveRequest = id()
+	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second), time.Now().Add(time.Hour)} {
+		w := makeWorker()
+		question.ExpiresAt = deadline
+		if f.a.workerQuestion(ctx, user, "desk", generation, w, &question) || exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1", w) {
+			t.Error("invalid deadline created an actionable approval")
+		}
+	}
+	active := makeWorker()
+	question.ExpiresAt = time.Now().Add(500 * time.Millisecond)
+	if f.a.workerQuestion(ctx, user, "desk", id(), active, &question) {
+		t.Fatal("another connection opened an approval")
+	}
+	if !f.a.workerQuestion(ctx, user, "desk", generation, active, &question) {
+		t.Fatal("live request rejected")
+	}
+	f.fact(`SELECT FROM decisions WHERE target_id=$1 AND status='pending' AND expires_at>now()`, active)
+	a := f.a
+	a.expireWorkerPermissions(ctx)
+	f.fact(`SELECT FROM workers WHERE id=$1 AND status='waiting_user'`, active)
+	<-time.After(time.Until(question.ExpiresAt) + 20*time.Millisecond)
+	a.expireWorkerPermissions(ctx)
+	a.expireWorkerPermissions(ctx)
+	f.fact(`SELECT FROM workers w JOIN decisions d ON d.target_id=w.id JOIN bot_sessions s ON s.id=w.session_id
+        WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_expired' AND w.pending_question_id IS NULL
+        AND d.status='expired' AND NOT s.needs_you AND
+        (SELECT count(*) FROM worker_commands WHERE worker_id=w.id AND command_type='worker_cancel')=1`, active)
 }

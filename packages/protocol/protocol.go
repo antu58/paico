@@ -190,7 +190,11 @@ type WorkerOption struct {
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
+// A native permission exists only while the underlying RPC can be answered.
+const LivePermissionTimeout = 3 * time.Minute
+
 type WorkerQuestionPayload struct {
+	ExpiresAt        time.Time      `json:"expires_at,omitzero"`
 	LiveRequest      string         `json:"live_request,omitempty"`
 	SessionRef       string         `json:"session_ref,omitempty"`
 	QuestionID       string         `json:"question_id,omitempty"`

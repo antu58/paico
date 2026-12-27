@@ -62,6 +62,12 @@ func (e engine) permissionModes(ctx context.Context, version string) []protocol.
 }
 
 func (c *connection) requestPermission(ctx context.Context, worker, detail string, turn bool) (bool, error) {
+	wait, cancel := context.WithTimeout(ctx, protocol.LivePermissionTimeout)
+	defer cancel()
+	if err := wait.Err(); err != nil {
+		return false, err
+	}
+	deadline, _ := wait.Deadline()
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	request := hex.EncodeToString(nonce[:])
@@ -73,13 +79,11 @@ func (c *connection) requestPermission(ctx context.Context, worker, detail strin
 	if turn {
 		allow.Label, allow.LabelEN = "允许本轮", "Allow this turn"
 	}
-	q := &protocol.WorkerQuestionPayload{Kind: "permission", Title: "权限申请", Summary: detail, LiveRequest: request,
+	q := &protocol.WorkerQuestionPayload{Kind: "permission", Title: "权限申请", Summary: detail, LiveRequest: request, ExpiresAt: deadline.UTC(),
 		Options: []protocol.WorkerOption{allow, {ID: "deny", Label: "拒绝", LabelEN: "Deny", Style: "secondary"}}}
 	if err := c.Send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: q}); err != nil {
 		return false, err
 	}
-	wait, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
 	select {
 	case <-wait.Done():
 		return false, wait.Err()
@@ -97,14 +101,15 @@ func (c *connection) answerPermission(m protocol.Message) {
 // Protocol input is private. Forward only ordinary worker events through the
 // existing redactor, never the control frames or a replayable permission.
 type nativeSession struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	job    protocol.Job
-	prompt string
-	ask    func(string, bool) (bool, error)
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	events io.Writer
+	ctx         context.Context
+	cancel      context.CancelFunc
+	job         protocol.Job
+	prompt      string
+	ask         func(context.Context, string, bool) (bool, error)
+	stdin       io.WriteCloser
+	stdout      io.ReadCloser
+	childOutput *os.File
+	events      io.Writer
 }
 
 func (s *nativeSession) pipes(cmd *exec.Cmd) error {
@@ -114,15 +119,32 @@ func (s *nativeSession) pipes(cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	s.stdout, err = cmd.StdoutPipe()
+	// Own the read end. Cmd.Wait may now observe exit during a permission
+	// request without closing a pipe whose final records are still buffered.
+	s.stdout, s.childOutput, err = os.Pipe()
 	if err != nil {
 		s.stdin.Close()
+		return err
 	}
-	return err
+	cmd.Stdout = s.childOutput
+	return nil
 }
-func (s *nativeSession) close() { s.stdin.Close(); s.stdout.Close() }
+func (s *nativeSession) close() {
+	s.stdin.Close()
+	s.stdout.Close()
+	s.childOutput.Close()
+}
 
 func (s *nativeSession) run(cmd *exec.Cmd) error {
+	s.childOutput.Close()
+	live, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	exit := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		cancel() // A process that exited can no longer receive an answer.
+		exit <- err
+	}()
 	stop := context.AfterFunc(s.ctx, s.close)
 	defer stop()
 	scan := bufio.NewScanner(s.stdout)
@@ -130,9 +152,9 @@ func (s *nativeSession) run(cmd *exec.Cmd) error {
 	in := json.NewEncoder(s.stdin)
 	var err error
 	if s.job.Engine == "codex" {
-		err = s.codex(&codexRPC{in: in, out: scan}, cmd.Dir)
+		err = s.codex(live, &codexRPC{in: in, out: scan}, cmd.Dir)
 	} else {
-		err = s.claude(in, scan)
+		err = s.claude(live, in, scan)
 	}
 	s.stdin.Close()
 	// A server ignoring EOF must not outlive cancellation or a failed RPC.
@@ -143,14 +165,14 @@ func (s *nativeSession) run(cmd *exec.Cmd) error {
 	} else {
 		_, _ = io.Copy(io.Discard, s.stdout)
 	}
-	return errors.Join(err, cmd.Wait())
+	return errors.Join(err, <-exit)
 }
 
 type object = map[string]any
 
 var errNative = errors.New("native permission protocol failed")
 
-func (s *nativeSession) claude(in *json.Encoder, scan *bufio.Scanner) error {
+func (s *nativeSession) claude(live context.Context, in *json.Encoder, scan *bufio.Scanner) error {
 	if in.Encode(object{"type": "user", "message": object{"role": "user", "content": s.prompt}}) != nil {
 		return errNative
 	}
@@ -180,7 +202,7 @@ func (s *nativeSession) claude(in *json.Encoder, scan *bufio.Scanner) error {
 		if frame.ID == "" || r.Subtype != "can_use_tool" || r.Tool == "" || len(r.Input) == 0 {
 			return errNative
 		}
-		ok, err := s.ask("Claude Code · "+r.Tool+" "+string(r.Input), false)
+		ok, err := s.ask(live, "Claude Code · "+r.Tool+" "+string(r.Input), false)
 		if err != nil {
 			return err
 		}
@@ -195,7 +217,7 @@ func (s *nativeSession) claude(in *json.Encoder, scan *bufio.Scanner) error {
 	return errNative
 }
 
-func (s *nativeSession) codex(rpc *codexRPC, cwd string) error {
+func (s *nativeSession) codex(live context.Context, rpc *codexRPC, cwd string) error {
 	var init json.RawMessage
 	if rpc.call("initialize", object{"clientInfo": object{"name": "paico", "version": "1.0.0"}, "capabilities": object{"experimentalApi": true}}, &init) != nil || rpc.in.Encode(object{"method": "initialized"}) != nil {
 		return errNative
@@ -286,7 +308,7 @@ func (s *nativeSession) codex(rpc *codexRPC, cwd string) error {
 			allow := false
 			if detail != "" {
 				var err error
-				allow, err = s.ask(detail, f.Method == "item/permissions/requestApproval")
+				allow, err = s.ask(live, detail, f.Method == "item/permissions/requestApproval")
 				if err != nil {
 					return err
 				}

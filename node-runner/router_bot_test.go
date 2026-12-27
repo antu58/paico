@@ -305,28 +305,27 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf '~/Documents: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	checkFailedAccess := func() {
+		t.Helper()
+		if q := runJob(t.Context(), c, cache, conn, j); q != nil {
+			t.Fatal("dead process left an actionable approval")
+		}
+		requireFrame(t, received, protocol.WorkerRunning, j.ID)
+		m := requireFrame(t, received, protocol.WorkerResult, j.ID)
+		if m.Status != "failed" || m.Failure == nil || m.Failure.Code != "workspace_permission_denied" && m.Failure.Code != "access_denied" || strings.Contains(m.Log, home) || strings.Contains(m.Log, "/Desktop") || strings.Contains(m.Log, "/Documents") {
+			t.Fatal("lost denial or disclosed a private path")
+		}
+	}
 	j.ResumeHistory = []protocol.WorkerDecisionPayload{{OptionID: "retry"}}
-	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Documents") {
-		t.Fatalf("permission: %+v", q)
-	}
-	if m := <-received; m.Type != protocol.WorkerRunning {
-		t.Fatal(m)
-	}
+	checkFailedAccess()
 	// A node with no legacy allowed_repos runs in a private empty workspace without prompting
-	// for a directory, and still extracts the blocked path from OS permission errors.
+	// for a directory, and still reports OS permission errors without exposing paths.
 	j.Path = ""
 	j.ResumeHistory = nil
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'ls: ~/Desktop: Operation not permitted\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Desktop") {
-		t.Fatalf("direct router-bot permission card: %+v", q)
-	}
-	if m := <-received; m.Type != protocol.WorkerRunning {
-		t.Fatal(m)
-	}
+	checkFailedAccess()
 	// A missing explicit path still triggers a one-time directory confirmation card.
 	j.Path = filepath.Join(repo, "missing-dir")
 	q = runJob(context.Background(), c, cache, conn, j)
@@ -340,13 +339,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf '~/Documents: Permission denied\\n' >&2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	q = runJob(context.Background(), c, cache, conn, j)
-	if q == nil || q.Kind != "permission" || q.BlockedPath != filepath.Join(home, "Documents") {
-		t.Fatalf("confirmed path: %+v", q)
-	}
-	if m := <-received; m.Type != protocol.WorkerRunning {
-		t.Fatal(m)
-	}
+	checkFailedAccess()
 }
 
 func TestStructuredWorkerSuspension(t *testing.T) {
@@ -372,16 +365,15 @@ func TestStructuredWorkerSuspension(t *testing.T) {
 		}
 	}
 	for _, diagnostic := range []string{"ls: /Users/alice/Desktop: Operation not permitted", "EACCES: access", "Permission denied"} {
-		q := permissionQuestion(diagnostic, "/Users/alice/Desktop")
-		if q == nil || q.Kind != "permission" || q.Options[0].ID != "retry" || q.BlockedPath != "/Users/alice/Desktop" {
-			t.Fatalf("%+v", q)
+		if accessFailure(diagnostic) == "" {
+			t.Fatal("permission failure was not classified")
 		}
 	}
-	if q := permissionQuestion("ls: /Users/alice/Desktop: Operation not permitted", ""); q == nil || q.BlockedPath != "/Users/alice/Desktop" {
-		t.Fatalf("failed to extract blocked path from diagnostic: %+v", q)
+	if path := extractBlockedPath("ls: /Users/alice/Desktop: Operation not permitted", ""); path != "/Users/alice/Desktop" {
+		t.Fatal("lost local path needed for privacy classification")
 	}
-	if permissionQuestion("unknown failure", "/approved") != nil {
-		t.Fatal("unexpected suspension")
+	if accessFailure("unknown failure") != "" {
+		t.Fatal("unknown failure misclassified")
 	}
 	if questionFromText("prefix "+raw) == nil {
 		t.Fatal("missed embedded question")
@@ -424,7 +416,7 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 			s.toolOutcome("read", tc.diagnostic, true)
 			recorded := s.lastToolPermission
 			if tc.blocked == "" {
-				if permissionQuestion(tc.diagnostic, fallback) != nil || recorded != "" {
+				if accessFailure(tc.diagnostic) != "" || recorded != "" {
 					t.Fatal("unexpected permission diagnostic")
 				}
 				if got := extractBlockedPath(tc.diagnostic, fallback); got != fallback {
@@ -432,10 +424,11 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 				}
 				return
 			}
-			for _, text := range []string{tc.diagnostic, recorded} {
-				if got := extractBlockedPath(text, fallback); got != tc.blocked {
-					t.Fatalf("blocked path: %q, want %q", got, tc.blocked)
-				}
+			if recorded != "access_denied" && recorded != "workspace_permission_denied" {
+				t.Fatal("retained a raw diagnostic or failed to record the denial")
+			}
+			if got := extractBlockedPath(tc.diagnostic, fallback); got != tc.blocked {
+				t.Fatalf("blocked path: %q, want %q", got, tc.blocked)
 			}
 		})
 	}

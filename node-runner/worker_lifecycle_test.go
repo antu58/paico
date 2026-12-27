@@ -112,27 +112,24 @@ func TestWorkerPermissionBoundary(t *testing.T) {
 			conn, frames := workerSocket(t)
 			q := runJob(t.Context(), c, &cache{}, conn, j)
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
-			if tc.name == "still blocked" {
-				if q == nil || q.Kind != "permission" || q.BlockedPath != desktop || !strings.Contains(q.Guide, "文件与文件夹") {
-					t.Fatalf("missing permission card: %+v", q)
-				}
-				return
-			}
 			if q != nil {
 				t.Fatalf("unexpected card: %+v", q)
 			}
 			m := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			if tc.name == "still blocked" && (m.Failure == nil || m.Failure.Code != "workspace_permission_denied" || m.Failure.SuggestedAction == "" || strings.Contains(m.Log, desktop)) {
+				t.Fatal("no actionable failure after exit")
+			}
 			if (m.Status == "succeeded") != strings.HasSuffix(tc.next, done) {
 				t.Fatal(m.Status)
 			}
 		})
 	}
 	for _, path := range []string{"/tmp/x", t.TempDir(), "/private/tmp/x", "/var/folders/x", "/System/Library", "/home/user/Desktop", "/Users/other/Desktop", "/Users/fixture/Desktop-old", desktop + "/../../cache"} {
-		if permissionQuestion(path+": EACCES", desktop) != nil {
+		if accessFailure(path+": EACCES") == "workspace_permission_denied" {
 			t.Error("misclassified", path)
 		}
 	}
-	if permissionQuestion(desktop+": Read-only file system", desktop) != nil {
+	if accessFailure(desktop+": Read-only file system") != "" {
 		t.Error("read-only mount is not a privacy denial")
 	}
 }

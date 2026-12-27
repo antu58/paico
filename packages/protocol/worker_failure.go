@@ -57,6 +57,8 @@ var failureText = map[string][4]string{
 	"storage_quota_exceeded":     {"个人云空间容量不足。", "释放空间后重试。", "Cloud storage quota exceeded.", "Free up space and retry."},
 	"execution_failed":           {"执行工具未能完成任务。", "检查执行工具状态和任务要求。", "The execution tool could not complete the task.", "Check tool status and task requirements."},
 
+	"secret_unavailable":          {"执行所需的设备密钥不可用。", "请在设备上检查密钥名称和授权。", "A required device secret is unavailable.", "Check the secret name and access on the device."},
+	"access_denied":               {"执行时访问被拒绝，任务已结束。", "检查设备上的访问权限后重新发起。", "The task ended because access was denied.", "Check access permissions on the device before resubmitting."},
 	"workspace_permission_denied": {"系统拒绝访问工作文件夹。", "检查设备上的文件夹访问权限。", "The system denied access to the working folder.", "Check folder permissions on the computer."},
 }
 

@@ -578,13 +578,13 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				// can retire a live question. A late success never implies approval.
 				retire := m.Type == protocol.WorkerResult && (status == "failed" || status == "canceled")
 				if retire {
-					var sid, activity string
-					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+					var sid, activity, closure string
+					err := t.QueryRowContext(ctx, `SELECT w.session_id,d.id,CASE WHEN d.expires_at<=clock_timestamp() THEN 'expired' ELSE 'canceled' END FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
                          JOIN agent_nodes n ON n.user_id=w.user_id AND n.id=w.node_id
-                         WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='waiting_user' AND n.connection_id=$4 FOR UPDATE OF d`, p.UserID, nid, m.WorkerID, n.generation).Scan(&sid, &activity)
+                         WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND w.status='waiting_user' AND n.connection_id=$4 FOR UPDATE OF d`, p.UserID, nid, m.WorkerID, n.generation).Scan(&sid, &activity, &closure)
 					if err != sql.ErrNoRows {
 						must(err)
-						settleDecision(ctx, t, p.UserID, sid, activity, "canceled", nil)
+						settleDecision(ctx, t, p.UserID, sid, activity, closure, nil)
 					}
 				}
 				var task string

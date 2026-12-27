@@ -138,11 +138,11 @@ func nativeCLI(t *testing.T, name, cli string) {
 			var events bytes.Buffer
 			cmd.Stdout = &events
 			conn, received := workerSocket(t)
-			session := nativeSession{ctx: ctx, cancel: cancel, job: job, prompt: "Run the requested command.", ask: func(detail string, turn bool) (bool, error) {
-				wait := ctx
+			session := nativeSession{ctx: ctx, cancel: cancel, job: job, prompt: "Run the requested command.", ask: func(live context.Context, detail string, turn bool) (bool, error) {
+				wait := live
 				if decision == "timeout" {
 					var stop context.CancelFunc
-					wait, stop = context.WithTimeout(ctx, 100*time.Millisecond)
+					wait, stop = context.WithTimeout(live, 100*time.Millisecond)
 					defer stop()
 				}
 				return conn.requestPermission(wait, job.ID, detail, turn)
@@ -188,5 +188,56 @@ func nativeCLI(t *testing.T, name, cli string) {
 				t.Fatal("child still running")
 			}
 		})
+	}
+}
+
+// A child can exit while the owner has the permission sheet open. The
+// adaptor must stop waiting immediately, even if its parent context is live.
+func TestPermissionStopsWithTool(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `read input
+printf '%s\n' '{"type":"control_request","request_id":"one","request":{"subtype":"can_use_tool","tool_name":"write","input":{"path":"fixture"}}}'
+sleep 0.15
+exit 1`)
+	var events bytes.Buffer
+	cmd.Stdout = &events
+	conn, frames := workerSocket(t)
+	job := protocol.Job{ID: strings.Repeat("a", 32), Engine: "claude"}
+	session := nativeSession{ctx: ctx, cancel: cancel, job: job, prompt: "test", ask: func(live context.Context, detail string, turn bool) (bool, error) {
+		return conn.requestPermission(live, job.ID, detail, turn)
+	}}
+	if err := session.pipes(cmd); err != nil {
+		t.Fatal(err)
+	}
+	defer session.close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.run(cmd) }()
+	msg := requireFrame(t, frames, protocol.WorkerQuestion, job.ID)
+	var wire struct {
+		Expires time.Time `json:"expires_at"`
+	}
+	b, err := json.Marshal(msg.Question)
+	if err != nil || json.Unmarshal(b, &wire) != nil || msg.Question.LiveRequest == "" || !time.Now().Before(wire.Expires) || wire.Expires.After(time.Now().Add(4*time.Second)) {
+		t.Error("missing live request or invalid deadline")
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("dead receiver was successful")
+		}
+	case <-time.After(time.Second):
+		cancel()
+		<-done
+		t.Error("permission outlived the receiving process")
+	}
+	if _, ok := conn.permissions.Load(job.ID + msg.Question.LiveRequest); ok {
+		t.Fatal("stale permission still registered")
+	}
+	if events.Len() != 0 {
+		t.Fatal("private permission leaked into output")
 	}
 }

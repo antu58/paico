@@ -22,6 +22,7 @@ func (a *app) runForegroundRecovery(ctx context.Context) {
 		case <-tick.C:
 			a.reapForegroundTurns(ctx)
 			a.expireAdmissions(ctx)
+			a.expireWorkerPermissions(ctx)
 		}
 	}
 }

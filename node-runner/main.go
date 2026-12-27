@@ -686,10 +686,6 @@ type connection struct {
 	*host.Connection
 }
 
-func (c *connection) finishWorker(id, status, summary string) {
-	c.finishWorkerReport(id, status, summary, nil, nil)
-}
-
 func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
 	frame := protocol.Message{WorkerID: id, Status: status, Log: summary, Failure: failure}
 	if report != nil && status != "canceled" {
@@ -715,22 +711,7 @@ func (c *connection) heartbeat(m protocol.Message) error {
 const (
 	circuitBroken        = "执行器连续启动失败 3 次，任务已熔断 (circuit broken)"
 	retryWithCredentials = "请确认执行条件后重新提交，凭据不会保留"
-	failureModelQuestion = "model_question"
-	failurePermission    = "permission_diagnostic"
-	failureApproval      = "approval_required"
-	failurePreflight     = "preflight"
 )
-
-func workerFailureClass(ctx context.Context, reason string) string {
-	switch {
-	case ctx.Err() != nil:
-		return "canceled_or_timeout"
-	case reason == approvalFailure:
-		return failureApproval
-	default:
-		return "execution_failed"
-	}
-}
 
 func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection, j protocol.Job, steps *workerSteps) (question *protocol.WorkerQuestionPayload) {
 	if j.UserID != c.UserID || j.NodeID != c.NodeID || !validID.MatchString(j.ID) {
@@ -741,12 +722,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	// reclaim that task by timeout or PID alone, even after a restart.
 	mark, err := privateStatePath(c.StateDir, filepath.Join(c.StateDir, "worker-active", hash([]byte(task))), true)
 	if err != nil {
-		conn.finishWorker(j.ID, "failed", "无法确认任务进程状态")
+		conn.finishWorkerReport(j.ID, "failed", "无法确认任务进程状态", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
 		return
 	}
 	f, err := os.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		conn.finishWorker(j.ID, "failed", "无法确认原任务进程已退出")
+		conn.finishWorkerReport(j.ID, "failed", "无法确认原任务进程已退出", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
 		return
 	}
 	f.Close()
@@ -761,21 +742,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		}
 	}()
 	var report *reportSpool
-	var failure *protocol.WorkerFailure
 	failures := 0
 	if conn.starts != nil {
 		count, _ := conn.starts.Load(task)
 		failures, _ = count.(int)
-	}
-	finish := func(status, reason string) {
-		terminal = true
-		if status == "failed" && failure != nil && (failure.Code == "agent_start_failed" || failure.Code == "agent_not_installed" || failure.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
-			conn.starts.Store(task, failures+1)
-			if failures+1 >= 3 {
-				reason = circuitBroken
-			}
-		}
-		conn.finishWorkerReport(j.ID, status, protocol.BoundWorkerSummary(reason), report, failure)
 	}
 	stage := "preflight"
 	diagnose := func(event, code string, exit int) {
@@ -786,40 +756,44 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		log.Print(line)
 		// Desktop consumes stderr. Retain only the latest bounded, path-free diagnostic.
 		if c.DeviceType == "desktop" {
-			_ = writePrivateFile(c.StateDir, filepath.Join(c.StateDir, event+".log"), []byte(line+"\n"))
+			if err := writePrivateFile(c.StateDir, filepath.Join(c.StateDir, event+".log"), []byte(line+"\n")); err != nil {
+				log.Printf("worker diagnostic unavailable: %T", err)
+			}
 		}
 	}
-	failAs := func(category, reason string) {
+	// Every failure carries its cause. The optional display text preserves
+	// a bounded conclusion for older clients, never input to classification.
+	fail := func(f *protocol.WorkerFailure, detail string) {
+		terminal = true
 		if context.Cause(ctx) == context.DeadlineExceeded {
-			failure = protocol.ExecutionFailure("execution_timeout", 0, false)
-			reason = failure.Reason
-		} else if ctx.Err() == context.Canceled && (failure == nil || failure.Code != "agent_auth_expired") {
-			finish("canceled", "")
+			f = protocol.ExecutionFailure("execution_timeout", 0, false)
+			detail = ""
+		} else if ctx.Err() == context.Canceled && f.Code != "agent_auth_expired" {
+			conn.finishWorkerReport(j.ID, "canceled", "", nil, nil)
 			return
 		}
-		if failure != nil {
-			diagnose("worker_failure", failure.Code, failure.ExitCode)
-		} else {
-			diagnose("worker_failure", category, 0)
+		if (f.Code == "agent_start_failed" || f.Code == "agent_not_installed" || f.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
+			conn.starts.Store(task, failures+1)
+			if failures+1 >= 3 {
+				detail = circuitBroken
+			}
 		}
-		finish("failed", reason)
-	}
-	fail := func(reason string) { failAs(workerFailureClass(ctx, reason), reason) }
-	failCode := func(code string, exit int) {
-		failure = protocol.ExecutionFailure(code, exit, false)
-		fail(failure.Reason)
+		diagnose("worker_failure", f.Code, f.ExitCode)
+		if detail == "" {
+			detail = f.Reason
+		}
+		conn.finishWorkerReport(j.ID, "failed", protocol.BoundWorkerSummary(detail), report, f)
 	}
 	if conn.Connection != nil && !conn.NativeAllowed(j) {
-		failCode("device_update_required", 0)
+		fail(protocol.ExecutionFailure("device_update_required", 0, false), "")
 		return
 	}
 	if j.LegacyDelivery != "" {
-		fail("unsupported delivery mode")
+		fail(protocol.ExecutionFailure("device_update_required", 0, false), "unsupported delivery mode")
 		return
 	}
 	if failures >= 3 {
-		failure = protocol.ExecutionFailure("agent_start_failed", 0, false)
-		fail(circuitBroken)
+		fail(protocol.ExecutionFailure("agent_start_failed", 0, false), circuitBroken)
 		return
 	}
 	var e engine
@@ -844,14 +818,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 				code = "agent_start_failed"
 			}
 		}
-		failCode(code, 0)
+		fail(protocol.ExecutionFailure(code, 0, false), "")
 		return
 	}
 	var interactive bool
 	if j.Permission != "" {
 		modes := e.permissionModes(ctx, managedVersion(ctx, e))
 		if !protocol.HasPermission(modes, j.Permission) {
-			fail("native permission unavailable")
+			fail(protocol.ExecutionFailure("permission_unavailable", 0, false), "native permission unavailable")
 			return
 		}
 		interactive = j.Permission != modes[0].Key
@@ -859,18 +833,18 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	withSecrets := len(j.SecretRefs) > 0
 	_, rules, err := routerContextFor(c, withSecrets)
 	if err != nil {
-		fail("task memory preparation failed")
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task memory preparation failed")
 		return
 	}
 	if len(j.Skills) > 50 {
-		fail("too many skills")
+		fail(protocol.ExecutionFailure("skill_unavailable", 0, false), "too many skills")
 		return
 	}
 	speed := protocol.ModelSpeed(j.Speed)
 	if (j.Thinking != "" && !protocol.ValidThinkingLevel(j.Thinking)) || !validModelArg(j.Model) ||
 		((j.Provider != "" || j.Thinking != "" || speed == "fast") && !c.workerModelReady(j)) ||
 		(speed != "standard" && (j.Engine != "codex" || speed != "fast" || j.Provider == "")) {
-		failCode("model_unavailable", 0)
+		fail(protocol.ExecutionFailure("model_unavailable", 0, false), "")
 		return
 	}
 	if steps == nil || steps.current.commandID == "" {
@@ -887,7 +861,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	files, err := cache.holdWorkerSkills(ctx, j)
 	if err != nil {
-		fail("skill retrieval or integrity verification failed")
+		fail(protocol.ExecutionFailure("skill_unavailable", 0, false), "skill retrieval or integrity verification failed")
 		return
 	}
 	resume := len(j.ResumeHistory) > 0
@@ -906,29 +880,28 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
 			diagnose("worker_directory", "invalid_directory", 0)
 			if withSecrets {
-				failAs(failurePreflight, retryWithCredentials)
+				fail(protocol.ExecutionFailure("invalid_directory", 0, false), retryWithCredentials)
 				return
 			}
 			// An invalid directory on a later decision cannot manufacture
 			// a new pre-launch marker after a real session record was lost.
 			if sessionEngine && resume && !fresh && (refErr != nil || saved.Engine == "" || saved.PreLaunch && !firstLaunch) {
-				fail(unrecoverableSession)
+				fail(protocol.ExecutionFailure("execution_interrupted", 0, false), unrecoverableSession)
 				return
 			}
 			if err := savePreLaunchSession(c, j.ID, j.Engine); err != nil {
-				fail("task session persistence failed")
+				fail(protocol.ExecutionFailure("execution_interrupted", 0, false), "task session persistence failed")
 				return
 			}
 		}
 		if errors.Is(err, os.ErrPermission) {
-			if q := permissionQuestion("permission denied", target); q != nil {
-				return q
-			}
+			fail(protocol.ExecutionFailure("workspace_permission_denied", 0, false), "")
+			return
 		}
 		if os.IsNotExist(err) {
 			return directoryDecision(target)
 		}
-		failCode("invalid_directory", 0)
+		fail(protocol.ExecutionFailure("invalid_directory", 0, false), "")
 		return
 	}
 	stage = "profile"
@@ -941,7 +914,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		home, err = localAccountHome(c, j.ID, j.Engine)
 		defer removeProfile(workerSessionDir(c, j.ID), j.Engine)
 		if err != nil {
-			fail("task login preparation failed")
+			fail(protocol.ExecutionFailure("agent_unhealthy", 0, false), "task login preparation failed")
 			return
 		}
 		agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
@@ -950,14 +923,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	promptJob := j
 	instruction, cleanup, err := host.WorkerDocument(j.Task)
 	if err != nil {
-		fail("task document unavailable")
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task document unavailable")
 		return
 	}
 	defer cleanup()
 	promptJob.Task = instruction
 	taskText, err := host.WorkerTask(promptJob, c.ReceivedDir)
 	if err != nil {
-		failCode("image_unavailable", 0)
+		fail(protocol.ExecutionFailure("image_unavailable", 0, false), "")
 		return
 	}
 	promptJob.Task = rules + "\n" + taskText
@@ -969,7 +942,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		// transcript and never fall back to launching the job again.
 		promptJob.SessionRef = saved.Ref
 		if refErr != nil || !sessionIDPattern.MatchString(saved.Ref) || j.SessionRef != "" && j.SessionRef != saved.Ref {
-			fail(unrecoverableSession)
+			fail(protocol.ExecutionFailure("execution_interrupted", 0, false), unrecoverableSession)
 			return
 		}
 	}
@@ -983,7 +956,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	binding := project.binding(j.Engine)
 	if binding == "" || promptJob.SessionRef != "" && saved.Binding != binding {
-		fail(unrecoverableSession)
+		fail(protocol.ExecutionFailure("execution_interrupted", 0, false), unrecoverableSession)
 		return
 	}
 	userHome, _ := os.UserHomeDir()
@@ -994,7 +967,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	if e.managed == "agy" {
 		help, err := managedCommand(ctx, e, "--help")
 		if err != nil || !strings.Contains(help, "--dangerously-skip-permissions") || !strings.Contains(help, "--new-project") || !strings.Contains(help, "--input-format") {
-			fail("当前 Agy 不支持非交互执行或流式输入，请更新后重试")
+			fail(protocol.ExecutionFailure("agent_update_required", 0, false), "当前 Agy 不支持非交互执行或流式输入，请更新后重试")
 			return
 		}
 	}
@@ -1024,7 +997,7 @@ launchStep:
 	}
 	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory))
 	if err != nil {
-		fail("decision document unavailable")
+		fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), "decision document unavailable")
 		return
 	}
 	defer remove()
@@ -1033,7 +1006,7 @@ launchStep:
 	if withSecrets {
 		injection.items, err = conn.secrets.Resolve(j.BotID, j.SecretRefs)
 		if err != nil {
-			fail("本机密钥不存在或未授权")
+			fail(protocol.ExecutionFailure("secret_unavailable", 0, false), "本机密钥不存在或未授权")
 			return
 		}
 		defer injection.close()
@@ -1046,14 +1019,14 @@ launchStep:
 	if firstLaunch {
 		firstLaunch = false
 		if err := consumePreLaunchSession(c, j.ID); err != nil {
-			fail("task session persistence failed")
+			fail(protocol.ExecutionFailure("execution_interrupted", 0, false), "task session persistence failed")
 			return
 		}
 	}
 	if j.Engine == "agy" {
 		home = managedHome()
 		if _, err := readAgyProfile(home); err != nil {
-			fail("Agy 登录资料无效")
+			fail(protocol.ExecutionFailure("agent_not_logged_in", 0, false), "Agy 登录资料无效")
 			return
 		}
 	}
@@ -1093,12 +1066,13 @@ launchStep:
 	if conn.progress {
 		result.firstOutput = func() { _ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
 	}
-	diagnostic := &workerDiagnostic{}
 	stderrProgress := &progressTextWriter{observer: &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials}}
 	cmd.Stdout = result
-	cmd.Stderr = io.MultiWriter(&result.outcome, diagnostic, stderrProgress)
-	if e.home != "" || isolatedCLI(j.Engine) {
-		cmd.Stderr = &result.outcome
+	// The bounded stderr prefix is diagnostic input on failure only.
+	var stderr boundedProbeOutput
+	cmd.Stderr = &stderr
+	if e.home == "" && !isolatedCLI(j.Engine) {
+		cmd.Stderr = io.MultiWriter(&stderr, stderrProgress)
 	}
 	if conn.progress {
 		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
@@ -1108,25 +1082,21 @@ launchStep:
 	if j.Engine == "agy" {
 		authOut.stop, authErr.stop = cancel, cancel
 		cmd.Stdout = io.MultiWriter(&authOut, cmd.Stdout)
-		cmd.Stderr = io.MultiWriter(&authErr, &result.outcome)
+		cmd.Stderr = io.MultiWriter(&stderr, &authErr)
 	}
-	// Keep a bounded prefix for first-cause classification even when private
-	// adapters suppress all stderr from live progress and permission prompts.
-	var stderr boundedProbeOutput
-	cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
 	if existingProjectDir(target) != cwd || project.binding(j.Engine) != binding {
-		fail(unrecoverableSession)
+		fail(protocol.ExecutionFailure("execution_interrupted", 0, false), unrecoverableSession)
 		return
 	}
 	idle := cmp.Or(c.workerIdle, host.WorkerIdleTimeout)
 	timer := time.AfterFunc(idle, func() { expire(context.DeadlineExceeded) })
 	var session *nativeSession
 	if interactive {
-		session = &nativeSession{ctx: processCtx, cancel: stopProcess, job: promptJob, prompt: prompt, ask: func(detail string, turn bool) (bool, error) {
+		session = &nativeSession{ctx: processCtx, cancel: stopProcess, job: promptJob, prompt: prompt, ask: func(live context.Context, detail string, turn bool) (bool, error) {
 			if detail == "" || len(detail) > 1200 || result.redactCredentials(detail) != detail {
 				return false, nil
 			}
-			return conn.requestPermission(stepCtx, j.ID, detail, turn)
+			return conn.requestPermission(live, j.ID, detail, turn)
 		}}
 	}
 	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, session, func() {
@@ -1144,11 +1114,11 @@ launchStep:
 		}
 	}
 	if cleanupErr != nil {
-		fail("凭据清理或输出处理失败")
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "凭据清理或输出处理失败")
 		return
 	}
 	if authOut.detected || authErr.detected {
-		failCode("agent_auth_expired", 0)
+		fail(protocol.ExecutionFailure("agent_auth_expired", 0, false), "")
 		return
 	}
 	if withSecrets {
@@ -1156,13 +1126,13 @@ launchStep:
 	}
 	stderrProgress.flush()
 	if result.sessionErr != nil {
-		fail("task session persistence failed")
+		fail(protocol.ExecutionFailure("execution_interrupted", 0, false), "task session persistence failed")
 		return
 	}
 	again := steps.again() && (ctx.Err() == nil || steps.q.ctx.Err() != nil)
 	sessionRef := result.sessionRef
 	if promptJob.SessionRef != "" && (sessionRef != "" || !again && (j.Engine == "codex" || j.Engine == "claude")) && sessionRef != promptJob.SessionRef {
-		fail(unrecoverableSession)
+		fail(protocol.ExecutionFailure("execution_interrupted", 0, false), unrecoverableSession)
 		return
 	}
 	if sessionRef == "" {
@@ -1170,7 +1140,7 @@ launchStep:
 	}
 	if !withSecrets && sessionEngine && sessionRef != "" {
 		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline(), binding); err != nil {
-			fail("task session persistence failed")
+			fail(protocol.ExecutionFailure("execution_interrupted", 0, false), "task session persistence failed")
 			return
 		}
 	}
@@ -1187,93 +1157,109 @@ launchStep:
 		goto launchStep
 	}
 	conn.liveProgress.phase(j.ID, "finishing", "正在整理执行结果")
-	suspend := func(q *protocol.WorkerQuestionPayload, category string) *protocol.WorkerQuestionPayload {
-		if withSecrets {
-			failAs(category, retryWithCredentials)
-			return nil
-		}
-		q.SessionRef = sessionRef
-		return q
-	}
 	exit := result.exitCode
 	var process *exec.ExitError
 	if errors.As(err, &process) {
 		exit = process.ExitCode()
 	}
 	if ctx.Err() == nil {
-		if reason := result.outcome.failure(); reason != "" {
-			failure = protocol.ExecutionFailure(protocol.LegacyFailure(reason, false).Code, exit, false)
-			fail(reason)
+		if session != nil && errors.Is(err, context.DeadlineExceeded) {
+			fail(protocol.ExecutionFailure("approval_expired", 0, false), "")
+			return
+		}
+		if session != nil && errors.Is(err, context.Canceled) {
+			fail(protocol.ExecutionFailure("approval_unavailable", 0, false), "")
+			return
+		}
+		if code := result.outcome.failure(); code != "" {
+			fail(protocol.ExecutionFailure(code, exit, false), "")
 			return
 		}
 		if result.blocked != nil {
-			failure = result.blocked
-			fail(failure.Reason)
+			fail(result.blocked, "")
 			return
 		}
 		failed := err != nil || result.failed || exit != 0 || result.summary == "" && result.question == nil
 		if failed {
 			if err != nil && process == nil {
-				failCode("agent_start_failed", 0)
+				fail(protocol.ExecutionFailure("agent_start_failed", 0, false), "")
 				return
 			}
-			code := protocol.DiagnosticCode(result.redactCredentials(stderr.buf.String() + "\n" + result.failureDiagnostic))
+			// A final adapter error wins over older tool diagnostics. Stderr
+			// is bounded and considered only after a real terminal failure.
+			diagnostic := result.redactCredentials(result.failureDiagnostic)
+			code := failedOperationCode(diagnostic)
+			if code == "" {
+				code = failedOperationCode(result.redactCredentials(stderr.buf.String()))
+			}
+			if code == "" && diagnostic == "" {
+				code = result.lastToolPermission
+			}
+			if withSecrets && (code == "access_denied" || code == "workspace_permission_denied") {
+				fail(protocol.ExecutionFailure(code, exit, false), retryWithCredentials)
+				return
+			}
 			if exit != 0 && result.summary != "" {
 				report = result.report
 				if code == "" {
 					code = "agent_exit_nonzero"
 				}
 				if protocol.WorkerSummaryFailure(result.summary) != "" && protocol.SafeFailureConclusion(result.summary) {
-					failure = protocol.ExecutionFailure(code, exit, false)
-					fail(fmt.Sprintf("Exit code: %d\n%s", exit, result.summary))
+					fail(protocol.ExecutionFailure(code, exit, false), fmt.Sprintf("Exit code: %d\n%s", exit, result.summary))
 					return
 				}
 			}
 			if code != "" {
-				failCode(code, exit)
+				fail(protocol.ExecutionFailure(code, exit, false), "")
 				return
 			}
 		}
 		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
 			report = result.report
 			if protocol.SafeFailureConclusion(result.summary) {
-				fail(result.summary)
+				fail(protocol.ExecutionFailure(failedOperationCode(result.summary), protocol.WorkerExitCode(result.summary), false), result.summary)
 			} else {
-				failCode("execution_failed", protocol.WorkerExitCode(result.summary))
+				fail(protocol.ExecutionFailure("execution_failed", protocol.WorkerExitCode(result.summary), false), "")
 			}
 			return
 		}
 		if result.blockedReason != "" {
-			fail(result.blockedReason)
+			fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), result.blockedReason)
 			return
 		}
 		if q := result.question; q != nil {
-			return suspend(q, failureModelQuestion)
-		}
-		if failed {
-			// Never scan the stdout transcript: it includes superseded tool errors.
-			diagnostics := progressFirst(result.failureDiagnostic, result.lastToolPermission) + "\n" + string(diagnostic.text)
-			if q := permissionQuestion(result.redactCredentials(diagnostics), ""); q != nil {
-				return suspend(q, failurePermission)
+			// A durable decision may start a new step. A completed process
+			// cannot receive a permission response, even if it printed JSON.
+			if q.Kind == "permission" {
+				fail(protocol.ExecutionFailure("approval_unavailable", exit, false), "")
+				return
+			}
+			if !failed {
+				if withSecrets {
+					fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), retryWithCredentials)
+					return
+				}
+				q.SessionRef = sessionRef
+				return q
 			}
 		}
 	}
 	if exit != 0 {
-		failure = protocol.ExecutionFailure("agent_exit_nonzero", exit, false)
-		fail(fmt.Sprintf("agent exited unsuccessfully (code %d)", exit))
+		fail(protocol.ExecutionFailure("agent_exit_nonzero", exit, false), fmt.Sprintf("agent exited unsuccessfully (code %d)", exit))
 		return
 	}
 	if ctx.Err() != nil || err != nil || result.failed {
-		failCode("execution_failed", 0)
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "")
 		return
 	}
 	summary := strings.TrimSpace(result.summary)
 	if summary == "" {
-		fail("执行器未返回有效结果")
+		fail(protocol.ExecutionFailure("empty_result", 0, false), "执行器未返回有效结果")
 		return
 	}
 	report = result.report
-	finish("succeeded", summary)
+	terminal = true
+	conn.finishWorkerReport(j.ID, "succeeded", protocol.BoundWorkerSummary(summary), report, nil)
 	return
 }
 

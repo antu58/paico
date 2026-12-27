@@ -40,7 +40,11 @@ func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 		{"approval", denied, "", approvalFailure},
 		{"denied tool", `{"type":"item.completed","item":{"type":"mcp_tool_call","status":"denied"}}`, "", approvalFailure},
 		{"no approval card", denied + "\n" + question, "", approvalFailure},
-		{"stderr only", "", "private fixture: not supported in exec", approvalFailure},
+		{"unrelated exec warning", "", "private fixture: not supported in exec", ""},
+		{"unrelated approval warning", "", "warning: interactive approval is unavailable", ""},
+		{"sandbox probe warning", "", "warning: bwrap: falling back", ""},
+		{"recovered approval", denied + "\n" + retry, "warning: approval denied", ""},
+		{"unanswered permission object", question, "", "approval_unavailable"},
 		{"failed summary", strings.Replace(final, "已完成", "执行失败。沙箱仍无法启动，未创建任何文件。", 1), "", "执行失败。沙箱仍无法启动，未创建任何文件。"},
 		{"failed creation", strings.Replace(final, "已完成", "创建失败，文件未写入。", 1), "", "创建失败，文件未写入。"},
 		{"failed task", strings.Replace(final, "已完成", "任务失败。工作区沙箱无法启动。", 1), "", "任务失败。工作区沙箱无法启动。"},
@@ -61,6 +65,12 @@ func TestWorkerCodexDeliveryEvidence(t *testing.T) {
 			}
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 			result := requireFrame(t, frames, protocol.WorkerResult, j.ID)
+			if tc.want == "approval_unavailable" || tc.want == approvalFailure || tc.want == writeFailure || tc.want == sandboxFailure {
+				if result.Status != "failed" || result.Failure == nil || result.Failure.Code != tc.want || result.Failure.SuggestedAction == "" {
+					t.Fatal("expected terminal failure with a next step")
+				}
+				return
+			}
 			if tc.want != "" && (result.Status != "failed" || result.Log != tc.want) || tc.want == "" && result.Status != "succeeded" {
 				t.Fatalf("got %s %q", result.Status, result.Log)
 			}
@@ -97,13 +107,18 @@ func TestWorkerTerminalExitEvidence(t *testing.T) {
 }
 
 func TestWorkerPrivateStderrOnlyKeepsFixedDiagnostics(t *testing.T) {
-	for _, marker := range []string{"approval request failed", "not supported in exec", "bwrap:", "No permissions to create a new namespace"} {
-		var o workerOutcome
-		for _, b := range []byte("private fixture " + marker + " private tail") {
-			_, _ = o.Write([]byte{b})
+	for _, tc := range []struct{ marker, want string }{
+		{"approval request failed", approvalFailure}, {"not supported in exec", ""},
+		{"bwrap:", ""}, {"No permissions to create a new namespace", sandboxFailure},
+	} {
+		var stderr boundedProbeOutput
+		for _, b := range []byte("private fixture " + tc.marker + " private tail") {
+			if _, err := stderr.Write([]byte{b}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if o.failure() == "" || strings.Contains(o.failure()+o.prefix, "private") {
-			t.Fatal("unclassified or leaked diagnostic")
+		if code := environmentFailure(stderr.buf.String()); code != tc.want {
+			t.Fatal("misclassified or leaked diagnostic")
 		}
 	}
 }

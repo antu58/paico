@@ -203,7 +203,7 @@ func (c *Connection) FinishWorker(frame protocol.Message) {
 		failure := protocol.ExecutionFailure("execution_canceled", 0, false)
 		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason}
 	} else if frame.Status == "failed" && frame.Failure == nil {
-		frame.Failure = protocol.LegacyFailure(frame.Log, false)
+		frame.Failure = protocol.ExecutionFailure("execution_failed", 0, false)
 	}
 	c.outcomeLocked(frame)
 	delete(c.active, frame.WorkerID)
