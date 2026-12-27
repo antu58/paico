@@ -78,6 +78,7 @@ class Selection(unittest.TestCase):
             ('operations/ui/operations-entry-browser', [], {'SKIFF_QA_CASE':'admin'}, 'No matching'),
             ('operations/ui/operations-forms-browser', [], {}, 'No matching'),
             ('operations/ui/quota-group-browser', [], {'SKIFF_QA_CASE':'transfer-web-390-dark-en'}, 'No matching'),
+            ('chat/ui/desktop-message-time', [], {'SKIFF_QA_CASE':'390-light-zh'}, 'No matching'),
             ('tasks/ui/task-tabs-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
             ('tasks/ui/task-layout', [], {}, 'No matching'),
             ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),

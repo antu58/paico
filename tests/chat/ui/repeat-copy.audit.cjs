@@ -9,17 +9,9 @@ assert.ok(process.argv.length<=5 && action==="copy" && ["chrome","electron"].inc
 const url = new URL(process.env.SKIFF_QA_URL);
 assert.equal(url.hostname, "127.0.0.1");
 
-async function check(page, lang, app) {
+async function check(page, lang) {
   const zh = lang === "zh";
   const name = [platform, theme, lang].join("-");
-  const snap = async step => {
-    const path=join(process.env.SKIFF_QA_DIR,name,step+".png");
-    if (!app || step!=="large") return page.screenshot({path,animations:"disabled"});
-    // Playwright's viewport clip at non-default Electron zoom can omit the far edge.
-    const png=await app.evaluate(async ({BrowserWindow})=>
-      (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-    require("node:fs").writeFileSync(path,png,"base64");
-  };
   page.setDefaultTimeout(8000);
   await page.addInitScript(({theme,lang})=>{
     localStorage.setItem("skiff.language",lang);
@@ -27,7 +19,6 @@ async function check(page, lang, app) {
     const memory = window.testClipboard = {value:"", writes:0};
     Object.defineProperty(navigator,"clipboard",{value:{async readText(){return memory.value;},async writeText(value){
       memory.writes++;
-      if (memory.delay) await new Promise(resolve=>{memory.resolve=resolve;});
       if (memory.fail) throw new Error("Denied");
       memory.value=value;
     }}});
@@ -46,7 +37,8 @@ async function check(page, lang, app) {
     const label = await button.innerText();
     for (let i=1;i<=3;i++) {
       if (i===2) await page.evaluate(()=>{window.testClipboard.value="B";});
-      await button.click();
+      if (i===1 && platform==="chrome" && theme==="dark") await button.tap();
+      else await button.click();
       const result = await page.evaluate(()=>window.testClipboard);
       assert.equal(result.value,value);
       assert.equal(result.writes,before+i);
@@ -86,12 +78,13 @@ async function check(page, lang, app) {
   await target.click();
   for(const [i,value] of messages.entries()) await repeat(page.locator("#message-copy-"+i+" .message-copy"),value);
   await repeat(page.locator("#message-copy-1 .code-block button"),"42\n");
-  await snap("chat");
+  await page.screenshot({path:join(process.env.SKIFF_QA_DIR,name,"chat.png"),animations:"disabled"});
   const user=page.locator("#message-copy-0 .message-copy");
   await page.evaluate(()=>{window.testClipboard.fail=true;});
   await user.click();
   assert.equal(await toast.count(),1);
-  await toast.getByRole("alert").waitFor();
+  await toast.getByRole("alert").getByText(zh?"复制失败，请手动复制。":"Copy failed. Copy manually.",{exact:true}).waitFor();
+  assert.equal(await page.locator(".toast[data-tone=success]").count(),0);
   assert.equal(await page.evaluate(()=>window.testClipboard.value),"42\n");
   await page.evaluate(()=>{
     window.testClipboard.legacy=true;
@@ -119,7 +112,7 @@ async function run() {
   try {
     app=desktop ? await _electron.launch({
       executablePath:require("../../../apps/desktop/node_modules/electron"),
-      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData],
+      args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain","--disable-background-networking"],
       env:{...process.env,SKIFF_WEB_URL:url.href,SKIFF_GATEWAY_URL:"http://127.0.0.1:1",SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")},
     }) : await chromium.launch({channel:"chrome"});
     if(desktop) await assertDesktopUserData(app,profile.userData);
@@ -129,7 +122,7 @@ async function run() {
       await page.waitForURL("http://127.0.0.1:*/**");
     }
     await page.emulateMedia({reducedMotion:"reduce"});
-    await check(page,theme==="light"?"zh":"en",desktop?app:null);
+    await check(page,theme==="light"?"zh":"en");
   } finally {
     await app?.close();
     if(profile)profile.cleanup();

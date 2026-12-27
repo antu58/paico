@@ -15,7 +15,9 @@ async function verify(browser, lang, theme) {
     await page.goto(process.env.SKIFF_QA_URL || "http://127.0.0.1:49385/");
     const signedIn = page.locator('[data-auth-state="signed-in"]');
     await signedIn.waitFor();
-    await page.evaluate(async lang => {
+    await page.evaluate(async ({lang,theme}) => {
+      localStorage.setItem("skiff.theme",theme);
+      localStorage.setItem("skiff.language",lang);
       const {previewSeed} = await import("/src/api/seed.ts");
       const state = previewSeed(lang);
       const chat = state.sessions.find(s => s.session_id === "session-search-recent");
@@ -24,7 +26,7 @@ async function verify(browser, lang, theme) {
       state.sessions = [chat];
       state.workers = [];
       localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
-    }, lang);
+    }, {lang,theme});
     await page.reload();
     await page.locator(".sidebar-session-row").filter({hasText:"Release"}).tap();
     const composer = page.locator(".composer textarea");
@@ -85,7 +87,7 @@ async function verify(browser, lang, theme) {
       await inside(page.locator(".send-button"));
       assert.equal(await composer.inputValue(), draft);
       assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-search-recent");
-      if (process.env.SKIFF_QA_DIR)
+      if (process.env.SKIFF_QA_DIR && (height===320 || height===844))
         await page.screenshot({path:join(process.env.SKIFF_QA_DIR,lang+"-"+width+"-"+height+".png")});
     }
     await scroll.evaluate(el => new Promise(resolve => {
@@ -105,9 +107,10 @@ async function verify(browser, lang, theme) {
   }
 }
 (async()=>{
+  const {selectCases} = require("../../shared/browser.cjs");
+  const cases = selectCases([["zh","dark"],["en","light"]]);
   const browser = await chromium.launch({channel:"chrome"});
   try {
-    await verify(browser,"zh","dark");
-    await verify(browser,"en","light");
+    for (const row of cases) await verify(browser,...row);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1});
