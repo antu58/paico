@@ -149,7 +149,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 			model.SupportedThinkingLevels = model.ThinkingLevels
 		}
 		for _, level := range model.SupportedThinkingLevels {
-			if slices.Contains(levels, level) && !slices.Contains(m.SupportedThinkingLevels, level) {
+			if cleanThinking(level) != "" && !slices.Contains(m.SupportedThinkingLevels, level) {
 				m.SupportedThinkingLevels = append(m.SupportedThinkingLevels, level)
 			}
 		}

@@ -75,14 +75,14 @@ const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_cod
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
     c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
     CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
-    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,w.status AS phase,`
+    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,CASE WHEN c.kind='request' THEN w.status END AS phase,w.model,w.thinking,`
 const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
     LEFT JOIN decisions owner ON c.kind='decision' AND (owner.user_id,owner.session_id,owner.id)=(c.user_id,c.origin_session_id,c.id)
-    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)`
+    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,coalesce(c.reply_to_card_id,c.id))`
 
 const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_history->-1 ? 'guidance' THEN left(w.log_summary,240) ELSE c.progress_note END`
 

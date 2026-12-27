@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] `TestNativeDispatchContract`、`TestWorkerDecisionConversationLifecycle`、`Handoff.test.tsx`：单次设备派工仅传 thinking=max，提交、持久行、原卡与回执、断线后审批恢复沿用本次模型和强度，保留会话及历史。后继无覆盖任务走原默认，其他目标拒绝覆盖。
+
 [模块索引与前置](index.md) · [测试总索引](../index.md)
 
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。

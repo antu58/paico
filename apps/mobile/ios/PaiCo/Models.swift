@@ -1524,6 +1524,12 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     var need_callback: Bool; var attachments: [FileRef]?
     var reason: String?
     var output_report_id: String?
+    var model, thinking: String?
+    func executionLabel(chinese: Bool) -> String? {
+        guard let model, !model.isEmpty else { return nil }
+        guard let thinking, !thinking.isEmpty else { return model }
+        return model + " · " + NodeAgent.thinkingLabel(thinking, chinese: chinese)
+    }
     var title: String?
     var from_bot_id: String?
     var to_bot_id: String?

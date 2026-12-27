@@ -68,6 +68,8 @@
 - [实拍复核] `HostWorkspace.audit.cjs --device-detail`、`DeviceToolsUITests/testOfflineDeviceToolsMatrix` 和 `DeviceToolsUiTest#offlineDeviceToolsMatrix`。已授权的桌面设备可登记模型，无头服务器保留默认模型选择并隐藏登记入口。依次检查智能体、第三方工具、环境变量。空白副标题不占高，额度保留。工具为空仅显示标题、帮助与添加，失败仍可见。
 
 ### 智能体与模型
+- [自动] `TestModelCatalogArguments`、`TestCodexMaxExec`、`TestNativePermissionCodex`：仅按 Codex 每模型元数据开放 max，排除 ultra、persistent；真实回环 exec、resume、原生审批的上游请求均须为 max，不能降档。
+- [自动] `TestNodeAgentWorkerDefaults`、`TestHostModelSelection`：无来源绑定时禁用默认引擎可重选就绪项；绑定来源后禁用、删除或档位失效不得改投，恢复原引擎或主人重选才可用。单次换引擎、来源和模型不改默认或权限，非法组合不建作业。
 - [自动] `ModelPicker.test.tsx -t unified` 同智能体单来源直列，多来源按稳定来源 ID 分组，同名模型按来源保存，改名保持身份，失效来源禁止提交。云端目录声明的智能体可见，纯对话无执行权限，切换模型按能力刷新思考、快速与权限。
 - [人工必核] 四端深浅色及窄屏逐一查看实体、无头及云端设备和派派详情。核对智能体彩标、长模型名、仅歧义显示来源、非默认强度及快速闪电。工具与环境变量均为加号且读屏可辨。切换宿主、继承和覆盖后核对回读与实际路由，来源删除不得换账号，能力缺失不得扩大权限。
 

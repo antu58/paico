@@ -286,7 +286,8 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	p, bot := reauditOwner(t, a)
 	connect, closeSocket := reauditSocket(t, a, p, "claude")
 	ws := connect("device")
-	changed(ctx, a.db, "UPDATE node_agents SET model='fixture/withdrawn',thinking='high' WHERE user_id=$1 AND node_id='device' AND engine='claude' AND ready", p.UserID)
+	probe := cleanAgentProbe(protocol.AgentProbeStatus{Engine: "claude", Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: "fixture/withdrawn", SupportedThinkingLevels: []string{"high"}}}})
+	changed(ctx, a.db, "UPDATE agent_nodes SET agent_probes=$2 WHERE user_id=$1 AND id='device'", p.UserID, probeJSON([]protocol.AgentProbeStatus{probe}))
 	skillIDs := []string{id(), id()}
 	slices.Sort(skillIDs)
 	// Deliberately insert and mount the skills in reverse ID order.
@@ -305,6 +306,7 @@ func TestReauditResumeModelAndSkillOrder(t *testing.T) {
 	if frame.Type != "dispatch" || frame.Job == nil || len(frame.Job.Skills) != 2 || frame.Job.Skills[0].ID != skillIDs[0] || frame.Job.Skills[1].ID != skillIDs[1] {
 		t.Fatal(frame)
 	}
+	changed(ctx, a.db, "UPDATE agent_nodes SET agent_probes='[]' WHERE user_id=$1 AND id='device'", p.UserID)
 	qid := reauditAsk(t, a, p, "device", job.ID)
 	remoteSocket := connect("remote")
 	defer closeSocket(remoteSocket, "remote")

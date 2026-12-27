@@ -52,7 +52,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	exec(ctx, db, "INSERT INTO skill_versions(user_id,skill_id,version,content_hash,source_type,content,references_manifest) VALUES($1,$2,1,$4,'manual','internal','[]'),($1,$3,1,$5,'manual','personal',$6)", user, builtin, personal, digest("internal"), digest("personal"), string(mustJSON(refs)))
 	exec(ctx, db, "INSERT INTO bot_skills(user_id,bot_id,skill_id) VALUES($1,$2,$3),($1,$2,$4)", user, bot, builtin, personal)
 	exec(ctx, db, "INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type,online) VALUES($1,'device',$2,'Device','server',false)", user, subject)
-	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'device','device-claude','claude','Claude',false)", user)
+	exec(ctx, db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,ready) VALUES($1,'device','device-codex','codex','Codex',false)", user)
 	a.connectTestHost(t, p)
 	var summaryCalls atomic.Int32
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "请选择方案", Summary: "选择 A 或取消", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}, {ID: "cancel", Label: "取消", Style: "danger"}}, AllowCustomInput: true}
@@ -83,12 +83,19 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Helper()
 		conn, _, err := websocket.DefaultDialer.Dial(strings.Replace(socketServer.URL, "http", "ws", 1), nil)
 		must(err)
-		must(conn.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, WorkerPermissions: true, HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"claude"}}))
+		must(conn.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, WorkerPermissions: true, HostProtocol: 1, NodeVersion: currentTestNode, UserID: user, NodeID: "device", Name: "Device", Engines: []string{"codex"}, AgentProbes: &[]protocol.AgentProbeStatus{{
+			Engine: "codex", Found: true, Available: true, Runnable: true, Managed: true, Version: "0.180.0", Status: "ready", DefaultModel: "fixture", DefaultThinking: "high",
+			Models:      []protocol.AgentModelCapability{{ID: "fixture", SupportedThinkingLevels: []string{"high", "max"}}},
+			Permissions: []protocol.PermissionMode{{Key: "read-only", Label: "只读", LabelEN: "Read only", Default: true}},
+		}}}))
 		readHostRegistration(t, conn)
 		return conn
 	}
 	ws := connect()
 	defer ws.Close()
+	tx(ctx, db, func(t *sql.Tx) {
+		a.updateModels(ctx, t, p, "device", input{"default_worker_model": json.RawMessage(`{"engine":"codex","provider":"openai","model":"fixture","thinking":"high","permission":"read-only"}`)})
+	})
 	send := func(m protocol.Message) { t.Helper(); must(ws.WriteJSON(m)) }
 	read := func(kind string) protocol.Message {
 		t.Helper()
@@ -120,6 +127,9 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body)).WithContext(context.WithValue(ctx, contextKey{}, p))
 		r.SetPathValue("id", pathID)
 		r.SetPathValue("tool", tool)
+		if tool == "use_action" {
+			r.Header.Set("X-Skiff-Tool-Operation", id()+id())
+		}
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -177,15 +187,20 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		a.callsMu.Unlock()
 		invoke(a.internalTool, "", "dispatch_worker", `{"task":"forbidden","node_id":"device"}`, token, 403)
 	}
-	session, turn, worker := dispatch("device")
+	session, turn, token := newTurn()
+	deviceTurnInput(ctx, db, session, turn, id())
+	dispatchResult := invoke(a.internalTool, "", "use_action", `{"action":"cards.send","input":{"description":"核查项目","to":"device:device","thinking":"max","local_path":"/tmp/fixture"}}`, token, 202)
+	worker := dispatchResult["activity"].(string)
+	if dispatchResult["model"] != "fixture" || dispatchResult["thinking"] != "max" || !exists(ctx, db, "SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND model='fixture' AND thinking='max'", worker) {
+		t.Fatal("submission or card lost the one-shot model")
+	}
 	j := read("dispatch").Job
-	if j == nil || !j.NativeExecution || j.ID != worker || j.Engine != "claude" {
+	if j == nil || !j.NativeExecution || j.ID != worker || j.Engine != "codex" || j.Permission != "read-only" || j.Thinking != "max" || j.Provider != "openai" || j.Model != "fixture" {
 		t.Fatalf("wrong dispatch %+v", j)
 	}
 	if len(j.Skills) != 1 || j.Skills[0].ID != personal || len(j.Skills[0].References) != 1 {
 		t.Fatal("initial dispatch leaked internal skill or lost manifest", j.Skills)
 	}
-	exec(ctx, db, "UPDATE workers SET permission='default' WHERE id=$1", worker)
 	for _, choice := range []string{"allow", "deny"} {
 		request := id()
 		send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: request, Title: "执行命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许本次"}, {ID: "deny", Label: "拒绝"}}}})
@@ -248,7 +263,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	ws = connect()
 	defer ws.Close()
 	resumed := readCommand(protocol.WorkerResume)
-	if resumed.Job.ID != worker || len(resumed.Job.ResumeHistory) != 1 || resumed.Decision == nil || resumed.Decision.CustomInput != "补充说明" {
+	if resumed.Job.Permission != "read-only" || resumed.Job.Thinking != "max" || resumed.Job.Model != "fixture" || resumed.Job.Provider != "openai" || resumed.Job.ID != worker || len(resumed.Job.ResumeHistory) != 1 || resumed.Decision == nil || resumed.Decision.CustomInput != "补充说明" {
 		t.Fatalf("bad resume: %+v", resumed)
 	}
 	if resumed.Job.SessionRef != "engine-session-one" || resumed.Decision.QuestionTitle != question.Title || resumed.Decision.QuestionSummary != question.Summary || resumed.Job.ResumeHistory[0].QuestionTitle != question.Title || resumed.Job.ResumeHistory[0].QuestionSummary != question.Summary {
@@ -292,9 +307,12 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})
 	heartbeat()
 	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='测试任务完成'", session)
+	wait("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND model='fixture' AND thinking='max'", worker)
 	// The next question arrives during the planning turn, which must stay active.
 	session, turn, worker = dispatch("device")
-	read("dispatch")
+	if next := read("dispatch").Job; next.Model != "fixture" || next.Thinking != "high" {
+		t.Fatal("one-shot choice leaked", next)
+	}
 	noCancel := question
 	noCancel.Options = []protocol.WorkerOption{{ID: "choose_task_directory", Label: "使用目录"}}
 	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: &noCancel})
@@ -461,7 +479,6 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if !a.finishPlainChat(p, s, tr, "已提交", "", true) {
 		t.Fatal("planner")
 	}
-	exec(ctx, db, "UPDATE workers SET permission='default' WHERE id=$1", w)
 	send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w, Question: &protocol.WorkerQuestionPayload{Kind: "permission", LiveRequest: id(), Title: "命令", Summary: "touch fixture", Options: []protocol.WorkerOption{{ID: "allow", Label: "允许"}, {ID: "deny", Label: "拒绝"}}}})
 	wait("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", w)
 	pending := qidFor(w)

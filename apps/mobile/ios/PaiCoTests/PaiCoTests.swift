@@ -345,6 +345,11 @@ final class ChatCardSummaryTests: XCTestCase {
         var owner = device
         owner.from_kind = "owner"
         XCTAssertFalse(owner.isReference)
+        device.model = "gpt-6.3-astra"
+        device.thinking = "max"
+        XCTAssertEqual(device.executionLabel(chinese: true), "gpt-6.3-astra · 最大")
+        XCTAssertEqual(device.executionLabel(chinese: false), "gpt-6.3-astra · Max")
+        XCTAssertNil(peer.executionLabel(chinese: true))
         for language in [Language.zh, .en] {
             prefs.language = language
             peer.reason = prefs.text("没有访问权限", "Permission denied")

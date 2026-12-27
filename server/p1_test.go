@@ -27,6 +27,13 @@ func TestNativeDispatchContract(t *testing.T) {
 	f.action(f.sender, "cards.send", args, 400)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
 	delete(args, "delivery_mode")
+	args["thinking"] = "max"
+	if result := f.action(f.sender, "cards.send", args, 409); result["code"] != "model_unavailable" {
+		t.Fatal(result)
+	}
+	f.action(f.sender, "cards.send", map[string]any{"to": "owner", "description": "?", "thinking": "max"}, 400)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+	delete(args, "thinking")
 	f.action(f.sender, "cards.send", args, 202)
 	f.fact("SELECT FROM workers WHERE local_path=''")
 }

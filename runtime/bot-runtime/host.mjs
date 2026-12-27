@@ -55,7 +55,7 @@ function invocation(executable,script,turn,codex,images) {
     }
     if(fast)args.push('--config','service_tier="fast"');
     if(turn.thinking) {
-      const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
+      const effort=turn.thinking==='off'?'none':turn.thinking;
       args.push('--config','model_reasoning_effort='+JSON.stringify(effort));
     }
     if(live){
@@ -476,7 +476,7 @@ async function run({executable,script,turn,memory,codex}){
     if(contracts['tasks.list'])core['tasks.list']=contracts['tasks.list'].description;
     if(routes.length){
       const {required,properties,description}=contracts['cards.send'];
-      core['cards.send']={required,to:properties.to.pattern,description,local_path:properties.local_path?.description,attachments:properties.attachments?.description};
+      core['cards.send']={required,to:properties.to.pattern,description,local_path:properties.local_path?.description,thinking:properties.thinking?.description,attachments:properties.attachments?.description};
     }
     if(tools.some(name=>core[name]!==contracts[name])){
       core.find_actions='query: exact action name for full contract. Also available: '+tools.filter(name=>!core[name]).join(', ');

@@ -201,11 +201,16 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		t.Fatalf("wrong adapter error: %v", result)
 	}
 	codexPath := createCodex(201)
+	// Without a pinned source disabling the legacy default leaves the sole ready engine.
+	call("PATCH", nodePath, "updateNode", `{"default_worker_engine":"codex"}`, 200)
+	call("PATCH", codexPath, "updateNodeAgent", `{"enabled":false}`, 200)
+	assertRoute(route(""), "ready", "gemini", "fixture/model", "low")
+	call("PATCH", codexPath, "updateNodeAgent", `{"enabled":true}`, 200)
 	// Modern runners can advertise changed readiness and per-model capability
 	// lists without reconnecting, and the server broadcasts the new state.
 	probeHeartbeat := func(available bool) {
 		t.Helper()
-		probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: available, Available: available, Version: "1.2.3", DefaultModel: "configured-model", DefaultThinking: "medium", Models: []protocol.AgentModelCapability{{ID: "configured-model", Name: "Configured model", IsDefault: true, SupportedThinkingLevels: []string{"medium", "high"}, DefaultThinking: "medium"}}}, {Engine: "agy", Found: true, Available: available, Runnable: available, DefaultModel: "gemini-4-neon", DefaultThinking: "high", Models: []protocol.AgentModelCapability{{ID: "gemini-4-neon", Name: "Gemini 4 Neon", SupportedThinkingLevels: []string{"low", "high"}, DefaultThinking: "high"}, {ID: "gemini-pro-orchestrator-high"}}}, {Engine: "claude"}, {Engine: "gemini", Found: true, Available: true, Runnable: true}, {Engine: "zcode"}}
+		probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: available, Available: available, Version: "1.2.3", DefaultModel: "configured-model", DefaultThinking: "medium", Models: []protocol.AgentModelCapability{{ID: "configured-model", Name: "Configured model", IsDefault: true, SupportedThinkingLevels: []string{"medium", "high", "max"}, DefaultThinking: "medium"}, {ID: "turn-model", SupportedThinkingLevels: []string{"xhigh"}}}}, {Engine: "agy", Found: true, Available: available, Runnable: available, DefaultModel: "gemini-4-neon", DefaultThinking: "high", Models: []protocol.AgentModelCapability{{ID: "gemini-4-neon", Name: "Gemini 4 Neon", SupportedThinkingLevels: []string{"low", "high"}, DefaultThinking: "high"}, {ID: "gemini-pro-orchestrator-high"}}}, {Engine: "claude"}, {Engine: "gemini", Found: true, Available: true, Runnable: true, Models: []protocol.AgentModelCapability{{ID: "fixture/model"}, {ID: "fixture/second"}}}, {Engine: "zcode"}}
 		if err := ws.WriteJSON(protocol.Message{Type: "heartbeat", AgentProbes: &probes}); err != nil {
 			t.Fatal(err)
 		}
@@ -292,7 +297,10 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NULL", user, node) {
 		t.Fatal("disable did not clear node preference")
 	}
-	assertRoute(route(""), "ready", "gemini", "fixture/model", "low")
+	assertRoute(route(""), "agent_unavailable", "codex", "configured-model", "medium")
+	if !exists(ctx, db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_model->>'provider'='openai'", user, node) {
+		t.Fatal("disabled source was forgotten")
+	}
 	call("PATCH", nodePath, "updateNode", `{"default_worker_engine":"codex"}`, 400)
 	if a := row(call("POST", agentsPath, "createNodeAgent", `{"engine":"codex","enabled":true}`, 200)); a["id"] != strings.TrimPrefix(codexPath, agentsPath+"/") || a["model"] != "configured-model" || a["thinking"] != "medium" || a["enabled"] != true {
 		t.Fatalf("idempotent enable lost settings: %+v", a)
@@ -306,16 +314,17 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 		t.Fatal("updated defaults missing from event")
 	}
 	call("DELETE", codexPath, "deleteNodeAgent", "", 204)
-	assertRoute(route(""), "ready", "gemini", "fixture/model", "low")
+	assertRoute(route(""), "agent_unavailable", "codex", "custom-model", "xhigh")
 	if !exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NULL", user, node) {
 		t.Fatal("delete did not clear node preference")
 	}
 	codexPath = createCodex(200)
 	setDefault(`"codex"`)
-	// Chat and per-turn settings cannot override node defaults.
+	// A one-shot selection changes neither the device nor the Pai's chat.
 	exec(ctx, db, "UPDATE bots SET chat_engine='gemini',chat_model='fixture/second',chat_thinking='high' WHERE user_id=$1 AND id=$2", user, bot)
 	assertRoute(route(""), "ready", "codex", "configured-model", "medium")
-	assertRoute(route("?engine=codex&model=turn-model&thinking=xhigh"), "ready", "codex", "configured-model", "medium")
+	assertRoute(route("?engine=codex&model=turn-model&thinking=xhigh"), "ready", "codex", "turn-model", "xhigh")
+	assertRoute(route(""), "ready", "codex", "configured-model", "medium")
 	exec(ctx, db, "UPDATE bots SET chat_engine='',chat_model='',chat_thinking='' WHERE user_id=$1 AND id=$2", user, bot)
 	// Actual wire job and worker row record the fully resolved model/thinking.
 	call("PATCH", codexPath, "updateNodeAgent", `{"model":"configured-model","thinking":"high"}`, 200)
@@ -341,10 +350,25 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	call("POST", workerPath, "dispatchWorker", `{"task":"node defaults","node_id":"desktop"}`, 202)
 	j := readJob(ws)
 	assertJob(j, "codex", "configured-model", "high")
-	call("POST", workerPath, "dispatchWorker", `{"task":"explicit override","node_id":"desktop","engine":"gemini","model":"fixture/second","thinking":"max"}`, 202)
+	for bad, want := range map[string]string{
+		`"engine":"gemini","model":"fixture/second","thinking":"max"`: "THINKING_UNSUPPORTED",
+		`"provider":"missing"`: "MODEL_UNAVAILABLE", `"model":"unknown"`: "MODEL_UNAVAILABLE",
+		`"model":"turn-model","thinking":"max"`: "THINKING_UNSUPPORTED", `"engine":"claude"`: "AGENT_UNAVAILABLE",
+	} {
+		if got := row(call("POST", workerPath, "dispatchWorker", `{"task":"reject","node_id":"desktop",`+bad+`}`, 409)); got["code"] != want || got["failure"] == nil {
+			t.Fatal(got)
+		}
+	}
+	call("POST", workerPath, "dispatchWorker", `{"task":"complex","node_id":"desktop","thinking":"max"}`, 202)
+	assertJob(readJob(ws), "codex", "configured-model", "max")
+	call("POST", workerPath, "dispatchWorker", `{"task":"different","node_id":"desktop","model":"turn-model","thinking":"xhigh"}`, 202)
+	assertJob(readJob(ws), "codex", "turn-model", "xhigh")
+	call("POST", workerPath, "dispatchWorker", `{"task":"explicit override","node_id":"desktop","engine":"gemini","provider":"google","model":"fixture/second"}`, 202)
+	assertJob(readJob(ws), "gemini", "fixture/second", "")
+	call("POST", workerPath, "dispatchWorker", `{"task":"normal","node_id":"desktop"}`, 202)
 	assertJob(readJob(ws), "codex", "configured-model", "high")
-	// A successful result remembers both node AND Agent; the same node's last
-	// successful engine is used even when the node default is changed.
+	assertJob(j, "codex", "configured-model", "high")
+	// Remember the actual completed job, not a concurrent override.
 	if err := ws.WriteJSON(protocol.Message{Type: "result", WorkerID: j.ID, Status: "succeeded", Log: "fixture finished"}); err != nil {
 		t.Fatal(err)
 	}
@@ -367,8 +391,9 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	ws2 := connect("gemini")
 	defer ws2.Close()
 	unavailable := route("")
-	assertRoute(unavailable, "ready", "gemini", "fixture/model", "low")
-	// The unavailable default falls back to the ready external CLI on the same node.
+	assertRoute(unavailable, "agent_unavailable", "codex", "configured-model", "high")
+	// Only a legacy engine preference without a pinned model may use the sole ready engine.
+	setDefault("null")
 	exec(ctx, db, "UPDATE bots SET last_node_id=NULL,last_engine=NULL WHERE user_id=$1 AND id=$2", user, bot)
 	setDefault(`"codex"`)
 	assertRoute(route(""), "ready", "gemini", "fixture/model", "low")
@@ -376,7 +401,7 @@ func TestNodeAgentWorkerDefaults(t *testing.T) {
 	assertJob(readJob(ws2), "gemini", "fixture/model", "low")
 	var count int
 	must(db.QueryRowContext(ctx, "SELECT count(*) FROM workers WHERE user_id=$1", user).Scan(&count))
-	if count != 3 {
+	if count != 6 {
 		t.Fatalf("unexpected worker count %d", count)
 	}
 	// An existing confirmation uses the same ready fallback.

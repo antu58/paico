@@ -671,6 +671,8 @@ extension PreviewRepository {
             return row
         }
         var peerReply = reply
+        run.model = "gpt-6.3-astra"; run.thinking = "max"
+        reply.model = run.model; reply.thinking = run.thinking
         peerReply.id = "peer-update"; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
         peerReply.from_kind = "pai"; peerReply.title = title; peerReply.outcome = "failed"
         peerReply.description = "没有访问权限"

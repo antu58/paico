@@ -89,11 +89,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 
 test('Pi exposes the optional cwd only for device dispatch',t=>{
   for(const tool of ['dispatch_worker','ask_task']){
-    const opts=fixture(t,`end(prompt.contracts['cards.send'].local_path||'none')`,[tool]);
+    const opts=fixture(t,`const card=prompt.contracts['cards.send'];end([card.local_path,card.thinking].filter(Boolean).join(' ')||'none')`,[tool]);
     const r=spawnSync(process.execPath,[adapter],opts);
     assert.equal(r.status,0,r.stdout);
     const {text}=JSON.parse(r.stdout.split('\n')[0]);
-    if(tool==='dispatch_worker')assert.match(text,/optional.*cwd.*not a read boundary/i);
+    if(tool==='dispatch_worker')assert.match(text,/optional.*cwd.*not a read boundary.*thinking.*max/i);
     else assert.equal(text,'none');
   }
 });

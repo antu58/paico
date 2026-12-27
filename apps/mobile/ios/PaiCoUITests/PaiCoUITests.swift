@@ -912,6 +912,7 @@ final class PaiCoUITests: XCTestCase {
             toggle.tap()
             let detail = app.buttons["activity-task-run"]
             XCTAssertTrue(detail.waitForExistence(timeout: 3))
+            XCTAssertTrue(app.staticTexts[lang == "zh" ? "gpt-6.3-astra · 最大" : "gpt-6.3-astra · Max"].exists)
             screenshot("execution-" + lang + "-" + theme)
             let stop = app.buttons["activity-stop-run"]
             XCTAssertTrue(stop.isHittable)

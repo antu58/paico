@@ -11,6 +11,7 @@ import (
 
 // Only advertise effort and service tier IDs actually listed for this model.
 func (d *modelDiscovery) codexModels(raw any, only string) {
+	levels := protocol.AgentThinkingLevels("codex")
 	rows, _ := raw.([]any)
 	for _, r := range rows {
 		m, _ := r.(map[string]any)
@@ -39,7 +40,7 @@ func (d *modelDiscovery) codexModels(raw any, only string) {
 					if s == "none" {
 						s = "off"
 					}
-					if slices.Contains(protocol.AgentThinkingLevels("codex"), s) && !slices.Contains(d.thinking[id], s) {
+					if slices.Contains(levels, s) && !slices.Contains(d.thinking[id], s) {
 						d.thinking[id] = append(d.thinking[id], s)
 					}
 				} else if protocol.ModelSpeed(s) == "fast" {

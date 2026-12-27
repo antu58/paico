@@ -117,6 +117,23 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 	return executionNode{}, "select_node"
 }
 func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
+	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{})
+}
+
+func workerOverride(i input) protocol.ModelSelection {
+	var c protocol.ModelSelection
+	for key, dest := range map[string]*string{"engine": &c.Engine, "provider": &c.Provider, "model": &c.Model, "thinking": &c.Thinking} {
+		if i[key] != nil {
+			*dest = configString(i, key)
+			require(*dest != "", 400, "invalid "+key)
+		}
+	}
+	require((c.Engine == "" || validAgentKind(c.Engine)) && (c.Provider == "" || protocol.ValidProvider(c.Provider)) && (c.Model == "" || protocol.ValidAgentModelID(c.Model)), 400, "invalid execution model")
+	validateThinking(c.Thinking)
+	return c
+}
+
+func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit string, override protocol.ModelSelection) executionRoute {
 	lang := userLanguage(ctx, q, p.UserID)
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
@@ -149,7 +166,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	options := make([]executionNode, 0, len(nodes))
 	for _, n := range nodes {
 		for _, engine := range n.Engines {
-			if engine == readyExecutionEngine(n) {
+			if engine == firstConfigured(override.Engine, readyExecutionEngine(n)) {
 				options = append(options, n)
 				break
 			}
@@ -176,7 +193,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	if selected.Online && selected.Draining {
 		return executionRoute{Status: "updating", NodeID: selected.ID, Message: localized(lang, "设备正在更新。", "Device updating."), Options: options}
 	}
-	selectedEngine := readyExecutionEngine(selected)
+	selectedEngine := firstConfigured(override.Engine, readyExecutionEngine(selected))
 	route := executionRoute{Status: "ready", NodeID: selected.ID, NodeName: selected.Name, Engine: selectedEngine}
 	if !selected.Online {
 		route.Status = "node_offline"
@@ -222,9 +239,19 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 		}
 		return route
 	}
-	if c := selected.DefaultWorkerModel; c != nil {
+	if selected.DefaultWorkerModel != nil || override != (protocol.ModelSelection{}) {
 		h := a.hosts(ctx, q, p)[selected.ID]
-		if h != nil {
+		c := selected.DefaultWorkerModel
+		if override != (protocol.ModelSelection{}) {
+			status := "override_unsupported"
+			if h != nil && h.Online && !h.ManagedModels && h.DeviceType != "cloud" {
+				override.Engine = selectedEngine
+				c, status = h.workerSelection(override)
+			}
+			if status != "" {
+				return executionRoute{Status: status, NodeID: selected.ID, Message: protocol.ExecutionFailure(status, 0, lang == "en").Reason}
+			}
+		} else if h != nil {
 			h.nativeModel(c)
 		}
 		if h == nil || !h.supports(*c, false) {
@@ -245,8 +272,14 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 
 func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
-	q := strictQuery(r, "node_id", "engine", "model", "thinking")
-	route := a.routeExecution(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id"))
+	q := strictQuery(r, "node_id", "engine", "provider", "model", "thinking")
+	fields := input{}
+	for k := range q {
+		if k != "node_id" {
+			fields[k] = mustJSON(q.Get(k))
+		}
+	}
+	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), q.Get("node_id"), workerOverride(fields))
 	if route.Status == "ready" {
 		if route.Engine == protocol.ManagedEngine {
 			if v := a.managedResolution(r.Context(), p, route.NodeID, "worker", nil); v != nil {

@@ -11,6 +11,7 @@ import (
 )
 
 var dispatchCodes = map[string]string{
+	"model_unavailable": "model_unavailable", "thinking_unsupported": "thinking_unsupported", "permission_unavailable": "permission_unavailable", "override_unsupported": "override_unsupported",
 	"image_unavailable": "image_unavailable",
 	"node_offline":      "device_offline", "device offline": "device_offline", "device reconnecting": "device_offline",
 	"update_required": "device_update_required", "updating": "device_updating", "device updating": "device_updating",

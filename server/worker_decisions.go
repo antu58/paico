@@ -265,7 +265,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	}
 	require(len(job.ResumeHistory) < 32, 409, "too many task decisions")
 	job.ResumeHistory = append(job.ResumeHistory, decision)
-	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,model=$4,thinking=$5,local_path=$6,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Model, job.Thinking, job.Path)
+	changed(ctx, t, `UPDATE workers SET status='queued',pending_question_id=NULL,resume_history=$3,local_path=$4,updated_at=now() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), job.Path)
 	syncWorker(ctx, t, p.UserID, worker)
 	a.resumeWorker(ctx, t, job, decision)
 	return "queued", ""

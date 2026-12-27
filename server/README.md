@@ -30,7 +30,7 @@ Gateway 统一对接 network-base OIDC 邮箱验证码登录。Identity 设置 `
 
 速度见[选模契约](../packages/protocol/README.md#宿主与执行设备)。缺省写入标准。历史快速别名仅在读入时兼容。非法速度返回 400，目标缺少所选能力或托管回执不匹配时返回 409。保存前复核宿主代次与版本。清空派派覆盖用 `chat_model: null`。
 
-桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行使用目标设备的 `default_worker_model`。首次启用与目录变化时分别补齐并持久化默认。无效覆盖回退本机可用默认，读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
+桌面与无头 Server 支持同一请求保存两个独立默认项。未传不改，`null` 清除。派派的 `chat_model` 为 null 时跟随宿主的 `default_chat_model`，否则整项覆盖。设备执行默认使用目标设备的 `default_worker_model`。首次启用与目录变化时补齐未绑定的默认；显式来源或档位失效停止派发。读 `inherited`、`effective_chat_model`。`reasoning` 与 `thinking` 同义，固定档位回显 `off`、`standard`。会话快照按轮次更新，已派发任务续跑保留原选择。
 
 实体执行选项的 `permissions[]` 由适配器声明，含 `key,label,label_en,default`。仅 `default_worker_model.permission` 接受同一目录中的键；同引擎旧客户端省略时保留已选值。任务派发时冻结，能力缺失不降级。对话和云端不接受本机权限。带 `live_request` 的 `worker-decision` 原卡在当前设备连接上等待，主人答复提交后经 `worker_permission_result` 唤醒原调用，不创建恢复命令；取消或断线不放行。
 
@@ -368,7 +368,7 @@ BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unre
 
 首次成功或失败且 `need_callback=true` 时，同一事务插入一张反向回执。`reply_to_card_id` 在账号内唯一，回执不能要求回调。主人停止只取消对应分支，无回执；晚到结果不能覆盖终态。回执轮再委派继承原链，不能重访祖先；每条根链最多三层、16 张请求卡，超过 24 小时拒绝新委派。
 
-`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
+`send_card` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 指定 `device` 时可选 `engine`、`provider`、`model`、`thinking`（仅个人设备）。只传 `thinking` 沿用设备默认执行模型；换模型不指定档位时采用新模型的目录建议。仅本作业及其恢复生效，不改变设备、派派、在途作业或权限。来源、模型或档位不支持时拒绝，不降档。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
 
 `GET /api/v1/tasks?task_id=…&before_card=0` 返回最近 50 张卡；取最后一条 `created_seq` 作排他游标，或以 `card_id` 精确定位。主人凭任务 ID、`report_id` 和 `offset` 分块读取已提交报告，下一块使用 `next_offset`。消息的 `task_card` 来自只读投影，旧消息仍可读。只把引用写入卡，不复制报告正文、密钥或审批私有载荷。
 

@@ -9,6 +9,10 @@ class MarkdownSummaryTest {
         val device = HandoffCard("id", "receipt", "T-136", "task", "Mac", "Ella", "device", "pai",
             "source", raw, raw, "", 2, "done", null, "running", null, null, false)
         assertEquals(true, device.isReference)
+        assertEquals(null, device.executionLabel(false))
+        val max = device.copy(model = "gpt-6.3-astra", thinking = "max")
+        assertEquals("gpt-6.3-astra · 最大", max.executionLabel(false))
+        assertEquals("gpt-6.3-astra · Max", max.executionLabel(true))
         val stopped = device.copy(kind = "request", from_kind = "pai", to_kind = "device", status = "canceled",
             need_callback = true, outcome = null)
         assertEquals(true, stopped.isReference)

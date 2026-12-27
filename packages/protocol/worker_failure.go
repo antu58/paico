@@ -17,6 +17,10 @@ type WorkerFailure struct {
 }
 
 var failureText = map[string][4]string{
+	"model_unavailable":          {"设备目录中没有可用的指定来源和模型。", "请核对执行工具、来源和模型。", "The requested provider and model are unavailable on this device.", "Check the engine, provider and model."},
+	"thinking_unsupported":       {"所选执行工具或模型不支持该思考强度。", "请选择目录支持的思考强度。", "The execution tool or model does not support this thinking level.", "Choose a supported thinking level."},
+	"permission_unavailable":     {"无法在指定执行工具上沿用设备的执行权限。", "请使用兼容当前权限的执行工具。", "This engine cannot preserve the device's execution permission.", "Choose an engine compatible with the current permission."},
+	"override_unsupported":       {"该设备不支持单次指定执行模型或思考强度。", "请使用支持指定模型的个人设备。", "This device does not support per-job model or thinking overrides.", "Use a personal device with model selection."},
 	"agent_not_installed":        {"电脑未安装所需执行工具。", "在「设备 → 该电脑」一键安装。", "The execution tool is not installed.", "Install it under Devices → this computer."},
 	"agent_not_logged_in":        {"执行工具尚未登录。", "在「设备 → 该电脑」点击登录。", "The execution tool is not signed in.", "Sign in under Devices → this computer."},
 	"agent_update_required":      {"执行工具版本过旧。", "在「设备 → 该电脑」一键更新。", "The execution tool is out of date.", "Update it under Devices → this computer."},

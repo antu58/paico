@@ -868,9 +868,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	speed := protocol.ModelSpeed(j.Speed)
 	if (j.Thinking != "" && !validThinking(j.Thinking)) || !validModelArg(j.Model) ||
-		(j.Provider != "" && !c.workerModelReady(j)) ||
+		((j.Provider != "" || j.Engine == "codex" && j.Thinking == "max") && !c.workerModelReady(j)) ||
 		(speed != "standard" && (j.Engine != "codex" || speed != "fast" || j.Provider == "")) {
-		fail("invalid model or thinking configuration")
+		failCode("model_unavailable", 0)
 		return
 	}
 	if steps == nil || steps.current.commandID == "" {

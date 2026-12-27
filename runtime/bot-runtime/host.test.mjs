@@ -185,6 +185,8 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
     assert.equal(contracts['cards.send'].additionalProperties,false);
     assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
     assert.ok(!contracts['cards.send'].properties.lease_id);
+    for(const key of ['engine','provider','model','thinking'])
+      assert.equal(!!contracts['cards.send'].properties[key],backend==='dispatch_worker');
     const path=contracts['cards.send'].properties.local_path;
     if(backend==='dispatch_worker'){
       assert.match(path.description,/optional.*cwd.*not a read boundary/i);
@@ -258,6 +260,7 @@ test('Codex 0.180 exec JSONL: diagnostics, terminal errors and native actions ar
   const executable=join(cwd,'managed');
   writeFileSync(executable,`#!/bin/sh
 /bin/cat >/dev/null
+case "$*" in *'model_reasoning_effort="max"'*) ;; *) exit 43;; esac
 case "$*" in *"--ignore-user-config --ignore-rules --strict-config"*"--sandbox read-only"*"--disable shell_tool"*"--disable code_mode_host"*) ;; *) exit 42;; esac
 echo "$DIAGNOSTIC /private/never-return" >&2
 /bin/cat events
@@ -266,7 +269,7 @@ exit "$EXIT"
   const message={type:'item.completed',item:{id:'item_1',type:'agent_message',text:'ok'}};
   const end={type:'turn.completed',usage:{input_tokens:0,output_tokens:0}};
   function run(rows,status=0,stderr='') {
-    const turn={engine:'codex',input:{message:'never-return'},allowed_tools:['lookup_nodes']};
+    const turn={engine:'codex',thinking:'max',input:{message:'never-return'},allowed_tools:['lookup_nodes']};
     writeFileSync(join(cwd,'events'),rows.map(r=>JSON.stringify(r)).join('\n'));
     const r=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,
       env:{HOME:cwd,EXIT:String(status),DIAGNOSTIC:stderr},input:JSON.stringify({executable,turn,memory:''})+'\n'});

@@ -67,14 +67,11 @@ func validThinking(thinking string) bool {
 }
 
 func codexThinking(thinking string) string {
-	switch thinking {
-	case "off":
+	if thinking == "off" {
 		return "none"
-	case "max":
-		return "xhigh"
-	case "minimal", "low", "medium", "high", "xhigh":
-		return thinking
-	default:
-		return ""
 	}
+	if validThinking(thinking) {
+		return thinking
+	}
+	return ""
 }

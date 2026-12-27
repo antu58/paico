@@ -1686,6 +1686,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
                 if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
             }) else null) {
             if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
+            card.executionLabel(model.display.english())?.let { Text(it) }
             if (!card.receipt) {
                 Text(remember(card.description) { markdownSummary(card.description) })
                 card.progress_note?.takeIf { it.isNotBlank() && it != suffix }?.let { Text(remember(it) { markdownSummary(it) }) }

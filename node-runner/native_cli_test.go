@@ -48,9 +48,16 @@ func nativeModelFixture(t *testing.T, name string, files ...string) *httptest.Se
 			emit(object{"type": "message_stop"})
 			return
 		}
+		var request struct {
+			Model     string
+			Reasoning struct{ Effort string }
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != "gpt-6.3-astra" || request.Reasoning.Effort != "max" {
+			t.Errorf("unexpected Codex request: %+v", request)
+		}
 		emit(object{"type": "response.created", "response": object{"id": "r"}})
 		var item = object{"type": "message", "role": "assistant", "id": "m", "content": []object{{"type": "output_text", "text": "done"}}}
-		if calls.Add(1) == 1 {
+		if calls.Add(1) == 1 && len(files) > 0 {
 			item = object{"type": "function_call", "call_id": "c", "id": "i", "name": "exec_command", "arguments": `{"cmd":"touch approved","sandbox_permissions":"require_escalated","justification":"fixture"}`}
 		}
 		emit(object{"type": "response.output_item.done", "item": item})
@@ -59,6 +66,39 @@ func nativeModelFixture(t *testing.T, name string, files ...string) *httptest.Se
 
 	t.Cleanup(model.Close)
 	return model
+}
+
+func TestCodexMaxExec(t *testing.T) {
+	cli := os.Getenv("PAICO_TEST_CODEX")
+	if cli == "" {
+		t.Skip("set PAICO_TEST_CODEX to a local CLI")
+	}
+	root := t.TempDir()
+	server := nativeModelFixture(t, "codex")
+	config := fmt.Sprintf("[model_providers.fixture]\nname='Fixture'\nbase_url='%s/v1'\nwire_api='responses'\n", server.URL)
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	job := protocol.Job{Engine: "codex", Provider: "fixture", Model: "gpt-6.3-astra", Thinking: "max"}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		cmd := exec.CommandContext(ctx, cli, executionArguments(job, engine{})...)
+		cmd.Dir = root
+		cmd.Env = []string{"CODEX_HOME=" + root, "HOME=" + root, "PATH=/usr/bin:/bin", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "NO_PROXY=127.0.0.1"}
+		cmd.Stdin = strings.NewReader("reply done")
+		out, err := cmd.Output()
+		cancel()
+		if err != nil || !bytes.Contains(out, []byte("turn.completed")) {
+			t.Fatalf("codex exec: %v, %d bytes", err, len(out))
+		}
+		var evt struct {
+			ID string `json:"thread_id"`
+		}
+		if json.Unmarshal(bytes.SplitN(out, []byte("\n"), 2)[0], &evt) != nil || evt.ID == "" {
+			t.Fatal("missing session")
+		}
+		job.SessionRef = evt.ID
+	}
 }
 
 // Real CLIs and shell, isolated homes and loopback model APIs only.
@@ -80,9 +120,9 @@ func nativeCLI(t *testing.T, name, cli string) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			job := protocol.Job{ID: strings.Repeat("a", 32), Engine: "codex", Permission: "read-only", Provider: "fixture", Model: "gpt-5.4"}
+			job := protocol.Job{ID: strings.Repeat("a", 32), Engine: "codex", Permission: "read-only", Provider: "fixture", Model: "gpt-6.3-astra", Thinking: "max"}
 			if name == "claude" {
-				job.Engine, job.Permission, job.Model, job.Provider = "claude", "default", "sonnet", ""
+				job.Engine, job.Permission, job.Model, job.Provider, job.Thinking = "claude", "default", "sonnet", "", ""
 			}
 			cmd := exec.CommandContext(ctx, cli, executionArguments(job, engine{})...)
 			cmd.Dir = root

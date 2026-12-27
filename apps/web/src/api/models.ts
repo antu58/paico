@@ -140,6 +140,7 @@ export type HandoffCard = {
   title?:string; from_bot_id?:string; to_bot_id?:string;
   from_name?:string; to_name?:string; from_kind:string; to_kind:string;
   status:string; outcome?:string; phase?:string; progress_note?:string;
+  model?:string; thinking?:string;
   created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;
   description:string; result_summary?:string; reason?:string; output_report_id?:string;
   attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];

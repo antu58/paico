@@ -2642,6 +2642,7 @@ struct HandoffRow: View {
                                status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask,
                                stop: card.active && !incoming ? stop : nil) {
                 if !title.isEmpty { Text(title).fontWeight(.medium) }
+                if let label = card.executionLabel(chinese: p.chinese) { Text(label) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
                     if let note = card.progress_note, !note.isEmpty, note != suffix { Text(NativeMarkdown.summary(note)) }

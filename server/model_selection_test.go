@@ -130,6 +130,7 @@ func TestHostModelSelection(t *testing.T) {
 			t.Fatal("legacy probe would lose its qualified model")
 		}
 		if engine == "codex" {
+			probe.Models[0].SupportedThinkingLevels = []string{"high", "max"}
 			probe.Permissions = []protocol.PermissionMode{{Key: "full", Label: "全部", LabelEN: "Full", Default: true}, {Key: "fixture", Label: "测试", LabelEN: "Fixture"}}
 		}
 		probe.PopulateModels()
@@ -182,9 +183,17 @@ func TestHostModelSelection(t *testing.T) {
 	patch(`{"default_chat_model":`+guarded+`}`, 409)
 	patch(`{"default_worker_model":`+strings.Replace(guarded, "fixture", "", 1)+`}`, 400)
 	patch(`{"default_worker_model":`+strings.Replace(guarded, "fixture", "invalid", 1)+`}`, 409)
+	maxModel := strings.Replace(guarded, "high", "max", 1)
+	patch(`{"default_worker_model":`+maxModel+`}`, 200)
+	if r := a.routeExecution(ctx, a.db, p, bot, "desk"); r.Thinking != "max" || r.Permission != "fixture" {
+		t.Fatal(r)
+	}
 	got := platformObject(t, patch(`{"default_worker_model":`+guarded+`}`, 200))
 	if got["default_worker_model"].(map[string]any)["permission"] != "fixture" || a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
 		t.Fatal("lost permission", got["default_worker_model"], a.routeExecution(ctx, a.db, p, bot, "desk"))
+	}
+	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Thinking: "max"}); r.Thinking != "max" || r.Speed != "fast" || r.Permission != "fixture" {
+		t.Fatal(r)
 	}
 	h := a.hosts(ctx, a.db, p)["desk"]
 	for idx := range h.Probes {
@@ -197,6 +206,9 @@ func TestHostModelSelection(t *testing.T) {
 	patch(`{"default_worker_model":`+strings.Replace(guarded, `,"permission":"fixture"`, "", 1)+`}`, 200)
 	if a.routeExecution(ctx, a.db, p, bot, "desk").Permission != "fixture" {
 		t.Fatal("legacy edit relaxed permission")
+	}
+	if r := a.routeWorker(ctx, a.db, p, bot, "desk", protocol.ModelSelection{Engine: "pi-agent", Provider: "openai", Model: "same"}); r.Status != "permission_unavailable" {
+		t.Fatal("override escaped owner permission", r)
 	}
 	patch(`{"default_worker_model":`+chat+`}`, 409)
 	f.patchSelection("desk", bot, `{"chat_model":`+guarded+`}`, 400)

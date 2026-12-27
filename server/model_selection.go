@@ -116,6 +116,46 @@ func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 	return false
 }
 
+// Resolve only within the selected engine and account. A new model gets its
+// own advertised effort, never an alias or a fallback to another model.
+func (h hostFacts) workerSelection(c protocol.ModelSelection) (*protocol.ModelSelection, string) {
+	base := h.DefaultWorkerModel
+	if base != nil && base.Engine != c.Engine && base.Permission != "" {
+		return nil, "permission_unavailable"
+	}
+	if base == nil || base.Engine != c.Engine {
+		base = nil
+		for _, probe := range h.Probes {
+			if probe.Engine == c.Engine {
+				h.Probes = []protocol.AgentProbeStatus{probe}
+				base = h.resolveDefault(nil, false)
+				break
+			}
+		}
+	}
+	if base == nil {
+		return nil, "model_unavailable"
+	}
+	c.Provider = firstConfigured(c.Provider, base.Provider)
+	c.Model = firstConfigured(c.Model, base.Model)
+	c.Permission = base.Permission
+	m := h.modelOption(c)
+	if !m.SupportsWorker {
+		return nil, "model_unavailable"
+	}
+	if c.Thinking != "" && (c.Engine == "gemini" || !slices.Contains(m.ThinkingLevels, c.Thinking)) {
+		return nil, "thinking_unsupported"
+	}
+	if c.Provider == base.Provider && c.Model == base.Model {
+		c.Speed = base.Speed
+		c.Thinking = firstConfigured(c.Thinking, base.Thinking)
+	} else {
+		c.Thinking = firstConfigured(c.Thinking, m.Thinking)
+	}
+	h.nativeModel(&c)
+	return &c, ""
+}
+
 // Keep a valid explicit model. Otherwise prefer the configured agent and its
 // advertised default; never derive provider IDs from unqualified CLI names.
 func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *protocol.ModelSelection {
@@ -146,14 +186,12 @@ func (h hostFacts) resolveDefault(old *protocol.ModelSelection, chat bool) *prot
 			}
 			thinking, speed := a.Thinking, ""
 			if old != nil && old.Engine == p.Engine && old.Model == m.Model && old.Provider == m.Provider {
-				if !m.SupportsSpeed(old.Speed) {
+				if !m.SupportsSpeed(old.Speed) || old.Thinking != "" && !slices.Contains(m.ThinkingLevels, old.Thinking) {
 					return old
 				}
 				rank = 8
 				speed = old.Speed
-				if old.Thinking == "" || slices.Contains(m.ThinkingLevels, old.Thinking) {
-					thinking = old.Thinking
-				}
+				thinking = old.Thinking
 			}
 			if rank <= score {
 				continue
@@ -181,7 +219,7 @@ func (a *app) reconcileDefaults(ctx context.Context, t *sql.Tx, p actor, h *host
 	chat := h.resolveDefault(h.DefaultChatModel, true)
 	worker := h.resolveDefault(h.DefaultWorkerModel, false)
 	engine := h.DefaultWorkerEngine
-	if worker != nil {
+	if worker != nil && h.supports(*worker, false) {
 		engine = worker.Engine
 	} else if h.DefaultWorkerModel != nil {
 		engine = ""

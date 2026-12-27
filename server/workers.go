@@ -920,7 +920,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
 		call.checkIngressTarget(job.TaskID)
-		route := a.routeExecution(ctx, t, p, bot, i.str("node_id"))
+		route := a.routeWorker(ctx, t, p, bot, i.str("node_id"), workerOverride(i))
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
@@ -1081,7 +1081,7 @@ func (a *app) dispatchHTTP(w http.ResponseWriter, r *http.Request) {
 	p := who(r)
 	a.requireOwner(r)
 	i := readInput(w, r)
-	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "model", "thinking", "local_path", "secret_refs")
+	scheduleFields(i, "task", "task_id", "task_code", "title", "task_title", "task_description", "node_id", "account_id", "engine", "provider", "model", "thinking", "local_path", "secret_refs")
 	job := a.dispatch(r.Context(), p, safeID(r.PathValue("id")), i, "full")
 	jsonOut(w, 202, map[string]any{"worker_id": job.ID, "user_id": p.UserID, "bot_id": job.BotID, "task_id": job.TaskID, "node_id": job.NodeID, "engine": job.Engine, "model": job.Model, "thinking": job.Thinking, "provider": job.Provider, "speed": job.Speed, "permission": job.Permission})
 }
@@ -1104,7 +1104,7 @@ func deviceDirectoryPath(value string) (string, bool) {
 }
 
 const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,
- x.created_at,x.updated_at,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
+ x.created_at,x.updated_at,x.provider,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
  COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
 
 func (a *app) workers(w http.ResponseWriter, r *http.Request) {

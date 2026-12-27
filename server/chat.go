@@ -297,7 +297,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			if wake {
 				message += " Completion starts a new turn automatically."
 			}
-			receipt := map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "handoff": message}
+			receipt := map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "engine": job.Engine, "provider": job.Provider, "model": job.Model, "thinking": job.Thinking, "handoff": message}
 			if err == nil {
 				receipt["automatic_receipt"] = wake
 			}

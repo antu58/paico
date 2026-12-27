@@ -155,7 +155,7 @@ func (a *app) agentThinkingAllowed(ctx context.Context, q querier, user, node, e
 			return false
 		}
 	}
-	if node == "cloud" {
+	if node == "cloud" || engine == "codex" && thinking == "max" {
 		return false
 	}
 	levels := protocol.AgentThinkingLevels(engine)
@@ -235,7 +235,7 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	}
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
-		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS NOT NULL", p.UserID, node)
+		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND (default_worker_engine IS NOT NULL OR default_worker_model IS NOT NULL)", p.UserID, node)
 		return
 	}
 	require(validAgentKind(engine), 400, "invalid default execution agent")

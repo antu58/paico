@@ -41,9 +41,9 @@ wire_api = "responses"
 
 func TestModelCatalogArguments(t *testing.T) {
 	home := isolatedAgentHome(t)
-	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","context_window":204800,"supported_reasoning_levels":[{"effort":"high"}],"service_tiers":[{"id":"priority"},{"id":"unexpected"}]},{"slug":"ordinary","context_window":-1}]}`, 0600)
+	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","context_window":204800,"supported_reasoning_levels":[{"effort":"high"},{"effort":"max"},"ultra","persistent"],"service_tiers":[{"id":"priority"},{"id":"unexpected"}]},{"slug":"ordinary","context_window":-1}]}`, 0600)
 	p := probeResolvedAgent(t.Context(), engine{Executable: "codex"}, "codex", false, true, nil)
-	if len(p.Models) != 2 || p.Models[0].ContextWindow != 204800 || p.Models[1].ContextWindow != 0 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"standard", "fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
+	if len(p.Models) != 2 || !slices.Equal(p.Models[0].ThinkingLevels, []string{"high", "max"}) || p.Models[0].ContextWindow != 204800 || p.Models[1].ContextWindow != 0 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"standard", "fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
 		t.Fatal(p)
 	}
 	for _, speed := range []string{"", "standard"} {
@@ -55,6 +55,7 @@ func TestModelCatalogArguments(t *testing.T) {
 		job  protocol.Job
 		want string
 	}{
+		{protocol.Job{Engine: "codex", Thinking: "max", SessionRef: "prior"}, `-c model_reasoning_effort="max"`},
 		{protocol.Job{Engine: "codex", Model: "fast-model", Speed: "fast"}, `-c service_tier="fast"`},
 		{protocol.Job{Engine: "opencode", Provider: "account-b", Model: "vendor/same"}, "--model account-b/vendor/same"},
 		{protocol.Job{Engine: "pi-agent", Provider: "account-a", Model: "same", Thinking: "high"}, "--provider account-a --thinking high --model same"},

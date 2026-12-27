@@ -427,11 +427,9 @@ const MaxAgentModelCapabilities = 512
 
 func AgentThinkingLevels(engine string) []string {
 	switch engine {
-	case "codex":
-		return []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 	case "gemini":
 		return []string{"low", "medium", "high"}
-	case "pi-agent", "opencode":
+	case "codex", "pi-agent", "opencode":
 		return []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 	case "copilot", "cursor", "kimi", "qwen":
 		// Native model defaults; no portable effort flag across account models.

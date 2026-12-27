@@ -497,8 +497,14 @@ data class HandoffCard(
     val created_at: String, val created_seq: Long, val outcome: String?, val phase: String?, val status: String,
     val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
     val reason: String? = null, val output_report_id: String? = null,
-    val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null
+    val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null,
+    val model: String? = null, val thinking: String? = null
 ) {
+    fun executionLabel(english: Boolean): String? {
+        val name = model?.takeIf { it.isNotBlank() } ?: return null
+        val level = thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it, english) }
+        return listOfNotNull(name, level).joinToString(" · ")
+    }
     val receipt get() = kind == "receipt"
     val isReference get() = if (receipt) from_kind == "device" || from_kind == "pai"
         else kind == "request" && from_kind == "pai" && (to_kind == "device" || to_kind == "pai") &&
