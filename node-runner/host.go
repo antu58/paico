@@ -227,7 +227,13 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		}
 		switch v.Type {
 		case "stream":
-			stream(v.Text)
+			if v.OperationID == "" {
+				stream(v.Text)
+			} else if send := host.StepStream(ctx); send != nil {
+				if err := send(v.OperationID, v.Text); err != nil {
+					return "", err
+				}
+			}
 		case "tool":
 			private = private || v.Tool == "save_secret"
 			r, err := tool(v.ToolCallPayload)

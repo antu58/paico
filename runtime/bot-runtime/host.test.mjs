@@ -24,11 +24,12 @@ test('host stdio: only granted tools, host-staged summaries, private context sta
   const executable = join(cwd, 'managed');
   writeFileSync(executable, `#!/bin/sh
 /bin/cat >/dev/null
+echo '{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}'
 if [ -e staged ]; then
-  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"do"}}}'
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"do"}}}'
   echo '{"type":"result","result":"done"}'
 else
-  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"  {"}}}'
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"  {"}}}'
   : > staged
   /bin/cat reply
 fi

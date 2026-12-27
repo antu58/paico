@@ -41,6 +41,7 @@ function bundleHost(resources, windows = false) {
   copyFileSync(join(root, "runtime/bot-runtime/actions/catalog.json"), join(dir, "actions/catalog.json"));
   const entry = join(dir, "host.mjs");
   copyFileSync(join(root, "runtime/bot-runtime/host.mjs"), entry);
+  copyFileSync(join(root, "runtime/bot-runtime/public.mjs"), join(dir, "public.mjs"));
   const node = join(resources, windows ? "node.exe" : "node");
   if (windows) {
     // Windows x64 packages can also be assembled on macOS.

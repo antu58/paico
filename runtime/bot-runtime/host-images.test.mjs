@@ -154,7 +154,7 @@ if(codex)test('real Codex: visual fix uses the Pai device contract, not native c
   const cwd=fixture(t), requests=[];
   const args={to:'device:desk',description:'修复截图中的对齐和名称显示问题'};
   const base_url=await loopback(t,requests,n=>n===1?JSON.stringify({tool:'cards.send',args}):'ok');
-  const turn={provider:'fixture',model:'gpt-6.3-astra',thinking:'medium',speed:'fast',
+  const turn={origin:'owner_workbench',provider:'fixture',model:'gpt-6.3-astra',thinking:'medium',speed:'fast',
     input:{message:'请修改代码修复图中的视觉对齐和设备名称显示异常。'},allowed_tools:['dispatch_worker']};
   const payload=JSON.parse(frame(codex,'codex',turn));
   const out=await run(cwd,process.execPath,[adapter],JSON.stringify({...payload,codex:{id:'fixture',base_url}})+'\n{"ok":true}\n');
@@ -218,3 +218,68 @@ console.log(JSON.stringify({result:input.results.length?'done':JSON.stringify({t
     assert.deepEqual(images.map(i=>i.source.data),[red,green]);
   }
 });
+
+if(pi)test('real Pi RPC emits before the upstream finish reason',async t=>{
+  const cwd=fixture(t);
+  const gates=[Promise.withResolvers(),Promise.withResolvers()];
+  const server=createServer(async(req,res)=>{
+    req.resume();
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    for(const [i,content] of ['甲','乙'].entries()){
+      res.write('data: '+JSON.stringify({id:'local',object:'chat.completion.chunk',choices:[{index:0,delta:{role:'assistant',content},finish_reason:null}]})+'\n\n');
+      await gates[i].promise;
+    }
+    res.end('data: {"id":"local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{for(const g of gates)g.resolve();server.closeAllConnections();server.close()});
+  const provider={baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',api:'openai-completions',apiKey:'fixture-only',models:[{id:'vision',input:['text','image']}]};
+  writeFileSync(join(cwd,'models.json'),JSON.stringify({providers:{fixture:provider}}));
+  const input=frame(pi,'pi-agent',{provider:'fixture',model:'vision'});
+  const final=await blockedReply(t,cwd,gates,input,['--pi-rpc']);
+  assert.equal(final.type,'finish');
+});
+
+if(codex)test('real Codex owner stream precedes output_item.done and response.completed',async t=>{
+  const cwd=fixture(t);
+  const gates=[Promise.withResolvers(),Promise.withResolvers()];
+  const server=createServer(async(req,res)=>{
+    if(req.method!=='POST')return res.writeHead(404).end();
+    const body=JSON.parse(await text(req));
+    const tools=[...body.tools,...body.input.flatMap(i=>i.tools??[])];
+    assert.deepEqual(tools.flatMap(t=>t.tools??[t]).filter(t=>t.name!=='request_user_input'),[]);
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    const send=e=>res.write('data: '+JSON.stringify(e)+'\n\n');
+    const item={id:'msg_local',type:'message',role:'assistant',phase:'final_answer',status:'in_progress',content:[]};
+    send({type:'response.created',response:{id:'resp_local',status:'in_progress',output:[]}});
+    send({type:'response.output_item.added',output_index:0,item});
+    send({type:'response.content_part.added',item_id:item.id,output_index:0,content_index:0,part:{type:'output_text',text:'',annotations:[]}});
+    for(const [i,delta] of ['甲','乙'].entries()){
+      send({type:'response.output_text.delta',item_id:item.id,output_index:0,content_index:0,delta});
+      await gates[i].promise;
+    }
+    item.status='completed';
+    item.content=[{type:'output_text',text:'甲乙'}];
+    send({type:'response.output_item.done',output_index:0,item});
+    send({type:'response.completed',response:{id:'resp_local',status:'completed',output:[item],usage:{input_tokens:10,output_tokens:1,total_tokens:11}}});
+    res.end();
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{for(const g of gates)g.resolve();server.closeAllConnections();server.close()});
+  const payload=JSON.parse(frame(codex,'codex',{origin:'owner_workbench',provider:'fixture',model:'gpt-5.4'}));
+  const input=JSON.stringify({...payload,codex:{id:'fixture',base_url:'http://127.0.0.1:'+server.address().port+'/v1'}})+'\n';
+  assert.deepEqual(await blockedReply(t,cwd,gates,input,[]),{type:'finish',text:'甲乙',usage:{input_tokens:10,output_tokens:1,cached_input_tokens:0}});
+});
+
+async function blockedReply(t,cwd,gates,input,args){
+  const p=spawn(process.execPath,[adapter,...args],{cwd,timeout:10000,env:{HOME:cwd,PATH:process.env.PATH,CODEX_HOME:cwd,PI_CODING_AGENT_DIR:cwd}});
+  t.after(()=>p.kill());
+  p.stdin.end(input);
+  const {createInterface}=await import('node:readline');
+  const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
+  for(const [i,want] of ['甲','甲乙'].entries()){
+    assert.deepEqual(JSON.parse((await rows.next()).value??'null'),{type:'stream',text:want});
+    gates[i].resolve();
+  }
+  return JSON.parse((await rows.next()).value);
+}

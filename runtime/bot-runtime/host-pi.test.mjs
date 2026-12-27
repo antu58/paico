@@ -146,3 +146,106 @@ test('structured owner message arrives before a blocked tool result; reasoning s
   assert.equal(JSON.parse((await rows.next()).value).type,'finish');
   p.stdin.end();
 });
+
+test('Pi discovery streams two snapshots before message_end',async t=>{
+  const opts=fixture(t,`
+if(prompt.results.length)end('final');
+else {
+  let text='';
+  function delta(delta){
+    text+=delta;
+    const partial={role:'assistant',content:[{type:'thinking',thinking:'PRIVATE'},{type:'text',text}]};
+    emit({type:'message_update',message:partial,assistantMessageEvent:{type:'text_delta',contentIndex:1,delta,partial}});
+  }
+  async function barrier(name){
+    while(!fs.existsSync(name))await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  (async()=>{
+    emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'PRIVATE'}});
+    delta('{"tool":"find_actions","args":{"query":"topics.read","user_message":"PRIVATE"},"user_message":"一');
+    await barrier('more');
+    delta('二');
+    await barrier('finish');
+    end(text+'"}');
+  })();
+}`,['list_tasks','read_topic']);
+  const frame=JSON.parse(opts.input);
+  frame.turn.origin='owner_workbench';
+  const p=spawn(process.execPath,[adapter],opts);
+  t.after(()=>p.kill());
+  const {createInterface}=await import('node:readline');
+  const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
+  p.stdin.write(JSON.stringify(frame)+'\n');
+  const next=async()=>JSON.parse((await rows.next()).value??'null');
+  const first=await next();
+  assert.equal(first?.text,'一');
+  assert.match(first.operation_id,/^[a-f0-9]{64}$/);
+  writeFileSync(join(opts.cwd,'more'),'');
+  assert.deepEqual(await next(),{...first,text:'一二'});
+  writeFileSync(join(opts.cwd,'finish'),'');
+  assert.deepEqual(await next(),{type:'stream',text:'final'});
+  assert.equal((await next()).type,'finish');
+  p.stdin.end();
+});
+
+for(const engine of ['codex','gemini','claude','pi-agent'])test(engine+' emits only assistant text before completion',async t=>{
+  const opts=fixture(t,`
+const engine='${engine}';
+const event=e=>emit({type:'stream_event',event:e});
+const block=(type,text)=>({type,text});
+const agent=text=>({type:'agent_message',phase:'final_answer',text});
+if(engine==='codex'){
+  emit({type:'item.updated',item:{type:'reasoning',text:'PRIVATE'}});
+  emit({type:'item.updated',item:agent('first')});
+}else if(engine==='gemini'){
+  emit({type:'message',role:'user',content:'PRIVATE',delta:true});
+  emit({type:'message',role:'assistant',content:'first',delta:true});
+}else if(engine==='claude'){
+  event({type:'content_block_start',index:0,content_block:{type:'thinking'}});
+  event({type:'content_block_delta',index:0,delta:block('text_delta','PRIVATE')});
+  event({type:'content_block_start',index:1,content_block:block('text','')});
+  event({type:'content_block_delta',index:1,delta:block('text_delta','first')});
+}else{
+  for(const [type,hidden,delta] of [['thinking',false,'PRIVATE'],['text',true,'PRIVATE'],['text',false,'first']]){
+    const partial={role:'assistant',content:[{type,hidden,text:delta}]};
+    emit({type:'message_update',message:partial,assistantMessageEvent:{type:'text_delta',contentIndex:0,partial,delta}});
+  }
+}
+const until=Date.now()+3000;
+while(!fs.existsSync('release')){if(Date.now()>until)process.exit(1);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5)}
+if(engine==='codex'){emit({type:'item.completed',item:agent('first')});emit({type:'turn.completed'})}
+if(engine==='gemini')emit({type:'result',status:'success'});
+if(engine==='claude')emit({type:'result',result:'first'});
+if(engine==='pi-agent')end('first');`);
+  const frame=JSON.parse(opts.input);
+  frame.turn.engine=engine;
+  frame.script=frame.executable;
+  const child=spawn(process.execPath,[adapter],opts);
+  t.after(()=>child.kill());
+  const {createInterface}=await import('node:readline');
+  const rows=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  let log='';
+  child.stderr.on('data',data=>log+=data);
+  child.stdin.end(JSON.stringify(frame)+'\n');
+  const next=async()=>JSON.parse((await rows.next()).value??'null');
+  assert.deepEqual(await next(),{type:'stream',text:'first'});
+  writeFileSync(join(opts.cwd,engine==='gemini'?'chat':'.','release'),'');
+  assert.deepEqual(await next(),{type:'finish',text:'first'});
+  assert.equal(await next(),null);
+  assert.doesNotMatch(log,/PRIVATE/);
+});
+
+test('structured prefixes never substitute arguments, credentials or malformed blocks',async()=>{
+  const {publicStream}=await import('./public.mjs');
+  for(const raw of [
+    {tool:'tasks.list',args:{user_message:'PRIVATE'}},
+    {tool:'tasks.list',args:{},user_message:{thinking:'PRIVATE'}},
+    {tool:'tasks.list',args:[],user_message:'PRIVATE'},
+    {tool:'secrets.save',args:{},user_message:'PRIVATE'},
+    {tool:'use_action',args:{action:'secrets.save'},user_message:'PRIVATE'},
+    {thinking:'PRIVATE'},{type:'unknown',text:'PRIVATE'}
+  ]){
+    const send=publicStream(()=>assert.fail('non-public fragment'));
+    for(const c of JSON.stringify(raw))send(c);
+  }
+});

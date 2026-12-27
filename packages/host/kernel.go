@@ -541,6 +541,14 @@ func isolatedQuestion(origin string) bool {
 	return origin == protocol.SessionTitleOrigin
 }
 
+type stepKey struct{}
+
+// StepStream is scoped to the synchronous runtime invocation.
+func StepStream(ctx context.Context) func(string, string) error {
+	send, _ := ctx.Value(stepKey{}).(func(string, string) error)
+	return send
+}
+
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
 	m := t.frame
 	var seq int64
@@ -559,13 +567,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, Text: &s})
 		}
 	}
-	tool := func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
-		var out protocol.ToolResultPayload
-		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
-			return out, os.ErrPermission
-		}
-		body := v.UserMessage
-		v.UserMessage = ""
+	step := func(op, body string) error {
 		if t.memory != nil && body != "" {
 			for _, private := range t.memory.private {
 				if strings.Contains(body, private) {
@@ -574,13 +576,28 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 		}
-		if strings.TrimSpace(body) != "" && d.Origin == "owner_workbench" && v.Tool != "save_secret" &&
+		if strings.TrimSpace(body) != "" && d.Origin == "owner_workbench" && ctx.Err() == nil &&
 			filter == nil && len(body) < 128<<10 && (k.runtime.ContainsSecret == nil || !k.runtime.ContainsSecret(body)) {
-			if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 {
-				return out, os.ErrInvalid
+			if _, err := hex.DecodeString(op); err != nil || len(op) != 64 {
+				return os.ErrInvalid
 			}
 			seq++
-			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: v.OperationID, Text: &body}); err != nil {
+			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	ctx = context.WithValue(ctx, stepKey{}, step)
+	tool := func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
+		var out protocol.ToolResultPayload
+		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
+			return out, os.ErrPermission
+		}
+		body := v.UserMessage
+		v.UserMessage = ""
+		if v.Tool != "save_secret" && body != "" {
+			if err := step(v.OperationID, body); err != nil {
 				return out, err
 			}
 		}

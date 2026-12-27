@@ -89,27 +89,32 @@ case "$1" in
 esac
 `)
 		} else if name == "H1" && peer.Engine == "codex" {
-			command, _ := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]string{"type": "agent_message", "text": string(task)}})
+			command, _ := json.Marshal(string(task))
 			writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
  --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
  features) echo '`+codexFeaturesFixture()+`';;
- exec)
-  if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
+ exec) test "$2" = --help || exit 41; echo '`+chatHelpFixture("codex")+`';;
+ app-server)
   case "$*" in
-   *"--ignore-user-config --ignore-rules --strict-config --ephemeral"*"--sandbox read-only"*"approval_policy="*"--disable shell_tool"*"--disable view_image"*"--disable hooks"*"--disable plugins"*) ;;
+   *"--stdio --strict-config"*"--disable shell_tool"*"--disable view_image"*"--disable hooks"*"--disable plugins"*) ;;
    *) exit 41;;
   esac
-  /bin/cat >/dev/null
-  echo '{"type":"error","message":"Reconnecting... 1/1 (stream disconnected before completion)"}'
-  if test -f issued; then echo '{"type":"item.completed","item":{"type":"agent_message","text":"accepted by Core"}}'; else
+  read -r init
+  echo '{"id":1,"result":{}}'
+  read -r ready
+  read -r start
+  case "$start" in *'"ephemeral":true'*'"approvalPolicy":"never"'*'"sandbox":"read-only"'*) ;; *) exit 41;; esac
+  echo '{"id":2,"result":{"thread":{"id":"t"}}}'
+  read -r turn
+  echo '{"id":3,"result":{"turn":{"id":"r"}}}'
+  if test -f issued; then text='"accepted by Core"'; else
     : > issued
-    /bin/cat <<'JSON'
-`+string(command)+`
-JSON
+    text='`+string(command)+`'
   fi
-  echo '{"type":"turn.completed"}' ;;
+  printf '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","text":%s}}}\n' "$text"
+  echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
  *) exit 42;;
 esac
 `)

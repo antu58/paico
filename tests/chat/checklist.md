@@ -91,3 +91,6 @@
 - [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
 - [自动] `TestP2PTransferEndToEnd` 在本机 Pion 与真实接收进程间发送超长 UTF-8 文本，校验归属、全字节、摘要与会话清理。
 - [自动] `TestHostTextUpload`、`TestHostAttachmentText` 经当前主人消息和已确认的同宿主上传记录签发读取信息，拒绝未绑定 ID。仅脚本化推理。
+- [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对两段公开正文、find_actions 独立步骤、隐藏块及参数隔离。
+- [自动] `TestLiveStepClient` 用真实通知 SSE 和会话接口驱动模型屏障，首段、追加同 ID，工具与最终提交无重复。
+- [自动] `PAICO_TEST_CODEX="$(command -v codex)" PAICO_TEST_PI="$(command -v pi)" node --test runtime/bot-runtime/host-images.test.mjs` 在回环上游释放完成事件前接收两段正文，检查图片和原生工具隔离。

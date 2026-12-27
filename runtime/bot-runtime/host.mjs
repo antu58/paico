@@ -1,5 +1,6 @@
 // Private stdio adapter. The parent supplies a pinned managed executable;
 // neither the prompt nor a tool response can contribute process arguments.
+import {piDelta,publicStream} from './public.mjs';
 import catalog from './actions/catalog.json' with {type:'json'};
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,7 +32,9 @@ function invocation(executable,script,turn,codex,images) {
     // read-only alone still exposes shell and view_image. Disable the
     // native handlers, not just their confirmation UI.
     const off=['shell_tool','shell_snapshot','unified_exec','view_image','image_generation','goals','hooks','plugins','apps','memories','multi_agent','multi_agent_v2','js_repl','code_mode','code_mode_only','code_mode_host'];
-    const args=['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
+    const live=turn.origin==='owner_workbench';
+    const args=live?['app-server','--stdio','--strict-config','--config','web_search="disabled"',
+      '--config','project_doc_max_bytes=0',...off.flatMap(k=>['--disable',k])]:['exec','--json','--ignore-user-config','--ignore-rules','--strict-config','--ephemeral','--skip-git-repo-check',
       '--sandbox','read-only','--config','approval_policy="never"','--web-search','disabled',...off.flatMap(k=>['--disable',k]),...model];
     // Codex 0.180 model presets can still inject Code Mode and collaboration
     // via additional_tools despite --disable. Scope the catalog to this chat.
@@ -54,6 +57,15 @@ function invocation(executable,script,turn,codex,images) {
     if(turn.thinking) {
       const effort=turn.thinking==='off'?'none':turn.thinking==='max'?'xhigh':turn.thinking;
       args.push('--config','model_reasoning_effort='+JSON.stringify(effort));
+    }
+    if(live){
+      // app-server lacks exec's ignore-user-config flag. Start with a clean
+      // profile and link only the managed CLI login, never plugins or rules.
+      const home=join(process.cwd(),'profile');
+      mkdirSync(home,{mode:0o700});
+      const auth=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'auth.json');
+      if((!codex||codex.requires_openai_auth)&&existsSync(auth))symlinkSync(auth,join(home,'auth.json'),'file');
+      return {args,env:{...process.env,CODEX_HOME:home,HOME:home,USERPROFILE:home}};
     }
     if(images.length)args.push(...images.flatMap(i=>['--image',i.file]),'--');
     return {args:[...args,'-']};
@@ -102,7 +114,7 @@ function invocation(executable,script,turn,codex,images) {
     const policy=join(home,'deny.toml');
     writeFileSync(policy,'[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n');
     return {cwd,env:{...process.env,HOME:home,USERPROFILE:home,GEMINI_CLI_HOME:home,GEMINI_CLI_NO_RELAUNCH:'1',GEMINI_CLI_NO_UPDATE:'1'},
-      args:[script,'--skip-trust','--admin-policy',policy,'--output-format','json',...model,'--prompt','Answer the input.']};
+      args:[script,'--skip-trust','--admin-policy',policy,'--output-format','stream-json',...model,'--prompt','Answer the input.']};
   }
   if(turn.engine!=='claude')throw new Error('unsupported adapter');
   const args=['--print','--output-format','stream-json','--verbose','--include-partial-messages','--tools','','--disable-slash-commands','--permission-mode','dontAsk',
@@ -145,6 +157,21 @@ function piText(row){
      m?.content?.some?.(b=>b.type==='toolCall'||b.type==='tool_use'))throw new Failure('CLI_ACTION_DENIED');
   if(row.type==='error'||row.error||row.is_error||row.assistantMessageEvent?.type==='error'||row.type==='auto_retry_start')
     throw new Failure(classify(row.error??row.message)??'CLI_INCOMPLETE');
+  // Pi RPC omits message and partial on updates. Bind its compact delta
+  // to the open assistant message and the exact text block index.
+  const e=row.assistantMessageEvent;
+  if(row.type==='message_start')piBlocks=m?.role==='assistant'&&!m.hidden&&!m.redacted?new Set():undefined;
+  if(row.type==='message_end')piBlocks=undefined;
+  if(row.type==='message_update'&&e){
+    const i=e.contentIndex;
+    if(e.hidden||e.redacted)piBlocks?.delete(i);
+    else if(m?.role==='assistant'&&!m.hidden&&!m.redacted)progress(piDelta(e));
+    else if(!m&&!e.partial&&piBlocks&&Number.isInteger(i)&&i>=0){
+      if(e.type==='text_start')piBlocks.add(i);
+      else if(e.type==='text_delta'&&piBlocks.has(i))progress(e.delta);
+      else piBlocks.delete(i);
+    }
+  }
   if(row.type!=='message_end'||m?.role!=='assistant')return;
   if(m.usage){
     const {input,output,cacheRead=0,cacheWrite=0}=m.usage;
@@ -213,6 +240,62 @@ function piSession(executable,{args,...options}){
   };
 }
 
+// exec JSONL only reports completed items. A private, ephemeral app-server
+// thread gives us typed deltas without reading a CLI transcript.
+async function codexStream(executable,{args,env},model,prompt,images){
+  const child=spawn(executable,args,{env,stdio:['pipe','pipe','ignore'],windowsHide:true});
+  const closed=new Promise(resolve=>child.once('error',()=>resolve(-1)).once('close',resolve));
+  child.stdin.on('error',()=>child.kill());
+  const send=(id,method,params)=>child.stdin.write(JSON.stringify({id,method,params})+'\n');
+  let threadId,turnId,itemId,answer,bytes=0;
+  try{
+    send(1,'initialize',{clientInfo:{name:'paico',title:'PaiCo',version:'1'}});
+    for await(const line of createInterface({input:child.stdout})){
+      if((bytes+=Buffer.byteLength(line))>2<<20)throw new Failure('CLI_INCOMPLETE');
+      const {id,method,params:p,result,error}=JSON.parse(line);
+      if(error)throw new Failure(classify(error)??'CLI_INCOMPLETE');
+      if(id!=null){
+        if(method)throw new Failure('CLI_ACTION_DENIED');
+        if(id===1){
+          send(undefined,'initialized',{});
+          send(2,'thread/start',{model:model||undefined,cwd:process.cwd(),ephemeral:true,approvalPolicy:'never',sandbox:'read-only'});
+        }else if(id===2&&result.thread?.id){
+          threadId=result.thread.id;
+          send(3,'turn/start',{threadId,input:[{type:'text',text:prompt},...images.map(i=>({type:'localImage',path:join(process.cwd(),i.file)}))]});
+        }else if(id===3)turnId=result.turn?.id;
+        continue;
+      }
+      if(!threadId||p?.threadId!==threadId||!turnId)continue;
+      if(method==='turn/completed'&&p.turn?.id===turnId){
+        if(p.turn.status!=='completed'||!answer?.trim())throw new Failure(classify(p.turn.error)??'CLI_INCOMPLETE');
+        return answer;
+      }
+      if(p.turnId!==turnId)continue;
+      if(method==='thread/tokenUsage/updated'){
+        const u=p.tokenUsage?.last;
+        if(u)count(u.inputTokens,u.outputTokens,u.cachedInputTokens);
+      }else if(method==='item/started'||method==='item/completed'){
+        const item=p.item;
+        if(['userMessage','reasoning'].includes(item?.type))continue;
+        if(item?.type!=='agentMessage')throw new Failure('CLI_ACTION_DENIED');
+        if(item.hidden||item.redacted||item.phase&&item.phase!=='final_answer'){itemId=undefined;continue}
+        if(method==='item/started')itemId=item.id;
+        else {
+          if(itemId&&item.id!==itemId||typeof item.text!=='string'||answer!==undefined)throw new Failure('CLI_INCOMPLETE');
+          answer=item.text;
+          itemId=undefined;
+        }
+      }else if(method==='item/agentMessage/delta'&&itemId&&p.itemId===itemId)progress(p.delta);
+    }
+    throw new Failure('CLI_INCOMPLETE');
+  }finally{
+    child.stdin.end();
+    const kill=setTimeout(()=>child.kill('SIGKILL'),500);
+    await closed;
+    clearTimeout(kill);
+  }
+}
+
 const nativeItems=new Set(['command_execution','file_change','mcp_tool_call','collab_tool_call','web_search','tool_call','image_generation','dynamic_tool_call','local_shell_call','file_read']);
 const nativeTools=new Set([...nativeItems,'exec','exec_command','shell','view_image','apply_patch','read_file',
   'send_message_to_user_async','request_user_input_async','request_user_input']);
@@ -226,21 +309,37 @@ async function infer(executable,{args,...options},engine,prompt) {
   proc.stderr.setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-16384)});
   proc.stdin.on('error',()=>{});
   proc.stdin.end(prompt);
-  let bytes=0, partial='', last=0, result, json='';
+  let bytes=0, result, json='', gemini='';
+  const blocks=new Set();
   try {
     for await(const line of createInterface({input:proc.stdout, crlfDelay:Infinity})) {
       bytes+=Buffer.byteLength(line);
       if(bytes>512*1024)throw new Error('output limit');
-      if(engine==='gemini'){json+=line+'\n';continue}
       if(!line.trim())continue;
       const row=JSON.parse(line);
-      if(engine==='claude'&&row.type==='stream_event'&&row.event?.type==='content_block_delta'&&row.event.delta?.type==='text_delta') {
-        partial+=row.event.delta.text;
-        // A tool request is JSON. Never publish its arguments, reasoning or CLI diagnostics.
-        if(partial.trim()&&!partial.trimStart().startsWith('{')&&Date.now()-last>=80) {
-          write({type:'stream',text:partial});
-          last=Date.now();
+      if(engine==='gemini'){
+        if(row.type==='tool_use'||row.type==='tool_result')throw new Failure('CLI_ACTION_DENIED');
+        if(row.type==='message'&&row.role==='assistant'&&row.delta===true&&!row.hidden&&!row.redacted&&typeof row.content==='string'){
+          gemini+=row.content;
+          progress(row.content);
         }
+        if(row.type==='result'){
+          if(row.status!=='success')throw new Failure('CLI_INCOMPLETE');
+          result={result:gemini};
+          const u=row.stats;
+          if(u)count(u.input_tokens,u.output_tokens,u.cached??0);
+        }else if(!row.type)json=line;
+        continue;
+      }
+      if(engine==='claude'&&row.type==='stream_event'){
+        const e=row.event,b=e?.content_block;
+        if(e?.type==='content_block_start')blocks.delete(e.index);
+        if(e?.type==='content_block_start'&&Number.isInteger(e.index)&&e.index>=0&&b?.type==='text'&&!b.hidden&&!b.redacted){
+          blocks.add(e.index);
+          progress(b.text);
+        }
+        if(e?.type==='content_block_stop')blocks.delete(e.index);
+        if(e?.type==='content_block_delta'&&blocks.has(e.index)&&e.delta?.type==='text_delta'&&!e.delta.hidden&&!e.delta.redacted)progress(e.delta.text);
       }
       if(engine==='pi-agent'){
         const text=piText(row);
@@ -272,12 +371,15 @@ async function infer(executable,{args,...options},engine,prompt) {
             throw err;
           }
           if(!['agent_message','reasoning','todo_list'].includes(item.type))throw new Failure('CLI_INCOMPLETE');
-          if(row.type==='item.completed'&&item.type==='agent_message')result={result:item.text};
+          if(item.type==='agent_message'&&!item.hidden&&!item.redacted&&(!item.phase||item.phase==='final_answer')){
+            if(row.type==='item.updated')progress(item.text,true);
+            if(row.type==='item.completed')result={result:item.text};
+          }
         }
       } else {
         if((row.type==='system'&&row.subtype==='init'&&row.tools?.length) || row.message?.content?.some?.(b=>b.type==='tool_use'))throw new Failure('CLI_ACTION_DENIED');
         if(row.is_error||row.error)failure=classify(row.error??row.result)??'RUNTIME_FAILED';
-        if(typeof row.result==='string')result=row;
+        if((row.type==='result'||!row.type)&&typeof row.result==='string')result=row;
       }
     }
   } catch(err) {
@@ -313,9 +415,10 @@ async function infer(executable,{args,...options},engine,prompt) {
   return result.result;
 }
 
+let progress, streamed, piBlocks;
 let stage='setup',exitCode,session,published;
 function publish(text){
-  write({type:'stream',text});
+  if(streamed!==text)write({type:'stream',text});
   write({type:'finish',text,usage});
   published=true;
 }
@@ -400,13 +503,25 @@ async function run({executable,script,turn,memory,codex}){
     const stdin=turn.engine==='claude'&&images.length?JSON.stringify({type:'user',message:{role:'user',content:[
       {type:'text',text:prompt},...images.map(i=>({type:'image',source:{type:'base64',media_type:i.mimeType,data:i.data}}))
     ]}})+'\n':prompt;
-    const text=session?await session.infer(prompt,images):await infer(executable,command,turn.engine,stdin);
+    const step=createHash('sha256').update(JSON.stringify([turn.message_id,i])).digest('hex');
+    streamed=piBlocks=undefined;
+    progress=publicStream((text,action,tool)=>{
+      if(action){
+        if(turn.origin!=='owner_workbench'||final||!tools.includes(tool))return;
+        write({type:'stream',operation_id:step,text});
+      }else write({type:'stream',text});
+      streamed=text;
+    });
+    const text=session?await session.infer(prompt,images):
+      command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images):
+      await infer(executable,command,turn.engine,stdin);
     if(published)return;
     stage='tool';
     let call;
     try{call=JSON.parse(text)}catch{}
     if(!call?.tool){
-      if(pi&&(!call||/["'](?:tool|args)["']\s*:/i.test(text)))throw new Failure('CLI_INVALID_TOOL');
+      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='owner_workbench'||call.args!==undefined||call.user_message!==undefined)||
+         pi&&!call)throw new Failure('CLI_INVALID_TOOL');
       publish(text);
       return;
     }
@@ -414,6 +529,7 @@ async function run({executable,script,turn,memory,codex}){
     if(pi&&call.tool==='find_actions'){
       const name=call.args?.query;
       if(typeof name!=='string'||!Object.hasOwn(contracts,name))throw new Failure('CLI_INVALID_TOOL');
+      if(turn.origin==='owner_workbench')progress(text,true);
       results.push({[name]:contracts[name]});
       continue;
     }
@@ -434,8 +550,9 @@ async function run({executable,script,turn,memory,codex}){
     if(['remember_fact','forget_fact'].includes(call.tool)) {
       if(turn.memory_mode!=='read_write'||turn.input.untrusted_canvas_states)throw new Failure('CLI_INVALID_TOOL');
     } else if(call.tool!=='read_memory_index'&&memory.split('\n').some(s=>s.startsWith('- ')&&s.length>2&&args.includes(s.slice(2))))throw new Failure('CLI_INVALID_TOOL');
+    if(streamed!==undefined)progress(text,true);
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
-    write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message});
+    write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message:streamed===undefined?user_message:undefined});
     results.push(await receive());
   }
 }
