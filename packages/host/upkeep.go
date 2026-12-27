@@ -100,7 +100,9 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 		var cursor protocol.UpkeepContextPayload
 		if e == nil && json.Unmarshal(out.Next, &cursor) == nil && cursor != meta.Cursor {
 			meta.Cursor = cursor
-			_ = p.atomic(stateFile, string(marshal(meta)))
+			if err := p.atomic(stateFile, string(marshal(meta))); err != nil {
+				memoryFailure(err, 0, true)
+			}
 		}
 		k.stopNight(m.BotID)
 		return

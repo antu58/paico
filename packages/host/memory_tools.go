@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -39,8 +40,7 @@ type memoryTurn struct {
 	changes             []Change
 	private             []string
 	known               map[string]string
-	staged              map[string]string
-	versions            map[string]version
+	draft               *memoryDraft
 }
 
 func (a *memoryTurn) observe(s string) {
@@ -68,6 +68,24 @@ func (p *primary) beginMemory(op, mid string, night *checkpoint) (*memoryTurn, s
 }
 
 func (a *memoryTurn) index(name string) (string, error) {
+	if name == hot {
+		var index memoryIndex
+		if a.draft != nil {
+			index = factIndex(a.draft.facts, a.draft.meta.Entries, hotLimit)
+		} else {
+			v, err := a.p.view(false)
+			if err != nil {
+				return "", err
+			}
+			index = v.index
+		}
+		if !index.safe(a.p) {
+			return "", errSensitiveMemory
+		}
+		maps.Copy(a.known, index.hashes)
+		a.private = append(a.private, index.private...)
+		return index.text, nil
+	}
 	body, err := a.content(name)
 	if err != nil {
 		return "", err
@@ -78,18 +96,17 @@ func (a *memoryTurn) index(name string) (string, error) {
 	if !a.p.safe(body) {
 		return "", memoryDenied("memory contains credentials or private paths")
 	}
-	if name == hot || name == cold {
+	if name == cold {
 		facts, err := parseFacts(body)
 		if err != nil {
 			return "", err
 		}
-		for _, f := range facts {
-			a.observeFact(f)
-		}
-		body = factIndex(facts)
-	} else {
-		a.observe(body)
+		index := factIndex(facts, nil, 128<<10)
+		maps.Copy(a.known, index.hashes)
+		a.private = append(a.private, index.private...)
+		return index.text, nil
 	}
+	a.observe(body)
 	return body, nil
 }
 
@@ -176,6 +193,9 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 	if !p.available() {
 		return nil, os.ErrNotExist
 	}
+	if a.draft != nil && !a.draft.base.current(p) {
+		return nil, errConflict
+	}
 	id, _ := args["entry_id"].(string)
 	if call.Tool == "read_memory_index" {
 		if len(args) > 1 {
@@ -193,6 +213,9 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 			return nil, invalidMemory("invalid memory path")
 		}
 		body, err := a.index(name)
+		if strings.HasPrefix(name, "memory/journal/") {
+			return map[string]any{"content": body, "historical": true}, err
+		}
 		return map[string]string{"content": body}, err
 	}
 	if len(a.changes) >= protocol.MaxMemoryChanges {
@@ -212,72 +235,117 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 		if c.Hash == "" {
 			return nil, errMissing
 		}
-		if a.versions == nil {
-			m, err := p.meta()
-			if err != nil {
-				return nil, err
-			}
-			a.versions = m.Entries
-		}
-		c.Revision = max(1, a.versions[id].Revision)
 		c.Forget = args["replacement"] == nil
 		c.Body, _ = args["replacement"].(string)
 	default:
 		return nil, memoryDenied("memory tool not allowed")
 	}
-	changes := append(a.changes, c)
-	staged, m, err := p.plan(a.operation, changes, a.night)
-	if err != nil {
+	d := a.draft
+	if d == nil {
+		var err error
+		d, err = p.prepare(a.night)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if id != "" {
+		c.Revision = d.meta.Entries[id].Revision
+	}
+	if err := d.apply(p, a.operation, len(a.changes), c); err != nil {
 		return nil, err
 	}
 	if c.Forget {
 		delete(a.known, id)
-	} else if id != "" {
-		// A changed entry moves to the front; a no-op keeps its observed hash.
-		facts, err := parseFacts(staged[hot])
-		if err != nil {
-			return nil, err
-		}
-		if len(facts) > 0 && facts[0].id == id {
-			a.observeFact(facts[0])
-		}
+	} else if id != "" && d.facts[0].id == id {
+		a.observeFact(d.facts[0])
 	}
-	a.changes, a.staged, a.versions = changes, staged, m.Entries
+	a.changes = append(a.changes, c)
+	a.draft = d
 	return map[string]bool{"staged": true}, nil
 }
 
 func (a *memoryTurn) content(name string) (string, error) {
-	if body, ok := a.staged[name]; ok {
+	var body string
+	var ok bool
+	if d := a.draft; d != nil {
+		if name == cold {
+			_, body = pages(d.facts)
+			return body, nil
+		}
+		body, ok = d.files[name]
+	}
+	if !ok {
+		var err error
+		body, err = a.p.load(name)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !strings.HasPrefix(name, "memory/journal/") {
 		return body, nil
 	}
-	return a.p.load(name)
+	// A journal is historical evidence. Never offer a withdrawn or superseded
+	// outcome as a second source of a fact, including on direct file reads.
+	var m metadata
+	var deleted string
+	if d := a.draft; d != nil {
+		m, deleted = d.meta, d.deleted
+	} else {
+		v, err := a.p.view(true)
+		if err != nil {
+			return "", err
+		}
+		m, deleted = v.meta, v.deleted
+	}
+	var history strings.Builder
+	for line := range strings.Lines(body) {
+		parts := strings.SplitN(line, " | ", 3)
+		if len(parts) == 3 {
+			h := fingerprint(parts[2])
+			if strings.Contains(deleted, h) || m.superseded(h, "") {
+				continue
+			}
+		}
+		history.WriteString(line)
+	}
+	return history.String(), nil
 }
 
 func (a *memoryTurn) find(id, q string) (any, error) {
-	m, err := a.p.meta()
-	if err != nil {
-		return nil, err
+	var facts []fact
+	var m metadata
+	var hotCount int
+	if d := a.draft; d != nil {
+		facts, m = d.facts, d.meta
+		size := 0
+		for _, f := range facts {
+			size += len(f.line())
+			if size > hotLimit {
+				break
+			}
+			hotCount++
+		}
+	} else {
+		v, err := a.p.view(true)
+		if err != nil {
+			return nil, err
+		}
+		facts, m, hotCount = v.facts, v.meta, v.hotCount
 	}
 	hits := []map[string]any{}
 	q = strings.ToLower(q)
-	for _, name := range []string{hot, cold} {
-		body, err := a.content(name)
-		if err != nil {
-			return nil, err
+	for i, f := range facts {
+		if id != "" && f.id != id || id == "" && !strings.Contains(strings.ToLower(f.body), q) || !a.p.safe(f.body) {
+			continue
 		}
-		facts, err := parseFacts(body)
-		if err != nil {
-			return nil, err
+		name := hot
+		if i >= hotCount {
+			name = cold
 		}
-		for _, f := range facts {
-			if id != "" && f.id != id || id == "" && !strings.Contains(strings.ToLower(f.body), q) || !a.p.safe(f.body) {
-				continue
-			}
-			a.observeFact(f)
-			hits = append(hits, map[string]any{"path": name, "entry_id": f.id, "text": f.body, "owner_locked": m.Entries[f.id].Locked})
-			if id != "" || len(hits) >= 24 {
-				return hits, nil
-			}
+		a.observeFact(f)
+		hits = append(hits, map[string]any{"path": name, "entry_id": f.id, "text": f.body, "owner_locked": m.Entries[f.id].Locked})
+		if id != "" || len(hits) >= 24 {
+			return hits, nil
 		}
 	}
 	if id != "" {
@@ -293,7 +361,11 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 				continue
 			}
 			a.observe(line)
-			hits = append(hits, map[string]any{"path": name, "text": line})
+			hit := map[string]any{"path": name, "text": line}
+			if strings.HasPrefix(name, "memory/journal/") {
+				hit["historical"] = true
+			}
+			hits = append(hits, hit)
 			if len(hits) >= 24 {
 				return fs.SkipAll
 			}
@@ -305,7 +377,7 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	err = fs.WalkDir(a.p.root.FS(), "memory", func(name string, d fs.DirEntry, e error) error {
+	err := fs.WalkDir(a.p.root.FS(), "memory", func(name string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
