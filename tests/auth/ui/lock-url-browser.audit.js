@@ -7,6 +7,7 @@ module.exports = async (page) => {
   const out = process.env.SKIFF_QA_DIR;
   const browser = page.context().browser();
   const assertion = (value, message) => { if (!value) throw Error(message); };
+  assertion(new URL(process.env.SKIFF_QA_URL).origin===origin,"preview origin changed");
   const forbidden = /服务器接入|服务器与代理|服务器地址|代理模式|Server connection|Server & proxy|Server address|Proxy mode/;
   const results = [];
   async function screenshot(tab, file) {
@@ -25,6 +26,7 @@ module.exports = async (page) => {
     const tab=await context.newPage();
     tab.setDefaultTimeout(4500);
     tab.on("pageerror",e=>errors.push(e.message));
+    tab.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
     try {
       await context.route("**/*",route=>{
         const req=route.request(), target=new URL(req.url()), path=target.pathname;
@@ -33,10 +35,12 @@ module.exports = async (page) => {
         if(path==="/api/me")return json({subject:"fixture",user_id:"fixture"});
         if(path==="/api/v1/me/profile")return json({user_id:"fixture",...(req.method()==="PATCH"?req.postDataJSON():{})});
         if(path==="/api/v1/workspace")return json({bots:[],skills:[],nodes:[],tasks:[],workers:[],sessions:[],cursor:"1"});
+        if(path==="/push/v1/devices/register")return json({});
         if(path==="/oauth2/browser-session")return json({protocol_version:1,active:scene!=="login"});
         if(path==="/notifications/stream")return route.fulfill({contentType:"text/event-stream",body:"event: ready\ndata: {}\n\n"});
         if(path.startsWith("/api/"))return json([]);
         if(path.startsWith("/oauth2/"))return route.fulfill({status:400,json:{error:"login_required"}});
+        if(req.method()!=="GET"){errors.push(req.method()+" "+path);return route.abort();}
         return route.continue();
       });
       if(scene==="login"){
