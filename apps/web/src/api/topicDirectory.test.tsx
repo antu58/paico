@@ -137,3 +137,21 @@ it("keeps a direct topic closed when the first recent page arrives late",async()
   expect(result.tabIds).toEqual([]);
   expect(list).toHaveBeenCalledTimes(1);
 });
+
+it.each(["archive","delete"])("falls back to Main after remote %s without treating a network error as removal",async mode=>{
+  const {client,show,navigate}=await setup();
+  await show(target.session_id);
+  const refresh=async()=>act(async()=>{
+    result.invalidate(id,target.session_id);
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  vi.mocked(client.list).mockRejectedValueOnce(Error("offline"));
+  await refresh();
+  expect(navigate).not.toHaveBeenCalled();
+  vi.mocked(client.list).mockImplementation(async(_,status)=>({
+    main_session:main,has_more:false,items:status==="archived" && mode==="archive"?[{...target,topic_status:"archived"}]:[]
+  }));
+  await refresh();
+  expect(navigate).toHaveBeenCalledWith(main.session_id,id);
+  expect(result.recent.get(id)).toEqual([]);
+});

@@ -174,7 +174,7 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
     assert.equal(run([backend],name,{}).tool,backend);
     assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
   }
-  for(const [name,backend] of Object.entries({suggest_topic_split:'suggest_topic_split','topics.list':'list_topics','topics.read':'read_topic','topics.send':'send_topic'})){
+  for(const [name,backend] of Object.entries({suggest_topic_split:'suggest_topic_split','topics.list':'list_topics','topics.read':'read_topic','topics.send':'send_topic','topics.manage':'manage_topics'})){
     assert.equal(run([],name,{}).code,'CLI_INVALID_TOOL');
     assert.equal(run([backend],name,{}).tool,backend);
   }

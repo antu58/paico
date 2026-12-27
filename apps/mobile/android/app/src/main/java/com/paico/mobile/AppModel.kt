@@ -578,7 +578,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             row.copy(isMain = incoming.isMain, topicStatus = incoming.topicStatus,
                 userId = incoming.userId, title = incoming.title, closedAt = incoming.closedAt)
         } + changes.values
+        val selected = book.sessions.find { it.id == selection.conversation }
         book = book.copy(sessions = updated)
+        if (updated.any { it.archivedSince(selected) }) selectBot(selection.bot)
         if (selection.conversation.isBlank()) topics.main(selection.bot)?.let { updateSelection(Selection(it.botId, it.id)) }
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
     }
@@ -1748,7 +1750,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         val nextBook = SessionBook(projectedSessions.map { session ->
             if (liveChatStreams.entries[session.id]?.ended == false) session.copy(status = "running") else session
         })
+        val priorTopic = book.sessions.find { it.id == selection.conversation }
         if (book != nextBook) book = nextBook
+        if (sameAccount && projectedSessions.any { it.archivedSince(priorTopic) }) selectBot(selection.bot)
         topics.reconcile(removedBots)
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
         prepareCanvas()

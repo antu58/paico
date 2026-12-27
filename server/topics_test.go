@@ -114,7 +114,7 @@ func TestTopicsIngress(t *testing.T) {
 		if page["main_session"].(map[string]any)["id"] == c.Session || len(page["items"].([]any)) != 0 {
 			t.Fatal("external admission became internal")
 		}
-		for _, tool := range []string{"suggest_topic_split", "list_topics", "read_topic", "send_topic"} {
+		for _, tool := range []string{"suggest_topic_split", "list_topics", "read_topic", "send_topic", "manage_topics"} {
 			f.tool(f.sender, tool, nil, 403)
 		}
 	}
@@ -144,7 +144,7 @@ func TestTopicsIsolation(t *testing.T) {
 		c.RootOrigin = origin
 		c.External = true
 		a.calls[f.sender] = c
-		for _, tool := range []string{"suggest_topic_split", "list_topics", "read_topic", "send_topic"} {
+		for _, tool := range []string{"suggest_topic_split", "list_topics", "read_topic", "send_topic", "manage_topics"} {
 			f.tool(f.sender, tool, nil, 403)
 		}
 	}

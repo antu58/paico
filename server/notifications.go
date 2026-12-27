@@ -241,6 +241,12 @@ func (a *app) claimDeletion(ctx context.Context, t *sql.Tx, p actor, kind, key s
 			WHERE s.user_id=$1 AND s.id=$2 AND b.deleted_at IS NULL FOR UPDATE OF s`, p.UserID, key).Scan(&name, &deleting))
 		require(!deleting, 409, deletionInProgress)
 		requireNotMain(ctx, t, p.UserID, key)
+		// Reject live interaction before setting the deletion marker. Worker
+		// conflicts keep their existing asynchronous failure notification.
+		if lookupTopicBot(ctx, t, p, key) != "" {
+			row := lockedTopic(ctx, t, p, key)
+			require(!row.active && !row.Pending, 409, topicBusy)
+		}
 		must(t.QueryRowContext(ctx, `UPDATE bot_sessions SET deleting_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING deleting_at`, p.UserID, key).Scan(&deletingAt))
 	default:
 		fail(400, "unsupported retry action")
@@ -255,6 +261,9 @@ func (a *app) acceptDeletion(w http.ResponseWriter, r *http.Request, kind, key s
 	p, ctx := who(r), r.Context()
 	var op asyncOperation
 	tx(ctx, a.db, func(t *sql.Tx) {
+		if kind == "session" {
+			userLock(ctx, t, p.UserID)
+		}
 		notificationLock(ctx, t, p.UserID)
 		op = a.claimDeletion(ctx, t, p, kind, key)
 	})

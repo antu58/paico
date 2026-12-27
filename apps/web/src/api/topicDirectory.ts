@@ -50,6 +50,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     }
     // Resolve a historic link by ID. Never infer "active" from run status,
     // a matching title, or absence from the first four.
+    const missing=new Error("Topic unavailable");
     async function resolve(id:string,target:string) {
       for(const status of ["active","archived"] as const) {
         const seen=new Set<string>();
@@ -64,7 +65,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
           offset+=page.items.length;
         }
       }
-      throw Error("Topic unavailable");
+      throw missing;
     }
     function drain(){
       if(!current()||!client)return;
@@ -80,7 +81,18 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
           failures.delete(id);
           const target=view.current.selected;
           if(target && view.current.bot===id && checkSelected.delete(target) && find(target)?.is_main===false &&
-            !find(target)?.connector_kind && !recent.get(id)?.includes(target))await resolve(id,target);
+            !find(target)?.connector_kind && !recent.get(id)?.includes(target)){
+            const seq=view.current.sequence,previous=find(target)?.topic_status;
+            const item=await resolve(id,target).catch(error=>{
+              if(error!==missing)throw error;
+              rows.delete(target);
+              return undefined;
+            });
+            check(id,rev);
+            if(seq===view.current.sequence && target===view.current.selected &&
+               (!item || (previous==="active" && item.topic_status==="archived")))
+              view.current.navigate(page.main_session.session_id,id);
+          }
         }).catch(()=>{if(revision(id)===rev)failures.add(id)}).finally(()=>{
           loading.delete(id);running--;
           if(current()){render();drain();}
@@ -108,7 +120,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       },80));
     }
     function recover(){
-      for(const id of visible.keys())if(!loading.has(id))invalidate(id,view.current.selected??undefined);
+      for(const id of visible.keys())invalidate(id,view.current.selected??undefined);
       for(const id of recent.keys())if(!visible.has(id))recent.delete(id);
     }
     function synchronize(s:Session,proposal:string) {
@@ -138,7 +150,12 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         check(s.bot_id);
         const topic=await client!.change(s,status);
         check(s.bot_id);
-        remember(topic);invalidate(s.bot_id);render();
+        remember(topic);invalidate(s.bot_id);
+        if(status==="archived" && view.current.selected===s.session_id && view.current.bot===s.bot_id){
+          const main=mains.get(s.bot_id);
+          if(main)view.current.navigate(main,s.bot_id);
+        }
+        render();
       },
       async open(id,target,link){
         check(id);
@@ -234,7 +251,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     if(row.bot_id!==topic.bot_id || row.connector_kind || row.connector_id || row.external_chat_id ||
        (row.is_main!=null && row.is_main!==topic.is_main))continue;
     const newer=Date.parse(row.updated_at)>Date.parse(topic.updated_at);
-    sessions.set(id,{...row,is_main:topic.is_main,topic_status:topic.topic_status,title:newer?row.title:topic.title});
+    sessions.set(id,{...row,is_main:topic.is_main,topic_status:topic.topic_status,closed_at:topic.closed_at,title:newer?row.title:topic.title});
   }
   if(directory.resolutions.size)for(const [id,s] of sessions){
     if(s.is_main)sessions.set(id,{...s,messages:s.messages.map(m=>{
@@ -251,7 +268,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
   if(active && active.bot_id===bot && !active.is_main)open.add(active.session_id);
   for(const id of open){
     const row=sessions.get(id);
-    if(!row || row.bot_id!==bot || row.is_main || row.deleting_at)open.delete(id);
+    if(!row || row.bot_id!==bot || row.is_main || row.deleting_at || (row.topic_status==="archived" && selected!==id))open.delete(id);
   }
   const tabIds=bot && members.has(bot) ? [...open] : [];
   const main=bot && (directory.mains.get(bot) ?? mainSession(state?.sessions??[],bot)?.session_id);

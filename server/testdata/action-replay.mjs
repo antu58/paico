@@ -93,6 +93,8 @@ async function invoke(action,input={},expected=200){
   await invoke("search.workspace",{query:"Bridge"});
   await invoke("suggest_topic_split",{title:"Roadmap",context_summary:"Outline next quarter"});
   await invoke("topics.list");
+  const skipped=await invoke("topics.manage",{mode:"restore",session_ids:[missing]});
+  assert.equal(skipped.items[0].reason,"unavailable");
   await invoke("context.read",{message_id:missing},403);
   await invoke("topics.read",{session_id:missing},403);
   await invoke("topics.send",{session_id:missing,message:"hello"},403);

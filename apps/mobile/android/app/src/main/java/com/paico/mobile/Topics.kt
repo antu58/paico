@@ -119,6 +119,9 @@ internal fun Conversation.creationTarget(known: Conversation?): Conversation? {
     }
 }
 
+internal fun Conversation.archivedSince(previous: Conversation?) =
+    previous?.id == id && previous.botId == botId && previous.topicStatus == "active" && topicStatus == "archived"
+
 // Workspace summaries can omit topic_status. A stale timeline must not restore a resolved action.
 internal fun Conversation.mergeTopicState(previous: Conversation?): Conversation {
     if (previous == null || previous.botId != botId || this === previous) return this

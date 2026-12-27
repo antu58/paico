@@ -543,8 +543,14 @@ struct BotChat: View {
                 state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
             }
         }
-        .onChange(of: current != nil) { _, exists in
-            if showsConversationToolbar, selected != nil, !exists { choose(nil) }
+        .onChange(of: current?.id) { old, currentID in
+            guard let old, selected == old, currentID == nil else { return }
+            choose(state.mainSession(bot.id)?.id)
+        }
+        .onChange(of: current?.topic_status == "active" ? current?.id : nil) { archived, _ in
+            guard let archived, archived == selected, current?.archived == true,
+                  let main = state.mainSession(bot.id) else { return }
+            if let openTopic { openTopic(main.id) } else { choose(main.id) }
         }
         .task(id: "\(selected ?? "")/\(state.topics.changes[bot.id, default: 0])") {
             guard let selected else { return }

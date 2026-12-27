@@ -287,3 +287,27 @@ test('structured prefixes never substitute arguments, credentials or malformed b
     for(const c of JSON.stringify(raw))send(c);
   }
 });
+
+test('Pi discovers topics.manage and consumes mixed owner-approved results',t=>{
+  const ids=['a'.repeat(32),'b'.repeat(32)];
+  const args={mode:'archive',session_ids:ids};
+  const opts=fixture(t,`
+    const {contracts,results}=prompt;
+    if(!results.length && contracts.find_actions.includes('topics.manage'))
+      end(JSON.stringify({tool:'find_actions',args:{query:'topics.manage'}}));
+    else if(results.length===1 && results[0]['topics.manage']?.properties.session_ids)
+      end(JSON.stringify({tool:'use_action',args:{action:'topics.manage',input:${JSON.stringify(args)}}}));
+    else if(results[1]?.ok && results[1].result.items[0].status==='success' &&
+            results[1].result.items[1].reason==='device_job')end('One archived, one busy.');
+  `,['manage_topics']);
+  const reply={ok:true,result:{mode:'archive',items:[
+    {session_id:ids[0],status:'success'},{session_id:ids[1],status:'skipped',reason:'device_job'}
+  ]}};
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+JSON.stringify(reply)+'\n'});
+  assert.equal(r.status,0,r.stdout);
+  const [tool,stream,finish]=r.stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(tool.tool,'manage_topics');
+  assert.deepEqual(tool.args,args);
+  assert.equal(stream.text,'One archived, one busy.');
+  assert.equal(finish.type,'finish');
+});

@@ -399,8 +399,9 @@ class TopicsUiTest {
         history.assertIsSelected()
         tag("topic-add").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         compose.waitUntil(10_000) { model.topics.list("bot-1", archived = true)?.ids == listOf("new") }
-        tag("session-actions-new").assertIsDisplayed()
-        compose.closeChatMemberDetails("收起")
+        compose.runOnIdle { assertEquals("main-bot-1", model.selection.conversation) }
+        tag("conversation-row-new").assertIsDisplayed().performClick()
+        if (exists("member-details")) compose.closeChatMemberDetails("收起")
         await("topic-reactivate")
         tag("composer-input").assertDoesNotExist()
         shot("archived")

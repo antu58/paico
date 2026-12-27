@@ -144,6 +144,9 @@ func (a *app) closeChatSession(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		a.chatSessionBot(ctx, t, p, session)
 		requireNotMain(ctx, t, p.UserID, session)
+		if lookupTopicBot(ctx, t, p, session) != "" {
+			require(sessionCanClose(ctx, t, p.UserID, session), 409, topicBusy)
+		}
 		closeSessionTx(ctx, t, p.UserID, session)
 	})
 	jsonOut(w, http.StatusOK, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, session))

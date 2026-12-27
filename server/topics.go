@@ -14,6 +14,7 @@ const internalTopic = workbenchSession + ` AND s.connector_id IS NULL AND s.dele
  AND s.activated_at IS NOT NULL AND NOT s.attachment_only
  AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.id=s.collaboration_id AND c.origin IN ('external_im','external_webhook'))
  AND NOT EXISTS(SELECT FROM admissions a WHERE a.user_id=s.user_id AND a.session_id=s.id AND a.channel IN ('im','webhook'))`
+const topicBusy = "TOPIC_BUSY: active work or pending decision"
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
 const mainProtected = "MAIN_SESSION_FIXED: main session cannot be archived or deleted"
 const topicState = `CASE WHEN is_main THEN NULL WHEN closed_at IS NULL THEN 'active' ELSE 'archived' END AS topic_status`
@@ -94,24 +95,35 @@ func (a *app) updateTopic(w http.ResponseWriter, r *http.Request) {
 	ctx, p, key := r.Context(), who(r), safeID(r.PathValue("id"))
 	i := readInput(w, r)
 	scheduleFields(i, "status")
-	archived := archivedTopic(i.str("status"))
+	jsonOut(w, 200, a.changeTopic(ctx, p, key, archivedTopic(i.str("status")), nil))
+}
+
+func (a *app) changeTopic(ctx context.Context, p actor, key string, archived bool, guard func(*sql.Tx)) json.RawMessage {
 	var result json.RawMessage
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
+		if guard != nil {
+			guard(t)
+		}
 		bot := topicBot(ctx, t, p, key)
 		require(key != a.mainSession(ctx, t, p, bot), 409, mainProtected)
-		require(!archived || sessionCanClose(ctx, t, p.UserID, key), 409, "TOPIC_BUSY: active work or pending decision")
+		require(!archived || sessionCanClose(ctx, t, p.UserID, key), 409, topicBusy)
 		exec(ctx, t, `UPDATE bot_sessions SET closed_at=CASE WHEN $2 THEN now() END,updated_at=now() WHERE id=$1 AND (closed_at IS NOT NULL)<>$2`, key, archived)
 		result = one(ctx, t, topicSelect, p.UserID, key)
 	})
-	jsonOut(w, 200, result)
+	return result
 }
 func topicBot(ctx context.Context, q querier, p actor, key string) string {
+	bot := lookupTopicBot(ctx, q, p, key)
+	require(bot != "", 403, topicDenied)
+	return bot
+}
+
+func lookupTopicBot(ctx context.Context, q querier, p actor, key string) string {
 	var bot string
 	err := q.QueryRowContext(ctx, `SELECT s.bot_id FROM bot_sessions s WHERE `+chatSessionOwner+` AND s.id=$3 AND `+internalTopic+`
  AND EXISTS(SELECT FROM bots b WHERE b.user_id=s.user_id AND b.id=s.bot_id AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, p.UserID, p.Subject, key).Scan(&bot)
-	require(err != sql.ErrNoRows, 403, topicDenied)
-	must(err)
+	mustUnlessNoRows(err)
 	return bot
 }
 

@@ -564,12 +564,14 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       assert.equal(reads,2);
       await first.locator(".topic-more").click();
       await button(page,t("归档话题","Archive topic")).click();
-      await loc(".topic-archived").waitFor();
+      await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);
       assert.equal(await loc(".resource-preview").count(),0);
       await aborted;
-      assert.equal(await loc(".composer textarea:enabled").count(),0);
+      assert.equal(await details.getByText("Team review",{exact:true}).count(),0);
       await button(details,t("已归档","Archived")).click();
-      await first.filter({hasText:"Team review"}).waitFor();
+      await first.filter({hasText:"Team review"}).locator(".history-title").click();
+      await loc(".topic-archived").waitFor();
+      assert.equal(await loc(".composer textarea:enabled").count(),0);
       await shot("archived");
       await loc(".topic-archived button").click();
       await composer.waitFor();
@@ -597,7 +599,7 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       const received=page.waitForResponse(r=>r.url().endsWith("/topic-split"));
       await create.click();
       await loc(".topic-created").waitFor();
-      await rows.filter({hasText:"Review"}).first().click();
+      await rows.filter({has:page.getByText("Review",{exact:true})}).click();
       const current=loc(".bot-workspace");
       const selected=await current.getAttribute("data-session-id");
       assert.notEqual(selected,main.id);
@@ -606,6 +608,29 @@ async function check(platform, width, theme, lang, chrome, count=31) {
       await (await received).finished();
       await reconnect();
       assert.equal(await current.getAttribute("data-session-id"),selected);
+      // Remote owner action, no local mutation receipt. Both lists must converge.
+      const remote=topics.find(s=>s.id===selected);
+      const notify=operation=>emit("session.updated",selected,{operation,bot_id:bot});
+      const match=rows.filter({has:page.getByText(remote.title,{exact:true})});
+      const details=loc(".bot-panel:visible");
+      if(!await details.count())await button(page,t("展开派派详情","Expand Pai Details")).click();
+      await button(details,t("话题","Topics")).click();
+      await button(details,t("进行中","Active")).click();
+      const item=details.locator(".all-session-row").filter({has:page.getByText(remote.title,{exact:true})});
+      await item.waitFor();
+      remote.topic_status="archived";notify("update");
+      await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);
+      await item.waitFor({state:"hidden"});await match.waitFor({state:"hidden"});
+      await button(details,t("已归档","Archived")).click();await item.waitFor();
+      remote.topic_status="active";notify("update");
+      await item.waitFor({state:"hidden"});await match.waitFor();
+      await button(details,t("进行中","Active")).click();await item.waitFor();
+      await match.click();
+      topics.splice(topics.indexOf(remote),1);notify("delete");
+      await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);
+      await match.waitFor({state:"hidden"});await item.waitFor({state:"hidden"});
+      await reconnect();
+      assert.equal(await match.count()+await item.count(),0);
     }
     assert.deepEqual(unexpected,[]);
     console.log("PASS", name);

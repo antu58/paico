@@ -207,7 +207,13 @@ func (a *app) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 		a.acceptDeletion(w, r, "session", key)
 		return
 	}
-	a.deleteSession(ctx, p, key, nil)
+	a.deleteCheckedSession(ctx, p, key, nil, func(t *sql.Tx) {
+		if lookupTopicBot(ctx, t, p, key) != "" {
+			requireNotMain(ctx, t, p.UserID, key)
+			lockChatSession(ctx, t, p, key)
+			require(sessionCanClose(ctx, t, p.UserID, key), 409, topicBusy)
+		}
+	})
 	w.WriteHeader(204)
 }
 
@@ -218,12 +224,19 @@ func lockChatSession(ctx context.Context, q querier, p actor, key string) (activ
 }
 
 func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncOperation) {
+	a.deleteCheckedSession(ctx, p, key, op, nil)
+}
+func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op *asyncOperation, guard func(*sql.Tx)) {
 	if op == nil {
 		require(!exists(ctx, a.db, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 	}
 	var bot string
 	var endedTurn sql.NullString
 	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
+		// The connection holds the same user advisory lock through attachment cleanup and commit.
+		if guard != nil {
+			tx(ctx, conn, guard)
+		}
 		bot = a.chatSessionBot(ctx, conn, p, key)
 		validate := func(q querier) {
 			requireNotMain(ctx, q, p.UserID, key)
@@ -239,6 +252,9 @@ func (a *app) deleteSession(ctx context.Context, p actor, key string, op *asyncO
 			userLock(ctx, t, p.UserID)
 			notificationLock(ctx, t, p.UserID)
 			must(t.QueryRowContext(ctx, "SELECT active_turn_id FROM bot_sessions WHERE "+chatSessionOwner+" AND id=$3 FOR UPDATE", p.UserID, p.Subject, key).Scan(&endedTurn))
+			if guard != nil {
+				guard(t)
+			}
 			validate(t)
 			exec(ctx, t, `UPDATE connector_inbox SET state='done',body='',reply_text='',sender_id='',reply_id='' WHERE user_id=$1 AND session_id=$2`, p.UserID, key)
 			changed(ctx, t, `DELETE FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
