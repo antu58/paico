@@ -21,9 +21,8 @@ func (a *app) lookupNodes(ctx context.Context, q querier, p actor, onlineOnly, d
 				row["user_home"] = mustJSON(m.UserHome)
 			}
 		}
-		cleanNodeRow(row)
+		cleanNodeStatusAndAgents(row)
 		delete(row, "owned")
-		delete(row, "tools")
 		delete(row, "metrics")
 	})
 }
