@@ -2,18 +2,23 @@
 const {chromium, _electron} = require("playwright");
 const assert = require("node:assert/strict");
 const {join,resolve} = require("node:path");
-const {mkdirSync,mkdtempSync} = require("node:fs");
+const {mkdirSync,mkdtempSync,rmSync} = require("node:fs");
 const {createHash} = require("node:crypto");
 const out=resolve(process.env.SKIFF_QA_DIR), dist=resolve(__dirname,"../../../apps/web/dist");
 mkdirSync(out,{recursive:true});
-const profile=mkdtempSync(join(out,"profile-"));
+let profile;
 async function run(platform,restart=false,audit,hasTouch=false) {
   const errors=[];
   const electron=platform==="electron";
+  if(electron && !profile){
+    profile=mkdtempSync(join(out,"profile-"));
+    process.once("exit",()=>rmSync(profile,{recursive:true,force:true}));
+  }
   const app=electron ? await _electron.launch({executablePath:process.env.ELECTRON_PATH,
     args:[join(__dirname,"local-setup-electron.cjs"),"--user-data-dir="+profile,"--use-mock-keychain","--disable-background-networking"]})
     : await chromium.launch({channel:"chrome"});
   try {
+    if(electron)assert.equal(await app.evaluate(({app})=>app.getPath("userData")),profile);
     const page=electron ? await app.firstWindow() : await app.newPage({serviceWorkers:"block",hasTouch});
     page.setDefaultTimeout(7000);
     page.on("pageerror", e=>errors.push(e.message));
@@ -131,7 +136,10 @@ async function run(platform,restart=false,audit,hasTouch=false) {
     }
     async function help(name) {
       const trigger=page.getByRole("button",{name:/智能体使用说明|About agents/});
-      await trigger.press("Enter");
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.focus();
+      await trigger.and(page.locator(":focus")).waitFor();
+      await page.keyboard.press("Enter");
       const pop=page.locator(".agent-help-popup");
       await pop.waitFor();
       assert.match(await pop.innerText(),/运行代码|run code/);
@@ -168,8 +176,8 @@ async function run(platform,restart=false,audit,hasTouch=false) {
 module.exports=run;
 if(require.main===module)(async()=>{
   const {selectCases}=require("../../shared/browser.cjs");
-  for(const mode of selectCases(["chrome","electron","restart"],id=>id)){
-    await run(mode==="chrome"?"chrome":"electron",mode==="restart");
+  for(const mode of selectCases(["chrome","electron"],id=>id)){
+    await run(mode);
     console.log(mode,"production renderer passed");
   }
 })()

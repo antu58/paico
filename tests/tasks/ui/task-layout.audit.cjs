@@ -99,7 +99,9 @@ async function audit(page, platform, lang, theme, width, height) {
       await assertDesktopUserData(app,profile.userData);
       const page = await app.firstWindow();
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1440,900));
+      if (await page.evaluate(()=>innerWidth!==1440||innerHeight!==900)) await page.setViewportSize({width:1440,height:900});
       const [width,height] = await page.evaluate(()=>[innerWidth,innerHeight]);
+      assert.deepEqual([width,height],[1440,900]);
       await audit(page,"electron","zh",theme,width,height);
     } finally { await app?.close(); profile.cleanup(); }
   }

@@ -13,6 +13,8 @@ const workspace = require("../../../packages/protocol/testdata/host-v1/http.json
 workspace.bots[0].avatar = require("../../../server/assets/default-photos.json")["mascot:ella"];
 const out = realpathSync(process.env.SKIFF_QA_DIR);
 const phoneOnly = process.env.PAICO_PHONE_ONLY === "1";
+assert(process.env.PAICO_PHONE_ONLY === undefined || ["0","1"].includes(process.env.PAICO_PHONE_ONLY), "Invalid PAICO_PHONE_ONLY");
+assert(!phoneOnly || process.env.SKIFF_QA_CASE!=="all","conflicting PAICO_PHONE_ONLY");
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
@@ -656,7 +658,7 @@ async function check(platform, width, theme, lang, chrome, count=31) {
     ["electron",1360,"light","zh"], ["electron",1040,"dark","en"],
   ];
   const selected = selectCases(phoneOnly ? cases.filter(row=>row[1]<768) : cases,
-    row=>row.slice(0,4).join("-"), process.env.SKIFF_QA_CASE ?? (phoneOnly ? "all" : undefined));
+    row=>row.slice(0,4).join("-"));
   let chrome;
   try {
     for (const [platform,width,theme,lang,count] of selected) {

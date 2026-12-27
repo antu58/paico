@@ -14,12 +14,11 @@ const chrome = process.env.CHROME_PATH;
 const args = process.argv.slice(2);
 const all = args.length === 1 && args[0] === "--all";
 const [selected, appearance, scene] = all ? [] : args;
-assert(all || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
+assert(process.env.SKIFF_QA_TARGET === undefined, "conflicting SKIFF_QA_TARGET");
+assert(all || args.length === 3 &&
   ["chrome","mobile","electron"].includes(selected) && ["light","dark"].includes(appearance) &&
   ["chat","info","temporary-chat","device-model"].includes(scene), "Invalid session scene: use chrome dark info or --all");
-const target = selected === "mobile" ? "chrome" : selected ?? process.env.SKIFF_QA_TARGET;
-assert(target === undefined || ["chrome","electron"].includes(target));
-const targets = target ? [target] : ["chrome", "electron"];
+const targets = all ? ["chrome", "electron"] : [selected==="mobile" ? "chrome" : selected];
 
 async function verify(page, platform, width, theme, lang) {
   const prefix = [platform, width, theme, lang].join("-");

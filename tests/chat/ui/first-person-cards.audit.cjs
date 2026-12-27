@@ -168,6 +168,7 @@ async function check(page,platform,theme,lang) {
   const only=process.env.ONLY;
   const platforms=["web","narrow","electron"];
   assert(only===undefined||platforms.includes(only),"Unknown ONLY: web, narrow or electron");
+  assert(!only || process.env.SKIFF_QA_CASE!=="all","conflicting ONLY");
   const cases=[];
   for(const platform of only?[only]:platforms)
     for(const lang of ["zh","en"]) for(const theme of ["light","dark"]) cases.push([platform,lang,theme]);

@@ -6,7 +6,7 @@ const v=require("../../../packages/protocol/testdata/host-v1/http.json");
 const {events}=require("../../../packages/protocol/testdata/host-v1/sse.json");
 const catalog=["codex","claude","agy","gemini"].map(engine=>({engine,managed:true,found:false,runnable:false,status:"not_installed"}));
 const first="a".repeat(32),second="e".repeat(32);
-let profile;
+let profile, firstPid;
 
 async function audit({page,app,shot,control},scenario) {
   const web=scenario==="web", en=["ipc","web"].includes(scenario), history=scenario==="history";
@@ -68,6 +68,8 @@ async function audit({page,app,shot,control},scenario) {
       return app.getPath("userData");
     });
     if(profile)assert.equal(directory,profile);
+    if(scenario==="first")firstPid=app.process().pid;
+    if(scenario==="reopen")assert(firstPid && firstPid!==app.process().pid, "Expected a new Electron process");
     profile=directory;
   }
   const boot=()=>web?[]:app.evaluate(()=>globalThis.qa.boot);
@@ -91,7 +93,8 @@ async function audit({page,app,shot,control},scenario) {
       return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;
     })));
     if(!web)assert.equal(await page.locator(".host-action-row").count(),0);
-    await shot(scenario+"-"+name);
+    if(!["409-again","waiting","pending"].includes(name) && !(scenario==="first" && process.env.SKIFF_QA_CASE==="reopen"))
+      await shot(scenario+"-"+name);
     console.log(JSON.stringify({scenario,name,reads,requests,ipc:await boot()}));
   };
   const failed=async name=>{
@@ -181,6 +184,8 @@ async function audit({page,app,shot,control},scenario) {
   }
 }
 (async()=>{
-  for(const scenario of selectCases(["first","reopen","ipc","history","signout","web"], id=>id))
+  const selected=selectCases(["first","reopen","ipc","history","signout","web"], id=>id);
+  if(selected[0]==="reopen")selected.unshift("first");
+  for(const scenario of selected)
     await run(scenario==="web"?"chrome":"electron",false,ctx=>audit(ctx,scenario));
 })().catch(error=>{console.error(error);process.exitCode=1;});

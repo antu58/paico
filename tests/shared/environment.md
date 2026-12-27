@@ -24,10 +24,10 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 纯状态跑单测。局部视觉只选受影响的 1–2 个状态，逐张核关键图。优先无头 Chrome 和已预热的隔离进程，换用例换上下文。等界面条件，不盲等。不借用个人窗口、设备或正式登录态。
 
 - 多组合脚本按启动前给出的 `SKIFF_QA_CASE` 精确选一项，例如 `SKIFF_QA_CASE=chrome-light-zh-1440 python3 tests/run.py tests/chat/ui/chat-queue-browser.audit.cjs typing`。缺选择、拼错或零命中不通过。设备重置用 `DEVICE_CASE=chrome-light`。
-- MCP 与会话切换用“平台 主题 动作”，如 `python3 tests/run.py tests/extensions/ui/mcp-browser.audit.cjs chrome dark refresh`。只有共享外壳大改或最终发版才显式选 `--all`，上面的环境变量入口用 `all`。定点通过只代表所选项。
+- MCP 与会话切换用“平台 主题 动作”，如 `python3 tests/run.py tests/extensions/ui/mcp-browser.audit.cjs chrome dark refresh`。只有共享外壳大改或最终发版才显式选 `--all`，上面的环境变量入口用 `all`。全量不能混用旧的端或语言过滤。定点通过只代表所选项。
 - 原生用方法名点测，例如 iOS `-only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese`、Android `McpUiTest#retryEmptyLightChinese`。同一次检查不叠跑整类与其中的单例。截图命令失败时旧图不算证据。发布另按受影响端核验。
 
-- 搜索选 `SKIFF_QA_CASE=chrome-light-zh-390`，勿和旧 `SKIFF_QA_MATRIX` 混用。标题选 `SKIFF_QA_CASE=chrome-1360-light-zh`，话题单项选 `chrome-390-light-zh`，完整手机流程选 `chrome-360-light-zh`，设备帮助选 `chrome-zh-1280-light`。安装菜单选 `SKIFF_QA_CASE=chrome-zh-1280-light` 加 `--agent-menu`。模拟重启是独立入口。
+- 搜索选 `SKIFF_QA_CASE=chrome-light-zh-390`，勿和旧 `SKIFF_QA_MATRIX` 混用。标题选 `SKIFF_QA_CASE=chrome-1360-light-zh`，话题单项选 `chrome-390-light-zh`，完整手机流程选 `chrome-360-light-zh`，设备帮助选 `chrome-zh-1280-light`。安装菜单选 `SKIFF_QA_CASE=chrome-zh-1280-light` 加 `--agent-menu`。真实重开用 `SKIFF_QA_CASE=reopen` 运行 `runner-reopen.audit.cjs`，自动先做一次初启。
 
 - 只查一个表单可选 `skill-1440-900-light-zh`、`schedule-390-844-dark-en` 或 `device-390-844-light-zh`。手机触控用 `search-390-844-zh-light`，也可把首段改为 `tasks`、`account` 或 `pai`。技能详情用 `390-dark-zh`，目录用 `catalog-web-1440-light-zh`，成员用 `member-web-390-dark-en`。
 - 桌面启动和成员技能保存用根路径正式构建的本机预览，设备状态和表单用 `VITE_MODE=preview` 的 Vite 服务。运营公开页使用 `VITE_BASE_PATH=/skiff/` 成品，扩展、桌面标志用一次性夹具。

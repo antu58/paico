@@ -475,6 +475,7 @@ async function flow(page,theme,lang,prefix) {
 (async()=>{
   const surface=process.env.SKIFF_QA_SURFACE;
   assert(surface===undefined||["chrome","electron"].includes(surface),"Unknown SKIFF_QA_SURFACE");
+  assert(!surface || process.env.SKIFF_QA_CASE!=="all","conflicting SKIFF_QA_SURFACE");
   assert(process.argv.length===2||process.argv.length===3&&["running","typing","resend"].includes(process.argv[2]),"Unknown queue action");
   const cases=[];
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){

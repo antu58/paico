@@ -11,9 +11,8 @@ const { tmpdir } = require("node:os");
 const args = process.argv.slice(2);
 const all = args.length === 1 && args[0] === "--all";
 const [platform, appearance, scene] = all ? [] : args;
-const target = process.env.SKIFF_QA_TARGET ?? "both";
-assert(["chrome", "electron", "both"].includes(target));
-assert(all || args.length === 3 && process.env.SKIFF_QA_TARGET === undefined &&
+assert(process.env.SKIFF_QA_TARGET === undefined, "conflicting SKIFF_QA_TARGET");
+assert(all || args.length === 3 &&
   ["chrome", "mobile", "electron"].includes(platform) && ["light", "dark"].includes(appearance) &&
   ["retry", "add", "refresh", "toggle", "delete"].includes(scene),
   "Expected: <chrome|mobile|electron> <light|dark> <retry|add|refresh|toggle|delete> or --all");
@@ -401,9 +400,8 @@ async function electron() {
 }
 const themes = appearance ? [appearance] : ["light", "dark"];
 async function run() {
-  const selected = platform || target;
-  if (selected !== "electron") await web();
-  if (selected === "electron" || selected === "both") await electron();
+  if (platform !== "electron") await web();
+  if (all || platform === "electron") await electron();
   if (scene) console.log("PASS", platform, appearance, scene);
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

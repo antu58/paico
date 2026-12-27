@@ -186,6 +186,7 @@ async function electronMatrix(cases) {
 (async () => {
   const surface = process.env.SKIFF_QA_SURFACE;
   assert(surface===undefined || ["chrome","electron"].includes(surface), "Unknown SKIFF_QA_SURFACE");
+  assert(!surface || process.env.SKIFF_QA_CASE!=="all","conflicting SKIFF_QA_SURFACE");
   const {selectMatrix} = require("../../shared/browser.cjs");
   const targets = [["chrome",1440],["chrome",390],["electron",1280],["electron",800]];
   const cases = selectMatrix(targets.filter(([t])=>!surface || t===surface), ["light","dark"], ["zh","en"]);

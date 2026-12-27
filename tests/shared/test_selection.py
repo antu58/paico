@@ -72,7 +72,7 @@ class Selection(unittest.TestCase):
         resource = 'chat/ui/message-resource'
         reply = 'chat/ui/reply'
         empty = 'workspace/ui/empty-center-browser'
-        env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_')}
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_') and k not in ('ONLY','PAICO_PHONE_ONLY')}
         for script, args, extra, expected in (
             ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'notify'}, 'Unknown SKIFF_QA_SURFACE'),
             ('tasks/ui/task-tabs-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
@@ -80,6 +80,14 @@ class Selection(unittest.TestCase):
             ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),
             ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'typo'}, 'No matching'),
             ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'all','SKIFF_QA_CASE':'typo'}, 'conflicting'),
+            (mcp, ['--all'], {'SKIFF_QA_TARGET': 'chrome'}, 'conflicting'),
+            ('chat/ui/session-switch-browser', ['--all'], {'SKIFF_QA_TARGET': 'chrome'}, 'conflicting'),
+            ('chat/ui/first-person-cards', [], {'ONLY': 'web','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/chat-queue-browser', [], {'SKIFF_QA_SURFACE': 'chrome','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'chrome','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/topics', [], {'PAICO_PHONE_ONLY':'1','SKIFF_QA_CASE':'all'}, 'conflicting'),
+            ('chat/ui/topics', [], {'PAICO_PHONE_ONLY':'1'}, 'No matching'),
+            ('devices/ui/local-setup', [], {'SKIFF_QA_CASE':'restart'}, 'No matching'),
             (mcp, ['chrome', 'dark', ''], {}, 'Expected:'),
             (mcp, ['chrome', 'dark', 'unknown'], {}, 'Expected:'),
             (mcp, [], {'SKIFF_QA_TARGET': ''}, 'AssertionError'),
