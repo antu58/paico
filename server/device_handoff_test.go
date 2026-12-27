@@ -245,7 +245,12 @@ func TestHandoffHistoryBoundaries(t *testing.T) {
 	if strings.Count(history, "seeded welcome") != 1 || !strings.Contains(history, "visible-reply") {
 		t.Fatalf("wrong cold context: %s", history)
 	}
-	for _, bad := range []string{"different-audience", "forward", "webhook", "failed", "stopped", "only delivered", "failure projection"} {
+	for _, input := range []string{"failed", "stopped", "only delivered"} {
+		if strings.Count(history, `"content":"`+input+`"`) != 1 {
+			t.Fatal("lost sent owner input", input)
+		}
+	}
+	for _, bad := range []string{"different-audience", "forward", "webhook", "failed-reply", "stopped-reply", "failure projection"} {
 		if strings.Contains(history, bad) {
 			t.Fatal("unsafe history", bad)
 		}

@@ -2005,6 +2005,7 @@ final class PaiCoTests: XCTestCase {
                 delta["session_ids"] = ids
                 delta["sessions"] = lock.withLock { ids.compactMap { rows[$0] } }
                 return (200, MockProtocol.json(delta))
+            case "/api/v1/bots/\(HostExample.bot)/topics": return (200, HostExample.mainTopics(user: account))
             case "/api/v1/bots/\(HostExample.bot)/chat":
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
                 let id = try XCTUnwrap((fields["new_session_id"] ?? fields["session_id"]) as? String)
@@ -3887,13 +3888,13 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(app.turnIsActive(in: try XCTUnwrap(app.conversations.first { $0.id == "second" })))
         app.setDraftText("Edited while sending", sessionID: "s")
         app.setDraftText("Second", sessionID: "second")
-        let next = Task { await app.send(bot: bot, conversation: "s", message: "Queued followup", dispatch: false, agent: nil) }
+        XCTAssertNil(app.beginSend(bot: bot, conversation: "s", message: "Queued followup", dispatch: false, agent: nil))
         let other = Task { await app.send(bot: bot, conversation: "second", message: "Second", dispatch: false, agent: nil) }
         await Task.yield()
         release.signal()
         let firstSent = await first.value
         let otherSent = await other.value
-        let nextSent = await next.value
+        let nextSent = await app.send(bot: bot, conversation: "s", message: "Queued followup", dispatch: false, agent: nil)
         XCTAssertTrue(firstSent && otherSent && nextSent)
         XCTAssertEqual(lock.withLock { submitted }, ["First":"s","Queued followup":"s","Second":"second"])
         XCTAssertTrue(app.conversations.first { $0.id == "s" }?.messages.contains { $0.id == "queued" && $0.status == "queued" } == true)
@@ -4976,7 +4977,8 @@ final class PaiCoTests: XCTestCase {
                 XCTAssertNil(app.activeConversation)
                 capture("Lifecycle empty guide - " + mode)
             } else {
-                try await show(NavigationStack { BotChat(bot: bot, requestedSession: nil, startNewSession: true) }, style: style)
+                let draft = try XCTUnwrap(app.newChat(bot.id))
+                try await show(NavigationStack { BotChat(bot: bot, requestedSession: draft) }, style: style)
                 XCTAssertNotNil(app.newChatDraft(for: app.activeConversation))
                 capture("Lifecycle unused draft - " + mode)
             }
@@ -6732,9 +6734,9 @@ final class PaiCoTests: XCTestCase {
             XCTAssertNil(app.navigationRequest)
             try await Task.sleep(for: .milliseconds(900))
             let active = try XCTUnwrap(app.activeConversation)
-            let chat = try XCTUnwrap(app.newChatDraft(for: active))
-            XCTAssertEqual(chat.botID, app.workspace.bots.first { $0.name == description }?.id)
-            XCTAssertTrue(app.workspace.bots.contains { $0.name == description })
+            let member = try XCTUnwrap(app.workspace.bots.first { $0.name == description })
+            XCTAssertEqual(active, app.mainSession(member.id)?.id)
+            XCTAssertNil(app.newChatDraft(for: active))
             window.layoutIfNeeded()
             let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
             let attachment = XCTAttachment(image: image); attachment.name = "New-Pai-\(scheme)"; attachment.lifetime = .keepAlways; add(attachment)

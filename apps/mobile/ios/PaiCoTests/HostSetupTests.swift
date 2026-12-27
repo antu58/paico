@@ -390,7 +390,7 @@ extension HostSetupTests {
         @discardableResult
         func render<V: View>(_ name: String, _ view: V) async throws -> UIImage {
             window.rootViewController = UIHostingController(rootView: view.environmentObject(p)
-                .environmentObject(app).environment(\.locale, p.locale))
+                .environmentObject(app).environment(\.locale, p.locale).environment(\.scenePhase, .active))
             window.makeKeyAndVisible()
             let theme = window.overrideUserInterfaceStyle == .dark ? "dark" : "light"
             return try await screenshot(window, "778-\(p.language.rawValue)-\(theme)-\(name)")
@@ -1001,6 +1001,11 @@ extension HostSetupTests {
         let lock = NSLock()
         var retries = 0
         MockProtocol.respond = { request in
+            if request.url?.path == "/api/v1/bots/" + id + "/topics" {
+                return (200, HostExample.mainTopics(user: HostExample.account.userID))
+            }
+            if request.url?.path == "/api/v1/sessions/main/messages" { return (200, MockProtocol.json(["items": []])) }
+            if request.url?.path == "/api/v1/sessions/main/read" { return (200, Data()) }
             XCTAssertEqual(request.url?.path, "/api/v1/bots/" + id + "/retry-setup")
             return lock.withLock {
                 retries += 1

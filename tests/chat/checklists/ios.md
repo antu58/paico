@@ -24,7 +24,7 @@
 - [自动] `PaiCoTests/ModelSettingsTests/testPatchOnlyChatModelAndHostVersion` 核对旧云端缺少 managed_models 不可写，实体缺少引擎不可写，模型设置兼容旧思考字段但不回传旧键。空能力不传对应维度，派派和设备回执中的关闭与标准都按空能力确认。
 - [自动] `PaiCoTests/ModelSettingsTests/testFastIcon`、`testModelBrand` 与 `HostSetupTests/testConcreteChatModel` 验证生效来源与模型 ID 的品牌匹配。自动、默认、空值和不支持快速的模型无闪电，明确生效快速才点亮，覆盖失效时回显设备默认。
 - [实拍复核] 独立包串行运行 `PaiCoTests/HostSetupTests/testModelAppearance`、`testConcreteChatModel`，逐图核对 iPhone 与 iPad 中英深浅、窄宽长名大字。派派对话模型只显示并读出模型、思考强度、速度，保留箭头，无来源占位。实体设备默认模型摘要仅用引擎图标引导「飞天橙子 · gpt-6.3-sol · 高 · 快速」或「OpenAI · gpt-6.3-astra · 高 · 标准」，读屏补全引擎。派派空间设备默认模型从供应商名开始，首项和摘要无图标、占位或引擎读屏。窄屏可换行，思考和速度完整可读，仅快速亮黄实心闪电。
-- [自动] `PaiCoTests/PaiCoTests/testSendKeepsRichHistoryVisibleUntilFirstToken` 与 `testLocalMessageDates` 验证 48 条混排长历史发送零白屏及本地跨日时间规则。
+- [自动] `PaiCoTests/PaiCoTests/testSendKeepsRichHistoryVisibleUntilFirstToken` 与 `testLocalMessageDates` 验证 48 条混排长历史在本地发送与等待首字时不白屏及本地跨日时间规则。`testSendsAreBoundToSessionAndKeepLaterDrafts` 验证同会话在途请求不可重复提交，确认后可排队，其他会话与后写草稿独立。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testInlineInspector` 与 `testPaiDetailsHistoryNavigation` 逐图核对横屏软键盘展开后左轨可滚至完整账号按钮、旋转后草稿、键盘上方流式尾行及历史选中态，点击聊天不收起并排栏。
 - [人工必核] iPad 分屏连续拖动跨过两档宽度，放大字号，接收长回复并切后台再返回；核对会话、在读消息、焦点和草稿保留，硬件键盘与旁白可返回。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testReplyDraftLight`、`testReplyDraftDark`、`test710ResendConfirmation`、`testExecutionCardActions` 与 `test652SendFromHistoryWithKeyboard` 在 iPhone 竖屏与 iPad 横屏确认引用草稿、红叹号对齐、展开触区与软键盘下翻历史后流尾可见。

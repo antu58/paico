@@ -417,8 +417,8 @@ async function infer(executable,{args,...options},engine,prompt) {
 
 let progress, streamed, piBlocks;
 let stage='setup',exitCode,session,published;
-function publish(text){
-  if(streamed!==text)write({type:'stream',text});
+function publish(text,structured=false){
+  if(!structured&&streamed!==text)write({type:'stream',text});
   write({type:'finish',text,usage});
   published=true;
 }
@@ -520,9 +520,11 @@ async function run({executable,script,turn,memory,codex}){
     let call;
     try{call=JSON.parse(text)}catch{}
     if(!call?.tool){
-      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='owner_workbench'||call.args!==undefined||call.user_message!==undefined)||
+      const receipt=turn.input?.untrusted_receipts?.length&&typeof call?.answer==='string'&&call.answer.trim()&&
+        Array.isArray(call.reported_receipts)&&call.reported_receipts.every(id=>typeof id==='string')&&Object.keys(call).length===2;
+      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='owner_workbench'&&!receipt||call.args!==undefined||call.user_message!==undefined)||
          pi&&!call)throw new Failure('CLI_INVALID_TOOL');
-      publish(text);
+      publish(text,receipt);
       return;
     }
     if(final||!tools.includes(call.tool)&&!(pi&&call.tool==='use_action'))throw new Failure('CLI_INVALID_TOOL');

@@ -752,11 +752,12 @@ struct BotChat: View {
         let queued = Set(session.waitingQueue.map(\.id))
         let local = outbox.filter { $0.failed || !$0.explicitQueue }
         let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
-        let messages = session.messagesWithLiveReply(live ?? waiting).filter {
+        let timeline = session.messagesWithLiveReply(live ?? waiting).filter {
             !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
-        } + local.map(\.message)
-        let growing = messages.last.flatMap { $0.id == live?.id || $0.id == waiting?.id ? $0 : nil }
-        let history = messages.dropLast(growing == nil ? 0 : 1)
+        }
+        let messages = timeline + local.map(\.message)
+        let growing = timeline.last.flatMap { $0.id == live?.id || $0.id == waiting?.id ? $0 : nil }
+        let history = timeline.dropLast(growing == nil ? 0 : 1)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { !handedOff.contains($0.id) }
@@ -964,6 +965,7 @@ struct BotChat: View {
                         .scrollTargetLayout()
                     }
                     if let growing { row(growing, proxy: proxy) }
+                    ForEach(local) { row($0.message, proxy: proxy) }
                     ForEach(standalone) { worker in
                         HStack(alignment: .top, spacing: 8) {
                             MemberAvatar(bot: bot, size: 36, variant: .message)

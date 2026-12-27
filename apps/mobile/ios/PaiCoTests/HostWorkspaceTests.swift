@@ -45,6 +45,11 @@ enum HostExample {
          "host_attached": false, "host_configured": false, "host_ready": false, "all_agents_disabled": false]
     }
 
+    static func mainTopics(user: String) -> Data {
+        let main: [String: Any] = ["id": "main", "bot_id": bot, "user_id": user, "is_main": true]
+        return MockProtocol.json(["main_session": main, "items": [], "has_more": false])
+    }
+
     static func chat(_ localID: String) -> [String: Any] {
         var data = page()
         var nodes = data["nodes"] as! [[String: Any]]

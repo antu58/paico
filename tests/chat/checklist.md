@@ -8,12 +8,12 @@
 - [自动] `TestRapidImageInterrupt` 真实附件上传和连续直发，两次按轮取消，最终宿主帧保留图片摘要、A/B 顺序并排除旧回复。
 - [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、重放幂等和隐藏字段隔离。
 - [自动] `TestPiInterruptHTTP` 本地阻塞首字前与首字后请求，取消后 HTTP 断开且新轮可用。
-- [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。
+- [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。`TestHandoffHistoryBoundaries` 同会话直聊保留主人已发原文，不续传失败或中断的答复；设备交接仍只读完整问答。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。
 - [人工必核] 四端输入中文、粘贴、失焦、发送、断线后核对草稿、焦点、阅读位置，待决卡及时可见，多端租约独立。
 - [自动] `TestOutputHostBoundary`、`TestOutputRecovery`、`TestStopSessionAllScopedAndIdempotent` 用本地脚本化模型核对同轮背景数据、提交边界、失败后竞争释放与全停撤销。
 - [自动] `TestForegroundStopFencesCardAndDescendants` 停止后台协作轮时取消关联卡和设备，不暴露流式内部内容或中断片段。
-- [自动] `TestOutputReceiptWindow` 验证同窗内本会话短回执只作不可信背景，原续轮照常结算，已汇报的普通结果不另发，续轮重要结项仍提醒，失败、未覆盖、迟到和跨会话结果不误吞。
+- [自动] `TestOutputReceiptWindow` 验证仅有候选回执时允许 `answer` 与 `reported_receipts` 终帧，同窗内本会话短回执只作不可信背景，原续轮照常结算，已汇报的普通结果不另发，续轮重要结项仍提醒，失败、未覆盖、迟到和跨会话结果不误吞。
 - [自动] `TestOutputJoin` 同会话两条后台结果在主人回复后按提交顺序一次入库，回滚不消费，跨话题隔离，输入租约过期后只释放一次。
 - [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，普通话题删除仍清理附件与画布。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：七次工具后正常答复；第八次完成后仅给一次无工具契约的最终答复，携带全部结果。继续请求工具则 CLI_INVALID_TOOL，不执行第九次、不误报 CLI_INCOMPLETE。

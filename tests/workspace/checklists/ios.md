@@ -4,6 +4,8 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，须分别覆盖 iPhone 竖屏窄布局与 iPad 分栏宽布局，不可互相替代。
 
+- [自动] `HostSetupTests/testSetupPanel`、`HostSetupTests/testPaiLifecycleAppearance`、`PaiCoTests/testLifecycleNativeScreensInBothAppearances`、`PaiCoTests/testOptimisticOutboxNativeScreens` 在前台加载主会话和话题，重试不重复、显式草稿与主会话隔离，确认后本地气泡不重复。
+
 - [自动] `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 验证平板外壳、左轨选中底和图标的深浅色值，保留原有品牌强调色。
 - [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作区只左上圆角、右底贴边，各页保留自身画布。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
 - [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 逐图核对 iPad 常规高度下 1000pt 起可显示三栏，720–999pt 先收列表，低于 720pt 走单页，暂收不覆盖手动偏好，调整窗口不重复请求已加载的消息。

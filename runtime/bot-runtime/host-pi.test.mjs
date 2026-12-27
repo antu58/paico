@@ -236,6 +236,19 @@ if(engine==='pi-agent')end('first');`);
   assert.doesNotMatch(log,/PRIVATE/);
 });
 
+test('receipt answers require offered receipts and cannot contain tool data',t=>{
+  for(const offered of [false,true])for(const extra of [{},{args:{private:true}}]){
+    const answer=JSON.stringify({answer:'OK',reported_receipts:['r'],...extra});
+    const opts=fixture(t,`end(${JSON.stringify(answer)})`);
+    const frame=JSON.parse(opts.input);
+    frame.turn.origin='owner_workbench';
+    if(offered)frame.turn.input.untrusted_receipts=[{id:'r',body:'result'}];
+    const r=spawnSync(process.execPath,[adapter],{...opts,input:JSON.stringify(frame)+'\n'});
+    assert.equal(r.status,offered&&!extra.args?0:1);
+    assert.doesNotMatch(r.stdout,/private|stream/);
+  }
+});
+
 test('public prose streams before completion without exposing wrapped tools',async()=>{
   const {publicStream}=await import('./public.mjs');
   for(const prefix of ['[link](https://example.invalid)','`code`','"quoted"']){
