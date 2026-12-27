@@ -8,13 +8,10 @@ const soft = require("../soft-avatars/manifest.json");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = obj => JSON.stringify(obj, null, 2) + "\n";
 const mobile = "../../apps/mobile/";
-const platforms = [
-  [mobile + "ios/PaiCo/Resources/FlatAvatars/", mobile + "ios/PaiCo/Resources/SoftAvatars/"],
-  [mobile + "android/app/src/main/assets/flat-avatars/", mobile + "android/app/src/main/assets/soft-avatars/"],
-];
 function sync(path, data, legacy = false) {
   fs.writeFileSync((legacy ? "../soft-avatars/" : "") + path, data);
-  for (const dirs of platforms) fs.writeFileSync(dirs[+legacy] + path, data);
+  fs.writeFileSync(mobile + "ios/PaiCo/Resources/" + (legacy ? "SoftAvatars/" : "FlatAvatars/") + path, data);
+  if (!legacy) fs.writeFileSync(mobile + "android/app/src/main/assets/flat-avatars/" + path, data);
 }
 const base = fs.readFileSync("svg/00-ella.svg", "utf8");
 const ornaments = [
@@ -64,10 +61,7 @@ async function main() {
         sync(path,bytes);
         flat.files[path]={bytes:bytes.length,sha256:digest(bytes)};
         if(old) sync(size===256?old.png:old.png512,bytes,true);
-        if(size===256){
-          fs.writeFileSync("../../server/assets/flat-bot-avatars/"+a.id+".png",bytes);
-          if(old)fs.writeFileSync("../../server/assets/bot-avatars/"+a.id+".png",bytes);
-        }
+        if(size===256) fs.writeFileSync("../../server/assets/flat-bot-avatars/"+a.id+".png",bytes);
       }
     }
     sync("manifest.json",json(flat));

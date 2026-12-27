@@ -28,7 +28,12 @@ class SoftAvatarCatalogTest {
         val old = "A1:cloudlet B1:seraph D1:scallop E1:lion F1:starling G1:shroom H1:cat H2:narwhal I1:snowpuff J1:jellyfish K2:ember L2:crescent M1:cactus N1:bellflower O1:rabbit P3:octopus Q1:hamster R3:flutter S2:sproutling T1:panda"
             .split(" ").associate { "mascot:" + it.substringBefore(":") to "mascot:" + it.substringAfter(":") }
         assertEquals(old, catalog.legacy)
-        old.forEach { (id, normalized) -> assertEquals(normalized, catalog.normalize(id)) }
+        old.forEach { (id, normalized) ->
+            assertEquals(normalized, catalog.normalize(id))
+            for (large in listOf(false, true)) {
+                assertEquals(catalog.flatPath(normalized, large), catalog.flatPath(id, large))
+            }
+        }
         ids.forEach { assertEquals(it, catalog.normalize(it)) }
         listOf("", "mascot:unknown", "unrecognized").forEach { assertEquals("mascot:cloudlet", catalog.normalize(it)) }
         (ids + choices + SoftAvatarCatalog.ELLA_ID).distinct().forEach { id ->
@@ -40,12 +45,6 @@ class SoftAvatarCatalogTest {
                 assertEquals(path, side, image.height)
                 assertTrue(path, image.colorModel.hasAlpha())
                 assertEquals(path, 0, image.getRGB(0, 0) ushr 24)
-                if (id in ids) {
-                    val dir = if (large) "avatars-512" else "avatars"
-                    val compat = "soft-avatars/$dir/" + path.substringAfterLast('/')
-                    val old = requireNotNull(javaClass.classLoader!!.getResourceAsStream(compat)).use { it.readBytes() }
-                    assertArrayEquals(path, bytes, old)
-                }
                 if (!large) {
                     fun filename(data: ByteArray) = id.removePrefix("mascot:") + "-" +
                         java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) } + ".png"
@@ -59,6 +58,5 @@ class SoftAvatarCatalogTest {
         assertEquals(SoftAvatarCatalog.ELLA_ID, catalog.normalize(SoftAvatarCatalog.ELLA_ID))
         assertEquals("flat-avatars/png-256/00-ella.png", catalog.flatPath(SoftAvatarCatalog.ELLA_ID, false))
         assertEquals("Mango", catalog.name("mascot:product", english = true))
-        assertEquals(catalog.flatPath("mascot:H1", false), catalog.flatPath("mascot:cat", false))
     }
 }

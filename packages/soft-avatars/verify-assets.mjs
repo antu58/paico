@@ -4,7 +4,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
 const root = new URL('./', import.meta.url);
-const server = new URL('../../server/assets/bot-avatars/', root);
 const ios = new URL('../../apps/mobile/ios/PaiCo/Resources/SoftAvatars/', root);
 const android = new URL('../../apps/mobile/android/app/src/main/assets/soft-avatars/', root);
 const read = (path, base = root) => readFileSync(new URL(path, base));
@@ -88,9 +87,6 @@ for (const [i, avatar] of manifest.avatars.entries()) {
   const large = read(avatar.png512);
   verifyPNG(small, 256, avatar.png);
   verifyPNG(large, 512, avatar.png512);
-  const seedName = avatar.id + '.png';
-  const seed = read(seedName, server);
-  assert.equal(sha256(seed), sha256(small), seedName + ': SHA-256 mismatch');
   assert(small.length <= 262144 && large.length <= 262144, basename + ': too large');
 }
 
@@ -102,13 +98,11 @@ function exactPNGs(base) {
   exactFiles(new URL('avatars-512/', base), manifest.avatars.map(avatar => avatar.png512.split('/')[1]));
 }
 exactPNGs(root);
-// The seed directory must contain only the 24 canonical PNGs (no legacy WebP).
-exactFiles(server, manifest.avatars.map(avatar => avatar.id + '.png'));
-for (const base of [ios, android]) {
-  exactFiles(base, ['avatars', 'avatars-512', 'manifest.json', 'legacy-mapping.json']);
-  exactPNGs(base);
-  for (const path of expectedPaths) {
-    assert.equal(sha256(read(path, base)), checksums[path], new URL(path, base) + ': SHA-256 mismatch');
-  }
+exactFiles(ios, ['avatars', 'avatars-512', 'manifest.json', 'legacy-mapping.json']);
+exactPNGs(ios);
+for (const path of expectedPaths) {
+  assert.equal(sha256(read(path, ios)), checksums[path], path + ': iOS SHA-256 mismatch');
 }
-console.log('Verified 24 canonical IDs, 20 unique legacy aliases, 48 RGBA PNGs, 50 authority SHA-256 checksums, 24 identical PNG-only server seeds, 50 identical iOS assets and 50 identical Android assets.');
+exactFiles(android, ['legacy-mapping.json']);
+assert.deepEqual(read('legacy-mapping.json', android), read('legacy-mapping.json'));
+console.log('Verified 24 historical IDs, 20 aliases, 48 RGBA PNGs, iOS assets and Android alias mapping.');
