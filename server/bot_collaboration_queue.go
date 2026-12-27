@@ -410,8 +410,8 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			 AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=j.user_id AND child.parent_id IN (j.root_id,j.id)
 			 AND child.id<>j.id AND (`+pendingChild+` OR child.kind='receipt' AND child.status='failed'))`,
 				j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
-			if !visible && !blocked && j.From == "device" {
-				visible = exists(ctx, t, ownerDeviceConclusion, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
+			if !visible && !blocked && (j.From == "device" || j.From == "owner") {
+				visible = exists(ctx, t, ownerReceiptConclusion, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
 			}
 		}
 		if !visible {
@@ -469,15 +469,20 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 // Mirror settleCard's exact waiting chain. A receipt can publish only when
 // every hop returns to this same private chat and this is the last branch.
 // A standalone decision and its follow-up execution may own different tasks.
-const ownerDeviceConclusion = `WITH RECURSIVE chain AS (
- SELECT j.*` + cardBinding + ` AND j.id=$6 AND j.from_kind='device' AND ` + runningCard + `
+const ownerReceiptConclusion = `WITH RECURSIVE chain AS (
+ SELECT j.*` + cardBinding + ` AND j.id=$6 AND ` + runningCard + `
+ AND (j.from_kind='device' OR j.from_kind='owner' AND EXISTS(SELECT FROM items i
+    WHERE (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(j.user_id,j.task_id,j.task_epoch,j.to_bot_id,j.target_session_id)
+    AND i.status='done'` + closedByCard + `))
  UNION
  SELECT p.* FROM task_cards p JOIN chain c ON (p.user_id,p.id,p.root_id)=(c.user_id,c.parent_id,c.root_id)
  WHERE p.status='running' AND p.turn_id IS NULL
 )
-SELECT FROM chain root WHERE root.parent_id IS NULL AND root.reply_to_card_id=root.root_id
+SELECT FROM chain root JOIN chain leaf ON leaf.id=$6 WHERE root.parent_id IS NULL AND root.reply_to_card_id=root.root_id
  AND NOT EXISTS(SELECT FROM chain c WHERE NOT (
-    c.kind='receipt' AND c.from_kind IN ('owner','device') AND c.origin='owner_workbench' AND c.grant_ref IS NULL
+    c.kind='receipt' AND c.origin='owner_workbench' AND c.grant_ref IS NULL
+    AND (leaf.from_kind='device' AND c.from_kind IN ('owner','device')
+      OR leaf.from_kind='owner' AND (c.task_id,c.task_epoch)=(leaf.task_id,leaf.task_epoch))
     AND c.to_bot_id=$2 AND c.target_session_id=$3
     AND EXISTS(SELECT FROM task_cards src JOIN items i ON (i.user_id,i.id,i.epoch)=(src.user_id,src.task_id,src.task_epoch)
       WHERE (src.user_id,src.id,src.root_id)=(c.user_id,c.reply_to_card_id,c.root_id)

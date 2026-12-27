@@ -133,13 +133,15 @@ const scheduleRoot = ` FROM task_cards root JOIN scheduled_tasks r ON ` + curren
 const openCard = `(j.origin<>'schedule' OR EXISTS(SELECT` + scheduleRoot + ` AND i.status NOT IN ('done','canceled')))`
 const cardTurn = cardBinding + " AND " + openCard
 
+const closedByCard = ` AND EXISTS(SELECT FROM task_events e WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+ AND e.event_type='task.done' AND e.actor_kind='pai' AND e.actor_id=j.to_bot_id AND e.evidence_ref='turn:'||j.turn_id)`
+
 // Only the result of the turn that closed this occurrence can outlive tool access.
 const scheduleConclusion = `j.origin='schedule' AND ` + runningCard + ` AND j.grant_ref IS NULL
  AND EXISTS(SELECT` + scheduleRoot + ` AND i.status='done'
  AND (j.task_id,j.task_epoch,j.to_bot_id,j.target_session_id)=(root.task_id,root.task_epoch,root.to_bot_id,root.target_session_id)
  AND (i.bot_id,i.session_id)=(j.to_bot_id,j.target_session_id)
- AND EXISTS(SELECT FROM task_events e WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
- AND e.event_type='task.done' AND e.actor_kind='pai' AND e.actor_id=j.to_bot_id AND e.evidence_ref='turn:'||j.turn_id))`
+` + closedByCard + `)`
 
 func continuationSource(ctx context.Context, q querier, c callContext) (origin, kind, task string) {
 	err := q.QueryRowContext(ctx, `SELECT j.origin,CASE WHEN j.from_kind='device' THEN 'device_result' ELSE j.kind END,

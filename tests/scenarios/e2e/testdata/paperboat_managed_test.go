@@ -92,6 +92,12 @@ func paperChoice(t *testing.T, f *collaborationFixture, visual, root, code strin
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", f.origin)
 	f.fact("SELECT FROM items WHERE id=$1 AND status='needs-you'", root)
 	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+	for _, row := range api.history() {
+		body, _ := row["content"].(string)
+		if row["role"] == "assistant" && row["question_card"] == nil && strings.Contains(body, code) {
+			t.Fatal("intermediate review escaped its card")
+		}
+	}
 	var pending int
 	must(f.a.db.QueryRow("SELECT count(*) FROM notification_intents WHERE visible_session_id=$1 AND decisions ? $2", f.origin, question).Scan(&pending))
 	t.Logf("PAPERBOAT pending_intents=%d", pending)
@@ -141,7 +147,7 @@ func paperChoice(t *testing.T, f *collaborationFixture, visual, root, code strin
 	t.Logf("PAPERBOAT completion_messages=%d", visible)
 	t.Logf("PAPERBOAT completion_intents=%d", matched)
 	t.Logf("PAPERBOAT nondecision_intents=%d", notices)
-	if visible != 1 || matched != 1 {
+	if visible != 1 || matched != 1 || notices != 1 {
 		t.Error("closed task missing its unique visible reply or completion notice")
 	}
 }
