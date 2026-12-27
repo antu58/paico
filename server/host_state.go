@@ -19,6 +19,7 @@ type hostFacts struct {
 	ConfiguredAt                                          time.Time
 	Capabilities                                          hostCapabilities
 	DefaultChatModel, DefaultWorkerModel                  *protocol.ModelSelection
+	WorkerSelectionRequired                               bool
 	ManagedModels, ManagedReady                           bool
 	Agents                                                []hostAgent
 	Probes                                                []protocol.AgentProbeStatus
@@ -29,8 +30,8 @@ type hostCapabilities struct {
 }
 
 type hostAgent struct {
-	Engine, Model, Thinking    string
-	Enabled, Ready, Authorized bool
+	Engine, Name, Model, Thinking string
+	Enabled, Ready, Authorized    bool
 }
 
 type hostView struct {
@@ -57,7 +58,7 @@ func (h hostFacts) usable(a hostAgent) bool {
 			return true
 		}
 		for _, m := range p.Models {
-			if m.ID == firstConfigured(a.Model, p.DefaultModel) && (a.Thinking == "" || slices.Contains(m.SupportedThinkingLevels, a.Thinking)) {
+			if (m.Engine == "" || m.SupportsChat) && m.Matches("", firstConfigured(a.Model, p.DefaultModel), a.Thinking, "") {
 				return true
 			}
 		}
@@ -105,14 +106,11 @@ func (h hostFacts) project() hostView {
 		if !h.Capabilities.Chat || !h.usable(a) {
 			continue
 		}
-		current := v.DefaultChatEngine
-		preferred := h.DefaultWorkerEngine
-		if h.DefaultWorkerModel != nil {
-			preferred = ""
+		if v.DefaultChatEngine != nil {
+			v.DefaultChatEngine = nil
+			break
 		}
-		if current == nil || a.Engine == preferred || *current != preferred && a.Engine < *current {
-			v.DefaultChatEngine = &a.Engine
-		}
+		v.DefaultChatEngine = &a.Engine
 	}
 	v.AllAgentsDisabled = disabled && !enabled
 	v.Ready = h.Online && h.ConnectionID != "" && h.RuntimeReady && v.DefaultChatEngine != nil

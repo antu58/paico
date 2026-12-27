@@ -100,7 +100,7 @@ func TestPiHostUsage(t *testing.T) {
 
 func TestPiHostPool(t *testing.T) {
 	c, d := piFixture(t)
-	(*c.discovery.probes)[0].Models = []protocol.AgentModelCapability{{ID: "model", SupportedThinkingLevels: []string{"high"}}}
+	(*c.discovery.probes)[0].Models = []protocol.AgentModelCapability{{ID: "model", ModelOption: protocol.ModelOption{SupportsChat: true}, SupportedThinkingLevels: []string{"high"}}}
 	a := piRun(t, c, d)
 	d.MessageID = "next"
 	if a != piRun(t, c, d) {

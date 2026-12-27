@@ -132,7 +132,6 @@ func (a *app) answerWorkspaceActionHTTP(w http.ResponseWriter, r *http.Request) 
 					break
 				}
 				if enabled {
-					detachWorkerEngine(ctx, t, p.UserID, action.Node, action.Engine)
 					changed(ctx, t, "UPDATE node_agents SET enabled=false,ready=false,quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, action.Node, key)
 				}
 			default:

@@ -46,7 +46,7 @@ type hostRoster map[string]*hostSnapshot
 // One account read under userLock. Never derive a lease from SQL online alone.
 func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
- coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,n.default_chat_model,n.default_worker_model,n.managed_models,
+ coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,n.default_chat_model,n.default_worker_model,n.worker_selection_required,n.managed_models,
  coalesce((SELECT json_agg(json_build_object('engine',engine,'model',model,'thinking',thinking,'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine) FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]'),
  coalesce((SELECT json_agg(id ORDER BY id) FROM bots WHERE user_id=n.user_id AND host_node_id=n.id AND deleted_at IS NULL),'[]')
  FROM agent_nodes n WHERE n.user_id=$1 AND n.host_protocol=1`, p.UserID, p.Subject)
@@ -58,8 +58,8 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		var at sql.NullTime
 		var probes, agents, bots, chat, worker []byte
 		var supports bool
-		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.ManagedModels, &agents, &bots))
-		if chat != nil {
+		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.WorkerSelectionRequired, &h.ManagedModels, &agents, &bots))
+		if chat != nil && !h.ManagedModels {
 			must(json.Unmarshal(chat, &h.DefaultChatModel))
 		}
 		if worker != nil {
@@ -115,14 +115,6 @@ func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string
 	if h == nil {
 		return
 	}
-	// Uninstall is asynchronous. Keep the default through RPC rejection or
-	// failure. Only clear legacy engine-only defaults on confirmed removal.
-	for _, probe := range h.Probes {
-		if h.DefaultWorkerModel == nil && probe.Engine == h.DefaultWorkerEngine && probe.Managed && !probe.Found && probe.Status == "not_installed" && probe.Progress == nil {
-			exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, probe.Engine)
-			break
-		}
-	}
 	if h.Online {
 		a.reconcileDefaults(ctx, t, p, h)
 	}
@@ -169,13 +161,22 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	configured := h.TrustedCloud || h.DefaultChatModel != nil && h.DefaultWorkerModel != nil
 	row["has_configured_agent"] = mustJSON(configured)
 	row["ready_for_bots"] = mustJSON(h.readyForBots())
+	if h.WorkerSelectionRequired {
+		row["worker_selection_required"] = mustJSON(true)
+	}
 	if !configured && h.Owned {
 		row["agent_status"] = mustJSON("no_configured_agent")
 	}
 	row["default_chat_model"] = mustJSON(publicModel(h.DefaultChatModel))
 	row["default_worker_model"] = mustJSON(publicModel(h.DefaultWorkerModel))
-	row["effective_chat_model"] = mustJSON(h.effectiveModel(h.DefaultChatModel, ""))
-	row["effective_worker_model"] = mustJSON(h.effectiveModel(h.DefaultWorkerModel, ""))
+	row["effective_chat_model"] = nil
+	row["effective_worker_model"] = nil
+	if h.DefaultChatModel != nil && h.supports(*h.DefaultChatModel, true) {
+		row["effective_chat_model"] = mustJSON(h.effectiveModel(h.DefaultChatModel, ""))
+	}
+	if h.DefaultWorkerModel != nil && h.supports(*h.DefaultWorkerModel, false) {
+		row["effective_worker_model"] = mustJSON(h.effectiveModel(h.DefaultWorkerModel, ""))
+	}
 	row["model_catalog"] = mustJSON(h.catalog())
 	if h.ManagedModels {
 		row["managed_models"] = mustJSON(true)
@@ -210,14 +211,16 @@ type hostChat struct {
 	Source string `json:"source,omitempty"`
 }
 
-func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
+func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
 	if !h.RuntimeReady {
 		return c, "host_initializing"
 	}
 	c.Source = "bot"
 	if c.Engine == "" && c.Provider == "" {
 		c.Source = "host_default"
-		if h.DefaultChatModel != nil {
+		if h.ManagedModels {
+			c.Source = "platform"
+		} else if h.DefaultChatModel != nil {
 			c.ModelSelection = *h.DefaultChatModel
 		}
 	}
@@ -263,30 +266,28 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 			if c.Model == "" && c.Thinking == "" {
 				return c, "ready"
 			}
-			for _, m := range p.Models {
-				if m.Matches("", c.Model, c.Thinking, c.Speed) {
-					if m.Provider != "" {
-						c.Provider, c.Model = m.Provider, m.Model
-					}
-					return c, "ready"
+			var match *protocol.AgentModelCapability
+			for i := range p.Models {
+				m := &p.Models[i]
+				if m.ID != c.Model || m.Engine != "" && !m.SupportsChat {
+					continue
 				}
+				if match != nil {
+					return c, "model_unavailable"
+				}
+				match = m
 			}
-			return c, "model_unavailable"
+			if match == nil || !match.Matches("", c.Model, c.Thinking, c.Speed) {
+				return c, "model_unavailable"
+			}
+			if match.Provider != "" {
+				c.Provider, c.Model = match.Provider, match.Model
+			}
+			return c, "ready"
 		}
 	}
 	return c, "agent_unavailable"
 }
-func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
-	selected, s := h.choose(c)
-	if c.Provider != "" {
-		return selected, s
-	}
-	if s != "ready" && c.Engine != "" && h.DefaultChatModel != nil {
-		return h.choose(hostChat{})
-	}
-	return selected, s
-}
-
 func (r hostRoster) decorate(b map[string]any) {
 	node, _ := b["host_node_id"].(string)
 	if node == "" {
@@ -305,7 +306,7 @@ func (r hostRoster) decorate(b map[string]any) {
 		b["chat"] = c
 	}
 	b["effective_chat"] = nil
-	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && c.Provider == "" && c.Engine == "" {
+	if h != nil && !h.ManagedModels && h.DefaultChatModel != nil && c.Provider == "" && c.Engine == "" && h.supports(*h.DefaultChatModel, true) {
 		b["inherited"] = true
 		b["effective_chat_model"] = h.effectiveModel(h.DefaultChatModel, "device")
 	}
@@ -388,7 +389,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 					panic(hostError{"INVALID_INPUT", node, false})
 				}
 			}
-			if _, s := h.choose(choice); s != "ready" {
+			if _, s := h.effective(choice); s != "ready" {
 				panic(hostError{hostCode(s), node, false})
 			}
 		}

@@ -141,7 +141,10 @@ func TestHostModelSelection(t *testing.T) {
 	a.syncHosts(p)
 	sync := readAgentProbeFrame(t, ws)
 	must(ws.WriteJSON(hostEnvelope(protocol.HostState, sync, protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{{ID: bot, HostEpoch: 1, State: "ready"}}})))
-	queueEventually(t, func() bool { return a.hostBot(ctx, a.db, p, bot)["online"] == true })
+	queueEventually(t, func() bool { return a.hosts(ctx, a.db, p)["desk"].RuntimeReady })
+	if h := a.hosts(ctx, a.db, p)["desk"]; h.DefaultChatModel != nil || h.DefaultWorkerModel != nil || h.project().Ready {
+		t.Fatal("ambiguous candidates selected without the owner")
+	}
 	patch := func(body string, status int) *httptest.ResponseRecorder {
 		w := f.call(p.Subject, "PATCH", "/nodes/desk", "updateNode", body)
 		assertProbeHTTP(t, w, status, "")
@@ -330,5 +333,90 @@ func TestExplicitSourceUnavailable(t *testing.T) {
 	}
 	if got, status := h.effective(hostChat{ModelSelection: *old}); status == "ready" || got.Provider != old.Provider {
 		t.Error("silently changed bot source")
+	}
+}
+
+func TestWorkerSelectionIntent(t *testing.T) {
+	h := readyHost()
+	p := &h.Probes[0]
+	p.Models = []protocol.AgentModelCapability{{ID: "same", ModelOption: protocol.ModelOption{Provider: "one"}}}
+	p.PopulateModels()
+	if c := h.resolveDefault(nil, false); c == nil || c.Provider != "one" {
+		t.Fatal("missing unique candidate")
+	}
+	p.Models = append(p.Models, protocol.AgentModelCapability{ID: "same", ModelOption: protocol.ModelOption{Provider: "two"}})
+	p.PopulateModels()
+	if c := h.resolveDefault(nil, false); c != nil {
+		t.Errorf("ambiguous sources chose %+v", c)
+	}
+	h.RuntimeReady = true
+	p.DefaultModel = "same"
+	if _, why := (&hostSnapshot{hostFacts: h}).effective(hostChat{ModelSelection: protocol.ModelSelection{Engine: "codex", Model: "same"}}); why == "ready" {
+		t.Error("legacy chat inferred a provider from an ambiguous model ID")
+	}
+	// Explicit overrides select a complete model, never a guessed source or a permission.
+	if c, why := h.workerSelection(protocol.ModelSelection{Engine: "codex", Provider: "two", Model: "same"}); why != "" || c.Provider != "two" {
+		t.Errorf("explicit choice: %+v %s", c, why)
+	}
+	if c, _ := h.workerSelection(protocol.ModelSelection{Engine: "codex", Model: "same"}); c != nil {
+		t.Errorf("guessed source %+v", c)
+	}
+	h.DefaultWorkerEngine = "claude"
+	p.Models = p.Models[:1]
+	if c := h.resolveDefault(nil, false); c != nil {
+		t.Errorf("replaced missing Claude with %+v", c)
+	}
+	h.DefaultWorkerEngine = ""
+	h.Agents[0].Enabled = false
+	if c := h.resolveDefault(nil, false); c != nil {
+		t.Errorf("enabled disabled engine %+v", c)
+	}
+	h.Agents[0].Enabled = true
+	h.DefaultChatModel = &protocol.ModelSelection{Engine: "codex", Provider: "one", Model: "same"}
+	if c, why := (&hostSnapshot{hostFacts: h}).effective(hostChat{ModelSelection: protocol.ModelSelection{Engine: "claude"}}); why == "ready" || c.Engine != "claude" {
+		t.Errorf("missing chat override fell through to %+v", c)
+	}
+}
+
+func TestDispatchReadinessBatch(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	probes := []protocol.AgentProbeStatus{}
+	for _, engine := range []string{"codex", "claude", "gemini", "agy"} {
+		probes = append(probes, protocol.AgentProbeStatus{Engine: engine, Found: true, Available: true, Runnable: true})
+	}
+	f.connect("desk", true, nil, nil, &probes)
+	bot := id()
+	ctx := t.Context()
+	exec(ctx, f.a.db, `INSERT INTO bots(user_id,id,host_node_id,name,avatar_file_id,avatar_filename) VALUES($1,$2,'desk','Pai','file','test.png')`, f.p.UserID, bot)
+	exec(ctx, f.a.db, `UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
+	read := func(status string) {
+		t.Helper()
+		q := &readCounter{querier: f.a.db}
+		route := f.a.routeExecution(ctx, q, f.p, bot, "desk")
+		t.Logf("route with 4 engines: %d reads including locale and last device", q.reads)
+		if route.Status != status || route.Engine != "codex" {
+			t.Errorf("wrong projection: %+v", route)
+		}
+		if q.reads > 3 {
+			t.Errorf("readiness fanned out to %d reads", q.reads)
+		}
+	}
+	read("ready")
+	exec(ctx, f.a.db, `UPDATE node_agents SET auth_status='unauthenticated' WHERE user_id=$1 AND node_id='desk' AND engine='codex'`, f.p.UserID)
+	read("agent_unavailable")
+	exec(ctx, f.a.db, `UPDATE node_agents SET auth_status='authenticated' WHERE user_id=$1 AND node_id='desk' AND engine='codex'`, f.p.UserID)
+	exec(ctx, f.a.db, `UPDATE agent_nodes SET connection_id='obsolete' WHERE user_id=$1 AND id='desk'`, f.p.UserID)
+	read("agent_unavailable")
+}
+
+func TestManagedChatNeverUsesNodeDefault(t *testing.T) {
+	obsolete := protocol.ModelSelection{Provider: "former", Model: "node"}
+	h := hostSnapshot{hostFacts: hostFacts{TrustedCloud: true, ManagedModels: true, ManagedReady: true, RuntimeReady: true, DefaultChatModel: &obsolete}}
+	if got, why := h.effective(hostChat{}); why != "ready" || got.Provider != "" || got.Model != "" || got.Source != "platform" {
+		t.Errorf("used obsolete node selection: %+v %s", got, why)
+	}
+	c := hostChat{ModelSelection: protocol.ModelSelection{Provider: "owner", Model: "chosen", Thinking: "persistent"}}
+	if got, why := h.effective(c); why != "ready" || got.Provider != "owner" || got.Model != "chosen" || got.Thinking != "persistent" || got.Source != "bot" {
+		t.Errorf("lost explicit Pai setting: %+v %s", got, why)
 	}
 }

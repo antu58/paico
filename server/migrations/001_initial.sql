@@ -79,6 +79,7 @@ CREATE TABLE agent_nodes (
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
+    worker_selection_required boolean NOT NULL DEFAULT false,
     CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),
@@ -1170,15 +1171,6 @@ CREATE INDEX workers_session_status ON workers USING btree (user_id, session_id,
 
 -- Business invariants and transactionally committed events.
 
-CREATE FUNCTION clear_node_default_worker() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF TG_OP = 'DELETE' OR NEW.engine IS DISTINCT FROM OLD.engine OR NOT NEW.enabled THEN
-        UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL
-        WHERE user_id=OLD.user_id AND id=OLD.node_id AND default_worker_engine=OLD.engine;
-    END IF;
-    RETURN NULL;
-END $$;
-
 CREATE FUNCTION enqueue_attachment_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     row_data jsonb;
@@ -1388,7 +1380,6 @@ $$;
 -- Triggers.
 
 CREATE TRIGGER bot_webhook_delivery_event AFTER INSERT OR UPDATE ON bot_webhook_deliveries FOR EACH ROW EXECUTE FUNCTION enqueue_bot_webhook_event();
-CREATE TRIGGER clear_node_default_worker AFTER DELETE OR UPDATE OF engine, enabled ON node_agents FOR EACH ROW EXECUTE FUNCTION clear_node_default_worker();
 CREATE TRIGGER connector_schedule_webhook AFTER INSERT OR UPDATE ON user_notifications FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER connector_worker_webhook AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION enqueue_connector_webhook();
 CREATE TRIGGER filter_workspace_event BEFORE INSERT ON event_outbox FOR EACH ROW EXECUTE FUNCTION filter_workspace_event();

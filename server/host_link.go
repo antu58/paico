@@ -301,7 +301,7 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		if h == nil {
 			return
 		}
-		chat, status := h.choose(hostChat{})
+		chat, status := h.effective(hostChat{})
 		if status != "ready" {
 			return
 		}
@@ -342,12 +342,4 @@ func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) 
 	if exists(ctx, t, `SELECT FROM workers WHERE user_id=$1 AND node_id=$2 AND engine=$3 AND status IN ('queued','running','waiting_user')`, user, node, engine) {
 		panic(hostError{"ACTIVE_WORKERS_EXIST", node, false})
 	}
-	if key != "" {
-		detachWorkerEngine(ctx, t, user, node, engine)
-	}
-}
-
-// Detach before the disable trigger runs. The pinned model remains unavailable until the owner reselects it or restores the agent.
-func detachWorkerEngine(ctx context.Context, t *sql.Tx, user, node, engine string) {
-	exec(ctx, t, `UPDATE agent_nodes SET default_worker_engine=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3`, user, node, engine)
 }

@@ -44,6 +44,9 @@ func TestExecutionRoutePreference(t *testing.T) {
 	if n, s := selectExecutionNode(nodes, "Cloud", "mac"); s != "ready" || n.ID != "cloud" {
 		t.Fatal("explicit choice must override memory")
 	}
+	if _, s := selectExecutionNode(nodes[:1], "", "removed"); s != "select_node" {
+		t.Fatal("removed preference silently picked the only remaining device")
+	}
 	if _, s := selectExecutionNode(nodes, "", "removed"); s != "select_node" {
 		t.Fatal("removed preference must ask again")
 	}

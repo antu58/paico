@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -130,43 +129,6 @@ func agentProbeFor(ctx context.Context, q querier, user, node, engine string) (p
 	return protocol.AgentProbeStatus{}, online, supported
 }
 
-func requireAgentAvailable(ctx context.Context, q querier, user, node, engine string) {
-	p, online, supported := agentProbeFor(ctx, q, user, node, engine)
-	require(p.Found, 409, "AGENT_NOT_INSTALLED: 本机未检测到该 Agent")
-	require(online && supported && p.Available, 409, "AGENT_UNAVAILABLE: 该 Agent 暂不可用")
-}
-
-func (a *app) agentThinkingAllowed(ctx context.Context, q querier, user, node, engine, model, thinking string) bool {
-	if thinking == "" {
-		return true
-	}
-	p, _, _ := agentProbeFor(ctx, q, user, node, engine)
-	if model == "" {
-		model = p.DefaultModel
-	}
-	// The legacy editor has no source ID. Ambiguous names need a qualified choice.
-	var candidate *protocol.AgentModelCapability
-	for i := range p.Models {
-		m := &p.Models[i]
-		if m.ID != model {
-			continue
-		}
-		if candidate != nil {
-			return false
-		}
-		candidate = m
-	}
-	return candidate != nil && candidate.SupportsWorker && candidate.Matches("", model, thinking, "")
-}
-
-func (a *app) validateAgentModel(node, engine, model string) {
-	validateWorkerModel(model)
-	if model == "" {
-		return
-	}
-	require(protocol.ValidAgentModelID(model), 400, "invalid model")
-}
-
 var externalAgentNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "Agy", "zcode": "ZCode", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI", "cursor": "Cursor CLI", "kimi": "Kimi Code CLI", "pi-agent": "Pi Agent", "opencode": "OpenCode", "qwen": "Qwen Code"}
 
 func validatedNodeAlias(raw json.RawMessage) string {
@@ -232,39 +194,13 @@ func (a *app) updateNodeTx(ctx context.Context, t *sql.Tx, p actor, node string,
 	}
 	engine := configString(i, "default_worker_engine")
 	if engine == "" {
-		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND (default_worker_engine IS NOT NULL OR default_worker_model IS NOT NULL)", p.UserID, node)
+		exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL,worker_selection_required=true WHERE user_id=$1 AND id=$2 AND NOT worker_selection_required", p.UserID, node)
 		return
 	}
 	require(validAgentKind(engine), 400, "invalid default execution agent")
 	require(exists(ctx, t, `SELECT 1 FROM node_agents a JOIN agent_nodes n ON (a.user_id,a.node_id)=(n.user_id,n.id)
 		WHERE a.user_id=$1 AND a.node_id=$2 AND a.engine=$3 AND a.enabled AND n.supports_agents`, p.UserID, node, engine), 400, "default execution agent must be registered and enabled")
-	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
-}
-func (a *app) agentReady(ctx context.Context, q querier, user, node, engine string, enabled bool) bool {
-	if !enabled {
-		return false
-	}
-	a.nodesMu.Lock()
-	n := a.nodes[nodeKey(user, node)]
-	ready := n != nil && n.engines[engine]
-	a.nodesMu.Unlock()
-	if n == nil || n.expiresAt.Load() <= time.Now().UnixNano() {
-		return false
-	}
-	if n.TrustedCloud {
-		return engine == protocol.ManagedEngine && ready && exists(ctx, q, `SELECT FROM agent_nodes n
- WHERE n.user_id=$1 AND n.id=$2 AND n.connection_id=$3 AND n.online AND n.device_type='cloud' AND (n.managed_models OR EXISTS (SELECT FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.engine='managed' AND a.enabled AND a.ready))`, user, node, n.generation)
-	}
-	if !allowedEngine[engine] {
-		return false
-	}
-	// Personal device discovery is independent of the startup enable
-	// switches. Read the latest probes in the caller's transaction, fenced
-	// to the currently connected generation.
-	return exists(ctx, q, `SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND connection_id=$3
-		AND online AND supports_agents AND device_type IN ('desktop','server')
-		AND (agent_probes @> jsonb_build_array(jsonb_build_object('engine',$4::text,'found',true,'available',true))
-			OR agent_probes @> jsonb_build_array(jsonb_build_object('engine',$4::text,'found',true,'runnable',true)))`, user, node, n.generation, engine)
+	exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=$3,default_worker_model=NULL,worker_selection_required=false WHERE user_id=$1 AND id=$2 AND default_worker_engine IS DISTINCT FROM $3", p.UserID, node, engine)
 }
 
 // Device capabilities are available only to the owning human principal.
@@ -315,73 +251,78 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 		if v := i["command"]; v != nil {
 			require(string(v) == `""` || string(v) == "null", 400, "agent command is not supported")
 		}
-		if r.Method == "POST" {
-			engine := i.str("engine")
+
+		var engine, name, model, thinking string
+		var enabled bool
+		create := r.Method == "POST"
+		var err error
+		if create {
+			engine = i.str("engine")
 			require(validAgentKind(engine), 400, "invalid agent type")
-			enabled := true
-			if _, ok := i["enabled"]; ok {
-				enabled = i.yes("enabled")
-			}
-			var existing, name, model, thinking string
-			err := t.QueryRowContext(ctx, "SELECT id,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&existing, &name, &model, &thinking)
+			err = t.QueryRowContext(ctx, "SELECT id,name,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND engine=$3", p.UserID, node, engine).Scan(&key, &name, &model, &thinking)
 			if err == sql.ErrNoRows {
 				created = true
 				name = externalAgentNames[engine]
 			} else {
 				must(err)
-				key = existing
 			}
+			enabled = true
+		} else {
+			err = t.QueryRowContext(ctx, "SELECT engine,name,model,thinking,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&engine, &name, &model, &thinking, &enabled)
+			require(err != sql.ErrNoRows, 404, "agent not found")
+			must(err)
+			require(i["engine"] == nil || i.str("engine") == engine, 400, "Agent engine cannot be changed")
+		}
+		if i["name"] != nil && (!create || i.str("name") != "") {
+			name = required(i.str("name"))
+		}
+		if i["enabled"] != nil {
+			require(string(i["enabled"]) == "true" || string(i["enabled"]) == "false", 400, "invalid enabled")
+			enabled = i.yes("enabled")
 			if !enabled && !created {
 				guardAgent(ctx, t, p.UserID, node, key, engine)
 			}
-			if enabled || created {
-				requireAgentAvailable(ctx, t, p.UserID, node, engine)
+		}
+		var probes, pinned []byte
+		var generation string
+		var online bool
+		must(t.QueryRowContext(ctx, `SELECT agent_probes,default_worker_model,connection_id,online AND supports_agents
+ FROM agent_nodes WHERE user_id=$1 AND id=$2`, p.UserID, node).Scan(&probes, &pinned, &generation, &online))
+		var catalog []protocol.AgentProbeStatus
+		must(json.Unmarshal(probes, &catalog))
+		var probe protocol.AgentProbeStatus
+		for _, v := range catalog {
+			if v.Engine == engine {
+				probe = v
+				break
 			}
-			if v := i.str("name"); v != "" {
-				name = v
-			}
-			model, thinking = a.nodeAgentPreferences(ctx, t, p.UserID, node, engine, model, thinking, i)
-			if created {
-				exec(ctx, t, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready,model,thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", p.UserID, node, key, engine, name, enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
-			} else {
-				exec(ctx, t, "UPDATE node_agents SET name=$4,enabled=$5,ready=$6,model=$7,thinking=$8,quota=CASE WHEN $5 THEN quota ELSE NULL END WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, name, enabled, a.agentReady(ctx, t, p.UserID, node, engine, enabled), model, thinking)
-			}
-		} else {
-			require(exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key), 404, "agent not found")
-			var currentEngine, model, thinking string
-			must(t.QueryRowContext(ctx, "SELECT engine,model,thinking FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&currentEngine, &model, &thinking))
-			a.updateNodeAgentPreferencesTx(ctx, t, p, node, key, currentEngine, model, thinking, i)
-			for _, f := range []string{"name", "engine", "enabled"} {
-				if _, ok := i[f]; !ok {
-					continue
-				}
-				var value any = i.raw(f)
-				if f == "name" {
-					value = required(i.str(f))
-				}
-				if f == "engine" {
-					require(exists(ctx, t, "SELECT 1 FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND engine=$4", p.UserID, node, key, i.str(f)), 400, "Agent engine cannot be changed")
-					exec(ctx, t, "UPDATE node_agents SET quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3 AND engine<>$4", p.UserID, node, key, value)
-				}
-				if f == "enabled" {
-					value = i.yes(f)
-					if i.yes(f) {
-						requireAgentAvailable(ctx, t, p.UserID, node, currentEngine)
-					}
-					if !i.yes(f) {
-						guardAgent(ctx, t, p.UserID, node, key, currentEngine)
-						exec(ctx, t, "UPDATE node_agents SET quota=NULL WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key)
-					}
-				}
-				exec(ctx, t, "UPDATE node_agents SET "+f+"=$4 WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, value)
-			}
-			var engine string
-			var enabled bool
-			must(t.QueryRowContext(ctx, "SELECT engine,enabled FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key).Scan(&engine, &enabled))
-			exec(ctx, t, "UPDATE node_agents SET ready=$4 WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, a.agentReady(ctx, t, p.UserID, node, engine, enabled))
+		}
+		a.nodesMu.Lock()
+		conn := a.nodes[nodeKey(p.UserID, node)]
+		ready := online && conn != nil && conn.generation == generation && conn.expiresAt.Load() > time.Now().UnixNano() && !conn.TrustedCloud && probe.Found && (probe.Available || probe.Runnable)
+		a.nodesMu.Unlock()
+		if created || enabled && (create || i["enabled"] != nil) {
+			require(probe.Found, 409, "AGENT_NOT_INSTALLED: 本机未检测到该 Agent")
+			require(ready, 409, "AGENT_UNAVAILABLE: 该 Agent 暂不可用")
 		}
 		if i["model"] != nil || i["thinking"] != nil {
-			exec(ctx, t, `UPDATE agent_nodes n SET default_worker_model=NULL FROM node_agents a WHERE n.user_id=$1 AND n.id=$2 AND a.user_id=n.user_id AND a.node_id=n.id AND a.id=$3 AND a.engine=n.default_worker_engine AND NOT (n.default_worker_model ? 'permission')`, p.UserID, node, key)
+			var selection *protocol.ModelSelection
+			if pinned != nil {
+				must(json.Unmarshal(pinned, &selection))
+				if selection.Engine != engine {
+					selection = nil
+				}
+			}
+			model, thinking = nodeAgentPreferences(probe, model, thinking, i, selection)
+			if selection != nil {
+				exec(ctx, t, `UPDATE agent_nodes SET default_worker_model=$3 WHERE user_id=$1 AND id=$2 AND default_worker_model IS DISTINCT FROM $3::jsonb`, p.UserID, node, string(mustJSON(selection)))
+			}
+		}
+		if created {
+			exec(ctx, t, `INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready,model,thinking) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, p.UserID, node, key, engine, name, enabled, enabled && ready, model, thinking)
+		} else {
+			changed(ctx, t, `UPDATE node_agents SET name=$4,enabled=$5,ready=$6,model=$7,thinking=$8,
+ quota=CASE WHEN $5 THEN quota ELSE NULL END WHERE user_id=$1 AND node_id=$2 AND id=$3`, p.UserID, node, key, name, enabled, enabled && ready, model, thinking)
 		}
 	})
 	if exists(ctx, a.db, "SELECT FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3 AND engine='pi-agent'", p.UserID, node, key) {
@@ -396,16 +337,6 @@ func (a *app) nodeAgents(w http.ResponseWriter, r *http.Request) {
 		status = 201
 	}
 	jsonOut(w, status, cleanTelemetryRow(one(ctx, a.db, "SELECT * FROM node_agents WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key), clean))
-}
-
-// Caller holds account lock and cloud projection gate when required.
-func (a *app) updateNodeAgentPreferencesTx(ctx context.Context, t *sql.Tx, p actor, node, key, currentEngine, model, thinking string, i input) {
-	_, modelChanged := i["model"]
-	_, thinkingChanged := i["thinking"]
-	if modelChanged || thinkingChanged {
-		model, thinking = a.nodeAgentPreferences(ctx, t, p.UserID, node, currentEngine, model, thinking, i)
-		exec(ctx, t, "UPDATE node_agents SET model=$4,thinking=$5 WHERE user_id=$1 AND node_id=$2 AND id=$3", p.UserID, node, key, model, thinking)
-	}
 }
 
 // Only explicit ready probes from paired personal hardware qualify. A user's
@@ -424,33 +355,56 @@ func registerReadyAgents(ctx context.Context, t *sql.Tx, user, node string, read
 	}
 }
 
-func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, engine, model, thinking string, i input) (string, string) {
-	model, thinking = normalizeNodePreference(ctx, q, user, node, engine, model, thinking)
-	_, modelChanged := i["model"]
-	_, thinkingChanged := i["thinking"]
-	if modelChanged {
-		model = configString(i, "model")
-		a.validateAgentModel(node, engine, model)
-		if !thinkingChanged {
-			if family, level := normalizeNodePreference(ctx, q, user, node, engine, model, ""); family != model {
-				model, thinking = family, level
+// Legacy editors send a CLI model ID. Match exactly one advertised model
+// and retain the account, speed and permission selected on a newer client.
+func nodeAgentPreferences(probe protocol.AgentProbeStatus, model, thinking string, i input, pinned *protocol.ModelSelection) (string, string) {
+	model, thinking = protocol.NormalizeAgyPreference(probe, model, thinking)
+	if pinned != nil {
+		thinking = pinned.Thinking
+		model = ""
+		for _, m := range probe.Models {
+			if m.Provider == pinned.Provider && m.Model == pinned.Model {
+				model = m.ID
+				break
 			}
 		}
+		require(model != "" || i["model"] != nil, 400, "MODEL_UNAVAILABLE: select an available model")
 	}
-	if thinkingChanged {
+	if i["model"] != nil {
+		raw := configString(i, "model")
+		require(raw == "" || protocol.ValidAgentModelID(raw), 400, "invalid model")
+		var level string
+		model, level = protocol.NormalizeAgyPreference(probe, raw, "")
+		if level != "" {
+			thinking = level
+		}
+	}
+	if i["thinking"] != nil {
 		thinking = configString(i, "thinking")
 		validateThinking(thinking)
 	}
-	model, thinking = normalizeNodePreference(ctx, q, user, node, engine, model, thinking)
-	if modelChanged && node == "cloud" && model != "" {
-		probe, _, _ := agentProbeFor(ctx, q, user, node, engine)
-		require(slices.ContainsFunc(probe.Models, func(cap protocol.AgentModelCapability) bool { return cap.ID == model }), 400, "model is not available on this cloud agent")
+	if len(probe.Models) == 0 && pinned == nil && thinking == "" {
+		return model, thinking
 	}
-	if thinkingChanged || modelChanged {
-		require(a.agentThinkingAllowed(ctx, q, user, node, engine, model, thinking), 400, "THINKING_UNSUPPORTED: select a level supported by this model")
+	id := firstConfigured(model, probe.DefaultModel)
+	var match *protocol.AgentModelCapability
+	for idx := range probe.Models {
+		m := &probe.Models[idx]
+		if m.ID != id || !m.SupportsWorker || pinned != nil && m.Provider != pinned.Provider {
+			continue
+		}
+		require(match == nil, 400, "MODEL_UNAVAILABLE: select a model and provider")
+		match = m
+	}
+	require(match != nil, 400, "MODEL_UNAVAILABLE: select a model advertised by this agent")
+	require(match.Matches("", id, thinking, ""), 400, "THINKING_UNSUPPORTED: select a level supported by this model")
+	if pinned != nil {
+		require(match.SupportsSpeed(pinned.Speed), 400, "SPEED_UNSUPPORTED: select a supported speed")
+		pinned.Model, pinned.Thinking = match.Model, thinking
 	}
 	return model, thinking
 }
+
 func validAgentKind(kind string) bool {
 	return allowedEngine[kind]
 }

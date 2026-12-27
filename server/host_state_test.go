@@ -97,17 +97,21 @@ func TestHostDefaultAndRevision(t *testing.T) {
 	check := func(engine string) string {
 		t.Helper()
 		v := h.project()
-		if v.DefaultChatEngine == nil || *v.DefaultChatEngine != engine || strings.Contains(v.Revision, h.ConnectionID) {
+		var selected string
+		if v.DefaultChatEngine != nil {
+			selected = *v.DefaultChatEngine
+		}
+		if selected != engine || v.Ready != (engine != "") || strings.Contains(v.Revision, h.ConnectionID) {
 			t.Fatal(v)
 		}
 		return v.Revision
 	}
-	rev := check("agy")
-	if check("agy") != rev {
+	rev := check("")
+	if check("") != rev {
 		t.Fatal("pure refresh changed revision")
 	}
 	h.DefaultWorkerEngine = "codex"
-	if check("codex") == rev {
+	if check("") == rev {
 		t.Fatal("unchanged default revision")
 	}
 	h.Agents[0].Enabled = false

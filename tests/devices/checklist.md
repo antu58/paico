@@ -77,3 +77,6 @@
 
 - [自动] `TestServerSessionProcess` 用回环身份与节点服务验证首次登录、重启、续期轮换、换包后同一账号和节点恢复、并发排他、暂时断网、撤销、登出及重置。输出不含验证码或票据。
 - [自动] `TestServerSessionFiles` 验证服务账号独占目录、文件类型、权限、属主、链接、损坏、中断及原子替换失败。
+
+- [自动] `TestWorkerEnginePriority`、`TestExecutionRoutePreference`、`TestWorkerSelectionIntent`、`TestNodeAgentWorkerDefaults` 覆盖未选、手动清空、唯一与多个候选、失效重连、旧卡变更、明确重选后的回执。`TestDispatchReadinessBatch` 对照多引擎的 SQL 次数，旧连接或未经授权的引擎不入选。
+- [自动] `TestManagedChatNeverUsesNodeDefault` 校验托管对话只取派派覆盖和平台默认，忽略存量节点偏好。个人设备与无头服务器仍可使用设备默认。

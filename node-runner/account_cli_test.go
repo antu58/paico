@@ -125,8 +125,13 @@ else
 fi`
 			c, j, _ := localFixture(t, engine, script)
 			j.Model = "chosen"
-			j.Thinking = "high"
 			conn, frames := workerSocket(t)
+			unsupported := j
+			unsupported.Thinking = "high"
+			runJob(t.Context(), c, &cache{}, conn, unsupported)
+			if failed := requireFrame(t, frames, protocol.WorkerResult, j.ID); failed.Failure == nil || failed.Failure.Code != "model_unavailable" {
+				t.Fatal("accepted effort without an adapter flag")
+			}
 			q := runJob(t.Context(), c, &cache{}, conn, j)
 			requireFrame(t, frames, protocol.WorkerRunning, j.ID)
 			if q == nil || q.SessionRef != ref {

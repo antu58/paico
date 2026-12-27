@@ -856,6 +856,7 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 
 type dispatchOrigin struct {
 	Session, Turn, Activity string
+	expected                *executionRoute
 	historyAudience         string
 	replayed                *bool
 }
@@ -886,9 +887,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	defer logWorkerFailure("worker_dispatch", job.ID, started)
 	// Long task text is allowed within a bounded payload.
 	require(i["delivery_mode"] == nil && i["lease_id"] == nil && i["permission"] == nil, 400, "unsupported delivery option")
-	job.Task = i.raw("task")
-	require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
-	title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
 	refs := secretReferences(i)
 	if len(refs) > 0 {
 		require(permission == "full" || pass.internal && call.RootOrigin == originOwner, 403, "owner approval required to use secrets")
@@ -896,7 +894,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	}
 	var node *nodeConn
 	receipt := toolIntent(ctx)
-	replayed := false
+	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if issued {
@@ -914,23 +912,43 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			replayed = true
 			return
 		}
-		sourceSession := ""
+		var origin dispatchOrigin
 		if len(origins) > 0 {
-			sourceSession = origins[0].Session
+			origin = origins[0]
 		}
-		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
-		call.checkIngressTarget(job.TaskID)
-		route := a.routeWorker(ctx, t, p, bot, i.str("node_id"), workerOverride(i))
+		sourceSession := origin.Session
+		explicit := i.str("node_id")
+		job.Task = i.raw("task")
+		if origin.Activity != "" {
+			var proposal executionState
+			lockProposal(ctx, t, p.UserID, sourceSession, "execution-route", i, &proposal)
+			job.Task = proposal.Task
+			origin.expected = &proposal.Route
+			explicit = firstConfigured(explicit, proposal.Route.NodeID)
+			require(explicit != "", 400, "select a device")
+		}
+		route := a.routeWorker(ctx, t, p, bot, explicit, workerOverride(i))
+		if origin.expected != nil {
+			expected := origin.expected.selection(explicit)
+			if route.Status != "ready" || expected == nil || !sameModel(expected, route.selection(explicit)) {
+				if origin.Activity != "" {
+					settleDecision(ctx, t, p.UserID, sourceSession, origin.Activity, "expired", nil)
+				}
+				stale = true
+				return
+			}
+		}
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
+		require(strings.TrimSpace(job.Task) != "" && len(job.Task) <= protocol.MaxHostFrameBytes && !strings.ContainsRune(job.Task, 0), 400, "invalid task")
+		title, description := a.taskCardText(firstConfigured(i.str("title"), i.str("task_title")), i.str("task_description"), job.Task)
+		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
+		call.checkIngressTarget(job.TaskID)
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
 		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
-		a.nodesMu.Lock()
-		node = a.nodes[nodeKey(p.UserID, job.NodeID)]
-		a.nodesMu.Unlock()
-		require(node != nil, 409, "device offline")
+		node = route.conn
 		job.NativeExecution = node.nativeExecution
 		job.Permission = route.Permission
 		require(job.Permission == "" || node.workerPermissions, 409, "update the device for native permissions")
@@ -942,7 +960,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		var sessionID, messageID any
 		if len(origins) > 0 {
-			origin := origins[0]
 			message := id()
 			// Publish the initiating message before the Worker can run. The
 			// worker/session association and pending-state change commit together.
@@ -950,7 +967,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
 				a.sealDispatchPrefix(ctx, t, p.UserID, origin.Session, origin.Turn)
 			} else {
-				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"))
+				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND (active_turn_id=$4 OR ($6 AND active_turn_id IS NULL)) AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"), origin.Activity != "")
 				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)
 				if origin.Activity != "" {
 					settleDecision(ctx, t, p.UserID, origin.Session, origin.Activity, "confirmed", nil)
@@ -1034,6 +1051,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
 	})
+	if stale {
+		fail(409, "ROUTE_CHANGED: "+localized(userLanguage(ctx, a.db, p.UserID), "设备或执行配置已变化，请重新选择后发起。", "Device or execution settings changed. Choose again and resubmit."))
+	}
 	if len(origins) == 1 {
 		o := origins[0]
 		if o.replayed != nil {

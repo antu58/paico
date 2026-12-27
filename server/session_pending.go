@@ -115,9 +115,9 @@ func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity str
 	var standalone bool
 	must(t.QueryRowContext(ctx, `SELECT d.task_id,d.payload_json#>>'{card,kind}',coalesce(`+publicCardStatus+`,'needs-you'),coalesce(d.payload_json#>>'{card,decision_only}'='true',false)
 	 FROM decisions d WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3`, user, session, activity).Scan(&task, &kind, &status, &standalone))
-	// Only a decision-owned task may close here. A dispatched execution or
-	// replacement route retains its task; a parent task is never auto-closed.
-	closeTask := standalone && status != "needs-you" && (kind != "execution-route" || status == "canceled")
+	// A confirmed dispatch keeps its task. Expired and canceled cards may
+	// close only their own decision-only task, never the parent.
+	closeTask := standalone && status != "needs-you" && !(kind == "execution-route" && status == "confirmed")
 	if closeTask {
 		outcome := "canceled"
 		if status == "confirmed" || status == "allowed" {

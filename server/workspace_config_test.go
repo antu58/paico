@@ -342,7 +342,7 @@ func TestWorkspaceDeviceSessionControls(t *testing.T) {
 	exec(f.ctx, db, "UPDATE workers SET status='succeeded' WHERE id=$1", worker)
 	workspaceHTTP(t, f, f.a.answerWorkspaceActionHTTP, "POST", f.origin, "", decisionInput(f.a.db, f.origin, confirm), 200)
 	f.fact("SELECT 1 FROM node_agents WHERE id=$1 AND NOT enabled AND NOT ready", codex)
-	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND default_worker_engine IS NULL", p.UserID)
+	f.fact("SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id='desk' AND default_worker_engine='codex'", p.UserID)
 	f.nextWorkspaceTurn()
 	exec(f.ctx, db, "UPDATE bot_sessions SET close_after_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 	f.fact("SELECT 1 FROM bot_sessions WHERE id=$1 AND closed_at IS NULL AND close_after_turn_id=$2", f.origin, f.turn)
