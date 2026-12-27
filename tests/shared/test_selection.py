@@ -75,6 +75,9 @@ class Selection(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith('SKIFF_QA_') and k not in ('ONLY','PAICO_PHONE_ONLY')}
         for script, args, extra, expected in (
             ('tasks/ui/running-bookmark-browser', [], {'SKIFF_QA_SURFACE':'notify'}, 'Unknown SKIFF_QA_SURFACE'),
+            ('operations/ui/operations-entry-browser', [], {'SKIFF_QA_CASE':'admin'}, 'No matching'),
+            ('operations/ui/operations-forms-browser', [], {}, 'No matching'),
+            ('operations/ui/quota-group-browser', [], {'SKIFF_QA_CASE':'transfer-web-390-dark-en'}, 'No matching'),
             ('tasks/ui/task-tabs-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
             ('tasks/ui/task-layout', [], {}, 'No matching'),
             ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),

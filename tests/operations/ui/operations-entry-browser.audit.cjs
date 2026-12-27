@@ -1,6 +1,6 @@
 // Real Chrome regression with an isolated, mocked Identity + Skiff origin.
 // Build: VITE_MODE=remote VITE_API_BASE=/ VITE_BASE_PATH=/skiff/ VITE_OIDC_CLIENT_ID=skiff-client npm --prefix apps/web run build
-// NODE_PATH=<Playwright node_modules> python3 tests/run.py ui/operations/operations-entry-browser.audit.cjs
+// SKIFF_QA_CASE=admin-1440-light-zh python3 tests/run.py tests/operations/ui/operations-entry-browser.audit.cjs
 const assert = require("node:assert/strict");
 const { mkdirSync, readFileSync } = require("node:fs");
 const { extname, join, resolve } = require("node:path");
@@ -66,8 +66,11 @@ async function audit(browser, theme, lang, width, admin) {
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     page.setDefaultTimeout(8_000);
     if (width < 768) await page.getByRole("navigation",{name:lang==="zh"?"手机导航":"Mobile navigation"}).getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
-    else await page.getByRole("button",{name:"用户菜单"}).click();
-    await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
+    else {
+      await page.locator(".account-button").click();
+      await page.locator(".account-options").getByRole("button",{name:lang==="zh"?"设置":"Settings",exact:true}).click();
+    }
+    await page.locator(width<768?".profile-page":".settings-dialog").locator(".profile-identity").click();
     const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
     await dialog.locator(".profile-nickname").waitFor();
     const link = dialog.getByRole("link",{name:lang==="zh"?"管理后台":"Operations"});
@@ -76,7 +79,7 @@ async function audit(browser, theme, lang, width, admin) {
     assert.ok(await page.locator('[data-auth-state="signed-in"]').count());
     if (width >= 768) {
       await dialog.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
-      const metrics = await dialog.locator(".account-center-content").evaluate(panel => {
+      const metrics = await dialog.locator(".rail-detail").evaluate(panel => {
         const button = panel.querySelector(".account-delete-row button");
         const css = getComputedStyle(button);
         const row = panel.querySelector(".account-delete-row").getBoundingClientRect();
@@ -119,13 +122,10 @@ async function audit(browser, theme, lang, width, admin) {
 }
 
 (async()=>{
+  const {selectMatrix}=require("../../shared/browser.cjs");
+  const cases=selectMatrix([["admin",1440],["admin",1280],["admin",390],["user",1440],["user",1280]],["light","dark"],["zh","en"]);
   const browser=await chromium.launch({channel:"chrome",headless:true});
   try {
-    for (const theme of ["light","dark"])
-      for (const lang of ["zh","en"])
-        for (const width of [1440,1280,390]) {
-          await audit(browser,theme,lang,width,true);
-          if(width >= 768) await audit(browser,theme,lang,width,false);
-        }
+    for (const [role,width,theme,lang] of cases) await audit(browser,theme,lang,width,role==="admin");
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
