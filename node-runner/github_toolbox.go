@@ -6,32 +6,39 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/antu58/paico/packages/githubtool"
 	"github.com/antu58/paico/packages/protocol"
 )
 
-func (d *agentDiscovery) canManageGithub() bool { return d.box != nil && supportedPlatform() }
-
-func (d *agentDiscovery) githubPath() string {
+func (d *agentDiscovery) GitHubCLI() githubtool.CLI {
+	path := "gh"
 	if d.box != nil {
 		if e, ok := d.box.resolve("github"); ok {
-			return e.Executable
+			path = e.Executable
 		}
 	}
-	return "gh"
+	return githubtool.CLI{Path: path, Manageable: d.box != nil && supportedPlatform(), Configure: func(cmd *exec.Cmd) {
+		configureProcess(cmd)
+		cmd.Env = processProxyEnv()
+	}}
+}
+
+func (d *agentDiscovery) scanTools(ctx context.Context, localOnly bool) []protocol.DeviceTool {
+	return d.tools.Scan(ctx, d, localOnly)
 }
 
 // Adopt existing installations. Removing one must never delete a system
 // binary or let its next PATH discovery silently re-enable the integration.
-func (d *agentDiscovery) discoverGithub(ctx context.Context, localOnly bool) protocol.DeviceTool {
+func (d *agentDiscovery) DiscoverGitHub(ctx context.Context, localOnly bool) protocol.DeviceTool {
 	if d.box != nil {
 		if _, err := os.Lstat(filepath.Join(d.box.root, "github.disabled")); !os.IsNotExist(err) {
-			return protocol.DeviceTool{ID: "github", Manageable: d.canManageGithub()}
+			return protocol.DeviceTool{ID: "github", Manageable: supportedPlatform()}
 		}
 	}
-	return d.scanGithub(ctx, localOnly)
+	return d.GitHubCLI().Scan(ctx, localOnly)
 }
 
-func (d *agentDiscovery) setGithub(ctx context.Context, enable bool) error {
+func (d *agentDiscovery) SetGitHub(ctx context.Context, enable bool) error {
 	b := d.box
 	if !b.safePath("github") {
 		return errPackage
@@ -53,7 +60,7 @@ func (d *agentDiscovery) setGithub(ctx context.Context, enable bool) error {
 		}
 		return f.Close()
 	}
-	if _, err := exec.LookPath(d.githubPath()); err != nil {
+	if _, err := exec.LookPath(d.GitHubCLI().Path); err != nil {
 		if err := b.install(ctx, "github", "install", func(int64, int64) {}); err != nil {
 			return err
 		}

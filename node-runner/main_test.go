@@ -159,7 +159,7 @@ func TestAgentProxyEnvironment(t *testing.T) {
 	t.Setenv("all_proxy", " \t")
 	t.Setenv("SKIFF_TOKEN", "fixture-not-for-agents")
 	env := safeEnv()
-	for _, e := range [][]string{env, localProcessEnv(env), toolCommand(t.Context(), "gh").Env} {
+	for _, e := range [][]string{env, localProcessEnv(env), (&agentDiscovery{}).GitHubCLI().Command(t.Context(), "gh").Env} {
 		for _, entry := range e {
 			if strings.HasPrefix(entry, "all_proxy=") || strings.HasPrefix(entry, "ALL_PROXY=") {
 				t.Fatal("blank or invalid proxy passed to CLI")

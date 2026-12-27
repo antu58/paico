@@ -289,7 +289,9 @@ func TestDesktopToolboxCatalog(t *testing.T) {
 
 func TestCatalogHeartbeat(t *testing.T) {
 	conn, frames := workerSocket(t)
-	d := &agentDiscovery{tools: []protocol.DeviceTool{{ID: "github", Manageable: true}}}
+	t.Setenv("PATH", t.TempDir())
+	d := &agentDiscovery{}
+	d.scanTools(t.Context(), true)
 	conn.discovery = d
 	var revision string
 	send := func(want bool) {

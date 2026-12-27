@@ -1,4 +1,5 @@
-package main
+// Package githubtool implements the GitHub device flow. Hosts own installation and process policy.
+package githubtool
 
 import (
 	"context"
@@ -10,10 +11,24 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
+
+type CLI struct {
+	Path       string
+	Manageable bool
+	Configure  func(*exec.Cmd)
+}
+
+// A device decides which installation is visible and how it can be changed.
+type Device interface {
+	GitHubCLI() CLI
+	DiscoverGitHub(context.Context, bool) protocol.DeviceTool
+	SetGitHub(context.Context, bool) error
+}
 
 var (
 	ghVersion = regexp.MustCompile(`gh version (\d+\.\d+\.\d+)\b`)
@@ -24,11 +39,10 @@ var (
 
 // Never forward token overrides, debug flags, injected git config, command
 // strings or browser preferences from the process running the node.
-func toolCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+func (cli CLI) Command(ctx context.Context, exe string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, args...)
-	configureProcess(cmd)
+	cli.Configure(cmd)
 	cmd.WaitDelay = time.Second
-	cmd.Env = processProxyEnv()
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "PATH", "TMP", "TEMP", "TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL"} {
 		if v, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+v)
@@ -52,9 +66,9 @@ func (o *toolOutput) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
-func toolRead(ctx context.Context, exe string, args ...string) (string, bool) {
+func (cli CLI) read(ctx context.Context, exe string, args ...string) (string, bool) {
 	var out toolOutput
-	cmd := toolCommand(ctx, exe, args...)
+	cmd := cli.Command(ctx, exe, args...)
 	cmd.Stdout = &out
 	// Legacy gh writes its masked status to stderr. The --jq projection is
 	// stdout-only; discard all other diagnostics.
@@ -69,9 +83,9 @@ func toolRead(ctx context.Context, exe string, args ...string) (string, bool) {
 
 // Never inspect hosts.yml, the keychain, SSH files or credentials. Prefer
 // gh's active account; Git's public name alone cannot establish a login.
-func (d *agentDiscovery) scanGithub(ctx context.Context, localOnly bool) protocol.DeviceTool {
-	tool := protocol.DeviceTool{ID: "github", Manageable: d.canManageGithub()}
-	gh, err := exec.LookPath(d.githubPath())
+func (cli CLI) Scan(ctx context.Context, localOnly bool) protocol.DeviceTool {
+	tool := protocol.DeviceTool{ID: "github", Manageable: cli.Manageable}
+	gh, err := exec.LookPath(cli.Path)
 	if err != nil || !filepath.IsAbs(gh) {
 		return tool
 	}
@@ -79,7 +93,7 @@ func (d *agentDiscovery) scanGithub(ctx context.Context, localOnly bool) protoco
 	if localOnly {
 		return tool
 	}
-	if version, ok := toolRead(ctx, gh, "--version"); ok {
+	if version, ok := cli.read(ctx, gh, "--version"); ok {
 		if m := ghVersion.FindStringSubmatch(version); m != nil {
 			tool.Version = m[1]
 		}
@@ -91,7 +105,7 @@ func (d *agentDiscovery) scanGithub(ctx context.Context, localOnly bool) protoco
 	if ghAtLeast(tool.Version, 60) && len(args) == 4 {
 		args = append(args, "--active")
 	}
-	status, ok := toolRead(ctx, gh, args...)
+	status, ok := cli.read(ctx, gh, args...)
 	if !ok || status == "" {
 		return tool
 	}
@@ -103,7 +117,7 @@ func (d *agentDiscovery) scanGithub(ctx context.Context, localOnly bool) protoco
 		if !strings.Contains(status, "Logged in to github.com") {
 			return tool
 		}
-		label, _ = toolRead(ctx, "git", "config", "--global", "--get", "user.name")
+		label, _ = cli.read(ctx, "git", "config", "--global", "--get", "user.name")
 		source = "git"
 	}
 	if protocol.ValidGitHubAccount(label) {
@@ -120,20 +134,34 @@ func ghAtLeast(version string, minMinor int) bool {
 	return major > 2 || major == 2 && minor >= minMinor
 }
 
-func (d *agentDiscovery) scanTools(ctx context.Context, localOnly bool) []protocol.DeviceTool {
+// A slow probe cannot overwrite a newer explicit scan or publish a stale login.
+type Catalog struct {
+	mu             sync.Mutex
+	tools          []protocol.DeviceTool
+	status         string
+	seq, published uint64
+}
+
+func (d *Catalog) Latest() []protocol.DeviceTool {
 	d.mu.Lock()
-	d.toolSeq++
-	seq := d.toolSeq
+	defer d.mu.Unlock()
+	return d.tools
+}
+
+func (d *Catalog) Scan(ctx context.Context, device Device, localOnly bool) []protocol.DeviceTool {
+	d.mu.Lock()
+	d.seq++
+	seq := d.seq
 	d.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	t := d.discoverGithub(ctx, localOnly)
+	t := device.DiscoverGitHub(ctx, localOnly)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if seq > d.toolPublished && ctx.Err() == nil {
-		d.toolPublished = seq
-		if d.toolStatus != "" {
-			t.Status = d.toolStatus
+	if seq > d.published && ctx.Err() == nil {
+		d.published = seq
+		if d.status != "" {
+			t.Status = d.status
 			t.Installed = false
 		}
 		d.tools = protocol.PublicTools([]protocol.DeviceTool{t}, true)
@@ -143,38 +171,57 @@ func (d *agentDiscovery) scanTools(ctx context.Context, localOnly bool) []protoc
 
 // Only one pending process per WS generation. Terminal replies never retain
 // challenge data. Canceling the connection also kills the process group.
-type githubSession struct {
+type Session struct {
+	Context         context.Context
+	Group           *sync.WaitGroup
+	StateDir        string
+	Device          Device
+	Catalog         *Catalog
+	Send, Heartbeat func(protocol.Message) error
+
+	mu      sync.Mutex
+	busy    bool
+	current *challenge
+}
+
+func (d *Session) Busy() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.busy
+}
+
+type challenge struct {
 	view   protocol.DeviceToolLogin
 	cancel context.CancelFunc
 }
 
-func (d *deviceOperations) handleGithub(request protocol.Message) {
+func (d *Session) Handle(request protocol.Message) {
 	reply := protocol.Message{Type: protocol.ToolResult, RequestID: request.RequestID, Tool: "github"}
 	d.mu.Lock()
-	s := d.github
+	s := d.current
 	switch request.Type {
 	case protocol.ToolLoginStart, protocol.ToolLogout, protocol.ToolManage:
 		if request.Type == protocol.ToolLoginStart && s != nil && s.view.Status == "pending" && time.Now().Before(s.view.ExpiresAt) {
 			break
 		}
-		if d.toolBusy {
+		if d.busy {
 			reply.Error = "busy"
 			break
 		}
-		d.toolBusy = true
-		d.github = nil
+		d.busy = true
+		d.current = nil
 		if request.Type != protocol.ToolLoginStart {
 			d.mu.Unlock()
-			d.wg.Go(func() { d.changeGithub(request.Status, request.Type, reply) })
+			d.Group.Go(func() { d.changeGithub(request.Status, request.Type, reply) })
 			return
 		}
 		expires := time.Now().Add(5 * time.Minute)
-		ctx, cancel := context.WithDeadline(d.ctx, expires)
+		ctx, cancel := context.WithDeadline(d.Context, expires)
 		var nonce [16]byte
 		_, _ = rand.Read(nonce[:])
-		s = &githubSession{view: protocol.DeviceToolLogin{SessionID: hex.EncodeToString(nonce[:]), Tool: "github", Status: "pending", Flow: "device_code", ExpiresAt: expires}, cancel: cancel}
-		d.github = s
-		d.wg.Go(func() { d.loginGithub(ctx, s) })
+		s = &challenge{view: protocol.DeviceToolLogin{SessionID: hex.EncodeToString(nonce[:]), Tool: "github", Status: "pending", Flow: "device_code", ExpiresAt: expires}, cancel: cancel}
+		d.current = s
+		d.Group.Go(func() { d.loginGithub(ctx, s) })
 	case protocol.ToolLoginStatus, protocol.ToolLoginCancel:
 		if s == nil || s.view.SessionID != request.SessionID || time.Now().After(s.view.ExpiresAt.Add(time.Minute)) {
 			reply.Error = "not_found"
@@ -185,22 +232,24 @@ func (d *deviceOperations) handleGithub(request protocol.Message) {
 			s.view.Status = "canceled"
 			s.view.UserCode, s.view.AuthURL = "", ""
 		}
+	default:
+		reply.Error = "unsupported"
 	}
 	if reply.Error == "" {
 		view := s.view
 		reply.ToolLogin = &view
 	}
 	d.mu.Unlock()
-	_ = d.conn.Send(reply)
+	_ = d.Send(reply)
 }
 
-func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
+func (d *Session) loginGithub(ctx context.Context, s *challenge) {
 	defer s.cancel()
 	status := "failed"
 	var tools []protocol.DeviceTool
 	defer func() {
 		d.mu.Lock()
-		d.toolBusy = false
+		d.busy = false
 		if s.view.Status == "pending" {
 			if ctx.Err() == context.DeadlineExceeded {
 				status = "expired"
@@ -212,16 +261,17 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 			}
 		}
 		d.mu.Unlock()
-		if tools != nil && d.ctx.Err() == nil {
-			_ = d.conn.heartbeat(protocol.Message{Tools: tools})
+		if tools != nil && d.Context.Err() == nil {
+			_ = d.Heartbeat(protocol.Message{Tools: tools})
 		}
 	}()
 	// Refuse a stale start rather than replacing an existing local session.
-	prior := d.config.discovery.scanTools(ctx, false)
+	prior := d.Catalog.Scan(ctx, d.Device, false)
 	if len(prior) == 0 || !prior[0].Installed || prior[0].LoggedIn {
 		return
 	}
-	cmd := toolCommand(ctx, d.config.discovery.githubPath(), "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
+	cli := d.Device.GitHubCLI()
+	cmd := cli.Command(ctx, cli.Path, "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web")
 	out := &toolOutput{receive: func(window string) {
 		if code := ghCode.FindStringSubmatch(window); code != nil && ghURL.MatchString(window) {
 			d.mu.Lock()
@@ -241,7 +291,7 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 	if !authorized || ctx.Err() != nil {
 		return
 	}
-	tools = d.config.discovery.scanTools(ctx, false)
+	tools = d.Catalog.Scan(ctx, d.Device, false)
 	if len(tools) == 0 || !tools[0].LoggedIn {
 		return
 	}
@@ -252,14 +302,14 @@ func (d *deviceOperations) loginGithub(ctx context.Context, s *githubSession) {
 
 // Fill only missing identity fields, and isolate those defaults in a single
 // removable include. Never overwrite or export an existing global identity.
-func (d *deviceOperations) gitIdentity(ctx context.Context, label string) bool {
-	path := filepath.Join(d.config.StateDir, "github-identity.gitconfig")
+func (d *Session) gitIdentity(ctx context.Context, label string) bool {
+	path := filepath.Join(d.StateDir, "github-identity.gitconfig")
 	if !filepath.IsAbs(path) || !protocol.ValidGitHubAccount(label) {
 		return false
 	}
 	// setup-git can otherwise replace a pre-existing credential helper.
 	// Build the entire managed include privately before publishing it.
-	file, err := os.CreateTemp(d.config.StateDir, ".github-git-*")
+	file, err := os.CreateTemp(d.StateDir, ".github-git-*")
 	if err != nil {
 		return false
 	}
@@ -268,33 +318,34 @@ func (d *deviceOperations) gitIdentity(ctx context.Context, label string) bool {
 	if file.Close() != nil {
 		return false
 	}
-	setup := toolCommand(ctx, d.config.discovery.githubPath(), "auth", "setup-git", "--hostname", "github.com")
+	cli := d.Device.GitHubCLI()
+	setup := cli.Command(ctx, cli.Path, "auth", "setup-git", "--hostname", "github.com")
 	setup.Env = append(setup.Env, "GIT_CONFIG_GLOBAL="+tmp)
 	if setup.Run() != nil {
 		return false
 	}
 	for _, field := range []struct{ k, v string }{{"name", label}, {"email", label + "@users.noreply.github.com"}} {
 		key := "user." + field.k
-		check := toolCommand(ctx, "git", "config", "--global", "--includes", "--get", key)
+		check := cli.Command(ctx, "git", "config", "--global", "--includes", "--get", key)
 		if check.Run() == nil {
 			continue
 		}
-		if check.ProcessState == nil || check.ProcessState.ExitCode() != 1 || toolCommand(ctx, "git", "config", "--file", tmp, key, field.v).Run() != nil {
+		if check.ProcessState == nil || check.ProcessState.ExitCode() != 1 || cli.Command(ctx, "git", "config", "--file", tmp, key, field.v).Run() != nil {
 			return false
 		}
 	}
 	if os.Rename(tmp, path) != nil {
 		return false
 	}
-	if toolCommand(ctx, "git", "config", "--global", "--fixed-value", "--replace-all", "include.path", filepath.ToSlash(path), filepath.ToSlash(path)).Run() != nil {
+	if cli.Command(ctx, "git", "config", "--global", "--fixed-value", "--replace-all", "include.path", filepath.ToSlash(path), filepath.ToSlash(path)).Run() != nil {
 		_ = os.Remove(path)
 		return false
 	}
 	return true
 }
 
-func (d *agentDiscovery) logoutGithub(ctx context.Context) error {
-	tool := d.discoverGithub(ctx, false)
+func Logout(ctx context.Context, device Device) error {
+	tool := device.DiscoverGitHub(ctx, false)
 	if !tool.LoggedIn {
 		return nil
 	}
@@ -302,56 +353,57 @@ func (d *agentDiscovery) logoutGithub(ctx context.Context) error {
 	if tool.AccountSource == "gh" && ghAtLeast(tool.Version, 40) {
 		args = append(args, "--user", tool.AccountLabel)
 	}
-	return toolCommand(ctx, d.githubPath(), args...).Run()
+	cli := device.GitHubCLI()
+	return cli.Command(ctx, cli.Path, args...).Run()
 }
 
-func (d *deviceOperations) changeGithub(action, frame string, reply protocol.Message) {
-	discovery := d.config.discovery
+func (d *Session) changeGithub(action, frame string, reply protocol.Message) {
+	catalog := d.Catalog
 	defer func() {
 		d.mu.Lock()
-		d.toolBusy = false
+		d.busy = false
 		d.mu.Unlock()
 	}()
 	if frame == protocol.ToolManage {
-		if !discovery.canManageGithub() || (action != "install" && action != "uninstall") {
+		if !d.Device.GitHubCLI().Manageable || (action != "install" && action != "uninstall") {
 			reply.Error = "unsupported"
-			_ = d.conn.Send(reply)
+			_ = d.Send(reply)
 			return
 		}
 		if action == "install" {
 			// Acknowledge before downloading. Only lifecycle transitions, never
 			// byte counts, participate in the device snapshot.
-			discovery.mu.Lock()
-			discovery.toolStatus = "installing"
-			discovery.mu.Unlock()
-			reply.Tools = discovery.scanTools(d.ctx, true)
-			_ = d.conn.Send(reply)
-			_ = d.conn.heartbeat(protocol.Message{Tools: reply.Tools})
-			ctx, cancel := context.WithTimeout(d.ctx, 20*time.Minute)
+			catalog.mu.Lock()
+			catalog.status = "installing"
+			catalog.mu.Unlock()
+			reply.Tools = catalog.Scan(d.Context, d.Device, true)
+			_ = d.Send(reply)
+			_ = d.Heartbeat(protocol.Message{Tools: reply.Tools})
+			ctx, cancel := context.WithTimeout(d.Context, 20*time.Minute)
 			defer cancel()
-			err := discovery.setGithub(ctx, true)
-			discovery.mu.Lock()
-			discovery.toolStatus = ""
+			err := d.Device.SetGitHub(ctx, true)
+			catalog.mu.Lock()
+			catalog.status = ""
 			if err != nil {
-				discovery.toolStatus = "install_failed"
+				catalog.status = "install_failed"
 			}
-			discovery.mu.Unlock()
-			tools := discovery.scanTools(d.ctx, false)
-			_ = d.conn.heartbeat(protocol.Message{Tools: tools})
+			catalog.mu.Unlock()
+			tools := catalog.Scan(d.Context, d.Device, false)
+			_ = d.Heartbeat(protocol.Message{Tools: tools})
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(d.Context, 15*time.Second)
 	defer cancel()
 	var err error
 	if frame == protocol.ToolLogout {
-		err = discovery.logoutGithub(ctx)
+		err = Logout(ctx, d.Device)
 	} else {
-		err = discovery.setGithub(ctx, false)
+		err = d.Device.SetGitHub(ctx, false)
 		if err == nil {
-			discovery.mu.Lock()
-			discovery.toolStatus = ""
-			discovery.mu.Unlock()
+			catalog.mu.Lock()
+			catalog.status = ""
+			catalog.mu.Unlock()
 		}
 	}
 	if err != nil {
@@ -359,14 +411,14 @@ func (d *deviceOperations) changeGithub(action, frame string, reply protocol.Mes
 		if err.Error() == "busy" {
 			reply.Error = "busy"
 		}
-	} else if path := filepath.Join(d.config.StateDir, "github-identity.gitconfig"); filepath.IsAbs(path) {
+	} else if path := filepath.Join(d.StateDir, "github-identity.gitconfig"); filepath.IsAbs(path) {
 		if os.Remove(path) == nil {
-			_ = toolCommand(ctx, "git", "config", "--global", "--fixed-value", "--unset-all", "include.path", filepath.ToSlash(path)).Run()
+			_ = d.Device.GitHubCLI().Command(ctx, "git", "config", "--global", "--fixed-value", "--unset-all", "include.path", filepath.ToSlash(path)).Run()
 		}
 	}
-	reply.Tools = discovery.scanTools(ctx, false)
-	if d.ctx.Err() == nil {
-		_ = d.conn.heartbeat(protocol.Message{Tools: reply.Tools})
-		_ = d.conn.Send(reply)
+	reply.Tools = catalog.Scan(ctx, d.Device, false)
+	if d.Context.Err() == nil {
+		_ = d.Heartbeat(protocol.Message{Tools: reply.Tools})
+		_ = d.Send(reply)
 	}
 }

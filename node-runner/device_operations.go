@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/filerecv"
+	"github.com/antu58/paico/packages/githubtool"
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 	pty "github.com/aymanbagabas/go-pty"
@@ -118,8 +119,7 @@ type deviceOperations struct {
 	transfers       map[string]*incomingTransfer
 	wg              sync.WaitGroup
 	telemetry       *nodeTelemetry
-	github          *githubSession
-	toolBusy        bool
+	github          *githubtool.Session
 	codexBusy       bool
 	progressReaders chan struct{}
 	probeReaders    chan struct{}
@@ -149,7 +149,7 @@ func (d *deviceOperations) health(drain bool) desktopHealth {
 	}
 	d.mu.Lock()
 	h.Transfers = len(d.transfers)
-	h.Busy = len(d.sessions) != 0 || d.toolBusy || d.codexBusy
+	h.Busy = len(d.sessions) != 0 || d.github != nil && d.github.Busy() || d.codexBusy
 	d.mu.Unlock()
 	d.resources.Lock()
 	h.Transfers += len(d.resources.active)
@@ -182,7 +182,14 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 		}
 	case protocol.ToolLoginStart, protocol.ToolLoginStatus, protocol.ToolLoginCancel, protocol.ToolLogout, protocol.ToolManage:
 		if validID.MatchString(m.RequestID) && m.Tool == "github" {
-			d.handleGithub(m)
+			if d.github == nil {
+				d.github = &githubtool.Session{
+					Context: d.ctx, Group: &d.wg, StateDir: d.config.StateDir,
+					Device: d.config.discovery, Catalog: &d.config.discovery.tools,
+					Send: d.conn.Send, Heartbeat: d.conn.heartbeat,
+				}
+			}
+			d.github.Handle(m)
 		}
 	case protocol.ManageCLI:
 		if validID.MatchString(m.RequestID) {

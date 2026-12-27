@@ -25,7 +25,7 @@ func TestGitHubDeviceFlow(t *testing.T) {
 	t.Setenv("GH_TOKEN", "not-for-tool")
 	t.Setenv("GH_CONFIG_DIR", home)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
-	if (&agentDiscovery{}).scanGithub(t.Context(), false).Installed {
+	if (&agentDiscovery{}).GitHubCLI().Scan(t.Context(), false).Installed {
 		t.Fatal("unexpected gh")
 	}
 	t.Setenv("PATH", home+":/usr/bin:/bin")
@@ -118,10 +118,10 @@ esac
 	if _, err := os.Stat(filepath.Join(home, "setup")); err != nil {
 		t.Fatal("git not configured")
 	}
-	if label, _ := toolRead(ctx, "git", "config", "--global", "--includes", "user.name"); label != "Preserve" {
+	if label, _ := d.config.discovery.GitHubCLI().Command(ctx, "git", "config", "--global", "--includes", "user.name").Output(); strings.TrimSpace(string(label)) != "Preserve" {
 		t.Fatal("existing name replaced")
 	}
-	if mail, _ := toolRead(ctx, "git", "config", "--global", "--includes", "user.email"); mail != "fixture-user@users.noreply.github.com" {
+	if mail, _ := d.config.discovery.GitHubCLI().Command(ctx, "git", "config", "--global", "--includes", "user.email").Output(); strings.TrimSpace(string(mail)) != "fixture-user@users.noreply.github.com" {
 		t.Fatal("missing isolated identity")
 	}
 	if m := call(protocol.ToolLogout, ""); m.Error != "" || m.Tools[0].LoggedIn {
@@ -208,13 +208,13 @@ func TestGitHubManagedToolbox(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(len(data))}, nil
 	})
-	if err := d.setGithub(t.Context(), true); err != nil {
+	if err := d.SetGitHub(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.scanTools(t.Context(), false)[0]; !got.Installed || got.Version != "2.81.0" || !got.SupportsRemoteLogin {
 		t.Fatal(got)
 	}
-	if err := d.setGithub(t.Context(), false); err != nil {
+	if err := d.SetGitHub(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := box.resolve("github"); ok || d.scanTools(t.Context(), false)[0].Installed {

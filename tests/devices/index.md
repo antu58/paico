@@ -8,7 +8,7 @@
 
 覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。
 
-入口回归选 iOS 的 `PaiCoTests/HostWorkspaceTests`、`PaiCoTests/SeatLoginTests` 与 Android 的 `HostClientTest`、`SeatLoginTest`，另核 `go test -race -count=1 ./node-runner ./packages/filerecv -run "Test(GitHub|Transfer|Resource|Receive|RemoteICE|STUN|InvalidReceiver)"`。
+入口回归选 iOS 的 `PaiCoTests/HostWorkspaceTests`、`PaiCoTests/SeatLoginTests` 与 Android 的 `HostClientTest`、`SeatLoginTest`，另核 `go test -race -count=1 ./node-runner ./packages/filerecv ./packages/githubtool -run "Test(GitHub|Transfer|Resource|Receive|RemoteICE|STUN|InvalidReceiver)"`。
 
 ## 各端清单
 
@@ -28,6 +28,8 @@
 - 如本机使用多台隔离测试节点，节点 ID 与能力清单映射记入 `tests/devices/.local/nodes.json`（不含凭据与密钥值），执行前先过 `runs verify`。
 
 - 原生权限回放：本机 Node 24、隔离 PostgreSQL 16、`PAICO_TEST_CODEX` 与 `PAICO_TEST_CLAUDE` 指向本地可执行文件。模型响应仅由回环 HTTP 夹具提供。用 `go test -race -count=1 ./node-runner ./server -run 'Test(NativePermission|HostModelSelection|HostWorkerNative|WorkerDecisionConversationLifecycle)'`；未设置 CLI 路径时，独立实机协议项跳过，宿主联调退为进程协议夹具。
+
+登录协议单测用受控命令检查环境变量隔离，设备流测试还会校验登录取消、工具箱互斥和原有 Git 身份保留。
 
 ## 定向入口
 

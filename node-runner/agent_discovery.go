@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/antu58/paico/packages/githubtool"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -22,13 +23,11 @@ type agentDiscovery struct {
 
 	// Keep the newest completed probe for heartbeats too; a slow background
 	// scan must not overwrite a newer explicit scan.
-	tools                  []protocol.DeviceTool
-	toolStatus             string
-	toolSeq, toolPublished uint64
-	reportSeq              uint64
-	revision               string
-	detected               *[]string
-	probes                 *[]protocol.AgentProbeStatus
+	tools     githubtool.Catalog
+	reportSeq uint64
+	revision  string
+	detected  *[]string
+	probes    *[]protocol.AgentProbeStatus
 }
 
 // Only the target runner knows its package platform. A missing installation
@@ -87,8 +86,8 @@ func (d *agentDiscovery) publish(seq uint64, detected *[]string, probes *[]proto
 func (d *agentDiscovery) applyLatest(m *protocol.Message) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.tools != nil {
-		m.Tools = d.tools
+	if tools := d.tools.Latest(); tools != nil {
+		m.Tools = tools
 	}
 	if d.probes != nil {
 		m.DetectedEngines, m.AgentProbes, m.CatalogRevision = d.detected, d.probes, d.revision
