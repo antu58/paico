@@ -363,7 +363,7 @@ func TestOwnerStepReplay(t *testing.T) {
 	send(3, second, "second complete")
 	// The host is still waiting for tool results. Read the same projection
 	// used by reconnecting clients, before the terminal commit exists.
-	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50, ""); return string(raw) }
+	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50); return string(raw) }
 	queueEventually(t, func() bool { return strings.Contains(history(), "second complete") })
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, frame.TurnID)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)

@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"sort"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/antu58/paico/server/eventbus"
+	"github.com/lib/pq"
 )
 
 const (
@@ -255,23 +255,41 @@ func (s *liveChatStream) run(bus eventbus.Bus, registry *chatStreamRegistry) {
 func (a *app) workspaceStreams(w http.ResponseWriter, req *http.Request) {
 	a.requireOwner(req)
 	p, ctx := who(req), req.Context()
-	a.chatStreams.mu.Lock()
-	streams := make([]*liveChatStream, 0)
-	for key, s := range a.chatStreams.streams {
-		if key.user == p.UserID {
-			streams = append(streams, s)
+	streams := a.chatStreams.snapshots(ctx, a.db, p.UserID)
+	w.Header().Set("Cache-Control", "private, no-store")
+	jsonOut(w, 200, map[string]any{"streams": streams})
+}
+
+func (r *chatStreamRegistry) snapshots(ctx context.Context, q querier, user string) []chatStreamPayload {
+	var sessions, turns []string
+	r.mu.Lock()
+	for key := range r.streams {
+		if key.user == user {
+			sessions = append(sessions, key.session)
+			turns = append(turns, key.turn)
 		}
 	}
-	a.chatStreams.mu.Unlock()
-	list := make([]chatStreamPayload, 0, len(streams))
-	for _, s := range streams {
-		if exists(ctx, a.db, `SELECT 1 FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id) WHERE s.user_id=$1 AND s.id=$2 AND s.active_turn_id=$3 AND s.status='running' AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, s.key.session, s.key.turn) {
-			if snapshot, active := s.activeSnapshot(); active {
+	r.mu.Unlock()
+	list := make([]chatStreamPayload, 0, len(sessions))
+	if len(sessions) == 0 {
+		return list
+	}
+	rows, err := q.QueryContext(ctx, `SELECT s.id,s.active_turn_id,s.bot_id
+        FROM bot_sessions s JOIN bots b ON (s.user_id,s.bot_id)=(b.user_id,b.id)
+        JOIN unnest($2::text[],$3::text[]) pair(session_id,turn_id) ON (s.id,s.active_turn_id)=(pair.session_id,pair.turn_id)
+        WHERE s.user_id=$1 AND s.status='running' AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
+        ORDER BY s.id`, user, pq.Array(sessions), pq.Array(turns))
+	must(err)
+	defer rows.Close()
+	for rows.Next() {
+		var session, turn, bot string
+		must(rows.Scan(&session, &turn, &bot))
+		if stream := r.get(user, session, turn); stream != nil && stream.bot == bot {
+			if snapshot, active := stream.activeSnapshot(); active {
 				list = append(list, snapshot)
 			}
 		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].SessionID < list[j].SessionID })
-	w.Header().Set("Cache-Control", "private, no-store")
-	jsonOut(w, 200, map[string]any{"streams": list})
+	must(rows.Err())
+	return list
 }

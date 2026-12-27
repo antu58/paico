@@ -531,7 +531,7 @@ func TestInterruptBlockedTool(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("tool not reached")
 	}
-	raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50, "")
+	raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50)
 	if strings.Count(string(raw), body) != 1 {
 		t.Fatal("step not visible while tool blocked")
 	}

@@ -292,6 +292,8 @@ CREATE TABLE bot_sessions (
     attachment_only boolean NOT NULL DEFAULT false,
     im_chat_type text,
     im_last_activity_at timestamptz,
+    revision bigint NOT NULL DEFAULT 1,
+    turn_revision bigint NOT NULL DEFAULT 0,
 
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
@@ -320,6 +322,7 @@ CREATE TABLE session_messages (
     engine_switch jsonb,
     history_audience text NOT NULL DEFAULT '',
     important boolean NOT NULL DEFAULT false,
+    position bigint NOT NULL,
     CONSTRAINT session_messages_attachment_count_check CHECK (((attachment_count >= 0) AND (attachment_count <= 5))),
     CONSTRAINT session_messages_interrupted_role_check CHECK ((NOT interrupted OR role = 'assistant')),
     CONSTRAINT session_messages_queue_check CHECK ((status <> 'queued' OR (role = 'user' AND turn_id IS NULL))),
@@ -1230,7 +1233,7 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
         IF row_data = before_row THEN RETURN NEW; END IF;
         -- Private housekeeping watermarks have no client-visible state.
-        IF TG_TABLE_NAME='bot_sessions' AND row_data - 'im_chat_type' - 'im_last_activity_at' = before_row - 'im_chat_type' - 'im_last_activity_at' THEN RETURN NEW; END IF;
+        IF TG_TABLE_NAME='bot_sessions' AND row_data - '{im_chat_type,im_last_activity_at,revision}'::text[] = before_row - '{im_chat_type,im_last_activity_at,revision}'::text[] THEN RETURN NEW; END IF;
     END IF;
     recipient := row_data->>'user_id';
     resource_key := row_data->>'id';
@@ -1478,6 +1481,14 @@ CREATE INDEX connector_inbox_delivery ON connector_inbox(user_id,connector_id,ex
 -- Native model turns retain the engine and directory generation admitted with
 -- their lease, even when the conversation changes its next-turn configuration.
 
+CREATE FUNCTION advance_session_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := OLD.revision + 1;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER advance_session_revision BEFORE UPDATE ON bot_sessions
+    FOR EACH ROW EXECUTE FUNCTION advance_session_revision();
+
 CREATE FUNCTION snapshot_chat_turn_engine() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'INSERT' OR NEW.active_turn_id IS DISTINCT FROM OLD.active_turn_id THEN
@@ -1486,6 +1497,7 @@ BEGIN
             NEW.active_turn_engine := NULL;
             NEW.active_turn_generation := NULL;
         ELSE
+            NEW.turn_revision := NEW.revision;
             NEW.active_turn_engine := nullif(NEW.chat_engine, '');
             NEW.active_turn_generation := NEW.engine_generation;
             IF NEW.engine_handoff IS NOT NULL THEN
@@ -1769,7 +1781,20 @@ CREATE TRIGGER activate_session BEFORE UPDATE OF title,source_bot_id,connector_i
         (OLD.title,OLD.source_bot_id,OLD.connector_id)) EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT OR DELETE ON session_attachments FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON user_notifications FOR EACH ROW WHEN (NEW.resource_type='session') EXECUTE FUNCTION activate_session();
-CREATE TRIGGER activate_session AFTER INSERT ON session_messages FOR EACH ROW EXECUTE FUNCTION activate_session();
+-- Serialize entries on their own session, including ties in created_at.
+-- A queued input joins the conversation on claim. Edits retain their place.
+CREATE FUNCTION place_session_message() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='UPDATE' AND NOT (OLD.status='queued' AND NEW.status IN ('sent','sending')) THEN
+        RETURN NEW;
+    END IF;
+    UPDATE bot_sessions SET activated_at=coalesce(activated_at,now()),attachment_only=false
+        WHERE id=NEW.session_id RETURNING revision INTO NEW.position;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER place_session_message BEFORE INSERT OR UPDATE OF status ON session_messages
+    FOR EACH ROW EXECUTE FUNCTION place_session_message();
+CREATE UNIQUE INDEX session_message_position ON session_messages(session_id,position);
 CREATE TRIGGER activate_session AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON workers FOR EACH ROW EXECUTE FUNCTION activate_session();
 CREATE TRIGGER activate_session AFTER INSERT ON connector_inbox FOR EACH ROW EXECUTE FUNCTION activate_session();

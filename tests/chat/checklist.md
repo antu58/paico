@@ -2,6 +2,8 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] `TestConversationBatches` 在多会话同时变动时验证消息和活动轮各一次批量读取，交换两列不匹配、删除留墓碑。
+- [自动] `TestConversationOrder` 核对同时间、排队认领、同轮补发及延迟已读回执，旧响应不能清掉新未读。
 - [自动] `TestMessageWindow` 从 4800 条消息定位原卡，前后翻页不重复、不漏，跨话题、跨账号及不可见原件不泄露位置。
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs apps/desktop/test/package-win.test.cjs` 链接、行内代码、英文引号开头的正文提前出字；隐藏消息及包装工具参数不得流出，Windows 清单须含公开流模块。
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
@@ -16,7 +18,7 @@
 - [自动] `TestForegroundStopFencesCardAndDescendants` 停止后台协作轮时取消关联卡和设备，不暴露流式内部内容或中断片段。
 - [自动] `TestOutputReceiptWindow` 验证仅有候选回执时允许 `answer` 与 `reported_receipts` 终帧，同窗内本会话短回执只作不可信背景，原续轮照常结算，已汇报的普通结果不另发，续轮重要结项仍提醒，失败、未覆盖、迟到和跨会话结果不误吞。
 - [自动] `TestOutputJoin` 同会话两条后台结果在主人回复后按提交顺序一次入库，回滚不消费，跨话题隔离，输入租约过期后只释放一次。
-- [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，普通话题删除仍清理附件与画布。
+- [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，忙碌话题拒删，按原轮停止后再删日常话题，清理附件与画布。
 - [自动] `TestTopicLifecycle` 真实 Host 从授权目录用明确 ID 管理本派话题，归档和删除按卡逐项回执，拒绝、重放、跨派、主会话、在途和确认后变忙不写入，激活可恢复，消费 session.updated。`TestTopicLifecycleLegacyRoutes` 阻止旧关闭和同步、异步删除接口打断活跃话题。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：七次工具后正常答复；第八次完成后仅给一次无工具契约的最终答复，携带全部结果。继续请求工具则 CLI_INVALID_TOOL，不执行第九次、不误报 CLI_INCOMPLETE。
 - [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。

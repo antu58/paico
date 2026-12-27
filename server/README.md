@@ -84,7 +84,7 @@ Identity 发布的 `user.deleted` 由 [Core 账号生命周期消费者](../docs
 
 时间为 RFC3339；`closed_at` 与 `connector_kind` 可为 null。摘录与最近消息预览最多 160 Unicode 码点（摘录省略号计入长度）；`highlights` 是相对返回的 `snippet`（会话条目相对 `title`）的 `[{start,end}]`，从 0 开始、左闭右开，以 Unicode 码点计数。重叠区间合并，截断命中保留可见区间；例如 `😀飞书` 中「飞书」为 `{start:1,end:3}`。JS 使用 `Array.from(text)`、Swift 使用 `unicodeScalars`、Kotlin 使用 `offsetByCodePoints` 换算，不能直接用 UTF-16 或字形索引。命中与返回文本沿用凭据脱敏，脱敏占位符不参与检索，系统分割线、内部密钥、原生会话标识、排队数据、思考和附件正文不参与检索。
 
-消息跳转用 `bot_id/session_id/message_id`，读取 `GET /api/v1/bots/{id}/sessions` 和 `GET /api/v1/sessions/{id}/messages`，在消息列表中定位 ID；会话结果用 `bot_id/session_id`；任务按 `id` 用 `/tasks?status=all&task_id={id}` 复核。Web/Electron 也可对工作台增量接口按 `session_ids` 及 `domains` 主动补同步，读取同一权威投影并核对目标是否存在。搜索摘录不替代原消息或任务详情。
+消息跳转用 `bot_id/session_id/message_id`，用 `GET /api/v1/sessions/{id}/messages?message_id=…` 一次定位原件；会话结果用 `bot_id/session_id`；任务按 `id` 用 `/tasks?status=all&task_id={id}` 复核。Web/Electron 也可对工作台增量接口按 `session_ids` 及 `domains` 主动补同步，读取同一权威投影并核对目标是否存在。搜索摘录不替代原消息或任务详情。
 
 `search.workspace` 为只读动作，参数 `query,scope?,pai_id?,limit?`，默认及每组上限 10；返回同分组结构。仅主人直接手动会话的活动人工输入轮次可用，外部连接器、Webhook、转发、定时或后台协作轮次均返回 403。运行时额外脱敏改变高亮目标字符串时清空该项高亮。
 
@@ -324,8 +324,9 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | GET /bots/{id}/sessions | `{items:BotSession[]}` |
 | POST /bots/{id}/sessions | `{title?,session_id?}`；可用 32 位小写十六进制会话 ID 单飞准备首个附件上传的会话；201 创建、200 同账户同派派纯空壳复用，其他 ID 占用返回 409 `SESSION_ID_CONFLICT` |
 | GET /sessions/{id}/messages | `{items:SessionMessage[],draft_attachments:Attachment[]}` |
-| GET /sessions/{id}/messages?client_message_id=… | 仅对账，返回 `{items:SessionMessage[],has_more:false}`（零或一条）。键为 1–128 字节，无首尾空白或 NUL；非法、重复或与 `before_cursor`、`message_limit` 同用返回 400。会话不存在或不可访问返回 404。未命中不自动重发。 |
-| POST /sessions/{id}/read | 200 BotSession（清未读，保留 needs_you） |
+| GET /sessions/{id}/messages?message_id=… | 原消息和相邻上下文。`message_limit` 默认 48，允许 1–100。用 `next_before_cursor` 或 `next_after_cursor` 向前后翻页，请求只传对应的 `before_cursor` 或 `after_cursor`。无权、隐藏、删除、跨话题或未命中统一返回 404。 |
+| GET /sessions/{id}/messages?client_message_id=… | 仅对账，返回 `{items:SessionMessage[],has_more:false}`（零或一条）。键为 1–128 字节，无首尾空白或 NUL；非法、重复或与定位、分页参数同用返回 400。会话不存在或不可访问返回 404。未命中不自动重发。 |
+| POST /sessions/{id}/read | 传 `through_revision` 仅确认已展示的版本。旧版本不清新未读，返回最新 BotSession。省略版本兼容旧端，保留 needs_you |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；标题仅本人显式保存（含确认 AI 回填），去首尾空白后 1–60 个 Unicode 码点，否则 400 INVALID_SESSION_TITLE。跨号改名或生成均 403 SESSION_ACCESS_DENIED。保存触发 `session.updated`，记忆整理不改名。状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | POST /sessions/{id}/title/generate | `{}`；仅返回 `{title}`，按当前语言用所属宿主总结近期有效对话，不带工具或记忆。取消请求中止独立轮次。不产生聊天记录或改名事件；422 INSUFFICIENT_CONTEXT、409 PAI_HOST_OFFLINE / HOST_MODEL_UNAVAILABLE / HOST_AGENT_UNAVAILABLE、429 CLI_QUOTA_EXHAUSTED、504 HOST_TIMEOUT、502 TITLE_GENERATION_FAILED |
 | DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
@@ -343,11 +344,11 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /workers/{id}/cancel | 无需请求体；仅账户所有者。取消 queued/running/waiting_user Worker，200 `{worker_id,status:"canceled",session_id}`；已终态 409。同步取消未处理决策卡，在线物理节点补投取消命令。 |
 | GET /workers/{id}/skills/{skill}/{version} | text/plain；X-Content-SHA256；仅活动任务当前设备所有者 |
 
-BotSession: `id,user_id,bot_id,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?,context_compaction?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
+BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activity,active_turn_id,unread_count,needs_you,last_read_at,last_message_at,last_message_preview,created_at,updated_at`。SessionMessage: `id,session_id,position,role:"user"|"assistant"|"system",content,thinking,created_at,attachments?:Attachment[],local_files:LocalFileRef[],question_card?,task_card?,execution_route?,engine_switch?,memory_update?,context_compaction?`（可空字段 JSON null）。未读由 `unread_count>0` 派生。按会话和活动 ID 关联工作台 `workers`；执行状态为 `queued/running/waiting_user/succeeded/failed/canceled`。待决卡的 `card_status` 为 null，处理后按类型记录 `confirmed/canceled/expired/allowed/denied`。`needs_you` 汇总待决卡、待确认的设备执行、需回执且等待主人的协作单及关联待办事项。
 
 工作台快照、会话增量及 `session.updated.payload` 提供 `runtime_activity`：`active_turn` 表示有活跃生成，`running_workers` 统计本会话排队、运行或等待确认的设备任务，`active_collaborations` 统计相同状态的接单和要求回执的发单，`pending_receipts` 包含待处理的回执卡，`queued_messages` 统计未开始取消的前台队列项。`running` 为上述任一项活跃，普通进行中任务不算运行。
 
-时间线按 `created_at`（保留微秒）稳定升序。同轮回复用 `reply_to_message_id`，动态卡用 `activity_turn_id` 对应用户消息的 `turn_id`。只有后续用户消息先于本轮产物落库时，才将跨过该消息的同轮产物按时间移到它之前；无轮次标识的旧设备或协作卡仅在跨队列回复区间推断归属。流式占位与中断回复遵循相同规则，独立回执不前移。
+每个话题独立按 `position` 升序展示，允许跳号。排队输入在实际认领时取得新位置，编辑内容保留原位。`revision` 表示当前话题版本，`turn_revision` 标记最近一次发轮，轮次结束后保留。消息时间只用于显示。同轮回复用 `reply_to_message_id`，活动卡用 `activity_turn_id` 对应用户消息的 `turn_id`。
 
 消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 

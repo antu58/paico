@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
-const chatSessionColumns = `id,user_id,bot_id,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     CASE WHEN active_turn_id IS NOT NULL OR EXISTS (
       SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id
         AND w.status IN ('queued','running','waiting_user')) OR EXISTS (
@@ -29,7 +30,7 @@ const chatSessionColumns = `id,user_id,bot_id,title,is_main,source_bot_id,collab
     last_message_preview,created_at,updated_at,` + eventbus.SessionActivitySQL + ` AS runtime_activity,
     ` + sessionDraftAttachments
 
-const publicSessionMessageColumns = `m.id,m.session_id,m.role,m.content,
+const publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
@@ -118,7 +119,13 @@ func (a *app) chatSessions(w http.ResponseWriter, r *http.Request) {
 func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || query.Has("client_message_id") && (query.Has("message_limit") || query.Has("before_cursor")) {
+	modes := 0
+	for _, name := range []string{"client_message_id", "message_id", "before_cursor", "after_cursor"} {
+		if query.Has(name) {
+			modes += len(query[name])
+		}
+	}
+	if err != nil || modes > 1 || len(query["message_limit"]) > 1 || query.Has("client_message_id") && query.Has("message_limit") {
 		jsonOut(w, 400, map[string]string{"code": protocol.CodeInvalidInput, "error": "invalid message query"})
 		return
 	}
@@ -137,19 +144,37 @@ func (a *app) chatSessionMessages(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"items": items, "has_more": false})
 		return
 	}
+	limit := messageLimit(r)
+	if modes == 1 {
+		if limit == 0 {
+			limit = 48
+		}
+		page := readMessageWindow(ctx, a.db, p, key, limit, query)
+		jsonOut(w, 200, page)
+		return
+	}
 	a.chatSessionBot(ctx, a.db, p, key)
-	if limit := messageLimit(r); limit > 0 {
-		items, next := historyPage(ctx, a.db, p.UserID, key, limit, r.URL.Query().Get("before_cursor"))
+	if limit > 0 {
+		items, next := historyPage(ctx, a.db, p.UserID, key, limit)
 		jsonOut(w, 200, map[string]any{"items": items, "has_more": next != "", "next_before_cursor": next, "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 		return
 	}
-	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.created_at ASC,m.id ASC`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
+	jsonOut(w, 200, map[string]any{"items": many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.id=$3 AND s.user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2) ORDER BY m.position`, p.UserID, p.Subject, key), "draft_attachments": chatDrafts(ctx, a.db, p, key)})
 }
 
 func (a *app) readChatSession(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	a.chatSessionBot(ctx, a.db, p, key)
-	changed(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
+	var revision any
+	if values, ok := r.URL.Query()["through_revision"]; ok {
+		v, err := strconv.ParseInt(values[0], 10, 64)
+		require(len(values) == 1 && err == nil && v > 0, 400, "invalid through_revision")
+		revision = v
+	}
+	// A late read receipt cannot acknowledge a message that arrived after the
+	// client rendered the conversation. Return the newer state on a mismatch.
+	exec(ctx, a.db, `UPDATE bot_sessions SET unread_count=0,last_read_at=now(),updated_at=now() WHERE `+chatSessionOwner+`
+       AND id=$3 AND ($4::bigint IS NULL OR revision=$4) AND (unread_count>0 OR last_read_at IS NULL)`, p.UserID, p.Subject, key, revision)
 	jsonOut(w, 200, one(ctx, a.db, `SELECT `+chatSessionColumns+` FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key))
 }
 
@@ -494,7 +519,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 func (a *app) writeChatModelReply(w http.ResponseWriter, ctx context.Context, p actor, key, messageID, replyID, text, thinking string, attachments []attachmentMetadata) {
 	response := map[string]any{"text": text, "thinking": thinking, "session_id": key, "message_id": messageID,
 		"attachments": attachments,
-		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.created_at,m.id`, p.UserID, key, messageID, replyID)}
+		"messages":    many(ctx, a.db, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND s.id=$2 AND m.id IN ($3,$4) ORDER BY m.position`, p.UserID, key, messageID, replyID)}
 	var pending sql.NullString
 	if err := a.db.QueryRowContext(ctx, `SELECT `+publicQuestion+` FROM decisions d WHERE d.user_id=$1 AND d.session_id=$2 AND d.id=$3`, p.UserID, key, replyID).Scan(&pending); err == nil && pending.Valid {
 		response["question_card"] = json.RawMessage(pending.String)
