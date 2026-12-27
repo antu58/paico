@@ -1400,10 +1400,14 @@ extension HostWorkspaceTests {
         let server = try await load("server", label: "custom")
         XCTAssertEqual(try summary(server), "Codex · gpt-6.3-sol · custom · 高 · 快速")
         let cloud = try await load("cloud")
-        XCTAssertEqual(cloud.option(cloud.initial)?.agentID, "pi-agent")
-        XCTAssertEqual(try summary(cloud), "Pi · gpt-6.3-astra · 高 · 快速")
+        XCTAssertNil(cloud.initial)
+        XCTAssertNil(hosts.modelContext("desk", .chat))
+        XCTAssertNotNil(hosts.modelContext("desk", .worker))
         XCTAssertNotEqual(hosts.current?.nodes["desk"]?.capabilities?.configure_chat, true)
-        XCTAssertNil(try XCTUnwrap(cloud.initial).engine)
+        let explicit = try await load("cloud", saved: .init(provider: "openai", model: "gpt-6.3-astra", thinking: "high", speed: "fast"))
+        XCTAssertEqual(explicit.option(explicit.initial)?.agentID, "pi-agent")
+        XCTAssertEqual(try summary(explicit), "Pi · gpt-6.3-astra · 高 · 快速")
+        XCTAssertNil(try XCTUnwrap(explicit.initial).engine)
         XCTAssertNil(hosts.revalidated(server))
         p.language = .en
         let noLevels = ModelOption(provider: "custom", provider_label: " ", model: "test", model_label: "Demo",
@@ -1430,7 +1434,10 @@ extension HostWorkspaceTests {
         page["nodes"] = [host]
         try await hosts.refresh { _ in MockProtocol.json(page) }
         for target in [ModelTarget.chat, .worker, pai] {
-            XCTAssertNil(try XCTUnwrap(hosts.modelContext("desk", target)).initial)
+            let context = try XCTUnwrap(hosts.modelContext("desk", target))
+            XCTAssertEqual(context.initial?.model, "retired")
+            XCTAssertTrue(context.unavailable)
+            XCTAssertFalse(context.accepts(context.initial))
         }
         let effective: [String: Any] = ["engine":"codex", "provider":"custom", "provider_label":"Orange",
             "model":"gpt-6.3-sol", "model_label":"Sol", "thinking":"high", "speed":"fast", "inherited":true]
@@ -1694,6 +1701,48 @@ extension HostWorkspaceTests {
         }
     }
 
+    func testDeclaredModelLevelsAndWithdrawal() async throws {
+        let hosts = HostExample.connected()
+        let levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent", "future_v2"]
+        var snapshot = HostExample.page(kind: "cloud")
+        var host = try XCTUnwrap((snapshot["nodes"] as? [[String: Any]])?.first)
+        var bot = try XCTUnwrap((snapshot["bots"] as? [[String: Any]])?.first)
+        host["managed_models"] = true
+        let option: [String: Any] = ["provider":"one", "agent":"pi-agent", "model":"future",
+                                     "thinking_levels":levels + ["--flag", "x y", "high"], "speed_levels":[],
+                                     "supports_chat":true, "supports_worker":true]
+        host["model_catalog"] = [option]
+        host["default_chat_model"] = ["provider":"one", "model":"retired"]
+        host["default_worker_model"] = ["provider":"two", "model":"retired"]
+        snapshot["nodes"] = [host]
+        bot["effective_chat_model"] = ["provider":"one", "model":"future", "thinking":"persistent", "inherited":true, "inherited_from":"platform"]
+        snapshot["bots"] = [bot]
+        try await hosts.refresh { _ in MockProtocol.json(snapshot) }
+        let worker = try XCTUnwrap(hosts.modelContext("desk", .worker))
+        XCTAssertEqual(worker.initial?.model, "retired")
+        XCTAssertFalse(worker.accepts(worker.initial))
+        XCTAssertNil(hosts.modelContext("desk", .chat))
+        let context = try XCTUnwrap(hosts.modelContext("desk", pai))
+        XCTAssertEqual(context.initial?.model, "future")
+        XCTAssertEqual(context.options?.first?.thinking_levels, levels)
+        XCTAssertFalse(context.accepts(nil))
+        XCTAssertFalse(context.accepts(.init(provider: "one", model: "future", thinking: "--flag")))
+        var writes = [ModelSelection?]()
+        hosts.modelWriter = { _ in { writes.append($0) } }
+        let value = ModelSelection(provider: "one", model: "future", thinking: "future_v2")
+        try await hosts.saveModel(value, in: context)
+        bot["chat_model"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        bot["effective_chat_model"] = NSNull()
+        host["model_catalog"] = []
+        snapshot["nodes"] = [host]
+        snapshot["bots"] = [bot]
+        try await hosts.refresh { _ in MockProtocol.json(snapshot) }
+        let retired = try XCTUnwrap(hosts.modelContext("desk", pai))
+        XCTAssertEqual(retired.initial, value)
+        try await hosts.saveModel(nil, in: retired)
+        XCTAssertEqual(writes, [value, nil])
+    }
+
     func testIndependentDefaultsAndNullOverride() async throws {
         let hosts = HostExample.connected()
         let data = page()
@@ -1820,6 +1869,10 @@ extension ModelSettingsTests {
             page["nodes"] = [host]
             try await hosts.refresh { _ in MockProtocol.json(page) }
             for target in [ModelTarget.chat, .worker, pai] {
+                if kind == "cloud", target == .chat {
+                    XCTAssertNil(hosts.modelContext("desk", target))
+                    continue
+                }
                 XCTAssertFalse(try XCTUnwrap(hosts.modelContext("desk", target)).accepts(missing))
             }
         }

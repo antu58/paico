@@ -1590,6 +1590,13 @@ struct NodeAgentEditor: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("skiff-agent-model")
 
+                            if let selected, !selected.supports(agent.thinking) {
+                                Text(p.text("原思考强度不可用，请重新选择。", "Thinking level unavailable. Choose again."))
+                                    .foregroundStyle(SkiffTheme.muted)
+                                if selected.levels.isEmpty {
+                                    Button(p.text("使用模型默认值", "Use model default")) { agent.thinking = "" }
+                                }
+                            }
                             if let selected, !selected.levels.isEmpty {
                                 SkiffHairlineDivider()
                                 Menu {
@@ -1642,7 +1649,7 @@ struct NodeAgentEditor: View {
                 SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: state.busy) {
                     Task { if await state.saveAgent(nodeID: nodeID, agent: agent) { dismiss() } }
                 }
-                .disabled(state.busy || selected == nil)
+                .disabled(state.busy || selected?.supports(agent.thinking) != true)
             }
         }
         .skiffSheetNavigation()

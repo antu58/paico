@@ -208,7 +208,7 @@ struct HostChoice: Equatable {
         guard let probe = node.chatProbes.first(where: { $0.engine == engine }) else { return false }
         if model.isEmpty { return thinking.isEmpty }
         guard let chosen = probe.models?.first(where: { $0.id == model }) else { return false }
-        return (chosen.supported_thinking_levels ?? []).isEmpty ? thinking.isEmpty : chosen.levels.contains(thinking)
+        return chosen.supports(thinking)
     }
 }
 

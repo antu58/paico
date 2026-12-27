@@ -5968,6 +5968,59 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(deleted.status, "deleted")
     }
 
+    @MainActor func testDeclaredEffortsAndStaleApproval() async throws {
+        let levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent", "new_v1", "new_v2"]
+        let invalid = ["-flag", "é", "a b", "x\\n", String(repeating: "x", count: 33), "new_v2"]
+        let model = AgentModelCatalog.Model(id: "one", supported_thinking_levels: levels + invalid, default_thinking: "new_v1")
+        let catalog = AgentModelCatalog(models: [model], default_model: "one")
+        XCTAssertEqual(model.levels, levels)
+        XCTAssertEqual(AgentModelCatalog.Model(id: "two", supported_thinking_levels: (0...32).map { "x" + String($0) }).levels.count, 32)
+        XCTAssertEqual(levels.suffix(4).map { NodeAgent.thinkingLabel($0, chinese: true) }, ["超高", "持续", "new_v1", "new_v2"])
+        XCTAssertEqual(catalog.resolve(NodeAgent(model: "one", thinking: "new_v2")).thinking, "new_v2")
+        XCTAssertEqual(catalog.resolve(NodeAgent(model: "one", thinking: "retired")).thinking, "retired")
+
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), storage: storage)
+        await app.startPreview()
+        let index = try XCTUnwrap(app.workspace.nodes.firstIndex { $0.id == "preview-mac" })
+        let node = app.workspace.nodes[index]
+        var missing = node
+        missing.engines = ["agy"]
+        XCTAssertNil(missing.readyWorkerEngine)
+        missing.default_worker_engine = nil
+        XCTAssertEqual(missing.readyWorkerEngine, "agy")
+        let old = try XCTUnwrap(node.registeredAgents.first { $0.engine == "codex" })
+        var wrong = old
+        wrong.model = "codex-standard"
+        wrong.thinking = "xhigh"
+        let accepted = await app.saveAgent(nodeID: node.id, agent: wrong)
+        XCTAssertFalse(accepted)
+        let bot = try XCTUnwrap(app.workspace.secretary)
+        let created = await app.newConversation(bot.id)
+        let session = try XCTUnwrap(created)
+        let sent = await app.send(bot: bot, conversation: session, message: "Demo task", dispatch: true, agent: .init(node: node.id, engine: "codex"))
+        XCTAssertTrue(sent)
+        let card = try XCTUnwrap(app.conversations.first { $0.id == session }?.pendingCard)
+        XCTAssertEqual(card.execution_route?.engine, "codex")
+        let disabled = await app.setAgentEnabled(nodeID: node.id, engine: "codex", enabled: false)
+        XCTAssertTrue(disabled)
+        XCTAssertEqual(app.workspace.nodes[index].default_worker_engine, "codex")
+        XCTAssertNil(app.workspace.nodes[index].readyWorkerEngine)
+        let switched = await app.setDefaultWorker(nodeID: node.id, engine: "agy")
+        XCTAssertTrue(switched)
+        let count = app.workspace.workers.count
+        let confirmed = await app.confirmExecution(sessionID: session, nodeID: node.id, messageID: card.id)
+        XCTAssertFalse(confirmed)
+        XCTAssertEqual(app.workspace.workers.count, count)
+        let conversation = try XCTUnwrap(app.conversations.first { $0.id == session })
+        XCTAssertEqual(conversation.messages.first { $0.id == card.id }?.card_status, "expired")
+        XCTAssertEqual(conversation.pendingCard?.execution_route?.engine, "agy")
+        let cleared = await app.setDefaultWorker(nodeID: node.id, engine: nil)
+        XCTAssertTrue(cleared)
+        app.workspace.nodes[index].engines = ["agy"]
+        XCTAssertNil(app.workspace.nodes[index].readyWorkerEngine)
+    }
+
     @MainActor func testStage3ModelCompatibilityAndAgentAvailability() async throws {
         let key = "skiff.stage3." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!

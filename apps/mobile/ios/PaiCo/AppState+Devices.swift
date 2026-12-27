@@ -168,27 +168,17 @@ extension AppState {
     func saveAgent(nodeID: String, agent: NodeAgent) async -> Bool {
         await perform {
             guard canUseHost(nodeID, \.configure_agents),
-                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }), NodeAgent.thinkingLevels.contains(agent.thinking ?? "") else { throw SkiffError.invalidInput }
-            guard workspace.nodes[index].canManageExternalAgents else { throw SkiffError.invalidInput }
-            guard var updated = workspace.nodes[index].registeredAgents.first(where: { $0.id == agent.id }) else {
-                throw SkiffError.invalidInput // Mobile edits existing registrations only.
-            }
-            guard updated.enabled else {
-                throw SkiffError.invalidInput
-            }
-            updated.model = agent.model
-            if let model = workspace.nodes[index].probe(updated.engine)?.models?.first(where: { $0.id == agent.model }),
-               model.levels.isEmpty {
-                updated.thinking = ""
-            } else { updated.thinking = agent.thinking }
+                  let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else { throw SkiffError.invalidInput }
+            let node = workspace.nodes[index]
+            guard node.canManageExternalAgents,
+                  var updated = node.registeredAgents.first(where: { $0.id == agent.id }),
+                  updated.enabled, updated.engine == agent.engine,
+                  let model = node.probe(updated.engine)?.models?.first(where: { $0.id == agent.model }),
+                  model.supports(agent.thinking) else { throw SkiffError.invalidInput }
+            updated.model = model.id
+            updated.thinking = agent.thinking
             try await endpoint.saveAgent(self, nodeID: nodeID, index: index, agent: agent, updated: updated)
             try await reload()
-        }
-    }
-    func clearInvalidDefaultWorker(_ index: Int) {
-        if let engine = workspace.nodes[index].default_worker_engine,
-           !workspace.nodes[index].defaultWorkerCandidates.contains(where: { $0.engine == engine }) {
-            workspace.nodes[index].default_worker_engine = nil
         }
     }
     func deleteAgent(nodeID: String, agent: NodeAgent) async -> Bool {

@@ -38,7 +38,12 @@ struct AgentModelCatalog {
         var is_default: Bool? = nil
         var supported_thinking_levels: [String]? = nil
         var default_thinking: String? = nil
-        var levels: [String] { (supported_thinking_levels ?? []).filter { NodeAgent.thinkingLevels.contains($0) && !$0.isEmpty } }
+        var levels: [String] { NodeAgent.declaredLevels(supported_thinking_levels ?? []) }
+        func supports(_ level: String?) -> Bool {
+            let values = levels
+            if values.isEmpty { return (supported_thinking_levels ?? []).isEmpty && (level ?? "").isEmpty }
+            return values.contains(level ?? "")
+        }
         func resolvedThinking(_ previous: String?, fallback: String? = nil) -> String {
             if let previous, levels.contains(previous) { return previous }
             if let default_thinking, levels.contains(default_thinking) { return default_thinking }
@@ -56,7 +61,9 @@ struct AgentModelCatalog {
         let selected = configured == nil ? effectiveDefault : models.first { $0.id == configured }
         guard let selected else { return updated }
         updated.model = selected.id
-        updated.thinking = selected.resolvedThinking(agent.thinking, fallback: default_thinking)
+        if (agent.thinking ?? "").isEmpty {
+            updated.thinking = selected.resolvedThinking(nil, fallback: default_thinking)
+        }
         return updated
     }
 }
@@ -332,6 +339,7 @@ struct Node: Codable, Identifiable, Equatable {
     var kind: String? = nil
     var metrics: NodeMetrics? = nil
     var default_worker_engine: String? = nil
+    var worker_selection_required: Bool? = nil
     var ephemeral: Bool? = nil
     var agent_probes: [AgentProbe]? = nil
     var tools: [DeviceTool]? = nil
@@ -339,7 +347,7 @@ struct Node: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case node_id, name, alias, online, engines, device_type, supports_agents, supports_file_transfer
         case supports_terminal, supports_remote_desktop, owned, last_seen, created_at, agents
-        case kind, metrics, default_worker_engine, ephemeral, agent_probes, tools
+        case kind, metrics, default_worker_engine, worker_selection_required, ephemeral, agent_probes, tools
         case osVersion = "os_version"
         case node_update, update_status
     }
@@ -369,9 +377,11 @@ struct Node: Codable, Identifiable, Equatable {
     var visibleAgents: [NodeAgent] { registeredAgents.filter(\.enabled) }
     var defaultWorkerCandidates: [NodeAgent] { visibleAgents }
     var readyWorkerEngine: String? {
-        let ready = engines.filter { AgentProbe.supportedEngines.contains($0) }
-        if let preferred = default_worker_engine, ready.contains(preferred) { return preferred }
-        return ready.count == 1 ? ready.first : nil
+        let ready = visibleAgents.filter { $0.ready && engines.contains($0.engine) }
+        if let preferred = default_worker_engine {
+            return ready.contains { $0.engine == preferred } ? preferred : nil
+        }
+        return worker_selection_required != true && ready.count == 1 ? ready[0].engine : nil
     }
     func probe(_ engine: String) -> AgentProbe? { agent_probes?.first { $0.engine == engine } }
     func availability(_ engine: String) -> AgentProbe.Availability { probe(engine)?.availability ?? .notInstalled }
@@ -534,7 +544,19 @@ struct NodeAgent: Codable, Identifiable, Equatable {
         result["engine"] = engine; result["name"] = name; result["enabled"] = enabled
         return result
     }
-    static let thinkingLevels = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    static func validLevel(_ key: String) -> Bool {
+        key.utf8.count <= 32 && key.wholeMatch(of: #/[a-z][a-z0-9_-]{0,31}/#) != nil
+    }
+
+    static func declaredLevels(_ ids: [String]) -> [String] {
+        var levels = [String]()
+        for key in ids where validLevel(key) && !levels.contains(key) {
+            levels.append(key)
+            if levels.count == 32 { break }
+        }
+        return levels
+    }
+
     static func thinkingLabel(_ value: String, chinese: Bool) -> String {
         switch value {
         case "off": chinese ? "关闭" : "Off"
@@ -544,7 +566,9 @@ struct NodeAgent: Codable, Identifiable, Equatable {
         case "high": chinese ? "高" : "High"
         case "xhigh": chinese ? "极高" : "Extra High"
         case "max": chinese ? "最大" : "Max"
-        default: ""
+        case "ultra": chinese ? "超高" : "Ultra"
+        case "persistent": chinese ? "持续" : "Persistent"
+        default: validLevel(value) ? value : ""
         }
     }
 }
