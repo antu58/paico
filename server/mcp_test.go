@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/antu58/paico/packages/protocol"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const mcpTestURL = "https://8.8.8.8"
@@ -490,4 +492,61 @@ func TestMCPResultBudget(t *testing.T) {
 	if calls.Load() != 4 {
 		t.Fatal("unexpected replay")
 	}
+}
+
+func TestInterruptBlockedTool(t *testing.T) {
+	f := newCollaborationFixture(t)
+	key := "mcp_" + id()
+	exec(f.ctx, f.a.db, `INSERT INTO mcp_servers(user_id,id,name,url,tools) VALUES($1,$2,$2,$3,'[{"name":"read"}]')`, f.p.UserID, key, mcpTestURL+"/text")
+	entered, closed, release := make(chan struct{}), make(chan time.Time, 1), make(chan struct{})
+	fixtureMCP(t, f.a, func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Method string }
+		must(json.NewDecoder(r.Body).Decode(&req))
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}`)
+		case "notifications/initialized":
+			w.WriteHeader(202)
+		case "tools/call":
+			close(entered)
+			select {
+			case <-r.Context().Done():
+				closed <- time.Now()
+			case <-release:
+			}
+		default:
+			t.Error("unexpected method")
+		}
+	})
+	defer close(release)
+	m, next := f.startOwnerTurn("first request")
+	op := digest("blocked")
+	body := "First public step"
+	start := time.Now()
+	must(m.send(hostEnvelope(protocol.TurnStream, m.Message, protocol.TurnStreamPayload{Seq: 1, StepID: op, Text: &body})))
+	must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: op, Tool: "call_mcp_tool", Args: mustJSON(map[string]any{"action": "mcp." + key + ".read", "version": 1, "input": map[string]any{}})})))
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool not reached")
+	}
+	raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50, "")
+	if strings.Count(string(raw), body) != 1 {
+		t.Fatal("step not visible while tool blocked")
+	}
+	t.Log("step visible before release", time.Since(start))
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	start = time.Now()
+	api.send("next request", "interrupt", nil, 202)
+	select {
+	case at := <-closed:
+		t.Log("tool disconnected after", at.Sub(start))
+	case <-time.After(2 * time.Second):
+		t.Fatal("old tool HTTP still connected")
+	}
+	current := next(protocol.TurnStart)
+	answer := "new reply"
+	must(current.send(hostEnvelope(protocol.TurnFinish, current.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &answer})))
+	next(protocol.TurnCommitted)
 }

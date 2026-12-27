@@ -44,7 +44,8 @@ type hostTurn struct {
 	grant          []string
 	call           callContext
 	seq            int64
-	busy, gap      bool
+	cancelTool     context.CancelFunc // guarded by hostLink.mu
+	gap            bool
 	contextWindow  int
 	prepareContext func()
 }
@@ -444,9 +445,10 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		l.mu.Lock()
-		if !x.busy {
-			x.busy = true
-			go a.runHostTool(x, v)
+		if l.turns[m.TurnID] == x && x.cancelTool == nil {
+			toolCtx, cancel := context.WithDeadline(context.Background(), x.call.Until)
+			x.cancelTool = cancel
+			go a.runHostTool(toolCtx, x, v)
 		}
 		l.mu.Unlock()
 	case protocol.TurnFinish:
@@ -459,7 +461,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		l.mu.Lock()
-		busy := x.busy
+		busy := x.cancelTool != nil
 		l.mu.Unlock()
 		if busy {
 			return
@@ -597,7 +599,7 @@ func hostValidation(out *protocol.ToolResultPayload, e apiError) string {
 	return reason
 }
 
-func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
+func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallPayload) {
 	l := x.n.host
 	out := protocol.ToolResultPayload{Code: "TOOL_DENIED"}
 	var explicitDevice bool
@@ -668,16 +670,19 @@ func (a *app) runHostTool(x *hostTurn, v protocol.ToolCallPayload) {
 			log.Printf("event=host_tool turn_id=%s tool=dispatch_worker explicit_device=%t code=%s%s", x.frame.TurnID, explicitDevice, out.Code, conflictLog)
 		}
 		l.mu.Lock()
-		x.busy = false
+		x.cancelTool()
+		x.cancelTool = nil
+		live := l.turns[x.frame.TurnID] == x
 		l.mu.Unlock()
+		if !live {
+			return
+		}
 		frame := hostEnvelope(protocol.HostToolResult, x.frame, out)
 		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
 			frame = hostEnvelope(protocol.HostToolResult, x.frame, protocol.ToolResultPayload{Code: "TOOL_RESULT_TOO_LARGE"})
 		}
 		_ = x.n.send(frame)
 	}()
-	ctx, cancel := context.WithDeadline(context.Background(), x.call.Until)
-	defer cancel()
 	var args input
 	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || protocol.IsMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
 		return
@@ -779,6 +784,9 @@ func (a *app) cancelHost(p actor, turn string) bool {
 		if l := n.host; l != nil && l.actor.UserID == p.UserID {
 			l.mu.Lock()
 			x = l.turns[turn]
+			if x != nil && x.cancelTool != nil {
+				x.cancelTool()
+			}
 			delete(l.turns, turn)
 			l.mu.Unlock()
 			if x != nil {

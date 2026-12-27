@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/antu58/paico/packages/protocol"
 	"mime/multipart"
@@ -539,4 +540,51 @@ func testForegroundQueueEventsReachBothNotificationClients(t *testing.T, lazy bo
 	for _, scan := range scanners {
 		observe(scan)
 	}
+}
+
+func TestRapidImageInterrupt(t *testing.T) {
+	f := newCollaborationFixture(t)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	files := httptest.NewServer(&attachmentFileFixture{t: t, objects: map[string]*storedFixtureAttachment{}})
+	defer files.Close()
+	for _, key := range []string{"FILE_CONTROL_URL", "FILE_DATA_URL", "FILE_IDENTITY_URL"} {
+		t.Setenv(key, files.URL)
+	}
+	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1cAAAAASUVORK5CYII=")
+	must(err)
+	img := api.upload("test.png", string(png))
+	rt := setupQueueRuntime(t, f.a)
+	defer rt.releaseAll()
+	rt.hold("A")
+	rt.hold("B")
+	api.send("A", "interrupt", nil, 202)
+	a := rt.next("A")
+	api.waitPartial(a.Turn, "partial A")
+	api.send("B", "interrupt", []string{img}, 202)
+	rt.aborted(a)
+	b := rt.next("B")
+	c := api.send("C", "interrupt", nil, 202)
+	rt.aborted(b)
+	d := rt.next("C").start
+	rt.release("B")
+	rt.release("A")
+	api.waitReply(c["message_id"].(string), "reply C")
+	if len(d.Resources) != 1 || !strings.Contains(string(d.Resources[0]), digest(string(png))) || !strings.Contains(string(d.Resources[0]), img) {
+		t.Fatal("missing original image or digest")
+	}
+	var got []string
+	for _, raw := range d.History {
+		var m struct{ Role, Content string }
+		must(json.Unmarshal(raw, &m))
+		if m.Role != "user" {
+			t.Fatal("uncommitted assistant in prompt")
+		}
+		got = append(got, m.Content)
+	}
+	if strings.Join(got, ",") != "A,B" {
+		t.Fatalf("want A,B got %q", got)
+	}
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT interrupted HAVING count(*)=1", f.origin)
 }
