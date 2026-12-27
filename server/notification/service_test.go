@@ -358,7 +358,9 @@ func TestMemoryUpdateSSEOnly(t *testing.T) {
 		if addr == "" {
 			t.Skip("set SKIFF_TEST_REDIS_ADDR")
 		}
-		run(t, eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: fmt.Sprintf("skiff:test:memory-save:%d", time.Now().UnixNano())})
+		bus := &eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: fmt.Sprintf("skiff:test:memory-save:%d", time.Now().UnixNano())}
+		defer bus.Close()
+		run(t, bus)
 	})
 }
 

@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -465,10 +464,7 @@ func testForegroundQueueEventsReachBothNotificationClients(t *testing.T, lazy bo
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 	defer cancel()
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-queue:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-queue:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	queueEventually(t, hub.Ready)

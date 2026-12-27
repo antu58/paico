@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,10 +141,7 @@ func TestChatStreamHTTPAuthoritativeCommitAndAccountIsolation(t *testing.T) {
 	a := platformTestApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-chat-stream:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-chat-stream:")
 	a.liveBus = bus
 	ch, err := bus.Subscribe(ctx)
 	if err != nil {

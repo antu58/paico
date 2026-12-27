@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -446,10 +445,7 @@ func TestTaskReopenSSE(t *testing.T) {
 	}
 	// Subscribe after fixture setup so only reopen events can satisfy the test.
 	exec(ctx, a.db, "DELETE FROM event_outbox")
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-task-reopen:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-task-reopen:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	for !hub.Ready() {

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +19,7 @@ func TestCollaborationOutboxToNotificationStream(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 	defer cancel()
-	var bus eventbus.Bus = &eventbus.Memory{}
-	if addr := os.Getenv("SKIFF_TEST_REDIS_ADDR"); addr != "" {
-		bus = eventbus.Redis{Addr: addr, Password: os.Getenv("SKIFF_TEST_REDIS_PASSWORD"), Channel: "skiff:test-collaboration:" + id()}
-	}
+	bus := testLiveBus(t, "skiff:test-collaboration:")
 	hub := &notification.Hub{}
 	go hub.Run(ctx, bus)
 	for !hub.Ready() {

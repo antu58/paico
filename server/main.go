@@ -849,7 +849,9 @@ func main() {
 	a.recoverDeletedSkills(ctx)
 	a.recoverWebhooks(ctx)
 	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
-		a.liveBus = eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
+		bus := &eventbus.Redis{Addr: addr, Password: os.Getenv("REDIS_PASSWORD")}
+		defer bus.Close()
+		a.liveBus = bus
 		go eventbus.RunOutbox(ctx, db, a.liveBus)
 		go a.runBrowserPresence(ctx)
 	} else {

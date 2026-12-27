@@ -10,20 +10,32 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Redis uses the RESP2 subset needed for AUTH, PUBLISH and SUBSCRIBE.
-// It has no internal retry: a disconnected subscriber closes its stream,
-// forcing the caller to reconnect and resynchronize. Passwords never appear
-// in errors or on the event channel.
+// A publisher owns its socket until acknowledgement. An uncertain write is
+// never retried here: the outbox retains the event and its original ID.
+// Each subscription has an independent connection and cancellation scope.
+// Configure before first use and do not copy a running bus.
 type Redis struct {
 	Addr     string
 	Password string
 	Channel  string
+
+	mu     sync.Mutex
+	slots  chan struct{}
+	idle   []*publisher
+	closed bool
 }
 
-func (r Redis) channel() string {
+type publisher struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (r *Redis) channel() string {
 	if r.Channel == "" {
 		return "skiff:workspace-events:v1"
 	}
@@ -90,7 +102,7 @@ func readRESP(b *bufio.Reader, depth int) (any, error) {
 	}
 }
 
-func (r Redis) connect(ctx context.Context) (net.Conn, *bufio.Reader, error) {
+func (r *Redis) connect(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", r.Addr)
 	if err != nil {
@@ -100,11 +112,22 @@ func (r Redis) connect(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	if t, ok := ctx.Deadline(); ok && t.Before(deadline) {
 		deadline = t
 	}
-	_ = conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
 	b := bufio.NewReader(conn)
 	if r.Password != "" {
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		if err = command(conn, "AUTH", r.Password); err == nil {
-			_, err = readRESP(b, 0)
+			var ack any
+			ack, err = readRESP(b, 0)
+			if err == nil && ack != "OK" {
+				err = errors.New("invalid Redis authentication response")
+			}
+		}
+		if !stop() {
+			err = ctx.Err()
 		}
 		if err != nil {
 			conn.Close()
@@ -114,24 +137,96 @@ func (r Redis) connect(ctx context.Context) (net.Conn, *bufio.Reader, error) {
 	return conn, b, nil
 }
 
-func (r Redis) Publish(ctx context.Context, event Event) error {
+// Close releases idle publishers. In-flight calls discard their socket on
+// return. Subscribers are owned by their individual contexts.
+func (r *Redis) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
+	var err error
+	for _, p := range r.idle {
+		err = errors.Join(err, p.Close())
+	}
+	r.idle = nil
+	return err
+}
+
+func (r *Redis) Publish(ctx context.Context, event Event) error {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
-	conn, b, err := r.connect(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return net.ErrClosed
+	}
+	if r.slots == nil {
+		r.slots = make(chan struct{}, 4)
+	}
+	r.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// Hold the lock only while taking or returning an idle socket.
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return net.ErrClosed
+	}
+	var p *publisher
+	if n := len(r.idle); n > 0 {
+		p = r.idle[n-1]
+		r.idle = r.idle[:n-1]
+	}
+	r.mu.Unlock()
+	if p == nil {
+		conn, reader, err := r.connect(ctx)
+		if err != nil {
+			return err
+		}
+		p = &publisher{conn, reader}
+	}
+	stop := context.AfterFunc(ctx, func() { p.Close() })
+	deadline, _ := ctx.Deadline()
+	if err = p.SetDeadline(deadline); err == nil {
+		err = command(p, "PUBLISH", r.channel(), string(data))
+	}
+	if err == nil {
+		var reply any
+		reply, err = readRESP(p.reader, 0)
+		if receivers, ok := reply.(int64); err == nil && (!ok || receivers < 0) {
+			err = errors.New("invalid Redis publication acknowledgement")
+		}
+	}
+	if !stop() {
+		// Cancellation owns this socket and must never reach its next user.
+		return ctx.Err()
+	}
 	if err != nil {
+		p.Close()
 		return err
 	}
-	defer conn.Close()
-	if err := command(conn, "PUBLISH", r.channel(), string(data)); err != nil {
-		return err
+	r.mu.Lock()
+	if r.closed {
+		p.Close()
+	} else {
+		r.idle = append(r.idle, p)
 	}
-	_, err = readRESP(b, 0)
-	return err
+	r.mu.Unlock()
+	return nil
 }
 
-func (r Redis) Subscribe(ctx context.Context) (<-chan Event, error) {
+func (r *Redis) Subscribe(ctx context.Context) (<-chan Event, error) {
 	conn, b, err := r.connect(ctx)
 	if err != nil {
 		return nil, err
@@ -146,7 +241,10 @@ func (r Redis) Subscribe(ctx context.Context) (<-chan Event, error) {
 		conn.Close()
 		return nil, errors.New("Redis subscription unavailable")
 	}
-	_ = conn.SetDeadline(time.Time{})
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	out := make(chan Event, 256)
 	done := make(chan struct{})
 	go func() {
@@ -160,8 +258,7 @@ func (r Redis) Subscribe(ctx context.Context) (<-chan Event, error) {
 			case <-done:
 				return
 			case <-ticker.C:
-				_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-				if command(conn, "PING") != nil {
+				if conn.SetWriteDeadline(time.Now().Add(3*time.Second)) != nil || command(conn, "PING") != nil {
 					return
 				}
 			}
@@ -172,7 +269,9 @@ func (r Redis) Subscribe(ctx context.Context) (<-chan Event, error) {
 		defer close(out)
 		defer conn.Close()
 		for {
-			_ = conn.SetReadDeadline(time.Now().Add(40 * time.Second))
+			if conn.SetReadDeadline(time.Now().Add(40*time.Second)) != nil {
+				return
+			}
 			value, err := readRESP(b, 0)
 			if err != nil {
 				return

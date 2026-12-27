@@ -29,7 +29,7 @@ func main() {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(8)
-	bus := eventbus.Redis{Addr: redisAddr, Password: os.Getenv("REDIS_PASSWORD")}
+	bus := &eventbus.Redis{Addr: redisAddr, Password: os.Getenv("REDIS_PASSWORD")}
 	hub := &notification.Hub{}
 	if client, err := notification.PushClient(os.Getenv); err != nil {
 		log.Print("offline push disabled: invalid configuration")
@@ -43,5 +43,9 @@ func main() {
 	service := notification.Service{DB: db, Hub: hub, Authenticate: notification.GatewayAuth(db, gatewayIP, issuer), CheckDB: db.PingContext, PresenceBus: bus}
 	server := &http.Server{Addr: ":8080", Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Print("skiff-notification listening :8080")
-	log.Fatal(server.ListenAndServe())
+	err = server.ListenAndServe()
+	if closeErr := bus.Close(); closeErr != nil {
+		log.Print(closeErr)
+	}
+	log.Fatal(err)
 }
