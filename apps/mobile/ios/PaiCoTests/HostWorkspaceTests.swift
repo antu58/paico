@@ -1741,6 +1741,28 @@ extension HostWorkspaceTests {
         XCTAssertEqual(retired.initial, value)
         try await hosts.saveModel(nil, in: retired)
         XCTAssertEqual(writes, [value, nil])
+
+        host["worker_enabled"] = true
+        host["default_worker_model"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        host["effective_worker_model"] = NSNull()
+        host["model_catalog"] = [option]
+        snapshot["nodes"] = [host]
+        try await hosts.refresh { _ in MockProtocol.json(snapshot) }
+        let revoked = try XCTUnwrap(hosts.modelContext("desk", .worker))
+        XCTAssertEqual(revoked.initial, value)
+        XCTAssertTrue(revoked.unavailable, "Same label can now point to a different account")
+        XCTAssertTrue(revoked.accepts(value), "Re-select the new source explicitly")
+        try await hosts.saveModel(nil, in: revoked)
+        XCTAssertEqual(writes, [value, nil, nil])
+
+        host["worker_enabled"] = false
+        snapshot["nodes"] = [host]
+        try await hosts.refresh { _ in MockProtocol.json(snapshot) }
+        let disabled = try XCTUnwrap(hosts.modelContext("desk", .worker))
+        XCTAssertEqual(disabled.initial, value)
+        XCTAssertFalse(disabled.unavailable)
+        XCTAssertFalse(disabled.accepts(value))
+        XCTAssertNil(hosts.revalidated(revoked))
     }
 
     func testIndependentDefaultsAndNullOverride() async throws {

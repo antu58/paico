@@ -315,7 +315,7 @@ extension AppState {
 }
 
 extension ModelContext {
-    private func matches(_ receipt: ModelSelection?, _ value: ModelSelection?) -> Bool {
+    func matches(_ receipt: ModelSelection?, _ value: ModelSelection?) -> Bool {
         var saved = receipt
         if value?.thinking == nil, saved?.thinking == "off" { saved?.thinking = nil }
         if value?.speed == nil, saved?.speed == "standard" { saved?.speed = nil }

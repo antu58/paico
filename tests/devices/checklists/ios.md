@@ -4,6 +4,8 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，移动端不运行本机托管 CLI，重点核对远端查看、密钥与授权原卡。
 
+- [自动] `ModelSettingsTests/testDeclaredModelLevelsAndWithdrawal` 验证托管执行可独立恢复平台默认。相同名称重新上架时，没有生效记录的旧选择须标为不可用，明确重选后才能保存。停用不抹去选择，实体设备继续保留独立默认。
+
 - [自动] `PaiCoTests/ModelSettingsTests/testModelRegistration` 在隔离传输下仅本人在线实体设备同时声明 configure_agents 与 register_models 时开放。已启用引擎下可手填渠道键和模型 ID，重命名仅限 custom_provider 为真。渠道键和模型 ID 按 ValidAgentModelID 接受下划线开头、内部加号和 @，最多 200 个字符。拒绝连续两点、URL、盘符路径和绝对路径，渠道键另禁斜杠。无匹配目录时 PUT 只带引擎、来源、公开名称与模型，已知只带可用档位。核对 200 回执身份与能力；拒绝无权、陈旧、云端、内置来源改名、无效公开名和错配回执。七类错误均本地化且无后台原文，不改默认模型。
 - [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 核对中英深浅两端的模型登记表单，公开名称和模型字段输入后仍有标签，摘要和菜单的快速闪电在深浅背景均保持亮黄，标准无闪电，登记已知无能力模型时保留只读关闭和标准；失败提示不带后台原文、输入仍在、保存按钮不会重复提交。
 - [自动] `PaiCoTests/ModelSettingsTests/testServiceMarks` 核对引擎、厂商和模型分别取标，未知及自定义来源不借用品牌，custom_provider 为真时即使来源键是 openai 也不显示品牌，彩色资源不走模板。

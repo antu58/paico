@@ -63,7 +63,7 @@ struct EffectiveModel: Decodable, Equatable {
 
 struct HostDevice: Decodable, Equatable {
     let effective_chat_model, effective_worker_model: EffectiveModel?
-    let is_cloud_pc, ready_for_bots, has_configured_agent, worker_selection_required: Bool?
+    let is_cloud_pc, ready_for_bots, has_configured_agent, worker_selection_required, worker_enabled: Bool?
 
     var cloud: Bool { is_cloud_pc ?? (device_type == "cloud") }
     var configuredAgent: Bool {

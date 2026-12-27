@@ -223,6 +223,7 @@ struct ModelContext: Equatable {
     var fallback: ModelSelection?
     var usesLocalEngine = false
     var managedModels = false
+    var workerEnabled: Bool?
     var labels: EffectiveModel?
 
     var initial: ModelSelection? {
@@ -235,7 +236,13 @@ struct ModelContext: Equatable {
         return value
     }
 
+    // A retired source can reappear under the same public name.
+    var sourceUnavailable: Bool {
+        workerEnabled == true && saved != nil && effective == nil
+    }
+
     var unavailable: Bool {
+        if sourceUnavailable { return true }
         guard let initial, options != nil, labels == nil else { return false }
         return option(initial)?.accepts(initial) != true
     }
@@ -252,7 +259,7 @@ struct ModelContext: Equatable {
 
     func accepts(_ choice: ModelSelection?) -> Bool {
         guard online, usesLocalEngine || managedModels else { return false }
-        guard let choice else { return target.canInherit && saved != nil }
+        guard let choice else { return saved != nil && (target.canInherit || workerEnabled != nil) }
         guard let item = option(choice) else { return false }
         if target != .worker && choice.permission != nil { return false }
         if target == .worker && choice.permission == nil {
@@ -260,7 +267,7 @@ struct ModelContext: Equatable {
             if let modes = item.permissions, !modes.isEmpty,
                choice.engine != initial?.engine || !modes.contains(where: { $0.default == true }) { return false }
         }
-        return saved?.selection != choice && item.accepts(choice)
+        return (sourceUnavailable || saved?.selection != choice) && item.accepts(choice)
     }
 }
 
@@ -297,6 +304,9 @@ extension HostWorkspace {
                             target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved,
                             effective: effective?.selection, usesLocalEngine: host.usesLocalEngine, managedModels: host.managed_models == true)
         context.labels = effective
+        if target == .worker && !host.usesLocalEngine && context.managedModels {
+            context.workerEnabled = host.worker_enabled
+        }
         if host.usesLocalEngine && target.canInherit && effective == nil && saved?.selection == nil {
             context.labels = host.effective_chat_model
             context.fallback = context.labels?.selection ?? (context.option(host.default_chat_model) == nil ? nil : host.default_chat_model)
@@ -351,8 +361,10 @@ struct DeviceModelDefaults: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ModelSettingRow(host: host, target: .chat).padding(.horizontal, 14)
-            SkiffHairlineDivider()
+            if host.usesLocalEngine {
+                ModelSettingRow(host: host, target: .chat).padding(.horizontal, 14)
+                SkiffHairlineDivider()
+            }
             ModelSettingRow(host: host, target: .worker).padding(.horizontal, 14)
             if host.device_type == "desktop", let context = state.registrationContext(host) {
                 SkiffHairlineDivider()
@@ -500,6 +512,7 @@ struct ModelSettingRow: View {
     private func fallback(_ context: ModelContext) -> String {
         if target.canInherit && context.options?.isEmpty == true { return p.text("没有可用模型", "No models available") }
         if case .legacy(let name) = context.saved { return name }
+        if context.workerEnabled != nil { return p.text("跟随平台默认", "Use platform default") }
         if target == .worker && host.usesLocalEngine {
             if let engine = host.default_worker_engine {
                 let missing = context.options?.contains(where: { $0.engine == engine }) == false
@@ -528,7 +541,7 @@ struct ModelPicker: View {
         if case .legacy(let id) = context.saved, context.initial == nil {
             _draft = State(initialValue: ModelSelection(provider: "", model: id))
         } else {
-            _draft = State(initialValue: context.initial)
+            _draft = State(initialValue: context.sourceUnavailable ? nil : context.initial)
         }
     }
 
@@ -557,7 +570,7 @@ struct ModelPicker: View {
     private var canSave: Bool {
         guard !readOnly, !saving, status == nil else { return false }
         if reset { return context.accepts(nil) }
-        guard let draft, draft != context.initial else { return false }
+        guard let draft, context.sourceUnavailable || draft != context.initial else { return false }
         return context.accepts(draft)
     }
 
@@ -645,7 +658,9 @@ struct ModelPicker: View {
                 }
             }
         } footer: {
-            if let draft, !draft.model.isEmpty, selected == nil || (context.initial == draft && selected?.accepts(draft) != true) {
+            if context.sourceUnavailable && draft == nil {
+                Text(p.text("原来源不可用，请重新选择。", "Source unavailable. Choose again."))
+            } else if let draft, !draft.model.isEmpty, selected == nil || (context.initial == draft && selected?.accepts(draft) != true) {
                 Text(p.text("原设置不可用，请重新选择。", "Previous selection unavailable. Choose again."))
             }
         }
