@@ -2,14 +2,13 @@ package com.paico.mobile
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.material3.*
@@ -20,6 +19,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
@@ -87,13 +87,19 @@ internal fun SidebarStatusGlyph(
 
 internal val WorkspaceListWidth = 268.dp
 
+internal fun Modifier.workspacePane() = fillMaxHeight().padding(vertical = 10.dp)
+
 @Composable
-internal fun FloatingPane(modifier: Modifier, floating: Boolean = true, content: @Composable () -> Unit) {
-    Surface(modifier.fillMaxHeight().then(if (floating) Modifier.padding(vertical = 10.dp) else Modifier),
-        color = if (floating) linear.panel else linear.canvas,
-        shape = if (floating) LinearTokens.xxl else androidx.compose.ui.graphics.RectangleShape,
-        shadowElevation = if (floating) 2.dp else 0.dp, content = content)
-}
+internal fun Modifier.workspaceList() = workspacePane().clip(LinearTokens.xl).background(linear.workspaceList)
+
+@Composable
+internal fun Modifier.sidebarRow(wide: Boolean, selected: Boolean) =
+    clip(if (wide) LinearTokens.workspaceRow else LinearTokens.md)
+        .background(when {
+            !selected -> Color.Transparent
+            wide -> linear.workspaceSelection
+            else -> linear.chatSelection
+        })
 
 @Composable
 internal fun PanelToggle(model: AppModel, expanded: Boolean, details: Boolean = false, page: Page = Page.Bots, toggle: () -> Unit) {
@@ -113,19 +119,15 @@ internal fun PanelToggle(model: AppModel, expanded: Boolean, details: Boolean = 
     IconButton(toggle, Modifier.size(48.dp).testTag(tag)
         .semantics { contentDescription = label }) {
         val color = linear.secondary
-        val button = if (expanded) Modifier else Modifier.size(40.dp)
-            .shadow(3.dp, CircleShape).background(linear.floating, CircleShape)
-        Box(button, contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(18.dp)) {
-                val stroke = 1.5.dp.toPx()
-                val inset = stroke / 2
-                drawRoundRect(
-                    color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
-                    CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
-                )
-                val divider = size.width * if (details) .66f else .34f
-                drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
-            }
+        Canvas(Modifier.size(18.dp)) {
+            val stroke = 1.5.dp.toPx()
+            val inset = stroke / 2
+            drawRoundRect(
+                color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
+                CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
+            )
+            val divider = size.width * if (details) .66f else .34f
+            drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
         }
     }
 }

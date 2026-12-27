@@ -12,10 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -146,13 +145,14 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!wide) feedback()
                 rows.orEmpty().forEach { row ->
-                    Row(Modifier.fillMaxWidth().clip(LinearTokens.md)
-                        .background(if (row.id == detail?.id) linear.selectionBg else Color.Transparent),
+                    val active = row.id == detail?.id
+                    Row(Modifier.fillMaxWidth().sidebarRow(wide, active),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).testTag("mcp-row").clickable(enabled = idle) {
                             error = ""; selected = row
                         }.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(row.name, color = linear.ink, style = MaterialTheme.typography.titleSmall,
+                            Text(row.name, color = if (wide && !active) linear.muted else linear.ink,
+                                style = MaterialTheme.typography.titleSmall, fontWeight = if (wide && active) FontWeight.Bold else null,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Row {
                                 Text(URI(row.url).host, Modifier.weight(1f, fill = false), color = linear.secondary,

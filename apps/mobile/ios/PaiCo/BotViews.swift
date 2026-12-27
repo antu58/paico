@@ -1331,7 +1331,6 @@ struct BotChat: View {
         .background {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(SkiffTheme.composerBg)
-                .shadow(color: .black.opacity(0.045), radius: 1.5, y: 1)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)

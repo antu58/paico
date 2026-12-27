@@ -423,6 +423,7 @@ struct WorkspaceList: View {
         let short = state.recentTopics(bot.id)
         let deleting = state.deletingBotIDs.contains(bot.id)
         let selected = main != nil && selectedSession == main?.id
+        let selection = embeddedSidebar ? SkiffTheme.tabletListSelection : SkiffTheme.hover
         let name = bot.displayName(chinese: p.chinese)
         let status = main.map { SidebarSessionStatus.resolve($0, collaborations: w.collaborations) }
         return VStack(alignment: .leading, spacing: 2) {
@@ -438,7 +439,7 @@ struct WorkspaceList: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(minHeight: 48)
-                .background(selected ? SkiffTheme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                .background(selected ? selection : Color.clear, in: RoundedRectangle(cornerRadius: embeddedSidebar ? 7 : 10, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -452,7 +453,7 @@ struct WorkspaceList: View {
                 let status = SidebarSessionStatus.resolve(c, collaborations: w.collaborations)
                 target(bot.id, conversation: c.id) {
                     SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
-                        .background(isSelected ? SkiffTheme.hover : Color.clear,
+                        .background(isSelected ? selection : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -502,6 +503,7 @@ struct WorkspaceList: View {
     @ViewBuilder private func target<Label: View>(_ id: String, conversation: String? = nil, @ViewBuilder label: () -> Label) -> some View {
         if let select {
             Button { select(id, conversation) } label: { label() }
+                .hoverEffect(.highlight, isEnabled: embeddedSidebar)
         } else {
             NavigationLink(value: Destination(id: id, conversation: conversation)) { label() }
         }
@@ -1293,7 +1295,7 @@ struct RowInfo: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(minHeight: 44)
-        .background(selected ? SkiffTheme.selectionBg : Color.clear,
+        .background(selected ? SkiffTheme.tabletListSelection : Color.clear,
                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -1359,10 +1361,11 @@ struct SidebarSessionLabel: View {
 
     var body: some View {
         HStack(spacing: SidebarGeometry.gap) {
-            Text("#").font(.body).foregroundStyle(SkiffTheme.weak)
+            Text("#").font(.body.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
             Text(conversation.displayTitle(chinese: p.chinese))
-                .font(.subheadline.weight(selected || conversation.unread ? .medium : .regular))
+                .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
                 .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
                 .lineLimit(1)
             Spacer(minLength: 0)

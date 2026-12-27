@@ -72,11 +72,17 @@ class WorkspaceLayoutTest {
         assertTrue(RailDetailInset < RailWidth + 24.dp)
     }
 
-    @Test fun railColorsAreIndependentOfListAndComposer() {
-        assertEquals(LinearLight.canvas, LinearLight.tabletShell)
+    @Test fun sharedCanvasKeepsDistinctRailFeedback() {
+        assertEquals(Color.White, LinearLight.canvas)
+        assertEquals(Color(0xFFF8F9FB), LinearLight.workspaceList)
+        assertEquals(Color(0xFFEEF0F4), LinearLight.workspaceSelection)
+        assertEquals(Color(0xFFE8EBEF), LinearLight.inspectorLine)
         assertEquals(Color(0xFFDFE3E9), LinearLight.railSelection)
         assertEquals(Color(0xFF252C39), LinearLight.railSelectionInk)
-        assertEquals(LinearDark.canvas, LinearDark.tabletShell)
+        assertEquals(Color(0xFF08090A), LinearDark.canvas)
+        assertEquals(Color(0xFF101114), LinearDark.workspaceList)
+        assertEquals(Color(0xFF1D2026), LinearDark.workspaceSelection)
+        assertEquals(Color(0xFF202329), LinearDark.inspectorLine)
         assertEquals(Color(0xFF2A303A), LinearDark.railSelection)
         assertEquals(Color(0xFFF0F3F8), LinearDark.railSelectionInk)
         for (palette in listOf(LinearLight, LinearDark)) {

@@ -62,6 +62,7 @@ internal object LinearTokens {
     val terminalBorder = Color(0xFF23252A)
     val xs = RoundedCornerShape(4.dp)
     val sm = RoundedCornerShape(6.dp)
+    val workspaceRow = RoundedCornerShape(7.dp)
     val md = RoundedCornerShape(8.dp)
     val lg = RoundedCornerShape(12.dp)
     val floating = RoundedCornerShape(13.dp)
@@ -90,7 +91,7 @@ internal data class LinearPalette(
     val unreadDot: Color = success,
     val surfaceHoverSoft: Color,
     val selectionBg: Color,
-    val tabletShell: Color, val railSelection: Color, val railSelectionInk: Color,
+    val railSelection: Color, val railSelectionInk: Color,
     val chatSelection: Color,
     val railActiveFg: Color,
     val composerBg: Color,
@@ -100,6 +101,9 @@ internal data class LinearPalette(
     val composerSendDisabledFg: Color,
     val dark: Boolean = false
 ) {
+    val workspaceList: Color get() = if (dark) Color(0xFF101114) else Color(0xFFF8F9FB)
+    val workspaceSelection: Color get() = if (dark) Color(0xFF1D2026) else Color(0xFFEEF0F4)
+    val inspectorLine: Color get() = if (dark) Color(0xFF202329) else Color(0xFFE8EBEF)
     val composerControlBg: Color get() = if (dark) Color(0xFF1E212A) else Color(0xFFF1F2F6)
     val userBubble: Color get() = if (dark) Color(0xFF17181C) else Color(0xFFF2F3F6)
     val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else Color(0xFFC44249)
@@ -120,7 +124,7 @@ internal val LinearDark = LinearPalette(
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFF17271C),
     warningSurface = Color(0xFF221E18),
     surfaceHoverSoft = Color(0xFF181A1D), selectionBg = Color(0xFF242630),
-    tabletShell = Color(0xFF08090A), railSelection = Color(0xFF2A303A), railSelectionInk = Color(0xFFF0F3F8),
+    railSelection = Color(0xFF2A303A), railSelectionInk = Color(0xFFF0F3F8),
     chatSelection = Color(0xFF26292F),
     railActiveFg = Color(0xFFA4AAFF),
     composerBg = Color(0xFF111215),
@@ -142,7 +146,7 @@ internal val LinearLight = LinearPalette(
     dangerStrong = Color(0xFFB84043), successSurface = Color(0xFFEDF7EF),
     warningSurface = Color(0xFFFCF8EE),
     surfaceHoverSoft = Color(0xFFEEF0F3), selectionBg = Color(0xFFDFE3EC),
-    tabletShell = Color(0xFFFFFFFF), railSelection = Color(0xFFDFE3E9), railSelectionInk = Color(0xFF252C39),
+    railSelection = Color(0xFFDFE3E9), railSelectionInk = Color(0xFF252C39),
     chatSelection = Color(0xFFEFF0F2),
     railActiveFg = Color(0xFF5E6AD2),
     composerBg = Color.White,

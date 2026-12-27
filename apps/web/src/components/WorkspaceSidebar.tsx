@@ -60,7 +60,7 @@ function ListRow({
     >
       {icon}
       <span className="list-row-text">
-        <strong>{title}</strong>
+        <strong title={title}>{title}</strong>
       </span>
     </button>
   );

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -182,7 +183,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         }
         Row(Modifier.fillMaxSize()) {
             if (showMemberList) {
-                if (wide) FloatingPane(Modifier.width(listWidth)) { members() } else members()
+                if (wide) Box(Modifier.width(listWidth).workspaceList()) { members() } else members()
             }
             if (dual != null) Spacer(Modifier.width(dual.end - dual.start + if (showMemberList) 0.dp else listWidth))
             if (hosts != null && setupId != null) {
@@ -221,8 +222,12 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     }
                 }
                 if (detailMember != null) {
-                    FloatingPane(if (inlineDetails) Modifier.width(detailsWidth).padding(end = 12.dp)
-                        .testTag("member-details-sidebar") else Modifier.weight(1f), floating = inlineDetails) {
+                    val line = linear.inspectorLine
+                    Box(if (inlineDetails) Modifier.width(detailsWidth).padding(end = 12.dp)
+                        .testTag("member-details-sidebar").workspacePane().drawWithContent {
+                            drawContent()
+                            drawRect(line, size = size.copy(width = 1f))
+                        } else Modifier.weight(1f)) {
                         MemberDetails(
                             model, detailMember, { deleteMember = detailMember },
                             { detailsMemberId = "" },
@@ -242,7 +247,8 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
         if (overlay) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .24f))
                 .clickable(onClickLabel = model.t("收起会话列表", "Hide conversations")) { drawer = false })
-            FloatingPane(Modifier.width(listWidth)) { members() }
+            Surface(Modifier.width(listWidth).workspacePane(), color = linear.panel,
+                shape = LinearTokens.xxl, shadowElevation = 2.dp, content = members)
         }
     }
     when {
@@ -303,7 +309,7 @@ private fun MemberList(
             if (wide) Text(pageTitle(model, Page.Bots), fontSize = 17.sp, fontWeight = FontWeight.Bold)
             else Text(pageTitle(model, Page.Bots))
         }, expandedHeight = if (wide) 56.dp else navigationBarHeight,
-            containerColor = if (wide) linear.panel else linear.canvas,
+            containerColor = Color.Transparent,
             navigationIcon = { if (collapse != null) PanelToggle(model, true, toggle = collapse) }, actions = {
             if (!wide) GlobalSearchAction(model)
             LinearIconAction(
@@ -332,8 +338,7 @@ private fun MemberList(
                     val deleting = member.deletingAt.isNotEmpty()
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = SidebarSlot).clip(LinearTokens.md)
-                                .background(if (active) linear.chatSelection else Color.Transparent),
+                            Modifier.fillMaxWidth().heightIn(min = SidebarSlot).sidebarRow(wide, active),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
@@ -349,8 +354,10 @@ private fun MemberList(
                                 Avatar(model, member, size = 30.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
                                 Text(model.memberName(member), Modifier.weight(1f).paiStatus(model, member),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                                    color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp,
+                                    fontWeight = if (wide && active) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (wide && !active) linear.muted else linear.ink,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (main != null && !preparing) SidebarIndicator(model, main, active)
                             }
                             if (preparing) {
@@ -362,7 +369,7 @@ private fun MemberList(
                             }
                         }
                         sessions.forEach { session ->
-                            SidebarConversationRow(model, session,
+                            SidebarConversationRow(model, session, wide,
                                 selected = model.selection.conversation == session.id,
                                 open = { open(member.id, session.id) })
                         }
@@ -395,12 +402,11 @@ private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolea
 }
 
 @Composable
-private fun SidebarConversationRow(model: AppModel, session: Conversation, selected: Boolean, open: () -> Unit) {
+private fun SidebarConversationRow(model: AppModel, session: Conversation, wide: Boolean, selected: Boolean, open: () -> Unit) {
     val state = sidebarRingState(session, model.workspace)
     val emphasized = selected || state != SessionRingState.CompletedRead
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
-            .background(if (selected) linear.chatSelection else Color.Transparent)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).sidebarRow(wide, selected)
             .semantics { this.selected = selected }
             .testTag("conversation-row-${session.id}").combinedClickable(
                 onClick = open, onLongClickLabel = model.titleLabel(),
@@ -408,15 +414,20 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, selec
             .padding(start = SidebarLeadingInset),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("#", Modifier.width(30.dp).clearAndSetSemantics {}, textAlign = TextAlign.Center, color = linear.weak, fontSize = 16.sp)
+        Text("#", Modifier.width(30.dp).clearAndSetSemantics {}, textAlign = TextAlign.Center, fontSize = 16.sp,
+            color = if (wide && selected) linear.muted else linear.weak,
+            fontWeight = if (wide && selected) FontWeight.SemiBold else null)
         Spacer(Modifier.width(7.dp))
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val title = Modifier.weight(1f, fill = false)
             Text(sessionTitle(model, session), title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
-                ), color = if (emphasized) linear.ink else linear.secondary)
+                style = MaterialTheme.typography.bodyMedium, fontSize = 14.sp,
+                fontWeight = when {
+                    !selected -> FontWeight.Normal
+                    wide -> FontWeight.SemiBold
+                    else -> FontWeight.Medium
+                }, color = if (emphasized) linear.ink else linear.secondary)
             ConnectorSource(model, session)
         }
         SidebarIndicator(model, session, selected, state)
@@ -1117,7 +1128,7 @@ private fun MemberDetails(
     var addSkill by remember(member.id) { mutableStateOf(false) }
     val infoScroll = key(member.id) { rememberScrollState() }
     Column(
-        Modifier.fillMaxSize().background(if (phone) ProfileStyle.canvas else linear.panel).testTag("member-details"),
+        Modifier.fillMaxSize().background(if (phone) ProfileStyle.canvas else Color.Transparent).testTag("member-details"),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         if (showHeader) PageTopBar(model, if (phone) model.t("派派详情", "Pai Details") else model.memberName(member),

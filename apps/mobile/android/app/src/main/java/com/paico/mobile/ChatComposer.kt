@@ -252,15 +252,13 @@ internal fun ColumnScope.ChatComposer(
         contentAlignment = Alignment.Center
     ) {
         val inputStyle = MaterialTheme.typography.bodyLarge
-        val shape = RoundedCornerShape(20.dp)
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                Modifier.fillMaxWidth().testTag("composer-frame")
-                    .dropShadow(shape, Shadow(2.dp, Color.Black.copy(alpha = .045f), offset = DpOffset(0.dp, 1.dp))),
-                shape = shape,
+                Modifier.fillMaxWidth().testTag("composer-frame"),
+                shape = RoundedCornerShape(20.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp

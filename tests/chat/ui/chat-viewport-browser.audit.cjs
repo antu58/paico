@@ -36,7 +36,7 @@ async function verify(browser, lang, theme) {
     });
     await composer.blur();
     const idle = await frame();
-    assert.match(idle[1], /^rgba\(22, 31, 55, 0\.02[45]\) 0px 1px 2px 0px, rgba\(22, 31, 55, 0\.04\) 0px 2px 6px -2px$/);
+    assert.equal(idle[1], "none");
     const measure = async text => {
       await composer.fill(text);
       await composer.press("End");
@@ -55,7 +55,9 @@ async function verify(browser, lang, theme) {
     }
     assert.equal((await measure("One"))[0], one);
     await composer.fill(draft);
-    assert.equal((await frame())[1], idle[1], "No extra focus ring or shadow while typing");
+    const focused = await frame();
+    assert.equal(focused[1], "none");
+    assert.notEqual(focused[0], idle[0]);
     const header = page.locator(".compact-chat-heading");
     await header.locator(".chat-heading strong").waitFor();
     assert.equal(await header.locator(".pai-motion").count(), 1);

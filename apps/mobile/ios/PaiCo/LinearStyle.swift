@@ -18,6 +18,9 @@ enum LinearStyle {
     // Surfaces (aligned with apps/web/src/styles.css)
     static let canvas = adaptive(dark: 0x08090A, light: 0xFFFFFF)
     static let sidebar = adaptive(dark: 0x0F1011, light: 0xF7F8F9)
+    static let tabletList = adaptive(dark: 0x101114, light: 0xF8F9FB)
+    static let tabletListSelection = adaptive(dark: 0x1D2026, light: 0xEEF0F4)
+    static let tabletInspectorLine = adaptive(dark: 0x202329, light: 0xE8EBEF)
     static let tabletRailSelection = adaptive(dark: 0x2A303A, light: 0xDFE3E9)
     static let tabletRailSelectedInk = adaptive(dark: 0xF0F3F8, light: 0x252C39)
     static let surface = adaptive(dark: 0x141517, light: 0xF0F1F4)
@@ -594,6 +597,13 @@ struct TabletSidebarHeader<Leading: View, Trailing: View>: View {
     }
 }
 
+extension View {
+    func tabletListBackground() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return background(SkiffTheme.tabletList, in: shape).clipShape(shape)
+    }
+}
+
 struct TabletListPanel: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @State private var collapsed = false
@@ -604,38 +614,18 @@ struct TabletListPanel: ViewModifier {
             if collapsed {
                 Color.clear.frame(width: 56)
             } else {
-                content.frame(width: width).tabletPanel()
+                content.frame(width: width).tabletListBackground().padding(.vertical, 12)
             }
         }
         .overlay(alignment: .topLeading) {
-            let button = TabletBarButton(symbol: "sidebar.left",
+            TabletBarButton(symbol: "sidebar.left",
                 label: collapsed ? p.text("展开左侧栏", "Expand sidebar") : p.text("收起左侧栏", "Collapse sidebar")) {
                 collapsed.toggle()
-            }
-            Group {
-                if collapsed { button.tabletGlass(Circle()) } else { button }
             }
             .foregroundStyle(SkiffTheme.ink)
             .accessibilityIdentifier("skiff-toggle-sidebar")
             .padding(.leading, 6).padding(.top, 14)
         }
-    }
-}
-
-extension View {
-    @ViewBuilder func tabletGlass<S: Shape>(_ shape: S, refractive: Bool = true) -> some View {
-        if #available(iOS 26, *), refractive {
-            clipShape(shape).glassEffect(.regular, in: shape)
-        } else {
-            background(.thinMaterial, in: shape)
-                .clipShape(shape)
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
-        }
-    }
-
-    func tabletPanel(refractive: Bool = true) -> some View {
-        tabletGlass(RoundedRectangle(cornerRadius: 24, style: .continuous), refractive: refractive)
-            .padding(.vertical, 12)
     }
 }
 

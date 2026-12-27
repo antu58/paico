@@ -89,5 +89,5 @@
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'keeps open topics|centers the Pai'` 验证单主会话不占行，保留头像身份、上下文菜单和键盘入口，文本与消息操作不依赖常驻头像和署名。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 对比不同宽度和深浅色，核对顶部头像与话题居中、双侧消息外沿与输入框齐平、聚焦仅加深中性细边、消息在底部渐隐，详情返回和键盘收放不挡正文。
 
-- [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边与极轻近接触影，聚焦不加强投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
+- [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦只加深边色，两态均无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 读取服务端默认艾拉照片，比较静止、另一话题执行、恢复静止三帧，核对同一 3D 形象。

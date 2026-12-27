@@ -857,6 +857,16 @@ extension HostSetupTests {
         let photo = "jelly:1:6068DE:0:3300:1600:" + png.base64EncodedString()
         XCTAssertNotNil(JellyPhoto.image(photo, ella: true))
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        func brightness(_ image: UIImage, _ rect: CGRect) throws -> [UInt8] {
+            let pixels = try XCTUnwrap(image.cgImage?.cropping(to: rect.applying(.init(scaleX: image.scale, y: image.scale))))
+            var grays = [UInt8](repeating: 0, count: pixels.width * pixels.height)
+            try grays.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: pixels.width, height: pixels.height,
+                    bitsPerComponent: 8, bytesPerRow: pixels.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                context.draw(pixels, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+            }
+            return grays
+        }
         for language in [Language.zh, .en] {
             p.language = language
             window.overrideUserInterfaceStyle = p.chinese == tablet ? .dark : .light
@@ -874,6 +884,7 @@ extension HostSetupTests {
             app.workspace = try await HostExample.install(snapshot(online: true), on: hosts)
             let bot = try XCTUnwrap(app.workspace.bots.first)
             var chat = Conversation(id: "tour", botID: bot.id, title: p.text("春季展览", "Spring exhibition"))
+            chat.is_main = true
             chat.next_before_cursor = "earlier"
             chat.messages = [
                 .init(user: true, content: p.text("春季展览哪天开幕？", "When does the spring exhibition open?")),
@@ -895,29 +906,22 @@ extension HostSetupTests {
                     try await hosts.refresh { _ in data }
                     XCTAssertEqual(app.paiPresence(bot)?.offline, phase == "offline")
                     let image = try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
+                    if tablet && phase == "online" {
+                        // This empty row crosses the rail, 280pt list, conversation and optional 304pt inspector.
+                        let row = try brightness(image, CGRect(x: 0, y: 480, width: image.size.width, height: 1 / image.scale))
+                        let scale = Int(image.scale)
+                        let canvas = row[4 * scale]
+                        XCTAssertNotEqual(row[150 * scale], canvas)
+                        XCTAssertEqual(Set(row[(56 * scale)..<(336 * scale)]).count, 1)
+                        let lines = row.indices.dropFirst(336 * scale).filter { row[$0] != canvas }
+                        let edge = (Int(image.size.width) - 304) * scale
+                        XCTAssertEqual(lines, name == "info" ? Array(edge..<(edge + scale)) : [])
+                    }
                     if tablet && name == "info" && phase == (p.chinese ? "online" : "offline") {
                         // Empty gutter between the badge and the actions, across the portrait baseline.
                         let strip = CGRect(x: image.size.width - 76, y: 110, width: 2, height: 44)
-                        let pixels = try XCTUnwrap(image.cgImage?.cropping(to: strip.applying(.init(scaleX: image.scale, y: image.scale))))
-                        var grays = [UInt8](repeating: 0, count: 44)
-                        try grays.withUnsafeMutableBytes { bytes in
-                            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 44,
-                                bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-                            context.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 44))
-                        }
-                        XCTAssertLessThan(Int(grays.max()!) - Int(grays.min()!), 20, "Inspector band: \(phase)")
-                    }
-                    if tablet && phase == "online" {
-                        // Compare the bare rail with the message canvas, avoiding text, panel shadows and icons.
-                        func sample(_ x: CGFloat) throws -> Int {
-                            let point = CGRect(x: x, y: 480, width: 1, height: 1)
-                            let px = try XCTUnwrap(image.cgImage?.cropping(to: point.applying(.init(scaleX: image.scale, y: image.scale))))
-                            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                                                                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-                            context.draw(px, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-                            return Int(try XCTUnwrap(context.data).load(as: UInt8.self))
-                        }
-                        XCTAssertEqual(try sample(4), try sample(image.size.width / 2), accuracy: 1)
+                        let values = try brightness(image, strip)
+                        XCTAssertLessThan(Int(values.max()!) - Int(values.min()!), 20, "Inspector band: \(phase)")
                     }
                     XCTAssertEqual(app.draftText(for: chat.id), draft)
                     if phase == "offline" && name == "chat" {
@@ -935,6 +939,8 @@ extension HostSetupTests {
                 tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
                 try await capture("chat", Workbench(initialTabs: tabs))
                 try await capture("info", Workbench(initialTabs: tabs, initialMemberInspector: true))
+                app.workspace.bots.append(Bot(id: "second", name: p.text("策展", "Curator"), avatar: "mascot:lion"))
+                try await screenshot(window, "sidebar-two-" + p.language.rawValue)
             } else {
                 try await capture("list", NavigationStack { WorkspaceList(area: .bots) })
                 try await capture("chat", NavigationStack { BotChat(bot: bot, requestedSession: chat.id) })

@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -144,6 +145,13 @@ class TopicsUiTest {
         tag("session-tab-t4").assertTouchTarget()
         assertEquals(x, bounds("session-tab-m1").left, 1f)
         shot("scrolled")
+        if (wide) {
+            val row = tag("conversation-row-t4").assertIsSelected().fetchSemanticsNode().boundsInRoot
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            for (x in listOf(row.left.toInt() + 3, row.right.toInt() - 3)) {
+                assertEquals(LinearLight.workspaceSelection, pixels[x, row.center.y.toInt()])
+            }
+        }
         openTab("t1")
         tag("session-tab-t1").performClick()
         tag("composer-input").assertTextContains("草稿内容")

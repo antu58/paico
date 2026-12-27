@@ -82,4 +82,4 @@
 - [人工必核] 空闲一分钟后仅播放一轮打盹，工作即时打断。切话题不从头播放，系统减少动画、退后台、离线和自定义形象回到真实静态头像，回前台按最新状态展示。
 - [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 用服务端默认头像核对静止、工作、恢复静止，保留非默认头像。
 
-- [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边与极轻近接触影，聚焦不加强投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
+- [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦仅加深细边，框外不投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。

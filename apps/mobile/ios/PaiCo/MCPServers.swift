@@ -304,8 +304,8 @@ struct MCPServersView: View {
                                 ForEach(directory.rows ?? []) { row in
                                     serverRow(row)
                                         .padding(.horizontal, 10).padding(.vertical, 6)
-                                        .background(row.id == directory.selected ? SkiffTheme.selectionBg : Color.clear,
-                                                    in: RoundedRectangle(cornerRadius: 8))
+                                        .background(row.id == directory.selected ? SkiffTheme.tabletListSelection : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 }
                             }.padding(.horizontal, 8)
                         }
@@ -315,7 +315,7 @@ struct MCPServersView: View {
                         if let row = directory.rows?.first(where: { $0.id == directory.selected }) {
                             detail(row).id(row.id)
                         } else {
-                            placeholder
+                            placeholder.background(SkiffTheme.canvas.ignoresSafeArea())
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -412,7 +412,9 @@ struct MCPServersView: View {
         HStack {
             Button { directory.selected = row.id } label: {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: row.name).font(sidebarWidth == nil ? .headline : .subheadline.bold()).lineLimit(1)
+                    Text(verbatim: row.name)
+                        .font(sidebarWidth == nil ? .headline : .subheadline.weight(row.id == directory.selected ? .semibold : .medium))
+                        .lineLimit(1)
                     let host = URLComponents(string: row.url)?.host ?? ""
                     HStack(spacing: 4) {
                         Text(verbatim: host).lineLimit(1)
@@ -424,7 +426,8 @@ struct MCPServersView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityIdentifier("mcp-detail")
+            .buttonStyle(.plain).hoverEffect(.highlight, isEnabled: sidebarWidth != nil)
+            .accessibilityIdentifier("mcp-detail")
             Toggle(row.name, isOn: Binding(get: { row.enabled }, set: { value in
                 var draft = MCPDraft(row)
                 draft.enabled = value
@@ -468,7 +471,7 @@ struct MCPServersView: View {
             .listRowBackground(ProfileStyle.card)
         }
         .scrollContentBackground(.hidden)
-        .background(ProfileStyle.canvas)
+        .background(sidebarWidth == nil ? ProfileStyle.canvas : SkiffTheme.canvas)
         .navigationTitle(row.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -69,17 +69,15 @@ internal fun Split(
                         PanelToggle(model, false, page = page) { collapsed = false }
                     }
                 } else if (wide) {
-                    FloatingPane(Modifier.width(listWidth).testTag("resource-list")) {
-                        Column(Modifier.fillMaxSize()) {
-                            LinearTopBar(
-                                title = { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                expandedHeight = 56.dp, containerColor = linear.panel,
-                                navigationIcon = { PanelToggle(model, true, page = page) { collapsed = true } },
-                                actions = actions
-                            )
-                            Box(Modifier.weight(1f).fillMaxWidth()) { listState.SaveableStateProvider(page.name, list) }
-                        }
+                    Column(Modifier.width(listWidth).testTag("resource-list").workspaceList()) {
+                        LinearTopBar(
+                            title = { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            expandedHeight = 56.dp, containerColor = Color.Transparent,
+                            navigationIcon = { PanelToggle(model, true, page = page) { collapsed = true } },
+                            actions = actions
+                        )
+                        Box(Modifier.weight(1f).fillMaxWidth()) { listState.SaveableStateProvider(page.name, list) }
                     }
                 } else if (!selected) {
                     Box(Modifier.fillMaxSize()) { listState.SaveableStateProvider(page.name, list) }
@@ -109,9 +107,7 @@ private fun SidebarListRow(
     wide: Boolean, modifier: Modifier = Modifier
 ) {
     Column(
-        modifier.fillMaxWidth()
-            .clip(LinearTokens.md)
-            .background(if (selected) linear.selected else Color.Transparent)
+        modifier.fillMaxWidth().sidebarRow(wide, selected)
             .clickable(onClick = open)
             .padding(horizontal = 10.dp, vertical = if (wide) 9.dp else 11.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -119,7 +115,7 @@ private fun SidebarListRow(
         Text(
             title,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-            color = linear.ink,
+            color = if (wide && !selected) linear.muted else linear.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -426,8 +422,8 @@ internal fun NodeListCard(
         DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
     }
     Row(
-        Modifier.fillMaxWidth().clip(if (wide) LinearTokens.md else RoundedCornerShape(16.dp))
-            .background(if (!wide) ProfileStyle.card else if (selected) linear.selectionBg else Color.Transparent),
+        Modifier.fillMaxWidth().then(if (wide) Modifier.sidebarRow(true, selected)
+            else Modifier.clip(LinearTokens.xl).background(ProfileStyle.card)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -444,9 +440,9 @@ internal fun NodeListCard(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(model.nodeDisplayName(node), fontWeight = FontWeight.SemiBold,
+                    Text(model.nodeDisplayName(node), fontWeight = if (wide && selected) FontWeight.Bold else FontWeight.SemiBold,
                         style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
-                        color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (wide && !selected) linear.muted else linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).testTag("node-name-" + node.node_id))
                     if (!node.isCloud && model.nodeOperations?.localNode == node.node_id) {
                         Text(model.t("本机", "This device"), color = linear.railActiveFg,

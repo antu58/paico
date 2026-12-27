@@ -420,7 +420,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         // Keep the covered list at the same height so its last hit stays anchored on return.
         val showBottomNav = showBottomNavigation(rail, current, detail)
         Scaffold(
-            modifier = Modifier.railBackdrop(menu, entry != null).background(if (rail) linear.tabletShell else linear.canvas)
+            modifier = Modifier.railBackdrop(menu, entry != null).background(linear.canvas)
                 .windowInsetsPadding(if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe)
                 .padding(safePane)
                 .then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
@@ -440,7 +440,6 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                     }
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
-                            .background(linear.canvas)
                             .then(if (rail) Modifier.windowInsetsPadding(safe.union(WindowInsets.navigationBars)) else Modifier)
                     ) {
                         if (model.busy && !model.quietAction) LinearProgressBar()
@@ -551,7 +550,7 @@ private fun TabletRail(
                             Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)
                                 .size(7.dp).clip(CircleShape)
                                 .background(linear.unreadDot)
-                                .border(1.dp, linear.tabletShell, CircleShape)
+                                .border(1.dp, linear.canvas, CircleShape)
                         )
                     }
                 }

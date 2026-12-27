@@ -1131,7 +1131,12 @@ struct Workbench: View {
             if memberInspector, !standaloneDetail, !settingUp, let activeBot {
                 details(for: activeBot, inline: true)
                     .overlay(alignment: .topTrailing) { inspectorToggle.padding(.trailing, 6).padding(.top, 2) }
-                    .tabletPanel(refractive: false)
+                    .overlay(alignment: .leading) {
+                        LinearDivider(vertical: true, color: SkiffTheme.tabletInspectorLine)
+                            .padding(.top, 10).padding(.bottom, 4)
+                            .allowsHitTesting(false)
+                    }
+                    .padding(.vertical, 12)
                     .padding(.trailing, 12)
                     .frame(width: inspectorWidth)
             }
@@ -1151,11 +1156,23 @@ struct Workbench: View {
         }
         .accessibilityHidden(drawer)
         .padding(.leading, sidebarOpen && !drawer ? listWidth : 0)
+        .background(SkiffTheme.canvas.ignoresSafeArea())
         .overlay {
             if drawer { SkiffTheme.scrim.onTapGesture { sidebarDrawer = false } }
         }
         .overlay(alignment: .leading) {
-            if sidebarOpen { conversationList(activeBot) }
+            if sidebarOpen {
+                let list = conversationList(activeBot)
+                Group {
+                    if drawer {
+                        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        list.background(.thinMaterial, in: shape)
+                            .clipShape(shape)
+                            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                    } else { list.tabletListBackground() }
+                }
+                .padding(.vertical, 12)
+            }
         }
     }
 
@@ -1187,9 +1204,9 @@ struct Workbench: View {
                                  state.showsNotificationCenter || state.newRecord != nil || state.titleEdit != nil)
                 }
                 HStack {
-                    if !sidebarOpen { sidebarToggle.tabletGlass(Circle()) }
+                    if !sidebarOpen { sidebarToggle }
                     Spacer()
-                    if !settingUp && !memberInspector && activeBot != nil { inspectorToggle.tabletGlass(Circle()) }
+                    if !settingUp && !memberInspector && activeBot != nil { inspectorToggle }
                 }
                 .padding(.leading, 6)
                 .padding(.trailing, 18)
@@ -1231,7 +1248,6 @@ struct Workbench: View {
         }
         .frame(width: listWidth)
         .foregroundStyle(SkiffTheme.ink)
-        .tabletPanel(refractive: false)
     }
 
     private var sidebarToggle: some View {

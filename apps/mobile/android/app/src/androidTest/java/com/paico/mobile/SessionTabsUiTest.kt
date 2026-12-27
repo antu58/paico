@@ -117,6 +117,9 @@ class SessionTabsUiTest {
             send.assertIsNotEnabled()
             assertColor(circle, palette.composerSendDisabledBg)
             captureUxScreenshot("workspace-theme-${appearance.name}-empty")
+            val frame = compose.onNodeWithTag("composer-frame").fetchSemanticsNode().boundsInRoot
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            assertEquals("No composer shadow", palette.canvas, pixels[frame.center.x.toInt(), frame.bottom.toInt() + 1])
             input.performClick().assertIsFocused()
             input.performTextInput("Status update for visual review")
             send.assertIsEnabled()
@@ -164,8 +167,19 @@ class SessionTabsUiTest {
             toggle.assertContentDescriptionEquals(if (english) "Hide Pai Details" else "收起派派详情")
             compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
             captureUxScreenshot("pai-details-${language.name}")
+            val palette = if (english) LinearDark else LinearLight
+            assertListEdges(palette, "member-list")
+            val sidebar = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
+            val x = sidebar.left.toInt()
+            val y = sidebar.center.y.toInt()
+            val pixels = compose.onRoot().captureToImage().toPixelMap()
+            assertEquals(palette.canvas, pixels[x - 1, y])
+            assertEquals(palette.inspectorLine, pixels[x, y])
+            assertEquals(palette.canvas, pixels[x + 1, y])
+            assertEquals(palette.canvas, pixels[x, sidebar.top.toInt() + 1])
             toggle.performClick()
             compose.onNodeWithTag("member-details-sidebar").assertDoesNotExist()
+            captureUxScreenshot("pai-closed-${language.name}")
         }
     }
 
@@ -225,6 +239,73 @@ class SessionTabsUiTest {
         }
     }
 
+    private fun assertListEdges(palette: LinearPalette, tag: String) {
+        val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val y = bounds.center.y.toInt()
+        val left = bounds.left.toInt()
+        val right = bounds.right.toInt()
+        assertEquals(palette.canvas, pixels[left - 2, y])
+        assertEquals(palette.workspaceList, pixels[left + 1, y])
+        assertEquals(palette.workspaceList, pixels[right - 2, y])
+        assertEquals(palette.canvas, pixels[right + 1, y])
+    }
+
+    @Test fun sparseWorkspace() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        val preview = PreviewEndpoint(false)
+        val photo = defaultEllaPhoto()
+        var count = 1
+        val endpoint = object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?) =
+                preview.request(path, method, body).also { response ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") response.asJsonObject.apply {
+                        for (key in listOf("bots", "nodes")) add(key, gson.toJsonTree(rows(key).take(count)))
+                        rows("bots").first().addProperty("avatar", photo)
+                        val main = Conversation("main", "secretary", isMain = true, beforeCursor = "",
+                            messages = listOf(Message("user", "请整理会议记录。", "request"), Message("assistant", "会议记录已整理。", "reply")))
+                        add("sessions", gson.toJsonTree(listOf(main.wire())))
+                    }
+                }
+        }
+        compose.startPostLoginFlow { compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) } }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        fun bounds(id: String) = tag(id).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (page in listOf(Page.Bots, Page.Nodes)) {
+            val chat = page == Page.Bots
+            val list = if (chat) "member-list" else "resource-list"
+            val row = if (chat) "member-row-secretary" else "node-row-demo-mac"
+            val detail = if (chat) "member-details-sidebar" else "resource-detail-pane"
+            val layouts = listOf(1, 2, 4).map { size ->
+                val dark = size == 4
+                compose.runOnIdle {
+                    count = size
+                    model.changeAppearance(if (dark) Appearance.dark else Appearance.light)
+                    model.page = page
+                    model.refresh()
+                }
+                compose.waitUntil(10_000) { !model.busy && model.workspaceBots.size == size && model.workspace.nodes.size == size }
+                if (size == 1) {
+                    // Select through accessibility actions so a touch ripple cannot tint the sampled row.
+                    tag(row).performSemanticsAction(SemanticsActions.OnClick)
+                    if (chat) tag("tablet-member-details").performSemanticsAction(SemanticsActions.OnClick)
+                }
+                val layout = bounds(list) to bounds(detail)
+                captureUxScreenshot("sparse-$page-$size")
+                val palette = if (dark) LinearDark else LinearLight
+                assertListEdges(palette, list)
+                val selected = bounds(row)
+                val pixels = compose.onRoot().captureToImage().toPixelMap()
+                assertEquals(palette.workspaceSelection, pixels[selected.left.toInt() + 3, selected.center.y.toInt()])
+                layout
+            }
+            assertEquals(1, layouts.distinct().size)
+        }
+    }
+
     @Test fun resourcePanels() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -253,6 +334,7 @@ class SessionTabsUiTest {
             val detail = bounds("resource-detail-pane")
             assertTrue(bounds("resource-list").right <= detail.left)
             captureUxScreenshot("panel-$page")
+            assertListEdges(if (page == Page.Skills) LinearDark else LinearLight, "resource-list")
             tag("resource-list-toggle").assertTouchTarget().performClick()
             tag("resource-list").assertDoesNotExist()
             val toggle = bounds("resource-list-toggle")

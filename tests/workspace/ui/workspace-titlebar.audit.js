@@ -22,6 +22,7 @@ module.exports = async page => {
     const closed=async()=>layer.waitFor({state:"detached"});
     const lift=async()=>{
       await layer.locator(".rail-detail").waitFor();
+      assert.match(await layer.locator(".rail-shade").evaluate(el=>getComputedStyle(el,"::after").backdropFilter),/blur/);
       const durations=await list.evaluate(async el=>{
         const animations=el.getAnimations();
         await Promise.all(animations.map(a=>a.finished));
@@ -43,6 +44,11 @@ module.exports = async page => {
       assert.equal(box.x,84);
       assert.equal(box.y+box.height,await p.evaluate(()=>innerHeight-20));
       assert(await loc(".rail").isHidden());
+      assert(await layer.locator(".rail-shade").evaluate(el=>{
+        const shade=getComputedStyle(el,"::before");
+        return shade.backdropFilter.includes("blur") && shade.maskImage!=="none" &&
+          Math.abs(parseFloat(shade.width)-innerWidth*.4)<1;
+      }));
       assert(await list.locator("button").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16));
     };
     try {
@@ -76,6 +82,29 @@ module.exports = async page => {
       await loc(".composer textarea").fill("draft "+name);
       if(web) await loc(".anchor-right").click();
       await loc(".bot-workspace > .bot-panel").waitFor();
+      const canvas=theme==="light"?"rgb(255, 255, 255)":"rgb(8, 9, 10)";
+      const pane=theme==="light"?"rgb(248, 249, 251)":"rgb(16, 17, 20)";
+      const selection=theme==="light"?"rgb(238, 240, 244)":"rgb(29, 32, 38)";
+      const checkSelection=async selector=>{
+        assert.deepEqual(await loc(selector).evaluate(el=>{
+          const css=getComputedStyle(el);
+          const title=getComputedStyle(el.querySelector(".session-name, .node-card-heading strong, .list-row-text strong"));
+          return [css.backgroundColor,css.borderRadius,css.borderWidth,css.boxShadow,title.fontWeight];
+        }),[selection,"7px","0px","none","600"],name+" "+selector);
+      };
+      const checkPlane=async (selector,fill=canvas)=>{
+        assert.deepEqual(await loc(selector).evaluate(el=>{
+          const css=getComputedStyle(el);
+          return [css.backgroundColor,css.borderWidth,css.boxShadow,css.backdropFilter,css.backgroundImage];
+        }),[fill,"0px","none","none","none"],name+" "+selector);
+      };
+      for(const selector of [".rail",".main-area",".bot-workspace > .bot-panel"]) await checkPlane(selector);
+      await checkPlane(".app-shell > .context-sidebar",pane);
+      assert.deepEqual(await loc(".bot-workspace > .bot-panel").evaluate(el=>{
+        const line=getComputedStyle(el,"::before");
+        return [line.width,line.top,line.bottom,line.backgroundColor];
+      }),["1px","10px","4px",theme==="light"?"rgb(232, 235, 239)":"rgb(32, 35, 41)"]);
+      assert.equal(await loc(".composer").evaluate(el=>getComputedStyle(el).boxShadow),"none");
       assert.equal((await rect(".chat-area")).y,0);
       assert.equal((await rect(".rail")).width,60);
       const axis=await p.evaluate(()=>{
@@ -95,12 +124,28 @@ module.exports = async page => {
       const active=loc('.session-tabs [aria-selected="true"]');
       const selected=await active.getAttribute("aria-label");
       await shot("open");
+      await checkSelection(".sidebar-session-row.selected");
+      const other=loc(".sidebar-session-row:not(.selected)").first();
+      await other.hover();
+      await other.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+      assert(![selection,"rgba(0, 0, 0, 0)"].includes(await other.evaluate(el=>getComputedStyle(el).backgroundColor)));
+      assert(await other.evaluate(el=>{
+        const title=el.querySelector(".session-name");
+        const more=el.parentElement.querySelector(".session-more");
+        const r=more.getBoundingClientRect();
+        return title.scrollWidth>title.clientWidth && getComputedStyle(title).textOverflow==="ellipsis" &&
+          el.title===title.innerText && r.width>=28 && r.height>=28 && more.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }),name+" truncated topic and accessible menu");
+      await p.keyboard.press("Tab");
+      await other.focus();
+      assert(await other.evaluate(el=>el.matches(":focus-visible") && getComputedStyle(el).outlineStyle!=="none"));
       for(const side of ["right","left"]) {
         const toggle=loc(".anchor-"+side);
         const before=await toggle.boundingBox();
         await toggle.click();
         assert.deepEqual(await toggle.boundingBox(),before,"folded "+side+" anchor moved");
       }
+      assert.equal(await loc(".bot-workspace > .bot-panel").count(),0);
       await shot("folded");
       const scroll=loc(".chat-scroll");
       const top=await scroll.evaluate(el=>{el.scrollTop=85;return el.scrollTop;});
@@ -141,6 +186,20 @@ module.exports = async page => {
       await loc(".mobile-list-button").waitFor();
       assert.equal(await loc(".workspace-titlebar").count(),web?0:1);
       await shot("compact");
+      await p.setViewportSize({width:1380,height:845});
+      await loc(".rail").getByRole("button",{name:theme==="dark"?"Tasks":"任务",exact:true}).click();
+      await loc(".workspace-tasks .structured-task-link").first().click();
+      await checkPlane(".task-split > .task-detail");
+      await shot("task-detail");
+      await loc(".rail").getByRole("button",{name:theme==="dark"?"Devices":"设备",exact:true}).click();
+      await loc(".device-node-card").first().click();
+      await checkPlane(".app-shell > .device-sidebar",pane);
+      await checkSelection(".device-row.selected");
+      assert.equal(await loc(".bot-panel").count(),0);
+      await shot("devices");
+      await loc(".rail").getByRole("button",{name:theme==="dark"?"Chats":"对话",exact:true}).click();
+      await loc(".sidebar-pai-main").first().click();
+      await checkSelection(".sidebar-pai-main.selected");
     } finally { await context.close(); }
   }
   assert.deepEqual(errors,[]);

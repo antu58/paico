@@ -15,6 +15,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
+internal fun defaultEllaPhoto() = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
+    .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(SoftAvatarCatalog.ELLA_ID) }
+
 class ThinkingTimeUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
@@ -23,8 +26,7 @@ class ThinkingTimeUiTest {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val fixture = PreviewEndpoint(false)
         var worker = false
-        val original = InstrumentationRegistry.getInstrumentation().context.assets.open("default-photos.json")
-            .bufferedReader().use { gson.fromJson(it, JsonObject::class.java).str(SoftAvatarCatalog.ELLA_ID) }
+        val original = defaultEllaPhoto()
         check(original.startsWith("jelly:"))
         var avatar = original
         val endpoint = object : Endpoint by fixture {

@@ -20,7 +20,7 @@ module.exports = async (page) => {
         const r = e.getBoundingClientRect(), c = getComputedStyle(e);
         return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom,
           borderRight:c.borderRightWidth,borderLeft:c.borderLeftWidth,borderBottom:c.borderBottomWidth,
-          borderTop:c.borderTopWidth,radius:c.borderTopLeftRadius,shadow:c.boxShadow,text:e.textContent};
+          borderTop:c.borderTopWidth,radius:c.borderTopLeftRadius,shadow:c.boxShadow,background:c.backgroundColor,text:e.textContent};
       };
       return {rail:rect(".rail"), brand:rect(".rail-brand"), brandIcon:rect(".rail-brand .app-icon"),
         header:rect(".workspace-titlebar"), leading:rect(".workspace-titlebar-leading"),
@@ -48,7 +48,7 @@ module.exports = async (page) => {
           verify(await p.locator(".window-controls button").count()===3, "three Windows controls");
         } else verify(!g.controls && g.side==="left" && g.inset==="80px" && g.desktopBrand.x>=80,"native controls");
       }
-      if(g.sidebar) verify(g.sidebar.x===60 && g.sidebar.y===(web?16:44) && g.sidebar.radius==="20px" && g.sidebar.shadow!=="none" && g.sidebar.borderRight==="0px", "floating list");
+      if(g.sidebar) verify(g.sidebar.x===60 && g.sidebar.w===(g.width<1200?200:220) && g.sidebar.y===(web?16:44) && g.sidebar.radius==="16px" && g.sidebar.shadow==="none" && g.sidebar.borderRight==="0px" && g.sidebar.background!==g.rail.background, "inset list");
       if(name.includes("chat-")) {
         verify(g.content.y===0 && g.content.x===(expanded?g.sidebar?.right:60) && g.content.borderTop==="0px", "chat canvas");
         if(web) verify(g.toggle.x===70 && g.toggle.y===27, "left anchor moved");
@@ -90,7 +90,7 @@ module.exports = async (page) => {
       await capture("chat-folded");
       await button(p.locator(".app-shell"),"展开左侧栏").click();
       for (const [label, nav] of [["tasks","任务"],["schedules","定时任务"],
-        ...(platform==="web"&&!baseline?[["skills","技能"],["nodes","设备"]]:[])]) {
+        ...(!baseline?[["skills","技能"],["nodes","设备"],["mcp","MCP 服务"]]:[])]) {
         if(label==="schedules") await p.locator(".task-schedules").click();
         else await button(p.locator(".rail"),nav).click();
         await capture(label);
@@ -118,6 +118,31 @@ module.exports = async (page) => {
         assert(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=768&&bounds.y+bounds.height<=900,"Account menu overflow");
         await capture("chat-768-account",true);
         await p.keyboard.press("Escape");
+        await p.setViewportSize({width:1440,height:900});
+        const frame=async()=>JSON.stringify(await p.locator(".context-sidebar").boundingBox());
+        const chat=await frame();
+        await button(p.locator(".rail"),"设备").click();
+        await p.locator(".device-node-card").first().waitFor();
+        const devices=await frame();
+        for (const count of [2,1]) {
+          await p.evaluate(count=>{
+            const data=JSON.parse(localStorage.getItem("skiff.preview.v2"));
+            data.bots=["bot-secretary","bot-orange"].slice(0,count).map(id=>data.bots.find(b=>b.bot_id===id));
+            data.nodes=["node-mac","node-linux"].slice(0,count).map(id=>data.nodes.find(n=>n.node_id===id));
+            data.sessions=data.sessions.filter(s=>s.is_main && data.bots.some(b=>b.bot_id===s.bot_id));
+            data.workers=[];
+            localStorage.setItem("skiff.preview.v2",JSON.stringify(data));
+          },count);
+          await p.reload();
+          await button(p.locator(".rail"),"对话").click();
+          await p.locator(".sidebar-pai-main").first().click();
+          assert(await p.locator(".sidebar-pai-main").count()===count && await frame()===chat,"Pai list resized");
+          await capture("chat-"+count+"-pai",true);
+          await button(p.locator(".rail"),"设备").click();
+          await p.locator(".device-node-card").first().click();
+          assert(await p.locator(".device-node-card").count()===count && await frame()===devices,"Device list resized");
+          await capture("nodes-"+count);
+        }
       }
     } finally { await context.close(); }
   }
