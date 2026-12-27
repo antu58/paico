@@ -1,11 +1,19 @@
-// Build: VITE_MODE=preview VITE_BASE_PATH=/skiff/ npm run build
-// Serve: VITE_BASE_PATH=/skiff/ npm run preview -- --port 49288
-// Run with NODE_PATH resolving Playwright. Every Chrome context is isolated.
+// Build once with npm --prefix apps/web run build:preview, serve locally, set SKIFF_QA_URL.
+// SKIFF_QA_CASE=list-light, tasks-dark, retry-light, camera-dark or phone-light.
+// Electron uses the same root build with SKIFF_QA_SURFACE=electron SKIFF_QA_CASE=electron-light.
 const { chromium, _electron } = require("playwright");
 const assert = require("node:assert/strict");
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
-const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:49288/skiff/";
+const url = process.env.SKIFF_QA_URL;
+const surface = process.env.SKIFF_QA_SURFACE ?? "chrome";
+const download = process.argv.includes("--with-download-preview");
+assert(["chrome","electron"].includes(surface), "Unknown SKIFF_QA_SURFACE");
+assert(!download || surface === "chrome", "conflicting download preview");
+const cases = require("../../shared/browser.cjs").selectMatrix(
+  surface==="electron" ? ["electron"] : ["list","tasks","retry","camera","phone",...(download?["download"]:[])],
+  ["light","dark"]);
+const full = process.env.SKIFF_QA_CASE==="all";
 const out = process.env.SKIFF_QA_DIR;
 mkdirSync(out, {recursive:true});
 
@@ -56,11 +64,17 @@ async function takePhoto(page, name, touch = false) {
     assert.equal(await model.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await model.evaluate(() => document.documentElement.dataset.theme),name.split("-")[1]);
   };
-  const shot = suffix => page.screenshot({animations:"disabled",path:join(out,name+"-"+suffix+".png")});
+  const shot = suffix => {
+    if (full || (surface==="chrome" && ["frozen","saved"].includes(suffix)))
+      return page.screenshot({animations:"disabled",path:join(out,name+"-"+suffix+".png")});
+  };
   const close = () => dialog.locator(".modal-title .icon-button").click();
   const digest = () => model.evaluate(async canvas => {
-    const bytes = await (await new Promise(done=>canvas.toBlob(done))).arrayBuffer();
-    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).join(",");
+    // Pointer release replaces the smaller drag frame on the next paint.
+    await new Promise(requestAnimationFrame);
+    if (canvas.width!==1024 || canvas.height!==1024) throw Error("Editor did not finish rendering");
+    const pixels=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",pixels))).join(",");
   });
   await page.locator(".toast").first().waitFor({state:"hidden"});
   await open();
@@ -198,148 +212,111 @@ async function takePhoto(page, name, touch = false) {
 }
 
 async function run() {
-  const browser = await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true,args:["--enable-unsafe-swiftshader"]});
+  assert(["127.0.0.1","localhost","[::1]"].includes(new URL(url).hostname),"Isolated preview only");
+  const browser=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH});
   const results=[], errors=[];
-  async function context(theme, width, state, noGpu=false, reducedMotion="no-preference") {
-    const c=await browser.newContext({viewport:{width,height:width<768?844:900},colorScheme:theme,locale:"zh-CN",hasTouch:width<768,reducedMotion});
-    await c.addInitScript(({theme,state,noGpu})=>{
-      if(window.top!==window)return;
-      localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");
-      if(state&&!sessionStorage.getItem("avatar-qa-seeded")){
-        localStorage.setItem("skiff.preview.v2",JSON.stringify(state));sessionStorage.setItem("avatar-qa-seeded","1");
-      }
-      window.avatarGLCalls=0;
-      const get=HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext=function(type,...args){
-        if(type==="webgl"||type==="experimental-webgl"){
-          window.avatarGLCalls++;
-          if(noGpu) return null;
-          const gl=get.call(this,type,...args);window.avatarGL=gl;return gl;
-        }
-        return get.call(this,type,...args);
-      };
-    },{theme,state,noGpu});
-    const page=await c.newPage();
-    page.setDefaultTimeout(15000);
-    page.on("pageerror",e=>errors.push(e.message));
-    page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
-    await page.goto(url);
-    await page.locator("[data-auth-state=signed-in]").waitFor();
-    return {c,page};
-  }
-  const shot=async(page,name)=>{
-    if (!name.includes("idea") && !name.includes("complete")) await page.evaluate(async()=>{
-      await document.fonts.ready;
-      await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished));
-    });
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+" overflow");
-    await page.screenshot({path:join(out,name+".png")});
-  };
-  const glCalls=page=>page.evaluate(()=>window.avatarGLCalls);
   try {
-    const boot=await context("dark",1440,null,true,"reduce");
-    await boot.page.getByRole("button",{name:"新建会话",exact:true}).first().click();
-    await boot.page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
-    const initial=await boot.page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")));
-    await boot.c.close();
-    const stamp=new Date().toISOString();
-    const session={session_id:"qa-avatar",bot_id:"bot-secretary",title:"头像验收",updated_at:stamp,last_message_at:stamp,last_message_preview:"静态历史",
-      status:"idle",active_turn_id:null,needs_you:false,has_unread:false,unread_count:0,chat_engine:"codex",
-      messages:[{message_id:"qa-user",role:"user",content:"请梳理一下需求。",created_at:stamp},
-        {message_id:"qa-reply",role:"assistant",content:"已经整理好，接下来逐项核对。",created_at:stamp}]};
-    const state={...initial,sessions:[session],workers:[],tasks:[],collaborations:[],schedules:[],notifications:[],activities:[]};
-    const ids = {"bot-secretary":"ella", "bot-orange":"cloudlet", "bot-research":"scallop", "bot-server":"wisp", "bot-web-manager":"crescent", "bot-notes-manager":"snowpuff"};
-    state.bots=state.bots.map(b=>ids[b.bot_id]?{...b,avatar:"mascot:"+ids[b.bot_id]}:b);
-    for(const theme of ["dark","light"]){
-      const {c,page}=await context(theme,1440,state);
+    for(const [kind,theme] of cases){
+      const mobile=kind==="phone", name=kind+"-"+theme;
+      const c=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:900},
+        colorScheme:theme,locale:"zh-CN",hasTouch:mobile,isMobile:mobile,
+        serviceWorkers:kind==="camera"?"allow":"block"});
       try {
-        await page.locator(".bot-workspace[data-session-id=qa-avatar]").waitFor();
-        await checkAvatarFrames(page,".sidebar-member-row .avatar",theme);
-        assert.equal(await page.locator(".sidebar-member-row .avatar[data-avatar-id=\"mascot:ella\"]").count(),1);
-        const secretary = page.locator(".sidebar-pai-main").first();
-        await secretary.click();
-        assert.equal(await secretary.evaluate(el=>el.tagName),"BUTTON");
-        assert.equal(await page.locator(".sidebar-session-row.selected").count(),1);
-        await checkAvatarFrames(page,".pai-motion > .avatar",theme);
-        await shot(page,theme+"-member-list");
-        await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
-        await page.getByRole("button",{name:"信息",exact:true}).click();
-        await checkAvatarFrames(page,".member-avatar-field .avatar",theme,true);
-        await shot(page,theme+"-member-info");
-        await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
-        await c.setOffline(true);
-        await takePhoto(page,"chrome-"+theme);
-        await c.setOffline(false);
-        await page.getByRole("button",{name:"收起派派详情",exact:true}).click();
-        const saved = await page.locator(".pai-motion > .avatar img").getAttribute("src");
-        assert.match(saved,/^data:image\/png;base64,/);
-        assert.equal(await secretary.locator("img").getAttribute("src"),saved);
-        await page.reload();
-        await page.locator(".pai-motion > .avatar img").waitFor();
-        assert.equal(await secretary.locator("img").getAttribute("src"),saved);
-        await page.locator(".sidebar-pai-main").nth(1).click();
-        await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
-        await page.getByRole("button",{name:"信息",exact:true}).click();
-        await page.getByRole("button",{name:"更换头像",exact:true}).click();
-        const editor=page.frameLocator(".pai-avatar-modal iframe");
-        await editor.locator("#capture").waitFor();
-        await shot(page,theme+"-ordinary-editor");
-        await editor.locator("#model").evaluate(()=>send("error"));
-        await page.locator(".pai-avatar-modal [role=alert]").waitFor();
-        await shot(page,theme+"-editor-error");
-        await page.locator(".pai-avatar-modal").getByRole("button",{name:"重试",exact:true}).click();
-        await editor.locator("#capture").waitFor();
-        await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
-        assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
-        await page.getByRole("button",{name:"收起派派详情",exact:true}).click();
-        if (!process.argv.includes("--editor-only")) {
-          await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
-          await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
-          await shot(page,theme+"-task-avatars");
-        }
-        await page.evaluate(async()=>{await navigator.serviceWorker.ready;});
-        const cached=await page.evaluate(async()=>{
-          const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.(png|svg)$/.test(r.url)).length;
-        });
-        assert.equal(cached,64);
-        await c.setOffline(true);
-        await page.evaluate(async()=>{const img=new Image();img.src=new URL("flat-avatars/png-512/24-panda.png",location.href).href;await img.decode();});
-        await c.setOffline(false);
-        assert.equal(await glCalls(page),0);
-        results.push({theme,contextCalls:0,cached});
-      } finally {await c.close();}
-      if (process.argv.includes("--with-download-preview")) {
-        const download=await browser.newContext({viewport:{width:1440,height:1000}, colorScheme:theme, locale:"zh-CN"});
-        try {
-          const page=await download.newPage();
+        await c.addInitScript(theme=>{
+          if(window.top!==window)return;
+          localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");
+        },theme);
+        const page=await c.newPage();
+        page.setDefaultTimeout(8000);
+        page.on("pageerror",e=>errors.push(e.message));
+        page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+        let requestedEditor=false;
+        page.on("request",req=>{if(new URL(req.url()).pathname.endsWith("/jelly-avatar/editor.html"))requestedEditor=true;});
+        const shot=async suffix=>{
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+" overflow");
+          await page.screenshot({animations:"disabled",path:join(out,name+"-"+suffix+".png")});
+        };
+        if(kind==="download"){
           await page.goto(new URL("download/",url).href);
-          const ella=page.locator('#heroSidebar img[src*="00-ella.svg"]');
+          const ella=page.locator('#heroSidebar img[src*="00-ella"]');
           await ella.waitFor();
           await ella.evaluate(img=>img.decode());
-          assert.ok(await ella.evaluate(img=>getComputedStyle(img).objectFit==="contain" && getComputedStyle(img.parentElement).backgroundColor==="rgba(0, 0, 0, 0)"));
-          await shot(page,theme+"-download-hero");
-        } finally {await download.close();}
-      }
-      const mobile=await context(theme,390,state);
-      try {
-        await mobile.page.locator(".compact-chat-heading .chat-heading strong").waitFor();
-        assert.equal(await mobile.page.locator(".compact-chat-heading .status-dot").count(),0);
-        await checkAvatarFrames(mobile.page,".pai-motion > .avatar",theme);
-        await shot(mobile.page,theme+"-mobile-header");
-        await mobile.page.getByRole("button",{name:/展开\s*派派详情/}).click();
-        await mobile.page.getByRole("button",{name:"信息",exact:true}).click();
-        await takePhoto(mobile.page,"touch-"+theme,true);
-        assert.equal(await glCalls(mobile.page),0);
-      } finally {await mobile.c.close();}
+          assert.ok(await ella.evaluate(img=>getComputedStyle(img).objectFit==="contain" &&
+            getComputedStyle(img.parentElement).backgroundColor==="rgba(0, 0, 0, 0)"));
+          await shot("hero");
+        }else{
+          await page.goto(url);
+          await page.locator("[data-auth-state=signed-in]").waitFor();
+          const secretary=page.locator(".sidebar-pai-main").first();
+          const info=async()=>{
+            await page.getByRole("button",{name:/展开\s*派派详情/}).click();
+            await page.getByRole("button",{name:"信息",exact:true}).click();
+          };
+          if(kind==="tasks"){
+            await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
+            await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
+            await shot("avatars");
+          }else if(kind==="retry"){
+            await page.locator(".sidebar-pai-main").nth(1).click();
+            await info();
+            const avatar=page.locator(".member-avatar-field .avatar img");
+            const original=await avatar.getAttribute("src");
+            await page.locator(".member-avatar-button").click();
+            const editor=page.frameLocator(".pai-avatar-modal iframe");
+            await editor.locator("#capture").waitFor();
+            await editor.locator("#model").evaluate(()=>send("error"));
+            await page.locator(".pai-avatar-modal [role=alert]").waitFor();
+            await shot("error");
+            await page.locator(".pai-avatar-modal").getByRole("button",{name:"重试",exact:true}).click();
+            await editor.locator("#capture").waitFor();
+            await shot("recovered");
+            await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
+            assert.equal(await avatar.getAttribute("src"),original);
+          }else{
+            await secretary.click();
+            if(kind==="list"){
+              assert.equal(await secretary.getAttribute("aria-current"),"true");
+              await checkAvatarFrames(page,".sidebar-member-row .avatar",theme);
+              assert.equal(await secretary.locator('[data-avatar-id="mascot:ella"]').count(),1);
+              await checkAvatarFrames(page,".pai-motion > .avatar",theme);
+              await shot("members");
+            }
+            if(mobile)assert.equal(await page.locator(".compact-chat-heading .status-dot").count(),0);
+            await info();
+            await checkAvatarFrames(page,".member-avatar-field .avatar",theme,true);
+            if(kind==="list")await shot("info");
+            if(mobile)await takePhoto(page,"touch-"+theme,true);
+            if(kind==="camera"){
+              await page.waitForFunction(()=>!!navigator.serviceWorker?.controller);
+              const cached=await page.evaluate(async()=>{
+                const cache=await caches.open((await caches.keys()).find(key=>key.startsWith("skiff-shell-v")));
+                return (await cache.keys()).filter(r=>r.url.includes("/flat-avatars/")&&/\.png$/.test(r.url)).length;
+              });
+              assert.equal(cached,64);
+              await c.setOffline(true);
+              await page.evaluate(async()=>{const img=new Image();img.src=new URL("flat-avatars/png-512/24-panda.png",location.href).href;await img.decode();});
+              await takePhoto(page,"chrome-"+theme);
+              await c.setOffline(false);
+              await page.getByRole("button",{name:"收起派派详情",exact:true}).click();
+              const saved=await secretary.locator("img").getAttribute("src");
+              assert.match(saved,/^data:image\/png;base64,/);
+              await page.reload();
+              await page.locator('.pai-motion .avatar[data-avatar-mode="photo"] img').waitFor();
+              assert.equal(await page.locator(".pai-motion .avatar img").getAttribute("src"),saved);
+              assert.equal(await secretary.locator("img").getAttribute("src"),saved);
+            }
+          }
+          assert.equal(requestedEditor,["camera","phone","retry"].includes(kind));
+          assert.equal(await page.locator(".sidebar-pai-main canvas,.task-meta canvas,.pai-motion canvas,.pai-avatar-modal iframe").count(),0);
+        }
+        assert.deepEqual(errors,[]);
+        results.push(name);
+        console.log("PASS",name);
+      } finally {await c.close();}
     }
-    assert.deepEqual(errors,[]);
-    writeFileSync(join(out,"results.json"),JSON.stringify({results,errors},null,2));
-    console.log(JSON.stringify({results,errors},null,2));
+    writeFileSync(join(out,"results.json"),JSON.stringify({results,errors}));
   } finally {await browser.close();}
 }
-// Run the same built renderer directly through the production Electron loopback
-// server (no SKIFF_WEB_URL override): build once with VITE_MODE=preview and
-// VITE_BASE_PATH=/, then SKIFF_QA_SURFACE=electron node this script.
 async function electronFlow(){
   const {resolveDesktopTestUserData,assertDesktopUserData}=require("../../../apps/desktop/test/auth-session-harness.cjs");
   const profile=resolveDesktopTestUserData();
@@ -347,7 +324,7 @@ async function electronFlow(){
   try{
     const env={...process.env,SKIFF_GATEWAY_URL:"http://127.0.0.1:9",SKIFF_RUNNER_BINARY:join(profile.userData,"nonexistent-runner")};
     delete env.SKIFF_WEB_URL;
-    app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData],env,timeout:30000});
+    app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain"],env,timeout:30000});
     await assertDesktopUserData(app,profile.userData);
     const p=await app.firstWindow(), errors=[];
     p.on("pageerror",e=>errors.push(e.message));
@@ -363,14 +340,14 @@ async function electronFlow(){
     });
     assert.equal(asset.count,26);assert.match(asset.type,/application\/json/);
     assert.equal(new URL(await p.locator(".sidebar-member-row .avatar img").first().getAttribute("src"),p.url()).origin,origin);
-    for (const theme of ["light","dark"]) {
+    for (const [,theme] of cases) {
       await p.evaluate(theme => localStorage.setItem("skiff.theme",theme),theme);
       await p.reload();
       await p.locator("[data-auth-state=signed-in]").waitFor();
       await p.waitForFunction(() => [...document.querySelectorAll(".sidebar-member-row .avatar img")].every(img=>
         img.complete && img.naturalWidth === (img.parentElement.dataset.avatarMode==="photo" ? 128 : 256)));
       await checkAvatarFrames(p,'.sidebar-member-row .avatar[data-avatar-mode="flat"]',theme);
-      await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-member-list.png")});
+      if(full)await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-member-list.png")});
       const info=p.locator(".bot-panel").getByRole("button",{name:"信息",exact:true});
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
       await info.click();
@@ -397,4 +374,4 @@ async function electronFlow(){
     console.log("Electron isolated loopback root: static avatars, direct photo editing, cancellation and save, no page errors");
   }finally{await app?.close();profile.cleanup();}
 }
-(process.env.SKIFF_QA_SURFACE==="electron"?electronFlow():run()).catch(e=>{console.error(e);process.exitCode=1;});
+(surface==="electron"?electronFlow():run()).catch(e=>{console.error(e);process.exitCode=1;});
