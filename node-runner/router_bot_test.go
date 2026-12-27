@@ -289,7 +289,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	if q == nil || q.Kind != "decision" {
 		t.Fatalf("decision: %+v", q)
 	}
-	conn.questionWorker(j.ID, q)
+	conn.questionWorker(j.ID, j.AttemptID(), q)
 	if m := <-received; m.Type != protocol.WorkerRunning {
 		t.Fatal(m)
 	}

@@ -2,7 +2,7 @@
 
 - [自动] `Test671FailureReceipt`、`TestWorkerFailureFacts` 验证派工、任务、设备清单、实时检查和跨派回执都保留同一失败码、重试性和退出码。改写展示文案不改变事实，旧记录仍能读，其他会话不能看到终态细节。
 
-- [自动] `TestWorkerRoundTrips` 20 项技能随同一派工固定版本。成功、重复及旧连接回执只结算一次，保持原会话、派派和执行偏好。
+- [自动] `TestWorkerRoundTrips` 20 项技能随同一派工固定版本。成功、重复、过期改稿及旧连接回执只结算当前版本一次，保持原会话、派派和执行偏好。
 
 - [自动] `TestTaskEventCursor`、`TestP1Wait` 对照两个同时等待的委派，领取和主人接管均追加可按旧游标读到的动态，不重复唤醒，不回传私有等待条件。
 - [自动] `TestNativeDispatchContract`、`TestWorkerDecisionConversationLifecycle`、`Handoff.test.tsx`：单次设备派工仅传 thinking=max，提交、持久行、原卡与回执、断线后审批恢复沿用本次模型和强度，保留会话及历史。后继无覆盖任务走原默认，其他目标拒绝覆盖。
@@ -53,7 +53,7 @@
 - [实拍复核] `tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs` 与 `tests/tasks/ui/worker-cancel-browser.audit.cjs` 核对运行标记无 2px 虚假进度线、跨派协作卡与审批/取消反馈。
 - [人工必核] 在多端同步验证：单次设备执行完成不自动关闭父任务，主人手动结项后在跑设备进程保持独立不受隐式终止。
 - [自动] `TestWorkerControlOwnerTurn`、`TestWorkerControl`：主人原会话可查询、取消和追加引导；错号、错派派、错会话拒绝，`waiting_user` 主人确认卡不可越权代批；终态竞态返回权威状态及摘要，不重派。
-- [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，重复命令去重，断线交接保留原件；带设备密钥的执行不得复用可能留有凭据的会话。
+- [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，新结果须携带本次决定编号，迟到的无编号及旧版成功、失败、取消或提问不得改动当前状态、提前结算或吞掉报告，重复命令去重，断线交接保留原件；带设备密钥的执行不得复用可能留有凭据的会话。
 - [人工必核] 隔离 CLI 触发审批受阻，核设备、服务端和派派回执均分类为 `approval_required`，不暴露原始诊断或误判为普通失败；引导与取消竞态只产生一个终态，取消后运行标记消失。
 - [自动] [原生目录夹具](fixtures/native-917.md) `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding`、`TestLegacyReviewCannotWrite` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
 - [实拍复核] `tests/chat/ui/first-person-cards.audit.cjs --actions`、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。

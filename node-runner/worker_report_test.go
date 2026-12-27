@@ -58,10 +58,10 @@ func TestFailedResultPreservesScrubbedReport(t *testing.T) {
 	defer s.closeReports()
 	s.set("Execution failed\n" + strings.Repeat("details\n", 400) + "password=fixture-value")
 	conn, frames := workerSocket(t)
-	conn.finishWorkerReport("run", "failed", s.summary, s.report, nil)
+	conn.finishWorkerReport(&protocol.Job{ID: "run", ResumeHistory: []protocol.WorkerDecisionPayload{{QuestionID: "current"}}}, "failed", s.summary, s.report, nil)
 	chunk := requireFrame(t, frames, protocol.WorkerReportChunk, "run")
 	last := requireFrame(t, frames, protocol.WorkerResult, "run")
-	if last.Status != "failed" || last.ReportBytes != int64(len(chunk.ReportChunk)) ||
+	if last.DecisionID != "current" || chunk.DecisionID != "current" || last.Status != "failed" || last.ReportBytes != int64(len(chunk.ReportChunk)) ||
 		!strings.Contains(chunk.ReportChunk, "[redacted]") || strings.Contains(chunk.ReportChunk, "fixture-value") {
 		t.Fatal("failed result must preserve only the scrubbed report")
 	}
@@ -93,17 +93,17 @@ func TestReportChunksAndSummary(t *testing.T) {
 		t.Fatal("report not scrubbed")
 	}
 	conn, frames := workerSocket(t)
-	conn.finishWorkerReport("run", "succeeded", s.summary, s.report, nil)
+	conn.finishWorkerReport(&protocol.Job{ID: "run", ResumeHistory: []protocol.WorkerDecisionPayload{{QuestionID: "current"}}}, "succeeded", s.summary, s.report, nil)
 	var assembled strings.Builder
 	for int64(assembled.Len()) < s.report.size {
 		m := requireFrame(t, frames, protocol.WorkerReportChunk, "run")
-		if m.ReportOffset != int64(assembled.Len()) || !utf8.ValidString(m.ReportChunk) || len(m.ReportChunk) > protocol.MaxReportChunkBytes {
+		if m.DecisionID != "current" || m.ReportOffset != int64(assembled.Len()) || !utf8.ValidString(m.ReportChunk) || len(m.ReportChunk) > protocol.MaxReportChunkBytes {
 			t.Fatal("bad report chunk")
 		}
 		assembled.WriteString(m.ReportChunk)
 	}
 	last := requireFrame(t, frames, protocol.WorkerResult, "run")
-	if last.ReportBytes != int64(assembled.Len()) || last.Log != s.summary || assembled.String() != reportText(t, s.report) || last.ReportChunk != "" {
+	if last.DecisionID != "current" || last.ReportBytes != int64(assembled.Len()) || last.Log != s.summary || assembled.String() != reportText(t, s.report) || last.ReportChunk != "" {
 		t.Fatal("report transport mismatch")
 	}
 	s.closeReports()

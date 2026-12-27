@@ -82,7 +82,7 @@ func (c *Connection) ReserveWorker(j protocol.Job) bool {
 	key := TaskKey(j)
 	for _, task := range c.tasks {
 		if task == key {
-			c.outcomeLocked(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, Status: "failed", Log: "任务已在本机执行", Failure: protocol.ExecutionFailure("execution_failed", 0, false)})
+			c.outcomeLocked(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, DecisionID: j.AttemptID(), Status: "failed", Log: "任务已在本机执行", Failure: protocol.ExecutionFailure("execution_failed", 0, false)})
 			return false
 		}
 	}
@@ -147,11 +147,11 @@ func (c *Connection) outcomeLocked(m protocol.Message) {
 	}
 }
 
-func (c *Connection) QuestionWorker(id string, q *protocol.WorkerQuestionPayload) {
+func (c *Connection) QuestionWorker(id, decision string, q *protocol.WorkerQuestionPayload) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.tasks, id)
-	c.outcomeLocked(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: id, Question: q, SessionRef: q.SessionRef})
+	c.outcomeLocked(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: id, DecisionID: decision, Question: q, SessionRef: q.SessionRef})
 }
 
 // Release the write lock between UTF-8 chunks for heartbeats and cancellation.
@@ -178,7 +178,7 @@ func (c *Connection) SendReport(frame *protocol.Message, src io.Reader, size int
 			c.mu.Unlock()
 			return nil
 		}
-		err = c.sendLocked(protocol.Message{Type: protocol.WorkerReportChunk, WorkerID: frame.WorkerID, ReportBytes: size, ReportOffset: frame.ReportBytes, ReportChunk: string(buf[:end])})
+		err = c.sendLocked(protocol.Message{Type: protocol.WorkerReportChunk, WorkerID: frame.WorkerID, DecisionID: frame.DecisionID, ReportBytes: size, ReportOffset: frame.ReportBytes, ReportChunk: string(buf[:end])})
 		c.mu.Unlock()
 		if err != nil {
 			c.Close()
@@ -201,7 +201,7 @@ func (c *Connection) FinishWorker(frame protocol.Message) {
 	}
 	if frame.Status == "canceled" {
 		failure := protocol.ExecutionFailure("execution_canceled", 0, false)
-		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, Status: "canceled", Failure: failure, Log: failure.Reason}
+		frame = protocol.Message{Type: protocol.WorkerResult, WorkerID: frame.WorkerID, DecisionID: frame.DecisionID, Status: "canceled", Failure: failure, Log: failure.Reason}
 	} else if frame.Status == "failed" && frame.Failure == nil {
 		frame.Failure = protocol.ExecutionFailure("execution_failed", 0, false)
 	}

@@ -269,6 +269,12 @@ func TestReportFencingAndReservation(t *testing.T) {
 	if len(u) != 0 {
 		t.Fatal("stale generation admitted")
 	}
+	stale := first
+	stale.DecisionID = id()
+	u.accept(ctx, a, user, "desk", generation, stale)
+	if len(u) != 0 {
+		t.Fatal("wrong attempt reserved report bytes")
+	}
 	u.accept(ctx, a, user, "desk", generation, first)
 	u.accept(ctx, a, user, "desk", generation, first)
 	f.fact("SELECT FROM task_reports WHERE worker_id=$1 AND reserved_bytes=$2 AND received_bytes=4", worker, len(body))

@@ -310,7 +310,12 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	if second.Decision.OptionID != "custom" || second.Decision.CustomInput != answer || len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[1].CustomInput != answer || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
 		t.Fatalf("resume history %+v", second.Job)
 	}
-	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "测试任务完成"})
+	for _, prior := range []string{"", resumed.DecisionID} {
+		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, DecisionID: prior, Status: "succeeded", Log: "stale decision"})
+	}
+	heartbeat()
+	wait("SELECT FROM workers WHERE id=$1 AND status='queued' AND log_summary<>'stale decision'", worker)
+	send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, DecisionID: second.DecisionID, Status: "succeeded", Log: "测试任务完成"})
 	heartbeat()
 	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='测试任务完成'", session)
 	wait("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND model='fixture' AND thinking='max'", worker)
@@ -415,7 +420,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		t.Fatal(command)
 	}
 	must(remote.WriteJSON(workerMessage{Message: protocol.Message{Type: "worker_command_ack", WorkerID: worker}, CommandID: command.CommandID, DecisionID: command.DecisionID}))
-	must(remote.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, Status: "succeeded", Log: "远端执行完成"}))
+	must(remote.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, DecisionID: command.DecisionID, Status: "succeeded", Log: "远端执行完成"}))
 	wait("SELECT 1 FROM workers w JOIN bot_sessions s ON s.id=w.session_id JOIN session_messages m ON m.session_id=s.id WHERE w.id=$1 AND w.status='succeeded' AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='远端执行完成'", worker)
 	wait("SELECT 1 FROM session_messages WHERE session_id=$1 AND content='远端执行完成（正式汇报）'", session)
 	wait("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM worker_commands WHERE worker_id=$1 AND decision_id=$2)", worker, qid)
@@ -463,7 +468,7 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 		if len(resumed.Skills) != len(job.Skills) {
 			t.Fatal("scope changed frozen snapshot", scope)
 		}
-		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: w, Status: "succeeded", Log: "done"})
+		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: w, DecisionID: resumed.ResumeHistory[0].QuestionID, Status: "succeeded", Log: "done"})
 		heartbeat()
 	}
 	// A fast physical worker can finish while the remote planner still owns
@@ -511,7 +516,7 @@ func TestWorkerPermissionLifecycle(t *testing.T) {
 	}
 	question := protocol.WorkerQuestionPayload{Kind: "permission", Title: "Operation", Summary: "Please review", Options: []protocol.WorkerOption{{ID: "allow", Label: "Allow"}, {ID: "deny", Label: "Deny"}}}
 	noBridge := makeWorker()
-	if !f.a.workerQuestion(ctx, user, "desk", generation, noBridge, &question) || !exists(ctx, db, `SELECT FROM workers w WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_unavailable'
+	if !f.a.workerQuestion(ctx, user, "desk", generation, noBridge, "", &question) || !exists(ctx, db, `SELECT FROM workers w WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_unavailable'
      AND NOT EXISTS(SELECT FROM decisions WHERE target_id=w.id)`, noBridge) {
 		t.Error("dead process created an actionable approval")
 	}
@@ -519,16 +524,16 @@ func TestWorkerPermissionLifecycle(t *testing.T) {
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second), time.Now().Add(time.Hour)} {
 		w := makeWorker()
 		question.ExpiresAt = deadline
-		if f.a.workerQuestion(ctx, user, "desk", generation, w, &question) || exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1", w) {
+		if f.a.workerQuestion(ctx, user, "desk", generation, w, "", &question) || exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1", w) {
 			t.Error("invalid deadline created an actionable approval")
 		}
 	}
 	active := makeWorker()
 	question.ExpiresAt = time.Now().Add(500 * time.Millisecond)
-	if f.a.workerQuestion(ctx, user, "desk", id(), active, &question) {
+	if f.a.workerQuestion(ctx, user, "desk", id(), active, "", &question) {
 		t.Fatal("another connection opened an approval")
 	}
-	if !f.a.workerQuestion(ctx, user, "desk", generation, active, &question) {
+	if !f.a.workerQuestion(ctx, user, "desk", generation, active, "", &question) {
 		t.Fatal("live request rejected")
 	}
 	f.fact(`SELECT FROM decisions WHERE target_id=$1 AND status='pending' AND expires_at>now()`, active)

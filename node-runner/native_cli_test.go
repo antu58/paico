@@ -145,7 +145,7 @@ func nativeCLI(t *testing.T, name, cli string) {
 					wait, stop = context.WithTimeout(live, 100*time.Millisecond)
 					defer stop()
 				}
-				return conn.requestPermission(wait, job.ID, detail, turn)
+				return conn.requestPermission(wait, job.ID, job.AttemptID(), detail, turn)
 			}}
 			if err := session.pipes(cmd); err != nil {
 				t.Fatal(err)
@@ -205,7 +205,7 @@ exit 1`)
 	conn, frames := workerSocket(t)
 	job := protocol.Job{ID: strings.Repeat("a", 32), Engine: "claude"}
 	session := nativeSession{ctx: ctx, cancel: cancel, job: job, prompt: "test", ask: func(live context.Context, detail string, turn bool) (bool, error) {
-		return conn.requestPermission(live, job.ID, detail, turn)
+		return conn.requestPermission(live, job.ID, job.AttemptID(), detail, turn)
 	}}
 	if err := session.pipes(cmd); err != nil {
 		t.Fatal(err)

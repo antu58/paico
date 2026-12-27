@@ -159,7 +159,7 @@ func TestReauditWorkerReconcile(t *testing.T) {
 	if got := reconcileFrames(t, ws, []protocol.WorkerReconcileItem{queued}); got[0].Status != "drop" {
 		t.Fatal("already started command could reconcile", got)
 	}
-	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: queued.WorkerID, Status: "succeeded", Log: "续跑成功"}))
+	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: queued.WorkerID, DecisionID: queued.DecisionID, Status: "succeeded", Log: "续跑成功"}))
 	reauditHeartbeat(t, ws)
 	expect(queued, "succeeded")
 

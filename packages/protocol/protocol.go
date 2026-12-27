@@ -248,6 +248,15 @@ type Job struct {
 	ResumeHistory   []WorkerDecisionPayload `json:"resume_history,omitempty"`
 }
 
+// AttemptID is fixed by the decision or guidance that started this step.
+// Only an initial dispatch has no decision ID.
+func (j *Job) AttemptID() string {
+	if n := len(j.ResumeHistory); n != 0 {
+		return j.ResumeHistory[n-1].QuestionID
+	}
+	return ""
+}
+
 const MaxInlineInstructionBytes = 32 << 10
 
 const (

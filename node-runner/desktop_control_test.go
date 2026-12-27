@@ -90,7 +90,7 @@ func TestDesktopDrain(t *testing.T) {
 	if m := requireFrame(t, frames, "terminal_close", ""); m.Error == "" {
 		t.Fatal("session admitted")
 	}
-	conn.QuestionWorker(id, &protocol.WorkerQuestionPayload{})
+	conn.QuestionWorker(id, "", &protocol.WorkerQuestionPayload{})
 	requireFrame(t, frames, protocol.WorkerQuestion, id)
 	if !ctrl.health().Busy {
 		t.Fatal("waiting decision released")

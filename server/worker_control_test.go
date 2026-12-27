@@ -83,11 +83,20 @@ func TestWorkerControl(t *testing.T) {
 		if rec := reconcileFrames(t, ws, []protocol.WorkerReconcileItem{{WorkerID: w, CommandID: cmd.CommandID, DecisionID: cmd.DecisionID}}); rec[0].Status != "proceed" {
 			t.Fatal("old start consumed guidance")
 		}
+		old := cmd.DecisionID
 		use("steer", w, "include B", 200)
 		must(ws.ReadJSON(&cmd))
 		if len(cmd.Job.ResumeHistory) != 2 || cmd.Job.ResumeHistory[0].Guidance != "only inspect" {
 			t.Fatal(cmd)
 		}
+		for _, decision := range []string{"", old} {
+			must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: w, DecisionID: decision, Question: &reauditQuestion}))
+			for _, state := range []string{"succeeded", "failed", "canceled"} {
+				must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: w, DecisionID: decision, Status: state, Log: "stale version"}))
+			}
+		}
+		reconcileFrames(t, ws, []protocol.WorkerReconcileItem{{WorkerID: w, CommandID: cmd.CommandID, DecisionID: cmd.DecisionID}})
+		f.fact("SELECT FROM workers WHERE id=$1 AND status=$2 AND failure IS NULL AND log_summary NOT LIKE '%stale%'", w, status)
 		f.fact("SELECT 1 FROM worker_commands WHERE worker_id=$1 HAVING count(*)=1", w)
 		f.fact("SELECT 1 FROM ("+chatCardProjection+") p WHERE p.id=$1 AND p.progress_note<>''", w)
 		if r := use("cancel", w, "", 200); r["status"] != "canceled" {

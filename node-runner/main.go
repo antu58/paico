@@ -686,21 +686,21 @@ type connection struct {
 	*host.Connection
 }
 
-func (c *connection) finishWorkerReport(id, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
-	frame := protocol.Message{WorkerID: id, Status: status, Log: summary, Failure: failure}
+func (c *connection) finishWorkerReport(job *protocol.Job, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
+	frame := protocol.Message{WorkerID: job.ID, DecisionID: job.AttemptID(), Status: status, Log: summary, Failure: failure}
 	if report != nil && status != "canceled" {
 		if report.err == nil {
 			report.err = c.SendReport(&frame, report.section(0, report.size), report.size)
 		}
 		frame.ReportUnavailable = report.err != nil
 	}
-	c.liveProgress.remove(id)
+	c.liveProgress.remove(job.ID)
 	c.FinishWorker(frame)
 }
 
-func (c *connection) questionWorker(id string, q *protocol.WorkerQuestionPayload) {
+func (c *connection) questionWorker(id, decision string, q *protocol.WorkerQuestionPayload) {
 	c.liveProgress.phase(id, "waiting_user", q.Title+": "+q.Summary)
-	c.QuestionWorker(id, q)
+	c.QuestionWorker(id, decision, q)
 }
 
 func (c *connection) heartbeat(m protocol.Message) error {
@@ -722,12 +722,12 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	// reclaim that task by timeout or PID alone, even after a restart.
 	mark, err := privateStatePath(c.StateDir, filepath.Join(c.StateDir, "worker-active", hash([]byte(task))), true)
 	if err != nil {
-		conn.finishWorkerReport(j.ID, "failed", "无法确认任务进程状态", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
+		conn.finishWorkerReport(&j, "failed", "无法确认任务进程状态", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
 		return
 	}
 	f, err := os.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		conn.finishWorkerReport(j.ID, "failed", "无法确认原任务进程已退出", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
+		conn.finishWorkerReport(&j, "failed", "无法确认原任务进程已退出", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
 		return
 	}
 	f.Close()
@@ -769,7 +769,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			f = protocol.ExecutionFailure("execution_timeout", 0, false)
 			detail = ""
 		} else if ctx.Err() == context.Canceled && f.Code != "agent_auth_expired" {
-			conn.finishWorkerReport(j.ID, "canceled", "", nil, nil)
+			conn.finishWorkerReport(&j, "canceled", "", nil, nil)
 			return
 		}
 		if (f.Code == "agent_start_failed" || f.Code == "agent_not_installed" || f.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
@@ -782,7 +782,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		if detail == "" {
 			detail = f.Reason
 		}
-		conn.finishWorkerReport(j.ID, "failed", protocol.BoundWorkerSummary(detail), report, f)
+		conn.finishWorkerReport(&j, "failed", protocol.BoundWorkerSummary(detail), report, f)
 	}
 	if conn.Connection != nil && !conn.NativeAllowed(j) {
 		fail(protocol.ExecutionFailure("device_update_required", 0, false), "")
@@ -1096,7 +1096,7 @@ launchStep:
 			if detail == "" || len(detail) > 1200 || result.redactCredentials(detail) != detail {
 				return false, nil
 			}
-			return conn.requestPermission(live, j.ID, detail, turn)
+			return conn.requestPermission(live, j.ID, j.AttemptID(), detail, turn)
 		}}
 	}
 	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, session, func() {
@@ -1259,7 +1259,7 @@ launchStep:
 	}
 	report = result.report
 	terminal = true
-	conn.finishWorkerReport(j.ID, "succeeded", protocol.BoundWorkerSummary(summary), report, nil)
+	conn.finishWorkerReport(&j, "succeeded", protocol.BoundWorkerSummary(summary), report, nil)
 	return
 }
 

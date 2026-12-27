@@ -442,6 +442,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			return
 		}
 		m = wire.Message
+		m.DecisionID = wire.DecisionID
 		if !deadline.After(time.Now()) {
 			return
 		}
@@ -543,7 +544,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if wire.Question == nil || wire.Question.LiveRequest != "" && !n.workerPermissions {
 				continue
 			}
-			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
+			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
 				if n.sendControl(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: m.WorkerID, RequestID: wire.Question.LiveRequest, Status: "deny"}) != nil {
 					return
 				}
@@ -577,13 +578,16 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 					}
 				}
 			}
-			verified := terminal && uploads.finish(m)
 			var preference nodePreference
 			var session string
 			var accepted bool
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
+				if !currentWorkerAttempt(ctx, t, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, !terminal) {
+					return
+				}
+				verified := terminal && uploads.finish(m)
 				if failure == nil {
 					summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
 				}

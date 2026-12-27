@@ -179,7 +179,7 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	}
 	exec(ctx, a.db, `UPDATE workers SET model='fixture/withdrawn',thinking='high' WHERE id=$1`, remote)
 	question := protocol.WorkerQuestionPayload{Kind: "decision", Title: "继续？", Summary: "需要确认", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续", Style: "primary"}}}
-	if !a.workerQuestion(ctx, user, "device", "generation", local, &question, "local-session") || !a.workerQuestion(ctx, user, "remote", generation, remote, &question, "remote-session") {
+	if !a.workerQuestion(ctx, user, "device", "generation", local, "", &question, "local-session") || !a.workerQuestion(ctx, user, "remote", generation, remote, "", &question, "remote-session") {
 		t.Fatal("fixture question failed")
 	}
 	exec(ctx, a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='device'", user)

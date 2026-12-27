@@ -78,6 +78,15 @@ func (a *app) acknowledgeWorkerCommand(ctx context.Context, user, node, generati
 	})
 }
 
+// Check under userLock before touching uploads, decisions or callbacks.
+// A legacy start (never a result) can attest to a non-guided resume.
+func currentWorkerAttempt(ctx context.Context, t *sql.Tx, user, node, generation, worker, decision string, legacyStart bool) bool {
+	return exists(ctx, t, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+	WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND n.connection_id=$4 AND w.status IN ('queued','running','waiting_user')
+	AND (coalesce(w.resume_history->-1->>'question_id','')=$5 OR $6 AND $5='' AND NOT (w.resume_history->-1 ? 'guidance'))`,
+		user, node, worker, generation, decision, legacyStart)
+}
+
 // ACK confirms durable queuing, not execution. Only a running frame or a
 // question from the assigned connection proves that the resume has started.
 func markWorkerResumeStarted(ctx context.Context, t *sql.Tx, user, node, worker, command, decision string) {

@@ -2,7 +2,7 @@
 
 `go test -race -count=1 ./server ./node-runner -run '^Test(671FailureReceipt|WorkerFailureFacts|WorkerCodexDeliveryEvidence|WorkerPermissionBoundary|WorkerDecisionConversationLifecycle)$'` 在隔离 PostgreSQL 和本地设备回放。`Test671FailureReceipt`、`TestWorkerFailureFacts` 验证派工、任务、设备清单、实时检查和跨派回执都保留同一失败码、重试性和退出码。改写展示文案不改变事实，旧记录仍能读，其他会话不能看到终态细节。
 
-隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestWorkerRoundTrips$'`，20 项技能随同一派工固定版本。成功、重复及旧连接回执只结算一次，保持原会话、派派和执行偏好。
+隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestWorkerRoundTrips$'`，20 项技能随同一派工固定版本。成功、重复、过期改稿及旧连接回执只结算当前版本一次，保持原会话、派派和执行偏好。
 
 跨派长报告与分段读取见[共通清单](checklist.md)。
 

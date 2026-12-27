@@ -15,7 +15,7 @@ import (
 
 // Only the node currently assigned to a running worker can suspend it. The
 // question, card and worker transition share one transaction and one ID.
-func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker string, question *protocol.WorkerQuestionPayload, refs ...string) bool {
+func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker, attempt string, question *protocol.WorkerQuestionPayload, refs ...string) bool {
 	if question == nil || !validID.MatchString(worker) {
 		return false
 	}
@@ -47,6 +47,9 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	terminal := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		if !currentWorkerAttempt(ctx, t, user, node, generation, worker, attempt, true) {
+			return
+		}
 		var session, turn sql.NullString
 		var connectionExpiry sql.NullTime
 		var rounds int
@@ -63,7 +66,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 		if live && (!q.ExpiresAt.After(time.Now()) || !connectionExpiry.Valid) {
 			return
 		}
-		markWorkerResumeStarted(ctx, t, user, node, worker, "", "")
+		markWorkerResumeStarted(ctx, t, user, node, worker, "", attempt)
 		lang := userLanguage(ctx, t, user)
 		if !session.Valid || rounds >= 32 || q.Kind == "permission" && !live {
 			code := "confirmation_unavailable"
@@ -493,6 +496,7 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 		d := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: id(), Guidance: guidance}}
 		job.ResumeHistory = append(job.ResumeHistory, d)
 		note := localized(userLanguage(ctx, t, p.UserID), "已追加引导", "Guidance added")
+		exec(ctx, t, "DELETE FROM task_reports WHERE user_id=$1 AND worker_id=$2 AND connection_id IS NOT NULL", p.UserID, worker)
 		changed(ctx, t, `UPDATE workers SET resume_history=$3,log_summary=$4,updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, p.UserID, worker, string(mustJSON(job.ResumeHistory)), note)
 		receipt.save(ctx, t, worker)
 		a.resumeWorker(ctx, t, job, d)

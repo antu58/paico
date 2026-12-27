@@ -105,13 +105,13 @@ func TestLiveProgressWaitingQuestion(t *testing.T) {
 	conn, frames := workerSocket(t)
 	id := strings.Repeat("a", 32)
 	conn.liveProgress.enqueue(id, "codex", 1)
-	conn.questionWorker(id, &protocol.WorkerQuestionPayload{Title: "需要确认", Summary: "请选择目录"})
+	conn.questionWorker(id, "", &protocol.WorkerQuestionPayload{Title: "需要确认", Summary: "请选择目录"})
 	requireFrame(t, frames, protocol.WorkerQuestion, id)
 	p := conn.liveProgress.snapshot(id)
 	if p.Phase != "waiting_user" || !strings.Contains(p.CurrentActivity, "请选择目录") || p.QueuePosition != 0 {
 		t.Fatal(p)
 	}
-	conn.finishWorkerReport(id, "canceled", "取消", nil, nil)
+	conn.finishWorkerReport(&protocol.Job{ID: id}, "canceled", "取消", nil, nil)
 	requireFrame(t, frames, protocol.WorkerResult, id)
 	if conn.liveProgress.snapshot(id).Phase != "not_found" {
 		t.Fatal("terminal record retained")

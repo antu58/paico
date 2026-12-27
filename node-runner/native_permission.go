@@ -61,7 +61,7 @@ func (e engine) permissionModes(ctx context.Context, version string) []protocol.
 	}
 }
 
-func (c *connection) requestPermission(ctx context.Context, worker, detail string, turn bool) (bool, error) {
+func (c *connection) requestPermission(ctx context.Context, worker, decision, detail string, turn bool) (bool, error) {
 	wait, cancel := context.WithTimeout(ctx, protocol.LivePermissionTimeout)
 	defer cancel()
 	if err := wait.Err(); err != nil {
@@ -81,7 +81,7 @@ func (c *connection) requestPermission(ctx context.Context, worker, detail strin
 	}
 	q := &protocol.WorkerQuestionPayload{Kind: "permission", Title: "权限申请", Summary: detail, LiveRequest: request, ExpiresAt: deadline.UTC(),
 		Options: []protocol.WorkerOption{allow, {ID: "deny", Label: "拒绝", LabelEN: "Deny", Style: "secondary"}}}
-	if err := c.Send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, Question: q}); err != nil {
+	if err := c.Send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, DecisionID: decision, Question: q}); err != nil {
 		return false, err
 	}
 	select {

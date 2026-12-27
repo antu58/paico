@@ -144,7 +144,7 @@ esac`)
 						acks++
 					case protocol.WorkerRunning:
 					case protocol.WorkerResult:
-						if acks != sent || m.Status != "succeeded" || m.Log != "merged" || len(frames) > 0 {
+						if acks != sent || m.Status != "succeeded" || m.Log != "merged" || m.DecisionID != "second" || len(frames) > 0 {
 							t.Fatal(acks, m)
 						}
 						if _, err := os.Stat(filepath.Join(j.Path, "complete")); err != nil {

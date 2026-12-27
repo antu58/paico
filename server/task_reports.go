@@ -22,6 +22,7 @@ import (
 // it cannot mistake the end of a frame for the end of a credential. A
 // suspect attachment is never published. Draining keeps the writer bounded.
 type reportUpload struct {
+	decision    string
 	check       *io.PipeWriter
 	clean       chan bool
 	sum         hash.Hash
@@ -77,6 +78,9 @@ func (u reportUploads) accept(ctx context.Context, a *app, user, node, generatio
 		return
 	}
 	buffer := u[m.WorkerID]
+	if buffer != nil && buffer.decision != m.DecisionID {
+		buffer = nil
+	}
 	if buffer != nil && (m.ReportOffset != buffer.next || m.ReportBytes != buffer.total) || buffer == nil && m.ReportOffset != 0 || m.ReportBytes-m.ReportOffset < int64(len(m.ReportChunk)) {
 		return
 	}
@@ -84,8 +88,11 @@ func (u reportUploads) accept(ctx context.Context, a *app, user, node, generatio
 		return
 	}
 	if buffer == nil {
+		if old := u[m.WorkerID]; old != nil {
+			old.check.Close()
+		}
 		reader, writer := io.Pipe()
-		buffer = &reportUpload{check: writer, clean: make(chan bool, 1), sum: sha256.New(), total: m.ReportBytes}
+		buffer = &reportUpload{decision: m.DecisionID, check: writer, clean: make(chan bool, 1), sum: sha256.New(), total: m.ReportBytes}
 		u[m.WorkerID] = buffer
 		pattern := collabSecretPattern.String() + `|-----BEGIN [^-]*PRIVATE KEY-----|(?:bearer\s+|(?:token|secret|password|authorization|cookie|api[_-]?key|密码|密钥|令牌)["']?\s*[:=：]\s*)["']?[^\s"'\[]`
 		if a.sourceSecret != "" {
@@ -117,6 +124,9 @@ func (a *app) stageReportChunk(parent context.Context, user, node, generation st
 	}() // disk/DB backpressure: discard, never publish a prefix
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		if !currentWorkerAttempt(ctx, t, user, node, generation, m.WorkerID, m.DecisionID, false) {
+			return
+		}
 		if m.ReportOffset == 0 {
 			report := id()
 			exec(ctx, t, `INSERT INTO task_reports(user_id,report_id,worker_id,task_id,bot_id,session_id,task_epoch,filename,connection_id,reserved_bytes)
