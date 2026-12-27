@@ -67,8 +67,10 @@ class SessionTabsUiTest {
         tag("notice-entry-notice").assertIsDisplayed().performMouseInput { moveTo(center) }
         compose.mainClock.advanceTimeBy(500)
         tag("tablet-user-menu").assertDoesNotExist()
-        tag("notice-entry-notice").assertIsDisplayed().performMouseInput { exit() }
-        compose.mainClock.advanceTimeBy(500)
+        tag("notice-entry-notice").assertIsDisplayed()
+        tag("rail-menu-outside").performMouseInput { moveTo(center) }
+        // The Activity's handoff delay can outlive the test frame clock.
+        compose.waitUntil(2_000) { model.railMenu == null }
         tag("notification-center").assertDoesNotExist()
         user.performTouchInput { click() }
         tag("rail-menu-outside").performTouchInput { click(topRight) }

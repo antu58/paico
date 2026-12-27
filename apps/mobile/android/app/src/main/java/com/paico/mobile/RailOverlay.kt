@@ -61,13 +61,13 @@ internal class RailMenus(private val model: AppModel, private val scope: Corouti
 
     fun anchor(page: Page) = hover(page).focusRequester(if (page == Page.Notifications) bell else avatar)
 
-    fun hover(page: Page) = Modifier.pointerInput(this, page) {
+    fun hover(page: Page?) = Modifier.pointerInput(this, page) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent()
                 if (event.changes.firstOrNull()?.type != PointerType.Mouse) continue
-                when (event.type) {
-                    PointerEventType.Enter -> {
+                when {
+                    event.type == PointerEventType.Enter && page != null -> {
                         handoff?.cancel()
                         if (model.railMenu == null) open(page)
                         else if (model.railMenu != page) handoff = scope.launch {
@@ -75,7 +75,7 @@ internal class RailMenus(private val model: AppModel, private val scope: Corouti
                             model.railMenu = page
                         }
                     }
-                    PointerEventType.Exit -> {
+                    event.type == (if (page == null) PointerEventType.Enter else PointerEventType.Exit) -> {
                         handoff?.cancel()
                         handoff = scope.launch {
                             delay(320)
@@ -130,7 +130,7 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
     BackHandler(onBack = menus::close)
     val focus = remember { FocusRequester() }
     LaunchedEffect(menu) { focus.requestFocus() }
-    val outside = Modifier.pointerInput(menus) { detectTapGestures { menus.close() } }
+    val outside = menus.hover(null).pointerInput(menus) { detectTapGestures { menus.close() } }
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(pane)) {
         Box(Modifier.fillMaxSize().padding(start = RailWidth).testTag("rail-menu-outside").then(outside))
         Box(Modifier.width(RailWidth).fillMaxHeight().padding(bottom = 112.dp).then(outside))
@@ -143,7 +143,7 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
                 .onPreviewKeyEvent {
                     if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { menus.close(); true } else false
                 }
-                .focusRequester(focus).focusGroup(),
+                .focusRequester(focus).focusable().focusGroup(),
             shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder,
             shadowElevation = if (linear.dark) 12.dp else 8.dp
         ) {
