@@ -1,7 +1,7 @@
 import type { BrowserWindowConstructorOptions, BrowserWindow } from "electron";
 import { windowBackgroundColor } from "./branding";
 
-export const TITLE_BAR_HEIGHT = 42;
+export const TITLE_BAR_HEIGHT = 44;
 export type TitleBarTheme = "light" | "dark";
 
 export type WindowChrome = Readonly<{
@@ -33,7 +33,7 @@ export function windowChromeOptions(
 ): Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "trafficLightPosition"> {
   if (platform === "darwin") {
     // Center the 12px traffic lights on the renderer titlebar axis.
-    return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: (TITLE_BAR_HEIGHT - 12) / 2 } };
+    return { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: (TITLE_BAR_HEIGHT - 12) / 2 } };
   }
   if (platform === "win32")
     return { titleBarStyle: "hidden" };

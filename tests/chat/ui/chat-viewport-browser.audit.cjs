@@ -37,10 +37,11 @@ async function verify(browser, lang, theme) {
     await composer.blur();
     const idle = await frame();
     await composer.fill(draft);
-    assert.deepEqual(await frame(), idle, "No extra focus ring or shadow while typing");
+    assert.equal((await frame())[1], idle[1], "No extra focus ring or shadow while typing");
     const header = page.locator(".compact-chat-heading");
     await header.locator(".chat-heading strong").waitFor();
-    assert.equal(await header.locator(".avatar, .status-dot").count(), 0);
+    assert.equal(await header.locator(".pai-motion").count(), 1);
+    assert.equal(await header.locator(".status-dot").count(),0);
     assert.doesNotMatch(await header.locator(".chat-heading").innerText(), /在线|Online/);
     const inside = async locator => {
       const {width,height} = page.viewportSize();

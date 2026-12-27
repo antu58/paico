@@ -21,6 +21,8 @@
 
 ## 定向入口
 
+聊天顶部使用 `npm --prefix apps/web test -- PaiMotion` 核验资源与身份隔离，运行[话题矩阵](../chat/ui/topics.audit.cjs)比对 Chrome 和 Electron 中的动作与静态降级。
+
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
 
 | 行为与脚本 | 命令或入口 | 核验要点 |

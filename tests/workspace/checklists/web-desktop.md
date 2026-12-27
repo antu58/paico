@@ -4,15 +4,19 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "workspace title bar|global notifications"` 验证网页卡片固定锚点、桌面保留窗口按钮、通知更新与待办跳转。我的一级菜单不重复身份，二级空白不退出，切项后返回恢复原话题、草稿和侧栏。
+- [自动] `node --test apps/desktop/test/window-chrome.test.cjs` 核对 44px 原生窗口栏、Mac 交通灯中心 y=22 和 Windows 系统操作桥。
+- [实拍复核] `tests/workspace/ui/workspace-titlebar.audit.js` 对比 Chrome 与 Electron 中英文深浅、长名、窄窗与大字。核左轨 60px、40px 热区、10px 间隔，搜索、两侧标题同轴。通知与我的一级仅左侧渐进虚化，× 原位可点；二级先出正文，列表先左后上与正文齐头，切项不重播，减弱动态时直接就位，Esc 与左上返回回到原工作台。
+
 - [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "creates a hosted Pai without sending"` 新建普通派派时默认展示立体预览，未选择不提交头像，手动拍照后展示并提交所选照片。
 - [自动] `npm --prefix apps/web test -- avatars.test.ts` 逐款读取服务端默认成片，核对 Web 与桌面共享解码器、目录顺序和首派专属色。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 分别以 `--resume`、`--guide`、`--presence`、`--notice` 运行，逐帧确认前后台往返、失焦聚焦、SSE 短断流与通知回跳期间清态/加载/闪烁与卸载均为 0，点击通知按原 `session_id` 定位最新回复。
 - [实拍复核] `tests/workspace/ui/workspace-live-browser.audit.cjs` 与 `tests/workspace/ui/global-search-browser.audit.cjs` 验证双窗口实时增量、缺域保留/空域清除、历史任务编号全局搜索、关键词高亮与返回定位。搜索结果和任务详情在手机与宽屏间切换时各只保留一份，关闭详情后回到原结果。
 - [实拍复核] `tests/workspace/ui/sidebar-pattern-b-browser.audit.cjs`、`tests/workspace/ui/sidebar-b2-scenes-browser.audit.cjs` 与 `tests/workspace/ui/empty-center-browser.audit.cjs` 核对深浅宽窄侧栏分组、悬停、空组与空工作台居中布局。
 - [实拍复核] `tests/workspace/ui/pai-creation-browser.audit.cjs`、`tests/workspace/ui/soft-avatars-browser.audit.cjs`、`tests/workspace/ui/rail-and-member-panel.audit.js` 与 `tests/workspace/ui/web-member-panel.audit.js` 核对首派静态预览、头像编辑器拍照/重拍/取消保存、同一隔离上下文中跨页更新的会话状态与派派详情开合热区。
-- [自动] `apps/web/src/App.test.tsx` 筛选 `nonmodal Web|preferred sidebar|workspace title bar|narrow drawer`：Web ≥960px 保留手选列表状态，768–959px 打开详情暂收列表、恢复宽度后尊重原偏好，<768px 单页返回；Electron 仍以 1200px 区分并排与窄窗抽屉。
-- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 跑 `--inspector` 和 `--inspector --touch`，逐图对照中英深浅名片、长名、离线灰阶、模型和连接器；并排无压暗或遮挡，宿主可用时输入文字点亮发送钮、悬停加深，点击聊天不收栏，顶栏收起，单页左上返回。
-- [实拍复核] `tests/workspace/ui/desktop-boot-browser.audit.cjs`、`tests/workspace/ui/desktop-window-audit.cjs`、`tests/workspace/ui/workspace-titlebar.audit.js` 与 `tests/workspace/ui/mobile-touch-browser.audit.cjs` 核对桌面冷启、拖窗区、顶栏与聊天列对齐、MCP 服务标题在列表上方、输入框静置无投影及窄屏触控扩展入口。
+- [自动] `apps/web/src/App.test.tsx` 筛选 `nonmodal Web|preferred sidebar|workspace title bar|narrow drawer`：Web ≥960px 保留手选列表状态，768–959px 打开详情暂收列表、恢复宽度后尊重原偏好，<768px 单页返回；Electron 宽窗并排、手机断点改用抽屉。
+- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 跑 `--inspector` 和 `--inspector --touch`，逐图对照中英深浅名片、长名、离线灰阶、模型和连接器；并排无压暗或遮挡，宿主可用时输入文字点亮发送钮、悬停加深，点击聊天不收栏，桌面顶栏或网页卡片上收起，单页左上返回。
+- [实拍复核] `tests/workspace/ui/desktop-boot-browser.audit.cjs`、`tests/workspace/ui/desktop-window-audit.cjs`、`tests/workspace/ui/workspace-titlebar.audit.js` 与 `tests/workspace/ui/mobile-touch-browser.audit.cjs` 核对桌面冷启、拖窗区、顶栏与聊天列对齐、MCP 服务标题在列表上方、输入框静置有柔影、聚焦无彩色光圈及窄屏触控扩展入口。
 - [实拍复核] `tests/workspace/ui/brand-browser.audit.cjs` 与 `tests/workspace/ui/desktop-app-icon-browser.audit.cjs` 核对浅深主题品牌标、Dock 与 macOS 菜单栏 Template 图标清晰度。
 - [自动] `tests/workspace/ui/verify-icon-pack.py` 只读比对生成图标包与仓库已提交各端图标资产一致。
 - [自动] `tests/workspace/ui/verify_notifications_browser.py` 验证真实 Chrome 多标签页在屏状态上报与通知到达。

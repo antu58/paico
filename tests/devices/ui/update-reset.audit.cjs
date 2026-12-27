@@ -30,7 +30,7 @@ function preferences({theme,lang,desktop}) {
     installUpdate:async id=>{window.installs.push(id);},
     setBetaUpdates:async beta=>{update.beta=beta;listeners.forEach(f=>f({...update}));},
     isDesktop:true, hostname:"Studio 24", appVersion:"3.4.5",
-    windowChrome:{platform:"darwin",immersive:true,titleBarHeight:42,controlsSide:"left",insetLeft:75,insetRight:0},
+    windowChrome:{platform:"darwin",immersive:true,titleBarHeight:44,controlsSide:"left",insetLeft:80,insetRight:0},
     runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"}),
     serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture",proxyMode:"system",proxyUrl:""}),
     readAvatarCache:async()=>null,writeAvatarCache:async()=>true
@@ -151,7 +151,7 @@ async function check(page, platform, theme) {
     if (desktop) {
       await button(page,t("通知中心","Notifications")).click();
       const center = page.locator(".notification-center");
-      await center.getByText(/3\.4\.7/).waitFor();
+      await center.getByText(/3\.4\.7/).click();
       await shot("notification",center);
       await button(center,install).click();
       assert.deepEqual(await page.evaluate(()=>window.installs),["r12","r12"]);

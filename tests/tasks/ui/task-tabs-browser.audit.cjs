@@ -23,7 +23,7 @@ async function audit(page, platform, theme, app) {
     await page.waitForTimeout(350);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (app && process.platform === "darwin") {
-      assert.equal((await page.locator(".workspace-titlebar").innerText()).trim().split("\n")[0],"派派协作");
+      assert.equal(await page.locator(".workspace-titlebar .workspace-brand").innerText(),"PaiCo");
       const id = await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getMediaSourceId().split(":")[1]);
       try {
         assert.match(id, /^[1-9]\d*$/);
@@ -183,7 +183,10 @@ async function audit(page, platform, theme, app) {
     await entry.waitFor();
     await page.setViewportSize({width:844,height:225});
     const bell=page.locator(".rail-bottom .notification-trigger");
-    await page.locator(".rail-button").last().focus();
+    const last=page.locator(".rail-button").last();
+    await last.focus();
+    const bounds=await last.boundingBox();
+    assert(bounds.y>=0 && bounds.y+bounds.height<=(await bell.boundingBox()).y,"Rail shortcut clipped by pinned bell");
     await page.keyboard.press("Tab");
     assert(await bell.evaluate(el=>el===document.activeElement));
     await page.keyboard.press("Tab");

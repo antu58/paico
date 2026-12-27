@@ -52,7 +52,7 @@ function CodeField({code,setCode,t,disabled=false}:{code:string;setCode:(v:strin
 }
 function ErrorLine({error}:{error:string}) {return error?<p className="danger-text small" role="alert">{error}</p>:null;}
 
-export function AccountCenter({account,lang,preview,close,signOut,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;signOut:()=>Promise<boolean>;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
+export function AccountCenter({embedded,account,lang,preview,close,signOut,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{embedded?:boolean;account:Account;lang:Lang;preview:boolean;close:()=>void;signOut:()=>Promise<boolean>;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
   const [editing,setEditing]=useState(false);
@@ -85,7 +85,7 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
   const operationsHref = profile && operationsUrl(profile, preview);
   const date=(value?:string)=>value?new Date(value).toLocaleDateString(lang==="zh"?"zh-CN":"en-US"):t("—","—");
   const nickname = profile?.name?.trim() || profile?.email?.split("@")[0] || profile?.phone || account.email?.split("@")[0] || account.user_id;
-  return <Modal className="account-center-modal profile-canvas profile-dialog" title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>
+  const content=<>
     <section className="account-center-content">
       {profile ? <>
         <div className="profile-card">
@@ -167,7 +167,8 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
     {revoke&&<ConfirmRevoke t={t} token={revoke} close={()=>setRevoke(undefined)} revoke={()=>patOperation(async()=>{await request("/api/me/personal-access-tokens/"+encodeURIComponent(revoke.id),"DELETE");setRevoke(undefined);setTokens(current=>current.filter(row=>row.id!==revoke.id));await loadTokens().catch(()=>{});setToast(t("令牌已撤销","Token revoked"));})}/>}
     {reauth&&<ReauthDialog t={t} request={request} receipt={reauth.receipt} close={()=>setReauth(undefined)} replay={async()=>{await reauth.replay();setReauth(undefined);}}/>}
     {secret&&<Modal title={t("个人访问令牌","Personal access token")} close={()=>setSecret("")} closeLabel={t("关闭","Close")}><p>{t("请立即复制并妥善保存，此令牌只显示一次。","Copy and store this token securely. It is shown only once.")}</p><div className="account-secret"><code>{secret}</code><button className="icon-button" aria-label={t("复制","Copy")} onClick={()=>void copy(secret)}><Copy size={17}/></button></div><DialogActions><button className="primary" onClick={()=>setSecret("")}>{t("完成","Done")}</button></DialogActions></Modal>}
-  </Modal>;
+  </>;
+  return embedded ? content : <Modal className="account-center-modal profile-canvas profile-dialog" title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>{content}</Modal>;
 }
 
 function ContactDialog({kind,action,profile,t,request,close,saved}:{kind:Contact;action:"bind"|"unbind";profile:AccountProfile;t:T;request:AccountRequest;close:()=>void;saved:(p:AccountProfile)=>void}) {

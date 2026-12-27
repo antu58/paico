@@ -13,11 +13,10 @@ import { createRef, useEffect, useMemo, useRef, useState, useSyncExternalStore, 
 import {
   ArrowDownCircle,
   Bell,
-  MessageSquare,
-  Box,
+  MessageCircle,
+  Sparkles,
   ChevronRight,
-  Server,
-  LogOut,
+  Link,
   Monitor,
   PanelLeftOpen,
   Settings2,
@@ -80,12 +79,13 @@ import { SchedulesPage } from "./components/SchedulesPage";
 import { devicePreviews, PastedText, useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { SessionTabs } from "./components/SessionTabs";
-import { WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
+import { PanelToggle, WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { SessionTitles } from "./components/SessionTitle";
 import { attentionEntries } from "./api/attention";
 import { version as webVersion } from "../package.json";
 import { UpdateGate, useAvailableUpdate } from "./components/AppUpdate";
-import { NotificationCenter } from "./components/NotificationCenter";
+import { RailLayer } from "./components/RailLayer";
+import { NotificationCenter, NotificationButton } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
 import {
@@ -93,7 +93,7 @@ import {
   SkillView,
 } from "./components/DetailViews";
 import { Empty, IconButton } from "./components/ui";
-import { Drawer, Popover, useMediaQuery } from "./components/overlays";
+import { Drawer, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
 import { currentLanguage, useLanguagePreference, useThemePreference, type Lang } from "./preferences";
@@ -116,13 +116,13 @@ function NavSchedules({size=24}: {size?:number|string}) {
 <path d="M3.6 12a8.4 8.4 0 1 0 2.4-5.9L3.5 8.5M3.5 4.2v4.3h4.3M12 7.8v4.5l3 1.7"/></svg>;
 }
 
-const chats = { id: "bots", zh: "对话", en: "Chats", icon: MessageSquare } as const;
+const chats = { id: "bots", zh: "对话", en: "Chats", icon: MessageCircle } as const;
 const devices = { id: "nodes", zh: "设备", en: "Devices", icon: Monitor } as const;
 const tasks = { id: "tasks", zh: "任务", en: "Tasks", icon: NavTasks } as const;
 const nav = [
   chats, devices, tasks,
-  { id: "skills", zh: "技能", en: "Skills", icon: Box },
-  { id: "mcp", zh: "MCP 服务", en: "MCP servers", icon: Server },
+  { id: "skills", zh: "技能", en: "Skills", icon: Sparkles },
+  { id: "mcp", zh: "MCP 服务", en: "MCP servers", icon: Link },
   { id: "schedules", zh: "定时任务", en: "Schedules", icon: NavSchedules },
 ] as const;
 const pageName = (page: Page, lang: Lang) =>
@@ -254,7 +254,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setAccountPinned(false);setSearchOpen(true);};
   useEffect(() => {
     setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
-    setNoticeOpen(false);
+    setNoticeOpen(false);setAccountPinned(false);
   }, [state?.account?.user_id]);
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
   const [failedSetup,setFailedSetup]=useState<string>();
@@ -313,13 +313,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
   const [accountPinned, setAccountPinned] = useState(false);
+  const railCovered = accountPinned || noticeOpen || !!settingsTab || accountCenterOpen;
   function openSettings(tab:SettingsTab="general") {
     setAccountPinned(false);setAccountCenterOpen(false);setSettingsTab(current=>current||tab);
   }
   useEffect(()=>{
     if(!state?.account)return;
     const shortcut=(event:KeyboardEvent)=>{
-      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create,.session-title-editor[open]"))return;
+      if(document.querySelector(".host-onboarding[open],dialog[open] .pai-create,.session-title-editor[open],.rail-layer[open]"))return;
       if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key===","){
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
@@ -404,7 +405,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const clear=desktop?.onWindowHidden?.(()=>{nodeApi.clear();setTransferRevision(n=>n+1);});
     return()=>{window.removeEventListener("skiff:transfer-result",onResult);dispose?.();clear?.();unsubscribe();};
   },[]);
-  const accountRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const canvas =
@@ -1148,7 +1148,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       !session ||
       !session.unread_count ||
       page !== "bots" ||
-      drawer || searchOpen || (mobile && panel) ||
+      drawer || searchOpen || railCovered || (mobile && panel) ||
       !documentVisible ||
       visibleStream?.session_id === session.session_id
     )
@@ -1181,7 +1181,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     session?.unread_count,
     session?.last_message_at,
     page,
-    drawer, searchOpen, mobile, panel,
+    drawer, searchOpen, railCovered, mobile, panel,
     documentVisible,
     visibleStream?.session_id,
   ]);
@@ -1262,7 +1262,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(mobile)chatBack.current="search";
     if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
   }
-  const viewedSession = page === "bots" && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
+  const viewedSession = page === "bots" && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
   useEffect(()=>displayChat(viewedSession),[viewedSession,state?.account?.user_id]);
@@ -1710,38 +1710,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(data.offline)throw Error("Workspace offline");
   },[currentEpoch,userId]);
   const writers=useMemo(()=>modelWriters(userId??"",refreshHosts),[userId,refreshHosts]);
-  const logoutButton = (
-    <button onClick={() => void mutate({ type: "account.logout" })}>
-      <LogOut size={16} strokeWidth={1.5} />
-      {lang === "zh" ? "退出登录" : "Sign out"}
-    </button>
-  );
-  const accountOptions = (
-    <>
-      <div className="account-identity">
-        <UserAvatar
-          avatarUrl={userAvatarUrl}
-          fallback={(accountProfile?.name||state?.account?.name)?.slice(0, 1) || "我"}
-          className="large"
-        />
-        <div>
-          <strong>{accountProfile?.name||state?.account?.name}</strong>
-          <small>{accountProfile?accountProfile.email:state?.account?.email}</small>
-        </div>
-      </div>
-      <div className="account-options">
-        <button onClick={()=>{setAccountPinned(false);setAccountCenterOpen(true);}}>
-          <UserRound size={16} strokeWidth={1.5}/>
-          {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
-        </button>
-        <button onClick={()=>openSettings()}>
-          <Settings2 size={16} strokeWidth={1.5}/>
-          {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
-        </button>
-        <div className="menu-divider" />{logoutButton}
-      </div>
-    </>
-  );
   if(gate&&api.seats){
     const chrome=desktop?.windowChrome;
     return <div data-auth-state="pending" style={chrome?.immersive?{"--titlebar-height":chrome.titleBarHeight+"px"} as CSSProperties:undefined}>
@@ -1810,9 +1778,35 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     close: () => setSettingsTab(undefined),
     openAccount: () => setAccountCenterOpen(true),
   };
-  const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const railAccount = accountPinned && !mobile;
+  const accountDialog = accountCenterOpen && <AccountCenter embedded={railAccount} key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const decisions=attentionEntries(state,lang);
-  const hasNotice=!!(decisions.length || state.notifications?.some(n=>n.status==="pending") || availableUpdate);
+  const noticeCount=decisions.length+(state.notifications?.filter(n=>n.status==="pending").length??0)+Number(!!availableUpdate);
+  const hasNotice=noticeCount>0;
+  const accountLabel=lang==="zh"?"我的":"Me";
+  const accountButton=<button className="account-button" aria-label={accountLabel} aria-expanded={railAccount}
+    onClick={()=>{setNoticeOpen(false);setAccountPinned(true)}}>
+    <UserAvatar avatarUrl={userAvatarUrl} fallback={(accountProfile?.name||state.account.name).slice(0,1)} className="account-button-avatar"/>
+  </button>;
+  const settingsDialog=settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} embedded={railAccount} key={settingsTab} initialTab={settingsTab}/>;
+  const accountTitle=accountCenterOpen?(lang==="zh"?"账号中心":"Account Center"):settingsTab?(lang==="zh"?"设置":"Settings"):accountLabel;
+  const accountMenu=railAccount && <RailLayer lang={lang} label={accountTitle}
+    className={accountCenterOpen?"account-center-modal profile-dialog profile-canvas":settingsTab?"account-center-modal settings-dialog":""}
+    close={()=>{setAccountPinned(false);setSettingsTab(undefined);setAccountCenterOpen(false)}}
+    shortcut={<NotificationButton lang={lang} count={noticeCount} onClick={()=>{
+      setAccountPinned(false);
+      if(page==="notifications")noticePage.ref.current?.focus({preventScroll:true});
+      else setNoticeOpen(true);
+    }}/>}
+    list={<>
+      <button aria-current={accountCenterOpen?"page":undefined} onClick={()=>setAccountCenterOpen(true)}>{lang==="zh"?"账号中心":"Account Center"}</button>
+      <button aria-current={settingsDialog?"page":undefined} onClick={()=>{setAccountCenterOpen(false);setSettingsTab("general")}}>{lang==="zh"?"设置":"Settings"}</button>
+      <button onClick={()=>void mutate({type:"account.logout"})}>{lang==="zh"?"退出登录":"Sign out"}</button>
+    </>}
+    detail={(accountDialog||settingsDialog)&&<>
+      <h2>{accountTitle}</h2>
+      {accountDialog||settingsDialog}
+    </>}/>;
   const notificationCenter = (standalone=false) => <NotificationCenter open={noticeOpen} setOpen={setNoticeOpen} standalone={standalone} page={page==="notifications"?noticePage:undefined} decisions={decisions} openDecision={entry=>{
     if(mobile)chatBack.current="notifications";
     // A waiting collaboration can arrive before its session or decision card.
@@ -1820,12 +1814,12 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(pushRef.current)pushRef.current.target=undefined;
     openPush.current(entry);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
-  }} placement={mobile?"below":"above"} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
+  }} shortcut={accountButton} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
   const showList = page !== "notifications" && page !== "profile" && page!=="tasks" && page !== "schedules";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
-  const sessionTabs=bot && (!mobile || titleTabs.some(s=>!s.is_main)) &&
+  const sessionTabs=bot && titleTabs.some(s=>!s.is_main) &&
     <SessionTabs lang={lang} bot={bot} tabs={titleTabs} activeId={session?.session_id}
       select={selectSession} close={topics.closeTab}/>;
   const compactDevices = mobile && page === "nodes" && (drawer || !currentNode);
@@ -1909,8 +1903,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           setPanel={setPanel}
           stream={visibleStream}
           streamStore={liveChatsRef}
-          userAvatarUrl={userAvatarUrl}
-          userName={accountProfile?.name}
         />
       ) : state.loading ? <Empty title={lang==="zh"?"正在载入对话…":"Loading chats…"}/> : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : (
         <RiverEmpty scene="call" title={lang === "zh" ? "还没有派派" : "No Pais yet"}>
@@ -2009,6 +2001,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </button>}
       </div>
     );
+  const toggleSidebar = !mobile && page==="bots" ? ()=>{
+    if(yieldSidebar)setPanel(false);
+    setSidebarPinned(!sidebarOpen);
+  } : undefined;
+  const togglePanel = !mobile && page==="bots" && !settingUp && bot ? ()=>setPanel(v=>!v) : undefined;
   const listSidebar = (
     <WorkspaceSidebar
       configuring={settingUp && bot.bot_id!==failedSetup ? bot.bot_id : undefined}
@@ -2029,7 +2026,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       openMain={openMain}
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
-      mergedHeader={compactDevices || (!desktop&&!mobile&&page==="bots")}
+      mergedHeader={compactDevices}
+      toggleList={!desktop&&toggleSidebar&&<PanelToggle lang={lang} side="left" open toggle={toggleSidebar}/>}
       retryRunner={!state.offline && (runner==="failed" || retryingRunner) ? ()=>void retryRunner().catch(()=>{
         if(currentEpoch===authEpoch.current)noticeError(lang==="zh"?"刷新设备失败，请重试。":"Couldn’t refresh devices. Try again.");
       }) : undefined}
@@ -2062,57 +2060,30 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     >
       {/* Desktop zoom can put the renderer below the phone breakpoint.
           Keep the drag strip and system buttons above the compact header. */}
-      {(mobile ? desktop?.windowChrome?.immersive : desktop || page === "bots") &&
-        <WorkspaceTitleBar lang={lang} bridge={desktop} theme={resolvedTheme}
-          sidebarOpen={sidebarOpen} newMember={()=>setCreation("bot")}
-          toggleSidebar={!mobile && page==="bots" ? ()=>{
-            if(yieldSidebar)setPanel(false);
-            setSidebarPinned(!sidebarOpen);
-          } : undefined}
-          openChats={() => switchPage("bots")} tabs={sessionTabs}
-          bot={!mobile && !settingUp && page === "bots" ? bot : undefined} panelOpen={panel}
-          togglePanel={() => setPanel(v => !v)} />}
-      {!mobile && <nav className="rail" aria-label="主导航">
-        {!desktop && <button type="button" className="rail-brand" aria-label={lang === "zh" ? "派派协作" : "PaiCo"} onClick={() => switchPage("bots")}><AppIcon theme={resolvedTheme} /></button>}
-        <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
-        {nav.filter(n=>n.id!=="schedules").map((n) => (
-          <button
-            key={n.id}
-            title={n[lang]}
-            aria-label={n[lang]}
-            aria-current={(page === n.id || page==="schedules" && n.id==="tasks") ? "page" : undefined}
-            className={"rail-button " + ((page === n.id || page==="schedules" && n.id==="tasks") ? "active" : "")}
-            onClick={() => switchPage(n.id)}
-          >
-            <n.icon size={18} strokeWidth={1.8} />
-          </button>
-        ))}
+      {desktop && (!mobile || desktop.windowChrome?.immersive) &&
+        <WorkspaceTitleBar lang={lang} bridge={desktop} openChats={() => switchPage("bots")}
+          sidebarOpen={sidebarOpen} toggleSidebar={toggleSidebar} panelOpen={panel} togglePanel={togglePanel}/>}
+      {!desktop && !sidebarOpen && toggleSidebar && <PanelToggle lang={lang} side="left" open={false} toggle={toggleSidebar}/>}
+      {!desktop && !panel && togglePanel && <PanelToggle lang={lang} side="right" open={false} toggle={togglePanel}/>}
+      {!mobile && <nav className="rail" aria-label={lang==="zh"?"主导航":"Main navigation"}>
+        <div className="rail-links">
+          <button type="button" className="rail-button search-rail-button" aria-label={lang==="zh"?"全局搜索":"Global search"} title={lang==="zh"?"全局搜索（⌘ / Ctrl + K）":"Global search (⌘ / Ctrl + K)"} onClick={openSearch}><Search size={18} strokeWidth={1.8}/></button>
+          {nav.filter(n=>n.id!=="schedules").map((n) => (
+            <button
+              key={n.id}
+              title={n[lang]}
+              aria-label={n[lang]}
+              aria-current={(page === n.id || page==="schedules" && n.id==="tasks") ? "page" : undefined}
+              className={"rail-button " + ((page === n.id || page==="schedules" && n.id==="tasks") ? "active" : "")}
+              onClick={() => switchPage(n.id)}
+            >
+              <n.icon size={18} strokeWidth={1.8} />
+            </button>
+          ))}
+        </div>
         <div className="rail-bottom">
           {notificationCenter()}
-          <div className="account-wrap">
-            <button
-              ref={accountRef}
-              className={"account-button" + (userAvatarUrl ? " has-image" : "")}
-              aria-label="用户菜单"
-              aria-expanded={accountPinned}
-              onClick={() => setAccountPinned((value) => !value)}
-            >
-              <UserAvatar
-                avatarUrl={userAvatarUrl}
-                fallback={(accountProfile?.name||state.account.name).slice(0, 1)}
-                className="account-button-avatar"
-              />
-            </button>
-            {accountPinned && (
-              <Popover
-                anchor={accountRef}
-                label="用户菜单"
-                close={() => setAccountPinned(false)}
-              >
-                {accountOptions}
-              </Popover>
-            )}
-          </div>
+          <div className="account-wrap">{accountButton}</div>
         </div>
       </nav>}
       {page === "mcp" ? (
@@ -2175,14 +2146,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         create={createSkill} install={installSkill}/>}
       {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
         refresh={refreshHosts} created={created}/>}
-      {accountDialog}
+      {railAccount?accountMenu:accountDialog||settingsDialog}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
       </TaskDrawer>}
       {searchDetail && <TaskDrawer wide side="right" label={searchDetail.title} close={backToSearch}>
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
-      {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
       {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
     </div>
     </SessionTitles>
@@ -2193,7 +2163,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     <HostRoute key={desktop && desktopAuthIdentity(desktopAuthState) || JSON.stringify([owner,resourceEpoch])} connected={readyAccount===owner} state={state} runner={runner} retryRunner={retryRunner} retryingRunner={retryingRunner} lang={lang}
       navigation={hostNavigation} requestDevices={()=>requestDeviceSync.current?.(true)} openDevice={id=>select("nodes",id)}
       mutate={mutate} refresh={refreshHosts} created={created}
-      canPresent={page==="bots" && !creation && !pendingDeleteMember && (!drawer || chatList) && !searchOpen && !settingsTab && !accountCenterOpen}>{shell}</HostRoute>
+      canPresent={page==="bots" && !creation && !pendingDeleteMember && (!drawer || chatList) && !searchOpen && !railCovered}>{shell}</HostRoute>
     </ModelWriters.Provider>
   </RefreshHostContext.Provider>;
 }

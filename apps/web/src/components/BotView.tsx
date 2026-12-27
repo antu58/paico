@@ -1,3 +1,4 @@
+import { PanelToggle } from "./WorkspaceTitleBar";
 import {composerTyping} from "../api/visibility";
 import { PaiStatus, usePaiPresence } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
@@ -13,7 +14,7 @@ import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { isWorkspaceCard } from "../api/workspaceAction";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
-import { UserAvatar } from "./UserAvatar";
+import { PaiMotion } from "./PaiMotion";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
@@ -30,7 +31,6 @@ import {
   Copy,
   Reply,
   ChevronsUpDown,
-  Forward,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -92,7 +92,7 @@ import type { ResourceClient } from "../api/resourceRequests";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { hasDraftContent, type DraftPreviews, type DraftText, type LocalFileDraft } from "../api/chatDrafts";
 import { isQuestion, replySource, replyTarget, replyText } from "../api/chatReply";
-import type { ChatFileSelection } from "../desktop";
+import { desktop, type ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
 import type { MemberConnectorApi } from "../api/types";
 export type Mutate = (action: Action, onError?: (message: string) => void) => Promise<boolean>;
@@ -318,6 +318,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     <div className="tabs">
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
       <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"话题":"Topics"}</button>
+      {!desktop&&!phone&&!showClose&&<PanelToggle lang={lang} side="right" open toggle={close}/>}
       {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
     <div className="panel-scroll">{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
@@ -443,8 +444,6 @@ export function BotView({
   readingPositions,
   setPanel,
   stream,
-  userAvatarUrl,
-  userName,
 }: {
   lang?: "zh" | "en";
   notificationsReady?: boolean;
@@ -500,8 +499,6 @@ export function BotView({
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
   stream?: { session_id: string; turn_id: string; ended?: boolean; showedBody?: boolean; thinkingSince?: number; reply: string };
-  userAvatarUrl?: string | null;
-  userName?: string;
 }) {
   const mobile = useMediaQuery("(max-width: 767px)");
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -843,23 +840,18 @@ export function BotView({
   }
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
     [streamStore,session?.session_id,activeTurn]);
+  const author=memberDisplayName(bot,lang);
   const liveBubble=running&&activeTurn&&(
-    <>
-      <div className="assistant-message" data-live-stream="true">
-        <Avatar bot={bot} variant="circle" size={36} />
+      <div className="assistant-message" role="group" aria-label={author} data-live-stream="true">
         <div className="message-content">
-          <div className="message-author">{waiting ? <>
-            <span>{memberDisplayName(bot,lang)}</span>
-            {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
-              <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
-          </> : memberDisplayName(bot,lang)}</div>
           {waiting ? <div className="stream-thinking" role="status" aria-label={zh?"正在思考":"Thinking"}>
             <i/><i/><i/>
+            {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
+              <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
           </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
             : <Markdown lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
-    </>
   );
   const botPanel = (
     <BotPanel
@@ -882,21 +874,22 @@ export function BotView({
     />
   );
   return (
-    <div className="bot-workspace" aria-label={memberDisplayName(bot,lang)} data-session-id={session?.session_id || ""}>
+    <div className="bot-workspace" aria-label={author} data-session-id={session?.session_id || ""}>
       <div className="chat-area" hidden={singleDetail}>
-        {mobile && <header className="topbar compact-chat-heading">
-          <div className="topbar-actions chat-navigation">
+        <header className="topbar compact-chat-heading">
+          {mobile && <div className="topbar-actions chat-navigation">
             <button className="mobile-list-button" aria-label={zh?"打开 对话列表":"Open chat list"} onClick={openList}>
               <ChevronLeft size={21}/>
             </button>
-          </div>
-          <div className="chat-heading">
-            <strong>{memberDisplayName(bot,lang)}</strong>
+          </div>}
+          <div className="chat-heading" tabIndex={-1} title={author}>
+            <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} owner={state.account?.user_id ?? ""}
+              sessions={sessions} offline={!!state.offline || paiOffline || singleDetail}/>
+            <strong className="sr-only">{author}</strong>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>
-            {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
           </div>
-          <div className="topbar-actions">
+          {mobile && <div className="topbar-actions">
             <IconButton
               keepFocus={!desktop}
               label={panel ? (lang==="zh" ? "隐藏 派派详情" : "Hide Pai Details") : (lang==="zh" ? "展开 派派详情" : "Expand Pai Details")}
@@ -908,10 +901,10 @@ export function BotView({
                 <PanelRightOpen size={19} />
               )}
             </IconButton>
-          </div>
-        </header>}
-        {mobile && sessionTabs}
-        {!mobile && session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
+          </div>}
+        </header>
+        {sessionTabs}
+        {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!earlier || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
@@ -937,7 +930,6 @@ export function BotView({
             ) : (
               !running && (
                 session ? <Empty title={zh?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
-                  <Avatar bot={bot} variant="circle" size={62} />
                   <p>{zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish."}</p>
                 </Empty> : retryMain ? <Empty title={zh?"主会话加载失败":"Couldn’t load Main"}>
                   <button type="button" className="secondary" onClick={retryMain}>{zh?"重试":"Retry"}</button>
@@ -971,7 +963,7 @@ export function BotView({
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
               return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
-                <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message">
+                <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message" role="group" aria-label={m.source ? undefined : zh?"我":"Me"}>
                   <div className="user-content">
                     <div className="user-bubble">
                       {m.quote && quoteLink(m.quote)}
@@ -983,22 +975,15 @@ export function BotView({
                     </div>
                     {timestamp}
                   </div>
-                  {m.source ? (
-                    <span className="user-avatar"><Forward size={14} aria-hidden="true"/></span>
-                  ) : (
-                    <UserAvatar avatarUrl={userAvatarUrl} fallback={Array.from(userName || state.account?.name || (zh ? "我" : "Me"))[0].toUpperCase()} />
-                  )}
                 </div>
               ) : (
-                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message">
-                  <Avatar bot={bot} variant="circle" size={36} />
+                <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message" role="group" aria-label={author}>
                   <div className="message-content">
-                    <div className="message-author">
-                      {memberDisplayName(bot, lang)}
+                    {(question && m.card_status==="confirmed" || m.interrupted) && <div className="message-author">
                       {question && m.card_status==="confirmed" && <button type="button" className="reply-status" disabled={!answer}
                         onClick={()=>answer && jumpToMessage?.(answer)}>{zh?"已回复":"Replied"}</button>}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
-                    </div>
+                    </div>}
                     <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
@@ -1066,10 +1051,8 @@ export function BotView({
             })}
             {unlistedWorkers.map(worker => {
               const record = state.workers.find(w => w.worker_id === worker.id);
-              return <div className="assistant-message" key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-                <Avatar bot={bot} variant="circle" size={36}/>
+              return <div className="assistant-message" role="group" aria-label={author} key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
                 <div className="message-content">
-                  <div className="message-author">{memberDisplayName(bot,lang)}</div>
                   {record
                     ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
                     : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
@@ -1119,7 +1102,7 @@ export function BotView({
             <textarea
               ref={composerInput}
               aria-label={lang==="zh"?"消息输入框":"Message input"}
-              placeholder={lang==="zh"?"给 " + memberDisplayName(bot,lang) + " 发消息…":"Message " + memberDisplayName(bot,lang) + "…"}
+              placeholder={zh?"发消息":"Message"}
               value={input}
               readOnly={composerDraft?.submitting}
               {...mentions.props}

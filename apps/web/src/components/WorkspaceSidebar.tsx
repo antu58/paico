@@ -121,6 +121,7 @@ export function WorkspaceSidebar({
   setCreation,
   closeList,
   mergedHeader=false,
+  toggleList,
   retryRunner,
   retryingRunner=false,
 }: {
@@ -143,6 +144,7 @@ export function WorkspaceSidebar({
   setCreation: (type: Creation) => void;
   closeList: () => void;
   mergedHeader?:boolean;
+  toggleList?:ReactNode;
   retryRunner?:()=>void;
   retryingRunner?:boolean;
 }) {
@@ -219,6 +221,7 @@ export function WorkspaceSidebar({
   return (
     <aside className={"context-sidebar" + (page === "bots" ? " chat-sidebar" : page === "nodes" ? " device-sidebar" : "")} aria-label={sidebarTitle + "列表"}>
       {!mergedHeader&&<header className={"sidebar-head"+(page!=="bots"?" workspace-page-header":"")}>
+        {toggleList}
         <div>
           <div className="sidebar-brand">
             {lang === "zh" ? "派派协作" : "PaiCo"}

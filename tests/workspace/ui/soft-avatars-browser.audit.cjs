@@ -260,7 +260,7 @@ async function run() {
         await secretary.click();
         assert.equal(await secretary.evaluate(el=>el.tagName),"BUTTON");
         assert.equal(await page.locator(".sidebar-session-row.selected").count(),1);
-        await checkAvatarFrames(page,".assistant-message > .avatar",theme,true);
+        await checkAvatarFrames(page,".pai-motion > .avatar",theme);
         await shot(page,theme+"-member-list");
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
         await page.getByRole("button",{name:"信息",exact:true}).click();
@@ -270,12 +270,12 @@ async function run() {
         await c.setOffline(true);
         await takePhoto(page,"chrome-"+theme);
         await c.setOffline(false);
-        await page.locator(".workspace-titlebar").getByRole("button",{name:"收起派派详情",exact:true}).click();
-        const saved = await page.locator(".assistant-message > .avatar img").getAttribute("src");
+        await page.getByRole("button",{name:"收起派派详情",exact:true}).click();
+        const saved = await page.locator(".pai-motion > .avatar img").getAttribute("src");
         assert.match(saved,/^data:image\/png;base64,/);
         assert.equal(await secretary.locator("img").getAttribute("src"),saved);
         await page.reload();
-        await page.locator(".assistant-message > .avatar img").waitFor();
+        await page.locator(".pai-motion > .avatar img").waitFor();
         assert.equal(await secretary.locator("img").getAttribute("src"),saved);
         await page.locator(".sidebar-pai-main").nth(1).click();
         await page.getByRole("button",{name:"展开派派详情",exact:true}).click();
@@ -291,7 +291,7 @@ async function run() {
         await editor.locator("#capture").waitFor();
         await page.locator(".pai-avatar-modal .modal-title .icon-button").click();
         assert.equal(await page.locator(".member-avatar-field .avatar").getAttribute("data-avatar-id"),"mascot:cloudlet");
-        await page.locator(".workspace-titlebar").getByRole("button",{name:"收起派派详情",exact:true}).click();
+        await page.getByRole("button",{name:"收起派派详情",exact:true}).click();
         if (!process.argv.includes("--editor-only")) {
           await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
           await checkAvatarFrames(page,'.task-meta .avatar[data-avatar-mode="flat"]',theme);
@@ -323,8 +323,8 @@ async function run() {
       const mobile=await context(theme,390,state);
       try {
         await mobile.page.locator(".compact-chat-heading .chat-heading strong").waitFor();
-        assert.equal(await mobile.page.locator(".compact-chat-heading :is(.avatar,.status-dot)").count(),0);
-        await checkAvatarFrames(mobile.page,".assistant-message > .avatar",theme,true);
+        assert.equal(await mobile.page.locator(".compact-chat-heading .status-dot").count(),0);
+        await checkAvatarFrames(mobile.page,".pai-motion > .avatar",theme);
         await shot(mobile.page,theme+"-mobile-header");
         await mobile.page.getByRole("button",{name:/展开\s*派派详情/}).click();
         await mobile.page.getByRole("button",{name:"信息",exact:true}).click();

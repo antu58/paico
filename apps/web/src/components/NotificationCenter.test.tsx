@@ -15,6 +15,8 @@ vi.mock("../desktop", () => ({ desktop: bridge }));
 
 it("opens from a native notification, counts the release and shows progress, retry and forced updates", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);

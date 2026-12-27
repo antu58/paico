@@ -41,11 +41,11 @@ const screenshots = process.env.SKIFF_QA_DIR;
     const chrome = getWindowChrome(process.platform);
     assert.deepEqual(await page.evaluate(() => window.skiffDesktop.windowChrome), chrome);
     assert.equal(await page.evaluate(() => Object.isFrozen(window.skiffDesktop.windowChrome)), true);
-    if (chrome.immersive) assert.equal(chrome.titleBarHeight, 42);
+    if (chrome.immersive) assert.equal(chrome.titleBarHeight, 44);
     if (process.platform === "darwin") {
       const position = await electron.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0].getWindowButtonPosition());
-      assert.deepEqual(position, { x: 14, y: 15 });
+      assert.deepEqual(position, { x: 20, y: 16 });
       assert.equal(position.y + 6, chrome.titleBarHeight / 2);
     }
     if (process.platform === "win32")
@@ -60,12 +60,12 @@ const screenshots = process.env.SKIFF_QA_DIR;
         const offAxis = [...header.querySelectorAll("button, .session-tab, .session-tab-title, .window-controls-divider")]
           .filter((element) => {
             const bounds = element.getBoundingClientRect();
-            return bounds.height > 0 && bounds.top + bounds.height / 2 !== 21;
+            return bounds.height > 0 && bounds.top + bounds.height / 2 !== 22;
           })
           .map((element) => element.getAttribute("aria-label") || element.className);
         return { top, height, offAxis };
       });
-      assert.deepEqual(layout, { top: 0, height: 42, offAxis: [] }, label);
+      assert.deepEqual(layout, { top: 0, height: 44, offAxis: [] }, label);
     };
 
     const setViewport = async (width, height) => {
@@ -81,7 +81,7 @@ const screenshots = process.env.SKIFF_QA_DIR;
     // reserved rectangles against the renderer's visible interactive targets.
     const chromeFailures = [];
     if (screenshots) mkdirSync(screenshots, { recursive: true });
-    for (const [name, size] of [["default", initial.size], ["minimum", initial.minimum]]) {
+    for (const [name, size] of [["default", initial.size], ["minimum", initial.minimum], ["wide", [1380,845]]]) {
       await setViewport(...size);
       for (const theme of ["dark", "light"]) for (const lang of ["zh", "en"]) {
         await page.evaluate(({theme,lang}) => {
@@ -95,12 +95,11 @@ const screenshots = process.env.SKIFF_QA_DIR;
         await page.locator(`html[data-theme="${theme}"]`).waitFor();
         const nameText = lang === "zh" ? "派派协作" : "PaiCo";
         assert.equal(await page.title(), nameText);
-        assert.equal(await page.locator(".workspace-brand").innerText(), nameText);
+        assert.equal(await page.locator(".workspace-brand").innerText(), "PaiCo");
         assert.equal(await page.locator(".workspace-brand").getAttribute("title"), nameText);
         if (chrome.immersive) {
           const zh = lang === "zh";
-          await titleButton(zh ? "新建会话" : "New chat").click();
-          await titlebar.getByRole("tab").first().waitFor();
+          await page.locator(".sidebar-pai-main").first().waitFor();
           await assertTitlebarAxis(`${name} ${theme} ${lang} expanded`);
           await titleButton(zh ? "收起左侧栏" : "Collapse sidebar").click();
           await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
@@ -109,16 +108,11 @@ const screenshots = process.env.SKIFF_QA_DIR;
           for (const route of zh ? ["任务", "定时任务", "技能", "MCP 服务", "设备"] : ["Tasks", "Schedules", "Skills", "MCP servers", "Devices"]) {
             if(route=== (zh?"定时任务":"Schedules")) await page.locator(".task-schedules").click();
             else await navButton(route).click();
-            if(route===(zh?"MCP 服务":"MCP servers")){
-              await page.getByRole("dialog",{name:route}).waitFor();
-              await page.keyboard.press("Escape");
-            }
             await page.locator(".content-shell").waitFor();
             await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
             assert.deepEqual(await titlebar.locator(".workspace-brand").boundingBox(), brand);
             assert.equal(await titlebar.locator(".workspace-page-header, h1, h2").count(), 0);
-            if(route===(zh?"MCP 服务":"MCP servers")) continue;
-            const sidebar = ["技能", "设备", "Skills", "Devices"].includes(route);
+            const sidebar = ["技能", "设备", "Skills", "Devices","MCP 服务","MCP servers"].includes(route);
             const heading = page.locator((sidebar ? ".context-sidebar" : ".main-area") + " .workspace-page-title");
             assert.equal(await heading.innerText(), route);
             assert.ok((await heading.boundingBox()).y >= chrome.titleBarHeight);
@@ -126,6 +120,18 @@ const screenshots = process.env.SKIFF_QA_DIR;
             if (screenshots) await page.screenshot({path:join(screenshots, `electron-${name}-${theme}-${lang}-${route}.png`), animations:"disabled"});
           }
           await navButton(zh ? "对话" : "Chats").click();
+        }
+        if (name==="wide") {
+          await page.locator(".sidebar-session-row").first().click();
+          await page.locator(".bot-workspace > .bot-panel").waitFor();
+          await page.locator(".account-button").click();
+          if (screenshots) await page.screenshot({path:join(screenshots,`electron-menu-${theme}-${lang}.png`),animations:"disabled"});
+          await page.locator(".rail-list button").nth(1).click();
+          await page.locator(".rail-list").evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
+          assert.equal((await page.locator(".rail-list").boundingBox()).x,56);
+          if (screenshots) await page.screenshot({path:join(screenshots,`electron-settings-${theme}-${lang}.png`),animations:"disabled"});
+          await page.keyboard.press("Escape");
+          await page.locator(".rail-layer").waitFor({state:"detached"});
         }
         const overlaps = await page.evaluate(({ immersive, titleBarHeight, insetLeft, insetRight }) => {
           if (!immersive) return [];
@@ -154,7 +160,7 @@ const screenshots = process.env.SKIFF_QA_DIR;
       await assertTitlebarAxis("compact desktop viewport");
       await electron.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setMinimumSize(...size), initial.minimum);
       await setViewport(...initial.minimum);
-      await titlebar.getByRole("tablist").waitFor();
+      await titlebar.locator(".anchor-left").waitFor();
     }
     console.log(JSON.stringify({ initial, chrome, chromeFailures }));
     assert.deepEqual(chromeFailures, [], "Native title-bar controls overlap renderer controls");
@@ -162,9 +168,10 @@ const screenshots = process.env.SKIFF_QA_DIR;
     // The old aggregate overlay script is a separate, dev-server-only audit
     // and imports /src/api/seed.ts. Keep it opt-in for historical fixtures;
     // native window validation also works with immutable preview builds.
+    if (await titlebar.locator('.anchor-left[aria-expanded="false"]').count()) await titlebar.locator(".anchor-left").click();
     const owner = page.locator(".sidebar-pai").filter({has: page.getByText("Dev Pai", {exact: true})});
     const member = owner.locator(".sidebar-pai-main");
-    if (await member.getAttribute("aria-expanded") !== "true") await member.click();
+    await member.click();
     await owner.locator(".session-row").first().click();
     const panel = page.locator(".bot-panel:visible");
     if (!(await panel.count())) await page.getByRole("button", {name:"Expand Pai Details",exact:true}).click();

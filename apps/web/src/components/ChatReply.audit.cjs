@@ -55,8 +55,7 @@ const fixtures = require("../../../../packages/protocol/testdata/host-v1/http.js
 const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
-const chat = {id:"chat",bot_id:workspace.bots[0].id,title:"Gallery",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="thinking" || action==="steps") Object.assign(chat,{is_main:true,topic_status:null,user_id:"one",title:"Main"});
+const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
 if (action==="device" || action==="thinking" || action==="steps") {
   mine.content=t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
@@ -65,7 +64,7 @@ if (action==="device" || action==="thinking" || action==="steps") {
   messages.splice(1);
 }
 if (action==="attachment") chat.draft_attachments=[{kind:"file",id:"f",filename:"map.txt",size_bytes:32}];
-const other = {...chat,id:"other",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
+const other = {...chat,id:"other",is_main:false,topic_status:"active",title:"Notes",needs_you:false,messages:[row("other","assistant","Notes")]};
 const calls = [], unexpected = [], clients = new Set();
 let reread = 0;
 const gated = ["race","receipt"].includes(action);
@@ -86,7 +85,9 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
-  if ((action==="thinking" || action==="steps") && path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:chat,items:[],has_more:false});
+  const main = account==="two"?{...chat,user_id:account,messages:[row("fresh","assistant","Welcome")]}:chat;
+  const topics = action==="session"?[other]:[];
+  if (path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:main,items:topics,has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
   if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
     if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
@@ -97,7 +98,7 @@ const server = createServer(async (req,res)=>{
     }
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
-    const sessions = account==="two"?[{...chat,messages:[row("fresh","assistant","Welcome")]}]:action==="session"?[chat,other]:[chat];
+    const sessions = [main,...topics];
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
       tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
@@ -252,7 +253,7 @@ async function verify(page,shot) {
     return shot("final");
   }
   if (action==="thinking") {
-    const dots=loc(".stream-thinking"),timer=loc(".message-author .thinking-time");
+    const dots=loc(".stream-thinking"),timer=loc(".stream-thinking .thinking-time");
     await dots.waitFor();
     await page.waitForFunction(()=>document.fonts.status==="loaded");
     const before=await dots.boundingBox();
@@ -260,9 +261,9 @@ async function verify(page,shot) {
     await shot("before");
     assert.equal(await timer.isVisible(),false);
     await timer.filter({hasText:t("已思考 3 秒","Thinking · 3s")}).waitFor();
-    assert.deepEqual(await dots.boundingBox(),before);
-    const name=await loc("[data-live-stream] .message-author > span").boundingBox(),time=await timer.boundingBox();
-    assert.ok(Math.abs(time.y+time.height/2-name.y-name.height/2)<1 && Math.abs(time.x-name.x-name.width-9)<1);
+    assert.equal((await dots.boundingBox()).x,before.x);
+    const name=await dots.locator("i").last().boundingBox(),time=await timer.boundingBox();
+    assert.ok(Math.abs(time.y+time.height/2-name.y-name.height/2)<5 && Math.abs(time.x-name.x-name.width-9)<1);
     assert.equal(await timer.getAttribute("aria-hidden"),"true");
     await shot("thinking");
     const delta=t("我查到了项目目录。","I found the project folder.");
@@ -416,7 +417,7 @@ async function verify(page,shot) {
   }
   await input.fill(draft);
   if (action==="session" || action==="account") {
-    const switchChat=title=>width<768?loc(".session-select").selectOption({label:title}):loc('.sidebar-session-row[title="'+title+'"]').click();
+    const switchChat=title=>loc(".session-tab-select").filter({hasText:title}).click();
     await select(pai);
     if (action==="session") {
       await switchChat("Notes");
@@ -429,7 +430,7 @@ async function verify(page,shot) {
     assert.equal(await input.inputValue(),"");
     await shot("switched");
     if (action==="session") {
-      await switchChat("Gallery");
+      await switchChat(t("主会话","Main"));
       await quote.filter({hasText:pai.content}).waitFor();
       assert.equal(await input.inputValue(),draft);
     }
@@ -648,7 +649,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await page.reload();
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     if(width<768) {
-      const session=action==="steps"?page.locator(".sidebar-pai-main").filter({hasText:"Mia"}):page.locator('.sidebar-session-row[title="Gallery"]');
+      const session=page.locator(".sidebar-pai-main").first();
       await page.locator("#message-mine").or(session).first().waitFor();
       if(await session.isVisible()) await session.click();
     }

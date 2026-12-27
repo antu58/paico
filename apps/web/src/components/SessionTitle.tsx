@@ -50,12 +50,7 @@ export function SessionTitles({state, temporary, lang, api, saved, children}: {
 }
 
 export function useTitleMenu() {
-  const titles=useContext(TitleActions);
-  return (session:Session, event:React.MouseEvent<HTMLElement>)=>{
-    if(!titles?.canEdit(session))return;
-    event.preventDefault();
-    titles.open(session,event.currentTarget);
-  };
+  return useContext(TitleActions);
 }
 
 export function SessionMore({session,lang}:{session?:Session;lang:Language}) {

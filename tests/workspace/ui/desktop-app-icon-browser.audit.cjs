@@ -38,7 +38,13 @@ async function assertFavicon(page, system) {
   });
   assert.equal(bytes, createHash("sha256").update(readFileSync(join(webAssets, name))).digest("hex"));
 }
-async function assertBrand(page, theme, selector = ".rail-brand .app-icon") {
+async function assertBrand(page, theme, selector) {
+  if (!selector) {
+    await page.locator(".search-rail-button").waitFor({state:"attached"});
+    assert.equal(await page.locator(".rail-brand").count(), 0);
+    await page.waitForFunction(theme => getComputedStyle(document.documentElement).colorScheme === theme, theme);
+    return;
+  }
   const image = page.locator(selector);
   await image.waitFor();
   await page.waitForFunction(({ selector, theme }) => document.querySelector(selector)?.src.endsWith(`/icon-${theme}.svg`), { selector, theme });

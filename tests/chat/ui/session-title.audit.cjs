@@ -99,7 +99,7 @@ async function check(platform, width, theme, lang, chrome) {
     const stop = button(dialog,t("取消生成","Stop")), undo = button(dialog,t("撤销生成","Undo"));
     const row = title => loc('.sidebar-session-row[title="'+title+'"]');
     const tabs = loc(".session-tab-title"), composer = loc(".composer textarea");
-    const heading = loc(mobile ? ".compact-chat-heading" : ".workspace-titlebar-actions");
+    const heading = loc(".compact-chat-heading");
     const shot = async step => {
       assert(await page.evaluate(touch => [...document.querySelectorAll("dialog[open],dialog[open] button,.agent-menu,.edit-title-action")].every(el=>{
         const r = el.getBoundingClientRect();
@@ -151,12 +151,13 @@ async function check(platform, width, theme, lang, chrome) {
     await checkReading();
     if(mobile){
       await page.setViewportSize({width:820,height:820});
-      await loc(".workspace-titlebar").waitFor();
+      await loc(".rail").waitFor();
       await shot("expanded");
       await page.setViewportSize({width,height:820});
       await heading.waitFor();
       await checkReading();
-      await loc(".session-tab.active .session-tab-close").tap();
+      await loc(".session-tab.active .session-tab-select").click({button:"right"});
+      await loc(".agent-menu .session-tab-close").tap();
       await loc(".mobile-list-button").tap();
       await row(first).tap();
       await checkReading();

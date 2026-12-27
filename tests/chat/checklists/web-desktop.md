@@ -9,7 +9,7 @@
 
 - [自动] `npm --prefix apps/web test -- App.test.tsx chatStreams.test.ts -t 'thinking time|waiting dots|thinking after device'` 用单调假钟验证仅收到本轮开始后满 3 秒在名称右侧显示，整分、跨分、跨小时、重放、切会话、断线续计、排队、缺起点、首字、待确认、停止与失败；每秒不重刷消息、不滚动、不发请求。
 - [实拍复核] `node tests/chat/ui/chat-queue-browser.audit.cjs typing` 在独立预览页模拟中文组合输入期间插入待决卡，逐张核对深浅色、宽窄屏草稿与历史阅读位置不跳，组合上屏后仍在原输入框。
-- [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、名右约 9 px，长名称让位，首字后无计时，头像、气泡、底部时间与操作不移位。
+- [实拍复核] `apps/web/src/components/ChatReply.audit.cjs` 的 `thinking` 场景用隔离合成数据，逐张检查 Chrome 宽窄与 Electron 中英文深浅色。阈值前只有原三点，计时淡灰单行、三点右侧约 9 px，长名称不占正文位置，首字后无计时，头像、气泡、底部时间与操作不移位。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
@@ -45,9 +45,9 @@
 
 - [自动] `npm --prefix apps/web test -- src/api/topicDirectory.test.tsx` 核对直达历史话题后立即切回主会话仍能找回原标签，首屏迟到不重开已关项，重连不反复翻页，切号或撤权清理打开项与阅读位置。
 - [自动] `tests/chat/ui/topics.audit.cjs` 覆盖 0、1、4、5+ 个话题，首次从主会话可切至最近四个，同名按 ID 区分。切回主会话、重连和侧栏补位不打乱标签。关闭后台项不切页，关闭当前项回到最近访问的仍打开项或主会话，关闭全部后不自动重开，重开保留草稿。关闭不归档、不标记后台已读、不写会话。
-- [自动] `tests/chat/ui/topics.audit.cjs` 横滚到首枚话题仅剩右端 26px 时，主会话旁不单独露出 ×，点该残片不关标签也不切页。320px 英文底栏相邻标题不重叠、不越界。
-- [实拍复核] `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs` 逐张核对手机浅深色聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。无话题不留空行，单个和多个长标题话题横滚时主会话固定，标题与关闭热区各至少 44 px。上下滚动长 Markdown 列表，导航与标签之间无半截线，标签下留白固定，消息不穿透、无双线，关闭重开后草稿仍在。
-- [实拍复核] `tests/chat/ui/topics.audit.cjs` 逐张核对 Chrome、Electron 宽窄中英深浅图。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，右侧仅详情按钮，信息与话题并排可达。手机保留返回和身份，无话题不留空行。鼠标、键盘或触屏横滚仅移动话题区，主会话固定，标签无状态和分隔，长标题单行省略且含 × 不超过 200px，关闭热区完整。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
+- [自动] `tests/chat/ui/topics.audit.cjs` 横滚到首枚话题仅剩右端 26px 时，主会话旁不单独露出 ×，点标题残片按标题选中，不会误关。320px 英文底栏相邻标题不重叠、不越界。
+- [实拍复核] `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs` 逐张核对手机浅深色聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。无话题不留空行，单个和多个长标题话题横滚时主会话固定，标题与长按后的菜单关闭热区各至少 44 px。上下滚动长 Markdown 列表，导航与标签之间无半截线，标签下留白固定，消息不穿透、无双线，关闭重开后草稿仍在。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs` 逐张核对 Chrome、Electron 宽窄中英深浅图。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，右侧仅详情按钮，信息与话题并排可达。手机保留返回和身份，无话题不留空行。鼠标、键盘或触屏横滚仅移动话题区，主会话固定，标签无状态和分隔，长标题单行省略且不超过 200px，右键或长按打开管理菜单。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机对话列表右上依次为搜索和建派。搜索自动聚焦，筛选、结果跳转与返回保留上下文。底栏仅有对话、设备、通知、我的，通知页可独立进入，未读绿色点不因进页消失，进入聊天隐藏底栏。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机通知页转宽屏后点左轨铃铛，焦点回到当前通知页，不叠加第二份通知。转回窄屏仍选中通知，未读点和原条目保留，可跳转并返回。
 - [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，话题行展示草稿且不重复排序，验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
@@ -83,3 +83,8 @@
 - [人工必核] Chrome 深浅色宽窄屏从源码切回预览，首个可见画面有内容、可交互，关闭后旧页不再显示。
 - [自动] `ChatAttachments.test.tsx` 生成的长文件名仅压缩主名，`.txt` 独立可见。
 - [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
+
+## 居中派派与会话
+
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'keeps open topics|centers the Pai'` 验证单主会话不占行，保留头像身份、上下文菜单和键盘入口，文本与消息操作不依赖常驻头像和署名。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs` 对比不同宽度和深浅色，核对顶部头像与话题居中、双侧消息外沿与输入框齐平、聚焦仅加深中性细边、消息在底部渐隐，详情返回和键盘收放不挡正文。
