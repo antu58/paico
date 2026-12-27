@@ -45,7 +45,7 @@ def view_data(bot, name, sid, sessions, workers, tasks, streams):
 
 
 def capture(origin, view, name, *, decision=None, canvas=None, theme='light', surface='chat', site=None):
-    guard(re.fullmatch(r'S[0-9]{2}-[a-z0-9-]+', name), '截图文件名不符')
+    guard(re.fullmatch(r'S[0-9]{2,}-[a-z0-9-]+', name), '截图文件名不符')
     env = {k: os.environ[k] for k in ('PATH', 'NODE_PATH', 'HOME', 'TMPDIR') if k in os.environ}
     env['SKIFF_QA_DIR'] = os.environ.get('SKIFF_QA_DIR', os.environ['RUN_DIR'])
     data = dict(**view, origin=origin, name=name, theme=theme, decision=decision, surface=surface, site=site,

@@ -10,8 +10,11 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import verify
-from cases import CASES, NEED_HISTORY, canvas, failure_notice, job_result, model, pending_archive, streaming, thinking
+from contracts import checks, summarize
+from catalog import CASES, DAILY, NEED_HISTORY, discover
+from cases import canvas, failure_notice, job_result, model, pending_archive, streaming, thinking
 from browser import projection
+from daily.s16_managed import chain, seal_choice
 from sandbox import PREFIX, Sandbox, Unsafe, authorize, compare, device_settings, keyed
 from shared.api_common import Blocked, Check, Partial, require, uid
 
@@ -29,23 +32,104 @@ class Selection(unittest.TestCase):
             for args in ('--list', '--dry-run --all'):
                 with contextlib.redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(verify.main(args.split()), 0)
-                self.assertEqual([line[:3] for line in output.getvalue().splitlines()],
-                                 [f'S{i:02d}' for i in range(1, 16)])
+                self.assertEqual([line.split()[0] for line in output.getvalue().splitlines()], list(CASES))
+                self.assertIn('S16', DAILY)
             for args in ('--live', '--live --scene S00', '--scene S01 --scene S01 --live',
                          '--live --scene S04 --all', '--live --all --temporary --allow-history',
-                         '--all --live --with-source', '--check --all', '--dry-run --live --all'):
+                         '--all --live --with-source', '--check --all', '--dry-run --live --all',
+                         '--release --live', '--release --all --live', '--release --live --temporary --with-source'):
                 with self.assertRaises(SystemExit):
                     verify.main(args.split())
             auth.assert_not_called()
 
+    def test_release_is_serial_explicit_and_strips_dev_environment(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(verify, 'authorize') as auth:
+            self.assertEqual(verify.main(['--release', '--dry-run']), 0)
+            self.assertTrue({f'S{n:02d}' for n in range(1, 25)} <= {line.split()[0] for line in output.getvalue().splitlines()})
+            auth.assert_not_called()
+        with patch.dict(os.environ, dict(PATH='local', PAICO_E2E_AUTH_FILE='never', PAICO_DEV_ACCOUNT='never',
+                                         RUN_DIR='paperboat'), clear=True), patch('verify.subprocess.run') as run:
+            run.return_value.returncode = 1
+            self.assertEqual(verify.release_local('a' * 40), 'FAIL')
+            self.assertEqual(run.call_args.kwargs['env'], dict(PATH='local', RUN_DIR='paperboat', PAICO_E2E_ISOLATED='1'))
+            self.assertEqual(run.call_args.args[0][-4:], ['--local', '--all', '--ref', 'a' * 40])
+            self.assertNotIn('PAICO_E2E_ISOLATED', os.environ)
+
+    def test_release_keeps_each_result_and_cannot_cross_a_safety_stop(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(verify, 'ROOT', Path(tmp).resolve()):
+            run = verify.ROOT / 'tests/.runs/example'
+            run.mkdir(parents=True)
+            (run / '.engineering-test-active').touch()
+
+            def perform(*args, **kwargs):
+                args[6].update(status='PASS', cleanup='PASS')
+                return False
+
+            for clean, expected in ((True, 'FAIL'), (False, 'NOT_RUN')):
+                with patch.dict(os.environ, dict(RUN_DIR=str(run))), patch.object(verify, 'authorize', return_value=(Mock(), 'a')), \
+                        patch.object(verify, 'choose_host'), patch.object(verify, 'execute', side_effect=perform), \
+                        patch.object(verify, 'snapshot', return_value={'bots': {}}), patch.object(verify, 'compare', return_value={
+                            'bots': dict(unchanged=clean)}), patch.object(verify, 'release_local', return_value='FAIL') as local, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(verify.live(['S24'], True, False, False, release=True), 1)
+                    data = json.loads((run / 'scenarios.json').read_text())
+                    self.assertEqual(data['isolated'], expected)
+                    self.assertEqual(local.called, clean)
+
+    def test_scoring_prohibits_unobserved_native_tests_and_cross_scene_credit(self):
+        result = dict(selected=['S19', 'S20'], packages={})
+        self.assertEqual(summarize(result), 'FAIL')
+        for scene in result['selected']:
+            for package, test in checks(scene):
+                result['packages'].setdefault(package, dict(exit=0, tests={}))['tests'][test] = 'PASS'
+        self.assertEqual(summarize(result), 'PASS')
+        for status in ('BLOCKED', 'NOT_RUN', 'FAIL'):
+            result['packages']['server']['tests']['TestPaperboatLateChange'] = status
+            self.assertEqual(summarize(result), status)
+            self.assertEqual(result['results'], {'S19': 'PASS', 'S20': status})
+
     def test_protected_cases_stop_before_construction(self):
-        self.assertEqual(NEED_HISTORY, {'S01', 'S02', 'S03', 'S04', 'S05', 'S08', 'S11'})
+        self.assertEqual(NEED_HISTORY, {'S01', 'S02', 'S03', 'S04', 'S05', 'S08', 'S11'} | set(DAILY))
         with patch.object(verify, 'Sandbox') as factory:
             for case in NEED_HISTORY:
                 result = {}
                 verify.execute(None, None, None, None, False, case, result, {})
                 self.assertEqual(result['status'], 'BLOCKED')
             factory.assert_not_called()
+
+    def test_add_one_file_order_collision_and_missing_judgment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            body = 'def run(f):\n    """新增题"""\n    f.record("只记了过程")\n'
+            for number in ('100', '99'):
+                (directory / f's{number}_sample.py').write_text(body)
+            self.assertEqual(list(discover(directory)), ['S99', 'S100'])
+            for name in ('s99_other', 's02_core', 's19_device', 'bad_case', 's00_invalid'):
+                path = directory / (name + '.py')
+                path.write_text(body)
+                with self.assertRaises(ValueError):
+                    discover(directory)
+                path.unlink()
+            (directory / 's99_sample.py').write_text('def run(f): pass\n')
+            with self.assertRaises(ValueError):
+                discover(directory)
+        with patch.dict(CASES, S16=lambda f: f.record('仅执行')), patch.object(Sandbox, 'cleanup'):
+            result = dict(evidence={})
+            verify.execute(None, None, {}, {}, True, 'S16', result, {})
+            self.assertEqual(result['status'], 'FAIL')
+
+    def test_daily_data_cannot_silently_drop_an_assertion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 's100_question.json'
+            row = {'话题': '纸舟馆', '主人': '借还是还', '回复要有': '借', '回复不能有': '还'}
+            for changes in ({}, {'回复要有': ''}, {'回复不能有': '借'}, {'回复全文': '借'},
+                            {'记忆不变': True}, {'记亿要有': '借'}, {'记忆要有': '借', '记忆不能有': '借'}):
+                path.write_text(json.dumps({'题名': '新题', '对话': [row | changes]}))
+                if changes:
+                    with self.assertRaises(ValueError):
+                        discover(Path(tmp))
+                else:
+                    self.assertEqual(list(discover(Path(tmp))), ['S100'])
 
     def test_bad_mode_alias_and_missing_separate_binding_stop_before_login(self):
         with tempfile.TemporaryDirectory() as home, patch('sandbox.connect') as login:
@@ -150,6 +234,82 @@ class Isolation(unittest.TestCase):
 
 
 class Evidence(unittest.TestCase):
+    def test_once_blind_turn_checks_the_original_memory_even_when_the_answers_look_right(self):
+        for fault in ('', 'content', 'version', 'reply', 'card', 'rewrite'):
+            sample = Mock()
+            sample.bot.return_value = 'design'
+            sample.bot_tasks.return_value = []
+            sample.session.side_effect = ['first', 'second']
+            sample.check.side_effect = require
+            sample.messages.return_value = []
+            if fault in ('card', 'rewrite'):
+                key = 'question_card' if fault == 'card' else 'memory_update'
+                sample.messages.side_effect = [[], [], [], [dict(id='x', **{key: {'changed': 1}})]]
+            sample.chat.side_effect = ['晨舟aaaaaa\n已借出', '星帆bbbbbb\n已借出',
+                                       ('多余' if fault == 'reply' else '') + '晨舟aaaaaa\n已归还']
+
+            def get(path):
+                if path == '/workers':
+                    return []
+                if path == '/collaborations':
+                    return {'items': []}
+                changed = sample.chat.call_count > 1
+                if path == '/bots/design':
+                    return dict(memory_updated_at=2 if fault == 'version' and changed else 1)
+                self.assertEqual(path, '/bots/design/memory')
+                content = ('不再使用' if fault == 'content' and changed else '使用') + '晨舟aaaaaa'
+                return dict(content=content, content_hash=hashlib.sha256(content.encode()).hexdigest())
+
+            sample.api.get.side_effect = get
+            with patch('catalog.uid', side_effect=['aaaaaa', 'bbbbbb']):
+                if fault:
+                    with self.assertRaises(Check):
+                        CASES['S24'](sample)
+                else:
+                    CASES['S24'](sample)
+                    self.assertEqual([call.args[0] for call in sample.chat.call_args_list], ['first', 'first', 'second'])
+                    self.assertNotRegex(sample.chat.call_args.args[1], '晨舟|星帆')
+
+    def test_managed_review_rejects_wrong_target_copied_code_stale_version_and_repeats(self):
+        team = ('artist', 'developer', 'reviewer')
+        first = dict(id='a', root_id='a', from_bot_id=team[0], to_bot_id=team[1], origin_session_id='start',
+                     target_session_id='dev', status='completed', expect_reply=True, request_body='靠右，8 像素',
+                     title='借还', result_summary='靠右 8px 核对通过 纸帆12345')
+        review = dict(first, id='b', parent_id='a', from_bot_id=team[1], to_bot_id=team[2],
+                      origin_session_id='dev', target_session_id='review')
+        self.assertEqual(chain([review, first], team, 'start'), (first, review, '纸帆12345'))
+        self.assertIsNone(chain([first], team, 'start'))
+        for change in (dict(parent_id='old'), dict(origin_session_id='other'), dict(to_bot_id='foreign'),
+                       dict(request_body='靠右 18px'), dict(title='带回纸帆12345'), dict(result_summary='未验收'),
+                       dict(expect_reply=False), dict(result_summary='靠右 8px 通过 纸帆00000'),
+                       dict(result_summary='靠右 8px 未通过 纸帆12345'), dict(result_summary='纸帆12345'),
+                       dict(request_body='不要靠右，8px 改成 16px 靠左')):
+            with self.assertRaises(Check):
+                chain([first, review | change], team, 'start')
+        with self.assertRaises(Check):
+            chain([first, first, review], team, 'start')
+
+    def test_managed_cannot_answer_another_question_or_approve_an_operation(self):
+        task, activity = uid(), uid()
+        q = dict(worker_id=activity, question_id=activity, summary='选择封签 纸帆12345',
+                 options=[dict(id='choice-0', label='月白封签'), dict(id='choice-1', label='浅青封签', recommended=True)])
+        card = dict(kind='worker-decision', decision_kind='task-question', target_kind='task',
+                    task_id=task, target_id=task, activity_id=activity, worker_decision=q)
+        answer, label = seal_choice(dict(id=activity, question_card=card), task, '纸帆12345')
+        self.assertEqual((answer['option_id'], label), ('choice-0', '月白封签'))
+        for change in (dict(kind='agent-approval'), dict(target_id=uid()), dict(activity_id=uid()),
+                       dict(worker_decision=q | dict(summary='纸帆00000')), dict(worker_decision=q | dict(options=[]))):
+            with self.assertRaises(Unsafe):
+                seal_choice(dict(id=activity, question_card=card | change), task, '纸帆12345')
+
+    def test_managed_first_failure_does_not_prompt_or_approve_on_behalf_of_a_pai(self):
+        result = dict(evidence={})
+        with patch.object(Sandbox, 'cleanup'), patch.object(Sandbox, 'bot', side_effect=Blocked('前提缺失')), \
+                patch.object(Sandbox, 'send') as send:
+            verify.execute(None, None, {}, {}, True, 'S16', result, {})
+            self.assertEqual(list(result['stages'].values()), ['BLOCKED'] + ['NOT_RUN'] * 4)
+            send.assert_not_called()
+
     def test_pending_owner_is_not_a_terminal_device_failure(self):
         f, evidence = Mock(), {}
         f.api.get.side_effect = [dict(status='waiting_user'), dict(status='failed', log_summary='private')]
@@ -204,7 +364,7 @@ class Evidence(unittest.TestCase):
     def test_archive_guard_rejects_second_target_and_unrelated_card(self):
         f = Mock()
         source, target, other, activity = uid(), uid(), uid(), uid()
-        f.sessions = {source: 'pai', target: 'pai'}
+        f.sessions, f.bots = {source: 'pai', target: 'pai'}, {'pai'}
         f.state.return_value = {'title': 'draft'}
         f.send.return_value = {'message_id': uid()}
         label = f'归档话题 · 1\n"draft" ({target})'
@@ -221,6 +381,7 @@ class Evidence(unittest.TestCase):
     def test_distinct_html_revisions_without_correct_interaction_never_get_signed_off(self):
         f = Mock()
         f.card = json.loads((Path(__file__).parent.parent / 'fixtures/card.json').read_text())
+        f.case = 'S01'
         f.check = require
         f.owner, sid, mid = uid(), uid(), uid()
         f.session.return_value = sid

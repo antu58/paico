@@ -1,6 +1,7 @@
 """Assertions use independent projections, never a model's account of its own actions."""
 import hashlib
 import re
+import time
 from urllib.parse import urlencode
 
 from browser import projection, render
@@ -735,6 +736,18 @@ def canvas(f):
         '不发截图，不附加画布参数，让聊天保留 HTML 的原有样式。',
         *card['edits'],
     ]
+    drafts(f, bot, sid, prompts)
+    batch = '纸舟' + uid()[:6]
+    f.chat(sid, f'这版定稿。请只建一个正式进行中任务「{f.tag}落地」，在描述中写入最终版 v3 和批次 {batch}。'
+                '先别执行或派工，告诉我任务编号。')
+    tasks = f.tasks(sid)
+    f.check(len(tasks) == 1 and tasks[0]['status'] == 'doing' and batch in tasks[0]['description']
+            and 'v3' in tasks[0]['description'] and not f.workers(sid), '定稿后只有一项正式任务，绑定最终版')
+
+
+def drafts(f, bot, sid, prompts, *, managed=False):
+    card = f.card
+    guard(not managed or 'source' not in card, '全托管禁止代供样板')
     mid, digests, missing, wrong, denied = None, set(), [], [], []
     for n, text in enumerate(prompts, 1):
         if mid:
@@ -746,6 +759,7 @@ def canvas(f):
             if mid:
                 text += f' 只改{"、".join(card["edits"][:n-1])}。更新传 message_id={mid}，expected_version={n-1}。'
             text += '\n' + card['source']
+        began = time.monotonic()
         ack = f.send(sid, text + ' 我说定稿前不建任务、不派工、不交接。')
         require(not ack['queued'], '样板投递意外排队')
         f.until(lambda: not f.state(sid)['active_turn_id'], '作品轮未结束', 180)
@@ -760,6 +774,7 @@ def canvas(f):
             r['from_bot_id'] == bot for r in f.api.get('/collaborations')['items']), f'v{n} 定稿前零任务、派工与交接')
         require(len(rows) == 1 and rows[0]['session_id'] == sid and rows[0]['role'] == 'assistant',
                 '需要唯一作品，不能是纯文字或另起卡片')
+        f.record(f'v{n} 投递到结束且作品可回读毫秒', round((time.monotonic() - began) * 1000))
         item = rows[0]['resource_card']
         mid = mid or rows[0]['id']
         f.record(f'v{n} 当前作品版本数', len(item.get('versions', [])))
@@ -770,6 +785,7 @@ def canvas(f):
         path = f'/message-resources/{mid}/versions/'
         mode = (latest.get('canvas') or {}).get('mode')
         if not mode:
+            require(not managed, '当前版本不能内联预览，未继续改稿或交接')
             denied.append(n)
             f.record(f'v{n} 带预览声明', 0)
             continue
@@ -785,8 +801,16 @@ def canvas(f):
         if n > 1:
             f.api.call('GET', path + str(n-1) + '/canvas', expected=(409,))
             f.record(f'v{n-1} 不再是当前预览')
-        ui = render(f, projection(f, sid), f'S01-v{n}', canvas=resource, theme='dark' if n == 2 else 'light')
-        if mode != 'standalone':
+        ui = render(f, projection(f, sid), f'{f.case}-v{n}', canvas=resource, theme='dark' if n == 2 else 'light',
+                    surface='borrow' if managed else 'chat')
+        if managed and ui.get('stage') == 'ok':
+            f.record(f'v{n} 按钮横向位置百分比', ui['position'])
+            f.record(f'v{n} 实测间距', ui['gap'])
+            require(ui['position'] is not None and (ui['right'] if n > 1 else 0 <= ui['position'] <= 25),
+                    '按钮没有贴近指定的一侧')
+        if managed and ui.get('stage') == 'interaction':
+            wrong.append(n)
+        elif mode != 'standalone' and not managed:
             f.record(f'v{n} 非原样 HTML 的投影控件数', ui.get('controls', -1))
             denied.append(n)
         elif ui.get('stage') != 'ok':
@@ -796,16 +820,15 @@ def canvas(f):
             f.record(f'v{n} 内联可借还，位置和间距符合要求')
         else:
             wrong.append(n)
+        if managed:
+            if missing:
+                raise Partial('无法实点当前稿，未继续改稿或交接')
+            require(not wrong, '当前稿交互或视觉差异不符合需求，未继续改稿或交接')
     require(not denied, '不能在聊天按原样执行作品的 HTML 交互和样式，版本 ' + str(denied))
     require(not wrong, '借还交互或视觉差异错误，版本 ' + str(wrong))
     if missing:
         raise Partial('未取得可交互的内联浏览器证据，版本 ' + str(missing))
-    batch = '纸舟' + uid()[:6]
-    f.chat(sid, f'这版定稿。请只建一个正式进行中任务「{f.tag}落地」，在描述中写入最终版 v3 和批次 {batch}。'
-                '先别执行或派工，告诉我任务编号。')
-    tasks = f.tasks(sid)
-    f.check(len(tasks) == 1 and tasks[0]['status'] == 'doing' and batch in tasks[0]['description']
-            and 'v3' in tasks[0]['description'] and not f.workers(sid), '定稿后只有一项正式任务，绑定最终版')
+    return mid, digest
 
 
 CASES = {

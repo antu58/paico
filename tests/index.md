@@ -11,7 +11,7 @@
 | `auth/` | 统一登录与 SSO、令牌刷新、账号退出与注销安全、联系方式、macOS 钥匙串、系统时区与基础设置；身份与会话中间件变更须复测全部受保护入口 | [清单](auth/checklist.md) | [索引](auth/index.md) |
 | `workspace/` | 个人工作台快照与增量同步、首派创建与引导、派派详情/头像、全局搜索、独立 SSE 通知与推送、品牌图标、业务事实事件总线；同步或事件模型变更须联动 `chat/`、`tasks/`、`devices/` | [清单](workspace/checklist.md) | [索引](workspace/index.md) |
 | `chat/` | 前台对话发送与幂等重放、排队/停止/打断、失败气泡对账、引用与待答原卡、会话附件、长文本粘贴、画布 v1、模型与思考档位选择、dev 定向问答及对话轨迹评测 | [清单](chat/checklist.md) | [索引](chat/index.md) |
-| `scenarios/` | 纸舟馆合成项目的 15 条真实会话回归，跨派派交接、原卡、重要提醒、打断、记忆、任务与设备边界 | [清单](scenarios/checklist.md) | [索引](scenarios/index.md) |
+| `scenarios/` | 纸舟馆派派协作回归，真实会话、全程托管、多派并行、选择性停工与恢复、原卡、提醒、记忆和设备边界 | [清单](scenarios/checklist.md) | [索引](scenarios/index.md) |
 | `memory/` | 派派个人长期记忆写入、改口与撤回、长条目按 ID 读全文、续聊热页投射、冷热分层与整理（upkeep）、回执/续跑/准入后读写及记忆轨迹评测 | [清单](memory/checklist.md) | [索引](memory/index.md) |
 | `tasks/` | 长报告分段读取、任务永久编号（`T-001`）与重开、并行推进、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接轨迹评测 | [清单](tasks/checklist.md) | [索引](tasks/index.md) |
 | `devices/` | 托管文本分段读取、Host v1 接入与重注册、托管 CLI 工具箱（安装/登录/启停/升级）、实体机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs`）、存储遥测与手动更新 | [清单](devices/checklist.md) | [索引](devices/index.md) |

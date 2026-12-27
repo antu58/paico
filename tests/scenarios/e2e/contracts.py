@@ -28,9 +28,52 @@ CONTRACTS = {
     'S13': 'NodeAgentWorkerDefaults WorkerDecisionConversationLifecycle NativeDispatchContract HostModelSelection HostValidationRoutes HostManagedModelSelection HostManagedLoop ReauditResumeModelAndSkillOrder',
     'S14': 'DeviceWorkOwner DeviceWorkPause DeviceWorkFiles DeviceWorkServerHost',
     'S15': 'PlannedTaskToolsAndAttachment',
+    'S17': 'PaperboatMilestone BotCollaborationBackgroundPoolAndScopedWake',
+    'S18': 'PaperboatInspectSteer InspectWorkerProgressRPC node/WorkerSteer node/LiveProgressEngineEvents',
+    'S19': 'PaperboatStop CollaborationStopAbortsTargetAndWorker StopSessionAllScopedAndIdempotent node/WorkerProcessTreeCancellation node/DurableWorkerCancelBeforeStartAndRunning node/WorkerQueueFIFOReplayAndOfflineCancel',
+    'S20': 'PaperboatChange PaperboatLateChange node/DurableWorkerCommandAckAndQueuedReplay node/DurableWorkerReconcileDropsQueuedCommand',
+    'S21': 'PaperboatInvalidated 671BackgroundFailureReceipt node/671ExecutionFailure',
+    'S22': 'PaperboatBlocked PaperboatDeadline PaperboatLatestApproval P1Wait',
+    'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
     'cleanup': 'PaiBootstrapAndCleanup CanonicalResourceRoutes BotAvatarWritesAndSequentialAllocation WorkspaceMemoryBoundary',
 }
+DEVICE_SCENES = {'S17', 'S18', 'S19', 'S20', 'S21', 'S22', 'S23'}
+PACKAGES = {'': 'server', 'notification/': 'server/notification', 'host/': 'packages/host', 'node/': 'node-runner'}
+STOP = 'gone_us last_write_us active_command_us active_ack_us queued_command_us queued_ack_us old_writes_after_stop old_queued_starts'
+METRICS = {
+    'PaperboatMilestone': 'developer_received_us milestone_to_progress_us concurrent_pais',
+    'PaperboatInspectSteer': 'inspect_us active_command_us active_ack_us gone_us last_write_us new_progress_us',
+    'PaperboatStop': STOP + ' owner_response_us canceled_result_us',
+    'PaperboatChange': STOP + ' active_new_progress_us queued_new_progress_us',
+    'PaperboatLateChange': STOP + ' premature_receipts premature_wakes',
+    'PaperboatInvalidated': STOP + ' upstream_failure_us upstream_sent_us downstream_notified_us',
+    'PaperboatBlocked': STOP + ' prerequisite_pending_us upstream_sent_us downstream_notified_us',
+    'PaperboatDeadline': STOP + ' downstream_notified_us',
+    'PaperboatLatestApproval': 'expired_received_us approval_to_progress_us',
+    'PaperboatDecision': 'pending_us independent_done_us owner_decided_us decision_received_us archive_observed_us',
+    'PaperboatKeep': 'pending_us independent_done_us owner_decided_us decision_received_us',
+}
+
+
+def checks(scene):
+    for item in CONTRACTS[scene].split():
+        group, slash, name = item.rpartition('/')
+        yield PACKAGES[group + slash], 'Test' + name
+    if scene == 'cleanup':
+        yield 'server', 'TestPaiBootstrapAndCleanup/TemporaryHistory'
+
+
+def summarize(result):
+    packages = result['packages']
+    rows = result['results'] = {}
+    for scene in result['selected']:
+        statuses = {packages.get(pkg, {}).get('tests', {}).get(test, 'NOT_RUN') for pkg, test in checks(scene)}
+        rows[scene] = next((s for s in ('FAIL', 'BLOCKED', 'NOT_RUN') if s in statuses), 'PASS')
+    states = set(rows.values())
+    if not states - {'NOT_RUN'} or any(g['exit'] for g in packages.values()):
+        return 'FAIL'
+    return next((s for s in ('FAIL', 'BLOCKED', 'NOT_RUN') if s in states), 'PASS')
 
 
 def output(*args, env=None):
@@ -125,50 +168,75 @@ def run_server(tmp, sha, selected, containers, result):
     # Some existing device fixtures spawn a child Go process with only PATH and HOME.
     output('go', 'env', '-w', 'GOMODCACHE=' + output('go', 'env', 'GOMODCACHE'),
            'GOCACHE=' + output('go', 'env', 'GOCACHE'), env=env)
-    for group, package in [('', 'server'), ('notification/', 'server/notification'), ('host/', 'packages/host')]:
-        names = {name for case in selected for name in CONTRACTS[case].split()
-                 if name.startswith(group) and name.count('/') == group.count('/')}
-        if not names:
+    if DEVICE_SCENES.intersection(selected):
+        probes = result['device_probes'] = {}
+        for package, name in [('server', 'device'), ('server', 'coordination'), ('node-runner', 'peer')]:
+            probe = Path(__file__).with_name('testdata') / ('paperboat_' + name + '_test.go')
+            with (src / package / probe.name).open('xb') as target:
+                target.write(probe.read_bytes())
+            probes[name] = hashlib.sha256(probe.read_bytes()).hexdigest()
+        result['node_version'] = output('node', '--version', env=env)
+        if not result['node_version'].startswith('v24.'):
+            raise OSError
+        env['PAPERBOAT_PEER'] = str(tmp / 'paperboat-peer')
+        sp.run(['go', 'test', '-c', '-o', env['PAPERBOAT_PEER'], './node-runner'],
+               env=env, cwd=src, capture_output=True, check=True, timeout=150)
+    for package in PACKAGES.values():
+        tests = {name for case in selected for pkg, name in checks(case) if pkg == package}
+        if not tests:
             continue
-        tests = {'Test' + name.removeprefix(group) for name in names}
-        pattern = '^(' + '|'.join(sorted(tests)) + ')$'
+        pattern = '^(' + '|'.join(sorted(t for t in tests if '/' not in t)) + ')$'
         proc = sp.run(['go', 'test', '-json', '-count=1', '-timeout=4m', './' + package, '-run', pattern],
                       env=env, cwd=src, capture_output=True, timeout=330)
-        if 'cleanup' in selected and not group:
-            tests.add('TestPaiBootstrapAndCleanup/TemporaryHistory')
         outcomes = {k: 'NOT_RUN' for k in sorted(tests)}
         locations = {}
+        skipped = set()
         for line in proc.stdout.splitlines():
             if line.startswith(b'{'):
                 event = json.loads(line)
+                if event['Action'] == 'skip':
+                    skipped.add(event.get('Test', '').split('/')[0])
                 if event.get('Test') in tests and event['Action'] in ('pass', 'fail', 'skip'):
                     outcomes[event['Test']] = 'BLOCKED' if event['Action'] == 'skip' else event['Action'].upper()
+                if event.get('Test', '').startswith('TestPaperboat') and event.get('Test') in tests:
+                    metric = re.fullmatch(r'\s*paperboat_device_test\.go:\d+: PAPERBOAT ([a-z_]{1,48})=(-?\d{1,12})\s*',
+                                          event.get('Output', ''))
+                    if metric:
+                        result.setdefault('observed', {}).setdefault(event['Test'], {})[metric[1]] = int(metric[2])
+                        continue
                 # Never persist native logs, database URLs, command arguments or tool output.
                 match = re.match(r'\s*([a-z0-9_]+_test\.go):(\d+):', event.get('Output', ''))
                 if match and (src / package / match[1]).is_file():
                     test = event.get('Test', '').split('/')[0]
                     locations.setdefault(test, set()).add(match[1] + ':' + match[2])
+        for test, outcome in outcomes.items():
+            if outcome != 'PASS':
+                continue
+            if test in skipped:
+                outcomes[test] = 'BLOCKED'
+            keys = METRICS.get(test.removeprefix('Test'))
+            if keys:
+                evidence = result.get('observed', {}).get(test, {})
+                if not set(keys.split()) <= evidence.keys() or not evidence.get('clean_process_pairs'):
+                    outcomes[test] = 'BLOCKED'
         result['packages'][package] = dict(exit=proc.returncode, tests=outcomes,
                                            locations={k: sorted(v) for k, v in locations.items() if outcomes.get(k) == 'FAIL'})
         print(package, len(outcomes), {k: v for k, v in outcomes.items() if v != 'PASS'}, flush=True)
-    groups = list(result['packages'].values())
-    states = {s for group in groups for s in group['tests'].values()}
-    return ('FAIL' if 'FAIL' in states or not states - {'NOT_RUN'} or any(g['exit'] for g in groups)
-            else 'BLOCKED' if 'BLOCKED' in states else 'NOT_RUN' if 'NOT_RUN' in states else 'PASS')
+    return summarize(result)
 
 
 def main(args):
     parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     selection = parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument('--scene', '--case', dest='case', action='append', choices=CONTRACTS)
+    selection.add_argument('--scene', '--case', dest='case', action='append', choices=[*CONTRACTS, 'S16'])
     selection.add_argument('--all', action='store_true')
     parser.add_argument('--ref', default='HEAD', help='当前提交或 8 至 40 位本地提交号')
     parser.add_argument('--merge-with', help='在临时对象库试合一个本地候选提交，不切换分支')
-    parser.add_argument('--web', action='store_true', help='仅 S08，离线构建 Web 并比较有无后台作业的等待画面')
+    parser.add_argument('--web', action='store_true', help='单独回放 S08 等待画面或 S16 已知样板与选择卡')
     opts = parser.parse_args(args)
     selected = opts.case or list(CONTRACTS)
-    if opts.web and selected != ['S08']:
-        parser.error('--web 仅支持 --scene S08')
+    if (opts.web and selected not in (['S08'], ['S16'])) or ('S16' in selected and not opts.web):
+        parser.error('--web 仅支持单个 S08 或 S16。S16 的真实会话使用 --scene S16 --live')
     if (not re.fullmatch('HEAD|[a-fA-F0-9]{8,40}', opts.ref) or len(selected) != len(set(selected))
             or opts.merge_with is not None and not re.fullmatch('[a-fA-F0-9]{8,40}', opts.merge_with)):
         parser.error('需本地提交号，场景不可重复')
@@ -190,7 +258,7 @@ def main(args):
             if opts.web:
                 from waiting import replay
                 export(tmp / 'src', result['revision'], 'apps/web packages', result)
-                status = replay(tmp, output('npm', 'config', 'get', 'cache'), result)
+                status = replay(tmp, output('npm', 'config', 'get', 'cache'), result, selected[0])
             else:
                 status = run_server(tmp, result['revision'], selected, handles, result)
         result['status'] = status
@@ -198,6 +266,16 @@ def main(args):
         print('BLOCKED 本地依赖、镜像、提交或执行条件不足', type(error).__name__)
     finally:
         result['cleanup'] = 'PASS'
+        if result.get('device_probes'):
+            tested = result['packages'].get('server', {}).get('tests', {})
+            measured = [name for name in tested if name.removeprefix('Test') in METRICS and tested[name] in ('PASS', 'FAIL')]
+            if measured:
+                clean = all(result.get('observed', {}).get(name, {}).get('clean_process_pairs') for name in measured)
+                result['process_cleanup'] = 'PASS' if clean else 'BLOCKED'
+                if not clean:
+                    result['cleanup'] = result['status'] = 'FAIL'
+            else:
+                result['process_cleanup'] = 'NOT_RUN'
         for handle in reversed(handles):
             try:
                 output('docker', 'rm', '-fv', handle)

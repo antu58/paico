@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from shared.api_common import Blocked, Check, Partial, ROOT
 from sandbox import Sandbox, Unsafe, authorize, choose_host, compare, guard, snapshot
-from cases import CASES, NEED_HISTORY
+from catalog import CASES, DAILY, NEED_HISTORY
 
 
 def describe(error):
@@ -61,10 +61,13 @@ def execute(api, owner, baseline, host, history, case, result, ledger, temporary
         f = Sandbox(api, owner, baseline, host, case, history, card, result, temporary)
         try:
             CASES[case](f)
-            guard(bool(result['evidence']), '未命中断言')
+            guard(bool(result['evidence']) and (case not in DAILY or result.get('checks')), '未命中断言')
             result['status'] = 'PASS'
         except (Exception, KeyboardInterrupt) as error:
             result['status'], result['reason'] = describe(error)
+            for stage, state in result.get('stages', {}).items():
+                if state == 'STARTED':
+                    result['stages'][stage] = result['status']
             abort = isinstance(error, (Unsafe, PermissionError, KeyboardInterrupt))
         finally:
             try:
@@ -80,7 +83,18 @@ def execute(api, owner, baseline, host, history, case, result, ledger, temporary
     return abort
 
 
-def live(selected, history, temporary, with_source):
+def release_local(revision):
+    # Never pass dev credentials, proxy settings or the provider environment to the fixture.
+    if os.getenv('DOCKER_HOST'):
+        return 'BLOCKED'
+    env = {k: os.environ[k] for k in ('HOME', 'PATH', 'TMPDIR', 'RUN_DIR') if k in os.environ}
+    env['PAICO_E2E_ISOLATED'] = '1'
+    code = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()),
+                           '--local', '--all', '--ref', revision], env=env).returncode
+    return {0: 'PASS', 1: 'FAIL', 4: 'BLOCKED'}.get(code, 'FAIL')
+
+
+def live(selected, history, temporary, with_source, release=False):
     directory = Path(os.getenv('RUN_DIR', ''))
     runs = ROOT / 'tests/.runs'
     if (directory.resolve() != directory or runs not in directory.parents or
@@ -90,12 +104,16 @@ def live(selected, history, temporary, with_source):
     report = directory / 'scenarios.json'
     results = {case: dict(status='NOT_RUN', evidence={}) for case in selected}
     suite = Path(__file__).resolve().parents[1]
-    sources = sorted((suite / 'e2e').glob('*.py')) + [suite / name for name in (
+    sources = sorted((suite / 'e2e').rglob('*.py')) + sorted((suite / 'e2e/daily').glob('*.json')) + [suite / name for name in (
         'e2e/render.cjs', 'fixtures/card.json', 'fixtures/card.html')]
     data = dict(version=1, history=history and not temporary, temporary=temporary, with_source=with_source, k=1,
                 sampling='service-default', started=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                 revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
-                suite=hashlib.sha256(b''.join(p.read_bytes() for p in sources)).hexdigest(), results=results)
+                suite=hashlib.sha256(b''.join(str(p.relative_to(suite)).encode() + b'\0' +
+                                              hashlib.sha256(p.read_bytes()).digest() for p in sources)).hexdigest(),
+                results=results)
+    if release:
+        data['isolated'] = 'NOT_RUN'
 
     def save():
         report.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
@@ -116,6 +134,7 @@ def live(selected, history, temporary, with_source):
             save()
             print(case, results[case], flush=True)
             if stop:
+                data['stopped'] = True
                 break
             if case != selected[-1]:
                 current = compare(baseline, snapshot(api, owner), ledger)
@@ -138,7 +157,11 @@ def live(selected, history, temporary, with_source):
                 data['cleanup_error'] = describe(error)[1]
             print('清场核对', data['cleanup'], data.get('comparison', {}), flush=True)
         save()
-    states = {r['status'] for r in results.values()} | {data.get('cleanup'), data.get('failure', {}).get('status')}
+    if release and data.get('cleanup') == 'PASS' and not data.get('stopped') and not data.get('failure'):
+        data['isolated'] = release_local(data['revision'])
+        save()
+    states = {r['status'] for r in results.values()} | {
+        data.get('cleanup'), data.get('failure', {}).get('status'), data.get('isolated')}
     return next((code for name, code in [('FAIL', 1), ('BLOCKED', 4), ('NOT_RUN', 4), ('PARTIAL', 3)]
                  if name in states), 0)
 
@@ -155,6 +178,7 @@ def main(args):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--scene', '--case', dest='case', choices=CASES, action='append')
     selection.add_argument('--all', action='store_true')
+    selection.add_argument('--release', action='store_true', help='全部 dev 剧本及一次性隔离栈，分开取证')
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument('--allow-history', action='store_true')
     policy.add_argument('--temporary', action='store_true')
@@ -162,16 +186,22 @@ def main(args):
     opts = parser.parse_args(args)
     if opts.with_source and opts.case != ['S01']:
         parser.error('附稿诊断只可单跑 S01')
-    if (opts.list or opts.check) == bool(opts.case or opts.all):
-        parser.error('实跑或预览须明确选择 --scene 或 --all，列举和前检不选场景')
-    chosen = list(CASES) if opts.all or opts.list else opts.case or []
+    if (opts.list or opts.check) == bool(opts.case or opts.all or opts.release):
+        parser.error('实跑或预览须选择 --scene、--all 或 --release，列举和前检不选场景')
+    if opts.live and opts.release and not (opts.temporary or opts.allow_history):
+        parser.error('完整回归需明确选择 --temporary 或已获授权的 --allow-history')
+    chosen = list(CASES) if opts.all or opts.list or opts.release else opts.case or []
     if len(chosen) != len(set(chosen)):
         parser.error('场景编号不能重复')
     if opts.list or opts.dry_run:
         for case in chosen:
-            print(case, CASES[case].__doc__, '需历史授权' if case in NEED_HISTORY else '可保护执行')
+            print(case, CASES[case].__doc__.strip().splitlines()[0], '需任务授权' if case in NEED_HISTORY else '可保护执行')
+        if opts.release:
+            from contracts import CONTRACTS
+            for case, tests in CONTRACTS.items():
+                print(case, '隔离栈', tests)
         return 0
-    return live(chosen, opts.allow_history or opts.temporary, opts.temporary, opts.with_source)
+    return live(chosen, opts.allow_history or opts.temporary, opts.temporary, opts.with_source, opts.release)
 
 
 if __name__ == '__main__':

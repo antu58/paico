@@ -1,25 +1,37 @@
 # 纸舟馆 · 跨模块真实会话回归
 
-[总索引](../index.md) · [15 条对话剧本和反例](checklist.md) · [公共环境](../shared/environment.md) · [dev 约束](../environments/dev.md) · [身份核验](../shared/api.md#dev-定向问答)
+[总索引](../index.md) · [对话剧本和反例](checklist.md) · [停工与恢复对照](coordination.md) · [公共环境](../shared/environment.md) · [dev 约束](../environments/dev.md) · [身份核验](../shared/api.md#dev-定向问答)
 
-[纸舟馆](fixtures/card.json)只有一张可借还的[卡片](fixtures/card.html)。每个场景在 `/tmp` 单独复制样本并创建带 `[回归沙箱]`、场景号和随机后缀的派派与话题。期望通过跨轮数据、独立回读和视觉交互验证协作机制。取证后回收副本，不在工作项目目录派工。
+[纸舟馆](fixtures/card.json)只有一张可借还的[卡片](fixtures/card.html)。每个共享环境场景在 `/tmp` 单独复制样本并创建带 `[回归沙箱]`、场景号和随机后缀的派派与话题。期望通过跨轮数据、独立回读和视觉交互验证协作机制。取证后回收副本，不在工作项目目录派工。
 
 ## 运行入口
 
-从仓库根运行，先看清单与反例。前四条离线命令不登录、不启用设备。
+从仓库根运行，先看清单与反例。前五条离线命令不登录、不启用设备。
 
 ```sh
 python3 -B tests/scenarios/e2e/verify.py --list
 python3 -B tests/scenarios/e2e/verify.py --all --dry-run
+python3 -B tests/scenarios/e2e/verify.py --release --dry-run
 python3 -B tests/scenarios/e2e/test_events.py
 python3 -B tests/scenarios/e2e/test_scenarios.py
 python3 tests/run.py tests/scenarios/e2e/verify.py --check
 python3 tests/run.py tests/scenarios/e2e/verify.py --scene S10 --live
 python3 tests/run.py tests/scenarios/e2e/verify.py --scene S02 --scene S03 --live --temporary
 python3 tests/run.py tests/scenarios/e2e/verify.py --all --live --temporary
+python3 tests/run.py tests/scenarios/e2e/verify.py --release --live --temporary
 ```
 
 `--scene` 可重复指定不同场景，`--all` 按编号串行创建、验证、清场。用 `--check --temporary` 先核对新版本能否声明临时保留策略。仅在明确授权留存终态编号的专用账号上，旧环境才可将 `--temporary` 换为 `--allow-history`。同一时间只跑一套，同账号的其他写入也会触发对账失败。
+
+`--all` 只跑所选环境。**发版前整套**用 `--release --live --temporary`。先串跑 dev 全部会话，清场对账后再用不含 dev 凭据的子进程跑 `--local --all`，固定到开跑时的本地提交。授权不符、中途安全中止或未能清场时，后段保留 `NOT_RUN`。两层有一项未过就不放行。浏览器离线回放是单独的对照，用来定位截图和交互问题，不计作真实会话。
+
+## 真机上又遇见一道必考题
+
+1. 把用户遇到的问题改写成纸舟馆的例子，不带原名、地址、账号或原文。普通多轮问答只需复制 [S24](e2e/daily/s24_once.json)，同目录改为 `s25_example.json` 等新编号。修改题名、话题、提问及必须出现和不得出现的内容。话题同名就继续对话，改名就另开，`{常用}` 和 `{临时}` 在每次运行时换成不同的合成标记。`回复全文` 和 `回复要有` 二选一，逐轮搭配 `回复不能有`。第二轮起可写 `"记忆不变": true`，同时比较正文摘要、版本和实际变更消息。每轮检查没有额外任务、卡片、派工或协作。
+2. 在仓库根运行 `python3 -B tests/scenarios/e2e/verify.py --all --dry-run`。看到新编号后可用 `--scene S25` 单跑，发版前的 `--all` 也会自动纳入。[登记与校验](e2e/catalog.py)拒绝重号、空断言和错拼字段，新增题默认只允许已授权的专用任务身份。
+3. 需要多派、原卡或实际设备证据时，可参考 [S16 剧本](e2e/daily/s16_managed.py)实现带说明的同步 `run(f)`，用 `f.check(条件, '公开断言名')` 核对结果，并在本页关联脚本。只有过程记录不能通过。需要新设备条件的题放在下述隔离入口，禁止把设备故障带入共享环境。
+
+S16 从一个原话题开始，主人只提需求、改两次、定稿、在原卡拍板和另开工程盲问。视觉设计派交开发派，开发派再找同批视觉复核派，避免让仍在等回执的发起方反过来等自己。两次真实请求、两条对应回执和最末端才出现的验收号分别核对。主人在原任务选封签，验收号和本人选择须进入完成说明和一行结论，收到拍板和完成两类提醒。S04 另验需要主人直接发起的归档审批。三位均为新建临时派派。S02、S03 另测两位派派互换角色的独立请求。S16 拒绝附稿，首个受阻阶段保留原判，未执行阶段列为 `NOT_RUN`。
 
 ## dev 运行边界
 
@@ -32,11 +44,11 @@ python3 tests/run.py tests/scenarios/e2e/verify.py --all --live --temporary
 | 可回收任务 | `--temporary` 加独立绑定 `PAICO_SCENARIO_TASK_ACCOUNT` | 核对服务端支持、创建回包与重新读取均为临时派派，清场核对任务零残留。旧环境拒绝执行，不降级 |
 | 专用历史账号 | `--allow-history` 加独立绑定 `PAICO_SCENARIO_HISTORY_ACCOUNT` | 只允许本轮新增的终态任务编号留存。所有派派、会话、记忆、作业与协作均须恢复原状 |
 
-选唯一在线就绪的本人云电脑，必要时通过 `PAICO_E2E_HOST` 限定已获准宿主。S05、S08 只在获准云电脑运行合成只读校验，不能指向日用实体机。S13、S14 不写入设备默认值或开关。S01、S04、S06–S09、S11 需要 Chrome、Node.js 与可从 `NODE_PATH` 加载的 Playwright，已验证 1.66.1。画面只用临时会话投影和部署的公开 Web 资源。浏览器无真实登录，拦截写请求并核对按钮提交内容，真实答卡由脚本单独提交。连续渲染、其他端与系统推送仍按清单人工核验。
+选唯一在线就绪的本人云电脑，必要时通过 `PAICO_E2E_HOST` 限定已获准宿主。S05、S08 只在获准云电脑运行合成只读校验，不能指向日用实体机。S13、S14 不写入设备默认值或开关。S01、S04、S06–S09、S11、S16 需要 Chrome、Node.js 与可从 `NODE_PATH` 加载的 Playwright，已验证 1.66.1。画面只用临时会话投影和部署的公开 Web 资源。浏览器无真实登录，拦截写请求并核对按钮提交内容，真实答卡由脚本单独提交。连续渲染、其他端与系统推送仍按清单人工核验。
 
 ## 隔离补验
 
-本机预备 Docker 本地 Unix 套接字、已缓存的 `postgres:16-alpine` 与 `redis:7.4-alpine`、仓库所需 Go 工具链与模块缓存。在无 dev 授权文件变量的独立终端执行，`--ref` 只收本地 8 至 40 位提交号，默认 HEAD。按测试需要运行一次性容器与 Core 原生测试，独立端口、临时目录、缓存离线、结束销毁。只读导出提交，不切换工作树，不启动模拟器。
+本机预备 Node.js 24、Docker 本地 Unix 套接字、已缓存的 `postgres:16-alpine` 与 `redis:7.4-alpine`、仓库所需 Go 工具链与模块缓存。在无 dev 授权文件变量的独立终端执行，`--ref` 只收本地 8 至 40 位提交号，默认 HEAD。按测试需要运行一次性容器与 Core 原生测试，独立端口、临时目录、缓存离线、结束销毁。只读导出提交，不切换工作树，不启动模拟器。
 
 ```sh
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene cleanup --ref e2f978ef
@@ -47,10 +59,14 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S13 --scene S14
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene revision --scene S02 --scene cleanup --merge-with "$CANDIDATE_SHA"
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S17 --scene S18 --scene S19 --scene S20 --scene S21 --scene S22 --scene S23
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --all
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S08 --ref e2f978ef
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S08
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --web --scene S16 --ref "$CANDIDATE_SHA"
 ```
+
+S17–S23 通过[派工与观察](e2e/testdata/paperboat_device_test.go)、[实际执行样本](e2e/testdata/paperboat_peer_test.go)和[停止与接续](e2e/testdata/paperboat_coordination_test.go)验证本次导出的 Core、设备执行程序与队列。需要本机 Unix 进程环境和 Node.js 24，禁用共享设备和宿主模型。S16 的 `--local --web` 仅用已知 HTML 和选择卡验证观察器及 Web 能力，结果单列在 `web_controls`，不填充真实对话的未测阶段。
 
 清场对照使用同一个[创建与回收反例](../../server/bot_setup_test.go)。若旧版缺少此反例，只在临时导出目录使用本套件的测试文件，记录实际断言文件摘要。旧版不接受创建参数时应见红灯，修复版须同时保住普通派派的任务历史。
 

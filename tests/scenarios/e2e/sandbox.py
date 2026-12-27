@@ -122,6 +122,7 @@ class Sandbox(Fixture):
     def check(self, ok, label):
         require(ok, label)
         self.record(label)
+        self.result['checks'] = self.result.get('checks', 0) + 1
 
     def _owned(self, row):
         guard(IDENTIFIER.fullmatch(row['id']) and row['id'] not in self.baseline['bots']

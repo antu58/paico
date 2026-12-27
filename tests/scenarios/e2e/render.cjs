@@ -43,7 +43,8 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
         const response = await route.fetch({headers:{accept:'*/*'},maxRedirects:0});
         return response.status()===200 ? route.fulfill({response}) : route.abort();
       }
-      if (decision && p==='/api/v1/sessions/'+sid+'/approvals/'+decision.approval_id && request.method()==='POST') {
+      if (decision && p==='/api/v1/sessions/'+sid+'/'+(decision.option_id?'worker-decision':'approvals/'+decision.approval_id)
+          && request.method()==='POST') {
         // Capture and compare the submission in the test below.
         // No browser writes. Only the test runner may submit the checked choice to the live API.
         return route.abort();
@@ -93,7 +94,23 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
     stage = 'messages';
     const last = session.messages.at(-1);
     if (last) await chat.locator('[data-message-id="'+last.id+'"]').first().waitFor({state:'attached'});
-    if (decision) {
+    if (decision?.option_id) {
+      stage = 'decision';
+      const card = chat.locator('[data-message-id="'+decision.activity_id+'"] .worker-decision-card');
+      await card.waitFor();
+      const options = card.locator('button.decision-option:enabled');
+      result.enabled = await options.count();
+      const choice = options.filter({hasText:decision.label});
+      if (await choice.getAttribute('aria-pressed')!=='true') await choice.click();
+      await shot(card);
+      const [request] = await Promise.all([
+        page.waitForRequest(r=>r.url().endsWith('/sessions/'+sid+'/worker-decision')),
+        card.locator('button.primary').click()
+      ]);
+      const body = request.postDataJSON();
+      result.matched = request.method()==='POST' && !body.custom_input &&
+        ['task_id','activity_id','worker_id','question_id','option_id'].every(k=>body[k]===decision[k]);
+    } else if (decision) {
       stage = 'decision';
       const card = chat.locator('.agent-approval[data-activity-id="'+decision.activity_id+'"]');
       await card.waitFor();
@@ -113,13 +130,40 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
     } else if (canvas) {
       stage = 'preview';
       const item = chat.locator('[data-message-id="'+canvas.message_id+'"]');
-      if (canvas.mode!=='standalone') {
+      if (canvas.mode!=='standalone' && surface!=='borrow') {
         await item.locator('[role="region"],.artifact-resource').first().waitFor();
         await shot(item);
         result.controls = await item.locator('[aria-pressed],input[type=range]').count();
         return {...result,stage:'surface'};
       }
-      const frame = item.frameLocator('iframe').first().frameLocator('iframe').first();
+      const frame = canvas.mode==='standalone' ? item.frameLocator('iframe').first().frameLocator('iframe').first() : item;
+      if (surface==='borrow') {
+        // Use the visible, clickable result. No authored CSS selector or layout implementation is required.
+        await item.waitFor();
+        stage = 'interaction';
+        await shot(item);
+        const action = frame.getByRole('button',{name:/借出|借阅|借走/});
+        const status = frame.getByText('可借',{exact:true});
+        await action.waitFor();
+        await status.waitFor();
+        result.before = true;
+        const box = await (canvas.mode==='standalone' ? item.locator('iframe').first() : item).boundingBox();
+        const line = await status.boundingBox(), button = await action.boundingBox();
+        const room = box.width-button.width;
+        result.position = room>0 ? Math.round((button.x-box.x)/room*100) : null;
+        result.right = result.position>=75 && result.position<=100;
+        result.gap = Math.round(button.y-line.y-line.height);
+        await action.click();
+        const borrowed = frame.getByText('借出',{exact:true});
+        await borrowed.waitFor();
+        result.changed = !(await status.isVisible());
+        await shot(item,'-borrowed');
+        await frame.getByRole('button',{name:/归还|还书/}).click();
+        await status.waitFor();
+        result.reset = result.changed && await action.isVisible() && await action.isEnabled()
+          && !(await frame.getByRole('button',{name:/归还|还书/}).isVisible());
+        return {...result,stage:'ok'};
+      }
       const action = frame.getByRole('button').first();
       await action.waitFor();
       await shot(item);
