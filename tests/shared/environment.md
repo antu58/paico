@@ -25,7 +25,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 
 - 话题、标题、输入队列、账号安全、手机号、执行卡、空态与编辑反馈按脚本给出的 `SKIFF_QA_CASE` 精确选一项，例如 `SKIFF_QA_CASE=chrome-light-zh-1440 python3 tests/run.py tests/chat/ui/chat-queue-browser.audit.cjs typing`。缺选择、拼错或零命中不通过。设备重置用 `DEVICE_CASE=chrome-light`。
 - MCP 与会话切换用“平台 主题 动作”，如 `python3 tests/run.py tests/extensions/ui/mcp-browser.audit.cjs chrome dark refresh`。只有共享外壳大改或最终发版才显式选 `--all`，上面的环境变量入口用 `all`。定点通过只代表所选项。
-- 原生用方法名点测，例如 iOS `-only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese`、Android `McpUiTest#retryEmptyLightChinese`。同一次检查不叠跑整类与其中的单例。发布另按受影响端核验。
+- 原生用方法名点测，例如 iOS `-only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese`、Android `McpUiTest#retryEmptyLightChinese`。同一次检查不叠跑整类与其中的单例。截图命令失败时旧图不算证据。发布另按受影响端核验。
 
 - 标题选 `SKIFF_QA_CASE=chrome-1360-light-zh`，话题选 `chrome-390-light-zh`，设备帮助选 `chrome-zh-1280-light`。安装菜单选 `SKIFF_QA_CASE=chrome-zh-1280-light` 加 `--agent-menu`。模拟重启是独立入口。
 

@@ -31,9 +31,7 @@ class DeviceAliasUiTest {
         }
         fun shot(scene: String) {
             compose.waitForIdle()
-            // Android's IME animates independently of Compose's test clock.
-            // Let the real transition finish before archiving the visual state.
-            Thread.sleep(700)
+            if (scene.endsWith("-dialog")) Thread.sleep(700) // Native IME opening.
             captureUxScreenshot(scene)
         }
         fun openRename() {
@@ -59,7 +57,6 @@ class DeviceAliasUiTest {
             val name = if (english) "Linux workspace" else "我的 Linux"
             tag("device-alias-input").performTextReplacement(name)
             tag("device-alias-input").assertTextContains(name)
-            compose.waitForIdle()
             shot("device-alias-$suffix-dialog")
             save(english, "demo-linux", name)
             tag("node-original-name").assertIsDisplayed()

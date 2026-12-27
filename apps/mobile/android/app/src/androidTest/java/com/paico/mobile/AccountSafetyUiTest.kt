@@ -23,9 +23,8 @@ class AccountSafetyUiTest {
     private fun text(value: String) = compose.onNodeWithText(value)
     private fun shot(name: String) {
         compose.waitForIdle()
-        // Window and keyboard animations run outside the Compose test clock.
-        android.os.SystemClock.sleep(if (name.endsWith("keyboard")) 1500 else 700)
-        compose.waitForIdle()
+        // The IME animates outside Compose. Ordinary states already wait for UI idle.
+        if (name.endsWith("-keyboard")) android.os.SystemClock.sleep(1500)
         captureUxScreenshot("account-$name")
     }
 

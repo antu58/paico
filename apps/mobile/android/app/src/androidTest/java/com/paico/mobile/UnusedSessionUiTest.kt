@@ -44,7 +44,6 @@ class UnusedSessionUiTest {
         compose.waitUntil(5_000) {
             compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != true
         }
-        Thread.sleep(250)
         compose.waitForIdle()
         captureUxScreenshot("unused-$scene")
     }
