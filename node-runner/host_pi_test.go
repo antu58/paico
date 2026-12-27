@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +49,8 @@ if(['--version','--help'].includes(arg)) {
  if(type!=='prompt'||dirty||!process.argv.includes('--no-tools')||!process.argv.includes('--no-session'))process.exit(2);
  if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.split("committed-page").length!==2)process.exit(3);
  dirty=true;
+ const url=message.match(/http:\/\/127[.]0[.]0[.]1:[0-9]+/);
+ if(url){require('node:http').get(url[0],res=>res.resume());return}
  if(message.includes('stall-fixture')){fs.writeFileSync(process.env.HOME+'/waiting','');return}
  if(message.includes('die-fixture'))process.exit(1);
  end();send({type:'agent_end'});send({type:'agent_settled',aborted:false});
@@ -170,5 +174,50 @@ func TestPiHostPool(t *testing.T) {
 	}
 	if before == piRun(t, c, d) {
 		t.Fatal("expired process reused")
+	}
+}
+
+func TestPiInterruptHTTP(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprint(streaming), func(t *testing.T) {
+			c, d := piFixture(t)
+			entered, closed := make(chan struct{}), make(chan time.Time, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if streaming {
+					fmt.Fprint(w, "data: first\n\n")
+					w.(http.Flusher).Flush()
+				}
+				close(entered)
+				<-r.Context().Done()
+				closed <- time.Now()
+			}))
+			defer upstream.Close()
+			defer upstream.CloseClientConnections()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			d.Input = []byte(fmt.Sprintf(`{"message":%q}`, upstream.URL))
+			done := make(chan error, 1)
+			go func() { _, err := c.runChat(ctx, d, "committed-page", nil, func(string) {}, nil); done <- err }()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatal("request never reached upstream", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no request")
+			}
+			start := time.Now()
+			cancel()
+			select {
+			case at := <-closed:
+				t.Log("HTTP disconnected after", at.Sub(start))
+			case <-time.After(2 * time.Second):
+				t.Fatal("old upstream still connected")
+			}
+			if err := <-done; err == nil {
+				t.Fatal("canceled inference succeeded")
+			}
+			d.Input = []byte(`{"message":"successor"}`)
+			piRun(t, c, d)
+		})
 	}
 }

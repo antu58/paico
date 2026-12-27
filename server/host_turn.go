@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/internal/region"
 )
@@ -20,8 +22,8 @@ import (
 const historyMessage = `m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
  AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
  AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)`
-const ownerHistory = `(` + ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted
- AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
+const ownerHistorySource = ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted`
+const ownerHistory = `(` + ownerHistorySource + ` AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
 
 type hostTurn struct {
 	receipts []struct {
@@ -32,6 +34,8 @@ type hostTurn struct {
 	}
 	textUploads    []string
 	imageIDs       []string
+	pendingInputs  []string
+	inputOverflow  bool
 	delivery       sync.Mutex
 	card           *collaborationJob
 	n              *nodeConn
@@ -332,7 +336,29 @@ func (a *app) startHost(j *foregroundJob) {
 		}
 		data.Input = mustJSON(payload)
 		if pass.direct {
-			data.History = a.ownerContext(ctx, t, x.call, mask, contextBudget(x.contextWindow, len(mustJSON(data))), 95)
+			budget := contextBudget(x.contextWindow, len(mustJSON(data)))
+			data.History = a.ownerContext(ctx, t, x.call, mask, budget, 95)
+			if x.inputOverflow {
+				failure = cliInputTooLarge
+				if budget == 0 {
+					failure = hostInputTooLarge
+				}
+				return
+			}
+			if len(x.pendingInputs) > 0 {
+				// Attach previous images only to inference, never to worker grants.
+				slices.Reverse(x.pendingInputs)
+				var images []json.RawMessage
+				must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
+ LEFT JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id) AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting
+ WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=ANY($3) AND a.mime_type LIKE 'image/%'
+ ORDER BY array_position($3::text[],a.message_id),a.created_at,a.id`, p.UserID, j.session, pq.Array(x.pendingInputs), l.node), &images))
+				if len(images)+len(x.imageIDs) > protocol.MaxChatAttachments {
+					failure = cliInputTooLarge
+					return
+				}
+				data.Resources = append(images, data.Resources...)
+			}
 		}
 		if x.card == nil {
 			a.chatStreams.start(a.liveBus, p.UserID, j.bot, j.session, j.turn)

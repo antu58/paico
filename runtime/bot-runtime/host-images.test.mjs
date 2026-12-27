@@ -195,3 +195,26 @@ if(codex)for(const speed of [undefined,'standard','priority','fast']){
     assert.equal(requests[0].service_tier,speed==='fast'||speed==='priority'?'priority':undefined);
   });
 }
+
+test('Claude receives interrupted inputs and both original images on every tool step',t=>{
+  const cwd=fixture(t), executable=join(cwd,'cli');
+  writeFileSync(join(cwd,'image-1.png'),green,'base64');
+  writeFileSync(executable,`#!${process.execPath}
+const fs=require('fs');
+const blocks=JSON.parse(fs.readFileSync(0,'utf8')).message.content;
+fs.appendFileSync('requests',JSON.stringify(blocks)+'\\n');
+const input=JSON.parse(blocks[0].text.split('\\n').pop());
+console.log(JSON.stringify({result:input.results.length?'done':JSON.stringify({tool:'tasks.list',args:{}})}));`,{mode:0o700});
+  const input=frame(executable,'claude',{history:[{role:'user',content:'A'},{role:'user',content:'B'}],
+    input:{message:'C'},resources:[image,{...image,id:'second'}],allowed_tools:['list_tasks']})+'{"ok":true}\n';
+  const r=spawnSync(process.execPath,[adapter],{cwd,input,env:{},timeout:5000,encoding:'utf8'});
+  assert.equal(r.status,0,r.stdout);
+  const requests=readFileSync(join(cwd,'requests'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(requests.length,2);
+  for(const [prompt,...images] of requests){
+    const payload=JSON.parse(prompt.text.split('\n').at(-1));
+    assert.deepEqual(payload.history.map(m=>m.content),['A','B']);
+    assert.equal(payload.input.message,'C');
+    assert.deepEqual(images.map(i=>i.source.data),[red,green]);
+  }
+});

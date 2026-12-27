@@ -329,3 +329,23 @@ func TestContextCompaction(t *testing.T) {
 	check(2, true)
 	f.fact(`SELECT FROM session_messages WHERE id=$1 AND content LIKE '%重建索引%'`, original)
 }
+
+func TestInterruptedOwnerContext(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	a, b := f.contextMessage(f.origin, "first-A"), f.contextMessage(f.origin, "photo-B")
+	for _, mid := range []string{a, b} {
+		exec(f.ctx, f.a.db, "UPDATE session_messages SET turn_id=$1 WHERE id=$2", id(), mid)
+	}
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,interrupted)
+ SELECT $1,session_id,'assistant','partial-hidden',turn_id,id,true FROM session_messages WHERE id=$2`, id(), b)
+	img := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'spec.png','image/png',10,'image')`, img, f.p.UserID, f.bots[0], f.origin, b, id(), id(), id())
+	exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,session_id,node_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,$3,'fixture-host','spec.png',10,$4,'/spec.png')`, img, f.p.UserID, f.origin, digest("test-image"))
+	d, finish := f.contextTurn("current-C")
+	defer finish()
+	h := string(mustJSON(d.History))
+	if len(d.History) != 2 || !strings.Contains(string(d.History[0]), "first-A") || !strings.Contains(string(d.History[1]), "photo-B") || strings.Contains(h, "partial-hidden") || strings.Contains(h, "current-C") || len(d.Resources) != 1 || !strings.Contains(string(d.Resources[0]), img) {
+		t.Fatalf("want [A,B] plus B image, got history=%s images=%d", h, len(d.Resources))
+	}
+}

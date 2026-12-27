@@ -62,13 +62,13 @@ func contextPreview(mid, text string) string {
 	return fmt.Sprintf("%s\n… [context.read message_id=%s, %d characters, %d lines] …\n%s", string(body[:n]), mid, len(body), strings.Count(string(body), "\n")+1, string(body[len(body)-n:]))
 }
 
-// Both the prompt and every page read use the same completed-owner audience.
-// Only the live source can also be read before its answer has committed.
+// Direct context admits sent owner inputs independently of assistant completion.
+// Cross-topic retrieval and memory still require completed exchanges.
 const contextSource = ` FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
  WHERE m.session_id=$1 AND ` + historyMessage + ` AND (
  (m.id=$2 AND ` + ownerInput + `) OR (m.created_at<(SELECT created_at FROM session_messages WHERE session_id=$1 AND id=$2) AND
- (` + ownerHistory + ` OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
+ ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
 
 func (a *app) contextText(mask sourceMask, text string) string {
@@ -160,6 +160,7 @@ var contextSections = map[string]*regexp.Regexp{
 
 type contextRow struct {
 	id, role, text string
+	unanswered     bool
 	at             time.Time
 	raw            json.RawMessage
 }
@@ -226,7 +227,7 @@ func (a *app) prepareContext(user, session, base string, older []contextRow) {
 }
 
 func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask sourceMask, budget, percent int) []json.RawMessage {
-	if budget == 0 {
+	if budget == 0 && c.host == nil {
 		return []json.RawMessage{}
 	}
 	var cursor string
@@ -258,7 +259,7 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	args := []any{c.Session, c.SourceMessageID, welcomeMessageID(c.Actor.UserID), c.Actor.UserID, at, cursor}
 	// The indexed suffix is the only uncompressed pool. Stream old imports rather
 	// than retaining a full session in RAM. A malformed snapshot replays its prefix.
-	query := `SELECT m.id,m.role,m.content,m.created_at` + contextSource + ` AND m.id<>$2 AND (m.created_at,m.id)>($5,$6) ORDER BY m.created_at DESC,m.id DESC`
+	query := `SELECT m.id,m.role,m.content,m.created_at,m.role='user' AND NOT ` + ownerExchangeComplete + contextSource + ` AND m.id<>$2 AND (m.created_at,m.id)>($5,$6) ORDER BY m.created_at DESC,m.id DESC`
 	rows, err := t.QueryContext(ctx, query, args...)
 	must(err)
 	defer rows.Close()
@@ -267,7 +268,7 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	through := cursor
 	scan := func(rows *sql.Rows) contextRow {
 		var r contextRow
-		must(rows.Scan(&r.id, &r.role, &r.text, &r.at))
+		must(rows.Scan(&r.id, &r.role, &r.text, &r.at, &r.unanswered))
 		r.text = a.contextText(mask, r.text)
 		return r
 	}
@@ -281,19 +282,35 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 		}
 		summary.add(r)
 	}
+	// Pin the unanswered owner suffix until a complete exchange. It must
+	// never be abbreviated or moved behind a compaction cursor.
+	pin := c.host != nil
 	for rows.Next() {
 		r := scan(rows)
+		if r.role == "user" && !r.unanswered {
+			pin = false
+		}
 		if count > 0 {
 			fold(r)
 			count++
 			continue
 		}
-		r.raw = mustJSON(map[string]string{"role": r.role, "content": contextPreview(r.id, r.text)})
+		body := r.text
+		if pin && r.unanswered {
+			c.host.pendingInputs = append(c.host.pendingInputs, r.id)
+		} else {
+			body = contextPreview(r.id, r.text)
+		}
+		r.raw = mustJSON(map[string]string{"role": r.role, "content": body})
 		used += contextTokens(r.raw) + 8
 		recent = append(recent, r)
 		// Keep the latest message and aim for at least two exchanges.
 		// Hysteresis leaves room for the next turn without another event.
-		if len(recent) == 1 || used <= budget*2/5 || len(recent) <= 4 && used <= budget*2/3 {
+		if pin && r.unanswered && used > budget {
+			c.host.inputOverflow = true
+			return nil
+		}
+		if pin || len(recent) == 1 || used <= budget*2/5 || len(recent) <= 4 && used <= budget*2/3 {
 			keep = len(recent)
 		}
 		if used*100 < budget*percent || len(recent) == keep {
@@ -313,7 +330,7 @@ func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask s
 	}
 	count += prepared
 	if cursor != "" {
-		q := `SELECT m.id,m.role,m.content,m.created_at` + contextSource + ` AND (m.created_at,m.id)<=($5,$6)`
+		q := `SELECT m.id,m.role,m.content,m.created_at,false` + contextSource + ` AND (m.created_at,m.id)<=($5,$6)`
 		if valid {
 			q += ` AND m.id=ANY($7)`
 			args = append(args, pq.Array(ids))
