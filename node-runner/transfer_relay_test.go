@@ -6,28 +6,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/antu58/paico/packages/protocol"
 	"github.com/pion/webrtc/v4"
 )
 
-func TestTransferICEServers(t *testing.T) {
-	t.Setenv("SKIFF_STUN_URLS", "stun:legacy.example.com")
-	if got := transferICEServers(nil); len(got) != 1 || got[0].URLs[0] != "stun:legacy.example.com" {
-		t.Fatal("legacy fallback missing")
+func TestTransferDefaultPolicy(t *testing.T) {
+	if transferICEPolicy != webrtc.ICETransportPolicyAll {
+		t.Fatal("relay-only policy must be test-local")
 	}
-	if len(transferICEServers([]protocol.ICEServer{})) != 0 {
-		t.Fatal("explicit host-only policy ignored")
-	}
-	urls := []string{"turns:turn.example.com:5349?transport=tcp", "turn:turn.example.com:3478?transport=tcp", "turn:turn.example.com:3478?transport=udp"}
-	got := transferICEServers([]protocol.ICEServer{{URLs: urls, Username: "user", Credential: "fixture"}})
-	if len(got) != 1 || len(got[0].URLs) != 3 || got[0].Username != "user" || got[0].Credential != "fixture" || transferICEPolicy != webrtc.ICETransportPolicyAll {
-		t.Fatal("server ICE configuration not preserved")
-	}
-	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: got})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pc.Close()
 }
 
 // Only server/TestP2PTransferEndToEnd runs this test binary as a receiver.

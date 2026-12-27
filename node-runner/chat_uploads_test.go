@@ -20,11 +20,11 @@ func TestChatImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.close()
-	if err = r.write(data); err != nil {
+	defer r.Close()
+	if err = r.WriteChunk(data); err != nil {
 		t.Fatal(err)
 	}
-	path, err := r.finish()
+	path, err := r.Publish(true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,11 +152,11 @@ func TestChatTextPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer receiver.close()
-	if err = receiver.write(data); err != nil {
+	defer receiver.Close()
+	if err = receiver.WriteChunk(data); err != nil {
 		t.Fatal(err)
 	}
-	path, err := receiver.finish()
+	path, err := receiver.Publish(true)
 	if err != nil {
 		t.Fatal(err)
 	}

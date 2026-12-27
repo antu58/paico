@@ -17,10 +17,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/filerecv"
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 	pty "github.com/aymanbagabas/go-pty"
+	"github.com/pion/webrtc/v4"
 )
+
+// Overridden only by the isolated relay receiver test process.
+var transferICEPolicy = webrtc.ICETransportPolicyAll
 
 func deviceConfig(c *config) error {
 	if c.DeviceType == "" {
@@ -216,7 +221,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 				case queue.signals <- *m.Signal:
 				default:
 				}
-			} else if m.Signal.Type == "offer" && validTransfer(*m.Transfer) {
+			} else if m.Signal.Type == "offer" && filerecv.Valid(*m.Transfer) {
 				d.startTransfer(*m.Transfer, *m.Signal)
 			}
 		}
@@ -361,9 +366,9 @@ func (d *deviceOperations) startTransfer(t protocol.Transfer, offer protocol.Sig
 			}
 			return err
 		}
-		if err := receiveP2P(ctx, d.config, t, offer, queue.signals, send); err != nil {
+		if err := filerecv.ReceiveP2P(ctx, t, offer, queue.signals, send, d.config.receiveFile, transferICEPolicy); err != nil {
 			log.Printf("file transfer %s interrupted: %v", t.ID, err)
-			reason := transferFailureReason(err)
+			reason := filerecv.FailureReason(err)
 			notify("failed", "", reason)
 			if d.ctx.Err() == nil {
 				_ = d.conn.Send(protocol.Message{Type: "transfer_status", Transfer: &protocol.Transfer{ID: t.ID, Status: "failed"}, Error: reason})

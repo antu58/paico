@@ -9,17 +9,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antu58/paico/packages/filerecv"
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
 // Managed copies never share a directory with ordinary transfers. Both the
 // WebRTC receiver and the private attachment channel use this same layout.
-func (c config) receiveFile(t protocol.Transfer) (*fileReceiver, error) {
+func (c config) receiveFile(t protocol.Transfer) (*filerecv.Receiver, error) {
 	if t.ChatSessionID == "" {
-		return newFileReceiver(c.ReceivedDir, t)
+		return filerecv.New(c.ReceivedDir, t)
 	}
-	if t.TargetNodeID != c.NodeID || !validTransfer(t) || !validID.MatchString(t.ChatSessionID) || !validID.MatchString(c.UserID) || !filepath.IsAbs(c.ReceivedDir) || unsafeRepo(c, c.ReceivedDir) {
+	if t.TargetNodeID != c.NodeID || !filerecv.Valid(t) || !validID.MatchString(t.ChatSessionID) || !validID.MatchString(c.UserID) || !filepath.IsAbs(c.ReceivedDir) || unsafeRepo(c, c.ReceivedDir) {
 		return nil, os.ErrPermission
 	}
 	if err := os.MkdirAll(c.ReceivedDir, 0700); err != nil {
@@ -29,7 +30,7 @@ func (c config) receiveFile(t protocol.Transfer) (*fileReceiver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openReceiver(root, t)
+	return filerecv.Open(root, t)
 }
 
 // No arbitrary paths, recursive deletes or symlink following. A replacement
@@ -55,7 +56,7 @@ func removeUpload(ctx context.Context, parent string, t protocol.Transfer, parts
 		return err
 	}
 	defer f.Close()
-	stamp, _ := resourceStamp(f)
+	stamp, _ := filerecv.Stamp(f)
 	if stamp == "" || !removeVerified(ctx, dir, t.FileName, f, &protocol.ResourceRPC{Identity: stamp, Deadline: time.Now().Add(30 * time.Second).UnixMilli()}, t, func() bool { return true }) {
 		return os.ErrPermission
 	}
@@ -64,7 +65,7 @@ func removeUpload(ctx context.Context, parent string, t protocol.Transfer, parts
 
 func (d *deviceOperations) deleteUpload(m protocol.Message) error {
 	t, c := m.Transfer, d.config
-	if t == nil || m.Resource == nil || m.UserID != c.UserID || !validTransfer(*t) || !validID.MatchString(c.UserID) || !validID.MatchString(m.SessionID) || t.ChatSessionID != m.SessionID || t.TargetNodeID != c.NodeID || t.SavedPath != "" || m.Resource.Path != "" || m.Resource.Root != "" {
+	if t == nil || m.Resource == nil || m.UserID != c.UserID || !filerecv.Valid(*t) || !validID.MatchString(c.UserID) || !validID.MatchString(m.SessionID) || t.ChatSessionID != m.SessionID || t.TargetNodeID != c.NodeID || t.SavedPath != "" || m.Resource.Path != "" || m.Resource.Root != "" {
 		return os.ErrPermission
 	}
 	// A session can disappear while WebRTC is still publishing its file.

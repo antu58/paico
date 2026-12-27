@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/filerecv"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -109,7 +110,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if os.IsNotExist(err) {
 		return "NOT_FOUND"
 	}
-	if err != nil || !st.Mode().IsRegular() || !allowedResourceName(name) {
+	if err != nil || !st.Mode().IsRegular() || !filerecv.AllowedName(name) {
 		return "ACCESS_REVOKED"
 	}
 	f, err := root.Open(name)
@@ -127,7 +128,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	if !allowed() {
 		return "ACCESS_REVOKED"
 	}
-	stamp, size := resourceStamp(f)
+	stamp, size := filerecv.Stamp(f)
 	if stamp == "" {
 		return "ACCESS_REVOKED"
 	}
@@ -139,7 +140,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 	}
 	switch r.Op {
 	case "inspect":
-		sum, chunks, err := resourceDigest(f, size)
+		sum, chunks, err := filerecv.Digest(f, size)
 		if err != nil {
 			return "FILE_CHANGED"
 		}
@@ -152,15 +153,15 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		out.Resource = &protocol.ResourceRPC{Identity: stamp}
 	case "stat": // Local ticket redemption only; no content or new ticket.
 	case "read":
-		if r.Offset < 0 || r.Offset >= size || r.Offset%transferChunk != 0 {
+		if r.Offset < 0 || r.Offset >= size || r.Offset%protocol.ResourceChunk != 0 {
 			return "FILE_CHANGED"
 		}
-		out.Data = make([]byte, min(int64(transferChunk), size-r.Offset))
+		out.Data = make([]byte, min(int64(protocol.ResourceChunk), size-r.Offset))
 		if _, err = f.ReadAt(out.Data, r.Offset); err != nil {
 			return "FILE_CHANGED"
 		}
 	case "remove":
-		if m.Transfer == nil || !validTransfer(*m.Transfer) || m.Transfer.FileName != name || m.Transfer.FileSize != size || !removeVerified(d.ctx, root, name, f, r, *m.Transfer, allowed) {
+		if m.Transfer == nil || !filerecv.Valid(*m.Transfer) || m.Transfer.FileName != name || m.Transfer.FileSize != size || !removeVerified(d.ctx, root, name, f, r, *m.Transfer, allowed) {
 			return "SOURCE_RETAINED"
 		}
 		out.Transfer = m.Transfer
@@ -174,7 +175,7 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 		out.Transfer = nil
 		return "ACCESS_REVOKED"
 	}
-	if now, _ := resourceStamp(f); now != stamp {
+	if now, _ := filerecv.Stamp(f); now != stamp {
 		out.Data = nil
 		return "FILE_CHANGED"
 	}
@@ -204,10 +205,10 @@ func (d *deviceOperations) resourceSource(m protocol.Message, out *protocol.Mess
 // must never be unlinked. Restoration uses Link so it cannot replace a new file.
 func removeVerified(ctx context.Context, root *os.Root, name string, f *os.File, r *protocol.ResourceRPC, t protocol.Transfer, allowed func() bool) bool {
 	valid := func() bool {
-		stamp, n := resourceStamp(f)
+		stamp, n := filerecv.Stamp(f)
 		return allowed() && stamp == r.Identity && n == t.FileSize && ctx.Err() == nil && time.Now().UnixMilli() < r.Deadline
 	}
-	sum, _, err := resourceDigest(f, t.FileSize)
+	sum, _, err := filerecv.Digest(f, t.FileSize)
 	if err != nil || sum != t.SHA256 || !valid() {
 		return false
 	}
@@ -221,7 +222,7 @@ func removeVerified(ctx context.Context, root *os.Root, name string, f *os.File,
 		return false
 	}
 	orig, origErr := f.Stat()
-	sum, _, err = resourceDigest(f, t.FileSize)
+	sum, _, err = filerecv.Digest(f, t.FileSize)
 	st, e := root.Lstat(captured)
 	if origErr == nil && e == nil && os.SameFile(st, orig) && err == nil && sum == t.SHA256 && valid() && root.Remove(captured) == nil {
 		return true
@@ -234,12 +235,12 @@ func removeVerified(ctx context.Context, root *os.Root, name string, f *os.File,
 
 type resourceReceivers struct {
 	sync.Mutex
-	active map[string]*fileReceiver
+	active map[string]*filerecv.Receiver
 }
 
 func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Message) string {
 	t := m.Transfer
-	if t == nil || !validTransfer(*t) || (t.ChatSessionID != "" && (t.ChatSessionID != m.SessionID || t.TargetNodeID != d.config.NodeID)) || !allowedResourceName(t.FileName) || t.FileSize > protocol.MaxCloudUploadBytes || !validID.MatchString(m.SessionID) {
+	if t == nil || !filerecv.Valid(*t) || (t.ChatSessionID != "" && (t.ChatSessionID != m.SessionID || t.TargetNodeID != d.config.NodeID)) || !filerecv.AllowedName(t.FileName) || t.FileSize > protocol.MaxCloudUploadBytes || !validID.MatchString(m.SessionID) {
 		return "ACCESS_REVOKED"
 	}
 	s := &d.resources
@@ -262,22 +263,21 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 		if t.ChatSessionID != "" {
 			r, err = d.config.receiveFile(*t)
 		} else {
-			r, err = newFileReceiver(dir, *t)
+			r, err = filerecv.New(dir, *t)
 		}
 		if err != nil {
 			return "INTERRUPTED"
 		}
 		if s.active == nil {
-			s.active = map[string]*fileReceiver{}
+			s.active = map[string]*filerecv.Receiver{}
 		}
-		r.done = make(chan struct{})
 		s.active[t.ID] = r
 		// Bound orphan lifetime even on a lost abort or a dropped connection.
 		d.wg.Go(func() {
 			select {
 			case <-d.ctx.Done():
 			case <-time.After(5 * time.Minute):
-			case <-r.done:
+			case <-r.Done():
 				return
 			}
 			s.Lock()
@@ -288,14 +288,14 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 		})
 		return ""
 	}
-	if r == nil || r.transfer.ChatSessionID != t.ChatSessionID || r.transfer.FileName != t.FileName || r.transfer.SHA256 != t.SHA256 || r.transfer.FileSize != t.FileSize {
+	if r == nil || !r.Matches(*t) {
 		return "INTERRUPTED"
 	}
 	if m.Resource.Op == "write" {
-		if m.Resource.Offset != r.written || r.write(m.Data) != nil {
+		if m.Resource.Offset != r.Written() || r.WriteChunk(m.Data) != nil {
 			return "INTERRUPTED"
 		}
-		out.Resource = &protocol.ResourceRPC{Offset: r.written}
+		out.Resource = &protocol.ResourceRPC{Offset: r.Written()}
 		return ""
 	}
 	defer d.endReceive(r)
@@ -305,14 +305,14 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 	if m.Resource.Op != "commit" || d.ctx.Err() != nil {
 		return "INTERRUPTED"
 	}
-	saved, err := r.publish(false)
+	saved, err := r.Publish(false)
 	if errors.Is(err, os.ErrExist) {
 		return "CONFLICT"
 	}
 	if err != nil {
 		return "INTERRUPTED"
 	}
-	if !verifiedResource(r.root, t) {
+	if !r.Verified() {
 		return "DELIVERY_UNKNOWN"
 	}
 	if t.ChatSessionID != "" {
@@ -322,8 +322,7 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 	return ""
 }
 
-func (d *deviceOperations) endReceive(r *fileReceiver) {
-	delete(d.resources.active, r.transfer.ID)
-	close(r.done)
-	r.close()
+func (d *deviceOperations) endReceive(r *filerecv.Receiver) {
+	delete(d.resources.active, r.ID())
+	r.Close()
 }

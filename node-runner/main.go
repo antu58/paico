@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -65,6 +67,8 @@ type config struct {
 	EnableRemoteDesktop bool              `json:"enable_remote_desktop,omitempty"`
 	DisableTerminal     bool              `json:"disable_terminal,omitempty"`
 }
+
+func hash(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
 
 var validID = regexp.MustCompile("^[a-f0-9]{32}$")
 var validHash = regexp.MustCompile("^[a-f0-9]{64}$")

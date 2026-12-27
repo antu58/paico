@@ -215,11 +215,11 @@ esac
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer receiver.close()
-				if err = receiver.write(body); err != nil {
+				defer receiver.Close()
+				if err = receiver.WriteChunk(body); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = receiver.finish(); err != nil {
+				if _, err = receiver.Publish(true); err != nil {
 					t.Fatal(err)
 				}
 				start.AllowedTools = []string{"read_context"}

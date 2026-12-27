@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/filerecv"
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
 )
@@ -75,7 +76,12 @@ func TestSyntheticResourcePeer(t *testing.T) {
 						case "corrupt.txt":
 							// Damage staged bytes after the streaming digest, without changing size.
 							d.resources.Lock()
-							_, err := d.resources.active[m.Transfer.ID].file.WriteAt([]byte("!"), 0)
+							part := filepath.Join(c.ReceivedDir, ".skiff-"+m.Transfer.ID+".part")
+							staged, err := os.OpenFile(part, os.O_WRONLY, 0)
+							if err == nil {
+								_, err = staged.WriteAt([]byte("!"), 0)
+								staged.Close()
+							}
 							d.resources.Unlock()
 							if err != nil {
 								t.Fatal(err)
@@ -244,11 +250,11 @@ func TestResourceSourceIdentity(t *testing.T) {
 
 func TestResourcePrivateNames(t *testing.T) {
 	for _, name := range []string{"git-credentials", "NPMRC", "pypirc", "id_ecdsa", "ID_DSA", "bundle.PFX", "credentials.json", "private.key.", "keystore.jks", "id_ed25519_sk", "id_ecdsa_sk"} {
-		if allowedResourceName(name) {
+		if filerecv.AllowedName(name) {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	if !allowedResourceName("build.json") {
+	if !filerecv.AllowedName("build.json") {
 		t.Fatal("ordinary output denied")
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package filerecv
 
 import (
 	"crypto/sha256"
@@ -14,7 +14,7 @@ import (
 
 func hash(b []byte) string { d := sha256.Sum256(b); return hex.EncodeToString(d[:]) }
 
-func allowedResourceName(name string) bool {
+func AllowedName(name string) bool {
 	n := strings.ToLower(name)
 	if !protocol.ValidUploadName(name) || strings.HasPrefix(n, ".") || strings.Contains(n, ":") || strings.HasSuffix(n, ".") {
 		return false
@@ -30,7 +30,7 @@ func allowedResourceName(name string) bool {
 	return true
 }
 
-func resourceStamp(f *os.File) (string, int64) {
+func Stamp(f *os.File) (string, int64) {
 	st, err := f.Stat()
 	dev, ino := resourceIdentity(f)
 	if err != nil || !st.Mode().IsRegular() || ino == 0 {
@@ -39,7 +39,7 @@ func resourceStamp(f *os.File) (string, int64) {
 	return hash([]byte(fmt.Sprintf("%d:%d:%d:%d", dev, ino, st.Size(), st.ModTime().UnixNano()))), st.Size()
 }
 
-func resourceDigest(f *os.File, size int64) (string, []string, error) {
+func Digest(f *os.File, size int64) (string, []string, error) {
 	h := sha256.New()
 	var chunks []string
 	buf := make([]byte, transferChunk)
@@ -55,7 +55,8 @@ func resourceDigest(f *os.File, size int64) (string, []string, error) {
 }
 
 // Read back the published file, not the sender's metadata or a staging copy.
-func verifiedResource(root *os.Root, t *protocol.Transfer) bool {
+func (r *Receiver) Verified() bool {
+	root, t := r.root, r.transfer
 	dir, err := root.Open(".")
 	if err != nil {
 		return false
@@ -69,7 +70,7 @@ func verifiedResource(root *os.Root, t *protocol.Transfer) bool {
 		return false
 	}
 	defer f.Close()
-	sum, _, err := resourceDigest(f, t.FileSize)
+	sum, _, err := Digest(f, t.FileSize)
 	st, e := f.Stat()
 	saved, se := root.Lstat(t.FileName)
 	return err == nil && e == nil && se == nil && os.SameFile(saved, st) && st.Size() == t.FileSize && sum == t.SHA256

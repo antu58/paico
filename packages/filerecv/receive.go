@@ -1,4 +1,5 @@
-package main
+// Package filerecv receives and verifies files beneath a host-authorized destination.
+package filerecv
 
 import (
 	"context"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +23,9 @@ import (
 )
 
 const transferChunk = protocol.ResourceChunk
+
+var validID = regexp.MustCompile("^[a-f0-9]{32}$")
+var validHash = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type fileReceiveError struct {
 	reason string
@@ -40,7 +45,7 @@ func receiveDiskError(err error) error {
 	return &fileReceiveError{reason, err}
 }
 
-func transferFailureReason(err error) string {
+func FailureReason(err error) string {
 	var local *fileReceiveError
 	if errors.As(err, &local) {
 		return local.reason
@@ -48,11 +53,11 @@ func transferFailureReason(err error) string {
 	return protocol.TransferFailure
 }
 
-func validTransfer(t protocol.Transfer) bool {
+func Valid(t protocol.Transfer) bool {
 	return validID.MatchString(t.ID) && validHash.MatchString(t.SHA256) && t.FileSize >= 0 && t.FileName != "" && t.FileName != "." && t.FileName != ".." && len(t.FileName) <= 255 && !strings.ContainsAny(t.FileName, "/\\\x00\r\n")
 }
 
-type fileReceiver struct {
+type Receiver struct {
 	done     chan struct{}
 	root     *os.Root
 	file     *os.File
@@ -64,8 +69,8 @@ type fileReceiver struct {
 
 // A unique temporary file is created in the configured destination filesystem.
 // The verified result is published atomically with a non-overwriting hard link.
-func newFileReceiver(dir string, t protocol.Transfer) (*fileReceiver, error) {
-	if !validTransfer(t) {
+func New(dir string, t protocol.Transfer) (*Receiver, error) {
+	if !Valid(t) {
 		return nil, errors.New("invalid transfer metadata")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -78,21 +83,46 @@ func newFileReceiver(dir string, t protocol.Transfer) (*fileReceiver, error) {
 	return openReceiver(root, t)
 }
 
-func openReceiver(root *os.Root, t protocol.Transfer) (*fileReceiver, error) {
+// Open takes ownership of a destination root already authorized by the caller.
+func Open(root *os.Root, t protocol.Transfer) (*Receiver, error) {
+	if !Valid(t) {
+		root.Close()
+		return nil, errors.New("invalid transfer metadata")
+	}
+	return openReceiver(root, t)
+}
+
+func openReceiver(root *os.Root, t protocol.Transfer) (*Receiver, error) {
 	path := ".skiff-" + t.ID + ".part"
 	f, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		root.Close()
 		return nil, receiveDiskError(err)
 	}
-	return &fileReceiver{root: root, file: f, path: path, transfer: t, digest: sha256.New()}, nil
+	return &Receiver{done: make(chan struct{}), root: root, file: f, path: path, transfer: t, digest: sha256.New()}, nil
 }
-func (r *fileReceiver) close() {
+
+func (r *Receiver) Done() <-chan struct{} { return r.done }
+func (r *Receiver) Written() int64        { return r.written }
+func (r *Receiver) ID() string            { return r.transfer.ID }
+func (r *Receiver) Size() int64           { return r.transfer.FileSize }
+func (r *Receiver) Matches(t protocol.Transfer) bool {
+	prior := r.transfer
+	return prior.ID == t.ID && prior.ChatSessionID == t.ChatSessionID && prior.FileName == t.FileName &&
+		prior.SHA256 == t.SHA256 && prior.FileSize == t.FileSize
+}
+
+func (r *Receiver) Close() {
+	if r.root == nil {
+		return
+	}
+	close(r.done)
 	_ = r.file.Close()
 	_ = r.root.Remove(r.path)
 	_ = r.root.Close()
+	r.root = nil
 }
-func (r *fileReceiver) write(data []byte) error {
+func (r *Receiver) WriteChunk(data []byte) error {
 	if len(data) == 0 || len(data) > transferChunk || int64(len(data)) > r.transfer.FileSize-r.written {
 		return &fileReceiveError{reason: protocol.TransferDataFailure}
 	}
@@ -107,10 +137,7 @@ func (r *fileReceiver) write(data []byte) error {
 	r.written += int64(n)
 	return nil
 }
-func (r *fileReceiver) finish() (string, error) {
-	return r.publish(true)
-}
-func (r *fileReceiver) publish(rename bool) (string, error) {
+func (r *Receiver) Publish(rename bool) (string, error) {
 	if r.written != r.transfer.FileSize || hex.EncodeToString(r.digest.Sum(nil)) != r.transfer.SHA256 {
 		return "", &fileReceiveError{reason: protocol.TransferChecksumFailure}
 	}
@@ -196,17 +223,14 @@ func addRemoteICECandidate(pc *webrtc.PeerConnection, transferID string, raw jso
 	return nil
 }
 
-// The integration test overrides this in a dedicated receiver test process.
-var transferICEPolicy = webrtc.ICETransportPolicyAll
-
-// receiveP2P owns one offer/answer exchange and a single ordered reliable data channel.
-func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protocol.Signal, signals <-chan protocol.Signal, send func(protocol.Message) error) error {
+// ReceiveP2P owns a single ordered data channel. The host authorizes the destination.
+func ReceiveP2P(ctx context.Context, t protocol.Transfer, offer protocol.Signal, signals <-chan protocol.Signal, send func(protocol.Message) error, open func(protocol.Transfer) (*Receiver, error), policy webrtc.ICETransportPolicy) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	settings := webrtc.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: transferICEServers(t.ICEServers), ICETransportPolicy: transferICEPolicy})
+	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: transferICEServers(t.ICEServers), ICETransportPolicy: policy})
 	if err != nil {
 		return err
 	}
@@ -281,10 +305,10 @@ func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protoc
 	defer timer.Stop()
 	progressTicker := time.NewTicker(250 * time.Millisecond)
 	defer progressTicker.Stop()
-	var receiver *fileReceiver
+	var receiver *Receiver
 	defer func() {
 		if receiver != nil {
-			receiver.close()
+			receiver.Close()
 		}
 	}()
 	var channel *webrtc.DataChannel
@@ -347,7 +371,7 @@ func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protoc
 				if receiver == nil {
 					return &fileReceiveError{reason: protocol.TransferDataFailure}
 				}
-				if err = receiver.write(msg.Data); err != nil {
+				if err = receiver.WriteChunk(msg.Data); err != nil {
 					return err
 				}
 				if time.Since(lastProgress) >= 250*time.Millisecond || receiver.written-lastWritten >= 256<<10 {
@@ -366,7 +390,7 @@ func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protoc
 				if receiver != nil || control.FileName != t.FileName || control.FileSize != t.FileSize || control.SHA256 != t.SHA256 {
 					return &fileReceiveError{reason: protocol.TransferDataFailure}
 				}
-				receiver, err = c.receiveFile(t)
+				receiver, err = open(t)
 				if err != nil {
 					return err
 				}
@@ -377,7 +401,7 @@ func receiveP2P(ctx context.Context, c config, t protocol.Transfer, offer protoc
 				if err = reportProgress(); err != nil {
 					return err
 				}
-				path, err := receiver.publish(t.ChatSessionID == "")
+				path, err := receiver.Publish(t.ChatSessionID == "")
 				if err != nil {
 					return err
 				}
