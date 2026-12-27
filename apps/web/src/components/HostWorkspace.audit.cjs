@@ -1997,7 +1997,7 @@ async function audit(origin,electron) {
     await page.locator('.rail button[aria-label="设备"]').click();
     await visible(".device-node-card");
     assert.equal(await page.locator(".device-sidebar .host-action-row").count(),0);
-    await page.locator(".device-node-card").filter({hasText:"云电脑"}).click();
+    await page.locator(".device-node-card").filter({hasNotText:"Home Server"}).click();
     await page.locator(".node-detail-main").getByText(state.nodes[0].agents[0].name).waitFor();
     assert.equal(await page.locator(".node-detail-main .agent-compact-row").count(),1);
     await shot("web-managed");

@@ -266,3 +266,9 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   check(!o.can_create_first || (!o.first_bot_id && ready.size));
   return {cursor,onboarding:o,nodes,bots};
 }
+
+// An authorized attempt may still be rejected as offline by Core.
+export function canSubmitChat(hosts:HostSnapshot|undefined, bot:string) {
+  const pai=hosts?.bots.find(b=>b.id===bot);
+  return !!pai && (!pai.setup_status || pai.setup_status==="ready") && hosts?.nodes.some(n=>n.node_id===pai.host_node_id && n.capabilities.chat)===true;
+}

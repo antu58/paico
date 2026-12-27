@@ -3,7 +3,7 @@ import {composerTyping} from "../api/visibility";
 import { PaiStatus, usePaiPresence } from "./PaiPresence";
 import {PaiAvatarDialog} from "./PaiAvatarDialog";
 import {api} from "../api";
-import {canSubmitChat} from "#host-mode";
+import {canSubmitChat} from "../api/hostSnapshot";
 import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostValue} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
