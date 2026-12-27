@@ -35,6 +35,7 @@ CONTRACTS = {
     'S21': 'PaperboatInvalidated 671BackgroundFailureReceipt node/671ExecutionFailure',
     'S22': 'PaperboatBlocked PaperboatDeadline PaperboatLatestApproval P1Wait',
     'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',
+    'managed': 'PaperboatManagedRoute PaperboatDirectChoice',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
     'cleanup': 'PaiBootstrapAndCleanup CanonicalResourceRoutes BotAvatarWritesAndSequentialAllocation WorkspaceMemoryBoundary',
 }
@@ -118,11 +119,13 @@ def run_server(tmp, sha, selected, containers, result):
             if not (src / test).exists():
                 (src / test).write_bytes((ROOT / test).read_bytes())
             result[name + '_probe'] = hashlib.sha256((src / test).read_bytes()).hexdigest()
-    if 'S05' in selected:
-        probe = Path(__file__).with_name('testdata') / 'paperboat_test.go'
+    for scene, name in [('S05', 'paperboat_test.go'), ('managed', 'paperboat_managed_test.go')]:
+        if scene not in selected:
+            continue
+        probe = Path(__file__).with_name('testdata') / name
         with (src / 'server' / probe.name).open('xb') as target:
             target.write(probe.read_bytes())
-        result['notice_probe'] = hashlib.sha256(probe.read_bytes()).hexdigest()
+        result['notice_probe' if scene == 'S05' else 'managed_probe'] = hashlib.sha256(probe.read_bytes()).hexdigest()
     if 'cleanup' in selected:
         # Use the identical assertion on revisions predating the feature. Only
         # the disposable test file changes, never the candidate implementation.
@@ -199,7 +202,7 @@ def run_server(tmp, sha, selected, containers, result):
                 if event.get('Test') in tests and event['Action'] in ('pass', 'fail', 'skip'):
                     outcomes[event['Test']] = 'BLOCKED' if event['Action'] == 'skip' else event['Action'].upper()
                 if event.get('Test', '').startswith('TestPaperboat') and event.get('Test') in tests:
-                    metric = re.fullmatch(r'\s*paperboat_device_test\.go:\d+: PAPERBOAT ([a-z_]{1,48})=(-?\d{1,12})\s*',
+                    metric = re.fullmatch(r'\s*paperboat_(?:device|managed)_test\.go:\d+: PAPERBOAT ([a-z_]{1,48})=(-?\d{1,12})\s*',
                                           event.get('Output', ''))
                     if metric:
                         result.setdefault('observed', {}).setdefault(event['Test'], {})[metric[1]] = int(metric[2])
@@ -214,9 +217,13 @@ def run_server(tmp, sha, selected, containers, result):
                 continue
             if test in skipped:
                 outcomes[test] = 'BLOCKED'
+            evidence = result.get('observed', {}).get(test, {})
+            if test in ('TestPaperboatManagedRoute', 'TestPaperboatDirectChoice') and not {
+                    'choice_ready_us', 'pending_intents', 'choice_done_us', 'completion_messages', 'completion_intents'
+            } <= evidence.keys():
+                outcomes[test] = 'BLOCKED'
             keys = METRICS.get(test.removeprefix('Test'))
             if keys:
-                evidence = result.get('observed', {}).get(test, {})
                 if not set(keys.split()) <= evidence.keys() or not evidence.get('clean_process_pairs'):
                     outcomes[test] = 'BLOCKED'
         result['packages'][package] = dict(exit=proc.returncode, tests=outcomes,

@@ -58,6 +58,7 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03 --ref e2f978ef
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S02 --scene S03
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S13 --scene S14
+PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene managed
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene revision --scene S02 --scene cleanup --merge-with "$CANDIDATE_SHA"
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S17 --scene S18 --scene S19 --scene S20 --scene S21 --scene S22 --scene S23
 PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --all
@@ -67,6 +68,8 @@ PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local 
 ```
 
 S17–S23 通过[派工与观察](e2e/testdata/paperboat_device_test.go)、[实际执行样本](e2e/testdata/paperboat_peer_test.go)和[停止与接续](e2e/testdata/paperboat_coordination_test.go)验证本次导出的 Core、设备执行程序与队列。需要本机 Unix 进程环境和 Node.js 24，禁用共享设备和宿主模型。S16 的 `--local --web` 仅用已知 HTML 和选择卡验证观察器及 Web 能力，结果单列在 `web_controls`，不填充真实对话的未测阶段。
+
+S16 的[定稿后对照](e2e/testdata/paperboat_managed_test.go)用 `--local --scene managed`。一组由本人直接请求选择封签，另一组由视觉派交开发、开发请视觉复核、逐级回流后向本人提问。两组都在原卡选同一项，重复提交应被拒。先核实结项说明、原卡和回执，再独立查原话题结果和提醒意图。由服务端测试宿主提供固定轮次输入，显式释放分组输出，不计自然推送等待时间。这个对照只定位定稿后的一段，不能替代 S16 的实跑。
 
 清场对照使用同一个[创建与回收反例](../../server/bot_setup_test.go)。若旧版缺少此反例，只在临时导出目录使用本套件的测试文件，记录实际断言文件摘要。旧版不接受创建参数时应见红灯，修复版须同时保住普通派派的任务历史。
 
