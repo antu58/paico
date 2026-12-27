@@ -162,6 +162,7 @@ type modelDiscovery struct {
 	defaultModel, defaultThinking string
 	limit                         int
 	thinking, speeds              map[string][]string
+	efforts                       map[string]string
 }
 
 func (d *modelDiscovery) modelLimit() int {
@@ -433,7 +434,7 @@ type agyFamily struct {
 	plain bool
 }
 
-var agyDisplayLevel = regexp.MustCompile(`(?i)\s*\((low|medium|high|xhigh|max)\)\s*$`)
+var agyDisplayLevel = regexp.MustCompile(`(?i)\s*\((` + strings.Join(protocol.AgyVariantLevels(), "|") + `)\)\s*$`)
 var agyDisplayDefault = regexp.MustCompile(`(?i)\s*\(default\)\s*$`)
 
 func agyFamilies(d modelDiscovery) map[string]*agyFamily {
@@ -490,7 +491,7 @@ func agyCapabilities(d modelDiscovery, p *protocol.AgentProbeStatus) {
 		item := families[id]
 		m := protocol.AgentModelCapability{ID: id, Name: item.name, IsDefault: id == family, SupportedThinkingLevels: []string{}}
 		if !protocol.AgyOrchestrator(id) {
-			for _, level := range protocol.AgentThinkingLevels("agy") {
+			for _, level := range protocol.AgyVariantLevels() {
 				if item.plain || item.raw[level] != "" {
 					m.SupportedThinkingLevels = append(m.SupportedThinkingLevels, level)
 				}
@@ -555,7 +556,7 @@ func agyModelArguments(model, thinking string, d modelDiscovery) (string, string
 	family, suffix := protocol.AgyVariant(model)
 	item := agyFamilies(d)[family]
 	effort := ""
-	if slices.Contains(protocol.AgentThinkingLevels("agy"), thinking) {
+	if slices.Contains(protocol.AgyVariantLevels(), thinking) {
 		effort = thinking
 	}
 	if suffix != "" {
@@ -794,10 +795,6 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 	if ready {
 		p.Available, p.Runnable, p.Status = true, true, "available"
 	}
-	levels := protocol.AgentThinkingLevels(name)
-	if name != "pi-agent" && name != "opencode" && name != "codex" && len(levels) > 0 && !slices.Contains(levels, d.defaultThinking) {
-		d.defaultThinking = "medium"
-	}
 	if !protocol.ValidAgentModelID(d.defaultModel) {
 		d.defaultModel = ""
 	}
@@ -821,45 +818,29 @@ func probeResolvedAgent(ctx context.Context, e engine, name string, versions, lo
 		return p
 	}
 	slices.Sort(d.models)
-	p.DefaultModel, p.DefaultThinking = d.defaultModel, d.defaultThinking
+	p.DefaultModel = d.defaultModel
 	for _, id := range d.models {
-		supported, effort := levels, d.defaultThinking
+		supported := d.thinking[id]
 		switch name {
-		case "pi-agent", "opencode", "codex":
-			supported = d.thinking[id]
 		case "claude":
+			// Only the native aliases with an --effort contract advertise choices.
 			switch id {
 			case "opus":
 				supported = []string{"low", "medium", "high", "max"}
 			case "sonnet":
 				supported = []string{"low", "medium", "high"}
-			default:
-				supported = nil
+			}
+		case "zcode":
+			supported = []string{"off", "low", "medium", "high", "max"}
+		}
+		configured := ""
+		if id == d.defaultModel {
+			configured = d.defaultThinking
+			if name == "codex" && configured == "none" {
+				configured = "off"
 			}
 		}
-		if name == "gemini" {
-			switch {
-			case e.managed != "":
-				// The managed CLI has no per-run thinking flag shared by chat and Worker.
-				supported = nil
-			case strings.HasPrefix(id, "gemini-3-pro"), strings.HasPrefix(id, "gemini-3.0-pro"):
-				supported = []string{"low", "high"}
-				if effort == "medium" {
-					effort = "low"
-				}
-			case !strings.HasPrefix(id, "gemini-3") && !strings.HasPrefix(id, "gemini-4"):
-				supported = nil
-				effort = ""
-			}
-		}
-		if !slices.Contains(supported, effort) {
-			effort = ""
-			if slices.Contains(supported, "medium") {
-				effort = "medium"
-			} else if len(supported) > 0 {
-				effort = supported[0]
-			}
-		}
+		effort := protocol.SuggestedLevel(supported, "", configured, d.efforts[id], "medium")
 		if id == d.defaultModel {
 			p.DefaultThinking = effort
 		}

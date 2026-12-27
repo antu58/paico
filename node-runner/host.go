@@ -155,6 +155,9 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 			return true
 		}
 		for _, model := range p.Models {
+			if chat && !model.SupportsChat || !chat && !model.SupportsWorker {
+				continue
+			}
 			if model.Matches(e.Provider, e.Model, e.Thinking, e.Speed) {
 				return true
 			}

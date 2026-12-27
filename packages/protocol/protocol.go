@@ -425,24 +425,6 @@ func ExternalEngines() []string {
 // Bound each engine's contribution to the node WebSocket snapshot.
 const MaxAgentModelCapabilities = 512
 
-func AgentThinkingLevels(engine string) []string {
-	switch engine {
-	case "gemini":
-		return []string{"low", "medium", "high"}
-	case "codex", "pi-agent", "opencode":
-		return []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-	case "copilot", "cursor", "kimi", "qwen":
-		// Native model defaults; no portable effort flag across account models.
-		return []string{}
-	case "claude", "zcode":
-		return []string{"off", "low", "medium", "high", "max"}
-	case "agy":
-		return []string{"low", "medium", "high", "xhigh", "max"}
-	default:
-		return nil
-	}
-}
-
 func ManagedCLI(name string) bool {
 	switch name {
 	case "codex", "claude", "gemini", "agy", "pi-agent", "opencode", "qwen", "kimi":

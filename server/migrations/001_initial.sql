@@ -102,7 +102,7 @@ CREATE TABLE node_agents (
     CONSTRAINT node_agents_engine_check CHECK (engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT node_agents_model_check CHECK ((length(model) <= 512)),
     CONSTRAINT node_agents_quota_check CHECK (((quota IS NULL) OR (jsonb_typeof(quota) = 'object'::text))),
-    CONSTRAINT node_agents_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
+    CONSTRAINT node_agents_thinking_check CHECK (thinking='' OR thinking COLLATE "C" ~ '^[a-z][a-z0-9_-]{0,31}$'),
     CONSTRAINT node_agents_pkey PRIMARY KEY (user_id, node_id, id),
     CONSTRAINT node_agents_user_id_node_id_engine_key UNIQUE (user_id, node_id, engine)
 );
@@ -759,7 +759,7 @@ CREATE TABLE workers (
     CONSTRAINT workers_pending_question_check CHECK ((status='waiting_user')=(pending_question_id IS NOT NULL) AND pending_question_id ~ '^[a-f0-9]{32}$'),
     CONSTRAINT workers_resume_history_check CHECK ((jsonb_typeof(resume_history) = 'array'::text)),
     CONSTRAINT workers_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'waiting_user'::text, 'succeeded'::text, 'failed'::text, 'canceled'::text]))),
-    CONSTRAINT workers_thinking_check CHECK ((thinking = ANY (ARRAY[''::text, 'off'::text, 'minimal'::text, 'low'::text, 'medium'::text, 'high'::text, 'xhigh'::text, 'max'::text]))),
+    CONSTRAINT workers_thinking_check CHECK (thinking='' OR thinking COLLATE "C" ~ '^[a-z][a-z0-9_-]{0,31}$'),
     CONSTRAINT workers_pkey PRIMARY KEY (user_id, id)
 );
 

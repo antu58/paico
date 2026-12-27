@@ -124,7 +124,7 @@ func (a *app) create(w http.ResponseWriter, r *http.Request, t string) {
 	jsonOut(w, 201, row)
 }
 func validateThinking(v string) {
-	require(v == "" || strings.Contains("|off|minimal|low|medium|high|xhigh|max|", "|"+v+"|") && !strings.Contains(v, "|"), 400, "invalid thinking level")
+	require(v == "" || protocol.ValidThinkingLevel(v), 400, "invalid thinking level")
 }
 func (a *app) update(w http.ResponseWriter, r *http.Request, t string) {
 	p, i, ctx, key := who(r), readInput(w, r), r.Context(), safeID(r.PathValue("id"))

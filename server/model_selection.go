@@ -109,7 +109,7 @@ func (h hostFacts) nativeModel(c *protocol.ModelSelection) {
 func (h hostFacts) supports(c protocol.ModelSelection, chat bool) bool {
 	for _, m := range h.catalog() {
 		if m.Engine == c.Engine && m.Provider == c.Provider && m.Model == c.Model && (chat && m.SupportsChat || !chat && m.SupportsWorker) &&
-			(c.Thinking == "" || slices.Contains(m.ThinkingLevels, c.Thinking)) && m.SupportsSpeed(c.Speed) && (c.Permission == "" || !chat && protocol.HasPermission(m.Permissions, c.Permission)) {
+			m.SupportsThinking(c.Thinking) && m.SupportsSpeed(c.Speed) && (c.Permission == "" || !chat && protocol.HasPermission(m.Permissions, c.Permission)) {
 			return true
 		}
 	}
@@ -143,7 +143,7 @@ func (h hostFacts) workerSelection(c protocol.ModelSelection) (*protocol.ModelSe
 	if !m.SupportsWorker {
 		return nil, "model_unavailable"
 	}
-	if c.Thinking != "" && (c.Engine == "gemini" || !slices.Contains(m.ThinkingLevels, c.Thinking)) {
+	if !m.SupportsThinking(c.Thinking) {
 		return nil, "thinking_unsupported"
 	}
 	if c.Provider == base.Provider && c.Model == base.Model {

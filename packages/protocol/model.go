@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -102,10 +103,30 @@ func PublicLabel(s string) bool {
 
 func ValidProvider(s string) bool { return ValidAgentModelID(s) && !strings.Contains(s, "/") }
 
+// An effort is a model-local identifier. Its spelling alone grants no capability.
+var thinkingID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func ValidThinkingLevel(level string) bool {
+	return thinkingID.MatchString(level)
+}
+
+const MaxThinkingLevels = 32
+
+// Keep adapter order. Repeated or malformed entries do not consume a slot.
+func AppendThinkingLevel(levels []string, level string) []string {
+	if len(levels) >= MaxThinkingLevels || !ValidThinkingLevel(level) || slices.Contains(levels, level) {
+		return levels
+	}
+	return append(levels, level)
+}
+
+func (m ModelOption) SupportsThinking(level string) bool {
+	return level == "" || ValidThinkingLevel(level) && slices.Contains(m.ThinkingLevels, level)
+}
+
 func (m ModelOption) Accepts(r ModelRegistration) bool {
 	return m.CustomProvider && m.Engine == r.Engine && m.Provider == r.Provider && m.Model == r.Model &&
-		(r.Thinking == "" || r.Thinking == m.Thinking || slices.Contains(m.ThinkingLevels, r.Thinking)) &&
-		m.SupportsSpeed(r.Speed)
+		m.SupportsThinking(r.Thinking) && m.SupportsSpeed(r.Speed)
 }
 
 func SuggestedLevel(levels []string, neutral string, preferences ...string) string {
@@ -120,48 +141,55 @@ func SuggestedLevel(levels []string, neutral string, preferences ...string) stri
 	return neutral
 }
 
+// Native adapters build their model options after checking the installation.
 func (p *AgentProbeStatus) PopulateModels() {
 	for i := range p.Models {
 		m := &p.Models[i]
-		m.Engine, m.Model, m.ModelLabel = p.Engine, m.ID, m.Name
-		switch p.Engine {
-		case "pi-agent", "opencode":
-			m.Provider, m.Model, _ = strings.Cut(m.ID, "/")
-			if m.Name == m.ID {
-				m.ModelLabel = m.Model
-			}
-		case "codex":
-			if m.Provider == "" {
-				m.Provider = "openai"
-			}
-		case "claude":
-			m.Provider = "anthropic"
-		case "gemini", "agy":
-			m.Provider = "google"
-		case "qwen":
-			m.Provider = "alibaba"
-		case "kimi":
-			m.Provider = "moonshot"
-		default:
-			m.Provider = p.Engine
-		}
-		m.CustomProvider = m.CustomProvider && providerLabels[m.Provider] == "" && (p.Engine == "codex" || p.Engine == "pi-agent" || p.Engine == "opencode")
-		if !PublicLabel(m.ProviderLabel) || m.ProviderLabel == m.Provider {
-			m.ProviderLabel = providerLabels[m.Provider]
-		}
-		if m.ProviderLabel == "" {
-			m.ProviderLabel = m.Provider
-		}
-		m.ThinkingLevels = append([]string{}, m.SupportedThinkingLevels...)
-		m.NormalizeSpeed()
-		m.Thinking = SuggestedLevel(m.ThinkingLevels, "off", m.Thinking, m.DefaultThinking, p.DefaultThinking, "medium")
 		m.SupportsChat, m.SupportsWorker = p.SupportsChat, p.Runnable
+		m.PopulateOption(p.Engine)
 	}
+}
+
+// PopulateOption converts a CLI selector into a source-qualified choice.
+// The caller retains control of the allowed purposes for this model.
+func (m *AgentModelCapability) PopulateOption(engine string) {
+	m.Engine, m.Model, m.ModelLabel = engine, m.ID, m.Name
+	switch engine {
+	case "pi-agent", "opencode":
+		m.Provider, m.Model, _ = strings.Cut(m.ID, "/")
+		if m.Name == m.ID {
+			m.ModelLabel = m.Model
+		}
+	case "codex":
+		if m.Provider == "" {
+			m.Provider = "openai"
+		}
+	case "claude":
+		m.Provider = "anthropic"
+	case "gemini", "agy":
+		m.Provider = "google"
+	case "qwen":
+		m.Provider = "alibaba"
+	case "kimi":
+		m.Provider = "moonshot"
+	default:
+		m.Provider = engine
+	}
+	m.CustomProvider = m.CustomProvider && providerLabels[m.Provider] == "" && (engine == "codex" || engine == "pi-agent" || engine == "opencode")
+	if !PublicLabel(m.ProviderLabel) || m.ProviderLabel == m.Provider {
+		m.ProviderLabel = providerLabels[m.Provider]
+	}
+	if m.ProviderLabel == "" {
+		m.ProviderLabel = m.Provider
+	}
+	m.ThinkingLevels = append([]string{}, m.SupportedThinkingLevels...)
+	m.NormalizeSpeed()
+	m.Thinking = SuggestedLevel(m.ThinkingLevels, "off", m.Thinking, m.DefaultThinking, "medium")
 }
 
 // Empty provider is accepted only for the qualified legacy selector.
 func (m AgentModelCapability) Matches(provider, model, thinking, speed string) bool {
 	return (provider == "" && m.ID == model || provider != "" && m.Provider == provider && m.Model == model) &&
-		(thinking == "" || slices.Contains(m.SupportedThinkingLevels, thinking)) &&
+		(thinking == "" || ValidThinkingLevel(thinking) && slices.Contains(m.SupportedThinkingLevels, thinking)) &&
 		m.SupportsSpeed(speed)
 }

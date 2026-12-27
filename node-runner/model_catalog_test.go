@@ -41,10 +41,26 @@ wire_api = "responses"
 
 func TestModelCatalogArguments(t *testing.T) {
 	home := isolatedAgentHome(t)
-	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","context_window":204800,"supported_reasoning_levels":[{"effort":"high"},{"effort":"max"},"ultra","persistent"],"service_tiers":[{"id":"priority"},{"id":"unexpected"}]},{"slug":"ordinary","context_window":-1}]}`, 0600)
+	writeAgentFixture(t, home, ".codex/auth.json", `{"fixture":true}`, 0600)
+	writeAgentFixture(t, home, ".codex/models_cache.json", `{"models":[{"slug":"fast-model","context_window":204800,"supported_reasoning_levels":["low","medium",{"effort":"high"},"xhigh",{"effort":"max"},"ultra","persistent","future_7","persistent","--option","a b","\u202e"],"service_tiers":[{"id":"priority"},{"id":"unexpected"}]},{"slug":"ordinary","context_window":-1},{"slug":"other","default_reasoning_level":"ultra","supported_reasoning_levels":["low","ultra"]}]}`, 0600)
 	p := probeResolvedAgent(t.Context(), engine{Executable: "codex"}, "codex", false, true, nil)
-	if len(p.Models) != 2 || !slices.Equal(p.Models[0].ThinkingLevels, []string{"high", "max"}) || p.Models[0].ContextWindow != 204800 || p.Models[1].ContextWindow != 0 || !p.Models[0].Matches("openai", "fast-model", "high", "fast") || p.Models[0].Matches("openai", "fast-model", "low", "") || !slices.Equal(p.Models[0].SpeedLevels, []string{"standard", "fast"}) || len(p.Models[1].SpeedLevels) != 0 || len(p.Models[1].ThinkingLevels) != 0 {
-		t.Fatal(p)
+	levels := []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent", "future_7"}
+	if len(p.Models) != 3 || !slices.Equal(p.Models[0].ThinkingLevels, levels) ||
+		p.Models[0].ContextWindow != 204800 || p.Models[1].ContextWindow != 0 ||
+		!slices.Equal(p.Models[0].SpeedLevels, []string{"standard", "fast"}) || len(p.Models[1].SpeedLevels) != 0 ||
+		len(p.Models[1].ThinkingLevels) != 0 || p.Models[2].DefaultThinking != "ultra" {
+		t.Fatal(p.Models)
+	}
+	c := config{discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}
+	for _, level := range levels {
+		job := protocol.Job{Engine: "codex", Provider: "openai", Model: "fast-model", Thinking: level, Speed: "fast"}
+		if !c.workerModelReady(job) || !slices.Contains(executionArguments(job, engine{}), `model_reasoning_effort="`+level+`"`) {
+			t.Fatalf("lost effort %q", level)
+		}
+		job.Model, job.Speed = "ordinary", ""
+		if c.workerModelReady(job) {
+			t.Fatalf("effort %q crossed models", level)
+		}
 	}
 	for _, speed := range []string{"", "standard"} {
 		if !slices.Contains(executionArguments(protocol.Job{Engine: "codex", Speed: speed}, engine{}), `service_tier="default"`) {

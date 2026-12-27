@@ -19,10 +19,12 @@ async function receive(optional=false) {
   return JSON.parse(value);
 }
 
+const thinkingID=new RegExp(catalog['cards.send'].properties.thinking.pattern);
 const cannotView='当前引擎无法查看图片像素。';
 function invocation(executable,script,turn,codex,images) {
   if(!isAbsolute(executable)) throw new Error('unsupported adapter');
-  for(const value of [turn.provider,turn.model,turn.thinking,turn.speed]) {
+  if(turn.thinking && (typeof turn.thinking!=='string' || !thinkingID.test(turn.thinking)))throw new Error('invalid effort');
+  for(const value of [turn.provider,turn.model,turn.speed]) {
     if(value&&!/^[a-zA-Z0-9_][a-zA-Z0-9_./:@+-]{0,199}$/.test(value)) throw new Error('invalid selection');
   }
   const fast=turn.speed==='fast'||turn.speed==='priority';

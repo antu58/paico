@@ -254,6 +254,31 @@ console.log(JSON.stringify({type:'message_end',message:{role:'assistant',stopRea
   assert.equal(run().status,1);
 });
 
+test('Codex passes each declared effort intact; the tool schema rejects unsafe identifiers', {skip}, t => {
+  const root=mkdtempSync(join(tmpdir(),'paico-effort-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const executable=join(root,'codex');
+  writeFileSync(executable,`#!`+process.execPath+`
+const option=process.argv.find(v=>v.startsWith('model_reasoning_effort='));
+if(option!=='model_reasoning_effort='+JSON.stringify(process.env.EXPECT))process.exit(1);
+console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'ok'}}));
+console.log(JSON.stringify({type:'turn.completed'}));
+`,{mode:0o700});
+  const schema=catalog['cards.send'].properties.thinking;
+  assert.equal(schema.enum,undefined);
+  assert.equal(schema.maxLength,32);
+  const accepted=new RegExp(schema.pattern);
+  for(const thinking of ['low','medium','high','xhigh','max','ultra','persistent','future-2','--flag','a b','a/b','x'.repeat(33),'a\n']){
+    const valid=!['--flag','a b','a/b','x'.repeat(33),'a\n'].includes(thinking);
+    assert.equal(accepted.test(thinking),valid);
+    const turn={engine:'codex',thinking,input:{message:'hello'},allowed_tools:[]};
+    const run=spawnSync(process.execPath,[adapter],{cwd:root,encoding:'utf8',timeout:5000,
+      env:{HOME:root,EXPECT:thinking},input:JSON.stringify({executable,turn,memory:''})+'\n'});
+    assert.equal(run.status,valid?0:1,thinking);
+    if(valid)assert.equal(JSON.parse(run.stdout.trim().split('\n').at(-1)).text,'ok');
+  }
+});
+
 test('Codex 0.180 exec JSONL: diagnostics, terminal errors and native actions are distinct', {skip}, t => {
   const cwd=mkdtempSync(join(tmpdir(),'paico-codex-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));

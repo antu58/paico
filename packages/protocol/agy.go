@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// Agy encodes a fixed suffix grammar in model names. Other adapters advertise
+// effort IDs separately. An unknown suffix remains part of the exact model ID.
+func AgyVariantLevels() []string {
+	return []string{"low", "medium", "high", "xhigh", "max"}
+}
+
 func AgyOrchestrator(id string) bool {
 	id = strings.ToLower(id)
 	return id == "gemini-pro-orchestrator" || strings.HasPrefix(id, "gemini-pro-orchestrator-")
@@ -14,7 +20,7 @@ func AgyOrchestrator(id string) bool {
 // casing of the actual model ID. Orchestrators never encode an effort.
 func AgyVariant(id string) (family, level string) {
 	if !AgyOrchestrator(id) {
-		for _, level := range AgentThinkingLevels("agy") {
+		for _, level := range AgyVariantLevels() {
 			if strings.HasSuffix(strings.ToLower(id), "-"+level) {
 				family = id[:len(id)-len(level)-1]
 				if ValidAgentModelID(family) {

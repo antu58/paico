@@ -105,8 +105,8 @@ func configString(i input, field string) string {
 	}
 	var value string
 	require(json.Unmarshal(raw, &value) == nil, 400, "invalid "+field)
-	if field == "engine" || field == "default_worker_engine" || field == "default_engine" {
-		return strings.TrimSpace(value)
+	if field == "thinking" {
+		return value
 	}
 	return strings.TrimSpace(value)
 }
@@ -144,22 +144,19 @@ func (a *app) agentThinkingAllowed(ctx context.Context, q querier, user, node, e
 	if model == "" {
 		model = p.DefaultModel
 	}
-	for _, cap := range p.Models {
-		if cap.ID == model && (len(cap.SupportedThinkingLevels) > 0 || engine == "agy" && protocol.AgyOrchestrator(model)) {
-			return slices.Contains(cap.SupportedThinkingLevels, thinking)
+	// The legacy editor has no source ID. Ambiguous names need a qualified choice.
+	var candidate *protocol.AgentModelCapability
+	for i := range p.Models {
+		m := &p.Models[i]
+		if m.ID != model {
+			continue
 		}
-	}
-	if engine == "agy" {
-		family, level := protocol.AgyVariant(model)
-		if protocol.AgyOrchestrator(model) || level != "" && slices.ContainsFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.ID == family }) {
+		if candidate != nil {
 			return false
 		}
+		candidate = m
 	}
-	if node == "cloud" || engine == "codex" && thinking == "max" {
-		return false
-	}
-	levels := protocol.AgentThinkingLevels(engine)
-	return slices.Contains(levels, thinking)
+	return candidate != nil && candidate.SupportsWorker && candidate.Matches("", model, thinking, "")
 }
 
 func (a *app) validateAgentModel(node, engine, model string) {
@@ -449,10 +446,8 @@ func (a *app) nodeAgentPreferences(ctx context.Context, q querier, user, node, e
 		probe, _, _ := agentProbeFor(ctx, q, user, node, engine)
 		require(slices.ContainsFunc(probe.Models, func(cap protocol.AgentModelCapability) bool { return cap.ID == model }), 400, "model is not available on this cloud agent")
 	}
-	if thinkingChanged {
-		require(a.agentThinkingAllowed(ctx, q, user, node, engine, model, thinking), 400, "thinking level is not supported by the model")
-	} else if modelChanged && !a.agentThinkingAllowed(ctx, q, user, node, engine, model, thinking) {
-		thinking = ""
+	if thinkingChanged || modelChanged {
+		require(a.agentThinkingAllowed(ctx, q, user, node, engine, model, thinking), 400, "THINKING_UNSUPPORTED: select a level supported by this model")
 	}
 	return model, thinking
 }
