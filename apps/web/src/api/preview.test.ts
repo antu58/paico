@@ -702,6 +702,23 @@ it("keeps directed collaboration input with its order and stops one device run",
   expect((await api.load()).workers.find(w=>w.worker_id==="worker-web")?.status).toBe("canceled");
 });
 
+it("persists work state independently of physical presence and agent settings",async()=>{
+  const fixture=previewWorkerActivity("zh","dual");
+  const memory=new Map([["skiff.preview.v2",JSON.stringify(fixture)]]);
+  const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
+  const node=fixture.nodes.find(n=>n.node_id==="node-mac")!;
+  for(const accepting_work of [false,true]){
+    await api.mutate({type:"node.work",node_id:node.node_id,accepting_work});
+    const state=await api.load();
+    expect(state.nodes.find(n=>n.node_id===node.node_id)).toMatchObject({accepting_work,online:node.online,agents:node.agents});
+    if(!accepting_work){
+      expect(previewRoute(state,state.bots[0],node.node_id).status).toBe("device_paused");
+      expect(onlineAgents(state).some(a=>node.agents.some(n=>n.agent_id===a.id))).toBe(false);
+    }
+  }
+  await expect(api.mutate({type:"node.work",node_id:"cloud",accepting_work:false})).rejects.toThrow();
+});
+
 it("renames persistent preview devices without changing the original name, derived tasks or agent preferences",async()=>{
   const fixture=previewWorkerActivity("zh","dual");
   const memory=new Map([["skiff.preview.v2",JSON.stringify(fixture)]]);

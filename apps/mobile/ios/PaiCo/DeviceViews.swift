@@ -25,10 +25,11 @@ extension Node {
     }
 }
 
-enum DeviceActivity { case running, standby, offline }
+enum DeviceActivity { case running, standby, offline, paused }
 
 extension Node {
     func deviceActivity(workers: [Worker]) -> DeviceActivity {
+        if workPaused { return .paused }
         guard online else { return .offline }
         return workers.contains { $0.node_id == id && $0.active } ? .running : .standby
     }
@@ -72,8 +73,8 @@ struct NodeListRow: View {
 
     var body: some View {
         let running = !node.isCloud && node.deviceActivity(workers: state.workspace.workers) == .running
-        let dot = running ? SkiffTheme.statusRunning : node.online ? ProfileStyle.verified : SkiffTheme.weak
-        let status = running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
+        let dot = node.workPaused ? SkiffTheme.weak : running ? SkiffTheme.statusRunning : node.online ? ProfileStyle.verified : SkiffTheme.weak
+        let status = node.workPaused ? p.text("已暂停", "Paused") : running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
         let size: CGFloat = compact ? 28 : 36
         return HStack(spacing: 0) {
             Button(action: open) {
@@ -674,6 +675,17 @@ struct NodeDetail: View {
                                             .accessibilityIdentifier("skiff-node-os-version")
                                     }
                                 }
+                                if node.canSetDeviceWork, preview || host?.owned == true {
+                                    Toggle(isOn: Binding(get: { !node.workPaused }, set: { enabled in
+                                        Task { await state.setDeviceWork(node, enabled: enabled) }
+                                    })) {
+                                        Text(node.workPaused ? p.text("接单已暂停", "Work paused") : p.text("允许接单", "Accept work"))
+                                            .font(.system(size: 15, weight: .medium))
+                                    }
+                                    .tint(SkiffTheme.accent)
+                                    .disabled(!interactive || state.busy)
+                                    .accessibilityIdentifier("device-accept-work")
+                                }
                                 if let status = node.updateNotice(p) {
                                     Text(status)
                                         .font(.footnote)
@@ -699,7 +711,7 @@ struct NodeDetail: View {
                         DeviceStorage(node: node)
                     }
 
-                    if let host, host.host_attached, host.owned == true, !node.isCloud,
+                    if !node.workPaused, let host, host.host_attached, host.owned == true, !node.isCloud,
                        host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil || (host.device_type == "desktop" && state.registrationContext(host) != nil) {
                         DeviceModelDefaults(host: host)
                     }
@@ -717,7 +729,7 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if !node.isCloud, node.supportsAgents,
+                    if !node.workPaused, !node.isCloud, node.supportsAgents,
                        preview || (host?.online == true && host?.capabilities?.configure_agents == true) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 0) {
@@ -788,12 +800,12 @@ struct NodeDetail: View {
                         }
                     }
 
-                    if node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
+                    if !node.workPaused, node.showsDeviceTools, preview || (!node.isCloud && host?.owned == true && node.tools != nil), let account = state.workspace.account {
                         DeviceToolsSection(controller: state.deviceTools, node: node)
                             .id([account.user_id, account.subject, node.id, node.created_at ?? ""])
                     }
 
-                    if !node.isBrowser, ["desktop", "server"].contains(node.type) {
+                    if !node.workPaused, !node.isBrowser, ["desktop", "server"].contains(node.type) {
                         DeviceSecretsSection(node: node)
                     }
                 }
@@ -1269,7 +1281,7 @@ private struct NodeDetailMenu: View {
 
     var body: some View {
         Menu {
-            if clientMenu, let openUpdate {
+            if !node.workPaused, clientMenu, let openUpdate {
                 Button(action: openUpdate) { Label(p.text("客户端更新", "Client update"), systemImage: "arrow.triangle.2.circlepath") }
                 Divider()
             }

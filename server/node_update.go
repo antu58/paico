@@ -55,6 +55,7 @@ func versionSnapshot(v protocol.NodeVersion, kind string) any {
 }
 
 func requireNotDraining(ctx context.Context, t *sql.Tx, user, source, target string) {
+	requireDeviceWork(ctx, t, user, source, target)
 	require(!seatDraining(ctx, t, user, source, target) && !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id IN ($2,$3) AND online AND metrics->>'update_status' IN ('draining','installing')`, user, source, target), 409, "device updating")
 }
 
@@ -66,14 +67,7 @@ func (a *app) updateBusy(ctx context.Context, t *sql.Tx, user, node string) bool
  AND (m.queue_input#>>'{resource_card,target_node_id}'=$2 OR m.queue_input#>'{resource_card,items}' @> jsonb_build_array(jsonb_build_object('node_id',$2::text)))`, user, node) {
 		return true
 	}
-	a.transferMu.Lock()
-	defer a.transferMu.Unlock()
-	for _, entry := range a.transferEntries {
-		if entry.UserID == user && entry.active() && (entry.TargetNodeID == node || entry.SourceNodeID != nil && *entry.SourceNodeID == node) {
-			return true
-		}
-	}
-	return false
+	return a.nodeHasTransfers(user, node)
 }
 
 func updateState(ctx context.Context, t *sql.Tx, p actor, node string) (name, gen, status string, supported bool, err error) {
@@ -84,6 +78,7 @@ func updateState(ctx context.Context, t *sql.Tx, p actor, node string) (name, ge
 }
 
 func (a *app) updateTarget(ctx context.Context, t *sql.Tx, p actor, node string) (*nodeConn, string) {
+	requireDeviceWork(ctx, t, p.UserID, node)
 	name, gen, status, supported, err := updateState(ctx, t, p, node)
 	require(err != sql.ErrNoRows, 409, "device offline or unavailable")
 	must(err)
@@ -154,7 +149,10 @@ func (a *app) triggerUpdate(ctx context.Context, call callContext, node string) 
 }
 
 func sendUpdate(n *nodeConn) {
-	if n.send(protocol.Message{Type: "trigger_update", ConnectionID: n.generation}) != nil {
+	if err := n.send(protocol.Message{Type: "trigger_update", ConnectionID: n.generation}); err != nil {
+		if err == errDevicePaused {
+			panic(devicePaused(n.name))
+		}
 		n.ws.Close()
 		fail(409, "device disconnected")
 	}

@@ -2359,6 +2359,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         requestWorkspaceSync(refreshNodes = true)
     }
+    fun changeDeviceWork(node: Node, enabled: Boolean) = mutate(refreshNodes = true) {
+        val current = workspace.nodes.first { it.node_id == node.node_id && it.created_at == node.created_at }
+        require(authorized(current))
+        setDeviceWork(current, enabled)
+    }
     fun renameNode(node: Node, alias: String) = launchAction {
         val repo = repository ?: return@launchAction
         val current = workspace.nodes.firstOrNull { it.node_id == node.node_id && it.created_at == node.created_at && it.canRename }

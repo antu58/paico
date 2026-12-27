@@ -47,6 +47,9 @@ type nodeConn struct {
 	registered            bool
 	registrationDone      chan struct{}
 	expiresAt             atomic.Int64
+	paused                atomic.Bool
+	name                  string
+	pendingReconcile      []protocol.WorkerReconcileItem // guarded by registerMu
 	sessionMu             sync.Mutex
 	sessions              map[string]*deviceSession
 	resetPending          map[string]chan protocol.Message
@@ -72,6 +75,20 @@ type nodeConn struct {
 func (n *nodeConn) send(m any) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	return n.writeWorkLocked(m)
+}
+func (n *nodeConn) writeWorkLocked(m any) error {
+	if n.paused.Load() {
+		return errDevicePaused
+	}
+	return n.writeLocked(m)
+}
+func (n *nodeConn) sendControl(m any) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.writeLocked(m)
+}
+func (n *nodeConn) writeLocked(m any) error {
 	_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	return n.ws.WriteJSON(m)
 }
@@ -187,7 +204,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	update := versionSnapshot(m.NodeVersion, caps.DeviceType)
 	key := nodeKey(p.UserID, nid)
 	n := &nodeConn{
-		ws: ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
+		name: firstConfigured(m.Name, nid),
+		ws:   ws, generation: id(), engines: seen, secretPublicKey: m.DeviceSecretKey, TrustedCloud: trusted, resolveModels: trusted && m.ManagedModels && m.ResolveModels,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		steerSupported:        m.WorkerSteerSupported,
 		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
@@ -239,7 +257,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 			exec(ctx, t, "DELETE FROM deleted_node_sessions WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
 			wasOnline := exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", p.UserID, nid)
-			exec(ctx, t, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,os_version)
+			var paused bool
+			err := t.QueryRowContext(ctx, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,online,connection_id,device_type,supports_agents,supports_file_transfer,supports_terminal,supports_remote_desktop,mcp_capabilities,connection_expires_at,metrics,os_version)
 			 VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $15::jsonb IS NULL THEN $13::jsonb ELSE COALESCE($13::jsonb,'{}') || jsonb_build_object('node_update',$15::jsonb) END,$14) ON CONFLICT(user_id,id) DO UPDATE SET name=excluded.name,online=true,last_seen=now(),connection_id=excluded.connection_id,connection_expires_at=excluded.connection_expires_at,
 			 device_type=excluded.device_type,supports_agents=excluded.supports_agents,supports_file_transfer=excluded.supports_file_transfer,supports_terminal=excluded.supports_terminal,
 			 supports_remote_desktop=excluded.supports_remote_desktop,mcp_capabilities=excluded.mcp_capabilities,metrics=CASE
@@ -248,9 +267,11 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			    jsonb_build_object('result',CASE WHEN (agent_nodes.metrics->'node_update')-'result'=$15::jsonb THEN 'rolled_back' ELSE 'updated' END)
 			    ELSE '{}'::jsonb END)
 			 ELSE excluded.metrics END,
-			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject`,
-				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion), update)
-			require(exists(ctx, t, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3", p.UserID, nid, p.Subject), 403, "device owner mismatch")
+			 os_version=COALESCE(NULLIF(excluded.os_version,''),agent_nodes.os_version) WHERE agent_nodes.owner_subject=excluded.owner_subject RETURNING NOT accepting_work`,
+				p.UserID, nid, p.Subject, m.Name, n.generation, caps.DeviceType, caps.SupportsAgents, caps.SupportsFileTransfer, caps.SupportsTerminal, caps.SupportsRemoteDesktop, string(caps.MCPCapabilities), p.Expires, telemetryJSON(cleanMetrics(m.Metrics, caps.DeviceType)), protocol.CleanOSVersion(m.OSVersion), update).Scan(&paused)
+			require(err != sql.ErrNoRows, 403, "device owner mismatch")
+			must(err)
+			n.paused.Store(paused)
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb,host_protocol=$4,managed_models=$5 WHERE user_id=$1 AND id=$2", p.UserID, nid, probeJSON(probes), m.HostProtocol, m.ManagedModels)
 			if n.toolSupported {
 				storeDeviceTools(ctx, t, p.UserID, nid, m.Tools)
@@ -355,7 +376,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.send(protocol.Message{Type: "registered", NativeExecution: n.nativeExecution, HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.sendControl(protocol.Message{Type: "registered", NativeExecution: n.nativeExecution, HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -396,7 +417,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		return
 	}
 	for _, retirement := range retirements {
-		if n.send(retirement) != nil {
+		if n.sendControl(retirement) != nil {
 			return
 		}
 	}
@@ -490,7 +511,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				return
 			}
 			heartbeatDeadline = time.Now().Add(nodeHeartbeatTimeout)
-			if n.send(protocol.Message{Type: "heartbeat"}) != nil {
+			if n.sendControl(protocol.Message{Type: "heartbeat"}) != nil {
 				return
 			}
 		case "terminal_output", "terminal_close", "desktop_output", "desktop_close":
@@ -516,7 +537,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				continue
 			}
 			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
-				if n.send(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: m.WorkerID, RequestID: wire.Question.LiveRequest, Status: "deny"}) != nil {
+				if n.sendControl(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: m.WorkerID, RequestID: wire.Question.LiveRequest, Status: "deny"}) != nil {
 					return
 				}
 			}
@@ -807,7 +828,7 @@ func (a *app) retireSkill(userID, skill string, version int) {
 	}
 	a.nodesMu.Unlock()
 	for _, n := range nodes {
-		if n.send(protocol.Message{Type: "retire_skill", UserID: userID, SkillID: skill, Version: version}) != nil {
+		if n.sendControl(protocol.Message{Type: "retire_skill", UserID: userID, SkillID: skill, Version: version}) != nil {
 			_ = n.ws.Close()
 		}
 	}
@@ -819,7 +840,7 @@ func (a *app) nodeProjection(ctx context.Context, p actor, bot string) json.RawM
 	return a.projectNodesWithHosts(ctx, a.db, p, bot, a.hosts(ctx, a.db, p))
 }
 func (a *app) projectNodesWithHosts(ctx context.Context, q querier, p actor, bot string, hosts hostRoster) json.RawMessage {
-	rows := cleanTelemetryRows(many(ctx, q, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
+	rows := cleanTelemetryRows(many(ctx, q, `SELECT n.user_id,n.id AS node_id,n.name,n.alias,n.accepting_work,(n.online AND (n.device_type NOT IN ('ios','android') OR n.last_seen > now()-interval '90 seconds')) AS online,n.last_seen,n.created_at,n.device_type,CASE WHEN n.device_type='cloud' THEN 'cloud' ELSE 'device' END AS kind,n.supports_agents,n.supports_file_transfer,n.supports_terminal,n.supports_remote_desktop,n.mcp_capabilities,n.default_worker_engine,n.agent_probes,n.os_version,n.owner_subject=$2 AS owned,
  n.metrics,
  COALESCE((SELECT json_agg(na.engine ORDER BY na.engine) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id AND na.enabled AND na.ready),'[]') AS engines,
  COALESCE((SELECT json_agg(na ORDER BY na.name,na.engine,na.id) FROM node_agents na WHERE na.user_id=n.user_id AND na.node_id=n.id),'[]') AS agents
@@ -921,6 +942,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.TaskID = a.resolveTaskAttachment(ctx, t, p.UserID, bot, i, &call)
 		call.checkIngressTarget(job.TaskID)
 		route := a.routeExecution(ctx, t, p, bot, i.str("node_id"))
+		if route.Status == devicePausedCode {
+			panic(devicePaused(route.NodeName))
+		}
 		if route.Status != "ready" {
 			panic(executionRouteError{route, dispatchFailure(ctx, t, p.UserID, route)})
 		}
@@ -1069,6 +1093,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if failed && len(origins) > 0 {
 			a.collaborationDispatcher().signal()
+		}
+		if err == errDevicePaused {
+			panic(devicePaused(node.name))
 		}
 		if len(origins) == 0 {
 			fail(503, "task delivery failed")

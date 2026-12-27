@@ -19,7 +19,7 @@ type hostError struct {
 func (e hostError) write(w http.ResponseWriter) {
 	status := 409
 	switch e.code {
-	case "HOST_FORBIDDEN":
+	case devicePausedCode, "HOST_FORBIDDEN":
 		status = 403
 	case "HOST_TIMEOUT":
 		status = 504
@@ -29,6 +29,10 @@ func (e hostError) write(w http.ResponseWriter) {
 		status = 400
 	}
 	body := map[string]any{"code": e.code, "error": e.code, "host_node_id": e.node}
+	if e.code == devicePausedCode {
+		body["error"] = devicePaused(e.node).message(w.Header().Get("Content-Language"))
+		body["message"] = body["error"]
+	}
 	if e.send {
 		body["accepted"] = false
 	}
@@ -45,7 +49,7 @@ type hostRoster map[string]*hostSnapshot
 
 // One account read under userLock. Never derive a lease from SQL online alone.
 func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
-	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
+	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,NOT n.accepting_work,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
  coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,n.default_chat_model,n.default_worker_model,n.managed_models,
  coalesce((SELECT json_agg(json_build_object('engine',engine,'model',model,'thinking',thinking,'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine) FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]'),
  coalesce((SELECT json_agg(id ORDER BY id) FROM bots WHERE user_id=n.user_id AND host_node_id=n.id AND deleted_at IS NULL),'[]')
@@ -58,7 +62,7 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 		var at sql.NullTime
 		var probes, agents, bots, chat, worker []byte
 		var supports bool
-		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.ManagedModels, &agents, &bots))
+		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Paused, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.ManagedModels, &agents, &bots))
 		if chat != nil {
 			must(json.Unmarshal(chat, &h.DefaultChatModel))
 		}
@@ -192,6 +196,9 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	row["capabilities"] = mustJSON(caps)
 }
 func (h *hostSnapshot) storage(bot string, epoch int64) string {
+	if h != nil && h.Paused {
+		return devicePausedCode
+	}
 	if h == nil || !h.Online {
 		return "host_offline"
 	}
@@ -322,6 +329,14 @@ func (r hostRoster) decorate(b map[string]any) {
 	if status, _ := b["setup_status"].(string); s == "ready" && status != "" && status != "ready" {
 		s = "host_initializing"
 	}
+	// Existing clients validate a closed availability enum. The device row
+	// carries the more specific reason, independently of the connection.
+	if s == devicePausedCode {
+		s = "agent_unavailable"
+		if !h.Online {
+			s = "host_offline"
+		}
+	}
 	b["availability"], b["host_online"], b["online"] = s, h != nil && h.Online, s == "ready"
 }
 func (a *app) hostBot(ctx context.Context, q querier, p actor, bot string) map[string]any {
@@ -350,6 +365,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL `+lock, p.UserID, bot).Scan(&node, &epoch, &kind)
 		require(err != sql.ErrNoRows, 404, "Pai not found")
 		must(err)
+		requireDeviceWork(ctx, q, p.UserID, node)
 		h := a.hosts(ctx, q, p)[node]
 		if kind == "cloud" && (!modern || h == nil || !h.ManagedModels) {
 			panic(hostError{"HOST_MANAGED", node, false})
@@ -431,6 +447,8 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 }
 func hostCode(s string) string {
 	switch s {
+	case devicePausedCode:
+		return s
 	case "ready":
 		return ""
 	case "host_initializing":

@@ -696,6 +696,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       ephemeral:Boolean(n.ephemeral),
       type: (n.device_type==="cloud" ? "cloud" : "device") as "cloud" | "device",
       online: Boolean(n.online),
+      accepting_work: n.accepting_work !== false,
       local: n.node_id===localNodeId && n.owned===true && n.device_type==="desktop",
       device_type: n.device_type as DeviceType,
       node_update: n.node_update,
@@ -1051,6 +1052,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         await write("/nodes/"+encodeURIComponent(a.node_id)+"/agents/"+encodeURIComponent(agent.record_id),"PATCH",{model:agent.model||"",thinking:agent.thinking||""});
         break;
       }
+      case "node.work":
+        await write("/nodes/"+encodeURIComponent(a.node_id)+"/accepting-work","PUT",{accepting_work:a.accepting_work});
+        break;
       case "node.rename":
         await write("/nodes/"+encodeURIComponent(a.node_id),"PATCH",{alias:a.alias});
         break;

@@ -79,6 +79,7 @@ CREATE TABLE agent_nodes (
     os_version text DEFAULT ''::text NOT NULL,
     alias text DEFAULT ''::text NOT NULL,
     joined_notified_at timestamptz,
+    accepting_work boolean NOT NULL DEFAULT true,
     CONSTRAINT agent_nodes_default_worker_engine_check CHECK (default_worker_engine IN ('managed','codex','claude','custom','agy','zcode','gemini','copilot','cursor','kimi','pi-agent','opencode','qwen')),
     CONSTRAINT agent_nodes_device_type_check CHECK ((device_type = ANY (ARRAY['cloud'::text, 'desktop'::text, 'server'::text, 'ios'::text, 'android'::text]))),
     CONSTRAINT agent_nodes_mcp_capabilities_check CHECK ((jsonb_typeof(mcp_capabilities) = 'array'::text)),

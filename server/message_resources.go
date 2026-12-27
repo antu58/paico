@@ -232,6 +232,7 @@ func (s *resourceSource) authorize(ctx context.Context, q querier, p actor, sess
 }
 
 func (a *app) resourceNode(ctx context.Context, p actor, node, expected string) (*nodeConn, string, string) {
+	requireDeviceWork(ctx, a.db, p.UserID, node)
 	var stamp, name, generation string
 	var online bool
 	err := a.db.QueryRowContext(ctx, `SELECT extract(epoch from created_at)::text,coalesce(nullif(alias,''),name),coalesce(connection_id,''),online FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND id=$3 AND (device_type='cloud' OR device_type IN ('desktop','server') AND supports_file_transfer)`, p.UserID, p.Subject, node).Scan(&stamp, &name, &generation, &online)

@@ -75,14 +75,16 @@ func (n *nodeConn) readWorkerProgress(ctx context.Context, worker string) (*prot
 		}
 		// Use the normal socket deadline: a short caller deadline must not
 		// cause an otherwise healthy node connection to fail.
-		_ = n.ws.SetWriteDeadline(time.Now().Add(workerProgressTimeout))
-		sent <- n.ws.WriteJSON(request)
+		sent <- n.writeWorkLocked(request)
 	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, "设备未及时返回实时进度"
 		case err := <-sent:
+			if err == errDevicePaused {
+				panic(devicePaused(n.name))
+			}
 			if err != nil {
 				return nil, "设备实时进度暂不可用"
 			}
@@ -172,6 +174,7 @@ func (a *app) inspectWorkerProgress(w http.ResponseWriter, ctx context.Context, 
 		jsonOut(w, 200, row)
 		return
 	}
+	requireDeviceWork(ctx, a.db, call.Actor.UserID, row.NodeID)
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(call.Actor.UserID, row.NodeID)]
 	a.nodesMu.Unlock()

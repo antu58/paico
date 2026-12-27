@@ -2,6 +2,33 @@ import XCTest
 import UIKit
 
 final class DeviceToolsUITests: XCTestCase {
+    @MainActor func testDeviceWork() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            app.launch()
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
+            if phone { app.tabBars.buttons["设备"].firstMatch.tap() }
+            else { app.buttons["skiff-rail-nodes"].firstMatch.tap() }
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            let toggle = app.switches["device-accept-work"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            for paused in [true, false] {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                let label = paused ? "接单已暂停" : "允许接单"
+                XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch.waitForExistence(timeout: 5))
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "work-\(theme)-\(paused ? "paused" : "enabled")"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            app.terminate()
+        }
+    }
+
     @MainActor func testManagedAgentMenu() {
         continueAfterFailure = false
         let app = XCUIApplication()

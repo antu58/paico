@@ -23,6 +23,25 @@ class DeviceToolsUiTest {
         androidx.test.espresso.Espresso.pressBack()
     }
 
+    @Test fun deviceWork() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.enterPreview(PreviewEndpoint(false)) }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        val toggle = compose.onNodeWithTag("device-accept-work")
+        for (theme in listOf(Appearance.light, Appearance.dark)) {
+            compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(theme) }
+            for (paused in listOf(true, false)) {
+                toggle.performScrollTo().performClick()
+                compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.single { it.node_id == "demo-mac" }.workPaused == paused }
+                compose.onNodeWithText(if (paused) "接单已暂停" else "允许接单").assertIsDisplayed()
+                captureUxScreenshot("device-work-$theme-$paused")
+            }
+        }
+    }
+
     @Test fun loginLayout() {
         val probes = mutableListOf(AgentProbe("codex", true, false, status = "needs_login", managed = true))
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]

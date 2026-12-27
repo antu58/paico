@@ -7291,6 +7291,21 @@ final class PaiCoTests: XCTestCase {
         third.configure(api: nil, nodeID: "fixture-folder", preview: false)
         XCTAssertNil(third.folder)
     }
+    @MainActor func testDeviceWorkSync() async throws {
+        let key = "paico.work." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        let app = AppState(preferences: Preferences(defaults: defaults), store: MemoryStore())
+        await app.startPreview()
+        for enabled in [false, true] {
+            let node = try XCTUnwrap(app.workspace.nodes.first { $0.id == "preview-mac" })
+            await app.setDeviceWork(node, enabled: enabled)
+            let current = try XCTUnwrap(app.workspace.nodes.first { $0.id == node.id })
+            XCTAssertEqual(current.workPaused, !enabled)
+            XCTAssertTrue(current.online)
+        }
+    }
+
     @MainActor func testDeviceAliasPreviewAndValidation() async throws {
         let key = "skiff.alias." + UUID().uuidString
         let defaults = UserDefaults(suiteName: key)!

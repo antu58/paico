@@ -197,6 +197,9 @@ func recoverHTTP(next http.Handler) http.Handler {
 		defer func() {
 			if v := recover(); v != nil {
 				switch e := v.(type) {
+				case devicePaused:
+					message := e.message(w.Header().Get("Content-Language"))
+					jsonOut(w, 403, map[string]any{"code": devicePausedCode, "error": message, "message": message})
 				case hostError:
 					e.write(w)
 				case executionRouteError:
@@ -462,6 +465,11 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 		if strings.HasPrefix(r.URL.Path, "/push/") {
 			service = "skiff-push-devices"
 		}
+		if op == "setDeviceWork" {
+			sid := h("X-Identity-Session-ID")
+			require(h("X-Gateway-Principal-Type") == "user" && h("X-Gateway-Client-ID") == "skiff-client" &&
+				h("X-Identity-Credential-Type") == "interactive" && sid != "" && len(sid) <= 256 && !strings.ContainsAny(sid, ", \t*"), 403, "interactive owner session required")
+		}
 		require(host == a.gatewayIP && h("X-Gateway-Service") == service && h("X-Gateway-Operation-ID") == op && h("X-Gateway-Authenticated") == "true" && h("X-Gateway-Context-Version") == "1" && h("X-Gateway-Principal-Type") == "user", 401, "trusted gateway user required")
 		subject := h("X-User-Subject")
 		expires, err := time.Parse(time.RFC3339Nano, h("X-User-Token-Expires-At"))
@@ -476,6 +484,13 @@ func (a *app) auth(op string, handler http.HandlerFunc) http.HandlerFunc {
 			r, ok = a.admitSeat(w, r, op)
 			if !ok {
 				return
+			}
+		}
+		if node := r.PathValue("nodeId"); node != "" {
+			switch op {
+			case "getNode", "updateNode", "deleteNode", "renewNodeConnection", "setDeviceWork":
+			default:
+				requireDeviceWork(ctx, a.db, user, node)
 			}
 		}
 		handler(w, r)
@@ -612,6 +627,7 @@ func (a *app) routes() []route {
 	add("GET", base+"/nodes/{nodeId}/agents/{agentId}/reset-credits", "readCodexResetCredits", a.codexResetCredits)
 	add("POST", base+"/nodes/{nodeId}/agents/{agentId}/reset-credits/consume", "consumeCodexResetCredit", a.codexResetCredits)
 	add("DELETE", base+"/nodes/{nodeId}", "deleteNode", a.deleteNode)
+	add("PUT", base+"/nodes/{nodeId}/accepting-work", "setDeviceWork", a.setDeviceWork)
 	add("PATCH", base+"/nodes/{nodeId}", "updateNode", a.updateNode)
 	add("POST", base+"/nodes/{nodeId}/update", "triggerNodeUpdate", a.triggerNodeUpdate)
 	add("GET", base+"/bots/{id}/memory", "getMemory", a.memory)

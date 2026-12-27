@@ -78,6 +78,15 @@ extension AppState {
             workspace.nodes[index].update_status = "checking"
         }
     }
+    func setDeviceWork(_ node: Node, enabled: Bool) async {
+        _ = await perform {
+            guard let index = workspace.nodes.firstIndex(where: {
+                $0.id == node.id && $0.created_at == node.created_at && $0.canSetDeviceWork
+            }), preview || hosts?.current?.nodes[node.id]?.owned == true else { throw SkiffError.invalidInput }
+            try await endpoint.setDeviceWork(self, nodeID: node.id, index: index, enabled: enabled)
+            try await reload(refreshNodes: true)
+        }
+    }
     func renameNode(nodeID: String, alias: String) async -> Bool {
         await perform {
             guard let index = workspace.nodes.firstIndex(where: { $0.id == nodeID }) else {

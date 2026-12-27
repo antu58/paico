@@ -65,6 +65,7 @@ internal enum class NodeDetailSection { DeviceInfo, Secrets, ThirdPartyTools, Ag
 
 internal fun nodeDetailSections(node: Node): List<NodeDetailSection> = buildList {
     add(NodeDetailSection.DeviceInfo)
+    if (node.workPaused) return@buildList
     if (node.isCloud || !node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
     if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
     if (node.isPhysical && node.device_type in setOf("desktop", "server")) add(NodeDetailSection.Secrets)
@@ -77,7 +78,7 @@ internal fun nodeDetailActions(
     hasCustomReceiveFolder: Boolean = false
 ): List<NodeDetailAction> = buildList {
     if (node.isTemporary) return@buildList
-    if (node.isPhysical && node.owned == true && node.device_type in setOf("desktop", "server")) add(NodeDetailAction.Update)
+    if (node.canSetDeviceWork && !node.workPaused) add(NodeDetailAction.Update)
     if (hasOperations && !node.isCloud) {
         if (node.canTransfer) {
             if (node.node_id == localNode) {

@@ -6,6 +6,32 @@ import org.junit.Test
 import java.nio.file.Files
 
 class DeviceCapabilitiesTest {
+    @Test fun deviceWork() {
+        for (kind in listOf("desktop", "server")) {
+            val node = Node("desk", "Office", true, emptyList(), device_type = kind, owned = true,
+                supports_terminal = true, supports_file_transfer = true)
+            assertTrue(node.canSetDeviceWork && node.canTerminal && node.canTransfer)
+            val paused = node.copy(accepting_work = false)
+            assertTrue(paused.online && paused.canSetDeviceWork)
+            assertEquals(listOf(NodeDetailSection.DeviceInfo), nodeDetailSections(paused))
+            assertEquals(DeviceActivity.Paused, paused.deviceActivity(emptyList()))
+            assertFalse(paused.canTransfer || paused.canTerminal)
+            assertEquals(DeviceActivity.Standby, paused.copy(accepting_work = true).deviceActivity(emptyList()))
+            assertFalse(node.copy(owned = false).canSetDeviceWork)
+            assertFalse(node.copy(device_type = "cloud").canSetDeviceWork)
+        }
+    }
+
+    @Test fun deviceWorkSync() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "test@preview")
+        suspend fun device() = repo.load().nodes.single { it.node_id == "demo-mac" }
+        for (enabled in listOf(false, true)) {
+            repo.setDeviceWork(device(), enabled)
+            assertEquals(!enabled, device().workPaused)
+            assertTrue(device().online)
+        }
+    }
+
     @Test fun deviceActivityTracksEveryWorkerAndOfflineWins() {
         val desk = Node("desk", "Mac Studio", true, emptyList())
         val run = Worker("1", "bot", "", "running", "desk", "codex")

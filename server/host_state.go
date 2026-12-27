@@ -15,7 +15,7 @@ import (
 type hostFacts struct {
 	NodeID, DeviceType, ConnectionID, DefaultWorkerEngine string
 	Protocol                                              int
-	Owned, TrustedCloud, Online, RuntimeReady             bool
+	Owned, TrustedCloud, Online, RuntimeReady, Paused     bool
 	ConfiguredAt                                          time.Time
 	Capabilities                                          hostCapabilities
 	DefaultChatModel, DefaultWorkerModel                  *protocol.ModelSelection
@@ -115,7 +115,7 @@ func (h hostFacts) project() hostView {
 		}
 	}
 	v.AllAgentsDisabled = disabled && !enabled
-	v.Ready = h.Online && h.ConnectionID != "" && h.RuntimeReady && v.DefaultChatEngine != nil
+	v.Ready = !h.Paused && h.Online && h.ConnectionID != "" && h.RuntimeReady && v.DefaultChatEngine != nil
 	if !v.Ready {
 		v.DefaultChatEngine = nil
 	}

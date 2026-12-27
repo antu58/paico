@@ -6,11 +6,12 @@ export const executionIntent=(text:string)=>/帮我执行|执行任务|开始工
 export function previewRoute(state:Workspace,bot:Bot,explicit?:string,_explicitEngine?:string):ExecutionRoute{
  const nodes=state.nodes.filter(isExecutionNode);
  const defaultKind=(n:Node)=>{const ready=n.agents.filter(a=>a.enabled&&a.ready!==false&&a.runnable!==false);return ready.find(a=>a.kind===n.default_worker_engine)?.kind||(ready.length===1?ready[0].kind:n.default_worker_engine||"");};
- const options=nodes.filter(n=>n.online&&n.agents.some(a=>a.kind===defaultKind(n)&&a.enabled&&a.ready!==false&&a.runnable!==false)).map(n=>({id:n.node_id,name:nodeDisplayName(n),online:true,engines:[defaultKind(n)]}));
+ const options=nodes.filter(n=>n.accepting_work!==false&&n.online&&n.agents.some(a=>a.kind===defaultKind(n)&&a.enabled&&a.ready!==false&&a.runnable!==false)).map(n=>({id:n.node_id,name:nodeDisplayName(n),online:true,engines:[defaultKind(n)]}));
  const selected=explicit?nodes.find(n=>n.node_id===explicit):nodes.length===1?nodes[0]:nodes.find(n=>n.node_id===bot.last_node_id);
  if(!selected)return{status:"select_node",message:"请选择本次设备。",options};
  const result={node_id:selected.node_id,node_name:nodeDisplayName(selected)};
  const target=defaultKind(selected);
+ if(selected.accepting_work===false)return{...result,status:"device_paused",message:"设备已暂停接单，请主人在设备页手动开启。",options};
  if(!selected.online)return{...result,status:"node_offline",engine:target,message:"设备离线",options};
  const agent=selected.agents.find(a=>a.kind===target&&a.enabled&&a.ready!==false&&a.runnable!==false);
  if(!agent)return{...result,status:"agent_unavailable",engine:target,message:"请检查设备的默认智能体配置。",options};

@@ -34,6 +34,26 @@ final class DeviceToolsTests: XCTestCase {
               expires_at: deadline, auth_url: url, user_code: code, tools: tools)
     }
 
+    func testDeviceWork() throws {
+        for kind in ["desktop", "server"] {
+            var node = try JSONDecoder().decode(Node.self, from: Data("""
+                {"node_id":"desk","name":"Desk","online":true,"engines":[],"owned":true,
+                 "device_type":"\(kind)","supports_terminal":true,"supports_file_transfer":true,"accepting_work":false}
+                """.utf8))
+            XCTAssertTrue(node.canSetDeviceWork && node.online)
+            XCTAssertEqual(node.deviceActivity(workers: []), .paused)
+            XCTAssertFalse(node.canTransfer || node.canTerminal)
+            node.accepting_work = nil
+            XCTAssertTrue(node.canTransfer && node.canTerminal)
+            XCTAssertEqual(node.deviceActivity(workers: []), .standby)
+            node.owned = false
+            XCTAssertFalse(node.canSetDeviceWork)
+            node.owned = true
+            node.device_type = "cloud"
+            XCTAssertFalse(node.canSetDeviceWork)
+        }
+    }
+
     func testNodeUpdateCapability() throws {
         let node = try JSONDecoder().decode(Node.self, from: Data(#"{"node_id":"desk","name":"Mac","online":true,"engines":[],"node_update":{"compatibility":"update_required","self_update":true}}"#.utf8))
         XCTAssertEqual(node.node_update?.compatibility, "update_required")

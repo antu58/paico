@@ -129,7 +129,10 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 val agent_probes: List<AgentProbe> = emptyList(),
                 @SerializedName("os_version") val osVersion: String? = null,
                 val alias: String = "", val tools: List<DeviceTool> = emptyList(),
-                val node_update: NodeUpdate? = null, val update_status: String? = null) {
+                val node_update: NodeUpdate? = null, val update_status: String? = null,
+                val accepting_work: Boolean? = null) {
+    val canSetDeviceWork get() = isPhysical && owned == true && (device_type == "desktop" || device_type == "server")
+    val workPaused get() = canSetDeviceWork && accepting_work == false
     val showsDeviceTools get() = owned == true && !isTemporary && device_type in setOf("cloud", "desktop", "server")
     val displayName get() = alias.trim().ifBlank { name }
     val canRename get() = owned == true && !isTemporary
@@ -137,9 +140,9 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
     val isPhysical get() = !isCloud && !isTemporary && !node_id.startsWith("browser-") && owned != false
     val isTemporary get() = ephemeral || device_type == "browser"
     val visible get() = !isTemporary || online
-    val canTransfer get() = !isTemporary && !isCloud && owned == true && online && supports_file_transfer
-    val canTerminal get() = !isTemporary && owned == true && online && supports_terminal
-    val canDesktop get() = !isTemporary && owned == true && online && supports_remote_desktop
+    val canTransfer get() = !workPaused && !isTemporary && !isCloud && owned == true && online && supports_file_transfer
+    val canTerminal get() = !workPaused && !isTemporary && owned == true && online && supports_terminal
+    val canDesktop get() = !workPaused && !isTemporary && owned == true && online && supports_remote_desktop
     val externalRegistrations get() = agents.filter { agent -> externalAgents.any { it.first == agent.engine } }
     val detailCLIs get() = agent_probes.filter { it.managed && (it.running || it.found && externalAgent(it.engine)?.enabled != false) }
     val detailAgents get() = externalRegistrations.filter { it.enabled }
@@ -165,7 +168,8 @@ data class Node(val node_id: String, val name: String, val online: Boolean, val 
                 row.rows("agent_probes").map(AgentProbe::from),
                 row.get("os_version")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                     ?.asString?.trim()?.takeIf { it.isNotEmpty() }, row.str("alias"), row.deviceTools().orEmpty(),
-                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null })
+                row.obj("node_update")?.decode<NodeUpdate>(), row.str("update_status").ifBlank { null },
+                row.str("accepting_work").toBooleanStrictOrNull())
         }
     }
 }
@@ -1042,6 +1046,11 @@ class Repository(
         require(node.canUpdateClient)
         val result = objectAt("/nodes/${enc(node.node_id)}/update", "POST", json())
         check(result.str("node_id") == node.node_id && result.str("status") == "checking")
+    }
+    suspend fun setDeviceWork(node: Node, enabled: Boolean) {
+        require(node.canSetDeviceWork)
+        val result = objectAt("/nodes/${enc(node.node_id)}/accepting-work", "PUT", json("accepting_work" to enabled))
+        check(result.str("node_id") == node.node_id && result.get("accepting_work").asBoolean == enabled)
     }
     suspend fun renameNode(node: Node, alias: String): String {
         require(node.canRename && validNodeAlias(alias))

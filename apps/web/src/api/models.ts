@@ -37,6 +37,7 @@ export type Node = {
   created_at?: string;
   name: string;
   alias?: string;
+  accepting_work?: boolean;
   type: "cloud" | "device";
   online: boolean;
   ephemeral?: boolean;
@@ -247,7 +248,7 @@ export type WorkerDecisionCard = {
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
 export type QuestionCard = DecisionRef & { target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
-export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
+export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"device_paused"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
   session_id?: string | null;
@@ -421,6 +422,7 @@ export type Action =
   | { type: "skill.save"; skill: Skill }
   | { type: "skill.delete"; skill_id: string }
   | { type: "node.save"; node: Node }
+  | { type: "node.work"; node_id: string; accepting_work: boolean }
   | { type: "node.rename"; node_id: string; alias: string }
   | {type:"node.delete";node_id:string}
   | { type: "node.agent.enable"; node_id: string; engine: AgentKind; enabled: boolean }
@@ -523,7 +525,7 @@ export const uid = (prefix: string) =>
 export const now = () => new Date().toISOString();
 export const onlineAgents = (state: Workspace, lang?: "zh"|"en") =>
   state.nodes.flatMap((node) =>
-    node.online
+    node.online && node.accepting_work!==false
       ? node.agents
           .filter((agent) => agent.enabled&&agent.ready!==false&&agent.runnable!==false)
           .map((agent) => ({

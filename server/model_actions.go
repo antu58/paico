@@ -338,5 +338,6 @@ func resolveDeviceTarget(ctx context.Context, q querier, p actor, value string, 
 		}
 		fail(409, "AMBIGUOUS_DEVICE: multiple devices match; select a device by id")
 	}
+	requireDeviceWork(ctx, q, p.UserID, nodes[0].ID)
 	return nodes[0].ID
 }

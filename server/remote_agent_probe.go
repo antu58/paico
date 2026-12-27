@@ -203,8 +203,7 @@ func (n *nodeConn) deviceRPC(ctx context.Context, request protocol.Message, time
 			sent <- err
 			return
 		}
-		_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		sent <- n.ws.WriteJSON(request)
+		sent <- n.writeWorkLocked(request)
 	}()
 	for {
 		select {
@@ -213,6 +212,9 @@ func (n *nodeConn) deviceRPC(ctx context.Context, request protocol.Message, time
 		case err := <-sent:
 			if ctx.Err() != nil {
 				fail(504, prefix+"_TIMEOUT: 设备未及时响应")
+			}
+			if err == errDevicePaused {
+				panic(devicePaused(n.name))
 			}
 			require(err == nil, 409, prefix+"_OFFLINE: 设备连接已断开")
 			sent = nil

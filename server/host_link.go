@@ -62,7 +62,7 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 			// A one-shot turn never commits. Order cancellation after the start
 			// even when the client disconnects during the socket write.
 			<-ctx.Done()
-			n.sendHost(hostEnvelope(protocol.TurnCancel, m, protocol.TurnCancelPayload{Reason: "request ended"}))
+			_ = n.sendControl(hostEnvelope(protocol.TurnCancel, m, protocol.TurnCancelPayload{Reason: "request ended"}))
 		}
 	}()
 	select {
@@ -74,6 +74,9 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 		if json.Unmarshal(got.Payload, out) == nil {
 			return ""
 		}
+	}
+	if n.paused.Load() {
+		return devicePausedCode
 	}
 	return "PAI_HOST_OFFLINE"
 }
@@ -103,7 +106,7 @@ func (a *app) invalidateHost(p actor, node, bot, session string) {
 				continue
 			}
 		}
-		if !n.sendHost(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) {
+		if n.sendControl(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) != nil {
 			n.ws.Close()
 		}
 	}
@@ -118,6 +121,20 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 	l.syncMu.Lock()
 	defer l.syncMu.Unlock()
 	p := l.actor
+	if n.paused.Load() {
+		// Complete the initial handshake without sending assignments, preferences or cleanup.
+		l.mu.Lock()
+		initial := l.syncID == ""
+		if initial {
+			l.syncID = id()
+		}
+		req := l.syncID
+		l.mu.Unlock()
+		if initial {
+			_ = n.sendControl(protocol.Message{Type: protocol.HostSync, ConnectionID: n.generation, RequestID: req, Payload: mustJSON(protocol.HostSyncPayload{Bots: []protocol.HostAssignment{}})})
+		}
+		return
+	}
 	upkeep := memoryUpkeepConfig()
 	s := protocol.HostSyncPayload{Timezone: userZone(ctx, a.db, p.UserID).String(), NightlyHour: upkeep.hour}
 	must(a.db.QueryRowContext(ctx, `SELECT memory_upkeep_enabled FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL`, p.UserID, p.Subject).Scan(&s.UpkeepEnabled))
@@ -140,7 +157,10 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 		l.assigned[b.ID] = b.HostEpoch
 	}
 	l.mu.Unlock()
-	if !n.sendHost(protocol.Message{Type: protocol.HostSync, ConnectionID: n.generation, RequestID: req, Payload: mustJSON(s)}) {
+	frame := protocol.Message{Type: protocol.HostSync, ConnectionID: n.generation, RequestID: req, Payload: mustJSON(s)}
+	if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+		n.ws.Close()
+	} else if err := n.send(frame); err != nil && err != errDevicePaused {
 		n.ws.Close()
 	}
 }
@@ -226,7 +246,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			_ = a.liveBus.Publish(ctx, eventbus.Event{ID: nextLiveEventID(), Type: "bot.memory.changed", UserID: p.UserID, ResourceType: "bot", ResourceID: m.BotID, OccurredAt: time.Now().UTC(), Payload: json.RawMessage(`{}`)})
 		}
 	case protocol.UpkeepContext:
-		if a.hostOwns(ctx, a.db, n, m) {
+		if !n.paused.Load() && a.hostOwns(ctx, a.db, n, m) {
 			a.hostUpkeep(ctx, n, m)
 		}
 	default:
@@ -249,7 +269,7 @@ func (n *nodeConn) commitTurn(m protocol.Message, result protocol.TurnCommittedP
 		l.memoryCommits.Store(receipt, struct{}{})
 		time.AfterFunc(time.Minute, func() { l.memoryCommits.Delete(receipt) })
 	}
-	n.sendHost(hostEnvelope(protocol.TurnCommitted, m, result))
+	_ = n.sendControl(hostEnvelope(protocol.TurnCommitted, m, result))
 }
 
 // JSON null satisfies the system-row constraint without projecting an engine switch.
@@ -294,7 +314,7 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 	out := protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, a.db, user).String()}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		if !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
+		if n.paused.Load() || !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
 		h := a.hosts(ctx, t, n.host.actor)[n.host.node]

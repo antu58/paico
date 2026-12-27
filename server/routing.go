@@ -12,6 +12,7 @@ import (
 )
 
 type executionNode struct {
+	Paused              bool                     `json:"paused,omitempty"`
 	UpdateRequired      bool                     `json:"update_required,omitempty"`
 	Draining            bool                     `json:"draining,omitempty"`
 	ID                  string                   `json:"id"`
@@ -121,7 +122,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	var last sql.NullString
 	must(q.QueryRowContext(ctx, "SELECT last_node_id FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL", p.UserID, bot).Scan(&last))
 	var nodes []executionNode
-	must(json.Unmarshal(many(ctx, q, `SELECT n.id,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.default_worker_model,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,CASE WHEN n.managed_models THEN '["managed"]'::json ELSE COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') END AS engines FROM agent_nodes n WHERE n.user_id=$1 AND n.supports_agents AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
+	must(json.Unmarshal(many(ctx, q, `SELECT n.id,NOT n.accepting_work AS paused,COALESCE(NULLIF(n.alias, ''), n.name) AS name,n.device_type,n.default_worker_engine,n.default_worker_model,n.online,n.metrics#>>'{node_update,compatibility}'='update_required' AS update_required,n.metrics->>'update_status' IN ('draining','installing') AS draining,CASE WHEN n.managed_models THEN '["managed"]'::json ELSE COALESCE((SELECT json_agg(a.engine ORDER BY a.engine) FROM node_agents a WHERE a.user_id=n.user_id AND a.node_id=n.id AND a.enabled AND a.ready AND n.supports_agents),'[]') END AS engines FROM agent_nodes n WHERE n.user_id=$1 AND (n.supports_agents OR NOT n.accepting_work) AND n.device_type IN ('cloud','desktop','server') ORDER BY n.name,n.id`, p.UserID), &nodes))
 	// The live connection is authoritative; an enabled registration alone
 	// cannot make an external engine runnable.
 	for idx := range nodes {
@@ -133,7 +134,7 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 				nodes[idx].UpdateRequired = true
 			}
 		}
-		if nodes[idx].UpdateRequired || nodes[idx].Draining {
+		if nodes[idx].Paused || nodes[idx].UpdateRequired || nodes[idx].Draining {
 			nodes[idx].Engines = nil
 			continue
 		}
@@ -169,6 +170,9 @@ func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, expli
 	selected, status := selectExecutionNode(candidates, explicit, last.String)
 	if status != "ready" {
 		return executionRoute{Status: status, Message: localized(lang, "请选择本次设备；成功执行后将记住该选择。", "Select a device. Your choice will be saved after a successful run."), Options: options}
+	}
+	if selected.Paused {
+		return executionRoute{Status: devicePausedCode, NodeID: selected.ID, NodeName: selected.Name, Message: devicePaused(selected.Name).message(lang), Options: options}
 	}
 	if selected.Online && selected.UpdateRequired {
 		return executionRoute{Status: "update_required", NodeID: selected.ID, Message: localized(lang, "设备版本过低，请先更新。", "Update this device before starting new work."), Options: options}

@@ -178,6 +178,11 @@ func (a *app) transferSignals(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	t := a.transferFor(p, key)
+	source := ""
+	if t.SourceNodeID != nil {
+		source = *t.SourceNodeID
+	}
+	requireDeviceWork(ctx, a.db, p.UserID, source, t.TargetNodeID)
 	if r.Method == "GET" {
 		after, err := strconv.Atoi(r.URL.Query().Get("after"))
 		if r.URL.Query().Get("after") == "" {
@@ -362,15 +367,18 @@ func (a *app) cancelTransfer(w http.ResponseWriter, r *http.Request) {
 		require(ok && input.ReasonCode != "canceled", 400, "invalid transfer failure")
 		input.Reason = input.ReasonCode
 	}
-	if a.finishTransferFailure(ctx, p.UserID, key, input.Reason, input.Canceled) {
+	a.stopTransfer(ctx, t, input.Reason, input.Canceled)
+	jsonOut(w, 200, a.transferFor(p, key).translated(userLanguage(ctx, a.db, p.UserID)))
+}
+func (a *app) stopTransfer(ctx context.Context, t transferEntry, reason string, canceled bool) {
+	if a.finishTransferFailure(ctx, t.UserID, t.ID, reason, canceled) {
 		a.nodesMu.Lock()
-		n := a.nodes[nodeKey(p.UserID, t.TargetNodeID)]
+		n := a.nodes[nodeKey(t.UserID, t.TargetNodeID)]
 		a.nodesMu.Unlock()
 		if n != nil {
-			_ = n.send(protocol.Message{Type: "transfer_signal", Transfer: &protocol.Transfer{ID: key}, Signal: &protocol.Signal{Type: "cancel"}})
+			_ = n.sendControl(protocol.Message{Type: "transfer_signal", Transfer: &protocol.Transfer{ID: t.ID}, Signal: &protocol.Signal{Type: "cancel"}})
 		}
 	}
-	jsonOut(w, 200, a.transferFor(p, key).translated(userLanguage(ctx, a.db, p.UserID)))
 }
 func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m protocol.Message) {
 	if m.Transfer == nil || !validID.MatchString(m.Transfer.ID) {
@@ -466,26 +474,22 @@ func (a *app) nodeTransferMessage(ctx context.Context, user, node string, m prot
 	}
 }
 func (a *app) nodeHasTransfers(user, node string) bool {
+	return len(a.nodeTransfers(user, node)) > 0
+}
+func (a *app) nodeTransfers(user, node string) []transferEntry {
 	a.transferMu.Lock()
 	defer a.transferMu.Unlock()
+	var active []transferEntry
 	for _, t := range a.transferEntries {
-		if t.UserID == user && t.active() && (t.TargetNodeID == node || t.SourceNodeID != nil && *t.SourceNodeID == node) {
-			return true
+		if t.UserID == user && (t.TargetNodeID == node || t.SourceNodeID != nil && *t.SourceNodeID == node) && t.active() {
+			active = append(active, t)
 		}
 	}
-	return false
+	return active
 }
 func (a *app) failNodeTransfers(user, node string) {
-	a.transferMu.Lock()
-	keys := []string{}
-	for k, t := range a.transferEntries {
-		if t.UserID == user && (t.TargetNodeID == node || t.SourceNodeID != nil && *t.SourceNodeID == node) && t.active() {
-			keys = append(keys, k)
-		}
-	}
-	a.transferMu.Unlock()
-	for _, k := range keys {
-		a.failTransfer(context.Background(), user, k, protocol.TransferFailure)
+	for _, t := range a.nodeTransfers(user, node) {
+		a.failTransfer(context.Background(), user, t.ID, protocol.TransferFailure)
 	}
 }
 func (a *app) cleanTransfers(now time.Time) {

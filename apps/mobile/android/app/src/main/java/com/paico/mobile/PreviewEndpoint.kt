@@ -1741,6 +1741,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             return empty
         }
+        if (type == "nodes" && sub == "accepting-work" && method == "PUT") {
+            val index = agents.indexOfFirst { it.node_id == id && it.canSetDeviceWork }
+            if (index < 0) throw ApiFailure(403)
+            agents[index] = agents[index].copy(accepting_work = input.get("accepting_work").asBoolean)
+            return gson.toJsonTree(agents[index])
+        }
         if (type == "nodes" && sub.isBlank() && method == "PATCH") {
             val index = agents.indexOfFirst { it.node_id == id }
             if (index < 0) throw ApiFailure(404)

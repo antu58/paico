@@ -95,6 +95,14 @@ func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n 
 	}
 	a.registerMu.Lock()
 	defer a.registerMu.Unlock()
+	// A previously acknowledged resume exists only on the device. Recheck
+	// it against current decisions on re-enable, without dropping it now.
+	if n.paused.Load() {
+		if len(n.pendingReconcile)+len(items) <= 256 {
+			n.pendingReconcile = append(n.pendingReconcile, items...)
+		}
+		return true
+	}
 	var current bool
 	results := make([]protocol.WorkerReconcileItem, 0, len(items))
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -128,7 +136,7 @@ func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n 
 	})
 	// ACK-based command delivery remains independent of reconciliation:
 	// cancellations are still drained at registration and pushed on commit.
-	return current && n.send(protocol.Message{Type: protocol.WorkerReconcileResult, Reconcile: results}) == nil
+	return current && n.sendControl(protocol.Message{Type: protocol.WorkerReconcileResult, Reconcile: results}) == nil
 }
 
 func (a *app) pushWorkerCommands(ctx context.Context, user, node string) {
@@ -158,8 +166,8 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT c.payload FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
         WHERE c.user_id=$1 AND c.node_id=$2 AND c.delivered_at IS NULL AND c.started_at IS NULL
-          AND ((c.command_type='worker_resume' AND w.status IN ('queued','running')) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
-        ORDER BY c.created_at,c.id`, user, node)
+          AND ((c.command_type='worker_resume' AND NOT $3 AND w.status IN ('queued','running')) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
+        ORDER BY c.created_at,c.id`, user, node, n.paused.Load())
 	if err != nil {
 		log.Printf("read pending worker commands: %v", err)
 		return false
@@ -179,7 +187,7 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 		return false
 	}
 	for _, cmd := range commands {
-		if err = n.send(cmd); err != nil {
+		if err = n.sendControl(cmd); err != nil {
 			return false
 		}
 	}
