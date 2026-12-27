@@ -80,8 +80,7 @@ def main():
                      'desktop-installs.audit.cjs': ('--agent-menu',),
                      'member-skills-browser.audit.cjs': ('info',),
                      'soft-avatars-browser.audit.cjs': ('--with-download-preview',),
-                     'sidebar-b2-scenes-browser.audit.cjs': ('--with-download-preview',),
-                     'desktop-window-audit.cjs': ('--legacy-overlay',)}.get(script.name, ())
+                     'sidebar-b2-scenes-browser.audit.cjs': ('--with-download-preview',)}.get(script.name, ())
             if (args and not action and (len(args) != 1 or args[0] not in flags)) or 'SKIFF_QA_TARGET' in os.environ:
                 sys.exit('该脚本不支持此选择器，不回退全量')
         if 'SKIFF_QA_CASE' in os.environ and (
@@ -154,6 +153,10 @@ def execute(run, target, args, script, api, scene, action):
                 out.flush()
                 sys.stdout.buffer.write(line)
                 sys.stdout.buffer.flush()
+    elif script.parent.name == 'ui' and script.suffix in ('.js', '.cjs'):
+        # Electron can recreate session caches after application quit. Scope them to this child.
+        with tempfile.TemporaryDirectory(prefix='pai-ui-') as tmp:
+            result = subprocess.run(command + args, env=dict(env, TMPDIR=tmp, TMP=tmp, TEMP=tmp))
     else:
         result = subprocess.run(command + args, env=env)
     if result.returncode == 0 and action and not any((run / 'screenshots').glob('*/*.png')):

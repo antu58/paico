@@ -79,6 +79,9 @@ class Selection(unittest.TestCase):
             ('operations/ui/operations-forms-browser', [], {}, 'No matching'),
             ('operations/ui/quota-group-browser', [], {'SKIFF_QA_CASE':'transfer-web-390-dark-en'}, 'No matching'),
             ('chat/ui/desktop-message-time', [], {'SKIFF_QA_CASE':'390-light-zh'}, 'No matching'),
+            ('workspace/ui/overlay-browser.audit.js', [], {}, 'No matching'),
+            ('workspace/ui/pai-creation-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
+            ('workspace/ui/desktop-window-audit.cjs', ['--legacy-overlay'], {}, '不支持'),
             ('tasks/ui/task-tabs-browser', [], {'SKIFF_QA_CASE':'missing'}, 'No matching'),
             ('tasks/ui/task-layout', [], {}, 'No matching'),
             ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),
@@ -122,7 +125,8 @@ class Selection(unittest.TestCase):
             (resource, ['chrome', 'dark', 'files/preview'], {'SKIFF_QA_TARGET': ''}, '不支持'),
         ):
             with self.subTest(script=script, args=args, extra=extra):
-                result = subprocess.run([sys.executable, '-B', 'tests/run.py', f'tests/{script}.audit.cjs', *args],
+                path = script if script.endswith(('.js', '.cjs')) else script + '.audit.cjs'
+                result = subprocess.run([sys.executable, '-B', 'tests/run.py', 'tests/' + path, *args],
                                         cwd=Path(__file__).resolve().parents[2], capture_output=True, timeout=15,
                                         env={**env, 'SKIFF_QA_URL': 'http://127.0.0.1:1/', **extra})
                 self.assertNotEqual(result.returncode, 0)
