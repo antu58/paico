@@ -1,5 +1,5 @@
 /* Never cache authenticated API responses. */
-const CACHE = "skiff-shell-v24";
+const CACHE = "skiff-shell-v25";
 self.addEventListener("install", (event) => event.waitUntil(
   caches.open(CACHE).then(async cache => {
     const catalogue = new URL("./flat-avatars/manifest.json", self.registration.scope);

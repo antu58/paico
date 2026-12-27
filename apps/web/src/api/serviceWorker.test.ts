@@ -15,10 +15,18 @@ describe("PWA scope and public pages", () => {
       requests.push(url);
       return url===catalogue ? Response.json(manifest) : new Response();
     });
-    const open = async () => ({
-      addAll: async (paths: string[]) => Promise.all(paths.map(async path=>cache.set(new URL(path,scope).href,await fetch(path)))),
-      match: async (input: URL) => cache.get(input.href)?.clone(),
-    });
+    const old = new Map<string,Response>();
+    const open = async (name: string) => {
+      const bucket = name==="skiff-shell-v24" ? old : cache;
+      return {
+        addAll: async (paths: string[]) => {
+          const responses = await Promise.all(paths.map(fetch));
+          if (responses.some(response=>!response.ok)) throw new TypeError("Cache.addAll failed");
+          paths.forEach((path,i)=>bucket.set(new URL(path,scope).href,responses[i]));
+        },
+        match: async (input: URL) => bucket.get(input.href)?.clone(),
+      };
+    };
     const skipWaiting = vi.fn();
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
       URL, Response, fetch, caches:{open},
@@ -27,6 +35,7 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
+    expect(old.size).toBe(0);
     expect(requests.filter(url=>url===catalogue)).toHaveLength(1);
     expect([...cache.keys()].every(url=>url.startsWith(scope))).toBe(true);
     const paths = [...cache.keys()].map(url=>"./"+url.slice(scope.length));
@@ -47,24 +56,33 @@ describe("PWA scope and public pages", () => {
     expect(paths.every(path=>!path.startsWith("/"))).toBe(true);
     expect(skipWaiting).toHaveBeenCalledOnce();
 
-    cache.clear();
-    fetch.mockImplementation(async input=>new URL(input,scope).href===catalogue ? new Response(null,{status:503}) : new Response());
-    handlers.install({waitUntil});
-    await expect(waitUntil.mock.calls[1][0]).rejects.toThrow("Avatar catalogue unavailable");
-    expect(skipWaiting).toHaveBeenCalledOnce();
+    const editor = new URL("jelly-avatar/editor.html",scope).href;
+    old.set(editor,new Response("previous"));
+    for (const unavailable of [catalogue, new URL("flat-avatars/png-256/00-ella.png",scope).href]) {
+      cache.clear();
+      fetch.mockImplementation(async input=>{
+        const url=new URL(input,scope).href;
+        if(url===unavailable)return new Response(null,{status:503});
+        return url===catalogue ? Response.json(manifest) : new Response("updated");
+      });
+      handlers.install({waitUntil});
+      await expect(waitUntil.mock.calls.at(-1)![0]).rejects.toThrow("Cache.addAll failed");
+      expect(await old.get(editor)!.clone().text()).toBe("previous");
+      expect(skipWaiting).toHaveBeenCalledOnce();
+    }
   });
   it("replaces the previous avatar precache without deleting unrelated caches", async () => {
     const handlers: Record<string, (event: unknown) => void> = {};
     const remove = vi.fn(async (_key: string) => true);
     const claim = vi.fn();
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
-      caches: {keys: async () => ["skiff-shell-v6", "skiff-shell-v7", "skiff-shell-v8", "skiff-shell-v9", "skiff-shell-v10", "skiff-shell-v11", "skiff-shell-v12", "skiff-shell-v13", "skiff-shell-v14", "unrelated-cache"], delete: remove},
+      caches: {keys: async () => ["skiff-shell-v6", "skiff-shell-v24", "skiff-shell-v25", "unrelated-cache"], delete:remove},
       self: {clients: {claim}, addEventListener: (name: string, handler: (event: unknown) => void) => {handlers[name] = handler;}},
     });
     const waitUntil = vi.fn();
     handlers.activate({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v7"], ["skiff-shell-v8"], ["skiff-shell-v9"], ["skiff-shell-v10"], ["skiff-shell-v11"], ["skiff-shell-v12"], ["skiff-shell-v13"], ["skiff-shell-v14"]]);
+    expect(remove.mock.calls).toEqual([["skiff-shell-v6"], ["skiff-shell-v24"]]);
     expect(claim).toHaveBeenCalledOnce();
   });
   it.each(["/", "/skiff/", "/teams/pai/"])("only caches the public shell at %s", async base => {
