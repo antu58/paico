@@ -652,3 +652,49 @@ func managedLoop(t *testing.T, independent bool) {
 	assertProbeHTTP(t, f.call(p.Subject, "GET", path+"/memory", "getMemory", ""), 409, "PAI_HOST_OFFLINE")
 	assertProbeHTTP(t, f.call(p.Subject, "POST", path+"/chat", "plainChat", `{"session_id":"`+session+`","message":"offline","client_message_id":"off"}`), 409, "PAI_HOST_OFFLINE")
 }
+
+func TestManagedCatalogEvents(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p, ctx, db := f.p, t.Context(), f.a.db
+	key := id()
+	t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
+	srv := httptest.NewServer(f.h)
+	defer srv.Close()
+	const node = "pool"
+	grant := signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix())
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/internal/v1/managed-host", http.Header{managedHeader: {grant}})
+	must(err)
+	defer ws.Close()
+	reg := managedRegister(p.UserID, node)
+	reg.ManagedModels, reg.ResolveModels, reg.CatalogRevision = true, true, digest("initial")
+	must(ws.WriteJSON(reg))
+	if readAgentProbeFrame(t, ws).Type != "registered" {
+		t.Fatal("registration")
+	}
+	sync := readAgentProbeFrame(t, ws)
+	must(ws.WriteJSON(hostEnvelope(protocol.HostState, sync, protocol.HostStatePayload{RuntimeReady: true})))
+	beat := func(revision string) int {
+		t.Helper()
+		must(ws.WriteJSON(protocol.Message{Type: "heartbeat", Engines: reg.Engines, CatalogRevision: revision}))
+		if readAgentProbeFrame(t, ws).Type != "heartbeat" {
+			t.Fatal("missing heartbeat")
+		}
+		var count int
+		must(db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE user_id=$1 AND type='node.updated' AND resource_id=$2`, p.UserID, node).Scan(&count))
+		return count
+	}
+	initial := beat(reg.CatalogRevision)
+	exec(ctx, db, `CREATE FUNCTION reject_probe_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'managed settings are not agent probes'; END $$;
+        CREATE TRIGGER guard_probes AFTER UPDATE OF agent_probes ON agent_nodes FOR EACH ROW EXECUTE FUNCTION reject_probe_write()`)
+	if beat(reg.CatalogRevision) != initial || beat("") != initial {
+		t.Fatal("steady heartbeat notified again")
+	}
+	updated := digest("disabled by owner")
+	if beat(updated) != initial+1 || beat(updated) != initial+1 {
+		t.Fatal("remote devices missed or duplicated the change")
+	}
+	if beat(digest("default changed")) != initial+2 {
+		t.Fatal("second change was suppressed")
+	}
+}

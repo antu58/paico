@@ -33,7 +33,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
-| 托管来源与旧卡 | `go test -race -count=1 ./server -run '^TestHostManaged(ModelSelection\|Loop)$'` | 同名换源、撤权、旧卡原目标、实际派工与对话回读 |
+| 托管来源与旧卡 | `go test -race -count=1 ./server -run '^Test(HostManagedModelSelection\|HostManagedLoop\|ManagedCatalogEvents)$'` | 同名换源、撤权、旧卡原目标、实际派工与对话回读 |
 | 设备密钥编号套件 `S-1`–`S-4` | `python3 tests/run.py api --suite secrets --dry-run`（定义见 `tests/devices/api/secrets_cases.py`，单条如 `--case S-4`） | 本机建密钥、对话仅传代号、直贴保存遮蔽、删后派工拒绝 |
 | 密钥遮蔽离线故障回放 | `(cd tests && python3 -B -m unittest devices.api.test_secret_replay -v)`（样本 `tests/devices/fixtures/secret-masking-replay.json`） | 脱敏回放断言无原文回流、`no-store` 响应头与删后拒绝码 |
 | 节点接入本机栈接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/devices/api/verify_nodes.py` | 验证节点注册、心跳、能力上报与隔离 |

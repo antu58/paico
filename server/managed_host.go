@@ -71,7 +71,7 @@ func (a *app) managedHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func managedReport(m protocol.Message) bool {
-	return (len(m.Engines) == 0 || len(m.Engines) == 1 && m.Engines[0] == protocol.ManagedEngine) &&
+	return (m.CatalogRevision == "" || approvalHash.MatchString(m.CatalogRevision)) && (len(m.Engines) == 0 || len(m.Engines) == 1 && m.Engines[0] == protocol.ManagedEngine) &&
 		(m.AgentProbes == nil || len(*m.AgentProbes) == 0) && (m.DetectedEngines == nil || len(*m.DetectedEngines) == 0)
 }
 

@@ -203,7 +203,9 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		registrationDone:      make(chan struct{}),
 		catalogRevision:       protocol.CatalogRevision(probes),
 	}
-	if m.AgentProbes == nil {
+	if n.resolveModels {
+		n.catalogRevision = m.CatalogRevision
+	} else if m.AgentProbes == nil {
 		n.catalogRevision = "legacy:" + n.catalogRevision
 	}
 	if m.HostProtocol != 0 {
@@ -685,7 +687,13 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	personal := !n.TrustedCloud && caps.SupportsAgents && hardwareDevice(caps.DeviceType)
 	var probes []protocol.AgentProbeStatus
 	revision := n.catalogRevision
-	if m.AgentProbes != nil || m.DetectedEngines != nil {
+	if n.resolveModels {
+		// The managed catalog stays with its owner. A new revision only
+		// invalidates client projections and never grants an engine.
+		if m.CatalogRevision != "" {
+			revision = m.CatalogRevision
+		}
+	} else if m.AgentProbes != nil || m.DetectedEngines != nil {
 		detected, valid := detectedEngines(m.DetectedEngines)
 		if !valid {
 			return false
@@ -749,7 +757,10 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if n.toolSupported {
 			storeDeviceTools(ctx, t, user, node, m.Tools)
 		}
-		if catalogChanged {
+		if cloudChanged || n.resolveModels && catalogChanged {
+			exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
+		}
+		if catalogChanged && !n.resolveModels {
 			exec(ctx, t, "UPDATE agent_nodes SET agent_probes=$3::jsonb WHERE user_id=$1 AND id=$2", user, node, probeJSON(probes))
 		}
 		if cloudChanged || personal && catalogChanged {
@@ -760,7 +771,6 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 				if len(m.Engines) != 0 {
 					next[protocol.ManagedEngine] = true
 				}
-				exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload) SELECT 'node.updated',$1,'node',$2,'{}' FROM agent_nodes WHERE user_id=$1 AND id=$2 AND managed_models`, user, node)
 			}
 			if personal && m.AgentProbes != nil {
 				registerReadyAgents(ctx, t, user, node, next)
@@ -777,7 +787,7 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if personal && len(m.AgentQuotas) > 0 {
 			storeAgentQuotas(ctx, t, user, node, engines, m.AgentQuotas, false)
 		}
-		if catalogChanged && m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
+		if catalogChanged && !n.resolveModels && m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 			notifyDeviceJoined(ctx, t, user, node)
 		}
 		if m.ActiveWorkerIDs == nil {
