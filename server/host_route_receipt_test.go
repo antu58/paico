@@ -169,7 +169,7 @@ func TestHostReceiptTask(t *testing.T) {
 			f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND version=1", j.Task)
 			d.runJob(f.ctx, r)
 			m = next(protocol.TurnStart)
-			source := `JSON.parse(input.message.split("\n")[0])`
+			source := `input.message.includes("17 + 25") && JSON.parse(input.message.split("\n").at(-2))`
 			if when == "followup" {
 				auditHost(t, m, next, "")
 				f.a.recoverDispatchTasks(f.ctx)

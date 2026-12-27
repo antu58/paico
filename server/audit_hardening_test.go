@@ -258,7 +258,12 @@ func TestAuditDeletedSkillRetainedUntilLastWorkerTerminal(t *testing.T) {
 	if resume.Job.SessionRef != "remote-session" || len(resume.Job.Skills) != 1 || len(resume.Job.Skills[0].References) != 1 {
 		t.Fatal(resume)
 	}
-	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "failed", Log: "test"}))
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, Status: "failed", Log: "obsolete"}))
+	reauditHeartbeat(t, remoteSocket)
+	if resume.DecisionID == "" || download(remote, "references/doc.md", 200) != "attachment" {
+		t.Fatal("stale result released the retry pin")
+	}
+	must(remoteSocket.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: remote, DecisionID: resume.DecisionID, Status: "failed", Log: "test"}))
 	deadline := time.Now().Add(5 * time.Second)
 	for !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND retired_at IS NOT NULL", skill) {
 		if time.Now().After(deadline) {

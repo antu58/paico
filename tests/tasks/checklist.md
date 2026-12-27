@@ -38,7 +38,7 @@
 - [自动] `TestAsyncDeviceReport`、`TestDeviceHandoffReceiptHistory`：设备仍在执行而前台超时才生成交接提示；结果先到、Core 重启时只留原回执，不补过期占位，不丢失内联或附件报告。
 - [自动] `TestDeviceHandoffPendingDecision`：设备派发后先弹确认卡，再收到原轮进度或超时；原卡仍待答、会话需主人处理，流式预览清空，不追加进度或兜底消息。关联的任务提问同样接管；正常执行或无关任务待答不吞进度。
 - [自动] `TestHostTurnVersionConflict`：宿主工具以过期版本更新任务返回 `VERSION_CONFLICT` 与当前版本，不误报无权限。
-- [自动] `TestHostReceiptTask`：同伴唯一回执和同话题主人续聊可见关联任务 task_id、task_code、status、version；回执及口头结论不自动关单，凭上下文 ID 与版本显式 tasks.update 才落 done，版本递增。
+- [自动] `TestHostReceiptTask`：同伴唯一回执保留主人的原始提问，回执头与同话题主人续聊可见关联任务 task_id、task_code、status、version；回执及口头结论不自动关单，凭上下文 ID 与版本显式 tasks.update 才落 done，版本递增。
 - [自动] `TestAudit866HostHandoff`：真实 host.mjs stdio → Kernel → Core 完成任务创建/更新、原卡提问、定向委派、显式回复及定时规则增查改删；重放不重复委派，终态只回原会话一次，不关闭父任务。交接失败可从脱敏步骤、断言位置、期望与实际状态、相对耗时和调度条件定位。
 - [自动] `TestAudit866HostHandoff`：回执轮在原观察者依次核对同一授权的 `turn.start` 和 `turn.committed`，提交载荷须能解码且状态为 `succeeded`，会话释放后才切换主人轮。即使提交帧在读取后延迟 100ms，下一轮首帧仍为自己的开始帧；错序、错轮、坏载荷或失败状态立即报错。
 - [自动] `TestToolPolicyHostProjection`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs`：逐项核对策略授权、公开动作目录与实际 Host 投影，含同后端多动作及卡片分目标；目录漏标不能静默吞掉已授权的动作。完整与精简契约仅在设备路由显示可选 cwd，不能要求先获目录授权。
