@@ -348,3 +348,10 @@ ${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
     assert.doesNotMatch(r.stdout,/private|native action/);
   }
 });
+
+test('project topic suggestion covers sustained discussion and owner consent', {skip}, t => {
+  const run = hostProbe(t);
+  const {contracts} = JSON.parse(run(['suggest_topic_split']).text);
+  const guidance = contracts.suggest_topic_split.description;
+  for (const rule of [/same project/i, /multiple turns/i, /one.off/i, /once/i, /confirm/i]) assert.match(guidance, rule);
+});

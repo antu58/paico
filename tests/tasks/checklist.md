@@ -64,3 +64,9 @@
 - [自动] `TestLongDeviceContinuation` 跨派交接后向设备派发超 32 KiB 说明，核验断线、并发恢复、取消、完整回执分页、失败聚合及续轮；`TestWorkerDocument` 核对只读文件权限、尾部与清理。
 - [自动] `TestLongPaiReport` 跨派请求与回执超过 32 KiB 时以原卡只读视图分页，校验首中尾和摘要、错任务、错摘要与上一轮引用拒绝。
 - [自动] `TestHostLongPaiReport` 仅脚本化推理端，真实宿主适配器读取跨派引用最后一页，核对回执携带末尾证据。
+
+## 协作话题
+
+- [自动] `TestTopicsCollaboration` 主会话派工后双方各见自己的话题，原卡与回执保持原路。同任务追发不复制话题，忙时拒绝归档，接收方归档后拒绝追发，激活后可继续。
+- [自动] `TestTaskHandoff` 与 `TestCollaborationExpectReplyFollowUpAndIntent` 交接保留任务与权限边界，同操作重试只落一张卡。
+- [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 定向交接保留双方主会话，重试不复制话题，任务结束后双方可独立归档。

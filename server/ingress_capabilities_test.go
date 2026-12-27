@@ -91,6 +91,10 @@ func TestRestrictedCollaborationProjection(t *testing.T) {
 					}
 				}
 			}
+			topics := (topicTest{f}).request("GET", "bots/"+target+"/topics", nil, 200)["items"].([]any)
+			if len(topics) != 1 || topics[0].(map[string]any)["id"] != other["target_session_id"] {
+				t.Fatal("external delegation entered owner topics")
+			}
 			f.tool(f.sender, "list_collaborations", nil, 403)
 			if f.send(token, target, nil, 202)["in_flight"] != nil {
 				t.Fatal("response included unrelated tasks")

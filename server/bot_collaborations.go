@@ -260,9 +260,11 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 					WHERE c.status IN `+cardActive+`) SELECT 1 FROM waits WHERE id=$3`, user, depends, parent), 409, "cyclic collaboration dependency")
 			}
 			target = selected
-			if !directed {
+			if directed {
+				require(exists(ctx, t, `SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND closed_at IS NULL AND deleting_at IS NULL`, user, to, target), 409, "target conversation unavailable")
+			} else {
 				target = id()
-				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id) VALUES($1,$2,$3,$4,$5,$6)`, target, user, to, title, call.Bot, key)
+				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id) VALUES($1,$2,$3,$4,$5,$6)`, target, user, to, textPreview(title, sessionTitleLimit), call.Bot, key)
 			}
 			if task == "" && targetTaskID != "" {
 				task = targetTaskID
@@ -276,6 +278,12 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			exec(ctx, t, `INSERT INTO task_cards(id,user_id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,depends_on_id,root_id,parent_id,depth,title,description,origin,task_id,need_callback,target_task_id,target_worker_id,attachments,grant_ref)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),$10,nullif($11,''),$12,$13,$14,$15,nullif($16,''),coalesce($17,true),nullif($18,''),nullif($19,''),$20,nullif($21,''))`, key, user, kind, call.Bot, call.Session, message, to, target, depends, root, parent, depth, title, body, origin, task, expectReply, targetTaskID, worker, cardAttachments(ctx, t, call, i), call.IngressID)
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text))`, key, target)
+			if origin == originOwner {
+				ensureCollaborationTopic(ctx, t, user, call.Bot, call.Session, task, key, title)
+				if directed {
+					ensureCollaborationTopic(ctx, t, user, to, target, task, key, title)
+				}
+			}
 		}
 		touchTask(ctx, t, user, task, call.Session)
 		setResult(key)

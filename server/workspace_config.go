@@ -42,6 +42,8 @@ func sessionCanClose(ctx context.Context, t *sql.Tx, user, session string) bool 
 		AND NOT s.is_main AND s.active_turn_id IS NULL
 		AND NOT s.needs_you AND NOT skiff_session_pending(s.id)
 		AND NOT EXISTS(SELECT 1 FROM items i WHERE i.user_id=$1 AND i.session_id=s.id AND i.status IN `+taskActive+`)
+		AND NOT EXISTS(SELECT FROM task_cards c JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
+			WHERE c.user_id=$1 AND c.id=s.collaboration_id AND s.source_bot_id IS NULL AND i.status IN `+taskActive+`)
 		AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=$1 AND w.session_id=s.id AND w.status IN `+collaborationActive+`)
 		AND NOT EXISTS(SELECT 1 FROM task_cards c WHERE c.user_id=$1 AND (c.target_session_id=s.id OR c.origin_session_id=s.id) AND c.status IN ('pending','running'))
 		AND NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.status='queued')`, user, session)

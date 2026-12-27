@@ -274,3 +274,80 @@ func (f topicTest) relay(t *testing.T) {
 	args["session_id"] = f.origin
 	f.action("topics.send", args, 409)
 }
+
+func TestTopicsCollaboration(t *testing.T) {
+	f := topicFixture(t, "请协作核对项目")
+	f.main()
+	send := func(args map[string]any, want int) map[string]any {
+		return f.send(f.sender, f.bots[1], args, want)
+	}
+	card := send(map[string]any{"expect_reply": false}, 202)["collaboration"].(map[string]any)
+	only := func(bot, status string) string {
+		t.Helper()
+		rows := f.request("GET", "bots/"+bot+"/topics?status="+status, nil, 200)["items"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["bot_id"] != bot {
+			t.Fatalf("expected one %s topic for participant, got %d", status, len(rows))
+		}
+		return rows[0].(map[string]any)["id"].(string)
+	}
+	target := only(f.bots[1], "active")
+	if target != card["target_session_id"] || card["origin_session_id"] != f.origin {
+		t.Fatal("route changed")
+	}
+	state := func(s, status string, want int) {
+		f.request("PATCH", "sessions/"+s+"/topic", map[string]string{"status": status}, want)
+	}
+	state(target, "archived", 409)
+	j, _ := f.claim()
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "Ready"}, nil) {
+		t.Fatal("completion")
+	}
+	state(target, "archived", 200)
+	if only(f.bots[1], "archived") != target {
+		t.Fatal("archive lost")
+	}
+	follow := map[string]any{"collaboration_id": card["id"]}
+	send(follow, 409)
+	source := only(f.bots[0], "active")
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content<>''", source)
+	state(target, "active", 200)
+	send(follow, 202)
+	if only(f.bots[0], "active") != source || only(f.bots[1], "active") != target {
+		t.Fatal("follow-up duplicated topics")
+	}
+	state(source, "archived", 409)
+}
+
+func TestTopicsDirectedTask(t *testing.T) {
+	f := topicFixture(t, "项目交接")
+	f.main()
+	bot := f.bots[1]
+	target := f.request("GET", "bots/"+bot+"/topics", nil, 200)["main_session"].(map[string]any)["id"]
+	task := id()
+	exec(f.ctx, f.a.db, `INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,'Project','doing')`, f.p.UserID, task, bot, target)
+	args := map[string]any{"kind": "delegate", "title": "Project", "body": "Review", "target_task_id": task, "expect_reply": false}
+	op := digest(id())
+	for n := 0; n < 2; n++ {
+		if f.tool(f.sender, "send_to_bot", args, 202, op)["collaboration"].(map[string]any)["target_session_id"] != target {
+			t.Fatal("directed task moved")
+		}
+	}
+	f.fact("SELECT FROM task_cards WHERE task_id=$1 HAVING count(*)=1", task)
+	j, _ := f.claim()
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "Ready"}, nil) {
+		t.Fatal("completion")
+	}
+	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", task)
+	for _, b := range f.bots[:2] {
+		path := "bots/" + b + "/topics"
+		items := f.request("GET", path, nil, 200)["items"].([]any)
+		if len(items) != 1 {
+			t.Fatal("missing or duplicate topic")
+		}
+		key := items[0].(map[string]any)["id"].(string)
+		f.request("PATCH", "sessions/"+key+"/topic", map[string]string{"status": "archived"}, 200)
+		if len(f.request("GET", path, nil, 200)["items"].([]any)) != 0 {
+			t.Fatal("archived topic still active")
+		}
+	}
+}

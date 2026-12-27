@@ -12,6 +12,7 @@ import (
 // Direct connector threads and their separate owner admission chats are both external.
 const internalTopic = workbenchSession + ` AND s.connector_id IS NULL AND s.deleting_at IS NULL
  AND s.activated_at IS NOT NULL AND NOT s.attachment_only
+ AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.id=s.collaboration_id AND c.origin IN ('external_im','external_webhook'))
  AND NOT EXISTS(SELECT FROM admissions a WHERE a.user_id=s.user_id AND a.session_id=s.id AND a.channel IN ('im','webhook'))`
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
 const mainProtected = "MAIN_SESSION_FIXED: main session cannot be archived or deleted"
@@ -165,4 +166,22 @@ func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 func insertTopicMessage(ctx context.Context, t *sql.Tx, session, key, body string, meta map[string]any) {
 	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant',$3,$4,clock_timestamp())`, key, session, body, string(mustJSON(meta)))
 	changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$2,updated_at=now() WHERE id=$1`, session, textPreview(body, 160))
+}
+
+// A card routed through main must keep its original reply address. Under
+// userLock, give each participating main chat one topic per task.
+func ensureCollaborationTopic(ctx context.Context, t *sql.Tx, user, bot, session, task, card, title string) {
+	key := id()
+	var code string
+	err := t.QueryRowContext(ctx, `INSERT INTO bot_sessions(id,user_id,bot_id,title,collaboration_id)
+ SELECT $1,$2,$3,$4,$5 FROM bot_sessions s
+ WHERE s.user_id=$2 AND s.bot_id=$3 AND s.id=$6 AND s.is_main AND `+internalTopic+`
+ AND NOT EXISTS(SELECT FROM bot_sessions b JOIN task_cards c ON (c.user_id,c.id)=(b.user_id,b.collaboration_id)
+ WHERE b.user_id=$2 AND b.bot_id=$3 AND c.task_id=$7 AND b.deleting_at IS NULL)
+ RETURNING (SELECT code FROM items WHERE user_id=$2 AND id=$7)`, key, user, bot, textPreview(title, sessionTitleLimit), card, session, task).Scan(&code)
+	if err == sql.ErrNoRows {
+		return
+	}
+	must(err)
+	insertTopicMessage(ctx, t, key, id(), code+" · "+title, map[string]any{"topic_message": map[string]string{"source_session_id": session, "source_bot_id": bot}})
 }
