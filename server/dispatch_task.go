@@ -7,8 +7,9 @@ import (
 	"log"
 )
 
-// Only the dispatch that created the task can opt its generation in. A
-// claimed wait no longer has a pending event, but still owns the session.
+// Only the dispatch that created the task can opt its generation in. An
+// explicit takeover is permanent for that generation. A claimed wait no longer
+// has a private condition, but its turn still owns the session.
 const dispatchReady = `i.status='doing'
  AND EXISTS(SELECT FROM task_events e JOIN workers w ON (w.user_id,w.id,w.task_id,w.task_epoch)=(e.user_id,e.activity_id,e.task_id,e.epoch)
    WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch) AND e.event_type='dispatch.auto' AND w.bot_id=i.bot_id)
@@ -18,7 +19,7 @@ const dispatchReady = `i.status='doing'
  AND NOT EXISTS(SELECT FROM decisions d WHERE (d.user_id,d.task_id,d.task_epoch)=(i.user_id,i.id,i.epoch) AND d.status='pending')
  AND NOT EXISTS(SELECT FROM scheduled_tasks s WHERE (s.user_id,s.task_id)=(i.user_id,i.id) AND (s.enabled OR s.running_at IS NOT NULL))
  AND NOT EXISTS(SELECT FROM task_events e WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
-   AND e.event_type='wait.pending')`
+   AND (e.event_type='dispatch.managed' OR e.event_type='wait.pending' AND e.evidence_ref<>''))`
 
 // Interrupted turns and trigger-driven cancellations may leave
 // no final callback. Recheck the same predicate under the account lock.

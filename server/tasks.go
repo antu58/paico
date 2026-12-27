@@ -195,7 +195,9 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 		after, err := strconv.ParseInt(q.Get("after"), 10, 64)
 		require(err == nil && after >= 0, 400, "invalid event cursor")
 		require(exists(ctx, a.db, "SELECT FROM items WHERE user_id=$1 AND id=$2", p.UserID, key), 404, "task not found")
-		jsonOut(w, 200, map[string]any{"events": many(ctx, a.db, `SELECT task_id,seq,epoch,activity_id,activity_type,actor_kind,actor_id,event_type,summary,evidence_ref,created_at FROM task_events WHERE user_id=$1 AND task_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, p.UserID, key, after)})
+		jsonOut(w, 200, map[string]any{"events": many(ctx, a.db, `SELECT task_id,seq,epoch,activity_id,activity_type,actor_kind,actor_id,event_type,summary,
+			CASE WHEN event_type IN ('wait.pending','wait.claimed') THEN '' ELSE evidence_ref END AS evidence_ref,created_at
+			FROM task_events WHERE user_id=$1 AND task_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, p.UserID, key, after)})
 		return
 	}
 	jsonOut(w, 200, a.taskList(ctx, p.UserID, q.Get("bot_id"), q.Get("session_id"), q.Get("status"), i))
@@ -361,8 +363,11 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	// An explicit decision to keep work open takes precedence even when
 	// setting doing again would not change the task version.
 	if !reopen && (status == "doing" || status == "planned" || status == "todo" || i["done_means"] != nil) {
-		exec(ctx, t, `UPDATE task_events e SET event_type='dispatch.managed' FROM items i
- WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch) AND i.user_id=$1 AND i.id=$2 AND e.event_type='dispatch.auto'`, user, key)
+		exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,actor_id,event_type)
+		 SELECT e.user_id,e.task_id,e.epoch,e.activity_id,CASE WHEN $3='' THEN 'owner' ELSE 'pai' END,coalesce(nullif($3,''),$1),'dispatch.managed'
+		 FROM items i JOIN task_events e ON (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+		 WHERE i.user_id=$1 AND i.id=$2 AND e.event_type='dispatch.auto'
+		 AND NOT EXISTS (SELECT FROM task_events m WHERE (m.user_id,m.task_id,m.epoch)=(i.user_id,i.id,i.epoch) AND m.event_type='dispatch.managed')`, user, key, bot)
 	}
 	if status != "" && status != current {
 		set("status", status)

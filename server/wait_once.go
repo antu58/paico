@@ -48,6 +48,7 @@ func registerWait(ctx context.Context, t *sql.Tx, c callContext, epoch int64, i 
 	i["session_id"] = jsonString(c.Session)
 	exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,actor_id,event_type,summary,evidence_ref)
  VALUES($1,$2,$3,$4,'pai',$5,'wait.pending',$6,$7)`, user, task, epoch, key, c.Bot, event, string(mustJSON(i)))
+	touchTask(ctx, t, user, task, c.Session)
 	return mustJSON(map[string]string{"wait_id": key, "status": "registered"})
 }
 
@@ -56,7 +57,7 @@ func registerWait(ctx context.Context, t *sql.Tx, c callContext, epoch int64, i 
 const pendingWait = `SELECT e.user_id,s.id,s.bot_id,u.subject,e.activity_id,e.task_id,'',e.seq,
  (spec || '{"role":"reference"}'::jsonb || CASE WHEN hit.at <= deadline THEN '{"status":"event"}'::jsonb ELSE '{"status":"timeout"}'::jsonb END)::text
  FROM task_events e
- CROSS JOIN LATERAL (SELECT CASE WHEN e.event_type='wait.pending' THEN e.evidence_ref::jsonb END AS spec) data
+ CROSS JOIN LATERAL (SELECT CASE WHEN e.event_type='wait.pending' THEN nullif(e.evidence_ref,'')::jsonb END AS spec) data
  CROSS JOIN LATERAL (SELECT (spec->>'deadline')::timestamptz AS deadline) timer
  JOIN items i ON (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(e.user_id,e.task_id,e.epoch,e.actor_id,spec->>'session_id')
  JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
@@ -69,7 +70,7 @@ SELECT x.created_at AS at FROM task_events x
  AND x.task_id=spec->>'target_task_id' AND x.epoch=(spec->>'target_epoch')::bigint
   ORDER BY 1 LIMIT 1
  ) hit ON true
- WHERE e.event_type='wait.pending' AND i.status IN ` + taskActive + ` AND least(hit.at,deadline)<=clock_timestamp()
+ WHERE e.event_type='wait.pending' AND e.evidence_ref<>'' AND i.status IN ` + taskActive + ` AND least(hit.at,deadline)<=clock_timestamp()
  AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND ` + workbenchSession + `
  AND s.active_turn_id IS NULL AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=s.id AND ` + foregroundRunnable + `)`
 
@@ -88,7 +89,7 @@ func (d *collaborationDispatcher) claimWait(ctx context.Context) *collaborationJ
 	preflight := a.offerHost(ctx, candidate, "internal")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, j.User)
-		err := t.QueryRowContext(ctx, pendingWait+" AND s.user_id=$1 AND s.id=$2 AND e.seq=$3 FOR UPDATE OF s", j.User, j.Session, seq).Scan(fields...)
+		err := t.QueryRowContext(ctx, pendingWait+" AND s.user_id=$1 AND s.id=$2 AND e.seq=$3 FOR UPDATE OF s,i", j.User, j.Session, seq).Scan(fields...)
 		mustUnlessNoRows(err)
 		if err != nil {
 			return
@@ -96,9 +97,17 @@ func (d *collaborationDispatcher) claimWait(ctx context.Context) *collaborationJ
 		if preflight.code != "" || a.recheckHost(ctx, t, candidate).code != "" {
 			return
 		}
-		changed(ctx, t, `UPDATE task_events SET event_type='wait.claimed',evidence_ref=$4 WHERE user_id=$1 AND task_id=$2 AND seq=$3 AND event_type='wait.pending'`, j.User, j.Task, seq, j.Body)
 		var event input
 		must(json.Unmarshal([]byte(j.Body), &event))
+		// Consume the private condition once. The visible claim needs a new
+		// sequence number for readers that already saw the registration.
+		changed(ctx, t, `WITH claimed AS (
+		 UPDATE task_events SET evidence_ref=''
+		 WHERE user_id=$1 AND task_id=$2 AND seq=$3 AND event_type='wait.pending' AND evidence_ref<>''
+		 RETURNING user_id,task_id,epoch,activity_id
+		)
+		INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type,summary)
+		SELECT user_id,task_id,epoch,activity_id,'system','wait.claimed',$4 FROM claimed`, j.User, j.Task, seq, event.str("status"))
 		event["task"] = one(ctx, t, `SELECT code,title,description,summary FROM items WHERE user_id=$1 AND id=$2`, j.User, j.Task)
 		j.Prompt = string(mustJSON(event))
 		j.hostJob, candidate.host.card = candidate, j
