@@ -81,9 +81,24 @@ func TestTaskDetailDoesNotBindEvidenceOrAcknowledgeResult(t *testing.T) {
 				args = map[string]any{"status": "all", "task_id": task["id"]}
 			}
 			result := f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": args}, 200)
-			row := result["tasks"].([]any)[0].(map[string]any)["activities"].([]any)[0].(map[string]any)
-			if row["activity_id"] != worker || row["status"] != "succeeded" || row["summary"] != "verified" {
-				t.Fatal("device result was not returned", row)
+			var runs, receipts int
+			for _, value := range result["tasks"].([]any)[0].(map[string]any)["activities"].([]any) {
+				row := value.(map[string]any)
+				switch row["activity_type"] {
+				case "device_run":
+					runs++
+					if row["activity_id"] != worker || row["status"] != "succeeded" || row["summary"] != "verified" {
+						t.Fatal("missing or unrelated device result", row)
+					}
+				case "receipt":
+					receipts++
+					if row["reply_to_card_id"] != worker || row["summary"] == "verified" || row["session_id"] != f.origin {
+						t.Fatal("receipt duplicated the result or crossed tasks", row)
+					}
+				}
+			}
+			if runs != 1 || receipts != 1 {
+				t.Fatalf("want one run and one distinct receipt, got %d and %d", runs, receipts)
 			}
 			drainDomainEvents(f.ctx, f.a)
 			f.fact("SELECT FROM task_cards WHERE to_kind='pai' AND status IN ('pending','running') AND reply_to_card_id=$1 AND turn_id IS NULL", worker)
