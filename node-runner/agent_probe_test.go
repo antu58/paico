@@ -497,14 +497,18 @@ func TestAgyProbeNetworkFailureKeepsLocalReadiness(t *testing.T) {
 		name, models string
 		available    bool
 	}{
-		{"timeout", "/bin/sleep 5", true},
+		{"timeout", "exec /bin/sleep 5", true},
 		{"failure", "exit 1", true},
 		{"loginError", "printf 'please log in\\n' >&2; exit 1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeAgentFixture(t, home, "agy", "#!/bin/sh\nif [ \"$1\" = models ]; then "+tc.models+"; fi\n", 0700)
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-			defer cancel()
+			ctx := t.Context()
+			if tc.name == "timeout" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 150*time.Millisecond)
+				defer cancel()
+			}
 			rows := probeAgents(ctx, nil, true, false)
 			codex, agy := rows[0], rows[2]
 			if !codex.Available || codex.DefaultModel != "codex-local" {
