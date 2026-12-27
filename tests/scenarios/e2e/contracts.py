@@ -25,7 +25,7 @@ CONTRACTS = {
     'S10': 'MemoryCardCommit MemoryUpdateHistory host/HostMemorySessionDeltas host/HostConcurrentMemoryAndWithdrawal host/HostMemoryNet host/MemoryDraft host/MemoryViewFences',
     'S11': 'DurableTaskLifecycle TaskEventCursor TaskReopenSSE TaskHandoffs',
     'S12': 'ActiveTaskProtectsSourceFromDeletion TopicLifecycle TopicLifecycleLegacyRoutes TopicsConcurrentClaim',
-    'S13': 'NodeAgentWorkerDefaults WorkerDecisionConversationLifecycle NativeDispatchContract HostModelSelection HostValidationRoutes ReauditResumeModelAndSkillOrder',
+    'S13': 'NodeAgentWorkerDefaults WorkerDecisionConversationLifecycle NativeDispatchContract HostModelSelection HostValidationRoutes HostManagedModelSelection HostManagedLoop ReauditResumeModelAndSkillOrder',
     'S14': 'DeviceWorkOwner DeviceWorkPause DeviceWorkFiles DeviceWorkServerHost',
     'S15': 'PlannedTaskToolsAndAttachment',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
