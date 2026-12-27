@@ -14,7 +14,7 @@
 - [自动] `tests/operations/api/cases.py` 经 `python3 tests/run.py api --case P-8`、`--case P-9` 与 `--case P-10` 验证未知节点/额外参数拒绝、合成桌面受理 `checking` 与桌面重登记保留能力。
 - [自动] `deploy/test_contract_checks.py` 与 `deploy/verify_gateway_contract.py` 验证运行中 Core 操作清单与 Gateway 容器实际挂载逐项一致，缺失 `manageDeviceTool` 反例必败。
 - [自动] `tests/operations/api/verify-nginx.py`（依赖 `tests/operations/api/web_image.py`）构建真实 Web 镜像并在隔离 Nginx 核对 local 与自托管入口 200、首建 PNG 可解码、编辑器可用及相邻未知资源 404。
-- [自动] `tests/operations/e2e/verify_upgrade.py` 与 `TestWorkspaceBaselineFreshAndIdempotent` 验证无网络内存盘 PostgreSQL 事务回滚、备份恢复、合成行保留及启动拒绝错误基线校验和。
+- [自动] `tests/operations/e2e/verify_upgrade.py` 与 `TestWorkspaceBaselineFreshAndIdempotent` 分别核验设备密钥迁移的历史前后快照（离线 PostgreSQL 回滚、备份恢复、保留合成行）和当前启动拒绝错误基线校验和。历史演练仅需对应 Git 对象，不依赖今天的建库文件。
 - [自动] `tests/operations/api/verify_quota_registration.py` 与 `TestTelemetryQuotaGroups`、`TestCloudFileRefs` 验证管理员预开户、云空间配额分组核算与文件引用边界。
 - [实拍复核] `tests/operations/ui/verify_operations_browser.cjs`、`tests/operations/ui/operations-entry-browser.audit.cjs` 与 `tests/operations/ui/operations-forms-browser.audit.cjs` 核对运维后台入口隐藏、管理员表单校验与错误提示。
 - [实拍复核] `tests/operations/ui/verify_quota_browser.py` 与 `tests/operations/ui/quota-group-browser.audit.cjs` 核对账号准入提示、配额分组、窗口与浮层边界。

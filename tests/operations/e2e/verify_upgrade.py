@@ -1,12 +1,13 @@
 """Rehearse the device-secret baseline change only, on a disposable offline PostgreSQL."""
 import hashlib
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import sys
 
-BASELINE = Path('server/migrations/001_initial.sql')
+# Pin both sides of this historical change. New schema edits belong to their own rehearsal.
+BEFORE = 'f470c577da70112c433b21351f3c0d813baf1b13'
+AFTER = '4a3fe01eaba555b09704282dee62e87da7af377c'
 IMAGE = 'postgres:16-alpine'
 SEED = """
 INSERT INTO users(id,subject) VALUES('u','fixture');
@@ -42,14 +43,14 @@ def main():
         sys.exit('BLOCKED: confirm local isolated Docker and PAICO_E2E_ISOLATED=1')
     try:
         run('docker', 'image', 'inspect', IMAGE, '--format', '{{.Id}}')
-        old = run('git', 'cat-file', 'blob', 'f470c577da70112c433b21351f3c0d813baf1b13')
+        old = run('git', 'cat-file', 'blob', BEFORE)
+        current = run('git', 'cat-file', 'blob', AFTER)
     except (OSError, subprocess.SubprocessError):
-        sys.exit('BLOCKED: requires cached PostgreSQL 16 Alpine and the pre-device-secret Git baseline')
-    current = BASELINE.read_bytes()
+        sys.exit('BLOCKED: requires cached PostgreSQL 16 Alpine and both device-secret Git snapshots')
     start = old.index(b'CREATE TABLE user_secrets (')
     end = old.index(b'-- The first winning terminal transition', start)
     if old[:start] + old[end:] != current:
-        sys.exit('BLOCKED: baseline changed outside this rehearsal')
+        sys.exit('FAIL: historical snapshots differ outside the two retired tables')
     previous, target = (hashlib.sha256(body).hexdigest() for body in (old, current))
     os.environ['POSTGRES_PASSWORD'] = secrets.token_hex(32)
     container = run('docker', 'run', '--rm', '--pull=never', '-d', '--network=none',
