@@ -9,7 +9,7 @@
 - [实拍复核] `tests/workspace/ui/workspace-titlebar.audit.js` 对比 Chrome 与 Electron 中英文深浅、长名、窄窗与大字。核左轨 60px、40px 热区、10px 间隔，搜索、两侧标题同轴。左轨、正文、并排详情浅色纯白、深色同一深底。仅展开的派派详情左缘有一条极淡短竖线，顶部与底部留白，不贯穿标题栏，收起或切换非聊天页面消失。收起锚点不移动，选中底和消息气泡清晰。通知与我的一级仅左侧渐进虚化，× 原位可点；二级先出正文，列表先左后上与正文齐头，切项不重播，减弱动态时直接就位，Esc 与左上返回回到原工作台。
 
 - [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "creates a hosted Pai without sending"` 新建普通派派时默认展示立体预览，未选择不提交头像，手动拍照后展示并提交所选照片。
-- [自动] `npm --prefix apps/web test -- avatars.test.ts` 逐款读取服务端默认成片，核对 Web 与桌面共享解码器、目录顺序和首派专属色。
+- [自动] `npm --prefix apps/web test -- avatars.test.ts serviceWorker.test.ts` 核对离线头像目录只取一次、失败不启用，逐款读取服务端默认成片，核对 Web 与桌面共享解码器、目录顺序和首派专属色。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 分别以 `--resume`、`--guide`、`--presence`、`--notice` 运行，逐帧确认前后台往返、失焦聚焦、SSE 短断流与通知回跳期间清态/加载/闪烁与卸载均为 0，点击通知按原 `session_id` 定位最新回复。
 - [实拍复核] `tests/workspace/ui/workspace-live-browser.audit.cjs` 与 `tests/workspace/ui/global-search-browser.audit.cjs` 验证双窗口实时增量、缺域保留/空域清除、历史任务编号全局搜索、关键词高亮与返回定位。搜索结果和任务详情在手机与宽屏间切换时各只保留一份，关闭详情后回到原结果。
 - [实拍复核] `tests/workspace/ui/sidebar-pattern-b-browser.audit.cjs`、`tests/workspace/ui/sidebar-b2-scenes-browser.audit.cjs` 与 `SKIFF_QA_CASE=web-light-zh-1440/tasks python3 tests/run.py tests/workspace/ui/empty-center-browser.audit.cjs` 核对深浅宽窄侧栏分组、悬停、空组与空工作台居中布局。

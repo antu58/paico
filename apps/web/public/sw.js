@@ -1,28 +1,21 @@
 /* Never cache authenticated API responses. */
 const CACHE = "skiff-shell-v24";
-self.addEventListener("install", (event) =>
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) =>
-        cache.addAll(["./", "./favicon.svg", "./favicon.ico", "./favicon-16.png", "./favicon-32.png", "./favicon-48.png",
-          "./apple-touch-icon.png", "./apple-touch-icon-dark.png", "./apple-touch-icon-light.png", "./icon.svg", "./icon-dark.svg", "./icon-light.svg", "./icon-192.png", "./icon-512.png",
-          "./icon-dark-192.png", "./icon-dark-512.png", "./icon-light-192.png", "./icon-light-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png",
-          "./icon-maskable-192-dark.png", "./icon-maskable-512-dark.png", "./icon-maskable-192-light.png", "./icon-maskable-512-light.png", "./manifest.webmanifest", "./theme-init.js"]),
-      )
-      .then(async () => {
-        // Precache both PNG sizes from the packaged catalogue, including avatars
-        // the user has not selected yet. All paths are relative to the scope.
-        const cache = await caches.open(CACHE);
-        const manifest = await fetch(new URL("./flat-avatars/manifest.json", self.registration.scope));
-        if (!manifest.ok) throw Error("Avatar catalogue unavailable");
-        const catalogue = await manifest.json();
-        await cache.addAll(["./jelly-avatar/editor.html", "./jelly-avatar/first-pai.png", "./flat-avatars/manifest.json",
-          ...[...catalogue.avatars, ...catalogue.retiredAvatars, catalogue.exclusiveAvatar].flatMap(avatar => ["./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512])]);
-      })
-      .then(() => self.skipWaiting()),
-  ),
-);
+self.addEventListener("install", (event) => event.waitUntil(
+  caches.open(CACHE).then(async cache => {
+    const catalogue = new URL("./flat-avatars/manifest.json", self.registration.scope);
+    await cache.addAll(["./", "./favicon.svg", "./favicon.ico", "./favicon-16.png", "./favicon-32.png", "./favicon-48.png",
+      "./apple-touch-icon.png", "./apple-touch-icon-dark.png", "./apple-touch-icon-light.png", "./icon.svg", "./icon-dark.svg", "./icon-light.svg", "./icon-192.png", "./icon-512.png",
+      "./icon-dark-192.png", "./icon-dark-512.png", "./icon-light-192.png", "./icon-light-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png",
+      "./icon-maskable-192-dark.png", "./icon-maskable-512-dark.png", "./icon-maskable-192-light.png", "./icon-maskable-512-light.png", "./manifest.webmanifest", "./theme-init.js",
+      "./flat-avatars/manifest.json", "./jelly-avatar/editor.html", "./jelly-avatar/first-pai.png"]);
+    const manifest = await cache.match(catalogue);
+    if (!manifest?.ok) throw Error("Avatar catalogue unavailable");
+    const {avatars, retiredAvatars, exclusiveAvatar} = await manifest.json();
+    await cache.addAll([...avatars, ...retiredAvatars, exclusiveAvatar].flatMap(avatar =>
+      ["./flat-avatars/" + avatar.png256, "./flat-avatars/" + avatar.png512]));
+    return self.skipWaiting();
+  }),
+));
 self.addEventListener("activate", (event) =>
   event.waitUntil(
     caches

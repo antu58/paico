@@ -7,10 +7,19 @@ describe("PWA scope and public pages", () => {
   it("precaches both PNG resolutions from the catalogue relative to the /skiff/ scope", async () => {
     const scope = "https://skiff.example.test/skiff/";
     const handlers: Record<string, (event: unknown) => void> = {};
-    const addAll = vi.fn(async (_paths: string[]) => {});
-    const open = vi.fn(async (_key: string) => ({addAll}));
+    const catalogue = new URL("flat-avatars/manifest.json",scope).href;
+    const cache = new Map<string,Response>();
+    const requests: string[] = [];
+    const fetch = vi.fn(async (input: URL | string) => {
+      const url = new URL(input,scope).href;
+      requests.push(url);
+      return url===catalogue ? Response.json(manifest) : new Response();
+    });
+    const open = async () => ({
+      addAll: async (paths: string[]) => Promise.all(paths.map(async path=>cache.set(new URL(path,scope).href,await fetch(path)))),
+      match: async (input: URL) => cache.get(input.href)?.clone(),
+    });
     const skipWaiting = vi.fn();
-    const fetch = vi.fn(async () => Response.json(manifest));
     runInNewContext(readFileSync(new URL("../../public/sw.js", import.meta.url), "utf8"), {
       URL, Response, fetch, caches:{open},
       self:{registration:{scope},skipWaiting,addEventListener:(name:string,handler:(event:unknown)=>void)=>{handlers[name]=handler;}},
@@ -18,9 +27,9 @@ describe("PWA scope and public pages", () => {
     const waitUntil = vi.fn();
     handlers.install({waitUntil});
     await waitUntil.mock.calls[0][0];
-    expect(open.mock.calls).toEqual([["skiff-shell-v24"], ["skiff-shell-v24"]]);
-    expect(fetch.mock.calls[0]).toEqual([new URL("flat-avatars/manifest.json",scope)]);
-    const paths = addAll.mock.calls.flatMap(([paths]) => paths);
+    expect(requests.filter(url=>url===catalogue)).toHaveLength(1);
+    expect([...cache.keys()].every(url=>url.startsWith(scope))).toBe(true);
+    const paths = [...cache.keys()].map(url=>"./"+url.slice(scope.length));
     expect(paths).toContain("./jelly-avatar/editor.html");
     expect(paths).toContain("./jelly-avatar/first-pai.png");
     expect(paths.filter(path=>path.endsWith(".png")&&path.includes("flat-avatars"))).toHaveLength(64);
@@ -36,6 +45,12 @@ describe("PWA scope and public pages", () => {
       "./icon-maskable-192-dark.png", "./icon-maskable-512-dark.png", "./icon-maskable-192-light.png", "./icon-maskable-512-light.png",
     ]));
     expect(paths.every(path=>!path.startsWith("/"))).toBe(true);
+    expect(skipWaiting).toHaveBeenCalledOnce();
+
+    cache.clear();
+    fetch.mockImplementation(async input=>new URL(input,scope).href===catalogue ? new Response(null,{status:503}) : new Response());
+    handlers.install({waitUntil});
+    await expect(waitUntil.mock.calls[1][0]).rejects.toThrow("Avatar catalogue unavailable");
     expect(skipWaiting).toHaveBeenCalledOnce();
   });
   it("replaces the previous avatar precache without deleting unrelated caches", async () => {
