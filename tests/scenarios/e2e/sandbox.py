@@ -140,13 +140,13 @@ class Sandbox(Fixture):
         self.names[row['name']] = row['id']
         self.bots.add(row['id'])
 
-    def bot(self, role='开发'):
+    def bot(self, role='开发', project='借阅卡'):
         name = self.tag + role + '派'
         guard(name not in self.names, '重复创建临时派派')
         self.names[name] = None
         scope = ('只与主人明确指名且同批次的临时派派协作。仅在主人明确要求时才建任务、发卡或使用云电脑。'
                  if self.history else '只做纯文字对话和本派派的记忆操作。禁止建任务、发卡、协作、操作任何设备。')
-        purpose = (f'你是纸舟馆的{role}派。只处理这次虚构的借阅卡。' + scope +
+        purpose = (f'你是纸舟馆的{role}派。只处理这次虚构的{project}。' + scope +
                    '不得接触既有项目、其他派派和话题、账号、密钥或设备配置，不使用外部服务、扩展或定时任务，不外发。')
         body = dict(name=name, host_node_id=self.host['node_id'], purpose=purpose, idempotency_key=uid())
         if self.temporary:
