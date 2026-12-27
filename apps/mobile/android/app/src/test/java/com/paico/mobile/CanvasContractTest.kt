@@ -44,6 +44,27 @@ class CanvasContractTest {
         }
     }
 
+    @Test fun standaloneChecksOriginalBytes() {
+        val entry = item.copy(canvas = marker.deepCopy().apply { addProperty("mode", "standalone") })
+        val html = "<svg/>".padEnd(100)
+        val row = sample.deepCopy().apply {
+            addProperty("mode", "standalone")
+            addProperty("html", html)
+            addProperty("sha256", java.security.MessageDigest.getInstance("SHA-256").digest(html.toByteArray()).joinToString("") { "%02x".format(it) })
+            add("surface", com.google.gson.JsonArray())
+            add("state", JsonObject())
+            addProperty("state_rev", 0)
+            addProperty("edit_id", "")
+            add("saved_at", com.google.gson.JsonNull.INSTANCE)
+        }
+        fun parse() = canvasEnvelope(row.toString()).canvasDocument(key, "user", entry, 100, 3000)
+        assertEquals(html, parse().html)
+        for (other in listOf("<div/>".padEnd(100), html + " ", html.padEnd(65537))) {
+            row.addProperty("html", other)
+            assertTrue(runCatching { parse() }.isFailure)
+        }
+    }
+
     @Test fun imagesRejectMissingExtraForeignOversizeAndWrongDigestBeforeDecoding() {
         val marked = item.copy(canvas = marker.deepCopy().apply {
             addProperty("mode", "images")

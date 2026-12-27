@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antu58/paico/packages/canvas"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -137,7 +138,10 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		}
 		return out
 	}
-	if tool == "publish_artifact" {
+	if tool == "publish_canvas" {
+		i["name"], i["mime_type"] = jsonString("canvas.html"), jsonString("text/html")
+	}
+	if tool == "publish_artifact" || tool == "publish_canvas" {
 		rec.Card.Kind = "artifact"
 	} else {
 		// A replay must not re-inspect a source that has since moved.
@@ -160,6 +164,10 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 				rec = loadResource(ctx, t, c.Actor, i.str("message_id"))
 				require(rec.Session == c.Session && rec.Card.Kind == "artifact", 404, "NOT_FOUND: artifact not found")
 				require(int64(len(rec.Card.Versions)) == i.integer("expected_version"), 409, "CONFLICT: stale version")
+				if tool == "publish_canvas" {
+					latest := rec.Card.Versions[len(rec.Card.Versions)-1].Canvas
+					require(latest != nil && latest.Mode == "standalone", 409, "CONFLICT: not an inline canvas")
+				}
 				rec.Card.Title, rec.Turn = title, c.Turn
 			}
 			body, name := i.raw("content"), i.raw("name")
@@ -175,10 +183,12 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			rec.CanvasChecked = v.MIME == "text/html"
 			if rec.CanvasChecked {
 				raw := i["canvas"]
-				if raw == nil {
+				if raw != nil {
+					v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
+				} else if canvas.Standalone(body) {
 					v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
 				} else {
-					v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
+					argument(tool != "publish_canvas", 400, argInvalidField, "Expected self-contained HTML")
 				}
 			}
 			rec.Card.Versions = append(rec.Card.Versions, v)

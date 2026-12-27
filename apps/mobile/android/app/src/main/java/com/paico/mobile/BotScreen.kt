@@ -780,7 +780,8 @@ private fun Chat(
                                                 model.setReply(conversation.id, message)
                                             }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
                                         }
-                                        else if (text != null) SharedMarkdown(text)
+                                        else if (text != null && !(message.canvasEligible && text == message.resource?.title &&
+                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone")) SharedMarkdown(text)
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)

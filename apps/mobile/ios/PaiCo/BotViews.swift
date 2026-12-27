@@ -801,7 +801,8 @@ struct BotChat: View {
             } else {
                 let local = outbox.first { $0.message.id == message.id }
                 let topic = message.topicCard(in: session)
-                let text = topic == nil ? message.transcriptText : nil
+                let canvasTitle = message.canvasCandidate?.canvas?.mode == "standalone" && message.content == message.resource?.title
+                let text = topic == nil && !canvasTitle ? message.transcriptText : nil
                 HStack(alignment: .top, spacing: 0) {
                     if message.user { Spacer(minLength: 28) }
                     VStack(alignment: .leading, spacing: 7) {

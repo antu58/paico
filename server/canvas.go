@@ -163,7 +163,7 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	must(err)
 	var surface []canvas.Block
 	if ver.Canvas.Mode == "standalone" {
-		require(ver.Canvas.Kind == "html" && len(ver.Canvas.Assets) == 0 && len(body) > 0 && len(body) <= 64<<10, 410, "invalid HTML")
+		require(ver.Canvas.Kind == "html" && len(ver.Canvas.Assets) == 0 && canvas.Standalone(body), 410, "invalid HTML")
 		surface = []canvas.Block{}
 	} else {
 		surface = canvas.Compile(body, ver.Canvas.Mode, ver.Canvas.Assets)

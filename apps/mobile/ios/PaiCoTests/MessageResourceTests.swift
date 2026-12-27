@@ -1523,6 +1523,22 @@ extension MessageResourceTests {
                 shot.lifetime = .keepAlways
                 add(shot)
             }
+            func waitForHeight(_ expected: (CGFloat) -> Bool) async throws {
+                for _ in 0..<100 {
+                    if expected(web.bounds.height) { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                XCTFail("Canvas height did not settle: \(web.bounds.height)")
+            }
+            try await waitForHeight { $0 > 176 }
+            let initialHeight = web.bounds.height
+            XCTAssertTrue((96...310).contains(initialHeight), "Short canvas should fit its content")
+            _ = try await web.evaluateJavaScript("document.querySelector('main').style.height='1800px'")
+            try await waitForHeight { $0 > initialHeight }
+            XCTAssertLessThanOrEqual(web.bounds.height, 560)
+            XCTAssertGreaterThan(web.scrollView.contentSize.height, web.bounds.height)
+            _ = try await web.evaluateJavaScript("document.querySelector('main').style.height=''")
+            try await waitForHeight { abs($0 - initialHeight) <= 2 }
             for (step, full, click, expected) in [("inline",false,false,"待机|rgb(48, 74, 203)"),
                 ("active",false,true,"运行中|rgb(8, 118, 90)"),("full",true,false,"运行中|rgb(8, 118, 90)"),
                 ("paused",true,true,"待机|rgb(48, 74, 203)"),("back",false,false,"待机|rgb(48, 74, 203)")] {
@@ -1530,6 +1546,7 @@ extension MessageResourceTests {
                 try await Task.sleep(for: .milliseconds(400))
                 XCTAssertTrue(web.window?.isKeyWindow == true)
                 XCTAssertEqual(web.window === window, !full)
+                if !full { try await waitForHeight { abs($0 - initialHeight) <= 2 } }
                 if click { _ = try await web.evaluateJavaScript("document.querySelector('button').click()") }
                 let result = try await web.evaluateJavaScript("document.querySelector('b').textContent+'|'+getComputedStyle(document.querySelector('main')).backgroundColor")
                 XCTAssertEqual(result as? String, expected)

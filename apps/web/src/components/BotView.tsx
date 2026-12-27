@@ -87,6 +87,7 @@ import { PastedText, type AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { maxAttachmentBytes, attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
+import { canvasSpec } from "../api/canvasHost";
 import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
@@ -956,7 +957,8 @@ export function BotView({
               const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
-              const markdown = text && <Markdown lang={lang} content={text} cache={markdownCache} />;
+              const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
+              const markdown = text && !canvasTitle && <Markdown lang={lang} content={text} cache={markdownCache} />;
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
@@ -1012,7 +1014,7 @@ export function BotView({
                       key={JSON.stringify([state.account?.user_id, session.session_id, archived, m.message_id, m.resource_card.rev])}
                       canvas={{message:m, owner:state.account?.user_id ?? "", session:session.session_id,
                         client:!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}}
-                      card={m.resource_card} body={trimmed} client={resources} update={updateResource} zh={zh}
+                      card={m.resource_card} body={canvasTitle ? "" : trimmed} client={resources} update={updateResource} zh={zh}
                       nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}/>}
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}

@@ -355,3 +355,19 @@ test('project topic suggestion covers sustained discussion and owner consent', {
   const guidance = contracts.suggest_topic_split.description;
   for (const rule of [/same project/i, /multiple turns/i, /one.off/i, /once/i, /confirm/i]) assert.match(guidance, rule);
 });
+
+test('inline canvas is a direct closed action with no device or file grant', {skip}, t=>{
+  const run=hostProbe(t), args={title:'Motion',content:'<svg></svg><script>play()</script>'};
+  const grants=['publish_canvas'];
+  const {contracts}=JSON.parse(run(grants).text);
+  assert.deepEqual(Object.keys(contracts),['resources.canvas']);
+  const action=contracts['resources.canvas'];
+  assert.deepEqual(action.required,['title','content']);
+  assert.equal(action.additionalProperties,false);
+  assert.equal(action.properties.content.maxLength,65536);
+  assert.match(action.description,/inline.*HTML/i);
+  const frame=run(grants,'resources.canvas',args);
+  assert.equal(frame.tool,'publish_canvas');
+  assert.deepEqual(frame.args,args);
+  assert.equal(run(['publish_artifact'],'resources.canvas',args).code,'CLI_INVALID_TOOL');
+});

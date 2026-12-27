@@ -4,9 +4,9 @@ import { topDialog } from "./overlays";
 import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 
 // The authorizer owns the isolated page and its lifetime.
-export function CanvasResource({spec,client,owner,session,zh,actions,close,children}:{
+export function CanvasResource({spec,client,owner,session,zh,actions,close,children,title,source}:{
   spec:Spec; client:CanvasClient; owner:string; session:string; zh:boolean;
-  actions:ReactNode; close:()=>void; children:ReactNode;
+  actions:ReactNode; close?:()=>void; children:ReactNode; title?:string; source?:string;
 }) {
   const target=useRef<HTMLDivElement>(null);
   const [zoom,setZoom]=useState(1);
@@ -84,7 +84,7 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       stop();
     };
   },[client,owner,session,identity,attempt]);
-  const title=spec.mode==="snapshot" ? (zh?"网页快照":"Page snapshot") : (zh?"作品":"Artifact");
+  const label=title ?? (spec.mode==="snapshot" ? (zh?"网页快照":"Page snapshot") : (zh?"作品":"Artifact"));
   return <>
     {failed && !ready && children}
     {!failed && !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
@@ -92,11 +92,12 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       {zh?"重新载入预览":"Reload preview"}
     </button>}
     <div key={identity+attempt+String(failed)} hidden={!ready}>
-      <PreviewSurface title={title} zh={zh} close={close} actions={<>
+      <PreviewSurface title={label} zh={zh} close={close} actions={<>
         {actions}
         {spec.mode==="images" && <ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}
       </>}>
-        <div ref={target} data-zoomed={zoom>1||undefined} style={{minHeight:96,overflow:"auto",
+        {source!==undefined && <pre>{source}</pre>}
+        <div hidden={source!==undefined} ref={target} data-zoomed={zoom>1||undefined} style={{minHeight:96,overflow:"auto",
           ...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
       </PreviewSurface>
     </div>

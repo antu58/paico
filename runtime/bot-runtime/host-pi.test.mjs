@@ -311,3 +311,15 @@ test('Pi discovers topics.manage and consumes mixed owner-approved results',t=>{
   assert.equal(stream.text,'One archived, one busy.');
   assert.equal(finish.type,'finish');
 });
+
+test('Pi sees inline canvas inputs without discovery or device calls',t=>{
+  const opts=fixture(t,`const {contracts,results}=prompt;
+if(!contracts['resources.canvas']?.description.includes('HTML'))process.exit(2);
+end(results.length?'OK':JSON.stringify({tool:'resources.canvas',args:{title:'Motion',content:'<b>local</b>'}}));`,['publish_canvas']);
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n'});
+  assert.equal(r.status,0,r.stdout);
+  const [call,...rest]=r.stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(call.tool,'publish_canvas');
+  assert.equal(call.args.content,'<b>local</b>');
+  assert.ok(!JSON.stringify(rest).includes('<b>'));
+});

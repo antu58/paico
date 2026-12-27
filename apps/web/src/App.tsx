@@ -680,7 +680,14 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         }
       });
     };
-    const foreground=()=>{
+    // Focus moving into a child frame stays inside this window. Restarting
+    // the stream on return would revoke the active preview under the pointer.
+    let inFrame=false;
+    const blur=()=>{inFrame=document.hasFocus() && document.activeElement instanceof HTMLIFrameElement;};
+    const foreground=(event?:Event)=>{
+      const internal=inFrame && event?.type==="focus";
+      inFrame=false;
+      if(internal)return;
       if(document.hidden){lastForeground=-Infinity;pause();return;}
       if(!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
@@ -777,6 +784,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     window.addEventListener("online", foreground);
     window.addEventListener("offline", offline);
     window.addEventListener("pageshow", foreground);
+    window.addEventListener("blur", blur);
     window.addEventListener("focus", foreground);
     return () => {
       window.removeEventListener("paico:local-host-ready",resync);
@@ -789,6 +797,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       document.removeEventListener("visibilitychange", foreground);
       window.removeEventListener("online", foreground);
       window.removeEventListener("pageshow", foreground);
+      window.removeEventListener("blur", blur);
       window.removeEventListener("focus", foreground);
     };
   }, [state?.account?.user_id,state?.offline,state?.loading,authEpoch.current]);

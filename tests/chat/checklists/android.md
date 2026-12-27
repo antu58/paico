@@ -38,6 +38,9 @@
 
 ## 作品画布
 
+- [自动] `CanvasContractTest.standaloneChecksOriginalBytes` 核验内联 HTML 授权后的字节数和摘要，超限或替换不得执行。
+- [实拍复核] `MessageResourceUiTest#standaloneCard`，深浅色、宽窄屏逐张核对已授权 HTML 直接展示，单行标题无文件壳，内容增减自适应、长页内部滚动，网页颜色偏好跟随应用，切全屏和返回保持交互与原高度，源码只读，外联被拦截。
+
 - [自动] `CanvasContractTest`、`CanvasStateTest`：原生受控沙箱渲染拒绝越界交互，冻结快照仅匹配回执可确认。
 - [实拍复核] `CanvasWindowUiTest`、`CanvasCoreUiTest`：逐张核对原卡、全屏预览及返回，按钮与整数滑杆不遮挡，旋转或重试不丢选择。
 - [自动] `CanvasCoreUiTest` 的 `save`、`retry`、`deliver`：隔离 Core 核 PUT 保存、随下条消息自动携带 `canvas_states` 与匹配 ACK。

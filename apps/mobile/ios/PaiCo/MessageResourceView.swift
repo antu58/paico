@@ -161,6 +161,11 @@ struct MessageResourceView: View {
     private var target: String { card.target_name ?? "" }
     private var working: Bool { controls.work != nil }
 
+    private var inline: Bool {
+        card.kind == .artifact && controls.version == nil && state.canvasHost != nil &&
+            card.versions?.last?.canvas?.mode == "standalone"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
@@ -181,9 +186,9 @@ struct MessageResourceView: View {
         }
         .font(.subheadline)
         .foregroundStyle(LinearStyle.ink)
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .frame(maxWidth: 620, alignment: .leading)
-        .background(LinearStyle.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, inline ? 0 : 12).padding(.vertical, inline ? 0 : 6)
+        .frame(maxWidth: inline ? .infinity : 620, alignment: .leading)
+        .background(inline ? Color.clear : LinearStyle.card, in: RoundedRectangle(cornerRadius: 12))
         .onAppear { attach() }
         .onDisappear {
             (state.canvasHost as? CoreCanvasHost)?.detach(card.id, controls)
@@ -297,35 +302,19 @@ struct MessageResourceView: View {
         let versions = card.versions ?? []
         return VStack(alignment: .leading, spacing: 0) {
             if let item = versions.first(where: { $0.version == controls.version }) ?? versions.last {
-                HStack(spacing: 8) {
-                    Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(LinearStyle.muted)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !card.title.isEmpty, card.title != bodyText, card.title != item.name {
-                            Text(verbatim: card.title).fontWeight(.medium).lineLimit(2)
-                        }
-                        Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 0)
-                    Menu {
-                        ForEach(versions.reversed(), id: \.key) { version in
-                            Button("v" + version.key) {
-                                guard version != item else { return }
-                                let showingSource = controls.preview != nil
-                                controls.stop()
-                                controls.original = false
-                                controls.conflict = false
-                                controls.version = version == versions.last ? nil : version.version
-                                if controls.version == nil && version.canvas != nil { attach() }
-                                else if showingSource || version.mime_type != "text/html" { preview(version) }
+                if !inline {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.text").font(.system(size: 17)).foregroundStyle(LinearStyle.muted)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if !card.title.isEmpty, card.title != bodyText, card.title != item.name {
+                                Text(verbatim: card.title).fontWeight(.medium).lineLimit(2)
                             }
+                            Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("v" + item.key)
-                            if versions.count > 1 { Image(systemName: "chevron.down").font(.system(size: 12)) }
-                        }.foregroundStyle(LinearStyle.muted).frame(minWidth: 44, minHeight: 44)
-                    }.disabled(versions.count == 1).fixedSize()
+                        Spacer(minLength: 0)
+                        versionMenu(item, versions)
+                    }
                 }
                 if controls.conflict {
                     actionButton(p.text("载入其他设备的修改", "Load changes from other device")) {
@@ -340,6 +329,28 @@ struct MessageResourceView: View {
         }
     }
 
+    private func versionMenu(_ item: MessageResource.Item, _ versions: [MessageResource.Item]) -> some View {
+        Menu {
+            ForEach(versions.reversed(), id: \.key) { version in
+                Button("v" + version.key) {
+                    guard version != item else { return }
+                    let showingSource = controls.preview != nil
+                    controls.stop()
+                    controls.original = false
+                    controls.conflict = false
+                    controls.version = version == versions.last ? nil : version.version
+                    if controls.version == nil && version.canvas != nil { attach() }
+                    else if showingSource || version.mime_type != "text/html" { preview(version) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("v" + item.key)
+                if versions.count > 1 { Image(systemName: "chevron.down").font(.system(size: 12)) }
+            }.foregroundStyle(LinearStyle.muted).frame(minWidth: 44, minHeight: 44)
+        }.disabled(versions.count == 1).fixedSize()
+    }
+
     private func caption(_ text: String) -> some View {
         Text(verbatim: text).font(.caption).foregroundStyle(LinearStyle.muted)
     }
@@ -349,9 +360,16 @@ struct MessageResourceView: View {
         let content = controls.previewKey == item.key ? controls.preview : nil
         let html = item.mime_type == "text/html"
         let canAttach = item.canvas != nil && controls.version == nil && state.canvasHost != nil
+        let title = !card.title.isEmpty && card.title != item.name ? card.title : p.text("预览", "Preview")
         HStack(spacing: 0) {
-            caption(size(item.size_bytes))
-            Spacer(minLength: 0)
+            if inline {
+                Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let versions = card.versions, versions.count > 1 { versionMenu(item, versions) }
+            } else {
+                caption(size(item.size_bytes))
+                Spacer(minLength: 0)
+            }
             if surface == nil && canAttach && (controls.original || content != nil) {
                 icon(p.text("返回预览", "Back to preview"), "eye", item) {
                     controls.stop()
@@ -372,9 +390,11 @@ struct MessageResourceView: View {
                     pause()
                     controls.fullScreen = true
                 }
-                icon(p.text("关闭预览", "Close preview"), "xmark", item) {
-                    controls.original = true
-                    controls.stop()
+                if !inline {
+                    icon(p.text("关闭预览", "Close preview"), "xmark", item) {
+                        controls.original = true
+                        controls.stop()
+                    }
                 }
             }
         }
@@ -382,10 +402,10 @@ struct MessageResourceView: View {
         if let surface {
             if surface.mode == "snapshot" { caption(p.text("网页快照", "Page snapshot")) }
             CanvasMount(controls: controls, overlay: false).id(ObjectIdentifier(surface.view))
-                .frame(height: surface.mode == "standalone" ? 320 : controls.panelHeight)
+                .frame(height: (surface as? CanvasPanel)?.pageHeight ?? controls.panelHeight)
                 .background {
                     if controls.fullScreen {
-                        ResourceViewer(title: item.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
+                        ResourceViewer(title: inline ? title : item.name, preview: nil, hosted: controls, zoom: $controls.zoom) {
                             controls.fullScreen = false
                         }
                     }
@@ -406,7 +426,7 @@ struct MessageResourceView: View {
                 }
             }.background {
                 if controls.fullScreen {
-                    ResourceViewer(title: item.name, preview: content, zoom: $controls.zoom) {
+                    ResourceViewer(title: inline ? title : item.name, preview: content, zoom: $controls.zoom) {
                         controls.fullScreen = false
                     }
                 }

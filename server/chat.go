@@ -106,7 +106,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
+	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "publish_canvas", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -126,7 +126,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	}
 
 	switch tool {
-	case "reference_files", "publish_artifact", "propose_transfer":
+	case "reference_files", "publish_artifact", "publish_canvas", "propose_transfer":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.createResource(ctx, call, tool, i))
 		return

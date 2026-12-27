@@ -240,7 +240,71 @@ func TestArtifactPreview(t *testing.T) {
 		}
 		callPlatform(t, f.a, "PUT", path, "saveCanvas", `{"edit_id":"e","base_rev":0,"state":{}}`, false, 403)
 	}
+	for _, invalid := range []string{"plain text", "<img src='https://example.invalid/x'>"} {
+		args["content"] = invalid
+		key := f.action("artifact", args, 200)
+		if f.get(key).Versions[0].Canvas != nil {
+			t.Fatal("plain or externally linked file was promoted")
+		}
+		callPlatform(t, f.a, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 403)
+		exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input-'canvas_checked' WHERE id=$1`, key)
+		callPlatform(t, f.a, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 410)
+	}
+	args["content"] = body
 	args["canvas"] = map[string]any{"schema": 1, "complete": true, "kind": "html", "mode": "standalone", "assets": []string{}}
 	key := f.action("artifact", args, 200)
 	callPlatform(t, f.a, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 403)
+}
+
+func TestCanvasInline(t *testing.T) {
+	ctx := t.Context()
+	a := platformTestApp(t)
+	p, bot := reauditOwner(t, a)
+	c := testOwnerToolTurn(ctx, a, p, bot)
+	c.SourceMessageID = id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'Sketch','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	c.issueTools(map[string]any{"is_main": true})
+	f := resourceFixture{collaborationFixture: &collaborationFixture{t: t, a: a, ctx: ctx, p: p, sender: digest(id())}}
+	a.calls[f.sender] = c
+	const html = `<!doctype html><style>button{color:red}</style><svg><circle r="8"/></svg><button onclick="this.remove()">Example</button><script>const original='private-marker'</script>`
+	body := html + strings.Repeat(" ", (64<<10)-len(html))
+	args := map[string]any{"title": "动效", "content": body}
+	op := digest(id())
+	got := f.tool(f.sender, "publish_canvas", args, 200, op)
+	mid, ok := got["message_id"].(string)
+	if !ok || len(got) != 2 || got["rev"] != float64(1) || f.tool(f.sender, "publish_canvas", args, 200, op)["message_id"] != mid {
+		t.Fatal("bad or duplicate receipt")
+	}
+	row := one(ctx, a.db, projectedMessages+" WHERE m.id=$2", p.UserID, mid)
+	var m struct {
+		Content string
+		Card    resourceCard `json:"resource_card"`
+	}
+	must(json.Unmarshal(row, &m))
+	if m.Content != "动效" || m.Card.ID != mid || len(m.Card.Versions) != 1 || m.Card.Versions[0].Canvas == nil || m.Card.Versions[0].Canvas.Mode != "standalone" || bytes.Contains(row, []byte("private-marker")) {
+		t.Fatal("invalid projection")
+	}
+	f.fact(`SELECT FROM event_outbox WHERE resource_id=$1 AND type='message.created' AND payload->>'session_id'=$2 AND payload::text NOT LIKE '%private-marker%'`, mid, c.Session)
+	path := resourceAPI + mid + "/versions/1/canvas"
+	w := callPlatformAs(t, a, p.Subject, "GET", path, "readCanvas", "", false, 200)
+	grant := platformObject(t, w)
+	if grant["html"] != body || grant["sha256"] != digest(body) || w.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatal("wrong readback")
+	}
+	callPlatformAs(t, a, id(), "GET", path, "readCanvas", "", false, 404)
+	callPlatformAs(t, a, p.Subject, "PUT", path, "saveCanvas", `{"edit_id":"e","base_rev":0,"state":{}}`, false, 403)
+	for _, bad := range []string{"  ", "plain text", "<iframe></iframe>", "<input type=file>", "<meta http-equiv=refresh content='0;url=/go'>", "<script src='//example.invalid/a'></script>", "<svg><image href='https://example.invalid'/></svg>", "<form action='/send'></form>", "<img src=x>", "<base href='/'>"} {
+		f.action("canvas", map[string]any{"title": "Bad", "content": bad}, 400)
+	}
+	f.action("canvas", map[string]any{"title": "Bad", "content": html, "name": "fake.html"}, 400)
+	f.action("canvas", map[string]any{"title": "Bad", "content": html, "canvas": map[string]any{}}, 400)
+	f.action("canvas", map[string]any{"title": "Bad", "content": html + strings.Repeat("界", 22000)}, 413)
+	args["message_id"], args["expected_version"], args["content"] = mid, 1, "<b>next</b>"
+	if f.action("canvas", args, 200) != mid {
+		t.Fatal("lost identity")
+	}
+	f.action("canvas", args, 409)
+	callPlatformAs(t, a, p.Subject, "GET", path, "readCanvas", "", false, 409)
+	f.fact(`SELECT FROM artifact_versions WHERE user_id=$1 HAVING count(*)=2`, p.UserID)
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1)`, p.UserID)
 }

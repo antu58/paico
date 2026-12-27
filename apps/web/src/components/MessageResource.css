@@ -99,7 +99,13 @@
 .file-preview .markdown :not(pre) > code { border: 0; }
 
 .artifact-resource { container-type: inline-size; }
-.artifact-resource :is(.file-line,.artifact-actions,.preview-toolbar) svg {
+.inline-canvas { min-width: 0; width: 100%; }
+.inline-canvas .preview-toolbar { gap: 0; padding-inline-start: 0; }
+.inline-canvas .preview-toolbar bdi { font-weight: 500; font-size: 13px; color: var(--ink-muted); }
+.inline-canvas pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; font-size: 12px; }
+.inline-canvas .artifact-version select { min-height: 44px; min-width: 44px; }
+.inline-canvas .resource-error { color: var(--danger); }
+:is(.inline-canvas,.artifact-resource) :is(.file-line,.artifact-actions,.preview-toolbar) svg {
   color: var(--muted);
   width: 18px;
   height: 18px;
