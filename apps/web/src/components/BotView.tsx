@@ -710,6 +710,9 @@ export function BotView({
     try {await chatOperation(action);}
     finally {chatPendingRef.current.delete(key);setChatPending(new Set(chatPendingRef.current));}
   }
+  const bridge=window.skiffDesktop;
+  const desktop=Boolean(bridge?.isDesktop);
+  const phone = mobile && !desktop;
   const activities: Activity[] = [];
   const stopLabel = zh ? "停止回复" : "Stop response";
   for (const worker of activeWorkers) {
@@ -718,7 +721,8 @@ export function BotView({
     const task = linkedTask(worker.id, worker.task_id);
     activities.push({kind:"device", id:worker.id, status:worker.status,
       name:node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device",
-      title:task?.title || record?.title || markdownSummary(worker.summary) || (zh ? "设备任务" : "Device task"),
+      title:task?.title.trim() || (phone && record?.detail !== worker.status && markdownSummary(record?.detail))
+        || record?.title.trim() || (zh ? "设备任务" : "Device task"),
       open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
   }
   for (const order of activeCollaborations) {
@@ -727,8 +731,6 @@ export function BotView({
       name:peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai", title:order.title,
       open:() => openRunning?.(order.id), stop:() => cancelCollaboration(order.id)});
   }
-  const bridge=window.skiffDesktop;
-  const desktop=Boolean(bridge?.isDesktop);
   const singleDetail = !desktop && mobile && panel;
   const returnFocus = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -1068,7 +1070,7 @@ export function BotView({
         </div> : !readOnly && session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
           {(input, mentions) => <>
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
-            {hasActivity && <ActivityBar key={session.session_id} phone={mobile && !desktop}
+            {hasActivity && <ActivityBar key={session.session_id} phone={phone}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})

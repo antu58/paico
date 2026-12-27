@@ -4810,6 +4810,46 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testRunningSummaries() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-active-workers", "--preview-zh", "--preview-" + theme]
+            if theme == "dark" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+            let body = theme == "light" ? "整理展览目录\n\n" + String(repeating: "核对每幅作品的名称、编号和展厅位置。", count: 10)
+                : String(repeating: "ExhibitionCatalogue", count: 12)
+            app.launchEnvironment["PREVIEW_WORKER_BODY"] = body
+            app.launch()
+            let session = app.buttons[phone ? "skiff-sidebar-session-preview-active-workers" : "skiff-tablet-tab-preview-active-workers"]
+            XCTAssertTrue(session.waitForExistence(timeout: 12))
+            session.tap()
+            app.buttons["skiff-runtime-device"].tap()
+            let row = app.buttons["skiff-activity-device-preview-worker-queued"]
+            let short = app.buttons["skiff-activity-device-preview-worker-running"]
+            let stop = app.buttons["skiff-stop-device-preview-worker-queued"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            screenshot("Summaries-" + (phone ? "phone-" : "tablet-") + theme)
+            XCTAssertTrue(row.label.contains(String(body.suffix(32))))
+            XCTAssertTrue(short.label.contains("汇总工作进展"))
+            let delta = row.frame.height - short.frame.height
+            print("Running summaries \(theme) long=\(row.frame) short=\(short.frame) stop=\(stop.frame)")
+            XCTAssertTrue(phone ? (8...32).contains(delta) : abs(delta) <= 1)
+            XCTAssertEqual(row.frame.midY, stop.frame.midY, accuracy: 1)
+            // The system scales a partially presented sheet, including its 44 pt controls.
+            XCTAssertGreaterThanOrEqual(stop.frame.width, phone ? 42 : 44)
+            XCTAssertTrue(stop.isHittable && short.isHittable)
+            stop.tap()
+            XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(short.isHittable)
+            short.tap()
+            if phone { XCTAssertTrue(short.waitForNonExistence(timeout: 5)) }
+            XCTAssertTrue(app.buttons["activity-toggle-preview-worker-running"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+
     @MainActor func testActiveWorkerCancelMatrix() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

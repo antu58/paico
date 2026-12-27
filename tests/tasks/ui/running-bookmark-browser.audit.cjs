@@ -23,6 +23,11 @@ async function seed(page, lang, theme, mode) {
       ...task.activities[0],id:w.worker_id,activity_id:w.worker_id,status:w.status,
       session_id:w.session_id,action_title:w.title,summary:w.detail
     }))}];
+    if (mode === "dual") {
+      const title = lang === "zh" ? "整理展览目录\n\n" + "核对每幅作品的名称、编号和展厅位置。".repeat(10) : "ExhibitionCatalogue".repeat(14);
+      state.workers.push({...state.workers[0], worker_id:"long", title, detail:"running"},
+        {...state.workers[0], worker_id:"short", title, detail:"**Index**"});
+    }
     localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
   }, { lang, theme, mode });
   await page.reload();
@@ -111,7 +116,35 @@ async function flow(page, platform, lang, theme, width) {
     await page.locator(".runtime-tabs [data-kind=device]").click();
     const panel = page.locator(platform === "web" && width < 768 ? ".running-sheet" : ".runtime-panel");
     await panel.locator(".runtime-stop").first().waitFor();
+    const phone = await panel.evaluate(el => el.matches(".running-sheet"));
+    if (phone && theme === "dark") await page.evaluate(() => document.documentElement.style.fontSize = "22px");
     await capture("running");
+    const workers = panel.locator(".running-worker-row");
+    assert.equal(await workers.count(), 3);
+    const long = workers.nth(1), short = workers.last();
+    if (phone) {
+      const one = await frame(short.locator(".running-title"));
+      const two = await frame(long.locator(".running-title"));
+      assert.equal(await short.locator(".running-title").textContent(), "Index");
+      assert.ok(Math.abs(two.height - 2 * one.height) <= 1);
+      assert.ok(await long.locator(".running-title").evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
+      console.log("Title heights", one.height, two.height);
+    } else {
+      const title = long.locator(".runtime-title");
+      assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
+    }
+    assert.ok((await long.textContent()).includes(lang === "zh" ? "展厅位置" : "ExhibitionCatalogue"));
+    for (const row of await workers.all()) {
+      const box = await frame(row);
+      for (const item of await row.locator("svg, .runtime-stop").all()) {
+        const rect = await frame(item);
+        assert.ok(Math.abs(rect.y + rect.height/2 - box.y - box.height/2) <= 1);
+      }
+    }
+    await short.locator(".runtime-stop").click();
+    await workers.nth(2).waitFor({state:"detached"});
+    await workers.first().locator("button").first().click();
+    await page.locator(".task-detail").waitFor();
     await seed(page, lang, theme, "single");
     await openTasks(page, lang);
     await link.click();
@@ -145,7 +178,7 @@ async function chromeMatrix() {
     headless: true,
   });
   try {
-    for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) for (const width of [1440, 390]) {
+    for (const theme of ["light", "dark"]) for (const lang of ["zh", "en"]) for (const width of [390, 1440]) {
       const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
         locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: theme, reducedMotion: "reduce" });
       try {
