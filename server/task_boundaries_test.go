@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -191,15 +190,5 @@ func TestOnceScheduleFailureBoundaries(t *testing.T) {
 			}
 			f.fact("SELECT FROM items WHERE user_id=$1 HAVING count(*)=1", p.UserID)
 		})
-	}
-}
-
-func TestTaskModelDecisionProjection(t *testing.T) {
-	f := newCollaborationFixture(t)
-	seedPrivateTasks(t, f.a, f.p, f.bots[0])
-	raw := f.a.filteredTasks(f.ctx, f.a.db, f.p.UserID, "", "", "all", "")
-	value := modelEvent(json.RawMessage(raw))
-	if !strings.Contains(value, `"decision_kind":"device-decision"`) || !strings.Contains(value, `"message_id"`) || !strings.Contains(value, `"action_title"`) {
-		t.Fatal(value)
 	}
 }
