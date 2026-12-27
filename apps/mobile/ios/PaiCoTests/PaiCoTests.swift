@@ -12056,17 +12056,13 @@ final class SoftAvatarTests: XCTestCase {
         }
     }
 
-    @MainActor func testAvatarSSEPulseExpiryAndUnsuccessfulEnd() async throws {
+    @MainActor func testHeaderMotionStreamEnd() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
-        let created = await app.newConversation(bot.id)
-        let id = try XCTUnwrap(created)
-        await app.uploadAttachments([.init(bytes: Data("fixture".utf8), filename: "fixture.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
-        func mood() throws -> SoftAvatarState {
-            app.softAvatarState(for: try XCTUnwrap(app.conversations.first { $0.id == id }))
-        }
+        let id = "header-stream"
+        app.conversations = [Conversation(id: id, botID: bot.id, title: "Motion")]
         func event(_ kind: String, _ turn: String, _ seq: Int, status: String = "", delta: String = "") throws -> WorkspaceEvent {
             try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
                 "event_id": UUID().uuidString, "type": "chat.stream." + kind,
@@ -12076,49 +12072,24 @@ final class SoftAvatarTests: XCTestCase {
                 ]
             ]))
         }
-        XCTAssertEqual(try mood(), .idle)
-        await app.receiveWorkspaceEvent(try event("start", "a", 0))
-        XCTAssertEqual(try mood(), .thinking)
-        await app.receiveWorkspaceEvent(try event("delta", "a", 1, delta: "first"))
-        XCTAssertEqual(try mood(), .idea)
-        try await Task.sleep(for: .milliseconds(1300))
-        XCTAssertEqual(try mood(), .working)
-        await app.receiveWorkspaceEvent(try event("end", "a", 2, status: "canceled"))
-        XCTAssertEqual(try mood(), .idle)
-        await app.receiveWorkspaceEvent(try event("start", "b", 0))
-        await app.receiveWorkspaceEvent(try event("delta", "b", 1, delta: "second"))
-        XCTAssertEqual(try mood(), .idea)
-        await app.receiveWorkspaceEvent(try event("end", "b", 2, status: "failed"))
-        XCTAssertEqual(try mood(), .idle)
-        await app.receiveWorkspaceEvent(try event("start", "c", 0))
-        await app.receiveWorkspaceEvent(try event("delta", "c", 1, delta: "third"))
-        await app.receiveWorkspaceEvent(try event("end", "c", 2, status: "completed"))
-        XCTAssertEqual(try mood(), .complete)
-        try await Task.sleep(for: .milliseconds(2600))
-        XCTAssertEqual(try mood(), .idle)
-    }
-
-    func testSixConversationStates() {
-        var chat = Conversation(botID: "bot")
-        func mood(_ stream: LiveChatStreams.Entry? = nil, _ pulse: SoftAvatarPulse? = nil, sending: Bool = false, background: Bool = false) -> SoftAvatarState {
-            SoftAvatarState.resolve(conversation: chat, stream: stream, pulse: pulse, sending: sending, backgroundWork: background)
+        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+        for status in ["canceled", "failed", "completed"] {
+            await app.receiveWorkspaceEvent(try event("start", status, 0))
+            XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
+            await app.receiveWorkspaceEvent(try event("delta", status, 1, delta: "reply"))
+            XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
+            await app.receiveWorkspaceEvent(try event("end", status, 2, status: status))
+            XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
         }
-        XCTAssertEqual(mood(), .idle)
-        XCTAssertEqual(mood(sending: true), .listening)
-        chat.needs_you = true
-        XCTAssertEqual(mood(), .listening)
-        chat.needs_you = false
-        chat.active_turn_id = "turn"
-        XCTAssertEqual(mood(), .thinking)
-        let stream = LiveChatStreams.Entry(stream: .init(session_id: chat.id, bot_id: chat.botID, turn_id: "turn", seq: 1, text: "reply"))
-        XCTAssertEqual(mood(stream, .init(turn: "turn", state: .idea)), .idea)
-        XCTAssertEqual(mood(stream), .working)
-        chat.active_turn_id = nil
-        XCTAssertEqual(mood(background: true), .working)
-        XCTAssertEqual(mood(nil, .init(turn: "turn", state: .complete)), .complete)
-        XCTAssertEqual(mood(), .idle)
-        chat.active_turn_id = "next"
-        XCTAssertEqual(mood(stream, .init(turn: "turn", state: .complete)), .thinking)
+        await app.receiveWorkspaceEvent(try event("start", "next", 0))
+        await app.receiveWorkspaceEvent(try event("end", "failed", 2, status: "failed"))
+        XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
+        app.workspace.workers = [.init(id: "job", bot_id: bot.id, task: "", status: "running", node_id: "n",
+                                       engine: "", log_summary: "", session_id: id)]
+        await app.receiveWorkspaceEvent(try event("end", "next", 1, status: "failed"))
+        XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+        app.workspace.workers.removeAll()
+        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
     }
 }
 

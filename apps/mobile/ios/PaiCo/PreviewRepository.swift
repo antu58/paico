@@ -913,7 +913,6 @@ final class PreviewRepository: WorkspaceRepository {
         guard let i = state.conversations.firstIndex(where: { $0.id == sessionID }),
               let m = state.conversations[i].messages.firstIndex(where: { $0.id == messageID && $0.status == "queued" }) else { return nil }
         let turn = UUID().uuidString
-        state.clearAvatarPulse(sessionID)
         state.conversations[i].active_turn_id = turn
         state.conversations[i].status = "running"
         state.conversations[i].messages[m].turn_id = turn
@@ -940,7 +939,6 @@ final class PreviewRepository: WorkspaceRepository {
         #endif
         if !showThinking {
             state.liveChatStreams.restore(activeStreams + [.init(session_id: sessionID, bot_id: state.conversations[i].botID, turn_id: turn, seq: 1, text: text)], previous: state.liveChatStreams.entries)
-            state.setAvatarPulse(sessionID, turn: turn, mood: .idea, duration: .milliseconds(1200))
         }
         let wait: Duration = .seconds(previewQueueScenario ? 90 : (showThinking ? 20 : 2))
         let task = Task { [weak state, weak self] in
@@ -971,7 +969,6 @@ final class PreviewRepository: WorkspaceRepository {
             state.conversations[i].messages[last].turn_id = turn
             state.conversations[i].messages[last].reply_to_message_id = messageID
             state.conversations[i].status = state.hasBackgroundWork(sessionID) ? "running" : "idle"
-            state.setAvatarPulse(sessionID, turn: turn, mood: .complete, duration: .milliseconds(2500))
             self.previewChatTasks.removeValue(forKey: sessionID)
             self.advancePreviewQueue(state, sessionID: sessionID)
             self.refreshRuntime(state, sessionID)
@@ -990,7 +987,6 @@ final class PreviewRepository: WorkspaceRepository {
     private func stopPreviewTurn(_ state: AppState, sessionID: String, turn: String?, advance: Bool) {
         guard let turn, let i = state.conversations.firstIndex(where: { $0.id == sessionID && $0.active_turn_id == turn }) else { return }
         previewChatTasks.removeValue(forKey: sessionID)?.cancel()
-        state.clearAvatarPulse(sessionID)
         let partial = state.liveChatStreams.entries[sessionID].flatMap { $0.stream.turn_id == turn ? $0.stream.text : nil }
         state.liveChatStreams.retire(sessionID, turn: turn)
         let user = state.conversations[i].messages.firstIndex(where: { $0.user && $0.turn_id == turn })

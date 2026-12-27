@@ -3,51 +3,6 @@ import NetworkBasePush
 import CryptoKit
 
 extension AppState {
-    func clearAvatarPulse(_ sessionID: String) {
-        avatarPulseTasks.removeValue(forKey: sessionID)?.cancel()
-        avatarPulses.removeValue(forKey: sessionID)
-    }
-    func setAvatarPulse(_ sessionID: String, turn: String, mood: SoftAvatarState, duration: Duration) {
-        clearAvatarPulse(sessionID)
-        let pulse = SoftAvatarPulse(turn: turn, state: mood)
-        avatarPulses[sessionID] = pulse
-        avatarPulseTasks[sessionID] = Task { [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            guard let self, self.avatarPulses[sessionID] == pulse else { return }
-            self.clearAvatarPulse(sessionID)
-        }
-    }
-    func reconcileAvatarTurnPulses(previous: [Conversation]) {
-        for conversation in conversations {
-            if let pulse = avatarPulses[conversation.id], let next = conversation.active_turn_id, next != pulse.turn {
-                clearAvatarPulse(conversation.id)
-            }
-        }
-        // A durable reply can arrive before the ephemeral stream-end event,
-        // or when a reconnect missed it. Only a settled, non-interrupted
-        // assistant reply for the previously active turn counts as complete.
-        for former in previous {
-            guard let turn = former.active_turn_id,
-                  let next = conversations.first(where: { $0.id == former.id }),
-                  !next.foregroundBusy,
-                  avatarPulses[next.id]?.state != .complete,
-                  next.messages.contains(where: {
-                      $0.completes(turn) && $0.interrupted != true &&
-                          !["failed", "canceled", "cancelled"].contains($0.status ?? "") && $0.error == nil
-                  }),
-                  next.messages.contains(where: { $0.user && $0.turn_id == turn && $0.status == "sent" }) else { continue }
-            setAvatarPulse(next.id, turn: turn, mood: .complete, duration: .milliseconds(2500))
-        }
-    }
-    func softAvatarState(for conversation: Conversation) -> SoftAvatarState {
-        let stream = liveChatStreams.entry(for: conversation)
-        let backgroundWork = conversation.executingWorkers ||
-            conversation.runtime_activity == nil && workspace.workers.contains { $0.session_id == conversation.id && ["queued", "running"].contains($0.status) }
-        return SoftAvatarState.resolve(
-            conversation: conversation, stream: stream, pulse: avatarPulses[conversation.id],
-            sending: sendingConversationIDs.contains(conversation.id), backgroundWork: backgroundWork)
-    }
-
     func sessionPath(_ id: String, suffix: String = "") -> String {
         "/api/v1/sessions/" + HTTPClient.segment(id) + suffix
     }

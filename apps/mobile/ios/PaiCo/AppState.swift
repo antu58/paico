@@ -84,7 +84,6 @@ final class AppState: ObservableObject {
         didSet {
             (canvasHost as? CoreCanvasHost)?.prune()
             reconcileCollapsedConversations()
-            reconcileAvatarTurnPulses(previous: oldValue)
             stopBlockedThinking()
         }
     }
@@ -163,8 +162,6 @@ final class AppState: ObservableObject {
             }
         }
     }
-    @Published var avatarPulses: [String: SoftAvatarPulse] = [:]
-    var avatarPulseTasks: [String: Task<Void, Never>] = [:]
 
     @Published var sendingConversationIDs = Set<String>()
     var sendingConversationCounts: [String: Int] = [:]
@@ -316,7 +313,6 @@ final class AppState: ObservableObject {
         seatStream?.cancel()
         initialTransferRefresh?.cancel()
         networkMonitor.cancel(); notificationTask?.cancel(); syncTask?.cancel(); authRefreshTask?.cancel(); toastTask?.cancel(); pushRetryTask?.cancel()
-        for task in avatarPulseTasks.values { task.cancel() }
     }
     var signedIn: Bool { (session != nil && !admission.blocked) || preview }
     var updateRequired: Bool { auth.http.upgrade.required || appUpdate?.force_update == true }

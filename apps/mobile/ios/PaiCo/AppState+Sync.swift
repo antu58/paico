@@ -296,9 +296,6 @@ extension AppState {
             guard accepted, let turn = event.payload.turn_id else { return }
             liveChatStreams = streams
             if event.type == "chat.stream.end" {
-                if event.payload.status == "completed" {
-                    setAvatarPulse(id, turn: turn, mood: .complete, duration: .milliseconds(2500))
-                } else { clearAvatarPulse(id) }
                 if streams.entries[id]?.visible != true, let index = conversations.firstIndex(where: { $0.id == id }),
                    conversations[index].active_turn_id == turn {
                     conversations[index].active_turn_id = nil
@@ -307,10 +304,6 @@ extension AppState {
                 // until this targeted request atomically installs the message.
                 requestSync(workspace: true, transfers: false, refreshIdentity: true, sessionIDs: [id])
                 return
-            }
-            if turnChanged { clearAvatarPulse(id) }
-            if streams.entries[id]?.visible == true, turnChanged || previousStream?.visible != true {
-                setAvatarPulse(id, turn: turn, mood: .idea, duration: .milliseconds(1200))
             }
             let gap = streams.entries[id]?.needsRecovery == true && (turnChanged || previousStream?.needsRecovery != true)
             if turnChanged || gap {

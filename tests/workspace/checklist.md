@@ -20,6 +20,7 @@
 - [自动] `TestBotAvatarWritesAndSequentialAllocation`、`TestEllaCreatePaiInOwnerTurn`、`TestOrdinaryPaiCreatesAfterApproval`、`TestPaiBootstrapAndCleanup`：首派、手建与 `pais.create` 省略头像持久化立体成片，保留顺序、历史别名、删除复用及显式头像，初始化失败重试后成片不变。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
 - [自动] `packages/flat-avatars/verify-assets.mjs`、`TestAvatarCatalogReadinessAndPool` 核对 32 款 E 机位立体成片、20 个旧别名、服务端种子和客户端副本一致，拒绝旧平面图。
+- [自动] `SoftAvatarTests/testHeaderMotionStreamEnd`、`TopicsTests/testHeaderMotion` 验证标题头像按当前派派汇总。回复取消、失败和完成均应结束思考，旧结束事件不影响新轮，独立设备作业继续显示工作。
 - [自动] `SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail`、`SoftAvatarCatalogTest` 和 `npm --prefix apps/web test -- src/App.test.tsx -t "legacy coral"` 验证两种尺寸失效仍能恢复对应立体预设。
 - [人工必核] 混排 mascot:design、mascot:product、旧别名、空值、缺参数和自定义耳机。预置旧文件缓存，检查冷启、重连、断网、资源失败、编辑取消与历史引用。列表、聊天、任务、搜索、详情、选择与通知同色同饰品，用户照片、上传图和品牌不变。
 - [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。

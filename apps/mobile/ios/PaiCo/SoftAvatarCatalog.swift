@@ -2,32 +2,6 @@ import Foundation
 import UIKit
 import ImageIO
 
-struct SoftAvatarPulse: Equatable {
-    let turn: String
-    let state: SoftAvatarState
-}
-
-enum SoftAvatarState: Int, CaseIterable {
-    case idle, listening, thinking, working, idea, complete
-
-    static func resolve(conversation: Conversation, stream: LiveChatStreams.Entry?, pulse: SoftAvatarPulse?,
-                        sending: Bool, backgroundWork: Bool) -> Self {
-        if conversation.needs_you { return .listening }
-        if let turn = conversation.active_turn_id, !turn.isEmpty {
-            if stream?.stream.turn_id == turn, stream?.stream.text.isEmpty == false {
-                return pulse == SoftAvatarPulse(turn: turn, state: .idea) ? .idea : .working
-            }
-            return .thinking
-        }
-        // Completed is an explicit server terminal result, never a mere
-        // transition from busy to idle (which can also be a cancellation).
-        if pulse?.state == .complete { return .complete }
-        if backgroundWork { return .working }
-        if sending || conversation.messages.contains(where: { $0.user && $0.status == "sending" }) { return .listening }
-        return .idle
-    }
-}
-
 final class SoftAvatarCatalog {
     private struct FlatAvatar: Decodable {
         let id, name, nameEn, group, color, png256, png512: String

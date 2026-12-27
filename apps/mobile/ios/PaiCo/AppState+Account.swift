@@ -218,9 +218,6 @@ extension AppState {
         zoneSync = nil
 
         liveChatStreams = LiveChatStreams()
-        for task in avatarPulseTasks.values { task.cancel() }
-        avatarPulseTasks.removeAll()
-        avatarPulses.removeAll()
 
         stoppingTurns.removeAll(); stoppingSessions.removeAll(); queueActions.removeAll(); sendingConversationCounts.removeAll()
         recommendedSkills = []
