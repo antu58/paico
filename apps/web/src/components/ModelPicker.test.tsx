@@ -32,6 +32,7 @@ beforeEach(()=>{
   root=createRoot(document.body.appendChild(document.createElement("div")));
 });
 afterEach(()=>{act(()=>root.unmount());document.body.replaceChildren();vi.unstubAllGlobals();vi.restoreAllMocks();});
+const toggle=()=>document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!;
 const rows=()=>document.querySelectorAll<HTMLButtonElement>(".model-row");
 const fields=()=>document.querySelectorAll<HTMLSelectElement>("dialog select");
 const save=()=>document.querySelector<HTMLButtonElement>("dialog .primary")!;
@@ -65,15 +66,15 @@ it.each([
 ] as const)("brands %s via %s by model ID %s, ignoring display labels",(provider,engine,model,mark)=>{
   const value={provider,engine,model};
   act(()=>root.render(<DeviceModels {...props} device_type={engine?"desktop":"cloud"} managed_models={!engine} default_chat_model={value} default_worker_model={value}
-    model_catalog={[{...option,...value,provider_label:"OpenAI",model_label:"GPT-4o"}]}/>));
+    model_catalog={[{...option,...value,agent:engine ?? "pi-agent",provider_label:"OpenAI",model_label:"GPT-4o"}]}/>));
   for(const row of rows()) {
     expect(row.querySelector(".model-name")?.textContent).toBe("GPT-4o");
     expect(modelBrand(value)).toBe(mark);
-    expect(row.querySelectorAll(".service-mark")).toHaveLength(engine ? 1 : 0);
+    expect(row.querySelectorAll(".service-mark")).toHaveLength(1);
   }
 });
 
-it("follows the effective Pai model and falls back when the saved model leaves the catalog",()=>{
+it("follows the effective Pai model and blocks when the saved model leaves the catalog",()=>{
   const sample=http.complete.body;
   const saved={provider:"openai",engine:"codex",model:"gpt-4o"};
   const fallback={provider:"google",engine:"agy",model:"gemini-4-neon"};
@@ -88,7 +89,7 @@ it("follows the effective Pai model and falls back when the saved model leaves t
   expect(rows()[0].textContent).toContain('claude-sonnet-4-6');
   draw();
   expect(rows()[0].querySelector(".model-source")).toBeNull();
-  expect(rows()[0].textContent).toContain('对话模型A · ');
+  expect(rows()[0].textContent).toContain('未设置');
 });
 
 it("shows a bolt only for supported fast mode in both device defaults",()=>{
@@ -115,8 +116,8 @@ it("distinguishes sources, filters roles and removes hidden settings before inde
   const write=vi.fn(async()=>{});
   act(()=>root.render(<DeviceModels {...props} onSave={write}/>));
   await click(rows()[0]);
-  expect(fields()).toHaveLength(4);
-  expect(fields()[0].options[2].title).toBe("Pi · Example");
+  expect(fields()).toHaveLength(3);
+  expect(fields()[0].options[2].text).toBe("Pi");
   expect(fields()[1].options).toHaveLength(3);
   pick(1,2);
   expect(fields()).toHaveLength(3);
@@ -131,10 +132,10 @@ it("distinguishes sources, filters roles and removes hidden settings before inde
   pick(0,2);
   expect(fields()[1].value).toBe("");
   pick(1,1);
-  expect(fields()).toHaveLength(3);
-  expect(fields()[2].value).toBe("standard");
+  expect(fields()).toHaveLength(2);
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(false);
   expect(document.querySelector("dialog")?.textContent).toContain("Fast mode uses quota faster");
-  pick(2,2);
+  await click(toggle());
   await click(save());
   expect(write).toHaveBeenLastCalledWith("worker",{...base,engine:"pi-agent",speed:"fast"},expect.any(AbortSignal));
 });
@@ -179,15 +180,15 @@ it("preselects the concrete default, saves only changed fields and follows the n
     </RefreshHostContext.Provider>));
   };
   draw(null,[model]);
-  expect(rows()[0].title).toBe("A · 高 · 快速");
-  expect(rows()[0].textContent).toBe("对话模型A · 高 · 快速");
+  expect(rows()[0].title).toBe("Codex · A · 高 · 快速");
+  expect(rows()[0].textContent).toBe("对话模型A高");
   expect(rows()[0].querySelector(".model-fast")).not.toBeNull();
   await click(rows()[0]);
-  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","A","高","快速"]);
+  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Codex","A","高"]);
   expect(fields()[0].textContent).not.toMatch(/跟随/);
-  expect([...fields()[3].options].slice(1).map(o=>o.text)).toEqual(["标准","快速"]);
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(true);
   expect(save().disabled).toBe(true);
-  pick(3,1);
+  await click(toggle());
   await click(save());
   const changed={...props.default_chat_model,speed:"standard"};
   expect(write).toHaveBeenCalledWith(expect.objectContaining({id:sample.bots[0].id}),"r1",changed,expect.any(AbortSignal));
@@ -202,12 +203,12 @@ it("preselects the concrete default, saves only changed fields and follows the n
   const switched={...base,model:"b",thinking:"low"};
   expect(write).toHaveBeenLastCalledWith(expect.anything(),"r1",switched,expect.any(AbortSignal));
   draw(switched,[model,options[2]]);
-  expect(rows()[0].textContent).toBe("对话模型B · 低 · 标准");
+  expect(rows()[0].textContent).toBe("对话模型B低");
   draw(changed,[options[2]],{...base,model:"b",reasoning_effort:"low",speed:"fast",inherited:true,inherited_from:"device"});
-  expect(rows()[0].title).toBe("B · 低 · 不可用");
+  expect(rows()[0].title).toBe("Codex · B · 低");
   expect(rows()[0].querySelector(".model-fast")).toBeNull();
   await click(rows()[0]);
-  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Example","B","低"]);
+  expect([...fields()].map(s=>s.selectedOptions[0].text)).toEqual(["Codex","B","低"]);
   expect(save().disabled).toBe(true);
   pick(2,1);
   expect(save().disabled).toBe(true);
@@ -258,11 +259,11 @@ it("shows concrete effective values without inheritance labels",async()=>{
     <DeviceModels {...state.nodes[0]} scope="example" lang="en" onSave={vi.fn()}/>
     <HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>
   </>));
-  expect(rows()[0].title).toBe("Unknown · Two · B · High · Fast");
-  expect(rows()[1].title).toBe("Unknown · Worker · C · Unknown · Standard");
-  expect(rows()[2].title).toBe("B · High · Fast");
+  expect(rows()[0].title).toBe("B · Fast");
+  expect(rows()[1].title).toBe("C");
+  expect(rows()[2].title).toBe("B · Fast");
   await click(rows()[0]);
-  expect(fields()[1].value).toBe("B");
+  expect(fields()[1].disabled).toBe(true);
   expect(save().disabled).toBe(true);
 });
 it("keeps provider, model and active speed distinct as the draft changes",async()=>{
@@ -274,20 +275,20 @@ it("keeps provider, model and active speed distinct as the draft changes",async(
   expect(fields()[0].dataset.mark).toBe("antigravity");
   expect(fields()[1].dataset.mark).toBe("chatgpt");
   expect(fields()[1].options[2].dataset.mark).toBe("gemini");
-  expect(fields()[0].options[2].dataset.mark).toBe("antigravity");
-  expect(document.querySelector("dialog .model-fast")).toBeNull();
-  pick(3,2);
-  expect(document.querySelector("dialog .model-fast")).not.toBeNull();
+  expect(fields()[0].options).toHaveLength(2);
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(false);
+  await click(toggle());
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(true);
   pick(1,2);
   expect(fields()[1].dataset.mark).toBe("gemini");
   expect(fields()).toHaveLength(3);
   expect(document.querySelector("dialog .model-fast")).toBeNull();
-  pick(0,2);
+  pick(1,3);
   expect(fields()[0].dataset.mark).toBe("antigravity");
-  expect(fields()[1].dataset.mark).toBeUndefined();
-  pick(1,1);
-  expect(fields()[1].dataset.mark).toBeUndefined();
-  expect(fields()[3].value).toBe("standard");
+  expect(fields()[1].selectedIndex).toBe(3);
+  expect(fields()[1].querySelectorAll("optgroup")).toHaveLength(2);
+  expect(fields()[1].options[3].value).not.toBe(fields()[1].options[1].value);
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(false);
   expect(document.querySelector("dialog .model-fast")).toBeNull();
 });
 
@@ -304,33 +305,33 @@ it("separates same-name channels and engines, reloading renamed labels without c
       {...option,...selected,engine:"pi-agent",provider_label:name,model_label:""},
     ]}/>));
   draw("飞天橙子");
-  expect(rows()[0].textContent).toBe("默认对话飞天橙子 · gpt-6.3-sol · 高 · 快速");
-  expect(rows()[0].title).toBe("Codex · 飞天橙子 · gpt-6.3-sol · 高 · 快速");
+  expect(rows()[0].textContent).toBe("默认对话gpt-6.3-sol飞天橙子");
+  expect(rows()[0].title).toBe("Codex · gpt-6.3-sol · 飞天橙子 · 快速");
   expect(rows()[0].querySelector('[data-mark="chatgpt"]')).toBeNull();
-  expect(rows()[1].title).toBe("Pi · OpenAI · gpt-6.3-astra · 高 · 标准");
+  expect(rows()[1].title).toBe("Pi · gpt-6.3-astra");
   await click(rows()[0]);
-  expect([...fields()].map(s=>s.selectedOptions[0].text).join(" · ")).toBe("飞天橙子 · gpt-6.3-sol · 高 · 快速");
-  pick(0,2);
-  expect(fields()[1].value).toBe("");
-  pick(1,1);
+  expect(fields()[0].value).toBe("codex");
+  expect(fields()[1].querySelectorAll("optgroup")).toHaveLength(2);
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(true);
+  pick(1,2);
   expect(fields()).toHaveLength(2);
   await click(save());
   expect(write).toHaveBeenCalledWith("chat",{engine:"codex",provider:"channel-8",model:selected.model},expect.any(AbortSignal));
   draw("改名渠道");
   expect(rows()[0].title).toContain("改名渠道");
   await click(rows()[0]);
-  expect(fields()[0].selectedOptions[0].text).toBe("改名渠道");
-  pick(0,4);
+  expect(fields()[1].querySelector("optgroup")?.label).toBe("改名渠道");
+  pick(0,2);
   expect(fields()[0].dataset.mark).toBe("pi");
   expect(fields()[1].value).toBe("");
   expect(save().disabled).toBe(true);
 });
 
-it("removes Agent completely on host change and preserves the managed choice on save",async()=>{
+it("switches Agent on host change and preserves the managed choice on save",async()=>{
   const write=vi.fn(async()=>{});
   const draw=(cloud:boolean)=>{
     const value={provider:"channel-7",model:"same",thinking:"high",speed:"standard",...(!cloud && {engine:"codex"})};
-    const catalog=[{...value,provider_label:"橙子",model_label:"Same",thinking_levels:["high"],speed_levels:["standard","fast"],supports_chat:true,supports_worker:true}];
+    const catalog=[{...value,agent:"pi-agent",provider_label:"橙子",model_label:"Same",thinking_levels:["high"],speed_levels:["standard","fast"],supports_chat:true,supports_worker:true}];
     act(()=>root.render(<DeviceModels {...props} scope="same-route" device_type={cloud?"cloud":"desktop"} managed_models={cloud}
       capabilities={{...decodeHosts(http.complete.body).nodes[0].capabilities,configure_chat:true,configure_agents:!cloud}}
       default_chat_model={value} default_worker_model={value} model_catalog={catalog} onSave={write}/>));
@@ -340,16 +341,16 @@ it("removes Agent completely on host change and preserves the managed choice on 
   draw(true);
   expect(document.querySelector("dialog")).toBeNull();
   for(const row of rows()) {
-    expect(row.querySelector(".service-mark")).toBeNull();
-    expect(row.title).toBe("橙子 · Same · High · Standard");
+    expect(row.querySelector(".service-mark")).not.toBeNull();
+    expect(row.title).toBe("Pi · Same");
     expect(row.getAttribute("aria-label")).toContain(row.title);
   }
   await click(rows()[1]);
-  expect(fields()).toHaveLength(4);
-  expect(fields()[0].querySelector("[data-mark]")).toBeNull();
-  expect(fields()[0].dataset.mark).toBeUndefined();
-  expect(document.body.innerHTML).not.toMatch(/codex|agent|智能体/i);
-  pick(3,2);
+  expect(fields()).toHaveLength(3);
+  expect(fields()[0].value).toBe("pi-agent");
+  expect(fields()[0].dataset.mark).toBe("pi");
+  expect(toggle().getAttribute("aria-checked")==="true").toBe(false);
+  await click(toggle());
   await click(save());
   expect(write).toHaveBeenCalledWith("worker",{provider:"channel-7",model:"same",thinking:"high",speed:"fast"},expect.any(AbortSignal));
 });
@@ -358,7 +359,7 @@ it.each(["","channel-7"])("falls back to the stable channel ID for a missing lab
   const value={...base,provider:"channel-7"};
   act(()=>root.render(<DeviceModels {...props} model_catalog={[{...option,...value,provider_label,speed_levels:[]}]}
     default_chat_model={value}/>));
-  expect(rows()[0].title).toBe("Codex · channel-7 · A · Unknown · Standard");
+  expect(rows()[0].title).toBe("Codex · A");
 });
 
 it("accepts missing display labels without inferring a provider name or changing identity",()=>{
@@ -366,7 +367,7 @@ it("accepts missing display labels without inferring a provider name or changing
   const value={...base,provider:"internal-route-9"};
   const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[{...option,...value,provider_label:undefined,model_label:undefined}]}]});
   act(()=>root.render(<DeviceModels {...props} model_catalog={state.nodes[0].model_catalog} default_chat_model={value}/>));
-  expect(rows()[0].title).toBe("Codex · internal-route-9 · a · Unknown · Standard");
+  expect(rows()[0].title).toBe("Codex · a");
   expect(state.nodes[0].model_catalog?.[0].provider).toBe(value.provider);
 });
 
@@ -381,18 +382,18 @@ it("offers identical OpenAI channels in parallel and reads the exact engine back
   await click(rows()[0]);
   const channels=[...fields()[0].options].slice(1);
   expect(channels.map(o=>[o.text,o.dataset.mark,o.getAttribute("aria-label")])).toEqual([
-    ["OpenAI","codex","Codex · OpenAI"],["OpenAI","pi","Pi · OpenAI"]]);
+    ["Codex","codex",null],["Pi","pi",null]]);
   expect(channels[0].value).not.toBe(channels[1].value);
   pick(0,2);
   expect(fields()).toHaveLength(2);
   expect(fields()[1].value).toBe("");
-  pick(1,1); pick(2,1); pick(3,1);
+  pick(1,1); pick(2,1);
   await click(save());
   expect(write).toHaveBeenCalledWith("chat",{...value,engine:"pi-agent"},expect.any(AbortSignal));
   draw("pi-agent");
   expect(rows()[0].querySelector(".service-mark")?.getAttribute("data-mark")).toBe("pi");
-  expect(rows()[0].textContent).toBe("Default chatOpenAI · GPT-4o · High · Standard");
-  expect(rows()[0].getAttribute("aria-label")).toContain("Pi · OpenAI");
+  expect(rows()[0].textContent).toBe("Default chatGPT-4oHigh");
+  expect(rows()[0].getAttribute("aria-label")).toContain("Pi · GPT-4o");
   await click(rows()[0]);
   expect(fields()[0].selectedIndex).toBe(2);
 });
@@ -403,7 +404,7 @@ it("prefers effective labels even when the catalog no longer lists that model",(
   const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[],effective_chat_model}],
     bots:[{...sample.bots[0],effective_chat_model}]});
   act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>));
-  expect(rows()[0].title).toBe("New title · High · Fast");
+  expect(rows()[0].title).toBe("Codex · New title · Fast");
 });
 
 it("closes registration on either capability loss, allows only custom renames and keeps errors local",async()=>{
@@ -429,6 +430,8 @@ it("closes registration on either capability loss, allows only custom renames an
   await click(add());
   expect(fields()[0].textContent).not.toContain("OpenAI");
   pick(0,1);
+  expect(fields()[0].value).toBe("codex");
+  expect(fields()[1].selectedOptions[0].text).toBe("New channel");
   const input=(name:string,value:string)=>act(()=>{
     const el=document.querySelector<HTMLInputElement>('dialog input[name="'+name+'"]')!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(el,value);
@@ -454,7 +457,7 @@ it("closes registration on either capability loss, allows only custom renames an
   expect(document.querySelector('dialog [role="alert"]')).toBeNull();
   expect(save().disabled).toBe(true);
   await act(async()=>finish());
-  expect(document.querySelector("dialog .model-value")?.textContent).toBe("New · Verified · Off · Standard");
+  expect(document.querySelector("dialog .model-value")?.textContent).toBe("Verified");
   expect(patch).not.toHaveBeenCalled();
 });
 
@@ -463,13 +466,13 @@ it("uses permission keys and labels from the selected execution adapter only",as
   const write=vi.fn();
   act(()=>root.render(<DeviceModels {...props} model_catalog={[{...option,permissions}]} default_worker_model={props.default_chat_model} onSave={write}/>));
   await click(rows()[1]);
-  expect(fields()[4].value).toBe("native_a");
-  expect(fields()[4].options[1].text).toBe("Fixture B");
-  pick(4,1);
+  expect(fields()[3].value).toBe("native_a");
+  expect(fields()[3].options[1].text).toBe("Fixture B");
+  pick(3,1);
   await click(save());
   expect(JSON.stringify(write.mock.calls)).toContain("native_b");
   await click(rows()[0]);
-  expect(fields()).toHaveLength(4);
+  expect(fields()).toHaveLength(3);
 });
 
 it("separates physical chat and worker permissions",async()=>{
@@ -510,11 +513,11 @@ it("keeps authoritative inherited labels even when a retired chat override and a
   const active={...base,model:"new",provider_label:"Updated",model_label:"Current",thinking:"high",speed:"fast",inherited:true};
   const render=(effective?:typeof active)=>{
     const state=decodeHosts({...sample,nodes:[{...sample.nodes[0],model_catalog:[],default_chat_model:base,effective_chat_model:effective}],
-      bots:[{...sample.bots[0],chat_model:base}]});
+      bots:[{...sample.bots[0],chat_model:null}]});
     act(()=>root.render(<HostModels node={state.nodes[0]} bot={state.bots[0]} lang="en"/>));
   };
   render(active);
-  expect(rows()[0].title).toBe("Current · High · Fast");
+  expect(rows()[0].title).toBe("Codex · Current · Fast");
   render();
   expect(rows()[0].title).toBe("No models available");
 });
@@ -539,4 +542,28 @@ it.each([0,1])("keeps editor %i stable during an early revision echo",async inde
   draw("external");
   expect(document.querySelector("dialog")?.textContent).toContain("Settings changed");
   expect(save().disabled).toBe(true);
+});
+
+it("unified groups identical models by stable source and saves the selected source",async()=>{
+  const write=vi.fn().mockResolvedValue(undefined);
+  const other={...option,provider:"two",provider_label:"Second",thinking:"low",speed_levels:[]};
+  act(()=>root.render(<DeviceModels {...props} model_catalog={[option,other]} onSave={write}/>));
+  expect(rows()[0].textContent).toContain("Example");
+  await click(rows()[0]);
+  expect(fields()[0].options[1].text).toBe("Codex");
+  expect(fields()[1].querySelectorAll("optgroup")).toHaveLength(2);
+  pick(1,2);
+  expect(document.querySelector('[role=switch]')).toBeNull();
+  await click(save());
+  expect(write.mock.calls[0][1]).toEqual({...base,provider:"two",thinking:"low"});
+});
+it("unified managed agent, single source and safe chat controls",async()=>{
+  const managed={...option,engine:undefined,agent:"pi-agent",thinking:"high",permissions:[{key:"x",label:"X",label_en:"X"}]};
+  act(()=>root.render(<DeviceModels {...props} device_type="cloud" managed_models model_catalog={[managed]}
+    default_chat_model={{...base,engine:undefined,thinking:"high",speed:"standard"}}/>));
+  expect(rows()[0].getAttribute("aria-label")).toBe("Default chat: Pi · A");
+  await click(rows()[0]);
+  expect(fields()[1].querySelector("optgroup")).toBeNull();
+  expect(document.querySelector("dialog")!.textContent).not.toContain("Permissions");
+  expect(document.querySelector('[role=switch]')).toBeTruthy();
 });

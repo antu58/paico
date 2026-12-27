@@ -9,7 +9,10 @@
 .host-profile .model-row { font-size:14px; }
 .model-value .service-mark, .model-value svg { display:inline-block; width:16px; height:16px; margin-right:4px; vertical-align:-3px; }
 .model-value .model-name { color:var(--text); }
-.model-levels { display:inline-block; max-width:100%; }
+.model-value small { display:inline-block; max-width:100%; overflow-wrap:anywhere; }
+.model-value small, .model-value .model-fast { margin-inline-start:6px; }
+.model-speed { display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px; margin-block:14px; }
+.model-speed small { grid-column:1/-1; color:var(--muted); }
 @container (max-width: 32rem) {
   .model-row:has(.model-value) { grid-template-columns:minmax(0,1fr) auto; }
   .model-row > .model-value { grid-column:1; text-align:start; line-height:1.55; }
@@ -23,16 +26,6 @@
 .model-fields p { color:var(--muted); }
 .level-field { display:block; position:relative; margin-top:5px; }
 .level-field select { margin-top:0; }
-.level-field .model-fast { position:absolute; left:12px; top:50%; transform:translateY(-50%); pointer-events:none; }
-.level-field .model-fast + select { padding-left:36px; }
-.model-fixed { display:flex; justify-content:space-between; gap:10px; margin-block:12px; }
-.model-fixed span { color:var(--muted); }
 .model-register { min-height:44px; }
 .registration-levels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10em),1fr)); gap:0 12px; }
 .registration-levels > * { min-width:0; }
-@supports (appearance:base-select) {
-  .level-field option[value="fast"]::before {
-    content:""; width:14px; height:14px; background:#ffbf00;
-    clip-path:polygon(59% 3%,5% 60%,44% 60%,37% 97%,95% 39%,55% 39%);
-  }
-}

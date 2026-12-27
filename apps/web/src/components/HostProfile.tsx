@@ -2,7 +2,7 @@ import {createContext,useContext,useEffect,useRef,useState} from "react";
 import {ChevronRight} from "lucide-react";
 import "./pai-host.css";
 import {api} from "../api";
-import {isThinkingLevel,supportedLevels,thinkingLabel} from "../api/agentModels";
+import {supportedLevels,thinkingLabel} from "../api/agentModels";
 import {choices,validHostChoice,type HostNode,type ChatChoice} from "../api/hostCommands";
 import type {HostSnapshot} from "../api/hostSnapshot";
 import type {Lang} from "../preferences";
@@ -73,7 +73,7 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   const label=(key:string)=>node.agents.find(a=>a.engine===key)?.name || key;
   const effective=bot.effective_chat;
   const currentModel=engines.find(e=>e.engine===effective?.engine)?.models.find(m=>m.id===effective?.model);
-  const effort=effective?.thinking && isThinkingLevel(effective.thinking) ? thinkingLabel(effective.thinking,lang) : "";
+
   const levels=supportedLevels(model);
   const firstField=useRef<HTMLSelectElement>(null);
   useEffect(()=>{if(open)firstField.current?.focus();},[open]);
@@ -84,14 +84,15 @@ function HostChoice({bot,node,lang,pending}:{bot:Pai;node:HostNode;lang:Lang;pen
   const valid=revision.current===node.host_revision && draft && validHostChoice(engines,draft) && (draft.engine!==initial?.engine || draft.model!==initial.model || draft.thinking!==initial.thinking);
   if(!engines.length)return null;
   const value=bot.effective_chat_model;
-  const parts=value && modelParts(value,lang,true,undefined,value);
-  const legacy=effective ? [zh?"未知":"Unknown",
-    currentModel?.name || effective.model || (zh?"未知":"Unknown"),effort || (zh?"未知":"Unknown"),zh?"标准":"Standard"].join(" · ") : zh?"重新选择":"Choose again";
-  const summary=parts ? Object.values(parts).join(" · ") : effective ? label(effective.engine)+" · "+legacy : legacy;
+  const catalog=node.model_catalog?.filter(m=>m.supports_chat) ?? [];
+  const item=catalog.find(m=>m.engine===value?.engine && m.provider===value?.provider && m.model===value?.model);
+  const parts=value && modelParts(value,lang,item,value,catalog);
+  const legacy=effective ? currentModel?.name || effective.model || (zh?"未知":"Unknown") : zh?"重新选择":"Choose again";
+  const summary=parts ? Object.values(parts).filter(Boolean).join(" · ") : effective ? label(effective.engine)+" · "+legacy : legacy;
   return <>
     <button className="host-choice model-row" title={summary} aria-label={title+": "+summary} onClick={()=>{revision.current=node.host_revision;select(initial);fail(false);show(true);}}>
       <span>{title}</span>
-      {value && parts ? <ModelValue value={value} parts={parts}/> : <span className="model-value">{effective && <ServiceMark engine={effective.engine}/>}{legacy}</span>}
+      {value && parts ? <ModelValue value={value} parts={parts} item={item}/> : <span className="model-value">{effective && <ServiceMark engine={effective.engine}/>}{legacy}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
     {open && <Modal title={title} close={()=>show(false)} closeLabel={zh?"关闭":"Close"} dismissible={!busy}

@@ -20,7 +20,7 @@ class ModelPickerTest {
         assertEquals(blank, row.readback(blank))
         assertEquals(choice, row.readback(choice))
         assertEquals(choice, row.copy(thinking = "high", speed = "fast").readback(blank))
-        assertEquals("Vendor · Model · Off · Standard", row.readback(blank)
+        assertEquals("Model", row.readback(blank)
             .presentation(listOf(row.copy(thinking_levels = emptyList(), speed_levels = emptyList())), true, "desktop").text)
     }
 
@@ -84,31 +84,31 @@ class ModelPickerTest {
         val fast = choice.copy(model = sol.model)
         val standard = ModelSelection("openai", astra.model, "high", "standard", "pi-agent")
         val desktop = fast.presentation(entries, false, "desktop")
-        assertEquals("飞天橙子 · gpt-6.3-sol · 高 · 快速", desktop.text)
+        assertEquals("gpt-6.3-sol · 飞天橙子 · 高 · 快速", desktop.text)
         assertEquals("Codex · " + desktop.text, desktop.spoken)
         assertEquals(R.drawable.ic_codex, desktop.icon)
         assertTrue(desktop.fast)
         val server = standard.presentation(entries, false, "server")
-        assertEquals("OpenAI · gpt-6.3-astra · 高 · 标准", server.text)
+        assertEquals("gpt-6.3-astra · 高", server.text)
         assertEquals("Pi · " + server.text, server.spoken)
         assertEquals(R.drawable.ic_pi, server.icon)
         assertFalse(server.fast)
         val cloud = standard.presentation(entries, true, "cloud")
-        assertEquals("OpenAI · gpt-6.3-astra · High · Standard", cloud.text)
-        assertNull(cloud.icon)
-        assertEquals(cloud.text, cloud.spoken)
-        assertEquals("org · gpt-6.3-sol · High · Fast", fast.presentation(listOf(sameName), true, "desktop").text)
+        assertEquals("gpt-6.3-astra · High", cloud.text)
+        assertEquals(R.drawable.ic_pi, cloud.icon)
+        assertEquals("Pi · " + cloud.text, cloud.spoken)
+        assertEquals("gpt-6.3-sol · Fast", fast.presentation(listOf(sameName), true, "desktop").text)
         for (label in listOf("", " ", "org", " org ")) {
             val noLabel = sol.copy(provider_label = label, model_label = "Name", thinking_levels = emptyList(), speed_levels = emptyList())
             val summary = fast.presentation(listOf(noLabel), true, "desktop")
-            assertEquals("org · Name · Off · Unavailable", summary.text)
+            assertEquals("Name", summary.text)
             assertFalse(summary.fast)
         }
-        assertEquals("新名字 · gpt-6.3-sol · 未知 · 标准", fast.copy(engine = null, thinking = null, speed = null)
+        assertEquals("gpt-6.3-sol", fast.copy(engine = null, thinking = null, speed = null)
             .presentation(listOf(sol.copy(provider_label = "新名字", engine = null)), false, "cloud").text)
         val unavailable = fast.presentation(listOf(sol.copy(speed_levels = listOf("standard"))), true, "desktop")
         assertFalse(unavailable.fast)
-        assertEquals("飞天橙子 · gpt-6.3-sol · High · Unavailable", unavailable.text)
+        assertEquals("gpt-6.3-sol · High", unavailable.text)
     }
 
     @Test fun effectiveWithoutCatalog() {
@@ -116,19 +116,19 @@ class ModelPickerTest {
         val old = choice.copy(model = "retired")
         for (catalog in listOf(null, emptyList(), listOf(option.copy(model = "different")))) {
             assertEquals(live, catalog.currentModel(old, live, null, old))
-            assertEquals(live, catalog.currentModel(old, null, live, old))
+            assertNull(catalog.currentModel(old, null, live, old))
             assertNull(catalog.currentModel(old, null, null, old))
-            assertEquals("Effective · Running · High · Fast",
+            assertEquals("Running · Fast",
                 live.value.presentation(catalog.orEmpty(), true, "desktop", live).text)
         }
         val entries = listOf(option)
-        assertEquals(choice, entries.currentModel(old, null, null, choice)?.value)
+        assertNull(entries.currentModel(old, null, null, choice))
         assertEquals(live, entries.currentModel(null, null, live, choice))
         assertNull(entries.currentModel(choice.copy(speed = "removed"), null, null, null))
     }
 
     @Test fun modelRoutes() {
-        val cloud = option.copy(engine = null)
+        val cloud = option.copy(engine = null, agent = "pi-agent")
         assertEquals(listOf(cloud), listOf(cloud).forUse(false, "cloud"))
         assertTrue(listOf(option).forUse(false, "cloud").isEmpty())
         assertTrue(listOf(cloud, cloud.copy(supports_chat = false)).forUse(false, "cloud").isEmpty())
@@ -149,12 +149,12 @@ class ModelPickerTest {
         device.add("effective_chat_model", row)
         fun read() = data.hostSnapshot(null, true, false).nodes.values.single().effectiveChatModel!!
         val shown = read()
-        assertEquals("新名称 · 新模型 · 高 · 快速", shown.value.presentation(listOf(option), false, "desktop", shown).text)
+        assertEquals("新模型 · 高 · 快速", shown.value.presentation(listOf(option), false, "desktop", shown).text)
         row.remove("thinking")
         assertEquals("low", read().value.thinking)
         row.remove("reasoning_effort")
         assertEquals("low", read().value.thinking)
-        assertEquals("Vendor · Model · High · Fast", choice.presentation(listOf(option), true, "desktop",
+        assertEquals("Model · High · Fast", choice.presentation(listOf(option), true, "desktop",
             shown.copy(value = choice.copy(engine = "pi-agent"))).text)
     }
 
@@ -179,7 +179,7 @@ class ModelPickerTest {
         assertEquals("快\u2060速", row.displaySpeed)
         val standard = row.copy(speed = "标准", fast = false)
         assertEquals("标\u2060准", standard.displaySpeed)
-        assertEquals("Codex · Vendor · Model · 高 · 标准", standard.spoken)
+        assertEquals("Codex · Model · 高", standard.spoken)
         assertEquals("Standard", standard.copy(speed = "Standard").displaySpeed)
     }
 

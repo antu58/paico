@@ -116,9 +116,9 @@ func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string
 		return
 	}
 	// Uninstall is asynchronous. Keep the default through RPC rejection or
-	// failure, and clear it only when a new probe confirms removal.
+	// failure. Only clear legacy engine-only defaults on confirmed removal.
 	for _, probe := range h.Probes {
-		if probe.Engine == h.DefaultWorkerEngine && probe.Managed && !probe.Found && probe.Status == "not_installed" && probe.Progress == nil {
+		if h.DefaultWorkerModel == nil && probe.Engine == h.DefaultWorkerEngine && probe.Managed && !probe.Found && probe.Status == "not_installed" && probe.Progress == nil {
 			exec(ctx, t, "UPDATE agent_nodes SET default_worker_engine=NULL,default_worker_model=NULL WHERE user_id=$1 AND id=$2 AND default_worker_engine=$3", p.UserID, node, probe.Engine)
 			break
 		}
@@ -278,16 +278,10 @@ func (h *hostSnapshot) choose(c hostChat) (hostChat, string) {
 }
 func (h *hostSnapshot) effective(c hostChat) (hostChat, string) {
 	selected, s := h.choose(c)
-	if s == "model_unavailable" && c.Provider != "" {
-		neutral := c.ModelSelection
-		// Only fall back when the model itself is gone. An unsupported
-		// setting on a present model must not activate a faster default.
-		neutral.Thinking, neutral.Speed = "", "standard"
-		if h.ManagedModels || h.supports(neutral, true) {
-			return selected, s
-		}
+	if c.Provider != "" {
+		return selected, s
 	}
-	if s != "ready" && (c.Engine != "" || c.Provider != "") && h.DefaultChatModel != nil {
+	if s != "ready" && c.Engine != "" && h.DefaultChatModel != nil {
 		return h.choose(hostChat{})
 	}
 	return selected, s

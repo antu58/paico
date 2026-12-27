@@ -115,7 +115,7 @@ async function audit({ page, open, shot }, platform, theme) {
   async function compact() {
     await add.waitFor();
     assert(await add.isEnabled());
-    assert.equal(await add.innerText(),t("添加","Add"));
+    assert.equal(await add.innerText(),"");
     assert.equal(await add.locator("svg").count(),1);
     assert.equal(await section.getByRole("button").count(),2);
     assert.equal(await section.locator(":scope > :not(.section-heading)").count(),0);

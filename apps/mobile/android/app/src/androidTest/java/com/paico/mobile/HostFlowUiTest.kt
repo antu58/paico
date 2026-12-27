@@ -1160,7 +1160,7 @@ class HostFlowUiTest {
         compose.openChatMemberDetails("Details")
         text("Device").assertIsDisplayed()
         tag("host-memory").assertHasNoClickAction()
-        tag("host-chat").assertContentDescriptionEquals("Orbit 1 · High · Fast")
+        tag("host-chat").assertContentDescriptionEquals("Orbit 1 · Fast")
         shot("effective-model")
         fun delete() {
             tag("member-more").performClick()
@@ -1244,16 +1244,15 @@ class HostFlowUiTest {
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun verify(en: Boolean) {
             val phase = if (en) "fallback-en" else "initial-zh"
-            tag("host-chat").performScrollTo().assertContentDescriptionEquals("${initial.model} · " +
-                if (en) "Medium · Standard" else "中 · 标准")
+            tag("host-chat").performScrollTo().assertContentDescriptionEquals("Codex · ${initial.model} · " +
+                if (en) "Medium" else "中")
             shot("model-info-$phase")
             tag("host-chat").performClick()
             tag("model-inherit").assertDoesNotExist()
-            tag("model-agent").assertDoesNotExist()
-            tag("model-provider").assertTextContains("OpenAI").assertContentDescriptionEquals("Codex")
+            tag("model-agent").assertTextContains("Codex").assertContentDescriptionEquals("Codex")
             tag("model-name").assertTextContains(initial.model)
             tag("model-thinking").assertTextContains(if (en) "Medium" else "中")
-            tag("model-speed").assertTextContains(if (en) "Standard" else "标准")
+            tag("model-speed").assertIsOff()
             tag("model-save").assertIsNotEnabled()
             compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithText(if (en) "Fast mode uses quota faster" else "快速模式会加快用量／额度消耗").performScrollTo().assertIsDisplayed()
@@ -1261,15 +1260,13 @@ class HostFlowUiTest {
         }
         verify(false)
         tag("model-speed").performClick()
-        tag("speed-0").assertTextContains("标准")
-        tag("speed-1").assertTextContains("快速").performClick()
-        compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
+        tag("model-speed").assertIsOn()
         shot("model-picker-fast-zh")
         tag("model-save").assertIsEnabled().performClick()
         val changed = initial.copy(speed = "fast")
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.chatModel == changed }
         assertEquals(listOf(changed), writes)
-        tag("host-chat").assertContentDescriptionEquals("${initial.model} · 中 · 快速")
+        tag("host-chat").assertContentDescriptionEquals("Codex · ${initial.model} · 中 · 快速")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertIsDisplayed()
         shot("model-fast-zh")
         compose.runOnIdle {
@@ -1277,7 +1274,7 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel?.value?.speed == "standard" }
-        tag("host-chat").assertContentDescriptionEquals("${initial.model} · 中 · 标准")
+        tag("host-chat").assertContentDescriptionEquals("Codex · ${initial.model} · 中")
         compose.onNodeWithTag("model-fast", useUnmergedTree = true).assertDoesNotExist()
         shot("model-standard-zh")
         compose.runOnIdle {
@@ -1299,7 +1296,7 @@ class HostFlowUiTest {
             model.refreshHosts()
         }
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.nodes?.values?.single()?.modelCatalog?.isEmpty() == true }
-        tag("host-chat").assertContentDescriptionEquals("Running model · Medium · Standard")
+        tag("host-chat").assertContentDescriptionEquals("Codex · Running model")
         shot("model-empty-effective")
         compose.runOnIdle {
             bot.remove("effective_chat_model")
@@ -1308,7 +1305,7 @@ class HostFlowUiTest {
         compose.waitUntil(10_000) { model.hosts?.sync?.current?.bots?.get(id)?.effectiveChatModel == null }
         tag("host-chat").assertTextContains("No models available")
         tag("host-chat").performClick()
-        tag("model-provider").assertDoesNotExist()
+        tag("model-agent").assertDoesNotExist()
         tag("model-save").assertIsNotEnabled()
         assertEquals(1, writes.size)
     }

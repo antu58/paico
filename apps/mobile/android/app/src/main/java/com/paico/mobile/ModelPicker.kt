@@ -74,9 +74,10 @@ internal data class ModelOption(
     val thinking_levels: List<String>, val speed_levels: List<String>,
     val supports_chat: Boolean, val supports_worker: Boolean, val engine: String? = null,
     val thinking: String? = null, val speed: String? = null, val custom_provider: Boolean = false,
-    val permissions: List<PermissionMode> = emptyList()
+    val permissions: List<PermissionMode> = emptyList(), val agent: String? = null
 ) {
     val source get() = provider to engine
+    val agentId get() = engine ?: agent
     val brand get() = if (custom_provider) null else ModelSelection(provider, model, engine = engine).brand
     val title get() = model_label.ifBlank { model }
     val vendor get() = provider_label.trim().ifBlank { provider }
@@ -93,7 +94,7 @@ internal fun List<ModelOption>.forUse(worker: Boolean, deviceType: String): List
     val local = physical(deviceType)
     if (!local && (deviceType != "cloud" || any { it.engine != null } ||
             distinctBy { it.provider to it.model }.size != size)) return emptyList()
-    return filter { (!local || !it.engine.isNullOrBlank()) && if (worker) it.supports_worker else it.supports_chat }
+    return filter { !it.agentId.isNullOrBlank() && (!local || !it.engine.isNullOrBlank()) && if (worker) it.supports_worker else it.supports_chat }
 }
 
 internal fun List<ModelOption>.option(value: ModelSelection?) =
@@ -108,7 +109,7 @@ internal fun List<ModelOption>?.currentModel(value: ModelSelection?, effective: 
         return if (available(choice.thinking, item.thinking_levels) && available(choice.speed, item.speed_levels))
             EffectiveModel(choice, null) else null
     }
-    return effective ?: known(value) ?: inherited ?: known(default)
+    return effective ?: if (value != null) known(value) else inherited ?: known(default)
 }
 
 internal fun modelSpeed(value: String?) = when (value) {
@@ -145,7 +146,7 @@ internal fun agentLabel(engine: String?) = when (engine) {
 
 internal data class ModelPresentation(val agent: String?, val icon: Int?, val title: String, val speed: String, val fast: Boolean) {
     val displaySpeed get() = if (speed.any { it in '\u4e00'..'\u9fff' }) speed.toList().joinToString("\u2060") else speed
-    val text get() = "$title · $speed"
+    val text get() = if (fast) "$title · $speed" else title
     val spoken get() = if (agent == null) text else "$agent · $text"
 }
 
@@ -157,17 +158,17 @@ internal fun levelText(value: String?, levels: List<String>?, fallback: String, 
 }
 
 internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean, deviceType: String,
-                                         effective: EffectiveModel? = null, legacy: ModelCapability? = null,
-                                         showSource: Boolean = true): ModelPresentation {
+                                         effective: EffectiveModel? = null, legacy: ModelCapability? = null): ModelPresentation {
     val item = options.option(this)
     val labels = effective?.takeIf { it.value.source == source && it.value.model == model }
     val vendor = labels?.providerLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.vendor ?: provider.ifBlank { if (en) "Unknown" else "未知" }
     val title = labels?.modelLabel?.trim()?.takeIf { it.isNotEmpty() } ?: item?.title ?: legacy?.name?.ifBlank { model } ?: model
-    val agent = engine.takeIf { showSource && physical(deviceType) }
+    val agent = item?.agentId ?: engine
+    val ambiguous = options.any { it.agentId == agent && it.provider != provider && it.title == title }
     val effort = levelText(thinking, item?.thinking_levels ?: legacy?.supported_thinking_levels, "off", en)
     val speeds = if (legacy != null) emptyList() else item?.speed_levels
     return ModelPresentation(agentLabel(agent), agent?.let(::engineMark),
-        if (showSource) "$vendor · $title · $effort" else "$title · $effort",
+        listOfNotNull(title, vendor.takeIf { ambiguous }, effort.takeIf { thinking != item?.thinking && item?.thinking_levels?.contains(thinking) == true }).joinToString(" · "),
         levelText(speed ?: "standard", speeds, "standard", en), showsFastIcon(speeds))
 }
 
@@ -182,9 +183,7 @@ internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallb
             val description = buildAnnotatedString {
                 if (value.icon != null) { appendInlineContent("agent"); append("\u00a0") }
                 append(value.title.replace(" · ", "\u00a0· "))
-                append("\u00a0· ")
-                if (value.fast) { appendInlineContent("bolt"); append("\u00a0") }
-                append(value.displaySpeed)
+                if (value.fast) { append("\u00a0"); appendInlineContent("bolt") }
             }
             val slot = Placeholder(1.1.em, 1.1.em, PlaceholderVerticalAlign.TextCenter)
             Text(description, Modifier.clearAndSetSemantics { contentDescription = value.spoken },
@@ -312,7 +311,7 @@ private fun ModelRow(
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved, showSource = !pai), fallback)
+        ModelValue(title, resolved?.value?.presentation(options, en, deviceType, resolved), fallback)
     }
     if (!open) return
     val original = remember { initial }
@@ -323,9 +322,13 @@ private fun ModelRow(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
+    var agent by remember { mutableStateOf(item?.agentId) }
     val selected = draft
     val active = options.option(selected)
-    val valid = selected != null && active?.accepts(selected) == true
+    val valid = selected != null && active?.accepts(selected) == true &&
+        (if (!worker) selected.permission == null else
+            selected.permission != null || original?.permission == null &&
+            (active.permissions.isEmpty() || original?.engine == selected.engine && active.permissions.any { it.default }))
     val blocked = when {
         busy -> null
         loading -> if (catalog == null) t("正在加载…", "Loading…") else null
@@ -349,31 +352,27 @@ private fun ModelRow(
             Text(title, color = linear.ink, style = MaterialTheme.typography.titleLarge)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 if (options.isNotEmpty() || selected != null) {
-                    val local = physical(deviceType)
-                    val providers = options.distinctBy { it.source }
-                    val models = options.filter { it.source == selected?.source }
-                    val currentLabels = resolved?.takeIf { it.value.source == selected?.source && it.value.model == selected.model }
-                    ModelField(if (local) t("渠道", "Channel") else t("供应商", "Provider"), "provider",
-                        selected?.source, providers.map { it.source }, currentLabels?.providerLabel ?: selected?.provider, !busy, { key ->
-                            if (selected?.source == key && selected.model.isNotEmpty())
-                                currentLabels?.providerLabel?.takeIf { it.isNotBlank() } ?: active?.vendor ?: selected.provider
-                            else providers.first { it.source == key }.vendor
-                        }, mark = { if (local) it.second?.let(::engineMark) else null },
-                        description = { if (local) agentLabel(it.second) else null }) {
-                        if (it != selected?.source) draft = ModelSelection(it.first, "", engine = it.second)
+                    val agents = options.mapNotNull { it.agentId }.distinct()
+                    val groups = options.filter { it.agentId == agent }.groupBy { it.provider }
+                    ModelField(t("智能体", "Agent"), "agent", agent, agents, null, !busy,
+                        { agentLabel(it) ?: it }, mark = { engineMark(it) }) {
+                        if (it != agent) { agent = it; draft = null }
                     }
-                    ModelField(t("模型", "Model"), "name", selected?.model, models.map { it.model },
-                        currentLabels?.modelLabel ?: selected?.model, !busy, { id ->
-                            currentLabels?.modelLabel?.takeIf { it.isNotBlank() && id == selected?.model } ?: models.first { it.model == id }.title
-                        },
-                        mark = { id -> models.find { it.model == id }?.brand }) {
-                        if (it != selected?.model) draft = selected?.copy(model = it, thinking = null, speed = models.first { row -> row.model == it }.initialSpeed())
+                    ModelField(t("模型", "Model"), "name", active, groups.values.flatten(),
+                        selected?.model, !busy, { it.title }, mark = { it.brand },
+                        group = { if (groups.size > 1 && groups[it.provider]?.first() == it) it.vendor else null }) { row ->
+                        if (row != active) {
+                            val previous = selected ?: original
+                            draft = ModelSelection(row.provider, row.model, engine = row.engine,
+                                thinking = row.thinking?.takeIf { it in row.thinking_levels }, speed = row.initialSpeed(),
+                                permission = previous?.permission?.takeIf { key -> worker && previous.engine == row.engine && row.permissions.any { it.key == key } })
+                        }
                     }
                     if (active != null && selected != null) {
                         ModelLevels(en, active, selected, !busy) { draft = it }
-                        if (worker && deviceType != "cloud" && active.permissions.isNotEmpty()) {
+                        if (worker && active.permissions.isNotEmpty()) {
                             val modes = active.permissions
-                            val key = selected.permission ?: modes.find { it.default }?.key
+                            val key = selected.permission ?: modes.find { it.default && original?.engine == selected.engine && original?.permission == null }?.key
                             ModelField(t("权限", "Permissions"), "permission", modes.find { it.key == key }, modes,
                                 t("不可用", "Unavailable"), !busy, { t(it.label, it.labelEn) }) {
                                 draft = selected.copy(permission = it.key)
@@ -419,20 +418,14 @@ private fun ModelRow(
 
 @Composable
 internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelection, enabled: Boolean, change: (ModelSelection) -> Unit) {
-    ModelField(if (en) "Thinking" else "思考强度", "thinking", selected.thinking, active.thinking_levels,
+    if (active.thinking_levels.isNotEmpty()) ModelField(if (en) "Thinking" else "思考强度", "thinking", selected.thinking, active.thinking_levels,
         levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { levelLabel(it, en) }) {
         change(selected.copy(thinking = it))
     }
-    if (active.speed_levels.isEmpty() && selected.speed != null) {
-        LinearTextButton({ change(selected.copy(speed = null)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
-            Text(if (en) "Use standard speed" else "改用标准")
-        }
-        return
-    }
-    ModelField(if (en) "Speed" else "速度", "speed", selected.speed, active.speed_levels,
-        levelText(selected.speed, active.speed_levels, "standard", en), enabled, { levelLabel(it, en) },
-        fast = selected.showsFastIcon(active.speed_levels)) {
-        change(selected.copy(speed = it))
+    if ("fast" in active.speed_levels) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (en) "Fast mode" else "快速模式", Modifier.weight(1f))
+        Switch(selected.speed == "fast", { change(selected.copy(speed = if (it) "fast" else "standard")) },
+            Modifier.testTag("model-speed"), enabled = enabled)
     }
     if ("fast" in active.speed_levels) Text(if (en) "Fast mode uses quota faster" else "快速模式会加快用量／额度消耗",
         style = MaterialTheme.typography.bodySmall)
@@ -442,7 +435,7 @@ internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelect
 internal fun <T> ModelField(
     label: String, tag: String, value: T?, options: List<T>, fallback: String?, enabled: Boolean,
     display: (T) -> String, mark: (T) -> Int? = { null },
-    description: (T) -> String? = { null }, fast: Boolean = false, change: (T) -> Unit
+    description: (T) -> String? = { null }, fast: Boolean = false, group: (T) -> String? = { null }, change: (T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it == value }?.let(display)
@@ -468,6 +461,7 @@ internal fun <T> ModelField(
         }
         if (options.isNotEmpty()) LinearDropdownMenu(expanded && enabled, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
             options.forEachIndexed { index, option ->
+                group(option)?.let { Text(it, Modifier.padding(12.dp), color = linear.secondary) }
                 LinearDropdownItem(display(option), { expanded = false; change(option) }, Modifier.testTag("$tag-$index").agent(option),
                     selected = option == value,
                     leadingIcon = if (fast && option == value) ({ FastIcon() }) else mark(option)?.let { { ServiceIcon(it) } })

@@ -73,8 +73,8 @@
 - [自动] `apps/desktop/test/runner-config-ipc.test.cjs` 通过真实预加载和主进程验证三项 ID 及 NOT_LOCAL、NOT_FOUND、FILE_CHANGED、ACCESS_REVOKED、NODE_OFFLINE、INTERRUPTED 六种失败，失败不定位、不下载。
 - [人工必核] 接入桌面定位桥接后，用隔离工作目录的原件点击「在文件夹中打开」，确认只定位该原件，移动或撤权后给出准确提示且不产生副本。
 - [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 验证供应商和模型按各自来源识别，切换后旧图标和速度状态清除，未知或自定义来源不冒用品牌。
-- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models` 在 Chrome 和 Electron 逐图核对中英深浅、宽窄屏与大字长名。实体首级直接选渠道，派派信息摘要只显示模型、思考强度、速度，保留箭头，窄屏可换行且后两项完整，仅快速在同一行亮实心黄闪电，实体渠道与模型保留原色，速度及标准、快速文字完整，保存重开、继承回退与不支持时状态正确。
-- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models --managed` 在 Chrome 与 Electron 核对托管普通用户从继承到覆盖、重开与回退；手机从对话列表打开主会话再进派派详情。派派摘要只展示模型、思考强度、速度，选择器保留供应商，检查菜单、标题、读屏和提交均无 Agent，不能出现多余占位。
+- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models` 在 Chrome 和 Electron 逐图核对中英深浅、宽窄屏与大字长名。首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
+- [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --models --managed` 在 Chrome 与 Electron 核对托管普通用户从继承到覆盖、重开与回退；手机从对话列表打开主会话再进派派详情。首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 
 - [自动] `hostSnapshot.test.ts` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
 - [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。

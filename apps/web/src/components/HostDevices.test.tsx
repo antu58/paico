@@ -123,7 +123,7 @@ it("keeps legacy chat settings editable when only effective model metadata arriv
   const bot={...http.complete.body.bots[0],effective_chat_model:{provider:"Studio",model:"Helper",inherited:true,inherited_from:"device"}};
   publish({...http.complete.body,bots:[bot]});
   act(()=>root.render(<HostProfile id={bot.id} lang="en"/>));
-  expect(button("Chat agent")?.title).toBe("Unknown · Studio · Helper · Unknown · Unknown");
+  expect(button("Chat agent")?.title).toBe("Helper");
   await click("Chat agent");
   expect(document.querySelector("select")).not.toBeNull();
 });
@@ -426,13 +426,14 @@ it("does not cover a local permission error during stream recovery",async()=>{
   expect(document.body.textContent).toContain("permission");
 });
 
-it("drops the inline Add and draft when another account opens the same device",async()=>{
+it("drops the add action and draft when another account opens the same device",async()=>{
   const {SecretError}=await import("../api/nodeSecrets");
   vi.spyOn(api.nodeSecrets!,"list").mockResolvedValueOnce([]).mockRejectedValueOnce(new SecretError("denied"));
   publish(http.complete.body);
   await renderDevice({});
   const add=byLabel("Add environment variable")!;
-  expect(add.textContent).toBe("Add");
+  expect(add.textContent).toBe("");
+  expect(add.querySelector("svg")).not.toBeNull();
   await act(async()=>add.click());
   const input=editorValue();
   await enter(input,"invalid-"+crypto.randomUUID());
@@ -442,7 +443,7 @@ it("drops the inline Add and draft when another account opens the same device",a
   expect(document.querySelector(".device-secrets [role=status]")?.textContent).toContain("permission");
 });
 
-it("shows the inline Add only for a confirmed empty managed space",async()=>{
+it("uses a labeled plus in a confirmed empty managed space",async()=>{
   const page=http.managed.body;
   const node={...page.nodes[0],owned:true,managed_models:true};
   const send=(node_detail=true)=>publish({...page,nodes:[node],onboarding:{...page.onboarding,extensions:{node_detail}}});
@@ -456,17 +457,17 @@ it("shows the inline Add only for a confirmed empty managed space",async()=>{
   expect(document.querySelector(".device-secrets [role=status]")?.textContent).toMatch(/Loading/);
   expect(add()).toBeNull();
   await act(async()=>finish([]));
-  expect(add()?.textContent).toBe("Add");
+  expect(add()?.textContent).toBe("");
   expect(document.querySelector(".device-secrets .section-empty")).toBeNull();
   act(()=>sync.event({type:"node.updated",resource_id:node.node_id}));
-  expect(add()?.textContent).toBe("Add");
+  expect(add()?.textContent).toBe("");
   act(()=>add()?.click());
   expect(editorValue()).toBeNull();
   send();
-  expect(add()?.textContent).toBe("Add");
+  expect(add()?.textContent).toBe("");
   act(()=>sync.connection(false,true));
   expect(add()?.disabled).toBe(false);
-  expect(add()?.textContent).toBe("Add");
+  expect(add()?.textContent).toBe("");
   act(()=>add()?.click());
   expect(editorValue()).toBeNull();
   act(()=>sync.connection(true));
@@ -662,6 +663,6 @@ it("drops a late write when the selected computer changes",async()=>{
     expect(signal?.aborted).toBe(true);
     await act(async()=>release(secret));
     expect(document.querySelector(".device-secret-row, .device-secret-dialog")).toBeNull();
-    expect(byLabel("Add environment variable")?.textContent).toBe("Add");
+    expect(byLabel("Add environment variable")?.textContent).toBe("");
   } finally { api.nodeSecrets=previous; }
 });

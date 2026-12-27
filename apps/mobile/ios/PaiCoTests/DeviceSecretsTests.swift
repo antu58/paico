@@ -63,16 +63,12 @@ import XCTest
             return method == "DELETE" ? (204, Data()) : (200, receipt)
         }
         model.update()
-        XCTAssertFalse(model.showsAddLabel)
         await model.task?.value
-        XCTAssertTrue(model.showsAddLabel)
         let hosts = try XCTUnwrap(state.hosts)
         hosts.disconnect()
-        XCTAssertTrue(model.showsAddLabel)
         XCTAssertTrue(model.showsActions)
         XCTAssertFalse(model.enabled)
         try await connect(hosts)
-        XCTAssertTrue(model.showsAddLabel)
         func submit(_ row: DeviceSecret?, _ value: String, delete: Bool = false) async {
             let target = DeviceSecrets.Edit(row: row)
             model.edit = target
@@ -85,7 +81,6 @@ import XCTest
         XCTAssertEqual(methods, ["GET"])
         await submit(nil, sample)
         let first = try XCTUnwrap(model.rows?.first)
-        XCTAssertFalse(model.showsAddLabel)
         await submit(nil, sample)
         await submit(first, "")
         await submit(first, sample)
@@ -95,7 +90,6 @@ import XCTest
         XCTAssertEqual(model.rows, [first])
         await submit(first, "", delete: true)
         XCTAssertEqual(model.rows, [])
-        XCTAssertTrue(model.showsAddLabel)
         taken = true
         await submit(nil, sample)
         XCTAssertEqual(model.failure, .duplicate)
@@ -216,7 +210,6 @@ import XCTest
             await model.task?.value
             XCTAssertEqual(model.failure, failure)
             XCTAssertNil(model.rows)
-            XCTAssertFalse(model.showsAddLabel)
             model.clear()
         }
         MockProtocol.respond = { _ in (200, full) }

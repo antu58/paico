@@ -43,7 +43,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
   const enabled = live && !!rows && !busy;
   // A progress refresh blocks new actions without flashing the idle toolbar.
   const disabled = busy || (!live && !api.hosts?.deviceDisplay);
-  const showAddLabel = !disabled && rows?.length===0 && !submission;
+
 
   function close() {
     setAction(undefined);
@@ -134,7 +134,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
       </DeviceSectionHelp>
       {rows && <button type="button" className="icon-button node-add-agent" aria-label={t("添加环境变量","Add environment variable")}
         disabled={disabled} onClick={()=>live && setAction({kind:"add"})}>
-        <Plus size={15}/>{showAddLabel && t("添加","Add")}
+        <Plus size={15}/>
       </button>}
     </div>
     {!rows && <p className="section-empty" role="status">

@@ -40,9 +40,7 @@ enum ServiceMark {
     }
 
     static let gold = Color(red: 1, green: 191 / 255, blue: 0)
-    // Native menus render their labels through UIKit, dropping SwiftUI foreground styles.
-    static let menuBolt = Image(uiImage: UIImage(systemName: "bolt.fill")?
-        .withTintColor(UIColor(gold), renderingMode: .alwaysOriginal) ?? UIImage())
+
 }
 
 private func modelSpeed(_ value: String?) -> String? {
@@ -138,6 +136,8 @@ struct PermissionMode: Decodable, Hashable {
 }
 
 struct ModelOption: Decodable, Hashable {
+    var agent: String?
+    var agentID: String? { engine ?? agent }
     var permissions: [PermissionMode]?
     let provider, provider_label, model, model_label: String
     let thinking_levels, speed_levels: [String]
@@ -148,7 +148,7 @@ struct ModelOption: Decodable, Hashable {
 
     var source: ModelSelection { ModelSelection(provider: provider, model: "", engine: engine) }
     var value: ModelSelection { ModelSelection(provider: provider, model: model, engine: engine) }
-    var initial: ModelSelection { ModelSelection(provider: provider, model: model, speed: speed_levels.isEmpty ? nil : "standard", engine: engine) }
+    var initial: ModelSelection { ModelSelection(provider: provider, model: model, thinking: thinking.flatMap { thinking_levels.contains($0) ? $0 : nil }, speed: speed_levels.isEmpty ? nil : "standard", engine: engine) }
     var brand: String? { custom_provider == true ? nil : value.brand }
     var providerName: String? {
         let label = provider_label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,9 +171,10 @@ extension ModelOption {
     init(from decoder: Decoder) throws {
         enum Key: CodingKey {
             case provider, provider_label, model, model_label, thinking_levels, speed_levels, supports_chat, supports_worker, engine
-            case custom_provider, thinking, speed, permissions
+            case custom_provider, thinking, speed, permissions, agent
         }
         let c = try decoder.container(keyedBy: Key.self)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
         permissions = try c.decodeIfPresent([PermissionMode].self, forKey: .permissions)
         custom_provider = try c.decodeIfPresent(Bool.self, forKey: .custom_provider)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
@@ -220,7 +221,7 @@ struct ModelContext: Equatable {
     let saved: BotModel?
     let effective: ModelSelection?
     var fallback: ModelSelection?
-    var showAgent = false
+    var usesLocalEngine = false
     var managedModels = false
     var labels: EffectiveModel?
 
@@ -234,14 +235,26 @@ struct ModelContext: Equatable {
         return value
     }
 
+    var ambiguous: Bool {
+        guard let current = option(initial) else { return false }
+        return options?.contains { $0.agentID == current.agentID && $0.provider != current.provider && $0.name == current.name } == true
+    }
+
     func option(_ choice: ModelSelection?) -> ModelOption? {
         guard let choice else { return nil }
         return options?.first { $0.provider == choice.provider && $0.engine == choice.engine && $0.model == choice.model }
     }
 
     func accepts(_ choice: ModelSelection?) -> Bool {
-        guard online, options != nil, showAgent || managedModels else { return false }
+        guard online, options != nil, usesLocalEngine || managedModels else { return false }
         guard let choice else { return target.canInherit && saved != nil }
+        guard let item = option(choice) else { return false }
+        if target != .worker && choice.permission != nil { return false }
+        if target == .worker && choice.permission == nil {
+            if initial?.permission != nil { return false }
+            if let modes = item.permissions, !modes.isEmpty,
+               choice.engine != initial?.engine || !modes.contains(where: { $0.default == true }) { return false }
+        }
         return saved?.selection != choice && option(choice)?.accepts(choice) == true
     }
 }
@@ -270,15 +283,15 @@ extension HostWorkspace {
         if case .selected(let value) = saved, host.device_type == "cloud", value.engine != nil { return nil }
         let options = host.model_catalog?.filter {
             !$0.provider.isEmpty && !$0.model.isEmpty && $0.engine?.isEmpty != true &&
-                (host.showModelAgent == ($0.engine != nil)) &&
+                $0.agentID?.isEmpty == false && (host.usesLocalEngine == ($0.engine != nil)) &&
                 (target == .worker ? $0.supports_worker : $0.supports_chat)
         }
         let unique = options.map { Set($0.map(\.value)).count == $0.count } == true
         var context = ModelContext(owner: account, nodeID: nodeID, revision: revision, generation: lease(nodeID),
                             target: target, epoch: epoch, online: host.online, options: unique ? options : nil, saved: saved,
-                            effective: effective?.selection, showAgent: host.showModelAgent, managedModels: host.managed_models == true)
+                            effective: effective?.selection, usesLocalEngine: host.usesLocalEngine, managedModels: host.managed_models == true)
         context.labels = effective
-        if target.canInherit && effective == nil && context.option(saved?.selection) == nil {
+        if target.canInherit && effective == nil && saved?.selection == nil {
             context.labels = host.effective_chat_model
             context.fallback = context.labels?.selection ?? (context.option(host.default_chat_model) == nil ? nil : host.default_chat_model)
         }
@@ -356,12 +369,12 @@ extension EffectiveModel {
 
     @MainActor func label(_ p: Preferences) -> String? {
         guard !provider.isEmpty, !model.isEmpty else { return nil }
-        return ModelSummary(selection, nil, p, showAgent: false, effective: self).text
+        return ModelSummary(selection, nil, p, effective: self).text
     }
 }
 
 extension HostDevice {
-    var showModelAgent: Bool { device_type == "desktop" || device_type == "server" }
+    var usesLocalEngine: Bool { device_type == "desktop" || device_type == "server" }
 }
 
 private func agentName(_ id: String) -> String {
@@ -369,17 +382,17 @@ private func agentName(_ id: String) -> String {
 }
 
 extension ModelSelection {
-    @MainActor func summary(_ option: ModelOption?, _ p: Preferences, showAgent: Bool = false, showSource: Bool = true) -> String {
-        ModelSummary(self, option, p, showAgent: showAgent, showSource: showSource).text
+    @MainActor func summary(_ option: ModelOption?, _ p: Preferences, showSource: Bool = false) -> String {
+        ModelSummary(self, option, p, showSource: showSource).text
     }
 }
 
 private struct ModelSummary {
     let agent, provider: String?
     let model, thinking, speed: String
-    var text: String { [agent, provider, model, thinking, speed].compactMap { $0 }.joined(separator: " · ") }
+    var text: String { [agent, model, provider, thinking, speed].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
 
-    @MainActor init(_ value: ModelSelection, _ option: ModelOption?, _ p: Preferences, showAgent: Bool, showSource: Bool = true, legacyTitle: String? = nil, effective: EffectiveModel? = nil) {
+    @MainActor init(_ value: ModelSelection, _ option: ModelOption?, _ p: Preferences, showSource: Bool = false, legacyTitle: String? = nil, effective: EffectiveModel? = nil) {
         let unknown = p.text("未知", "Unknown")
         func level(_ key: String?, _ choices: [String]?, _ inactive: String) -> String {
             if choices?.isEmpty == true && (inactive == "off" || key == nil || key == inactive) { return levelLabel(inactive, p) }
@@ -387,7 +400,7 @@ private struct ModelSummary {
             if choices?.contains(key) == false { return p.text("不可用", "Unavailable") }
             return levelLabel(key, p)
         }
-        agent = showSource && showAgent ? value.engine.map(agentName) ?? unknown : nil
+        agent = (option?.agentID ?? value.engine).map(agentName)
         func label(_ value: String?) -> String? {
             let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return trimmed.isEmpty ? nil : trimmed
@@ -395,8 +408,8 @@ private struct ModelSummary {
         provider = showSource ? (label(effective?.provider_label) ?? option?.providerName ?? label(value.provider) ?? unknown) : nil
         let name = label(effective?.model_label) ?? legacyTitle ?? option?.name ?? value.model
         model = name.isEmpty ? unknown : name
-        thinking = level(value.thinking, option?.thinking_levels, "off")
-        speed = level(value.speed ?? "standard", legacyTitle == nil ? option?.speed_levels : [], "standard")
+        thinking = value.thinking != option?.thinking && option?.thinking_levels.contains(value.thinking ?? "") == true ? level(value.thinking, option?.thinking_levels, "off") : ""
+        speed = value.showsFastIcon(in: option?.speed_levels) ? levelLabel("fast", p) : ""
     }
 }
 
@@ -404,24 +417,23 @@ struct CompactModelValue: View {
     @EnvironmentObject private var p: Preferences
     let value: ModelSelection?
     var option: ModelOption?
-    var showAgent = false
-    var showSource = true
+    var showSource = false
     var agentTitle: String?
     var effective: EffectiveModel?
     let fallback: String
 
     var body: some View {
         if let value {
-            let row = ModelSummary(value, option, p, showAgent: showAgent, showSource: showSource, legacyTitle: agentTitle, effective: effective)
+            let row = ModelSummary(value, option, p, showSource: showSource, legacyTitle: agentTitle, effective: effective)
             let model = Text(row.model).foregroundStyle(SkiffTheme.ink)
             let bolt = value.showsFastIcon(in: option?.speed_levels) ?
                 Text("\(Image(systemName: "bolt.fill")) ").font(.footnote).foregroundStyle(ServiceMark.gold) : Text("")
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                if row.agent != nil, let engine = value.engine {
+                if let engine = option?.agentID ?? value.engine {
                     ServiceMark.agent(engine).resizable().scaledToFit().frame(width: 16, height: 16)
                         .alignmentGuide(.firstTextBaseline) { $0.height - 3 }
                 }
-                Text("\(row.provider.map { $0 + " · " } ?? "")\(model) · \(row.thinking) · \(bolt)\(row.speed)")
+                Text("\(model)\(row.provider.map { "  " + $0 } ?? "")\(row.thinking.isEmpty ? "" : "  " + row.thinking) \(bolt)")
                     .foregroundStyle(SkiffTheme.muted).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(row.text)
@@ -469,7 +481,7 @@ struct ModelSettingRow: View {
         if let hosts = state.hosts, let context = hosts.modelContext(host.node_id, target, display: true) {
             Button { editor = context } label: {
                 ModelSummaryRow(title: target.title(p), value: CompactModelValue(value: context.initial,
-                    option: context.option(context.initial), showAgent: context.showAgent, showSource: !target.canInherit, effective: context.labels, fallback: fallback(context)))
+                    option: context.option(context.initial), showSource: context.ambiguous, effective: context.labels, fallback: fallback(context)))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(target.canInherit ? "host-chat-model" : target == .worker ? "default-worker" : "default-chat")
@@ -492,6 +504,7 @@ struct ModelPicker: View {
     @Environment(\.dismiss) private var dismiss
     let hosts: HostWorkspace
     let context: ModelContext
+    @State private var chosenAgent: String?
     @State private var draft: ModelSelection?
     @State private var failure: SkiffError?
     @State private var saving = false
@@ -550,48 +563,36 @@ struct ModelPicker: View {
 
     @ViewBuilder private func fields(_ options: [ModelOption]) -> some View {
         let selected = context.option(draft)
-        let models = options.filter { $0.provider == draft?.provider && $0.engine == draft?.engine }
-        var seen = Set<ModelSelection>()
-        let providers = options.filter { seen.insert($0.source).inserted }
-        let provider = selected ?? (draft?.model.isEmpty == true ? models.first : nil)
-        let current = draft == context.initial || (selected != nil && selected?.value == context.option(context.initial)?.value) ? context.labels : nil
-        let label = current?.provider_label.flatMap { $0.isEmpty ? nil : $0 } ?? provider?.providerName ?? draft?.provider
-        let engine = context.showAgent ? draft?.engine : nil
+        let agent = chosenAgent ?? selected?.agentID
+        let models = options.filter { $0.agentID == agent }
+        let groups = Dictionary(grouping: models, by: \.provider)
         Section {
-            menu("provider", context.showAgent ? p.text("渠道", "Channel") : p.text("供应商", "Provider"), label,
-                 icon: engine.map(ServiceMark.agent), spoken: engine.map { agentName($0) + " · " + (label ?? "") }) {
-                ForEach(providers, id: \.source) { item in
-                    let name = item.providerName ?? item.provider
-                    Button { if models.first?.source != item.source { draft = item.source } } label: {
-                        if context.showAgent, let id = item.engine {
-                            Label { Text(name) } icon: { ServiceMark.agent(id) }
-                                .accessibilityLabel(agentName(id) + " · " + name)
-                        } else {
-                            Text(name)
-                        }
+            menu("agent", p.text("智能体", "Agent"), agent.map(agentName), icon: agent.map(ServiceMark.agent)) {
+                ForEach(Array(Set(options.compactMap(\.agentID))).sorted(), id: \.self) { id in
+                    Button { if id != agent { chosenAgent = id; draft = nil } } label: {
+                        Label { Text(agentName(id)) } icon: { ServiceMark.agent(id) }
                     }
                 }
             }
-            menu("model", p.text("模型", "Model"), current?.model_label.flatMap { $0.isEmpty ? nil : $0 } ?? selected?.name ?? draft?.model,
-                 icon: selected.map { ServiceMark.image($0.brand) }) {
-                ForEach(models, id: \.model) { item in
-                    Button {
-                        if selected != item || draft.map(item.accepts) != true {
-                            var next = item.initial
-                            next.permission = draft?.permission
-                            draft = next
-                        }
-                    } label: {
-                        Label { Text(item.name) } icon: { ServiceMark.image(item.brand) }
+            menu("model", p.text("模型", "Model"), selected?.name ?? draft?.model) {
+                if groups.count == 1 { modelButtons(models) }
+                else {
+                    ForEach(groups.keys.sorted(), id: \.self) { id in
+                        Section(groups[id]?.first?.providerName ?? id) { modelButtons(groups[id] ?? []) }
                     }
                 }
             }.disabled(models.isEmpty)
             if let selected {
-                levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
-                levels("speed", p.text("速度", "Speed"), selected.speed_levels, \.speed)
-                if selected.speed_levels.contains("fast") { speedNotice(p) }
-                if context.target == .worker, context.showAgent, let modes = selected.permissions, !modes.isEmpty {
-                    let key = draft?.permission ?? modes.first(where: { $0.default == true })?.key
+                if !selected.thinking_levels.isEmpty {
+                    levels("thinking", p.text("思考强度", "Thinking"), selected.thinking_levels, \.thinking)
+                }
+                if selected.speed_levels.contains("fast") {
+                    Toggle(p.text("快速模式", "Fast mode"), isOn: Binding(get: { draft?.speed == "fast" },
+                        set: { draft?.speed = $0 ? "fast" : "standard" })).accessibilityIdentifier("model-speed")
+                    speedNotice(p)
+                }
+                if context.target == .worker, let modes = selected.permissions, !modes.isEmpty {
+                    let key = draft?.permission ?? modes.first(where: { $0.default == true && context.initial?.engine == selected.engine && context.initial?.permission == nil })?.key
                     let name = modes.first { $0.key == key }.map { p.text($0.label, $0.label_en) }
                     menu("permission", p.text("权限", "Permissions"), name ?? p.text("不可用", "Unavailable")) {
                         ForEach(modes, id: \.key) { mode in
@@ -607,32 +608,31 @@ struct ModelPicker: View {
         }
     }
 
-    @ViewBuilder private func levels(_ id: String, _ title: String, _ choices: [String],
-                                    _ key: WritableKeyPath<ModelSelection, String?>) -> some View {
-        if key == \.speed && choices.isEmpty && draft?.speed != nil {
-            Button(p.text("改用标准", "Use standard speed")) { draft?.speed = nil }
-        } else if choices.isEmpty {
-            LabeledContent(title, value: levelLabel(key == \.speed ? "standard" : "off", p))
-                .frame(minHeight: 44)
-        } else {
-            let current = draft?[keyPath: key]
-            let fast = key == \.speed && draft?.showsFastIcon(in: choices) == true
-            let label = current.map { choices.contains($0) ? levelLabel($0, p) : p.text("不可用", "Unavailable") }
-            menu(id, title, label, fast: fast) {
-                ForEach(choices, id: \.self) { value in
-                    Button { draft?[keyPath: key] = value } label: {
-                        if value == current {
-                            Label { Text(levelLabel(value, p)) } icon: { fast ? ServiceMark.menuBolt : Image(systemName: "checkmark") }
-                        } else {
-                            Text(levelLabel(value, p))
-                        }
-                    }
+    private func modelButtons(_ models: [ModelOption]) -> some View {
+        ForEach(models, id: \.value) { item in
+            Button(item.name) {
+                guard context.option(draft) != item else { return }
+                let previous = draft ?? context.initial
+                var next = item.initial
+                if context.target == .worker, previous?.engine == item.engine,
+                   let key = previous?.permission, item.permissions?.contains(where: { $0.key == key }) == true {
+                    next.permission = key
                 }
+                draft = next
             }
         }
     }
 
-    private func menu<Items: View>(_ id: String, _ title: String, _ value: String?, icon: Image? = nil, spoken: String? = nil, fast: Bool = false,
+    private func levels(_ id: String, _ title: String, _ choices: [String],
+                        _ key: WritableKeyPath<ModelSelection, String?>) -> some View {
+        menu(id, title, draft?[keyPath: key].map { levelLabel($0, p) }) {
+            ForEach(choices, id: \.self) { value in
+                Button(levelLabel(value, p)) { draft?[keyPath: key] = value }
+            }
+        }
+    }
+
+    private func menu<Items: View>(_ id: String, _ title: String, _ value: String?, icon: Image? = nil,
                                    @ViewBuilder items: () -> Items) -> some View {
         let text = value.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("选择", "Choose")
         return Menu(content: items) {
@@ -640,14 +640,13 @@ struct ModelPicker: View {
                 Text(title).foregroundStyle(SkiffTheme.ink).layoutPriority(1)
                 Spacer(minLength: 0)
                 if let icon { icon.resizable().scaledToFit().frame(width: 18, height: 18) }
-                if fast { Image(systemName: "bolt.fill").foregroundStyle(ServiceMark.gold) }
                 Text(text).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
                 Image(systemName: "chevron.up.chevron.down").font(.caption)
             }
             .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel(title).accessibilityValue(spoken ?? text)
+        .accessibilityLabel(title).accessibilityValue(text)
         .accessibilityIdentifier("model-" + id)
     }
 
@@ -689,7 +688,7 @@ struct ModelRegistrationForm: View {
 
     private var channels: [ModelOption] {
         var seen = Set<ModelSelection>()
-        return context.catalog.filter { seen.insert($0.source).inserted }
+        return context.catalog.filter { $0.engine == selection.engine && seen.insert($0.source).inserted }
     }
 
     private var active: Bool { state.registrationContext(context.host) == context }
@@ -698,23 +697,32 @@ struct ModelRegistrationForm: View {
         Form {
             Section {
                 Menu {
-                    ForEach(channels, id: \.source) { channel in
-                        source(channel.engine ?? "", channel.providerName ?? channel.provider, channel)
-                    }
                     ForEach(context.engines, id: \.self) { id in
-                        source(id, p.text("新渠道", "New channel"), nil)
+                        Button {
+                            if id != selection.engine {
+                                selection = ModelSelection(provider: "", model: "", engine: id)
+                                manual = true
+                                name = ""
+                                failure = nil
+                            }
+                        } label: { Label { Text(agentName(id)) } icon: { ServiceMark.agent(id) } }
                     }
                 } label: {
-                    LabeledContent(p.text("渠道", "Channel")) {
+                    LabeledContent(p.text("智能体", "Agent")) {
                         if let engine = selection.engine {
-                            HStack(spacing: 5) {
-                                ServiceMark.agentIcon(engine)
-                                Text(manual ? p.text("新渠道", "New channel") : options.first?.providerName ?? selection.provider)
-                            }
+                            HStack { ServiceMark.agentIcon(engine); Text(agentName(engine)) }
                         } else { Text(p.text("选择", "Choose")) }
                     }.frame(minHeight: 44)
                 }
                 if let engine = selection.engine {
+                    Menu {
+                        ForEach(channels, id: \.source) { channel in
+                            source(engine, channel.providerName ?? channel.provider, channel)
+                        }
+                        source(engine, p.text("新渠道", "New channel"), nil)
+                    } label: {
+                        LabeledContent(p.text("来源", "Source"), value: manual ? p.text("新渠道", "New channel") : options.first?.providerName ?? selection.provider)
+                    }
                     if manual {
                         field(p.text("渠道键", "Provider key"), Binding(get: { selection.provider }, set: {
                             selection = ModelSelection(provider: $0, model: "", engine: engine)
@@ -737,9 +745,19 @@ struct ModelRegistrationForm: View {
                         }
                     }
                     if let option = options.first(where: { $0.model == selection.model }) {
-                        levels(p.text("思考强度", "Thinking"), option.thinking_levels, $selection.thinking, "off")
-                        levels(p.text("速度", "Speed"), option.speed_levels, $selection.speed, "standard")
-                        if option.speed_levels.contains("fast") { speedNotice(p) }
+                        if !option.thinking_levels.isEmpty {
+                            Picker(p.text("思考强度", "Thinking"), selection: $selection.thinking) {
+                                Text(p.text("选择", "Choose")).tag(String?.none).disabled(true)
+                                ForEach(option.thinking_levels, id: \.self) { key in
+                                    Text(levelLabel(key, p)).tag(Optional(key))
+                                }
+                            }
+                        }
+                        if option.speed_levels.contains("fast") {
+                            Toggle(p.text("快速模式", "Fast mode"), isOn: Binding(get: { selection.speed == "fast" },
+                                set: { selection.speed = $0 ? "fast" : "standard" }))
+                            speedNotice(p)
+                        }
                     }
                 }
             }.textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -774,22 +792,7 @@ struct ModelRegistrationForm: View {
             name = item == nil ? "" : title
             failure = nil
         } label: {
-            Label { Text(title) } icon: { ServiceMark.agent(id) }
-        }.accessibilityLabel(agentName(id) + " · " + title)
-    }
-
-    @ViewBuilder private func levels(_ title: String, _ values: [String], _ binding: Binding<String?>, _ fixed: String) -> some View {
-        if values.isEmpty {
-            LabeledContent(title, value: levelLabel(fixed, p)).frame(minHeight: 44)
-        } else {
-            Picker(title, selection: binding) {
-                Text(p.text("选择", "Choose")).tag(String?.none).disabled(true)
-                ForEach(values, id: \.self) { key in
-                    if key == "fast" && binding.wrappedValue == key {
-                        Label { Text(levelLabel(key, p)) } icon: { ServiceMark.menuBolt }.tag(Optional(key))
-                    } else { Text(levelLabel(key, p)).tag(Optional(key)) }
-                }
-            }
+            Text(title)
         }
     }
 
