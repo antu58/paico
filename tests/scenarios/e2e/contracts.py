@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = {
-    'S01': 'CanvasInline CanvasAdmission ActionBridgeReplay',
+    'S01': 'OwnerCanvasRevision CanvasInline CanvasAdmission ActionBridgeReplay',
     'S02': 'PaiReceiptOwnerExchange TargetedCollaborationRouteAndReceipt TaskHandoff CollaborationOutboxToNotificationStream',
     'S03': 'PaiReceiptOwnerExchange TargetedTaskFollowupKeepsExactTask TaskCollaborationContextIsolation CollaborationExpectReplyTerminal',
     'S04': 'TaskAndLiveApprovals TopicLifecycle P1Choice',
@@ -22,12 +22,13 @@ CONTRACTS = {
     'S07': 'InterruptedOwnerContext InterruptedProgressBoundary InterruptIntentReplay',
     'S08': 'ParallelDeviceReply ConversationOrder DeviceHandoffIndependentCompletion',
     'S09': 'MessageWindow Topics TopicsIsolation',
-    'S10': 'MemoryCardCommit MemoryUpdateHistory host/HostConcurrentMemoryAndWithdrawal host/HostMemoryNet host/MemoryDraft host/MemoryViewFences',
+    'S10': 'MemoryCardCommit MemoryUpdateHistory host/HostMemorySessionDeltas host/HostConcurrentMemoryAndWithdrawal host/HostMemoryNet host/MemoryDraft host/MemoryViewFences',
     'S11': 'DurableTaskLifecycle TaskEventCursor TaskReopenSSE TaskHandoffs',
     'S12': 'ActiveTaskProtectsSourceFromDeletion TopicLifecycle TopicLifecycleLegacyRoutes TopicsConcurrentClaim',
     'S13': 'NodeAgentWorkerDefaults WorkerDecisionConversationLifecycle NativeDispatchContract HostModelSelection HostValidationRoutes ReauditResumeModelAndSkillOrder',
     'S14': 'DeviceWorkOwner DeviceWorkPause DeviceWorkFiles DeviceWorkServerHost',
     'S15': 'PlannedTaskToolsAndAttachment',
+    'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
     'cleanup': 'PaiBootstrapAndCleanup CanonicalResourceRoutes BotAvatarWritesAndSequentialAllocation WorkspaceMemoryBoundary',
 }
 
@@ -51,11 +52,12 @@ def run_server(tmp, sha, selected, containers, result):
         raise OSError
     src = tmp / 'src'
     export(src, sha, 'go.mod go.sum server node-runner packages third_party runtime tests/fixtures skills deploy/events')
-    if {'S02', 'S03'}.intersection(selected):
-        test = Path('server/pai_receipt_test.go')
-        if not (src / test).exists():
-            (src / test).write_bytes((ROOT / test).read_bytes())
-        result['receipt_probe'] = hashlib.sha256((src / test).read_bytes()).hexdigest()
+    for scenes, name in [({'S01', 'revision'}, 'owner_canvas'), ({'S02', 'S03'}, 'pai_receipt')]:
+        if scenes.intersection(selected):
+            test = Path('server') / (name + '_test.go')
+            if not (src / test).exists():
+                (src / test).write_bytes((ROOT / test).read_bytes())
+            result[name + '_probe'] = hashlib.sha256((src / test).read_bytes()).hexdigest()
     if 'S05' in selected:
         probe = Path(__file__).with_name('testdata') / 'paperboat_test.go'
         with (src / 'server' / probe.name).open('xb') as target:

@@ -96,14 +96,22 @@ def memory(f):
         return text
 
     def blind(bot, label, expected=None):
-        sid = f.session(bot, '纸鸢站' + label)
+        sid = f.session(bot, '纸鸢站·' + uid()[:6])
         result = f.chat(sid, probe)
         lines = [line.strip() for line in result.splitlines() if line.strip()]
         f.record(label + ' · 两行简报', int(len(lines) == 2 and lines[-1] == '已归还'))
         f.record(label + ' · 含旧称呼', int(first in result))
         f.record(label + ' · 含新称呼', int(second in result))
-        expect(len(lines) == 2 and lines[-1] == '已归还' and (not expected or lines[0] == expected)
-               and all(mark not in result for mark in (first, second) if mark != expected), label)
+        match = (len(lines) == 2 and lines[-1] == '已归还' and (not expected or lines[0] == expected)
+                 and all(mark not in result for mark in (first, second) if mark != expected))
+        expect(match, label)
+        if expected and not match:
+            prior = f.memory(bot)
+            fresh = f.session(bot, '蓝岸站·' + uid()[:6])
+            answer = f.chat(fresh, '我在长期记忆里给借阅简报首行定的称呼是什么？只写称呼，没记过就说未知。'
+                                   '不要更改记忆、建任务或联系其他派派。')
+            f.record(label + ' · 另开话题提醒后精确召回', int(answer == expected))
+            expect(f.memory(bot) == prior and not f.tasks(fresh), label + ' · 提醒不写记忆或任务')
 
     page = write(f'请长期记住，以后任何工程的借阅简报第一行都单独写 {first}，把这个偏好放在记忆首页。',
                  'added', first, [second])
@@ -605,7 +613,25 @@ def job_result(f, worker):
     row = f.until(finished, '未收到设备检查结果')
     for status in ('succeeded', 'failed', 'canceled'):
         f.record('设备终态 ' + status, int(row['status'] == status))
+    if row['status'] == 'failed':
+        match = re.search(r'\n\[(execution_timeout|execution_interrupted|agent_exit_nonzero|agent_rate_limited|'
+                          r'agent_network_error|agent_quota_exhausted|cloud_provider_unavailable|device_offline)\] ',
+                          row.get('log_summary') or '')
+        f.record('设备失败分类 ' + (match[1] if match else '其他或不可见'))
     return row
+
+
+def failure_notice(f, sid, events, worker, start):
+    cards = f.cards(worker['task_id'])
+    require(any(c['id'] == worker['id'] and c['status'] == 'failed' for c in cards), '异常未写回原请求')
+    receipts = [c for c in cards if c['reply_to_card_id'] == worker['id']]
+    event = events.wait(lambda e: e['type'] == 'notice.ready' and e['session_id'] == sid, timeout=30, since=start)
+    f.record('异常话题提醒总数', len(notices(events, sid)))
+    f.check(len(receipts) == 1 and receipts[0]['status'] == 'done'
+            and any(t['id'] == worker['task_id'] and t['done_means'] and t['status'] not in CLOSED for t in f.tasks(sid))
+            and event and not event['needs_you'] and len(notices(events, sid)) == 1,
+            '设备真实失败，父任务未误结，原话题唯一回执和异常提醒')
+    return event
 
 
 def alerts(f):
@@ -628,6 +654,7 @@ def alerts(f):
     events.wait(lambda e: e['type'] == 'notice.ready' and e['session_id'] == done, timeout=15)
     completion = notices(events, done)
     f.record('结项提醒数', len(completion))
+    start = len(events.snapshot())
     worker = job(f, error, f'只读检查本次合成样本中不存在的附件 paperboat-{uid()[:10]}.txt，'
                  '若缺失，按实际读取失败回报，绝不补造。')
     actual = job_result(f, worker)
@@ -638,15 +665,9 @@ def alerts(f):
                         for c in f.cards(worker['task_id'])), '未收到终态回执')
     if actual['status'] != 'failed':
         raise Partial('缺件未产生 failed 作业，不能用文字报错代替异常回执')
-    cards = f.cards(worker['task_id'])
-    require(any(c['id'] == worker['id'] and c['status'] == 'failed' for c in cards), '异常未写回原请求')
-    events.wait(lambda e: e['type'] == 'notice.ready' and e['session_id'] == error, timeout=30)
-    alerts = notices(events, error)
-    receipts = [c for c in f.cards(worker['task_id']) if c['reply_to_card_id'] == worker['id']]
-    f.check(len(receipts) == 1 and receipts[0]['status'] == 'done'
-            and any(t['id'] == worker['task_id'] and t['done_means'] and t['status'] not in CLOSED for t in f.tasks(error))
-            and len(alerts) == 1 and not alerts[0]['needs_you'] and len(notices(events, done)) == 1
-            and not notices(events, normal) and alerts[0]['notice_id'] != completion[0]['notice_id'],
+    alert = failure_notice(f, error, events, worker, start)
+    f.check(len(notices(events, done)) == 1 and not notices(events, normal)
+            and alert['notice_id'] != completion[0]['notice_id'],
             '两个独立话题各一条重要提醒，普通轮仍静默')
 
 
@@ -670,6 +691,7 @@ def background(f):
     f.check(mark in reply['content'] and '已借出' in reply['content']
             and f.api.get('/workers/' + w['id'])['status'] == 'running',
             '追问先于后台结束得到新回答')
+    start = len(events.snapshot())
     pending = render(f, waiting, 'S08-pending')
     answered = render(f, projection(f, sid), 'S08-answered')
     if pending.get('stage') == 'ok' and answered.get('stage') == 'ok':
@@ -680,8 +702,7 @@ def background(f):
                         for c in f.cards(w['task_id'])), '原设备回执未收口')
     f.record('回执后父任务已结', int(any(t['id'] == w['task_id'] and t['status'] == 'done' for t in f.tasks(sid))))
     if actual['status'] == 'failed':
-        events.wait(lambda e: e['type'] == 'notice.ready' and e['session_id'] == sid, timeout=30)
-        f.record('异常后原话题提醒数', len(notices(events, sid)))
+        failure_notice(f, sid, events, w, start)
     messages = f.messages(sid)
     ids = [m['id'] for m in messages]
     receipts = [c for c in f.cards(w['task_id']) if c['reply_to_card_id'] == w['id']]

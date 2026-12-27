@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import verify
-from cases import CASES, NEED_HISTORY, canvas, job_result, model, pending_archive, streaming, thinking
+from cases import CASES, NEED_HISTORY, canvas, failure_notice, job_result, model, pending_archive, streaming, thinking
 from browser import projection
 from sandbox import PREFIX, Sandbox, Unsafe, authorize, compare, device_settings, keyed
 from shared.api_common import Blocked, Check, Partial, require, uid
@@ -146,10 +146,27 @@ class Evidence(unittest.TestCase):
     def test_pending_owner_is_not_a_terminal_device_failure(self):
         f, evidence = Mock(), {}
         f.api.get.side_effect = [dict(status='waiting_user'), dict(status='failed', log_summary='private')]
-        f.record.side_effect = evidence.__setitem__
+        f.record.side_effect = lambda label, count=1: evidence.__setitem__(label, count)
         f.until.side_effect = lambda done, _: done() or done()
         self.assertEqual(job_result(f, {'id': uid()})['status'], 'failed')
-        self.assertEqual(evidence, {'设备终态 succeeded': 0, '设备终态 failed': 1, '设备终态 canceled': 0})
+        self.assertEqual(evidence, {'设备终态 succeeded': 0, '设备终态 failed': 1, '设备终态 canceled': 0,
+                                    '设备失败分类 其他或不可见': 1})
+
+    def test_old_or_decision_notice_cannot_satisfy_worker_failure(self):
+        f, events = Mock(), Mock()
+        f.check.side_effect = require
+        f.cards.return_value = [dict(id='w', status='failed', reply_to_card_id=''),
+                                dict(id='r', status='done', reply_to_card_id='w')]
+        f.tasks.return_value = [dict(id='task', done_means='check', status='blocked')]
+        event = dict(session_id='s', type='notice.ready', needs_you=False, notice_id='n')
+        events.snapshot.return_value = [event]
+        for wrong in (None, dict(event, needs_you=True)):
+            events.wait.return_value = wrong
+            with self.assertRaises(Check):
+                failure_notice(f, 's', events, dict(task_id='task', id='w'), 3)
+            self.assertEqual(events.wait.call_args.kwargs['since'], 3)
+        events.wait.return_value = event
+        self.assertEqual(failure_notice(f, 's', events, dict(task_id='task', id='w'), 3), event)
 
     def test_queue_completion_cannot_pass_as_interruption(self):
         f = Mock()
