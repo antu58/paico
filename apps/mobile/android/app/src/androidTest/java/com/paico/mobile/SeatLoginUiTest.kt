@@ -17,10 +17,38 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-class SeatLoginUiTest {
+abstract class SeatFixture {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
+    protected fun showSeat(model: AppModel) {
+        compose.setContent {
+            val dark = model.display.dark(false)
+            SideEffect {
+                val window = compose.activity.window
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            LinearTheme(dark) { AuthStateContent(model) }
+        }
+    }
+
+    protected fun captureSeat(name: String, light: Boolean) {
+        compose.runOnIdle {
+            val window = compose.activity.window
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            assertEquals(light, bars.isAppearanceLightStatusBars)
+            assertEquals(light, bars.isAppearanceLightNavigationBars)
+        }
+        // SystemUI animates icon contrast independently of Compose's test clock.
+        android.os.SystemClock.sleep(400)
+        captureUxScreenshot(name)
+    }
+}
+
+class SeatLoginUiTest : SeatFixture() {
     @Test fun subscription() = render(4, true)
     @Test fun noExtension() = render(2, false)
     @Test fun highestLimit() = render(20, true)
@@ -79,32 +107,6 @@ class SeatLoginUiTest {
     }
 
     // ComponentActivity does not run MainActivity's edge-to-edge setup.
-    private fun showSeat(model: AppModel) {
-        compose.setContent {
-            val dark = model.display.dark(false)
-            SideEffect {
-                val window = compose.activity.window
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
-                }
-            }
-            LinearTheme(dark) { AuthStateContent(model) }
-        }
-    }
-
-    private fun captureSeat(name: String, light: Boolean) {
-        compose.runOnIdle {
-            val window = compose.activity.window
-            val bars = WindowCompat.getInsetsController(window, window.decorView)
-            assertEquals(light, bars.isAppearanceLightStatusBars)
-            assertEquals(light, bars.isAppearanceLightNavigationBars)
-        }
-        // SystemUI animates icon contrast independently of Compose's test clock.
-        android.os.SystemClock.sleep(400)
-        captureUxScreenshot(name)
-    }
-
     private fun render(limit: Int, extension: Boolean) {
         val app = compose.activity.application
         MockWebServer().use { server ->
