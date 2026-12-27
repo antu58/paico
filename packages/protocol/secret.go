@@ -49,11 +49,11 @@ var envPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 func ValidSecretHandle(v string) bool { return handlePattern.MatchString(v) }
 func ValidSecretName(key string) bool {
-	if !envPattern.MatchString(key) {
+	if !envPattern.MatchString(key) || LoginProxy(key) {
 		return false
 	}
 	switch key {
-	case "HOME", "USERPROFILE", "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "SHELL", "BASH_ENV", "ENV", "IFS", "CDPATH", "PS4", "PROMPT_COMMAND", "ZDOTDIR", "RUBYOPT", "JAVA_TOOL_OPTIONS", "GCONV_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "GIT_PROXY_COMMAND", "GIT_EDITOR", "GIT_PAGER", "PAGER", "EDITOR", "BASHOPTS", "SHELLOPTS", "RUSTC_WRAPPER", "JDK_JAVA_OPTIONS":
+	case "HOME", "USERPROFILE", "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "SHELL", "BASH_ENV", "ENV", "IFS", "CDPATH", "PS4", "PROMPT_COMMAND", "ZDOTDIR", "RUBYOPT", "JAVA_TOOL_OPTIONS", "GCONV_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_PROXY_COMMAND", "GIT_EDITOR", "GIT_PAGER", "PAGER", "EDITOR", "BASHOPTS", "SHELLOPTS", "RUSTC_WRAPPER", "JDK_JAVA_OPTIONS":
 		return false
 	}
 	for _, prefix := range []string{"LD_", "DYLD_", "NODE_", "PYTHON", "DOCKER_", "XDG_", "BASH_FUNC_", "GIT_CONFIG", "GIT_SSH", "SKIFF_", "PAICO_", "PERL5", "RUBYLIB", "GODEBUG", "GOTOOLCHAIN", "GORACE", "GOTRACEBACK", "GOCOVERDIR", "GOMAXPROCS", "GIT_EXEC", "GIT_ASKPASS", "SSH_ASKPASS"} {
@@ -64,9 +64,22 @@ func ValidSecretName(key string) bool {
 	return true
 }
 
+// Login proxies are owner settings, never task secret_refs or Pai writes.
+func LoginProxy(name string) bool {
+	switch name {
+	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+		return true
+	}
+	return false
+}
+
+func (r SecretRequest) ValidName() bool {
+	return ValidSecretName(r.Name) || r.BotID == "" && LoginProxy(r.Name)
+}
+
 func (r SecretRequest) ValidWrite(value []byte) bool {
 	trimmed := string(bytes.TrimSpace(value))
-	return ValidSecretName(r.Name) && len(trimmed) >= 6 && len(value) <= 32<<10 && !bytes.Contains(value, []byte{0}) &&
+	return r.ValidName() && (!LoginProxy(r.Name) || !bytes.ContainsAny(value, "\r\n")) && len(trimmed) >= 6 && len(value) <= 32<<10 && !bytes.Contains(value, []byte{0}) &&
 		utf8.RuneCountInString(r.Description) <= 500 && !strings.Contains(r.Name, trimmed) && !strings.Contains(r.Description, trimmed)
 }
 

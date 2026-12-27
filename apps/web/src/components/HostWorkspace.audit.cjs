@@ -19,7 +19,8 @@ let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
 let busyTool=false,missingOperation=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const brands=process.argv.includes("--brands");
-const agentLogin=brands || process.argv.includes("--agent-login");
+const loginErrors=process.argv.includes("--login-errors");
+const agentLogin=loginErrors || brands || process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
 const resume=process.argv.includes("--resume");
 const storage=process.argv.includes("--storage");
@@ -1234,7 +1235,7 @@ async function audit(origin,electron) {
         sockets++;
         connected?.();
         closed=new Promise(resolve=>ws.onClose(resolve));
-        end=()=>ws.send(JSON.stringify({type:"terminal_close",error:"expired"}));
+        end=async(error="expired")=>{ws.send(JSON.stringify({type:"terminal_close",error}));if(loginErrors)await ws.close({code:1000,reason:"fixture"});};
         // Captured from Codex 0.180.0 with a loopback issuer; normalize origin and force two hard wraps.
         const prompt="\r\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\r\n\x1b[90mOpenAI's command-line coding agent\x1b[0m\r\n\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n1. Open this link in your browser and sign in to your account\r\n   \x1b[94mhttps://auth.openai.com/\r\ncodex/device\x1b[0m\r\n\r\n2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\r\n   \x1b[94mDEMO-\r\n12345\x1b[0m\r\n\r\n\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\r\n\r\n";
         const output=engine==="codex"?prompt:"Open https://claude.ai/oauth/authorize?client_id=test&redirect_uri=fixture\r\n";
@@ -1384,6 +1385,20 @@ async function audit(origin,electron) {
             await closed;
             continue;
           }
+          if(loginErrors){
+            for(const [code,expected] of [["login_forbidden",/403/],["legacy fixture",/登录失败|Sign-in failed/],["",/登录会话已结束|Sign-in session ended/]]){
+              await start("Codex");
+              await end(code);
+              await dialog.getByText(expected).waitFor();
+              await keepOpen();
+              assert.equal(await dialog.locator("code,a").count(),0);
+              assert(!(await dialog.innerText()).includes("fixture"));
+              if(code==="login_forbidden")await shot(prefix+"-forbidden");
+              await cancel.click();
+              console.log("PASS",prefix,code || "ended");
+            }
+            continue;
+          }
           await page.locator(".device-tool .secondary").click();
           await visible("dialog code");
           await keepOpen();
@@ -1439,8 +1454,8 @@ async function audit(origin,electron) {
           await afterSync(()=>{Object.assign(probe,{status:"unavailable",reason:"auth_check"});emit("node.updated");});
           assert(await page.evaluate(()=>window.code===document.querySelector("dialog code")));
           await keepOpen();
-          end();
-          await dialog.getByText(/登录会话已结束|Sign-in session ended/).waitFor();
+          await end();
+          await dialog.getByText(/登录失败|Sign-in failed/).waitFor();
           assert.equal(await dialog.locator("code,a").count(),0);
           await keepOpen();
           await cancel.click();
@@ -2004,7 +2019,7 @@ async function audit(origin,electron) {
     account=v.identity.body;
   } catch(error) {
     console.error(error);
-    console.error((await page.locator("body").innerText()).slice(0,400));
+    if(!agentLogin)console.error((await page.locator("body").innerText()).slice(0,400));
     throw error;
   } finally {await close();}
 }

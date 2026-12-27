@@ -181,6 +181,16 @@ func (a *app) desktopSocket(w http.ResponseWriter, r *http.Request) {
 	a.deviceSocket(w, r, "desktop")
 }
 
+// Rebuild login close frames so old nodes cannot forward arbitrary diagnostics.
+func loginClose(m protocol.Message) protocol.Message {
+	switch m.Error {
+	case "", "login_forbidden", "login_timeout", "login_cancelled", "login_start_failed", "login_unavailable", "login_failed":
+	default:
+		m.Error = "login_failed"
+	}
+	return protocol.Message{Type: "terminal_close", SessionID: m.SessionID, Error: m.Error}
+}
+
 func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) {
 	p, node := who(r), r.PathValue("nodeId")
 	n := a.connectedDevice(r.Context(), p, node, kind)
@@ -251,6 +261,13 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 			}
 		}
 	}()
+	// The read deadline and writer timer may fire in either order.
+	expire := func() {
+		if login != "" {
+			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_ = ws.WriteJSON(loginClose(protocol.Message{SessionID: key, Error: "login_timeout"}))
+		}
+	}
 	timeout := time.NewTimer(time.Until(p.Expires))
 	defer timeout.Stop()
 	ping := time.NewTicker(20 * time.Second)
@@ -258,8 +275,12 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 	for {
 		select {
 		case <-session.done:
+			if !time.Now().Before(p.Expires) {
+				expire()
+			}
 			return
 		case <-timeout.C:
+			expire()
 			return
 		case <-ping.C:
 			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -269,6 +290,9 @@ func (a *app) deviceSocket(w http.ResponseWriter, r *http.Request, kind string) 
 		case m := <-session.output:
 			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if m.Type == kind+"_close" {
+				if login != "" {
+					m = loginClose(m)
+				}
 				if kind == "terminal" {
 					_ = ws.WriteJSON(m)
 				}

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -464,7 +465,9 @@ func TestManagedCLILoginAndDispatch(t *testing.T) {
 test -z "$ANTHROPIC_API_KEY" || exit 9
 case "$1 $2" in
  "--version ") echo 1.2.3;;
- "login --device-auth") echo signed-in > "$HOME/session";;
+ "login --device-auth") test "$HTTPS_PROXY" = fixture-device && test "$https_proxy" = "$HTTPS_PROXY" && test -z "$TASK_ONLY" || exit 31
+ printf "%s" "$HTTPS_PROXY"
+ echo signed-in > "$HOME/session";;
  "login status") test -f "$HOME/session" && echo "Logged in" || echo "Not logged in";;
  "exec "*) echo '{"type":"item.completed","item":{"type":"agent_message","text":"managed result"}}';;
  *) exit 8;;
@@ -475,11 +478,28 @@ esac
 	}
 	conn, frames := workerSocket(t)
 	conn.discovery = c.discovery
+	t.Setenv("https_proxy", "fixture-host")
+	t.Setenv("HTTPS_PROXY", "fixture-host")
+	store, err := devicesecrets.New(t.TempDir(), "test", "owner", "node")
+	if err != nil {
+		t.Fatal("store")
+	}
+	conn.secrets = store
+	for _, name := range []string{"HTTPS_PROXY", "TASK_ONLY"} {
+		req := protocol.SecretRequest{Method: "PUT", Name: name}
+		if req.Seal(store.PublicKey(), []byte("fixture-device")) != nil || store.Reply(protocol.Message{Type: protocol.DeviceSecrets, SecretRequest: &req}).Error != "" {
+			t.Fatal("write")
+		}
+	}
+	var received bytes.Buffer
 	ops := newDeviceOperations(t.Context(), c, conn)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if err := ops.loginCLI(ctx, nil, protocol.Message{Tool: "codex"}, func([]byte) error { return nil }); err != nil {
+	if err := ops.loginCLI(ctx, nil, protocol.Message{Tool: "codex"}, func(data []byte) error { _, err := received.Write(data); return err }); err != nil {
 		t.Fatal(err)
+	}
+	if received.Len() == 0 || strings.Contains(received.String(), "fixture-device") || os.Getenv("https_proxy") != "fixture-host" {
+		t.Fatal("proxy isolation")
 	}
 	beat := requireFrame(t, frames, "heartbeat", "")
 	ready := false

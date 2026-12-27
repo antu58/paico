@@ -686,6 +686,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
     val demo = remote == null && model.preview
     val demoPrefix = model.t("【预览】", "[Preview] ")
     var connected by remember { mutableStateOf(demo) }
+    var loginCode by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf(if (demo) "open" else "connecting") }
     var output by remember { mutableStateOf(if (demo && login == null) demoPrefix + "PaiCo> " else "") }
     var input by remember { mutableStateOf("") }
@@ -717,6 +718,7 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
                         handler.post {
                             if (alive.get()) {
                                 if (frame.str("type") == "terminal_close") {
+                                    if (login != null && loginCode == null) loginCode = frame.str("error")
                                     connected = false; status = if (frame.str("error").isBlank()) "closed" else "failed"
                                 } else runCatching { TerminalProtocol.output(frame)?.let { append(it) } }
                             }
@@ -753,8 +755,8 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val details = challenge
                 when {
+                    ended -> Text(loginResult(loginCode ?: "login_disconnected", !model.display.english()), color = linear.danger)
                     !live -> ToolProgress(model.t("等待重新连接…", "Waiting to reconnect…"))
-                    ended -> Text(model.t("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."), color = linear.danger)
                     details == null -> ToolProgress(model.t("正在获取授权码…", "Getting an authorization code…"))
                     else -> {
                         val name = externalAgents.first { it.first == login }.second
@@ -810,6 +812,17 @@ private fun ColumnScope.TerminalPanel(model: AppModel, remote: DeviceApi?, node:
         )
         LinearPrimaryButton(onClick = { send(input + "\r"); input = "" }, enabled = connected) { Text(model.t("发送", "Send")) }
     }
+}
+
+internal fun loginResult(code: String, chinese: Boolean): String = when (code) {
+    "" -> if (chinese) "登录会话已结束，请查看智能体状态。" else "Sign-in session ended. Check the agent status."
+    "login_forbidden" -> if (chinese) "提供商拒绝访问（HTTP 403）。" else "The provider denied access (HTTP 403)."
+    "login_timeout" -> if (chinese) "登录超时，请重试。" else "Sign-in timed out. Try again."
+    "login_cancelled" -> if (chinese) "登录已取消。" else "Sign-in cancelled."
+    "login_start_failed" -> if (chinese) "无法启动登录进程。" else "Could not start sign-in."
+    "login_unavailable" -> if (chinese) "智能体暂不可用。" else "Agent unavailable."
+    "login_disconnected" -> if (chinese) "登录连接已断开，请重试。" else "Sign-in disconnected. Try again."
+    else -> if (chinese) "登录失败，请重试。" else "Sign-in failed. Try again."
 }
 
 internal data class ManagedLoginChallenge(val url: String, val code: String? = null)

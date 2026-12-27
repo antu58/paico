@@ -146,7 +146,7 @@ func (s *Store) Reply(msg protocol.Message) protocol.Message {
 	switch r.Method {
 	case "GET":
 		for _, v := range m {
-			if r.BotID == "" || v.BotID == "" || r.BotID == v.BotID {
+			if r.BotID == "" || !protocol.LoginProxy(v.Name) && (v.BotID == "" || r.BotID == v.BotID) {
 				out.Secrets = append(out.Secrets, v.SecretMeta)
 			}
 		}
@@ -174,7 +174,7 @@ func (s *Store) Reply(msg protocol.Message) protocol.Message {
 		m[r.Name] = record{meta, botID, value}
 		out.Secrets = []protocol.SecretMeta{meta}
 	case "DELETE":
-		if r.BotID != "" || !protocol.ValidSecretName(r.Name) {
+		if r.BotID != "" || !r.ValidName() {
 			return out
 		}
 		if _, ok := m[r.Name]; !ok {
@@ -209,6 +209,28 @@ func (s *Store) ContainsValue(text string) bool {
 		}
 	}
 	return false
+}
+
+// LoginProxies takes a fresh snapshot under the connection's device scope.
+func (s *Store) LoginProxies() ([]protocol.Credential, error) {
+	if s == nil {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, _, err := s.load(false)
+	if err != nil {
+		return nil, err
+	}
+	defer m.clear()
+	var items []protocol.Credential
+	for name, r := range m {
+		if r.BotID == "" && protocol.LoginProxy(name) && name == r.Name {
+			items = append(items, protocol.Credential{Name: name, Value: r.Value})
+			delete(m, name)
+		}
+	}
+	return items, nil
 }
 
 // Resolve the entire selection at launch, not when queued. A Pai-created entry

@@ -168,10 +168,14 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
   const [challenge,setChallenge]=useState<Challenge>();
-  const [ended,setEnded]=useState(false);
+  const [ended,setEnded]=useState<string>();
   const [status, setStatus] = useState(t("连接中…", "Connecting…"));
   useEffect(() => {
     let live = true;
+    if(login) { setEnded(undefined); setChallenge(undefined); }
+    const finish = (code:string) => {
+      if (live) setEnded(current=>current ?? code);
+    };
     let socket: WebSocket | undefined, observer: ResizeObserver | undefined;
     let subscription: { dispose(): void } | undefined;
     // Recolor an open terminal without reconnecting or losing its scrollback.
@@ -251,16 +255,16 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
               const challenge=loginChallenge(login,term.buffer.active);
               if(live && challenge)setChallenge(challenge);
             } : undefined);
-          if (frame.type === "terminal_close" && login) setEnded(true);
+          if (frame.type === "terminal_close" && login) return finish(frame.error ?? "");
           if (frame.type === "terminal_close" && frame.error)
             setStatus(frame.error);
         };
         socket.onclose = (event) => {
-          if (live && login) setEnded(true);
+          if (login) return finish("login_disconnected");
           if (live) setStatus(event.reason || t("终端已断开", "Terminal disconnected"));
         };
         socket.onerror = () => {
-          if (live && login) setEnded(true);
+          if (login) return finish("login_disconnected");
           if (live) setStatus(t("终端连接失败，请确认设备在线", "Could not connect. Check that the device is online."));
         };
         subscription = term.onData((data) => {
@@ -278,7 +282,7 @@ export function TerminalSession({ node, close, lang, login }: { node: Node; logi
           }
         });
       } catch (e) {
-        if (live && login) setEnded(true);
+        if (login) return finish("login_disconnected");
         if (live) setStatus(message(e));
       }
     })();

@@ -26,7 +26,7 @@ func (a *app) deviceSecrets(ctx context.Context, p actor, node string, req proto
 	require(online && n != nil && generation == n.generation && n.expiresAt.Load() > time.Now().UnixNano(), 409, nodeOffline)
 	require(n.host != nil && len(n.secretPublicKey) == 32, 409, "请更新设备以使用本机密钥")
 	if req.Method != "GET" {
-		require(protocol.ValidSecretName(req.Name), 400, "invalid or reserved environment variable name")
+		require(req.ValidName(), 400, "invalid or reserved environment variable name")
 	}
 	if req.Method == "PUT" {
 		value := []byte(i.raw("value"))

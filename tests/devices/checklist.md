@@ -50,3 +50,8 @@
 - [自动] `go test -race ./server ./node-runner -run 'Test(ModelSpeed|ModelCatalogArguments)'` 校验双向新旧能力、重连、显式快速覆盖和缺省标准，拒绝不支持的快速和非法值，核验命令行参数。`TestHostModelSelection`、`TestHostManagedModelSelection` 核验旧库的 `priority` 在设备执行、实体与托管对话中读回为 `fast`，缺省对话为标准。同一模型的思考档位失效或速度非法时，不得静默继承快速默认值。
 - [人工必核] Web、桌面、iOS、Android 的设备对话与执行、派派覆盖与登记，以及管理后台两类默认模型，分别在浅深色与窄屏切换模型，检查标准默认、快速前后额度提示、保存回读及无能力时隐藏快速。跨宿主迁移后抓取隔离上游请求确认档位。
 - [自动] `TestChatTextPage` 从真实接收目录按码点读取当前轮托管文本，核验末尾、篡改和跨会话拒绝。
+
+### 实体设备智能体登录
+- [自动] `TestLoginProxy`、`TestLoginRefresh`、`TestLoginPrompt`、`TestManagedCLILoginAndDispatch` 验证仅主人设备代理在下一次登录覆盖同名大小写进程变量，删除后回退，派派专属、任务引用与危险变量隔离，交互输出不回显代理。
+- [自动] `TestLoginPTY`、`TestLoginStatusEvidence`、`TestLoginFrame`、`TestLoginClose` 验证零退出、明确 HTTP 403、未知非零、取消、超时、启动失败与旧节点错误，关闭帧只携带安全原因。
+- [人工必核] Web、Electron、iOS、Android 用本地登录夹具验证授权可继续，失败后断连不覆盖原因，旧节点无错误时提示查看状态，重试清空旧原因。

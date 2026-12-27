@@ -2,6 +2,12 @@ import XCTest
 @testable import PaiCo
 
 final class DeviceToolsTests: XCTestCase {
+    func testManagedLoginResult() {
+        XCTAssertTrue(loginResult("login_forbidden", false).contains("403"))
+        XCTAssertEqual(loginResult("legacy fixture", false), loginResult("login_failed", false))
+        XCTAssertTrue(loginResult(nil, false).contains("ended"))
+    }
+
     func testManagedLoginChallenge() {
         let link = "https://auth.openai.com/codex/device"
         let result = ManagedLoginChallenge.parse("codex", "Welcome to Codex [v0.180.0]\r\n\u{1b}[34m\(link)\u{1b}[0m\r\nDEMO-12345\r\n")

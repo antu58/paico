@@ -12,6 +12,12 @@ import org.junit.Test
 import java.time.Instant
 
 class DeviceToolsTest {
+    @Test fun managedLoginResult() {
+        assertTrue(loginResult("login_forbidden", false).contains("403"))
+        assertEquals(loginResult("login_failed", false), loginResult("legacy fixture", false))
+        assertTrue(loginResult("", false).contains("ended"))
+    }
+
     @Test fun managedLoginUsesOnlyTrustedChallenges() {
         val link = "https://auth.openai.com/codex/device"
         val buffer = TerminalOutput()

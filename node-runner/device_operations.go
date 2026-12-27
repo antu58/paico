@@ -417,7 +417,7 @@ func (d *deviceOperations) startSession(kind string, m protocol.Message) {
 			err = runDesktop(ctx, c.VNCAddr, s.input, output)
 		}
 		message := ""
-		if err != nil && ctx.Err() == nil {
+		if err != nil && (ctx.Err() == nil || kind == "terminal" && m.Tool != "") {
 			message = err.Error()
 		}
 		closeMessage(message)
@@ -452,24 +452,27 @@ func runTerminal(parent context.Context, input <-chan protocol.Message, rows, co
 		return errors.New("local user shell unavailable")
 	}
 	home, _ := os.UserHomeDir()
-	return runPTY(parent, input, rows, cols, output, executable, home, args, terminalEnvironment())
+	err = runPTY(parent, input, rows, cols, output, executable, home, args, terminalEnvironment())
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil
+	}
+	return err
 }
 
 func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.Message, m protocol.Message, output func([]byte) error) error {
 	if d.config.toolbox == nil || !protocol.ManagedCLI(m.Tool) {
-		return errors.New("unsupported login")
+		return errors.New("login_unavailable")
 	}
 	e, release, ok := d.config.toolbox.acquire(m.Tool)
 	if !ok {
-		return errors.New("agent unavailable")
+		return errors.New("login_unavailable")
 	}
 	defer release()
 	if m.Tool == "pi-agent" {
 		d.config.toolbox.pi.invalidate("", "")
 	}
-	args := managedTools[m.Tool].login
-	env := append(managedEnv(e), "NO_BROWSER=true", "TERM=xterm-256color")
-	err := runPTY(ctx, input, m.Rows, m.Cols, output, e.Executable, progressFirst(e.home, managedHome()), e.commandArgs(args), env)
+	err := d.runLogin(ctx, input, m, e, output)
 	if m.Tool == "codex" && d.telemetry != nil {
 		d.telemetry.codexChanged(true)
 	}
@@ -512,7 +515,17 @@ func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols ui
 		_ = unix.Slave().Close()
 	}
 	processDone := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(processDone) }()
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(processDone)
+		// A descendant may keep the slave open. Allow buffered output to drain.
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			closePTY()
+		}
+	}()
 	stop := context.AfterFunc(ctx, closePTY)
 	defer stop()
 	inputDone := make(chan struct{})
@@ -552,7 +565,13 @@ func runPTY(parent context.Context, input <-chan protocol.Message, rows, cols ui
 			}
 		}
 		if err != nil {
-			return nil // EOF/EIO is normal when the shell or connection closes.
+			// EOF/EIO can precede Wait. Do not cancel a child that is still exiting.
+			select {
+			case <-processDone:
+				return waitErr
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 }

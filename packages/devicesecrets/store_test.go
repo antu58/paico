@@ -86,3 +86,88 @@ func TestLocalSecrets(t *testing.T) {
 		t.Fatal("tampered snapshot accepted")
 	}
 }
+
+func TestLoginProxy(t *testing.T) {
+	root := t.TempDir()
+	s, err := New(root, "https://device.invalid", "owner", "node")
+	if err != nil {
+		t.Fatal("store")
+	}
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"} {
+		r := protocol.SecretRequest{Name: name, Method: "PUT"}
+		if protocol.ValidSecretName(name) {
+			t.Fatal("task scope expanded")
+		}
+		bot := r
+		bot.BotID = "pai"
+		if bot.ValidWrite([]byte("fixture")) || r.ValidWrite([]byte("fixture\n")) {
+			t.Fatal("invalid scope or multiline")
+		}
+		if r.Seal(s.PublicKey(), []byte("fixture")) != nil || s.Reply(protocol.Message{Type: protocol.DeviceSecrets, SecretRequest: &r}).Error != "" {
+			t.Fatal("owner proxy rejected")
+		}
+		if _, err := s.Resolve("pai", []string{name}); err == nil {
+			t.Fatal("task scope")
+		}
+	}
+	for _, key := range []string{"PATH", "NODE_OPTIONS", "HOME", "LD_PRELOAD", "Http_Proxy"} {
+		if (protocol.SecretRequest{Name: key}).ValidWrite([]byte("fixture")) {
+			t.Fatal("unsafe key")
+		}
+	}
+
+	for _, scope := range [][2]string{{"other", "node"}, {"owner", "other"}} {
+		other, err := New(root, "https://device.invalid", scope[0], scope[1])
+		if err != nil {
+			t.Fatal("store")
+		}
+		if items, err := other.LoginProxies(); err != nil || len(items) != 0 {
+			t.Fatal("scope")
+		}
+	}
+	for _, update := range []string{"updated", ""} {
+		req := protocol.SecretRequest{Name: "HTTPS_PROXY", Method: "DELETE"}
+		if update != "" {
+			req.Method = "PUT"
+			if req.Seal(s.PublicKey(), []byte(update)) != nil {
+				t.Fatal("seal")
+			}
+		}
+		if s.Reply(protocol.Message{Type: protocol.DeviceSecrets, SecretRequest: &req}).Error != "" {
+			t.Fatal("change")
+		}
+		items, err := s.LoginProxies()
+		if err != nil {
+			t.Fatal("read")
+		}
+		found := ""
+		for _, item := range items {
+			if item.Name == req.Name {
+				found = string(item.Value)
+			}
+		}
+		protocol.ClearCredentials(items)
+		if found != update {
+			t.Fatal("stale proxy")
+		}
+	}
+}
+
+func TestLoginPrompt(t *testing.T) {
+	secret := []byte("split-fixture")
+	matcher := NewMatcher([]protocol.Credential{{Name: "HTTP_PROXY", Value: secret}})
+	defer matcher.Clear()
+	for i := 1; i < len(secret); i++ {
+		var result bytes.Buffer
+		stream := matcher.Stream(&result)
+		if stream.Prompt([]byte("authorize: ")) != nil || result.String() != "authorize: " {
+			t.Fatal("prompt delayed")
+		}
+		if stream.Prompt(secret[:i]) != nil || result.String() != "authorize: " {
+			t.Fatal("partial disclosure")
+		}
+		if stream.Prompt(secret[i:]) != nil || stream.Finish() != nil || bytes.Contains(result.Bytes(), secret) {
+			t.Fatal("split disclosure")
+		}
+	}
+}

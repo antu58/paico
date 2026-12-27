@@ -44,3 +44,7 @@
 | 前端与桌面 IPC 单测 | `npm --prefix apps/web test -- HostDevices.test.tsx NodeView.test.tsx DeviceToolsSection.test.tsx StorageMeter.test.tsx nodeSecrets.test.ts hostSnapshot.test.ts` 与 `node --test apps/desktop/test/runner-config-ipc.test.cjs apps/desktop/test/account-agent-ipc.test.cjs apps/desktop/test/folder-permissions.test.cjs` | 覆盖设备切号隔离、十帧下载不重挂、密钥冲突与桌面 IPC（前端源码位于 `apps/web/src/`） |
 | 工具箱与进度 | `python3 tests/run.py tests/devices/ui/desktop-installs.audit.cjs --agent-menu`、`DeviceToolsUITests/testManagedAgentMenu`、`ManageAgentsUiTest#managedCLI` | 启停不重装、第三方工具独立；回环单测 `go test -count=1 ./node-runner -run '^TestGitHubDeviceFlow$'` |
 | 本机密钥与文件边界 | `go test -race -count=1 ./packages/devicesecrets ./node-runner ./server -run '^Test(SecretReportAcrossWritesAndDecodedDeltas\|LocalFileRefsAdmissionQueueRetryAndHistory\|NativeHomeCancel\|NodeAgentWorkerDefaults)$'` | 断线、撤权、跨次输出与重试不泄漏 |
+
+实体设备登录离线回归用 `go test -race -count=1 ./packages/devicesecrets ./packages/protocol ./node-runner ./server -run '^Test(ManagedCLILoginAndDispatch|Login.*|AgentProxyEnvironment|LocalSecrets|DeviceSecrets|SecretEncodedVariants|SecretReportAcrossWritesAndDecodedDeltas)$'`。四端消费见 Web（含 Electron）`ManagedLogin.test.ts`、iOS `DeviceToolsTests`、Android `DeviceToolsTest`。
+
+登录终态实拍从 `apps/web` 在隔离的 `SKIFF_QA_DIR/site` 构建后运行 [登录审计](../../apps/web/src/components/HostWorkspace.audit.cjs)（参数 `--login-errors`），Chrome 与 Electron 分别覆盖中英、深浅、授权后关闭与重新打开。

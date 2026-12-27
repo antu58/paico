@@ -167,6 +167,30 @@ func (s *Stream) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Prompt flushes interactive output immediately except a possible split secret.
+// The normal bulk writer retains a fixed overlap for throughput.
+func (s *Stream) Prompt(p []byte) error {
+	if _, err := s.Write(p); err != nil {
+		return err
+	}
+	limit := len(s.pending)
+	for _, group := range s.matcher.patterns {
+		for _, pattern := range group {
+			for n := min(len(pattern.value)-1, len(s.pending)); n > len(s.pending)-limit; n-- {
+				if bytes.Equal(s.pending[len(s.pending)-n:], pattern.value[:n]) {
+					limit = len(s.pending) - n
+					break
+				}
+			}
+		}
+	}
+	n, err := s.matcher.emit(s.dst, s.pending, limit)
+	clear(s.pending[:n])
+	s.pending = s.pending[n:]
+	return err
+}
+
 func (s *Stream) Finish() error {
 	_, err := s.matcher.emit(s.dst, s.pending, len(s.pending))
 	clear(s.pending)

@@ -1718,12 +1718,26 @@ struct TerminalFrame: Codable, Equatable {
     }
 }
 
+func loginResult(_ code: String?, _ chinese: Bool) -> String {
+    switch code ?? "" {
+    case "": return chinese ? "登录会话已结束，请查看智能体状态。" : "Sign-in session ended. Check the agent status."
+    case "login_forbidden": return chinese ? "提供商拒绝访问（HTTP 403）。" : "The provider denied access (HTTP 403)."
+    case "login_timeout": return chinese ? "登录超时，请重试。" : "Sign-in timed out. Try again."
+    case "login_cancelled": return chinese ? "登录已取消。" : "Sign-in cancelled."
+    case "login_start_failed": return chinese ? "无法启动登录进程。" : "Could not start sign-in."
+    case "login_unavailable": return chinese ? "智能体暂不可用。" : "Agent unavailable."
+    case "login_disconnected": return chinese ? "登录连接已断开，请重试。" : "Sign-in disconnected. Try again."
+    default: return chinese ? "登录失败，请重试。" : "Sign-in failed. Try again."
+    }
+}
+
 @MainActor
 private final class TerminalSession: ObservableObject {
     @Published var output = ""
     @Published var connected = false
     @Published var failure: Error?
     @Published var ended = false
+    @Published var loginCode: String?
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var task: Task<Void, Never>?
@@ -1733,7 +1747,7 @@ private final class TerminalSession: ObservableObject {
     private var pendingUTF8 = Data()
     func start(state: AppState, node: Node, login: String?) {
         stop()
-        output = ""; failure = nil; ended = false; pendingUTF8 = Data()
+        output = ""; failure = nil; ended = false; loginCode = nil; pendingUTF8 = Data()
         generation += 1
         let current = generation
         preview = state.preview
@@ -1765,6 +1779,7 @@ private final class TerminalSession: ObservableObject {
                     guard self.generation == current else { return }
                     if let data = frame.output { self.append(data) }
                     if frame.type == "terminal_close" {
+                        self.loginCode = frame.error
                         self.ended = true
                         if login == nil, let error = frame.error, !error.isEmpty { self.output += "\n" + error }
                         self.stop(); return
@@ -1822,7 +1837,7 @@ struct TerminalView: View {
     @State private var browser: URL?
     var body: some View {
         VStack(spacing: 0) {
-            if let login, !interactive { signIn(login) }
+            if let login, !interactive || connection.ended || connection.failure != nil { signIn(login) }
             else { terminal }
         }
         .onAppear {
@@ -1840,13 +1855,13 @@ struct TerminalView: View {
         let challenge = ManagedLoginChallenge.parse(engine, connection.output)
         return DeviceLoginForm(title: p.text("登录 \(name)", "Sign in to \(name)"), icon: ServiceMark.agent(engine),
                                prefix: "agent-login", cancel: { dismiss() }) {
-            if !node.online || state.networkAvailable == false {
-                DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))
-            } else if connection.ended || connection.failure != nil {
-                Text(p.text("登录会话已结束，请查看智能体状态。", "Sign-in session ended. Check the agent status."))
+            if connection.ended || connection.failure != nil {
+                Text(loginResult(connection.ended ? connection.loginCode : "login_disconnected", p.chinese))
                     .foregroundStyle(SkiffTheme.danger)
-                Button(p.text("重试", "Try again")) { confirming = false; connection.start(state: state, node: node, login: engine) }
+                Button(p.text("重试", "Try again")) { interactive = false; confirming = false; connection.start(state: state, node: node, login: engine) }
                     .buttonStyle(SkiffSecondaryButtonStyle())
+            } else if !node.online || state.networkAvailable == false {
+                DeviceLoginProgress(text: p.text("等待重新连接…", "Waiting to reconnect…"))
             } else if phase == .active {
                 if let challenge {
                     if let code = challenge.code {

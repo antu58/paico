@@ -46,9 +46,22 @@ export function loginChallenge(engine: string, buffer: Terminal["buffer"]["activ
   }
 }
 
+export function loginResult(code:string,lang:Lang) {
+  switch(code) {
+    case "": return lang==="zh" ? "登录会话已结束，请查看智能体状态。" : "Sign-in session ended. Check the agent status.";
+    case "login_forbidden": return lang==="zh" ? "提供商拒绝访问（HTTP 403）。" : "The provider denied access (HTTP 403).";
+    case "login_timeout": return lang==="zh" ? "登录超时，请重试。" : "Sign-in timed out. Try again.";
+    case "login_cancelled": return lang==="zh" ? "登录已取消。" : "Sign-in cancelled.";
+    case "login_start_failed": return lang==="zh" ? "无法启动登录进程。" : "Could not start sign-in.";
+    case "login_unavailable": return lang==="zh" ? "智能体暂不可用。" : "Agent unavailable.";
+    case "login_disconnected": return lang==="zh" ? "登录连接已断开，请重试。" : "Sign-in disconnected. Try again.";
+    default: return lang==="zh" ? "登录失败，请重试。" : "Sign-in failed. Try again.";
+  }
+}
+
 export function ManagedLogin({engine,challenge,ended,online,lang,children}:{
   engine:string;
-  challenge?:Challenge; ended:boolean; online:boolean; lang:Lang; children:ReactNode;
+  challenge?:Challenge; ended?:string; online:boolean; lang:Lang; children:ReactNode;
 }) {
   const sync=api.hosts;
   const live=useSyncExternalStore(sync?.observe ?? (()=>()=>{}),()=>!sync || !!sync.deviceDisplay) && online;
@@ -68,7 +81,7 @@ export function ManagedLogin({engine,challenge,ended,online,lang,children}:{
   },[]);
   const code=challenge?.code;
   return <div className="device-tool-login">
-    {ended && live ? <p role="status">{t("登录会话已结束，请查看智能体状态。","Sign-in session ended. Check the agent status.")}</p> : <>
+    {ended!==undefined ? <p role="status">{loginResult(ended,lang)}</p> : <>
       {challenge && <div className="agent-login-challenge" hidden={!live}>
         {code ? <>
           <p>{t("复制一次性验证码，在授权页输入后返回。","Copy the code, enter it in your browser, then return here.")}</p>
@@ -87,6 +100,6 @@ export function ManagedLogin({engine,challenge,ended,online,lang,children}:{
         {manual?t("收起交互登录","Hide interactive sign-in"):t("继续交互登录","Continue interactive sign-in")}
       </button>}
     </>}
-    {children && <div hidden={!live || !manual || ended}>{children}</div>}
+    {children && <div hidden={!live || !manual || ended!==undefined}>{children}</div>}
   </div>;
 }

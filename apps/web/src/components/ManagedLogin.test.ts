@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Terminal } from "@xterm/xterm";
-import { loginChallenge } from "./ManagedLogin";
+import { loginChallenge, loginResult } from "./ManagedLogin";
 
 async function read(engine:string, output:string) {
   const term=new Terminal({cols:24,rows:8});
@@ -31,4 +31,10 @@ it("does not offer untrusted links, incomplete codes or arbitrary CLI text",asyn
     expect(await read("codex",raw+"\r\nDEMO-12345")).toBeUndefined();
   expect(await read("codex","https://auth.openai.com/codex/device\r\nDEMO-1")).toBeUndefined();
   expect(await read("agy","https://evil.invalid/authorize?client_id=test&redirect_uri=fixture")).toBeUndefined();
+});
+
+it("maps only known login outcomes",()=>{
+  expect(loginResult("login_forbidden","en")).toContain("403");
+  expect(loginResult("legacy fixture","en")).toBe(loginResult("login_failed","en"));
+  expect(loginResult("","en")).toContain("ended");
 });
