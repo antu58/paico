@@ -108,7 +108,7 @@ try {
   const release = resolve(process.env.PAICO_RELEASE_DIR || join(desktop, "release"));
   mkdirSync(release, { recursive: true });
   const archive = join(release, `PaiCo-${pkg.version}-macOS-${process.arch}.zip`);
-  run("/usr/bin/ditto", ["-c", "-k", "--keepParent", destination, archive]);
+  run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "--norsrc", destination, archive]);
   console.log("打包完成：" + archive);
   console.log("启动：open " + JSON.stringify(destination));
 } finally {

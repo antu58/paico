@@ -13,11 +13,14 @@ const assert = require("node:assert/strict");
 const {createServer} = require("node:http");
 const {once} = require("node:events");
 const {execFileSync} = require("node:child_process");
-const {mkdtempSync,realpathSync} = require("node:fs");
+const {mkdtempSync,realpathSync,readFileSync} = require("node:fs");
 const {resolve,join,sep} = require("node:path");
 const {chromium,_electron} = require("playwright");
 const {resolveDesktopTestUserData,assertDesktopUserData} = require("../../../desktop/test/auth-session-harness.cjs");
 
+const fixturePath=process.env.SKIFF_QA_HOST_FIXTURE;
+const extension=fixturePath ? JSON.parse(readFileSync(fixturePath,"utf8")) : null;
+const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const [platform,theme,size,lang,action] = process.argv.slice(2);
 const desktop = platform==="electron", width = Number(size), zh = lang==="zh";
 const t = (cn,en)=>zh?cn:en;
@@ -120,9 +123,9 @@ const server = createServer(async (req,res)=>{
     chat.unread_count=0;
     return json({});
   }
-  if (/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path)) {
-    if (action==="device" && path.includes("/pc/") && workspace.nodes.length===1) {
-      const node_id="pc-cloud";
+  if (path===workspacePath || path===workspacePath+"/delta") {
+    if (action==="device" && extension && workspace.nodes.length===1) {
+      const node_id=extension.nodeId;
       workspace.nodes.push({...fixtures.managed.body.nodes[0],node_id,owned:true,is_cloud_pc:true,managed_models:true});
       workspace.onboarding.configured_host_node_ids.push(node_id);
       workspace.onboarding.ready_host_node_ids.push(node_id);
@@ -385,7 +388,7 @@ async function verify(page,shot) {
   }
   if (action==="device") {
     const dots=loc(".stream-thinking"),bubble=loc("[data-live-stream=true]"),stop=loc(".stop-response");
-    const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t("派派空间","PaiCo Space"):"MacBook Pro";
+    const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t(extension.zh,extension.en):"MacBook Pro";
     const work=loc(".composer-overlay [data-kind=device]");
     await dots.waitFor();
     await stop.waitFor();

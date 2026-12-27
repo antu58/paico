@@ -7,6 +7,9 @@ const fs=require("node:fs");
 const http=require("node:http");
 const v=require("../../../../packages/protocol/testdata/host-v1/http.json");
 const sse=require("../../../../packages/protocol/testdata/host-v1/sse.json");
+const fixturePath=process.env.SKIFF_QA_HOST_FIXTURE;
+const extension=fixturePath ? JSON.parse(fs.readFileSync(fixturePath,"utf8")) : null;
+const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const out=fs.realpathSync(process.env.SKIFF_QA_DIR);
 assert(out.startsWith(fs.realpathSync("../../tests/.runs")+sep));
 const site=fs.realpathSync(join(out,"site"));
@@ -102,10 +105,10 @@ const server=http.createServer(async(req,res)=>{
     return send({node_id:node.node_id,tools:node.tools,...(connected?{tool:"github",status:"completed",session_id:action}:{})});
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
-  if(resume && space && path==="/api/v1/pc")return send(space);
+  if(resume && space && path===extension.detailPath)return send(space);
   if((toolbox || storage || resume || process.argv.includes("--device-detail")) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
   if(path==="/api/me")return send(account);
-  if(/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)){
+  if(path===workspacePath || path===workspacePath+"/delta"){
     if(holdSnapshot)await holdSnapshot;
     if(noticeTarget){
       const query=new URL(req.url,"http://127.0.0.1").searchParams;
@@ -898,6 +901,7 @@ async function audit(origin,electron) {
   try {
     if(resume){
       const managed=process.argv.includes("--managed");
+      if(managed)assert(extension,"Set SKIFF_QA_HOST_FIXTURE for managed device details");
       const stress=async(label,selectors)=>{
         for(const selector of selectors)await visible(selector);
         await page.waitForTimeout(450);
@@ -937,7 +941,7 @@ async function audit(origin,electron) {
           failSnapshot=i===3;
           const failed=failSnapshot && page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.status()===503);
           const updated=page.waitForResponse(r=>r.url().includes("/workspace/delta") && r.ok());
-          const quota=label.endsWith("-space") && page.waitForResponse(r=>r.url().endsWith("/api/v1/pc"));
+          const quota=label.endsWith("-space") && page.waitForResponse(r=>r.url().endsWith(extension.detailPath));
           online=false;
           try {
             if(i%3===2)for(const stream of streams)stream.end();
@@ -990,13 +994,13 @@ async function audit(origin,electron) {
         await stress(label+"-chat",[".app-shell",".assistant-message",".chat-area textarea",".send-button:enabled"]);
         assert.equal(await draft.inputValue(),"draft 844");
         await button(en?"Devices":"设备").click();
-        if(managed)await visible(".cloud-banner");
-        if(width<768 && managed)await stress(label+"-banner",[".device-node-card",".cloud-banner"]);
+        if(managed)await visible(extension.banner);
+        if(width<768 && managed)await stress(label+"-banner",[".device-node-card",extension.banner]);
         await page.locator(".device-node-card").first().click();
         await visible(".device-secrets");
         await visible(".agent-quota-line");
         await page.locator(".device-models .model-row").first().click();
-        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768?[".device-node-card"]:[]),...(width>=768&&managed?[".cloud-banner"]:[])]);
+        await stress(label+"-device",[".app-shell",".node-detail-main",".device-runtime",".storage-bar",".agent-quota-line",".device-tool",".device-secrets","dialog[open]",...(width>=768?[".device-node-card"]:[]),...(width>=768&&managed?[extension.banner]:[])]);
         await page.keyboard.press("Escape");
         desk.metrics.cpu_percent=73;
         await afterSync(()=>emit("node.updated"));
@@ -1005,17 +1009,17 @@ async function audit(origin,electron) {
         await shot(label+"-changed");
         if(managed){
           switchTo("complete");
-          const node_id="pc-cloud";
+          const node_id=extension.nodeId;
           state.nodes.push({...v.managed.body.nodes[0],node_id,name:"Space",owned:true,managed_models:true,
             is_cloud_pc:true,model_catalog:[],tools:desk.tools});
           state.onboarding.configured_host_node_ids.push(node_id);
           state.onboarding.ready_host_node_ids.push(node_id);
           Object.assign(state.onboarding.extensions,{node_detail:true,"node.list.banner":true});
-          space={node_id,enabled:true,owner:account.user_id,plan_tier:"tier_20",model_catalog:[],
+          space={...extension.detail,node_id,enabled:true,owner:account.user_id,model_catalog:[],
             storage_quota_bytes:5*gib,storage_used_bytes:gib,storage_pai_bytes:gib/2,extensions:state.onboarding.extensions};
           await go(en);
           await button(en?"Devices":"设备").click();
-          await page.locator(".device-node-card").filter({hasText:en?"PaiCo Space":"派派空间"}).first().click();
+          await page.locator(".device-node-card").filter({hasText:en?extension.en:extension.zh}).first().click();
           const add=page.locator(".device-secrets .node-add-agent");
           await add.waitFor();
           assert.equal(await add.innerText(),en?"Add":"添加");
@@ -1882,7 +1886,7 @@ async function audit(origin,electron) {
     await newPai.click();await form.waitFor();
     await form.locator("input").fill("Temporary long name for an assistant");
     state.nodes[0].name="Example device with a very long name for a small viewport";
-    const updated=page.waitForResponse(r=>r.url().includes("/api/v1/workspace/delta"));
+    const updated=page.waitForResponse(r=>r.url().includes(workspacePath+"/delta"));
     emit("node.updated");await updated;
     assert.equal(await form.locator("input").inputValue(),"Temporary long name for an assistant");
     await shot("phone-first");

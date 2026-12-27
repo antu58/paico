@@ -19,7 +19,7 @@
 - [实拍复核] `tests/devices/ui/update-reset.audit.cjs`、`tests/devices/ui/device-cards.audit.cjs`、`tests/devices/ui/device-alias-browser.audit.cjs`、`tests/devices/ui/desktop-receive-agent-browser.audit.cjs`、`tests/devices/ui/settings-p2p-browser.audit.cjs`、`tests/devices/ui/nodes-ui-browser.audit.cjs`、`tests/devices/ui/verify_nodes_browser.py` 与 `tests/devices/ui/verify_nodes_layout.cjs` 核对手动更新、重置卡、设备卡片与节点布局。
 - [自动] `apps/desktop/test/runner-config-ipc.test.cjs`、`apps/desktop/test/account-agent-ipc.test.cjs` 与 `apps/desktop/test/folder-permissions.test.cjs` 验证桌面切号 A→B→A 隔离、旧进程停止与权限批量请求拒绝。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --brands` 核对设备默认对话与执行、智能体及登录面板中英深浅截图，已知引擎使用独立标志，自定义不冒充厂商，图标不挤压状态与操作。
-- [自动] `HostExtensions.test.tsx` 核对发行入口、工作台路径和静态依赖。公开构建即使收到完整授权，也不请求外部扩展。断线后只允许同一设备的只读展示。
+- [自动] `HostExtensions.test.tsx` 核对发行入口、工作台路径和静态依赖。公开构建即使收到完整授权，也不请求外部扩展。断线后只允许同一设备的只读展示。扩展测试通过 `SKIFF_QA_HOST_FIXTURE` 注入合成详情。macOS 压缩包逐文件比对渲染目录，不能多出 `._` 资源文件。
 - [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 - [自动] `npm --prefix apps/web test -- hostSnapshot.test.ts hostCommands.test.ts` 目录建议档位与生效标签独立读取，兼容旧思考字段。仅本人在线实体机同时明确允许 `configure_agents`、`register_models` 且引擎已启用时才可单独 PUT 登记或改名，已有渠道须标记 `custom_provider=true`，手填另一模型也不能覆盖内置名，目录外新模型不传档位，按完整身份和名称核对回执，不传地址、凭据、能力或默认项。过期、离线、撤权、无效档位和错误回执拒绝且不回显原文，提交后撤权的迟到成功回执也不能确认。托管选择不传引擎、按实时授权和用途校验，不能用回退值冒充保存成功。
 - [自动] `npm --prefix apps/web test -- hostCommands.test.ts` 登记缺必填值或目录解码失败时不提交。派派和设备的无档位模型不写思考和速度，回读仅接受缺省或 off 和 standard，误报 fast 不能确认成功。
