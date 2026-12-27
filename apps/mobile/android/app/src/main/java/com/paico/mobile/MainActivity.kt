@@ -56,7 +56,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -119,7 +118,7 @@ class MainActivity : ComponentActivity() {
         com.paico.networkbase.push.NotificationHelper.ensureNotificationChannels(this)
         if (savedInstanceState == null) handlePushIntent(intent)
         setContent {
-            LaunchedEffect(model.page, model.taskDetail, model.globalSearchOpen) { model.renewView() }
+            LaunchedEffect(model.page, model.taskDetail, model.globalSearchOpen, model.railMenu) { model.renewView() }
             LaunchedEffect(model.signedIn, model.preview) {
                 if (model.signedIn && !model.preview && Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -380,12 +379,16 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         val safe = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
         val inset = safe.asPaddingValues()
         val width = maxWidth - inset.calculateLeftPadding(LayoutDirection.Ltr) - inset.calculateRightPadding(LayoutDirection.Ltr)
-        val (rail, wide, dual, singlePane) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
+        val (rail, wide, dual, singlePane, railFold) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
         val safePane = if (dual == null) singlePane else PaddingValues()
         var noticeReturn by rememberSaveable(model.topics) { mutableStateOf(Page.Bots) }
-        LaunchedEffect(rail, current, model.notificationOpen) {
+        LaunchedEffect(rail, current, model.railMenu) {
             if (current != Page.Notifications) noticeReturn = current
             if (current != Page.Search && current != Page.Notifications) search.returnPage = current
+            if (!rail && model.railMenu == Page.Me) {
+                model.railMenu = null
+                model.page = Page.Me
+            }
             if (!rail && model.notificationOpen) {
                 model.notificationOpen = false
                 model.page = Page.Notifications
@@ -404,7 +407,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         if (model.globalSearchOpen && current != Page.Search && model.taskDetail == null) {
             GlobalSearchDialog(model, search, singlePane)
         }
-        var userDialog by rememberSaveable(model.pushNavigationVersion) { mutableStateOf<TabletUserAction?>(null) }
+        val menu = model.railMenu?.takeIf { rail }
+        var entry by rememberSaveable(model.topics, model.pushNavigationVersion, menu) { mutableStateOf<String?>(null) }
         BackHandler(current == Page.Notifications || current !in (if (rail) railPages else primaryPages)) {
             model.page = when (current) {
                 Page.Search -> search.returnPage
@@ -416,7 +420,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         // Keep the covered list at the same height so its last hit stays anchored on return.
         val showBottomNav = showBottomNavigation(rail, current, detail)
         Scaffold(
-            modifier = Modifier.background(if (rail) linear.tabletShell else linear.canvas)
+            modifier = Modifier.railBackdrop(menu, entry != null).background(if (rail) linear.tabletShell else linear.canvas)
                 .windowInsetsPadding(if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe)
                 .padding(safePane)
                 .then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
@@ -431,16 +435,11 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 Row(Modifier.fillMaxSize()) {
                     if (rail) {
-                        TabletRail(
-                            model = model,
-                            current = current,
-                            onSelect = { model.page = it },
-                            onUserAction = { userDialog = it }
-                        )
+                        if (menu == null) TabletRail(model, current) { model.page = it }
+                        else Spacer(Modifier.width(RailWidth))
                     }
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
-                            .then(if (rail) Modifier.clip(RoundedCornerShape(topStart = 14.dp)) else Modifier)
                             .background(linear.canvas)
                             .then(if (rail) Modifier.windowInsetsPadding(safe.union(WindowInsets.navigationBars)) else Modifier)
                     ) {
@@ -492,12 +491,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                 }
             }
         }
-        if (rail && model.notificationOpen) NotificationSheet(model)
-        when (userDialog) {
-            TabletUserAction.Account -> AccountCenter(model, true) { userDialog = null }
-            TabletUserAction.Settings -> TabletSettingsDialog(model) { userDialog = null }
-            TabletUserAction.SignOut -> SignOutConfirmation(model) { userDialog = null }
-            null -> Unit
+        if (menu != null) {
+            RailOverlay(model, menu, entry, singlePane, railFold) { entry = it }
         }
     }
     model.referenceWarning?.let { pending ->
@@ -517,13 +512,12 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
     }
 }
 
-internal val RailWidth = 56.dp
+internal val RailWidth = 64.dp
 @Composable
 private fun TabletRail(
     model: AppModel,
     current: Page,
-    onSelect: (Page) -> Unit,
-    onUserAction: (TabletUserAction) -> Unit
+    onSelect: (Page) -> Unit
 ) {
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
     Column(
@@ -537,14 +531,7 @@ private fun TabletRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(
-                Modifier.size(width = RailWidth, height = 52.dp)
-                    .clickable(role = Role.Button) { onSelect(Page.Bots) }
-                    .semantics { contentDescription = model.t("派派协作", "PaiCo") },
-                contentAlignment = Alignment.Center
-            ) {
-                BrandIcon(Modifier.size(28.dp))
-            }
+            Spacer(Modifier.height(10.dp))
             GlobalSearchAction(model, compact = true)
             railPages.filterNot { it == Page.Me }.forEach { page ->
                 val selected = current == page || current == Page.Schedules && page == Page.Tasks
@@ -573,7 +560,7 @@ private fun TabletRail(
         Spacer(Modifier.height(6.dp))
         NotificationBell(model)
         Spacer(Modifier.height(6.dp))
-        TabletUserMenu(model, current, onUserAction)
+        RailAvatar(model)
     }
 }
 
@@ -1122,70 +1109,6 @@ internal enum class TabletSettingsPage {
 }
 
 @Composable
-private fun TabletUserMenu(model: AppModel, page: Page, onAction: (TabletUserAction) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val email = model.workspace.account?.email.orEmpty()
-    val initial = email.firstOrNull()?.uppercase() ?: "S"
-    val selected = page == Page.Me || page == Page.Privacy
-    Box {
-        UserAvatar(
-            model = model,
-            size = 34.dp,
-            selected = selected,
-            fallbackInitial = initial,
-            tagPrefix = "tablet-rail-avatar",
-            modifier = Modifier
-                .size(48.dp).clip(LinearTokens.md)
-                .testTag("tablet-user-menu-trigger")
-                .selectable(selected, role = Role.Button) { expanded = true }
-                .padding(7.dp)
-                .semantics { contentDescription = pageTitle(model, Page.Me) }
-        )
-        LinearDropdownMenu(
-            expanded, { expanded = false },
-            modifier = Modifier.width(248.dp).testTag("tablet-user-menu"),
-            offset = DpOffset(8.dp, 0.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().clip(LinearTokens.md)
-                    .clickable { expanded = false; model.page = Page.Me }
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                UserAvatar(
-                    model = model,
-                    size = 34.dp,
-                    fallbackInitial = initial,
-                    tagPrefix = "tablet-menu-avatar"
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(email.ifBlank { pageTitle(model, Page.Me) }, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(pageTitle(model, Page.Me), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-            tabletUserActions.forEach { action ->
-                val label = when (action) {
-                    TabletUserAction.Account -> model.t("账号中心", "Account center")
-                    TabletUserAction.Settings -> model.t("设置", "Settings")
-                    TabletUserAction.SignOut -> if (model.preview) model.t("退出预览", "Exit preview") else model.t("退出登录", "Sign out")
-                }
-                if (action == TabletUserAction.SignOut) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                LinearDropdownItem(
-                    text = label,
-                    danger = action == TabletUserAction.SignOut,
-                    enabled = action != TabletUserAction.SignOut || !model.busy,
-                    modifier = Modifier.testTag("tablet-user-${action.name}"),
-                    onClick = { expanded = false; onAction(action) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
     Confirm(
         model, model.t("退出登录？", "Sign Out?"),
@@ -1195,7 +1118,7 @@ internal fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
+internal fun TabletSettingsDialog(model: AppModel, profileOnly: Boolean = false, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
     var updatesOpen by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
@@ -1211,46 +1134,36 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
         val previous = page.back()
         if (previous == null) close() else page = previous
     }
-    KeyboardDismissDialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.widthIn(max = 608.dp).fillMaxWidth(0.92f).heightIn(max = 600.dp)
-                .testTag("tablet-settings-dialog"),
-            shape = LinearTokens.floating,
-            color = linear.floating,
-            border = linearFloatingBorder,
-            shadowElevation = if (linear.dark) 16.dp else 10.dp,
-            tonalElevation = 0.dp
-        ) {
-            if (updatesOpen) UpdatesScreen(model, ::back)
-            else if (usageOpen) TokenUsageScreen(model, ::back)
-            else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
-                LinearTopBar(
-                    title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
-                    containerColor = if (privacy) linear.floating else ProfileStyle.canvas,
-                    navigationIcon = {
-                        if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
-                        else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
-                    }
-                )
-                Column(
-                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    if (privacy) PrivacyPolicyContent(model)
-                    else {
-                        ProfileHero(model) { accountOpen = true }
-                        if (model.preview) TokenUsageEntry(model) { usageOpen = true }
-                        model.hosts?.slot(HostSlot.Account)
-                        ProfilePreferences(model, model.t("通用", "General")) { updatesOpen = true }
-                        ProfileCard(model.t("关于", "About")) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
-                                .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                PageGlyph(Page.Privacy, size = 20.dp, tint = linear.secondary)
-                                Spacer(Modifier.width(12.dp))
-                                Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
-                                LinearChevronRight(color = linear.secondary, size = 14.dp)
-                            }
+    BackHandler(updatesOpen || usageOpen || privacy, onBack = ::back)
+    Box(Modifier.fillMaxSize().testTag("tablet-settings-dialog")) {
+        if (updatesOpen) UpdatesScreen(model, ::back)
+        else if (usageOpen) TokenUsageScreen(model, ::back)
+        else Column(Modifier.fillMaxSize().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
+            LinearTopBar(
+                title = { Text(if (privacy) pageTitle(model, Page.Privacy) else if (profileOnly) pageTitle(model, Page.Me) else model.t("设置", "Settings")) },
+                containerColor = if (privacy) linear.floating else ProfileStyle.canvas,
+                navigationIcon = {
+                    if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
+                }
+            )
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (privacy) PrivacyPolicyContent(model)
+                else {
+                    ProfileHero(model) { accountOpen = true }
+                    if (model.preview) TokenUsageEntry(model) { usageOpen = true }
+                    model.hosts?.slot(HostSlot.Account)
+                    if (!profileOnly) ProfilePreferences(model, model.t("通用", "General")) { updatesOpen = true }
+                    ProfileCard(model.t("关于", "About")) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
+                            .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            PageGlyph(Page.Privacy, size = 20.dp, tint = linear.secondary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(pageTitle(model, Page.Privacy), Modifier.weight(1f), color = linear.ink)
+                            LinearChevronRight(color = linear.secondary, size = 14.dp)
                         }
                     }
                 }

@@ -82,7 +82,7 @@ class ChatActivityUiTest {
                 compose.waitForIdle()
                 captureUxScreenshot("${theme.name}-$scene")
                 if (scene == "idle") {
-                    compose.onNodeWithTag("chat-avatar-default").assertIsDisplayed()
+                    compose.onNodeWithTag("chat-avatar-default").assertDoesNotExist()
                     val field = compose.onNodeWithTag("composer-input")
                     field.performClick().performTextInput("@")
                     compose.onNodeWithTag("mention-bot-1").assertIsDisplayed()
@@ -109,8 +109,8 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).assertIsDisplayed()
                     tabRing.assertDoesNotExist()
                     compose.onNodeWithTag("tablet-member-details").performClick()
-                    if (compose.onAllNodesWithTag("member-list-divider").fetchSemanticsNodes().isEmpty()) {
-                        tabRing.assertIsDisplayed()
+                    if (compose.onAllNodesWithTag("member-list").fetchSemanticsNodes().isEmpty()) {
+                        tabRing.assertDoesNotExist()
                         captureUxScreenshot("${theme.name}-folded")
                     }
                     compose.onNodeWithTag("tablet-member-details").performClick()

@@ -65,6 +65,7 @@ class TransferSettingsUiTest {
             }
             compose.notificationEntry().performClick()
             compose.onNodeWithText("1.0.2 (12)", substring = true).assertIsDisplayed()
+            if (wide) compose.onNodeWithTag("notice-update").performClick()
             captureUxScreenshot("app-update-$lang")
             compose.onNodeWithText(model.t("忽略", "Dismiss")).performClick()
             compose.runOnIdle { assertNull(model.appUpdate); model.notificationOpen = false }
@@ -274,6 +275,7 @@ class TransferSettingsUiTest {
         compose.onNodeWithTag("notification-pending-dot", useUnmergedTree = true).assertExists()
         compose.notificationEntry().performClick()
         compose.onNodeWithText("File transfer failed").assertIsDisplayed()
+        if (wide) compose.onNodeWithTag("notice-entry-failure").performClick()
         compose.onNodeWithTag("notification-dismiss-failure").assertIsDisplayed()
         compose.onNodeWithTag("notification-retry-failure").assertDoesNotExist()
         captureUxScreenshot("p2p-notification-failure")
@@ -291,7 +293,7 @@ class TransferSettingsUiTest {
                 json("id" to "failure", "kind" to "transfer.failed", "status" to "pending",
                     "title" to "发送「report.bin」到 Mac 失败", "title_en" to "Failed to send report.bin to Mac",
                     "message" to legacy, "message_en" to legacy, "updated_at" to "2026-12-15T10:00:00Z")))
-            compose.activity.setContent { LinearTheme(dark) { NotificationSheet(model) } }
+            compose.activity.setContent { LinearTheme(dark) { NotificationList(model, Modifier.fillMaxSize().safeDrawingPadding()) } }
         }
         for (night in listOf(false, true)) {
             compose.runOnIdle { dark = night }

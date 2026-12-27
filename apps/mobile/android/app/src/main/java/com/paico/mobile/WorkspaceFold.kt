@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.map
 internal data class WorkspaceFold(val vertical: Boolean, val start: Dp, val end: Dp, val separating: Boolean = true)
 
 internal data class WorkspaceLayout(
-    val rail: Boolean, val wide: Boolean, val dual: WorkspaceFold?, val singlePane: PaddingValues
+    val rail: Boolean, val wide: Boolean, val dual: WorkspaceFold?, val singlePane: PaddingValues,
+    val railFold: WorkspaceFold?
 )
 
 internal fun workspaceLayout(width: Dp, height: Dp, isLargeDisplay: Boolean, fold: WorkspaceFold?, page: Page): WorkspaceLayout {
@@ -44,7 +45,7 @@ internal fun workspaceLayout(width: Dp, height: Dp, isLargeDisplay: Boolean, fol
         if (spread != null) page != Page.Search && (page == Page.Bots || paneWidth >= RailWidth + 320.dp)
         else paneWidth >= 600.dp
     val dual = spread?.takeIf { rail && page == Page.Bots }
-    return WorkspaceLayout(rail, rail && (dual != null || paneWidth >= 600.dp), dual, pane)
+    return WorkspaceLayout(rail, rail && (dual != null || paneWidth >= 600.dp), dual, pane, spread.takeIf { rail })
 }
 
 // The maximum window's short edge distinguishes a landscape cover from a resized tablet.

@@ -153,12 +153,9 @@ class Stage3ScreenshotUiTest {
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
                 val details = compose.onNodeWithTag("member-details-top-bar").fetchSemanticsNode().boundsInRoot
                 assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
-                val divider = compose.onNodeWithTag("member-details-divider").fetchSemanticsNode().boundsInRoot
                 val side = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
-                assertEquals(tabs.bottom, divider.top, 2f)
-                assertEquals(tabs.bottom, details.top, 2f)
-                assertEquals(tabs.right, side.right, 2f)
-                assertTrue(tabs.right - toggle.right < toggle.width)
+                assertTrue(tabs.right <= side.left && details.right <= toggle.left)
+                assertTrue(toggle.right <= side.right && toggle.bottom <= tabs.bottom)
             }
             shot("three-panes")
             compose.closeChatMemberDetails(t("收起", "Close"))

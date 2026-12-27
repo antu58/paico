@@ -884,7 +884,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     private var authJob: Job? = null
     internal var notificationCenter by mutableStateOf(NotificationCenterState())
         private set
-    internal var notificationOpen by mutableStateOf(false)
+    internal var railMenu by mutableStateOf<Page?>(null)
+    internal var notificationOpen: Boolean
+        get() = railMenu == Page.Notifications
+        set(value) { railMenu = if (value) Page.Notifications else null }
     internal var releaseTransport = auth.publicTransport
     internal var updateCheck by mutableStateOf(UpdateCheck.Idle)
     internal var updateJob: Job? = null
@@ -975,7 +978,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             do {
                 val locked = getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false
                 val session = if (foreground && windowFocused && !locked && page == Page.Bots &&
-                    !globalSearchOpen && taskDetail == null) viewedConversation else ""
+                    !globalSearchOpen && railMenu == null && taskDetail == null) viewedConversation else ""
                 try { stream.reportView(session, session == typingSession && android.os.SystemClock.elapsedRealtime() - typingUpdated < 4000) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 if (session.isEmpty()) return@launch
                 delay(12_000)
@@ -1800,7 +1803,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             })
             reconcileDrafts(book.sessions)
         }
-        if (active && id.isNotBlank() && id !in pendingReadIds && book.sessions.firstOrNull { it.id == id }?.unread == true) {
+        if (active && railMenu == null && id.isNotBlank() && id !in pendingReadIds && book.sessions.firstOrNull { it.id == id }?.unread == true) {
             markReadSilently(repo, id)
         }
     }

@@ -49,7 +49,7 @@ class PaiInformationUiTest {
             state.changeLanguage(Language.zh)
             state.changeAppearance(Appearance.light)
         }
-        compose.onNodeWithText("会话记录").performClick()
+        compose.onNodeWithText("话题").performClick()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("信息").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }

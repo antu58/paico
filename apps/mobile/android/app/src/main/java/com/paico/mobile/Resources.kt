@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,16 +32,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal fun resourceListWidth(available: Dp) = (available - 320.dp).coerceIn(208.dp, WorkspaceListWidth)
 
 @Composable
 internal fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
     detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},
-    listWidth: Dp = 264.dp,
     emptyDetail: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
@@ -55,23 +58,37 @@ internal fun Split(
             containerColor = background,
             actions = actions
         )
-        // Resizing only changes the space assigned to each pane, not its composition identity.
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            if (!fullDetail) {
-                Column(if (wide) Modifier.width(listWidth).fillMaxHeight().background(linear.navigation) else Modifier.fillMaxSize()) {
-                    if (wide) LinearTopBar(
-                        title = { Text(pageTitle(model, page), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        containerColor = linear.navigation,
-                        actions = actions
-                    )
-                    Box(Modifier.weight(1f).fillMaxWidth()) { list() }
+        var collapsed by rememberSaveable(page) { mutableStateOf(false) }
+        val listState = rememberSaveableStateHolder()
+        // Removing the list saves its scroll position without detaching the detail or covering its actions.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val listWidth = resourceListWidth(maxWidth)
+            Row(Modifier.fillMaxSize()) {
+                if (wide && collapsed) {
+                    Box(Modifier.width(56.dp).padding(top = 10.dp).height(56.dp), contentAlignment = Alignment.Center) {
+                        PanelToggle(model, false, page = page) { collapsed = false }
+                    }
+                } else if (wide) {
+                    FloatingPane(Modifier.width(listWidth).testTag("resource-list")) {
+                        Column(Modifier.fillMaxSize()) {
+                            LinearTopBar(
+                                title = { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                expandedHeight = 56.dp, containerColor = linear.panel,
+                                navigationIcon = { PanelToggle(model, true, page = page) { collapsed = true } },
+                                actions = actions
+                            )
+                            Box(Modifier.weight(1f).fillMaxWidth()) { listState.SaveableStateProvider(page.name, list) }
+                        }
+                    }
+                } else if (!selected) {
+                    Box(Modifier.fillMaxSize()) { listState.SaveableStateProvider(page.name, list) }
                 }
-                if (wide) VerticalDivider(Modifier.fillMaxHeight(), color = linear.border)
-            }
-            if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
-                if (selected) detail()
-                else if (emptyDetail != null) emptyDetail()
-                else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+                if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
+                    if (selected) detail()
+                    else if (emptyDetail != null) emptyDetail()
+                    else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+                }
             }
         }
     }

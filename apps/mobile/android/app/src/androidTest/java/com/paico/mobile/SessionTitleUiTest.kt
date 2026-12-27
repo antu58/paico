@@ -1,8 +1,6 @@
 package com.paico.mobile
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
@@ -92,14 +90,8 @@ class SessionTitleUiTest {
         compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
         if (english && compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isEmpty()) {
             shot("header")
-            fun header(text: String): TextLayoutResult {
-                val layouts = mutableListOf<TextLayoutResult>()
-                compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
-                    .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                return layouts.single()
-            }
             compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
-            assertTrue(header("Coordinator").getLineEnd(0, visibleEnd = true) > 0)
+            compose.onNodeWithTag("pai-header").assertContentDescriptionEquals("Coordinator")
         }
         compose.onNodeWithTag("composer-input").performTextReplacement("draft")
         val messages = compose.runOnIdle { session().messages }

@@ -190,7 +190,7 @@ internal fun ColumnScope.ChatComposer(
     val editorInteraction = remember(target) { MutableInteractionSource() }
     val editorFocused by editorInteraction.collectIsFocusedAsState()
     val composerBorder by animateColorAsState(
-        if (editorFocused) linear.strongBorder else linear.border, tween(150), label = "composer border"
+        if (editorFocused) linear.strongBorder else linear.border.copy(alpha = .65f), tween(150), label = "composer border"
     )
     val value = remember(target) { TextFieldState(input) }
     LaunchedEffect(target, input) {
@@ -234,6 +234,8 @@ internal fun ColumnScope.ChatComposer(
     val gutter = if (LocalWide.current) 24.dp else 14.dp
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         history()
+        Box(Modifier.fillMaxWidth().height(28.dp)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, linear.canvas))))
         val mentionRows = ((maxHeight - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
         Column(
             Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
@@ -259,8 +261,11 @@ internal fun ColumnScope.ChatComposer(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                Modifier.fillMaxWidth().testTag("composer-frame"),
-                shape = RoundedCornerShape(16.dp),
+                Modifier.fillMaxWidth().testTag("composer-frame")
+                    .shadow(7.dp, RoundedCornerShape(20.dp), clip = false,
+                        ambientColor = linear.secondary, spotColor = linear.secondary),
+                shape = RoundedCornerShape(20.dp),
+                shadowElevation = 1.dp,
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -339,7 +344,7 @@ internal fun ColumnScope.ChatComposer(
                                 Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
                                     if (input.isBlank()) {
                                         Text(
-                                            if (reply != null) model.t("输入回复", "Reply") else model.t("输入消息", "Message"),
+                                            if (reply != null) model.t("输入回复", "Reply") else model.t("发消息", "Message"),
                                             color = linear.secondary,
                                             style = inputStyle
                                         )
