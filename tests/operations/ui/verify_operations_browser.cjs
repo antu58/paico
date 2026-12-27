@@ -70,12 +70,12 @@ async function workspace(ctx, email) {
   await page.locator("#login-verification-code").fill(await nextCode(email, prior));
   await page.getByRole("button", {name:/^(登录|Sign in)$/}).click();
   await page.locator('[data-auth-state="signed-in"]').waitFor();
-  await page.getByRole("button", {name:"用户菜单"}).waitFor();
+  await page.locator(".account-button").waitFor();
   await shot(page, label + "-home");
-  await page.getByRole("button", {name:"用户菜单"}).click();
-  await page.getByRole("button", {name:/^(账号中心|Account Center)$/}).click();
+  await page.locator(".account-button").click();
+  await page.getByRole("button", {name:/^(账号|Account)$/}).click();
   const dialog = page.locator(".account-center-modal");
-  await dialog.getByRole("textbox", {name:/昵称|Display name/}).waitFor();
+  await dialog.locator(".profile-nickname").waitFor();
   const link = dialog.locator(".account-operations-link");
   assert.equal(await link.count(), privileged ? 1 : 0);
   await shot(page, label + "-account");

@@ -7,7 +7,7 @@ import { useToast } from "./Toast";
 
 const icons = { desktop: Monitor, documents: FileText, downloads: CircleArrowDown, volume: HardDrive };
 
-export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; settings?: boolean }) {
+export function FolderPermissionsSetting({ lang }: { lang: Lang }) {
   const enabled = Boolean(desktop?.isDesktop && desktop.windowChrome?.platform === "darwin" &&
     desktop.folderPermissionsList && desktop.folderPermissionCheck);
   const [expanded, setExpanded] = useState(true);
@@ -62,7 +62,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
   const checking = t("检查中…", "Checking…");
   const entries = result?.entries;
 
-  return <section className={`folder-permissions-setting ${settings ? "settings-block" : "section"}`} aria-label={title}>
+  return <section className="folder-permissions-setting section" aria-label={title}>
     <div className="section-heading">
       <h3><button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden>
@@ -71,6 +71,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
         </svg>
         {title}<ChevronDown size={15} aria-hidden/>
       </button></h3>
+      {expanded && entries?.some(e=>e.status!=="unchecked") && <small className="muted">{t("最近检查结果","Last check")}</small>}
     </div>
     {expanded && (failed ? <div className="danger-text" role="alert">{t("无法读取位置。", "Could not load locations.")}
         <button type="button" className="secondary ghost" onClick={()=>void run()}>{t("重试","Retry")}</button></div>
@@ -96,7 +97,7 @@ export function FolderPermissionsSetting({ lang, settings }: { lang: Lang; setti
         })}
       </ul>)}
     {detail && <Modal title={name(detail)} close={() => setSelected(undefined)} closeLabel={t("关闭", "Close")}>
-      <p>{label(detail)}</p>
+      <p>{detail.status!=="unchecked" && t("最近检查结果 · ","Last check · ")}{label(detail)}</p>
       {detail.status === "denied" && <p>{t("在「系统设置 → 隐私与安全性 → 文件与文件夹」中，为派派协作开启这个位置的访问权限。返回后点「重新检查」。",
         "In System Settings → Privacy & Security → Files and Folders, allow PaiCo to access this location. Then return here and select Check again.")}</p>}
       <p>{t("重新检查时，macOS 可能会询问是否允许访问这个位置。", "When you check again, macOS may ask for permission to access this location.")}</p>

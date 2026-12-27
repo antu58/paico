@@ -3,6 +3,8 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountUsage, createUsageSession, type ModelUsage, type UsageSource } from "./AccountUsage";
+import { AccountCenter } from "./AccountCenter";
+import { ToastProvider } from "./Toast";
 import { ProfileHero } from "./SettingsDialog";
 import { HostSync } from "../api/hostSync";
 import { decodeHosts } from "../api/hostSnapshot";
@@ -79,6 +81,24 @@ it("places only a registered and granted row immediately after the identity card
   await render(false, true);
   expect(dialog()).toBeNull();
   expect(host.childElementCount).toBe(1);
+});
+
+it("keeps the granted extension inside the desktop account dialog and unmounts it on revocation",async()=>{
+  const sync=new HostSync(), session=createUsageSession(source());
+  const registered={"account.extensions":()=> <AccountUsage session={session} lang="en"/>};
+  const publish=(grant:boolean)=>act(async()=>{
+    const snapshot=decodeHosts(vectors.complete.body);
+    snapshot.onboarding.extensions.account_extensions=grant;
+    sync.begin().publish(snapshot);
+  });
+  sync.connection(true);
+  await publish(true);
+  await act(async()=>root.render(<ToastProvider lang="en"><AccountCenter account={{user_id:"fixture",name:"Demo",email:"demo@example.invalid"}}
+    preview lang="en" hostSlots={{sync,registered}} close={()=>{}} signOut={async()=>true} deleted={async()=>{}}/></ToastProvider>));
+  expect(document.querySelectorAll(".profile-dialog .usage-card")).toHaveLength(1);
+  await publish(false);
+  expect(document.querySelector(".usage-card")).toBeNull();
+  expect(document.querySelector(".profile-dialog .profile-signout")).toBeTruthy();
 });
 
 it("retains a stable mounted view, pauses new reads, merges flights and isolates late periods", async () => {

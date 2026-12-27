@@ -7,11 +7,18 @@ const permissions = require("../dist/folder-permissions");
 const FolderPermissions = permissions.FolderPermissions;
 const profile = process.argv.find(arg => arg.startsWith("--user-data-dir="))?.slice("--user-data-dir=".length);
 assertIsolatedDesktopUserData(profile);
+const owner = require("../dist/runner-profile").runnerProfile(profile, "https://fixture.invalid", "a".repeat(32));
+const fs = require("node:fs");
+const volumes = require("node:path").join(profile, "volumes");
+fs.mkdirSync(volumes, { recursive: true });
+const watch = fs.watch;
+fs.watch = (path, ...args) => watch(path === "/Volumes" ? volumes : path, ...args);
 const listed = [], probed = [], opened = [];
 permissions.FolderPermissions = class extends FolderPermissions {
   constructor() {
     super({
       platform: "darwin",
+      profile: async () => owner,
       home: "/fixture",
       fs: {
         listVolumes: async path => { listed.push(path); return []; },
@@ -34,6 +41,10 @@ async function check(window) {
   assert.deepEqual(listed, ["/Volumes"]);
   assert.deepEqual(probed, []);
   assert.equal(initial.supported, true);
+  if (process.argv.includes("--fixture-phase=restart")) {
+    assert.deepEqual(initial.entries.map(row => row.status), ["granted", "unchecked", "unchecked"]);
+    return;
+  }
   assert.deepEqual(initial.entries.map(row => row.status), ["unchecked", "unchecked", "unchecked"]);
   assert.equal((await call("folderPermissionCheck", "desktop")).entries[0].status, "granted");
   assert.deepEqual(probed, ["/fixture/Desktop"]);

@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountRequest = model::accountRequest, close: () -> Unit) {
     val content = @Composable {
-        key(model.accountSession) { AccountCenterContent(model, request, close) }
+        key(model.accountSession) { AccountCenterContent(model, wide, request, close) }
     }
     if (wide) KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -54,7 +54,7 @@ internal fun AccountCenter(model: AppModel, wide: Boolean, request: AccountReque
 }
 
 @Composable
-private fun AccountCenterContent(model: AppModel, request: AccountRequest, close: () -> Unit) {
+private fun AccountCenterContent(model: AppModel, wide: Boolean, request: AccountRequest, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val mutations = remember(request) { AccountMutations(request) }
     val patPath = "/api/me/personal-access-tokens"
@@ -65,6 +65,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     var nickname by remember { mutableStateOf<String?>(null) }
     var contact by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var signingOut by remember { mutableStateOf(false) }
+    var usageOpen by remember { mutableStateOf(false) }
     var deleting by remember(model.display.language, model.display.english()) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var revoking by remember { mutableStateOf<JsonObject?>(null) }
@@ -98,6 +99,10 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
     }
     LaunchedEffect(Unit) { run { reload() } }
     LaunchedEffect(profile) { profile?.let(model::updateProfileIdentity) }
+    if (usageOpen) {
+        TokenUsageScreen(model) { usageOpen = false }
+        return
+    }
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas).testTag("account-center")) {
         PageTopBar(model, model.t("账号中心", "Account center"), back = close, containerColor = ProfileStyle.canvas)
         if (busy) LinearProgressBar()
@@ -112,7 +117,7 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                 val info = profile!!
                 ProfileCard {
                     val name = info.str("name").trim().ifBlank { info.str("email").substringBefore('@').ifBlank { info.str("phone") } }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+                    Row(Modifier.fillMaxWidth().testTag("account-profile").padding(horizontal = 15.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                         AccountAvatarMenu(model, name)
                         Row(Modifier.weight(1f).heightIn(min = 54.dp).testTag("account-nickname")
@@ -130,6 +135,10 @@ private fun AccountCenterContent(model: AppModel, request: AccountRequest, close
                         ProfileContact(model, info, type) { contact = type to it }
                     }
                 }
+            }
+            if (wide) {
+                if (model.preview) TokenUsageEntry(model) { usageOpen = true }
+                model.hosts?.slot(HostSlot.Account)
             }
             ProfileCard {
                 LinearTextButton(onClick = { signingOut = true }, enabled = !model.busy && !model.deletingAccount,

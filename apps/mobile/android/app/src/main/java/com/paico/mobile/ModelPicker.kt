@@ -265,6 +265,9 @@ internal fun ModelDefaults(
     register: (suspend (ModelSelection, String) -> ModelOption)? = null,
     save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
 ) {
+    val canRegister = deviceType == "desktop" && online && allowWorker && !loading && !failed &&
+        registrationEngines.isNotEmpty() && register != null
+    var registration by remember(canRegister) { mutableStateOf(false) }
     ProfileCard {
         ModelRow(english, catalog?.forUse(false, deviceType), chat, online, false,
             deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowChat, effective = effectiveChat,
@@ -272,11 +275,11 @@ internal fun ModelDefaults(
         ProfileDivider()
         ModelRow(english, catalog?.forUse(true, deviceType), worker, online, true,
             deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
+            onRegister = if (canRegister) { { registration = true } } else null,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
-        if (deviceType == "desktop" && online && allowWorker && !loading && !failed && registrationEngines.isNotEmpty() && register != null) {
-            ProfileDivider()
-            RegisterModel(english, catalog.orEmpty(), registrationEngines, revision, deviceType, register)
-        }
+    }
+    if (registration && register != null) {
+        RegisterModel(english, catalog.orEmpty(), registrationEngines, revision, deviceType, register) { registration = false }
     }
 }
 
@@ -286,6 +289,7 @@ private fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
     deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
+    onRegister: (() -> Unit)? = null,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
     fun t(zh: String, english: String) = if (en) english else zh
@@ -380,6 +384,9 @@ private fun ModelRow(
                         }
                     }
                 }
+                if (onRegister != null) LinearTextButton(
+                    { open = false; onRegister() }, Modifier.heightIn(min = 48.dp).testTag("model-register"), enabled = !busy
+                ) { Text(t("登记模型", "Register model")) }
                 val hint = blocked ?: when {
                     error != null -> t("保存失败，请重试", "Couldn’t save. Try again.")
                     original != null && original == selected && !valid ->

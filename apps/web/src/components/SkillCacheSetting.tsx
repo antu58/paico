@@ -1,10 +1,9 @@
+import { Ellipsis } from "lucide-react";
+import { Modal, Popover } from "./overlays";
 import { useToast } from "./Toast";
 import { useEffect, useRef, useState } from "react";
 import { desktop, type SkillCacheResult, type SkillCacheStats } from "../desktop";
 import type { Lang } from "../preferences";
-
-const empty: SkillCacheStats = { bytes: 0, versions: 0, protectedVersions: 0, skippedVersions: 0, skippedNodes: 0 };
-const demo: SkillCacheStats = { ...empty, bytes: 24 * 1024, versions: 3 };
 
 function formatBytes(bytes: number, lang: Lang): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -13,11 +12,11 @@ function formatBytes(bytes: number, lang: Lang): string {
   return new Intl.NumberFormat(lang === "zh" ? "zh-CN" : "en-US", { maximumFractionDigits: index ? 1 : 0 }).format(bytes) + " " + units[index];
 }
 
-// Keep cache usage current across settings tab switches.
-export function useSkillCacheSetting(preview: boolean, visible: boolean, lang: Lang) {
-  const supported = Boolean(desktop?.skillCacheStats && desktop?.clearSkillCache);
-  const simulated = preview && !supported;
-  const [stats, setStats] = useState<SkillCacheStats | null>(simulated ? demo : null);
+export function SkillCacheSetting({lang}: {lang: Lang}) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [stats, setStats] = useState<SkillCacheStats | null>(null);
   const {show} = useToast();
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [busy, setBusy] = useState(false);
@@ -26,8 +25,9 @@ export function useSkillCacheSetting(preview: boolean, visible: boolean, lang: L
   const clearing = useRef(false);
 
   useEffect(() => {
-    if (!visible || !supported || clearing.current) return;
+    if (!open) return;
     let live = true;
+    setStats(null);
     setBusy(true);
     setError(false);
     void desktop!.skillCacheStats!().then(value => {
@@ -36,18 +36,17 @@ export function useSkillCacheSetting(preview: boolean, visible: boolean, lang: L
       if (live) setError(true);
     }).finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
-  }, [visible, supported, retry]);
+  }, [open, retry]);
 
   async function clear() {
     if (busy || clearing.current) return;
-    if (error) { setRetry(value => value + 1); return; }
+    setConfirm(false);
     if (!stats) return;
     clearing.current = true;
     setBusy(true);
     setError(false);
     try {
-      const next: SkillCacheResult = simulated ? { ...empty, releasedBytes: stats.bytes, clearedVersions: stats.versions } : await desktop!.clearSkillCache!();
-      setStats(next);
+      const next: SkillCacheResult = await desktop!.clearSkillCache!();
       const size = formatBytes(next.releasedBytes, lang);
       const count = next.protectedVersions;
       const cleaned = next.clearedVersions || next.releasedBytes;
@@ -61,25 +60,29 @@ export function useSkillCacheSetting(preview: boolean, visible: boolean, lang: L
     finally { clearing.current = false; setBusy(false); }
   }
 
-  return { available: supported || simulated, stats, busy, clearing: clearing.current, error, clear };
-}
-
-export function SkillCacheSetting({lang, state}: {lang: Lang; state: ReturnType<typeof useSkillCacheSetting>}) {
-  if (!state.available) return null;
-  const {stats, busy, error, clear} = state;
-  const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  const size = (bytes: number) => formatBytes(bytes, lang);
-  const uncertain = Boolean(stats && (stats.skippedNodes || stats.skippedVersions));
-  return <section className="settings-block skill-cache-setting">
-    <div className="skill-cache-row">
-      <div className="skill-cache-copy">
-        <strong>{t("缓存清理", "Cache cleanup")}</strong>
-        <span className="muted">{t("技能缓存", "Skill cache")} · {stats ? size(stats.bytes) : busy ? t("读取中…", "Loading…") : "—"}</span>
-      </div>
-      <button type="button" className="secondary" disabled={busy || (!stats && !error) || Boolean(stats && !stats.versions && !stats.bytes && !uncertain && !error)} onClick={() => void clear()}>
-        {error ? t("重试", "Retry") : state.clearing ? t("清理中…", "Clearing…") : t("清理缓存", "Clear cache")}
-      </button>
-    </div>
-    {error && <p className="danger-text small skill-cache-feedback" role="alert">{t("无法读取技能缓存，请重试。", "Could not read the skill cache. Try again.")}</p>}
-  </section>;
+  if (!desktop?.isDesktop || !desktop.skillCacheStats || !desktop.clearSkillCache) return null;
+  const label = t("存储空间 · 更多","Storage · More");
+  const title = t("清理缓存","Clear cache");
+  const usage = t("技能缓存","Skill cache") + " · " + (stats ? formatBytes(stats.bytes,lang) : busy ? t("读取中…","Loading…") : "—");
+  const empty = stats && !stats.versions && !stats.bytes && !stats.skippedNodes && !stats.skippedVersions;
+  return <>
+    <button type="button" ref={anchor} className="icon-button storage-more" aria-expanded={open}
+      disabled={clearing.current} aria-label={label} onClick={()=>setOpen(!open)}><Ellipsis size={18}/></button>
+    {open && <Popover anchor={anchor} placement="below" label={label} className="agent-menu skill-cache-setting" close={()=>setOpen(false)}>
+      {error ? <>
+        <p className="danger-text small" role="alert">{t("无法读取技能缓存，请重试。", "Could not read the skill cache. Try again.")}</p>
+        <button onClick={()=>setRetry(value=>value+1)}>{t("重试","Retry")}</button>
+      </> : <>
+        <p className="muted small">{usage}</p>
+        <button disabled={busy || !stats || !!empty} onClick={()=>{setOpen(false);setConfirm(true);}}>{title}</button>
+      </>}
+    </Popover>}
+    {confirm && <Modal title={title} close={()=>setConfirm(false)} closeLabel={t("关闭","Close")} footer={<>
+      <button className="secondary ghost" onClick={()=>setConfirm(false)}>{t("取消","Cancel")}</button>
+      <button className="primary" onClick={()=>void clear()}>{title}</button>
+    </>}>
+      <p>{usage}</p>
+      <p>{t("清理本机未使用的技能缓存？正在使用的缓存会保留。","Clear unused skill cache on this device? Items in use will be kept.")}</p>
+    </Modal>}
+  </>;
 }

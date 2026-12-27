@@ -4,7 +4,8 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，移动端不运行本机托管 CLI，重点核对远端查看、密钥与授权原卡。
 
-- [自动] `PaiCoTests/ModelSettingsTests/testModelRegistration` 在隔离传输下仅本人在线实体设备同时声明 configure_agents 与 register_models 时开放。已启用引擎下可手填渠道键和模型 ID，重命名仅限 custom_provider 为真。渠道键和模型 ID 按 ValidAgentModelID 接受下划线开头、内部加号和 @，最多 200 个字符。拒绝连续两点、URL、盘符路径和绝对路径，渠道键另禁斜杠。无匹配目录时 PUT 只带引擎、来源、公开名称与模型，已知只带可用档位。核对 200 回执身份与能力；拒绝无权、陈旧、云端、内置来源改名、无效公开名和错配回执。七类错误均本地化且无后台原文，不改默认模型。
+- [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 与 `PaiCoUITests/DeviceToolsUITests/testDeviceActionAlignment` 逐图核对 iPhone、iPad 中英深浅：设备名称、原名和系统负载后按盘显示用量、总量、剩余、进度与图例，远程端没有存储更多、本机清理和目录授权。默认对话和执行保留两行及图标，随后为智能体、第三方工具、环境变量，三个＋居中同列且热区至少 44 pt。默认执行下无独立模型链接或多余分隔，执行选择页可进入模型登记，无可用模型时仍可添加。
+- [自动] `PaiCoTests/ModelSettingsTests/testModelRegistration` 设备默认配置只有两行，模型登记仅在具备能力的桌面设备默认执行选择页开放，对话、服务器和陈旧页面不开放。 在隔离传输下仅本人在线实体设备同时声明 configure_agents 与 register_models 时开放。已启用引擎下可手填渠道键和模型 ID，重命名仅限 custom_provider 为真。渠道键和模型 ID 按 ValidAgentModelID 接受下划线开头、内部加号和 @，最多 200 个字符。拒绝连续两点、URL、盘符路径和绝对路径，渠道键另禁斜杠。无匹配目录时 PUT 只带引擎、来源、公开名称与模型，已知只带可用档位。核对 200 回执身份与能力；拒绝无权、陈旧、云端、内置来源改名、无效公开名和错配回执。七类错误均本地化且无后台原文，不改默认模型。
 - [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 核对中英深浅两端的模型登记表单，公开名称和模型字段输入后仍有标签，摘要和菜单的快速闪电在深浅背景均保持亮黄，标准无闪电，登记已知无能力模型时保留只读关闭和标准；失败提示不带后台原文、输入仍在、保存按钮不会重复提交。
 - [自动] `PaiCoTests/ModelSettingsTests/testServiceMarks` 核对引擎、厂商和模型分别取标，未知及自定义来源不借用品牌，custom_provider 为真时即使来源键是 openai 也不显示品牌，彩色资源不走模板。
 - [实拍复核] `PaiCoTests/HostSetupTests/testModelAppearance` 和 `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 在 iPhone 与 iPad 逐图核对中英深浅的管理智能体、登录面板、默认对话与执行，首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。

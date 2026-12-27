@@ -4,6 +4,7 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，使用隔离测试目标 `PaiCoTests` / `PaiCoUITests` 执行。
 
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 与 `testTabletAvatarMenuAccountAndCancelLogout` 在 iPad 检查头像菜单仅含账号、设置两项，无个人资料、分隔、右箭头或直接退出。账号直达账号中心，保留获授权的账号扩展、联系方式、令牌与退出确认，取消不退出。设置在单页分组显示语言、外观、更新和隐私政策，返回保留会话与草稿。手机「我的」导航不变。
 - [自动] `PaiCoTests/PaiCoTests/test686SystemZoneSync` 验证 iOS/iPadOS 自动差异同步系统时区且 `profile.updated` 不触发反写。
 - [自动] `PaiCoTests/AppUpdateTests` 验证客户端更新状态解析、双通道比较与手动确认门禁。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testAccountSignOutAndDeletionSafety` 与 `testAccountDeletionPhrase` 采集 iPhone / iPad 深浅截图，确认退出与注销分区清晰、错短语禁用提交。

@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
@@ -24,8 +23,6 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CoroutineScope
@@ -120,9 +117,8 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
                     }
                 }
             }
-            selected == TabletUserAction.SignOut.name -> SignOutConfirmation(model, menus::close)
             selected == TabletUserAction.Account.name -> AccountCenter(model, true, close = menus::close)
-            else -> TabletSettingsDialog(model, profileOnly = selected == Page.Me.name, close = menus::close)
+            else -> TabletSettingsDialog(model, menus::close)
         }
         return
     }
@@ -137,7 +133,7 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
         Surface(
             Modifier.align(Alignment.BottomStart)
                 .padding(start = RailWidth, top = 8.dp, bottom = if (news) 64.dp else 10.dp)
-                .width(railMenuWidth(dual))
+                .width(if (news) railMenuWidth(dual) else minOf(168.dp, railMenuWidth(dual)))
                 .heightIn(max = 480.dp)
                 .then(menus.hover(menu))
                 .onPreviewKeyEvent {
@@ -163,34 +159,12 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
                             Modifier.testTag("notice-entry-${row.id}"), subtitle = row.message(model.display.english()))
                     }
                 } else {
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth().clip(LinearTokens.md).testTag("tablet-user-profile")
-                                .clickable { entry = Page.Me.name }.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            UserAvatar(model, size = 34.dp, tagPrefix = "tablet-menu-avatar")
-                            Column(Modifier.weight(1f)) {
-                                val contact = model.profileContact.ifBlank { model.workspaceAccount?.email.orEmpty() }
-                                Text(contact.ifBlank { model.profileNickname },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(pageTitle(model, Page.Me), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                    }
                     items(tabletUserActions) { action ->
                         val label = when (action) {
-                            TabletUserAction.Account -> model.t("账号中心", "Account center")
+                            TabletUserAction.Account -> model.t("账号", "Account")
                             TabletUserAction.Settings -> model.t("设置", "Settings")
-                            TabletUserAction.SignOut -> if (model.preview) model.t("退出预览", "Exit preview") else model.t("退出登录", "Sign out")
                         }
-                        val danger = action == TabletUserAction.SignOut
-                        if (danger) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                        LinearDropdownItem(label, { entry = action.name }, Modifier.testTag("tablet-user-${action.name}"),
-                            danger = danger, enabled = !danger || !model.busy)
+                        LinearDropdownItem(label, { entry = action.name }, Modifier.testTag("tablet-user-${action.name}"))
                     }
                 }
             }
@@ -199,11 +173,11 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
 }
 
 @Composable
-internal fun RailDialog(tag: String, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun RailDialog(tag: String, close: () -> Unit, maxWidth: androidx.compose.ui.unit.Dp = 608.dp, content: @Composable () -> Unit) {
     KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             Modifier.padding(LocalDialogPane.current ?: PaddingValues()).padding(vertical = 12.dp)
-                .widthIn(max = 608.dp).fillMaxWidth(.92f).heightIn(max = 600.dp).testTag(tag),
+                .widthIn(max = maxWidth).fillMaxWidth(.92f).heightIn(max = 600.dp).testTag(tag),
             shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder,
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             content = content

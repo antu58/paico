@@ -47,8 +47,7 @@ async function run(electron, origin) {
     const click=name=>dialog.getByRole("button",{name,exact:true}).click();
     await page.goto(origin);
     await dialog.waitFor();
-    await click("更新");
-    const toggle=dialog.getByRole("switch");
+    const toggle=dialog.locator(".updates").getByRole("switch");
     assert.equal(await toggle.getAttribute("aria-checked"),"false");
     await shot("off");
     if (electron) {
@@ -69,7 +68,6 @@ async function run(electron, origin) {
       await dialog.getByText("打开官网下载页").waitFor();
       await shot("failed");
       await page.goto(origin+"/?en");
-      await click("Updates");
       await toggle.click();
       await page.evaluate(()=>window.publish({status:"available",manual:{id:"portable",forced:false,channel:"beta",label:"1.0.0 (3)",notes:"Test fixture · Portable ZIP"}}));
       await dialog.getByText("Open download page").waitFor();
@@ -135,7 +133,6 @@ async function run(electron, origin) {
     await page.waitForFunction(()=>window.saved==="PaiCo.zip");
     await page.setViewportSize({width:360,height:720});
     await page.goto(origin+"/?en");
-    await click("Updates");
     assert.equal(await toggle.getAttribute("aria-checked"),"true");
     mode="fail";
     await click("Check for updates");

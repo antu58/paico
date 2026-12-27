@@ -45,10 +45,16 @@ async function check(page, platform, lang, theme) {
     await button(menu,"设置","Settings").click();
   }
   const root = page.locator(mobile ? ".profile-page" : ".settings-dialog");
-  await root.locator(".profile-identity").waitFor();
+  if(mobile) await root.locator(".profile-identity").waitFor();
+  else assert.equal(await root.locator(".profile-identity,.account-center-nav").count(),0);
   assert.doesNotMatch(await root.innerText(), /退出登录|sign out/i);
   await shot("1-root");
-  await root.locator(".profile-identity").click();
+  if(mobile) await root.locator(".profile-identity").click();
+  else {
+    await button(root,"关闭","Close").click();
+    await page.locator(".account-button").click();
+    await button(menu,"账号","Account").click();
+  }
   const center = page.locator(".account-center-modal");
   const remove = button(center,"注销账号","Delete Account");
   await remove.waitFor();
@@ -105,9 +111,8 @@ async function check(page, platform, lang, theme) {
   await button(top,"取消","Cancel").click();
   if (!mobile) {
     await button(center,"关闭","Close").click();
-    await button(root,"关闭","Close").click();
     await page.locator(".account-button").click();
-    await button(menu,"账号中心","Account Center").click();
+    await button(menu,"账号","Account").click();
   }
   await signOut.click();
   await button(top,"退出登录","Sign Out").click();

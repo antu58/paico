@@ -45,42 +45,46 @@ internal fun UpdatesEntry(model: AppModel, open: () -> Unit) {
 internal fun UpdatesScreen(model: AppModel, back: () -> Unit) {
     BackHandler(onBack = back)
     val t = model::t
-    val busy = model.apkDownload.busy || model.openingUpdate
-    val checking = model.updateCheck == UpdateCheck.Checking
-    val failed = model.updateCheck == UpdateCheck.Failed
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas), horizontalAlignment = Alignment.CenterHorizontally) {
         PageTopBar(model, t("更新", "Updates"), back, containerColor = ProfileStyle.canvas)
         Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProfileCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(t("当前版本", "Current version"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-                    Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        color = linear.ink, style = MaterialTheme.typography.titleLarge)
-                    if (checking) LinearProgressBar()
-                    if (model.updateCheck == UpdateCheck.Current) Text(t("已是最新版本", "Up to date"), color = linear.secondary)
-                    if (failed) Text(if (model.appUpdate == null) t("检查更新失败", "Could not check for updates")
-                        else t("部分通道检查失败", "Some channels could not be checked"), color = linear.danger)
-                    LinearSecondaryButton({ model.checkUpdate(manual = true) }, Modifier.fillMaxWidth().testTag("updates-check"),
-                        enabled = !busy && !checking) {
-                        Text(when {
-                            checking -> t("正在检查更新…", "Checking for updates…")
-                            failed -> t("重试", "Retry")
-                            else -> t("检查更新", "Check for updates")
-                        })
-                    }
-                    if (failed && model.appUpdate == null) UpdateWebsite(model)
-                }
-                ProfileDivider()
-                Row(Modifier.padding(horizontal = 15.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val label = t("接收 Beta 版更新", "Receive Beta Updates")
-                    Text(label, Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-                    LinearSwitch(model.betaUpdates, model::changeBetaUpdates, Modifier.size(48.dp)
-                        .semantics { contentDescription = label }, enabled = !busy)
-                }
-            }
+            ProfileCard { UpdateSettings(model) }
             if (model.appUpdate != null) ProfileCard { UpdateCard(model, expanded = true) }
         }
+    }
+}
+
+@Composable
+internal fun UpdateSettings(model: AppModel) {
+    val t = model::t
+    val busy = model.apkDownload.busy || model.openingUpdate
+    val checking = model.updateCheck == UpdateCheck.Checking
+    val failed = model.updateCheck == UpdateCheck.Failed
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(t("当前版本", "Current version"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+        Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            color = linear.ink, style = MaterialTheme.typography.titleLarge)
+        if (checking) LinearProgressBar()
+        if (model.updateCheck == UpdateCheck.Current) Text(t("已是最新版本", "Up to date"), color = linear.secondary)
+        if (failed) Text(if (model.appUpdate == null) t("检查更新失败", "Could not check for updates")
+            else t("部分通道检查失败", "Some channels could not be checked"), color = linear.danger)
+        LinearSecondaryButton({ model.checkUpdate(manual = true) }, Modifier.fillMaxWidth().testTag("updates-check"),
+            enabled = !busy && !checking) {
+            Text(when {
+                checking -> t("正在检查更新…", "Checking for updates…")
+                failed -> t("重试", "Retry")
+                else -> t("检查更新", "Check for updates")
+            })
+        }
+        if (failed && model.appUpdate == null) UpdateWebsite(model)
+    }
+    ProfileDivider()
+    Row(Modifier.padding(horizontal = 15.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val label = t("接收 Beta 版更新", "Receive Beta Updates")
+        Text(label, Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
+        LinearSwitch(model.betaUpdates, model::changeBetaUpdates, Modifier.size(48.dp)
+            .semantics { contentDescription = label }, enabled = !busy)
     }
 }
 

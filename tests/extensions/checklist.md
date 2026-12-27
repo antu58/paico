@@ -4,6 +4,7 @@
 
 本清单覆盖技能资产、节点缓存与账号级远程 MCP 的接口契约、独立账本验证及四端扩展界面。
 
+- [自动] `SkillCacheSetting.test.tsx`、`NodeView.test.tsx` 验证仅已核对本机身份且具备读写能力的桌面详情按需读取技能缓存。确认后清理、取消无写入，保留占用提示、失败重试和清理后容量。无能力、远程、云设备及普通网页不展示本机操作。
 - [自动] `tests/extensions/api/skills_cases.py` 经 `python3 tests/run.py api --case SK-1` 验证原会话技能换版立即命中新码，未挂载派派及卸载后新会话均不泄漏旧码。
 - [自动] `tests/extensions/api/mcp_cases.py` 经 `python3 tests/run.py api --case MCP-1`（需独立账本与观测器）验证发现不调用、单次随机回执与账本逐行匹配、停用与删除后旧动作返回 404 且账本无新增行。
 - [自动] `tests/extensions/api/test_draw.py` 使用 `tests/fixtures/mcp/draw.py` 离线验证 MCP 协议握手、错授权 401、短窗口批次单次限制及未尝试拒绝反例。

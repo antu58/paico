@@ -682,27 +682,6 @@ code {
   padding: var(--floating-inset);
   z-index: var(--layer-popover);
 }
-.account-identity {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 10px 10px 14px;
-  border-bottom: 1px solid var(--floating-divider);
-}
-.account-identity > div {
-  min-width: 0;
-}
-.account-identity strong,
-.account-identity small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.account-identity small {
-  color: var(--muted);
-  margin-top: 2px;
-  white-space: nowrap;
-}
 .user-avatar.large {
   width: 42px;
   height: 42px;
@@ -714,9 +693,7 @@ code {
   font-size: 22px;
   font-weight: 600;
 }
-.account-options {
-  padding-top: 4px;
-}
+.account-menu.profile-options-menu { width:min(154px, calc(100vw - 16px)); }
 .account-options button,
 .profile-link {
   width: 100%;
@@ -735,10 +712,6 @@ code {
 }
 .account-options button { min-height: 35px; }
 .account-options button > svg:first-child { width: 16px; height: 16px; stroke-width: 1.5; flex: 0 0 16px; color: var(--muted); }
-.account-options button > svg:last-child:not(:first-child) { width: 14px; height: 14px; flex-shrink: 0; }
-.menu-divider { height: 1px; margin: 4px 0; background: var(--floating-divider); }
-.account-options button > span,
-.account-options button > svg:last-child:not(:first-child),
 .profile-link > svg:last-child {
   margin-left: auto;
   color: var(--muted);
@@ -3263,6 +3236,9 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .node-detail-scroll .device-secrets:has(> .section-heading:only-child) {
   padding: 0;
   .section-heading { min-height: 44px; margin: 0; }
+  .node-add-agent { min-height:44px; }
+}
+.bot-panel .panel-scroll > .section:has(> .section-heading:only-child) {
   .node-add-agent { margin-right: 0; border-radius: 7px; }
   .icon-button:not(.agent-help) {
     display: inline-flex;
@@ -3463,7 +3439,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 }
 .agent-menu > button.danger { color:var(--danger); background:transparent; }
 .agent-menu.node-menu { width:min(184px,calc(100vw - var(--overlay-inset)*2)); border:1px solid var(--line); }
-.node-menu > button { gap:8px; }
+.node-menu > button { gap:8px; line-height:1.4; }
+.node-menu > button.danger:is(:hover,:focus-visible):enabled { background:var(--danger-bg); }
 .node-menu > button > svg { flex:none; }
 .node-menu-divider { height:1px; background:var(--line); margin:3px 5px; }
 .node-detail-scroll { scrollbar-gutter:stable; }
@@ -3503,9 +3480,10 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .node-detail-main .quota-window-label { color: var(--ink-muted); font-weight: 500; }
 .detail-inner .node-title-row h1 { margin: 0; font-size: clamp(21px, 2.3vw, 24px); }
 .node-title-actions { display:flex; align-items:center; gap:12px; flex:none; padding-right:13px; }
-.section-heading :is(.node-add-agent,.node-add-tool) { width:32px; height:32px; margin-right:13px; border-radius:50%; color:var(--accent-text); }
+.section-heading :is(.node-add-agent,.node-add-tool,.storage-more) { width:32px; height:32px; margin-right:13px; border-radius:50%; color:var(--accent-text); }
+.section-heading .storage-more { color:var(--muted); }
 @media (pointer:coarse), (max-width:600px) {
-  .node-detail-scroll .section-heading :is(.agent-help,.node-add-agent,.node-add-tool),
+  .node-detail-scroll .section-heading :is(.agent-help,.node-add-agent,.node-add-tool,.storage-more),
   .node-detail-scroll .section .device-tool > button { min-width:44px; min-height:44px; }
 }
 .node-title-actions .node-more { position:relative; }
@@ -3813,11 +3791,6 @@ button.runtime-title:hover { color:var(--text); }
 .account-center-modal { --dialog-width: 830px; height: min(550px, calc(100dvh - 24px)); }
 .account-center-modal > .modal-body { padding: 0; flex: 1; overflow: hidden; }
 .account-center-modal > .modal-footer:empty { display: none; }
-.account-center-layout { display: flex; height: 100%; min-height: 0; }
-.account-center-nav { width: clamp(174px, 24vw, 212px); flex: none; display: flex; flex-direction: column; padding: 12px 9px; gap: 4px; border-right: 1px solid var(--line); background: var(--sidebar); }
-.account-center-nav button { display: flex; align-items: center; gap: 9px; text-align: left; padding: 9px 10px; border-radius: 7px; font-size: 13px; color: var(--muted); }
-.account-center-nav button.selected { background: var(--selected); color: var(--text); font-weight: 550; }
-.account-center-nav button:hover:not(.selected) { background: var(--hover); color: var(--text); }
 .account-center-content { flex: 1; min-width: 0; padding: 22px 26px; overflow: auto; }
 .account-center-content .account-empty { flex:1 0 auto; display:grid; place-items:center; padding:12px; margin:0; color:var(--muted); text-align:center; }
 .account-center-content h3 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
@@ -3846,14 +3819,10 @@ button.runtime-title:hover { color:var(--text); }
 .account-secret { display:flex; align-items:center; gap:8px; background: var(--subtle-fill); padding:10px; border-radius:8px; }
 .account-secret code { flex:1; overflow-wrap:anywhere; min-width:0; }
 @media (max-width: 767px) {
-  .account-center-modal .account-center-nav button, .account-center-modal .modal-title button { min-width: 44px; min-height: 44px; }
+  .settings-dialog .modal-title button, .account-center-modal .modal-title button { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 600px) {
  .account-center-modal { height: min(660px, calc(100dvh - 16px)); }
- .account-center-layout { flex-direction: column; }
- .account-center-nav { flex-direction: row; width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
- .account-center-nav button { flex: 1; min-width: 0; justify-content: center; gap: 5px; padding-inline: 5px; }
- .account-center-nav button svg { flex: none; }
  .account-center-content { padding: 18px; }
  .account-detail-row { flex-wrap: wrap; gap: 8px; }
 }
@@ -4066,18 +4035,20 @@ button.runtime-title:hover { color:var(--text); }
 .receive-directory > div { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; }
 .receive-directory .transfer-path { flex:1; min-width:min(160px,100%); }
 .receive-directory .actions { margin-top:0; flex-wrap:wrap; }
-.settings-content:has(.receive-directory) { padding-block:16px; }
-.settings-content:has(.receive-directory) h3 { margin-bottom:4px; }
+
 @media(min-width:768px) {
   .receive-directory > div > .transfer-path { margin-block:4px; }
   .receive-directory button.secondary { min-height:32px; padding:5px 10px; font-size:13px; }
 }
-.skill-cache-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.skill-cache-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.skill-cache-copy strong { font-size: 13px; font-weight: 550; }
-.skill-cache-copy .muted { font-size: 12px; font-variant-numeric: tabular-nums; }
-.skill-cache-row button { flex: none; }
-.skill-cache-feedback { margin: 8px 0 0; overflow-wrap: anywhere; }
+.skill-cache-setting p { margin: 6px 10px; overflow-wrap:anywhere; }
+.settings-dialog { --dialog-width: 480px; }
+.settings-content .profile-card { border-radius:0; background:none; padding:0; border:0; box-shadow:none; margin:0; }
+.settings-content > div:not(:empty) + div:not(:empty) { border-top:1px solid var(--line); }
+.settings-content .profile-item { padding-inline:0; }
+.settings-content .profile-item::before { display:none; }
+.settings-content.profile-canvas { background:none; }
+.settings-content .updates { margin:0; }
+
 .settings-policy-row { width: 100%; text-align: left; border-bottom: 0; }
 .settings-policy-row:hover { color: var(--accent-text); }
 .settings-privacy-policy { display: grid; gap: 17px; }
@@ -4095,9 +4066,6 @@ button.runtime-title:hover { color:var(--text); }
 .transfer-card progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
 .transfer-card progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 @media (max-width: 600px) {
-  .settings-dialog .account-center-nav { gap: 3px; padding: 8px; }
-  .settings-dialog .account-center-nav button { flex-direction:column; justify-content:center; gap:4px; min-height:48px; padding:5px 2px; font-size: 12px; }
-  .settings-dialog .account-center-nav button svg { flex: none; width: 15px; }
 }
 
 /* One compact non-chat header baseline from rail to detail, regardless of page. */

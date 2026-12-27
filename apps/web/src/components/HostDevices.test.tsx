@@ -152,6 +152,7 @@ it("mounts only a read-only managed node, with no old storage, catalog, CLI or w
   expect(text()).toContain("Studio");
   expect(text()).not.toContain(node.agents[0].name);
   expect(text()?.match(/Test details/g)).toHaveLength(1);
+  expect(document.querySelector(".storage-more,.folder-permissions-setting,.node-title-actions")).toBeNull();
   publish({...sample,nodes:[{...node,owned:true}]});
   expect(document.querySelectorAll(".agent-compact-row")).toHaveLength(node.agents.length);
   expect(text()).toContain(node.agents[0].name);
@@ -209,6 +210,7 @@ it("does not open a remote credential terminal or grant remote folders on a Serv
   await renderDevice({device_type:"server",supports_terminal:true,
     agent_probes:[{engine:"codex",managed:true,status:"needs_login",found:true,runnable:false}]});
   expect(document.body.textContent).toContain("Sign in on the device");
+  expect(document.querySelector(".storage-more,.folder-permissions-setting,.node-title-actions [role=switch]")).toBeNull();
   expect(button("Add folders")).toBeUndefined();
   expect(document.querySelector(".managed-cli button")).toBeNull();
   await openMenu();

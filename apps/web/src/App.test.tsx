@@ -543,7 +543,8 @@ describe("remote browser silent SSO", () => {
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     expect(page.assign).not.toHaveBeenCalled();
     await click(host.querySelector<HTMLButtonElement>(".account-button")!);
-    await click([...document.querySelectorAll("button")].find(b=>b.textContent==="退出登录")!);
+    await click(document.querySelector<HTMLButtonElement>(".account-options button")!);
+    await click(document.querySelector<HTMLButtonElement>(".profile-signout")!);
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     await click(document.querySelector<HTMLButtonElement>("dialog[open] .primary")!);
     expectLogin();
@@ -663,7 +664,8 @@ describe("desktop cold boot",()=>{
     expect(host.querySelector(".offline-connection button")).toBeNull();
     await act(async()=>window.dispatchEvent(new Event("online")));
     await click(host.querySelector<HTMLButtonElement>(".account-button")!);
-    await click([...document.querySelectorAll("button")].find(b=>b.textContent==="退出登录")!);
+    await click(document.querySelector<HTMLButtonElement>(".account-options button")!);
+    await click(document.querySelector<HTMLButtonElement>(".profile-signout")!);
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     await click(document.querySelector<HTMLButtonElement>("dialog[open] .primary")!);
     expect(clearAuthSession).toHaveBeenCalledOnce();
@@ -1693,8 +1695,8 @@ describe("workspace title bar", () => {
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("light");
     await click(host.querySelector<HTMLButtonElement>('.account-button')!);
     const menu = document.querySelector<HTMLElement>(".popover:has(.account-options)")!;
-    expect(menu.querySelector(".account-identity")).toBeTruthy();
-    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号中心","设置","退出登录"]);
+    expect(menu.querySelector(".account-identity,.menu-divider,.lucide-chevron-right")).toBeNull();
+    expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号","设置"]);
     expect(menu.querySelector(".pai-engine-header, .cloud-storage")).toBeNull();
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
     const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
@@ -3183,7 +3185,7 @@ it("stops a history delete click at the trash button instead of bubbling to row 
 it("opens the embedded account center in preview without navigating or signing out",async()=>{
   await render();const external=vi.spyOn(window,"open");
   await click(host.querySelector<HTMLButtonElement>(".account-button")!);
-  await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("账号中心"))!);
+  await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("账号"))!);
   const dialog=document.querySelector<HTMLDialogElement>(".account-center-modal")!;
   expect(dialog.open).toBe(true);expect(dialog.textContent).toContain("昵称 · 点击修改");
   expect(dialog.textContent).toContain("个人访问令牌");
@@ -3208,24 +3210,24 @@ it("does not expose or refresh retired usage on a shortcut or SSE",async()=>{
   expect(load).toHaveBeenCalledTimes(loads);
 });
 
-it("opens the central settings dialog by shortcut, switches language and tabs without exposing retired directory controls",async()=>{
+it("opens the central settings dialog by shortcut, switches language on one page without exposing retired directory controls",async()=>{
   bridge.desktop={isDesktop:true,hostname:"Local",appVersion:"0.1.0",runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac",allowed_repos:["/test/desktop"]})} as unknown as DesktopBridge;
   await render();
   const shortcut=(metaKey:boolean)=>act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",metaKey,ctrlKey:!metaKey,bubbles:true,cancelable:true})));
   await shortcut(true);await shortcut(false);
   const dialog=document.querySelector<HTMLDialogElement>(".settings-dialog")!;
   expect(document.querySelectorAll(".settings-dialog")).toHaveLength(1);
-  expect(dialog.open).toBe(true);expect(dialog.classList.contains("account-center-modal")).toBe(true);
+  expect(dialog.open).toBe(true);expect(dialog.querySelector(".profile-identity")).toBeNull();
   const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
-  expect(dialog.querySelectorAll(".account-center-nav button")).toHaveLength(4);
+  expect(dialog.querySelector(".account-center-nav")).toBeNull();
   const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
   await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
   expect(localStorage.getItem("skiff.language")).toBe("en");expect(dialog.textContent).toContain("Settings");
-  await click(button("Local Device"));expect(dialog.textContent).toContain("Prevent computer sleep");expect(dialog.textContent).toContain("Incoming files directory");expect(dialog.textContent).not.toContain("/test/desktop");
+  expect(dialog.textContent).toContain("Prevent computer sleep");expect(dialog.textContent).toContain("Incoming files directory");expect(dialog.textContent).not.toContain("/test/desktop");
   expect(dialog.textContent).not.toContain("Authorized working directories");
   expect(button("Add directory")).toBeUndefined();
-  await click(button("Updates"));expect(dialog.textContent).toContain("0.1.0");
-  await click(button("About"));expect(dialog.textContent).not.toContain("0.1.0");await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
+  expect(dialog.textContent).toContain("0.1.0");
+  await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
 });
 
 it("uses the system for favicon and the effective app theme for branding, with no icon setting",async()=>{
@@ -3379,7 +3381,7 @@ it("opens Updates from mobile Me without identifying the browser as an installed
   expect(links).toHaveLength(1);
   await click(links[0]);
   const dialog = document.querySelector(".settings-dialog")!;
-  expect(dialog.querySelector('[aria-current="page"]')?.textContent).toBe("Updates");
+  expect(dialog.querySelector('[data-settings="updates"]')).toBeTruthy();
   expect(dialog.textContent).toContain("Web version");
   expect(dialog.textContent).not.toMatch(/Update and restart|Up to date/);
 });
@@ -3388,9 +3390,8 @@ it("does not expose native local-device permissions in a regular Web settings di
   const {SettingsDialog}=await import("./components/SettingsDialog");
   await act(async()=>root.render(<SettingsDialog lang="en" preview={false} initialTab="device" close={()=>{}} language="system" setLanguage={()=>{}} theme="system" setTheme={()=>{}}/>));
   const dialog=document.querySelector(".settings-dialog")!;
-  expect([...dialog.querySelectorAll(".account-center-nav button")].map(b=>b.textContent)).toEqual(["General","Updates","About"]);
-  await click([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="Updates")!);
-  expect(dialog.querySelector(".account-center-content")?.textContent).toContain("Web version");
+  expect(dialog.querySelector(".account-center-nav,.receive-directory,.folder-permissions-setting,.storage-more")).toBeNull();
+  expect(dialog.querySelector(".settings-content")?.textContent).toContain("Web version");
 });
 
 it("resolves both preview worker questions in the conversation and replaces the controls with final status",async()=>{
@@ -5486,7 +5487,8 @@ describe("unused chat drafts",()=>{
  it("clears memory on sign-out and does not restore it when the same account signs in again",async()=>{
    await render();expect(selected()).toBe("Secretary chat");await typeText(input(),"private unsent");
    await click(host.querySelector<HTMLButtonElement>(".account-button")!);
-   await click([...document.querySelectorAll<HTMLButtonElement>(".account-options button")].find(b=>b.textContent?.includes("退出登录"))!);
+   await click(document.querySelector<HTMLButtonElement>(".account-options button")!);
+   await click(document.querySelector<HTMLButtonElement>(".profile-signout")!);
     expect(host.querySelector('[data-auth-state="signed-in"]')).not.toBeNull();
     await click(document.querySelector<HTMLButtonElement>("dialog[open] .primary")!);
    const login=[...host.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="进入预览")!;
@@ -5829,7 +5831,6 @@ it("Updates exposes the installed desktop version", async () => {
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true })));
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
-  await click([...settings.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "更新")!);
   expect(settings.textContent).toContain("1.2.3 (12)");
 });
 

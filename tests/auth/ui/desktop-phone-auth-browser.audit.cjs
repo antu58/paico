@@ -179,7 +179,7 @@ async function audit(page, name, wide, loginPhone) {
   }
   if (wide) await page.locator(".account-button").click();
   else await page.getByRole("button", {name: /^(我的|Me)$/}).click();
-  await page.getByRole("button", {name: /^(账号中心|Account Center)$/}).click();
+  await page.getByRole("button", {name: wide ? /^(账号|Account)$/ : /^(账号中心|Account Center)$/}).click();
   const center = page.locator(".account-center-modal");
 
   for (const target of [international, mainland]) {

@@ -4,6 +4,7 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `SettingsDialog.test.tsx` 核对大屏悬停菜单仅账号、设置，账号页保留退出确认和扩展；单页设置无重复身份、子菜单或套卡，语言、外观、更新、关于可达，本机项保留防止电脑休眠与文件接收目录，不读取技能缓存、不列出或订阅 macOS 目录权限，快捷入口及重复打开都不触发。
 - [实拍复核] `tests/auth/ui/account-safety.audit.cjs` 自动采集 Chrome 与 Electron 中英深浅截图，逐张确认退出登录与注销账号入口分离、双语确认短语严格校验、失败保留上下文且切号彻底清场。
 - [实拍复核] `tests/auth/ui/desktop-login-policy-browser.audit.cjs` 与 `tests/auth/ui/lock-url-browser.audit.js` 核对桌面源站策略与锁定源站界面的错误提示和按钮边界。
 - [实拍复核] `tests/auth/ui/desktop-phone-auth-browser.audit.cjs` 核对桌面手机号验证码登录、失败重试与回退状态无残留。

@@ -94,6 +94,63 @@ class HostFlowUiTest {
         }
     }
 
+    @Test fun deviceDetailOrder() {
+        val page = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
+            JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
+        }
+        val desk = page.rows("nodes").single()
+        val gib = 1L shl 30
+        desk.addProperty("name", "Mac Studio")
+        desk.addProperty("alias", "Studio")
+        desk.addProperty("os_version", "macOS 15.4")
+        desk.add("metrics", gson.toJsonTree(NodeMetrics(cpu_percent = 22.0, memory_used_bytes = 8*gib, memory_total_bytes = 32*gib,
+            disks = listOf(DeviceDisk("1", "System", 66*gib, 256*gib, 190*gib), DeviceDisk("2", "External", 80*gib, 128*gib, 48*gib)))))
+        desk.add("tools", gson.toJsonTree(listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))))
+        desk.obj("capabilities")!!.addProperty("register_models", true)
+        val chat = ModelSelection("openai", "nova", engine = "codex")
+        val row = ModelOption("openai", "OpenAI", "nova", "Nova", emptyList(), emptyList(), true, true, "codex")
+        desk.add("model_catalog", gson.toJsonTree(listOf(row, row.copy(model = "atlas", model_label = "Atlas"))))
+        desk.add("default_chat_model", chat.wire())
+        desk.add("default_worker_model", chat.copy(model = "atlas").wire())
+        val preview = PreviewEndpoint(false)
+        val model = restoredModel(object : Endpoint by preview {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement = when (path.substringBefore('?')) {
+                "/api/v1/workspace", "/api/v1/workspace/delta" -> page.deepCopy()
+                "/api/v1/nodes/desk-1/secrets" -> json("node_id" to "desk-1", "online" to true, "secrets" to emptyList<String>())
+                else -> preview.request(path, method, body)
+            }
+        })
+        connect()
+        compose.waitUntil(12_000) { model.signedIn && model.hosts?.sync?.current != null }
+        compose.runOnIdle { model.page = Page.Nodes; model.hosts!!.selectedNode.value = "desk-1" }
+        render(model) { AppShell(model) }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("secret-add").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithTag("storage-breakdown").assertCountEquals(2)
+        compose.onNodeWithText("macOS 系统权限").assertDoesNotExist()
+        compose.onNodeWithText("清理缓存").assertDoesNotExist()
+        tag("model-register").assertDoesNotExist()
+        val actions = listOf("manage-agents", "device-tool-add", "secret-add").map(::tag)
+        val order = listOf(compose.onNodeWithText("设备信息"), compose.onNodeWithText("存储空间"),
+            compose.onNodeWithText("System"), compose.onNodeWithText("External"), tag("model-chat"), tag("model-worker")) + actions
+        check(order.map { it.getUnclippedBoundsInRoot().top }.zipWithNext().all { (a, b) -> a < b })
+        shot("detail-info")
+        for (button in actions) {
+            button.performScrollTo().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            assertEquals(actions.first().getUnclippedBoundsInRoot().right, button.getUnclippedBoundsInRoot().right)
+        }
+        shot("detail-actions")
+        tag("model-worker").performScrollTo().performClick()
+        tag("model-register").performScrollTo().assertIsDisplayed()
+        shot("detail-worker")
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { model.changeAppearance(Appearance.dark); model.changeLanguage(Language.en) }
+        tag("secret-add").performScrollTo()
+        shot("detail-actions-dark")
+        compose.onNodeWithText("Device Info").performScrollTo()
+        shot("detail-info-dark")
+    }
+
     @Test fun deviceSecrets() {
         val page = InstrumentationRegistry.getInstrumentation().context.assets.open("http.json").reader().use {
             JsonParser.parseReader(it).asJsonObject.obj("complete")!!.obj("body")!!
@@ -415,13 +472,13 @@ class HostFlowUiTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides if (large.value) Density(density.density, 1.5f) else density) {
                 if (mounted.value) {
-                    if (wide) TabletSettingsDialog(model) {} else Box(Modifier.systemBarsPadding()) { MeScreen(model) }
+                    if (wide) AccountCenter(model, true) {} else Box(Modifier.systemBarsPadding()) { MeScreen(model) }
                 }
             }
         }
         val card = compose.onNodeWithTag("account-usage")
         val sheet = compose.onNodeWithTag("account-usage-sheet")
-        val next = compose.onNodeWithText(if (wide) "通用" else "扩展")
+        val next = if (wide) compose.onNodeWithTag("account-signout") else compose.onNodeWithText("扩展")
         card.assertDoesNotExist()
         val without = next.getUnclippedBoundsInRoot()
         assertEquals(null, HostExtensions().resolve(HostSlot.Account, model.hosts!!.sync))
@@ -429,7 +486,7 @@ class HostFlowUiTest {
         compose.runOnIdle { store.update(account) }
         card.assertHasClickAction().assertHeightIsAtLeast(48.dp)
         val initial = card.getUnclippedBoundsInRoot()
-        val hero = compose.onNodeWithTag("me-identity").getUnclippedBoundsInRoot()
+        val hero = compose.onNodeWithTag(if (wide) "account-profile" else "me-identity").getUnclippedBoundsInRoot()
         assertEquals(hero.left, initial.left)
         assertEquals(hero.right, initial.right)
         check(initial.top > hero.bottom)
@@ -515,7 +572,7 @@ class HostFlowUiTest {
         )))
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         if (!wide) compose.runOnIdle { model.page = Page.Me }
-        render(model) { if (wide) TabletSettingsDialog(model) {} else AuthStateContent(model) }
+        render(model) { if (wide) AccountCenter(model, true) {} else AuthStateContent(model) }
         val account = compose.onNodeWithText("账号示例")
         account.assertIsDisplayed()
         compose.onNodeWithTag("usage-entry").assertDoesNotExist()

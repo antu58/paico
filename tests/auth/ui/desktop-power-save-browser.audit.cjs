@@ -56,7 +56,7 @@ async function openDeviceSettings(page) {
   await page.getByRole("button",{name:/^(设置|Settings)$/}).click();
   const dialog=page.locator(".settings-dialog");
   await dialog.waitFor();await insideViewport(dialog);
-  await dialog.getByRole("button",{name:/^(本机设备|Local Device)$/}).click();
+  await dialog.locator(".power-setting").waitFor();
 }
 async function assertNoServerSettings(page) {
   assert.equal(await page.getByText(/服务器与代理|服务器接入|Server & proxy|Server connection/).count(), 0);

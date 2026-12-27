@@ -120,13 +120,19 @@ it("692 only lists on the local Mac and never infers child folder access",async(
  const list=vi.fn(async()=>({supported:true,entries:[{id:"documents",kind:"documents",name:"Documents",status:"unchecked"}]}));
  const check=vi.fn();
  bridge.desktop={isDesktop:true,windowChrome:{platform:"darwin"},runnerStatus:async()=>({node_id:mac.node_id,running:true}),
-   folderPermissionsList:list,folderPermissionCheck:check} as unknown as DesktopBridge;
+   skillCacheStats:vi.fn(),clearSkillCache:vi.fn(),folderPermissionsList:list,folderPermissionCheck:check} as unknown as DesktopBridge;
  const draw=(node:typeof mac)=>act(async()=>root.render(<NodeView node={node} state={seed} lang="zh" mutate={async()=>true} openList={()=>{}}/>));
- await draw({...mac,node_id:"remote"});
+ await draw({...mac,node_id:"remote",local:true});
+ expect(host.querySelector(".storage-more,.folder-permissions-setting")).toBeNull();
+ await draw({...mac,local:false});
+ expect(host.querySelector(".storage-more,.folder-permissions-setting")).toBeNull();
  await draw(seed.nodes.find(n=>n.type==="cloud")!);
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual([]);
  expect(list).not.toHaveBeenCalled();
+ expect(host.querySelector(".storage-more")).toBeNull();
  await draw({...mac,local:true});
+ expect(host.querySelector(".section-heading .storage-more")).toBeTruthy();
+ expect(bridge.desktop!.skillCacheStats).not.toHaveBeenCalled();
  expect([...host.querySelectorAll(".agent-help")].map(b=>b.getAttribute("aria-label"))).toEqual(["智能体使用说明","第三方工具使用说明"]);
  expect(list).toHaveBeenCalledOnce();
  expect(host.querySelector(".folder-permissions-setting")?.textContent).toContain("未检查");

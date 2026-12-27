@@ -59,7 +59,10 @@ class SessionTabsUiTest {
             assertTrue(node.size.width < screen.width && node.size.height < screen.height)
         }
         user.performMouseInput { enter(center) }
-        tag("tablet-user-Settings").assertIsDisplayed()
+        tag("tablet-user-Settings").assertIsDisplayed().assertTouchTarget()
+        tag("tablet-user-Account").assertIsDisplayed().assertTouchTarget().assertTextEquals(model.t("账号", "Account"))
+        tag("tablet-user-profile").assertDoesNotExist()
+        tag("tablet-user-SignOut").assertDoesNotExist()
         tag("rail-Bots").assertIsDisplayed()
         captureUxScreenshot("rail-me")
         bell.performMouseInput { moveTo(center) }
@@ -91,16 +94,21 @@ class SessionTabsUiTest {
             card(if (news) "notification-dialog" else "tablet-settings-dialog")
             captureUxScreenshot("detail-$button")
             if (!news) {
+                tag("me-identity").assertDoesNotExist()
+                tag("usage-entry").assertDoesNotExist()
+                tag("account-signout").assertDoesNotExist()
+                tag("updates-check").performScrollTo().assertIsDisplayed()
+                tag("tablet-settings-privacy").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
-                user.performClick()
-                tag("tablet-user-profile").performClick()
-                card("tablet-settings-dialog")
-                tag("me-identity").assertIsDisplayed()
-                androidx.test.espresso.Espresso.pressBack()
                 user.performClick()
                 tag("tablet-user-Account").performClick()
                 card("account-center")
                 captureUxScreenshot("rail-account")
+                tag("account-signout").performScrollTo().performClick()
+                compose.onNodeWithText(model.t("退出登录？", "Sign Out?")).assertIsDisplayed()
+                captureUxScreenshot("rail-signout")
+                compose.onNodeWithText(model.t("取消", "Cancel")).performClick()
+                tag("account-center").assertIsDisplayed()
                 compose.runOnIdle {
                     assertFalse(unread("s-1"))
                     assertEquals("s-1", preview.receivePreviewIM("c-1", "chat-team", "Review complete"))

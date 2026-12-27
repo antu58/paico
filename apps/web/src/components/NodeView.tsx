@@ -2,6 +2,7 @@ import { ServiceMark, agentModelMark } from "./ServiceMark";
 import { HostModels } from "./ModelPicker";
 import { canRegisterModels } from "../api/hostCommands";
 import { AgentHelp } from "./AgentHelp";
+import { SkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
 import { addedCLI, useDesktopInstalls } from "./useDesktopInstalls";
 import { ManagedCLI, useAgentLogin } from "./ManagedCLI";
@@ -150,6 +151,7 @@ function DeviceDetail({
     return resetQuota?.agents===node.agents&&resetQuota.agentId===a.agent_id&&
       (Date.parse(resetQuota.quota.updated_at||"")||0)>=(Date.parse(a.quota?.updated_at||"")||0)?{...a,quota:resetQuota.quota}:a;
   }
+  const storageAction = writable && desktop?.skillCacheStats && desktop.clearSkillCache && <SkillCacheSetting lang={lang}/>;
   const runnerLabel=t("本机设备","Local device");
   async function runner(start: boolean) {
     if (pending || !desktop || !writable || runnerBusy.current) return;
@@ -202,10 +204,11 @@ function DeviceDetail({
               </Section>}
             </>}
           </ManagedNodeActions>
-          {device.online && ["desktop","server"].includes(device.device_type) && <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}/>}
+          {((device.online && ["desktop","server"].includes(device.device_type)) || storageAction) &&
+            <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}
+              action={storageAction}/>}
+          {writable && <FolderPermissionsSetting lang={lang}/>}
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model || (device.device_type==="desktop" && canRegisterModels(device))) && <HostModels node={device} lang={lang} pending={pending}/>}
-              <DeviceExtension device={device} lang={lang}/>
-              {writable && <FolderPermissionsSetting lang={lang}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} lang={lang}/>
                 {canAdd && <button disabled={unavailable} type="button" className="icon-button node-add-agent" title={manageLabel}
@@ -239,6 +242,7 @@ function DeviceDetail({
               </Section>}
               {!!node.tools?.length && ["server","desktop"].includes(deviceType(node)) &&
                 <DeviceToolsSection key={`${state.account?.user_id}:${node.node_id}`} client={api} node={node} lang={lang} offline={!connected||state.offline} pending={unavailable} paused={pending}/>}
+          <DeviceExtension device={device} lang={lang}/>
           {canAdd && probeOpen && (desktopAgents ?
             <Modal title={manageLabel} close={()=>setProbeOpen(false)} closeLabel={t("关闭","Close")} className="manage-agents-modal">
               {!node.online || state.offline ? <p role="status">{t("设备离线，连接后可启用智能体。","Reconnect the device to enable agents.")}</p> :

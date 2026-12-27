@@ -81,7 +81,8 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   await toggle.click();
   assert.equal(await sys.locator("li").count(),0);
   await toggle.click();
-  assert.doesNotMatch(await sys.innerText(),/刷新列表|Refresh list|上次检查|Last check/);
+  assert.doesNotMatch(await sys.innerText(),/刷新列表|Refresh list/);
+  assert.match(await sys.innerText(),/最近检查结果|Last check/);
   for (const i of [0,2,3,4]) {
     await sys.locator(".folder-result").nth(i).click();
     await dialog.waitFor();
@@ -113,11 +114,9 @@ async function audit({page,app,open,control,shot},platform,lang,width,theme) {
   }
   if(!electron){
     await page.keyboard.press("Control+,");
-    await dialog.getByRole("button",{name:/^(本机设备|Local Device)$/}).click();
-    const section=dialog.locator(".folder-permissions-setting");
-    await section.locator("li").last().waitFor();
-    await section.scrollIntoViewIfNeeded();
-    assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive","list"]);
+    await dialog.locator(".receive-directory").waitFor();
+    assert.equal(await dialog.locator(".folder-permissions-setting,.skill-cache-setting").count(),0);
+    assert.deepEqual(await history(),["list","files_and_folders","documents","downloads","volume:Archive"]);
     await photo("settings");
   }
   assert.deepEqual(errors,[]);

@@ -416,10 +416,16 @@ it("closes registration on either capability loss, allows only custom renames an
     act(()=>root.render(<RefreshHostContext.Provider value={refresh}><HostModels node={state.nodes[0]} lang="en"/></RefreshHostContext.Provider>));
   };
   const add=()=>document.querySelector<HTMLButtonElement>(".model-register")!;
+  const register=async()=>{
+    expect(add()).toBeNull();
+    await click(rows()[1]);
+    expect(add().closest("dialog")).toBeTruthy();
+    await click(add());
+  };
   draw(true,true,desk.host_revision,"server");
   expect(add()).toBeNull();
   for(const v of [false,undefined]){
-    draw(true,true);await click(add());
+    draw(true,true);await register();
     draw(v,true);
     expect(add()).toBeNull();
     expect(document.querySelector("dialog")).toBeNull();
@@ -427,7 +433,7 @@ it("closes registration on either capability loss, allows only custom renames an
     expect(add()).toBeNull();
   }
   draw(true,true);
-  await click(add());
+  await register();
   expect(fields()[0].textContent).not.toContain("OpenAI");
   pick(0,1);
   expect(fields()[0].value).toBe("codex");
@@ -525,12 +531,16 @@ it("keeps authoritative inherited labels even when a retired chat override and a
 it.each([0,1])("keeps editor %i stable during an early revision echo",async index=>{
   let finish!:()=>void;
   const write=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
-  const draw=(rev:string)=>act(()=>{root.render(<DeviceModels {...props} host_revision={rev} onSave={write}/>);});
+  const registration={node:decodeHosts(http.complete.body).nodes[0],refresh:async()=>{}};
+  const draw=(rev:string)=>act(()=>{root.render(<DeviceModels {...props} host_revision={rev} onSave={write} registration={registration}/>);});
   draw("v1");
   await click(rows()[index]);
   if(index===0)pick(2,2);else {pick(0,2);pick(1,1);}
   await click(save());
   expect(write).toHaveBeenCalledTimes(1);
+  const entry=document.querySelector<HTMLButtonElement>(".model-register");
+  if(index===1)expect(entry?.matches(":disabled")).toBe(true);
+  else expect(entry).toBeNull();
   draw("v2");
   expect(document.querySelector("dialog")?.textContent).not.toContain("Settings changed");
   await click(save());

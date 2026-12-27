@@ -74,7 +74,7 @@ class NotificationCenterTest {
     }
 
     @Test fun tabletMenuRoutesAndPrivacyBackStaySeparateFromPhoneNavigation() {
-        assertEquals(listOf(TabletUserAction.Account, TabletUserAction.Settings, TabletUserAction.SignOut), tabletUserActions)
+        assertEquals(listOf(TabletUserAction.Account, TabletUserAction.Settings), tabletUserActions)
         assertEquals(TabletSettingsPage.General, TabletSettingsPage.Privacy.back())
         assertNull(TabletSettingsPage.General.back())
         assertTrue(showBottomNavigation(false, Page.Me, false))

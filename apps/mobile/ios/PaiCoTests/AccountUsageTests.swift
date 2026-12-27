@@ -183,7 +183,7 @@ extension AccountUsageTests {
             state.hostExtensions = state.makeHostExtensions(entry.map { [.accountExtensions: $0] } ?? [:])
             let view = NavigationStack {
                 if UIDevice.current.userInterfaceIdiom == .pad {
-                    TabletSettingsView()
+                    AccountCenterView(sheet: true)
                 } else {
                     ProfileView(secondaryNavigation: true)
                 }

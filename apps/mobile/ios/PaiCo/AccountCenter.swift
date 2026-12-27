@@ -291,7 +291,7 @@ struct AccountCenterView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let model {
-                AccountCenterForm(model: model)
+                AccountCenterForm(model: model, showsExtensions: sheet)
             } else {
                 CenteredPanel { ProgressView().tint(SkiffTheme.muted) }
             }
@@ -302,6 +302,8 @@ struct AccountCenterView: View {
             if sheet {
                 ToolbarItem(placement: .topBarTrailing) {
                     SkiffSheetButton(.close) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("skiff-account-close")
                 }
             }
         }
@@ -323,6 +325,7 @@ private struct AccountCenterForm: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @ObservedObject var model: AccountCenterModel
+    let showsExtensions: Bool
     @State private var revoke: PersonalAccessToken?
     @State private var logout = false
 
@@ -364,6 +367,8 @@ private struct AccountCenterForm: View {
                 } else {
                     HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
                 }
+
+                if showsExtensions { state.hostExtensions.view(.accountExtensions) }
 
                 ProfileGroup {
                     Button { logout = true } label: {

@@ -1164,7 +1164,7 @@ async function audit(origin,electron) {
         await add.scrollIntoViewIfNeeded();
         const label=[electron?"electron":"chrome",desk.device_type,dark?"dark":"light"].join("-");
         await shot(label);
-        assert.equal(await page.locator(".model-register").count(),server?0:1);
+        assert.equal(await page.locator(".model-register").count(),0);
         assert.equal(await page.locator(".device-tool").count(),server?0:1);
         assert.equal(await add.locator("xpath=ancestor::section").locator(".section-empty").count(),0);
         const positions=await page.evaluate(()=>[".node-detail-main .agent-help",".node-add-tool",".device-secrets"].map(s=>document.querySelector(s).getBoundingClientRect().top));
@@ -1357,6 +1357,7 @@ async function audit(origin,electron) {
             await shot(prefix+"-unsupported");
             await page.keyboard.press("Escape");
             const register=page.locator(".model-register");
+            await page.locator(".device-models .model-row").last().click();
             await register.click();
             await channels.selectOption("codex");
             await page.locator('input[name="provider"]').fill("channel-8");
@@ -1371,6 +1372,7 @@ async function audit(origin,electron) {
             assert.equal(await receipt.locator(".model-fast").count(),0);
             await shot(prefix+"-receipt");
             await page.keyboard.press("Escape");
+            await page.locator(".device-models .model-row").last().click();
             await register.click();
             await channels.selectOption("codex");
             await fields.nth(1).selectOption("channel-7");

@@ -22,14 +22,17 @@ async function run(platform,restart=false,audit,hasTouch=false) {
     const calls=[];
     const control=patch=>app.evaluate((_,values)=>Object.assign(globalThis.qa,values)&&true,patch);
     await page.route("**/*",async route=>{
-      const req=route.request(), u=new URL(req.url()), path=u.pathname;
+      const req=route.request(), u=new URL(req.url()), path=u.pathname.replace("/identity-api/","/");
       if(u.origin!==origin)return route.abort();
       if(path==="/seed")return route.fulfill({contentType:"text/html",body:"<!doctype html>"});
       if(path==="/")return route.fulfill({path:join(dist,"index.html")});
       if(/^\/(assets|flat-avatars|soft-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
-      if(path==="/api/me")return send({user_id:user,subject:user});
+      if(path==="/oauth2/token")return send({access_token:"fixture",refresh_token:"next",expires_in:3600});
+      if(path==="/api/me")return send({user_id:user,subject:user,name:"Demo",email:"demo@example.invalid",email_verified:true});
+      if(path==="/api/me/personal-access-tokens")return send({personal_access_tokens:[]});
+      if(path.startsWith("/release/v1/"))return send({releases:[]});
       if(path==="/api/v1/workspace" || path==="/api/v1/workspace/delta")return send(workspace);
       if(path==="/api/v1/bot-avatars")return send([]);
       if(path==="/api/v1/nodes/register-device")return send({});
@@ -60,6 +63,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         chat.messages.push(message);
         return send({message,session:chat,queued:false});
       }
+      if(path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:workspace.secrets||[]});
       if(path.endsWith("/tools"))return send([]);
       return route.abort();
     });
@@ -91,13 +95,13 @@ async function run(platform,restart=false,audit,hasTouch=false) {
         nodes:mode==="unbound"?[]:[mac]};
     }
     async function open(user,mode="welcome",lang="zh",width=1280,theme=lang==="zh"?"light":"dark",configure) {
-      await page.setViewportSize({width,height:width<800?710:840});
+      await page.setViewportSize({width,height:width===1291?872:width<800?710:840});
       await page.goto(origin+"/seed");
       await page.evaluate(({lang,theme})=>{
         localStorage.setItem("skiff.language",lang);
         localStorage.setItem("skiff.theme",theme);
         if(!window.skiffDesktop)localStorage.setItem("skiff.auth.session",JSON.stringify({
-          token:"fixture",name:"Demo",email:"demo@example.invalid",expiresAt:Date.now()+3600000
+          token:"fixture",refreshToken:"fixture-refresh",name:"Demo",email:"demo@example.invalid",expiresAt:Date.now()+3600000
         }));
       },{lang,theme});
       if(electron)await control({user});

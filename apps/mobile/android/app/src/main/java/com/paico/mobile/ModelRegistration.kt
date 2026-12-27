@@ -45,25 +45,23 @@ internal fun modelRegistrationError(code: String?, en: Boolean): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: List<String>, revision: String,
-                           deviceType: String, register: suspend (ModelSelection, String) -> ModelOption) {
+                           deviceType: String, register: suspend (ModelSelection, String) -> ModelOption, close: () -> Unit) {
     fun t(zh: String, english: String) = if (en) english else zh
-    var open by remember { mutableStateOf(false) }
     var receipt by remember { mutableStateOf<ModelPresentation?>(null) }
     val title = t("登记模型", "Register model")
-    LinearTextButton({ open = true }, Modifier.heightIn(min = 48.dp).testTag("model-register")) { Text(title) }
     receipt?.let { value ->
-        ModalBottomSheet(onDismissRequest = { receipt = null }, containerColor = linear.floating) {
+        ModalBottomSheet(onDismissRequest = close, containerColor = linear.floating) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(Modifier.fillMaxWidth().testTag("model-readback").semantics(mergeDescendants = true) {}) {
                     ModelValue(t("已登记", "Registered"), value, "", chevron = false)
                 }
-                LinearPrimaryButton({ receipt = null }, Modifier.fillMaxWidth().testTag("model-register-done")) {
+                LinearPrimaryButton(close, Modifier.fillMaxWidth().testTag("model-register-done")) {
                     Text(t("完成", "Done"))
                 }
             }
         }
+        return
     }
-    if (!open) return
     val channels = catalog.filter { it.engine in engines && catalog.customSource(it.source) }.distinctBy { it.source }
     var channel by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var draft by remember { mutableStateOf(ModelSelection("", "")) }
@@ -72,7 +70,7 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
     var busy by remember { mutableStateOf(false) }
     val original = remember { Triple(revision, engines, catalog) }
     if (!busy && original != Triple(revision, engines, catalog)) {
-        LaunchedEffect(Unit) { open = false }
+        LaunchedEffect(Unit) { close() }
         return
     }
     var error by remember { mutableStateOf<String?>(null) }
@@ -82,7 +80,7 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
     val custom = catalog.customSource(draft.source)
     val valid = draft.engine in engines && validProviderKey(draft.provider) && validProviderName(name) &&
         validModelKey(draft.model) && custom && active?.accepts(draft) != false
-    ModalBottomSheet(onDismissRequest = { if (!busy) open = false }, sheetGesturesEnabled = !busy,
+    ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetGesturesEnabled = !busy,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = linear.floating) {
         Column(Modifier.imePadding().padding(horizontal = 20.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -138,7 +136,7 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
                 if (issue != null) Text(modelRegistrationError(issue, en), color = linear.danger)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LinearTextButton({ open = false }, Modifier.heightIn(min = 48.dp), enabled = !busy) { Text(t("取消", "Cancel")) }
+                LinearTextButton({ close() }, Modifier.heightIn(min = 48.dp), enabled = !busy) { Text(t("取消", "Cancel")) }
                 LinearPrimaryButton({
                     if (busy || !valid) return@LinearPrimaryButton
                     busy = true
@@ -146,7 +144,6 @@ internal fun RegisterModel(en: Boolean, catalog: List<ModelOption>, engines: Lis
                         try {
                             val result = register(draft, name)
                             receipt = result.readback(draft).presentation(listOf(result), en, deviceType)
-                            open = false
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

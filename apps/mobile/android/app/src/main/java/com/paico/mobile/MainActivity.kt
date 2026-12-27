@@ -1064,17 +1064,22 @@ internal fun BrandIcon(modifier: Modifier) {
 }
 
 @Composable
+private fun DisplayChoices(model: AppModel) {
+    ProfileChoice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage) {
+        LanguageGlyph(size = 18.dp)
+    }
+    ProfileDivider(icon = true)
+    ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
+        Appearance.system to model.t("跟随系统", "System"),
+        Appearance.light to model.t("浅色", "Light"),
+        Appearance.dark to model.t("深色", "Dark")
+    ), model::changeAppearance) { AppearanceGlyph() }
+}
+
+@Composable
 private fun ProfilePreferences(model: AppModel, title: String, updates: () -> Unit) {
     ProfileCard(title) {
-        ProfileChoice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage) {
-            LanguageGlyph(size = 18.dp)
-        }
-        ProfileDivider(icon = true)
-        ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
-            Appearance.system to model.t("跟随系统", "System"),
-            Appearance.light to model.t("浅色", "Light"),
-            Appearance.dark to model.t("深色", "Dark")
-        ), model::changeAppearance) { AppearanceGlyph() }
+        DisplayChoices(model)
         ProfileDivider(icon = true)
         ProfileDivider(icon = true)
         UpdatesEntry(model, updates)
@@ -1099,8 +1104,8 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
     }
 }
 
-internal enum class TabletUserAction { Account, Settings, SignOut }
-internal val tabletUserActions = listOf(TabletUserAction.Account, TabletUserAction.Settings, TabletUserAction.SignOut)
+internal enum class TabletUserAction { Account, Settings }
+internal val tabletUserActions = TabletUserAction.entries
 internal enum class TabletSettingsPage {
     General, Privacy;
     fun back() = if (this == Privacy) General else null
@@ -1116,45 +1121,37 @@ internal fun SignOutConfirmation(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun TabletSettingsDialog(model: AppModel, profileOnly: Boolean = false, close: () -> Unit) {
+internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(TabletSettingsPage.General) }
-    var updatesOpen by rememberSaveable { mutableStateOf(false) }
-    var usageOpen by remember { mutableStateOf(false) }
-    var accountOpen by rememberSaveable { mutableStateOf(false) }
-    if (accountOpen) {
-        AccountCenter(model, true) { accountOpen = false }
-        return
-    }
     val privacy = page == TabletSettingsPage.Privacy
     fun back() {
-        if (updatesOpen) { updatesOpen = false; return }
-        if (usageOpen) { usageOpen = false; return }
         val previous = page.back()
         if (previous == null) close() else page = previous
     }
-    RailDialog("tablet-settings-dialog", ::back) {
-        if (updatesOpen) UpdatesScreen(model, ::back)
-        else if (usageOpen) TokenUsageScreen(model, ::back)
-        else Column(Modifier.fillMaxWidth().background(if (privacy) linear.floating else ProfileStyle.canvas)) {
+    RailDialog("tablet-settings-dialog", ::back, maxWidth = 480.dp) {
+        Column(Modifier.fillMaxWidth()) {
             LinearTopBar(
-                title = { Text(if (privacy) pageTitle(model, Page.Privacy) else if (profileOnly) pageTitle(model, Page.Me) else model.t("设置", "Settings")) },
-                containerColor = if (privacy) linear.floating else ProfileStyle.canvas,
+                title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
+                containerColor = linear.floating,
                 navigationIcon = {
                     if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
                     else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
                 }
             )
-            Column(
-                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                if (privacy) PrivacyPolicyContent(model)
-                else {
-                    ProfileHero(model) { accountOpen = true }
-                    if (model.preview) TokenUsageEntry(model) { usageOpen = true }
-                    model.hosts?.slot(HostSlot.Account)
-                    if (!profileOnly) ProfilePreferences(model, model.t("通用", "General")) { updatesOpen = true }
-                    ProfileCard(model.t("关于", "About")) {
+            key(page) {
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    if (privacy) PrivacyPolicyContent(model, Modifier.padding(8.dp))
+                    else {
+                        @Composable fun section(title: String) {
+                            Text(title, Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.titleSmall, color = linear.ink)
+                        }
+                        section(model.t("通用", "General"))
+                        DisplayChoices(model)
+                        section(model.t("更新", "Updates"))
+                        UpdateSettings(model)
+                        if (model.appUpdate != null) UpdateCard(model, expanded = true)
+                        section(model.t("关于", "About"))
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
                             .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
                             verticalAlignment = Alignment.CenterVertically) {

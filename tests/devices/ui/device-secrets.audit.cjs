@@ -85,7 +85,7 @@ async function audit({ page, open, shot }, platform, theme) {
   } else {
     await page.locator(".account-button").click();
     assert.deepEqual(await page.locator(".account-options button").allTextContents(),
-      t(["账号中心","设置","退出登录"],["Account Center","Settings","Sign out"]));
+      t(["账号","设置"],["Account","Settings"]));
     await photo("account");
     await page.keyboard.press("Escape");
   }

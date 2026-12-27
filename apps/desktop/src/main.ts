@@ -261,7 +261,7 @@ async function recordSelection<T extends {local_files: {is_directory:boolean;pat
   if (runner && files.length) await fileRequest(localRunner(runnerConfig?.user_id), "select", files);
   return result;
 }
-const folderPermissions = new FolderPermissions({ openExternal: url => shell.openExternal(url) });
+const folderPermissions = new FolderPermissions({ profile: accountProfile, openExternal: url => shell.openExternal(url) });
 const runnerBinary = () =>
   (!app.isPackaged && process.env.SKIFF_RUNNER_BINARY) ||
   join(

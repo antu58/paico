@@ -111,7 +111,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${OUT##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。
 
-- `railOverlay` 核对平板通知和我的两级菜单，以及返回原话题后草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
+- `railOverlay` 核对平板通知和头像菜单的悬停与点按。头像菜单只含账号和设置，从账号页查看用量和扩展、取消退出，设置卡可滚动查看语言、外观、更新和关于。返回原话题后核对草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
 - 用 `ThinkingTimeUiTest#headerMotion` 在开启动画的设备上检查跨话题打断打盹、切换时保持播放、工作优先、后台停止和带饰品头像静态回退。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest` 检查跨账号和派派隔离。
 - `adaptiveChatWindow` 验证长标题、热区、横滚、切换、关闭与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
 - `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
@@ -133,7 +133,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 电脑存储
 
-运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.StorageBreakdownTest --tests com.paico.mobile.NodeTelemetryTest`。按定向截图步骤在手机、平板选择 `StorageBreakdownUiTest#volumesAndQuota`、`NodeScreenUiTest#deviceNavigation`。检查多盘同名、极小用量、接近满额、超额、部分缺失、拔盘和离线。仅使用合成快照，不扫描设备。
+运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.StorageBreakdownTest --tests com.paico.mobile.NodeTelemetryTest`。按定向截图步骤在手机、平板选择 `HostFlowUiTest#deviceDetailOrder`，核对设备信息、存储、默认模型、智能体、第三方工具及环境变量，远端设备不提供本机清理和授权。`ModelPickerUiTest#registrationOnlyOnDesktop` 与 `ModelPickerUiTest#registerDeviceModel` 核对从默认执行弹层进入渠道管理。另选 `StorageBreakdownUiTest#volumesAndQuota`、`NodeScreenUiTest#deviceNavigation`。检查多盘同名、极小用量、接近满额、超额、部分缺失、拔盘和离线。仅使用合成快照，不扫描设备。
 
 ### 环境变量
 

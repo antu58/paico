@@ -233,6 +233,19 @@ extension HostSetupTests {
             return item
         }
         host["capabilities"] = ["configure_agents":true, "register_models":true]
+        host["alias"] = "Studio"
+        host["os_version"] = "macOS 26"
+        let gib = 1_073_741_824
+        host["metrics"] = ["cpu_percent": 32, "memory_used_bytes": 8 * gib, "memory_total_bytes": 16 * gib, "disks": [
+            ["id": "system", "name": "System", "total_bytes": 256 * gib, "used_bytes": 128 * gib, "free_bytes": 128 * gib],
+            ["id": "data", "name": "Data", "total_bytes": 512 * gib, "used_bytes": 510 * gib, "free_bytes": 2 * gib]
+        ]]
+        host["tools"] = [["id": "github", "name": "GitHub", "installed": false, "manageable": true]]
+        MockProtocol.respond = { request in
+            guard request.httpMethod == "GET", request.url?.path.hasSuffix("/desk/secrets") == true else { throw URLError(.cancelled) }
+            return (200, MockProtocol.json(["node_id": "desk", "online": true, "secrets": []]))
+        }
+        defer { MockProtocol.respond = nil }
         host["default_worker_model"] = pi.merging(["thinking":"high", "speed":"standard"]) { _, new in new }
         for language in [Language.zh, .en] {
             p.language = language
@@ -258,6 +271,18 @@ extension HostSetupTests {
                 if speed == "fast" {
                     let device = try XCTUnwrap(app.workspace.nodes.first)
                     try await capture("device", NavigationStack { NodeDetail(node: device) })
+                    XCTAssertEqual(device.metrics?.storageDisks?.count, 2)
+                    func scrollView(_ root: UIView) -> UIScrollView? {
+                        if let scroll = root as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { return scroll }
+                        for child in root.subviews {
+                            if let found = scrollView(child) { return found }
+                        }
+                        return nil
+                    }
+                    if let scroll = scrollView(window) {
+                        scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+                        try await screenshot(window, "marks-\(language.rawValue)-device-bottom")
+                    }
                     try await capture("agents", ManageAgentsView(nodeID: "desk"))
                     try await capture("worker", ModelPicker(hosts: hosts, context: worker))
                     let live = try XCTUnwrap(hosts.current?.nodes["desk"])
@@ -267,6 +292,14 @@ extension HostSetupTests {
                     let fixed = ModelSelection(provider: "custom", model: "local-basic", engine: "codex")
                     XCTAssertEqual(Set(try XCTUnwrap(registration.fields(fixed, name: "飞天橙子")).keys), ["engine","model","provider","provider_name"])
                     try await capture("registry-fixed", ModelRegistrationForm(context: registration, selection: fixed, name: "飞天橙子"))
+                    var empty = page
+                    var unconfigured = host
+                    unconfigured["model_catalog"] = []
+                    empty["nodes"] = [unconfigured]
+                    app.workspace = try await HostExample.install(empty, on: hosts)
+                    let emptyWorker = try XCTUnwrap(hosts.modelContext("desk", .worker))
+                    XCTAssertNotNil(app.registrationContext(for: emptyWorker))
+                    try await capture("worker-empty", ModelPicker(hosts: hosts, context: emptyWorker))
                     hosts.modelWriter = nil
                     var cloud = HostExample.page(kind: "cloud")
                     var remote = try XCTUnwrap((cloud["nodes"] as? [[String: Any]])?.first)

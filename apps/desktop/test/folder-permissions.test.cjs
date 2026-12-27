@@ -1,7 +1,12 @@
-const { test } = require("node:test");
+const { test, after } = require("node:test");
+const { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
 const assert = require("node:assert/strict");
 const { FolderPermissions, systemPrivacyUrl } = require("../dist/folder-permissions");
 
+const root = mkdtempSync(join(tmpdir(), "folder-checks-"));
+after(() => rmSync(root, { recursive: true, force: true }));
 const home = "/Users/fixture";
 const error = code => Object.assign(Error("private path"), { code });
 const dirent = (name, kind = "directory") => ({
@@ -19,7 +24,10 @@ function fixture(overrides = {}) {
     "/dev/disk3 on /Volumes/Archive Disk (apfs, local)",
     "//user@host/share on /Volumes/Network share (smbfs, nodev)",
   ].join("\n");
+  const profile = { root: mkdtempSync(join(root, "account-")), node_id: "node-a" };
   const manager = new FolderPermissions({
+    profile: async () => profile,
+    volumeUUID: async source => "fixture-" + source,
     platform: "darwin",
     home,
     fs: {
@@ -52,7 +60,7 @@ test("listing is passive; only reads /Volumes and lists visible actual mounts, n
   assert.deepEqual(probed, []);
 });
 
-test("single checks classify real outcomes, cache only in memory, and recheck after permission changes", async () => {
+test("single checks classify outcomes and recheck after permission changes", async () => {
   const codes = new Map([
     [home + "/Documents", "EPERM"], [home + "/Downloads", "EACCES"],
     ["/Volumes/Archive Disk", "ENOENT"], ["/Volumes/Network share", "EIO"],
@@ -69,6 +77,75 @@ test("single checks classify real outcomes, cache only in memory, and recheck af
   codes.set(home + "/Desktop", "EACCES");
   assert.equal((await manager.check("desktop")).entries[0].status, "denied");
   assert.ok((await fixture().manager.list()).entries.every(entry => entry.status === "unchecked"));
+});
+
+test("recent checks survive restart without probing, isolate account, device and volume, and update on recheck", async () => {
+  const first = { root: join(root, "account-a"), node_id: "node-a" };
+  let owner = first, uuid = "fixture-disk-a";
+  const deps = { profile: async () => owner, volumeUUID: async () => uuid };
+  const original = fixture({ deps }).manager;
+  for (const id of ["desktop", "volume:Archive Disk", "volume:Network share"]) await original.check(id);
+  const { manager, probed, setTable } = fixture({ deps, read: () => { throw error("EACCES"); } });
+  const states = async () => (await manager.list()).entries.map(row => row.status);
+  assert.deepEqual(await states(), ["granted", "unchecked", "unchecked", "granted", "granted"]);
+  assert.deepEqual(probed, []);
+  owner = { ...first, root: join(root, "account-b") };
+  assert.ok((await states()).every(value => value === "unchecked"));
+  owner = { ...first, node_id: "node-b" };
+  assert.ok((await states()).every(value => value === "unchecked"));
+  owner = first;
+  uuid = "fixture-disk-b"; // Same mount name and reused device number.
+  assert.equal((await states())[3], "unchecked");
+  uuid = "fixture-disk-a";
+  setTable("/dev/disk17 on /Volumes/Archive Disk (apfs, local)");
+  assert.equal((await states())[3], "granted");
+  assert.deepEqual(probed, []);
+  assert.equal((await manager.check("desktop")).entries[0].status, "denied");
+  assert.equal((await original.list()).entries[0].status, "denied");
+  const flaky = fixture({ deps, read: () => { throw error("EIO"); } });
+  assert.equal((await flaky.manager.check("desktop")).entries[0].status, "error");
+  assert.equal((await original.list()).entries[0].status, "denied", "transient errors do not destroy the last valid check");
+
+  const path = join(first.root, "folder-checks.json");
+  const raw = readFileSync(path, "utf8");
+  assert.doesNotMatch(raw, /Users|Volumes|Archive|share|fixture|disk|node-a|private path|filenames/i);
+  if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+  writeFileSync(path, JSON.stringify(Object.fromEntries(Object.keys(JSON.parse(raw)).map(key => [key, "unknown status"]))));
+  assert.ok((await states()).every(value => value === "unchecked"));
+});
+
+test("recent checks ignore unidentified disks and discard a result when login changes during a prompt", async () => {
+  const first = { root: join(root, "prompt-a"), node_id: "node-a" };
+  let owner = first;
+  const deps = { profile: async () => owner, volumeUUID: async () => undefined };
+  const { manager } = fixture({ deps, read: path => {
+    if (path.endsWith("/Desktop")) owner = { ...first, root: join(root, "prompt-b") };
+  } });
+  assert.equal((await manager.check("volume:Archive Disk")).entries[3].status, "granted");
+  assert.equal((await fixture({ deps }).manager.list()).entries[3].status, "unchecked");
+  await assert.rejects(manager.check("desktop"), /Login changed/);
+  assert.equal((await manager.list()).entries[0].status, "unchecked");
+  owner = first;
+  assert.equal((await manager.list()).entries[0].status, "unchecked");
+});
+
+test("swapped volumes cannot inherit a check started before the swap", async () => {
+  let uuid = "disk-a";
+  const { manager } = fixture({
+    deps: { volumeUUID: async () => uuid },
+    read: () => { uuid = "disk-b"; },
+  });
+  await assert.rejects(manager.check("volume:Archive Disk"), /Volume changed/);
+  assert.equal((await manager.list()).entries[3].status, "unchecked");
+  uuid = "disk-a";
+  assert.equal((await manager.list()).entries[3].status, "unchecked");
+});
+
+test("a storage failure never reports a private path", async () => {
+  const inaccessible = { root: join(root, "private-path"), node_id: "node-a" };
+  writeFileSync(inaccessible.root, "");
+  const { manager } = fixture({ deps: { profile: async () => inaccessible } });
+  await assert.rejects(manager.check("desktop"), { message: "Could not save folder check" });
 });
 
 test("volume changes and focus coalesce without probing or leaking the watcher", t => {
@@ -170,7 +247,6 @@ test("real Electron exposes the narrow folder permission IPC only on the trusted
   const { createServer } = require("node:http");
   const { promisify } = require("node:util");
   const { execFile } = require("node:child_process");
-  const { join } = require("node:path");
   const { resolveDesktopTestUserData } = require("./auth-session-harness.cjs");
   const { userData: profile, cleanup } = resolveDesktopTestUserData();
   const gateway = createServer((_req, res) => {
@@ -190,10 +266,11 @@ test("real Electron exposes the narrow folder permission IPC only on the trusted
       SKIFF_RUNNER_BINARY: join(profile, "no-runner-in-test"),
     };
     delete env.ELECTRON_RUN_AS_NODE;
-    await promisify(execFile)(require("electron"), [
+    for (const phase of ["check", "restart"]) await promisify(execFile)(require("electron"), [
       join(__dirname, "folder-permissions-ipc.fixture.cjs"),
       "--user-data-dir=" + profile,
       "--disable-gpu",
+      "--fixture-phase=" + phase,
     ], { env, timeout: 30000, killSignal: "SIGKILL" });
   } finally {
     await new Promise(resolve => gateway.close(resolve));

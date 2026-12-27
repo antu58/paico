@@ -45,16 +45,26 @@ class ModelPickerUiTest {
         compose.setContent {
             LinearTheme(en) {
                 Column(Modifier.systemBarsPadding()) {
-                    ModelDefaults(en, options, initial, initial, true, deviceType = type.value,
+                    ModelDefaults(en, emptyList(), null, null, true, deviceType = type.value,
                         registrationEngines = listOf("codex"), register = { _, _ -> item })
                 }
             }
         }
         tag("model-register").assertDoesNotExist()
         shot("server-defaults")
+        fun cancel() = compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()
+        tag("model-worker").performClick()
+        tag("model-register").assertDoesNotExist()
+        cancel()
         compose.runOnIdle { type.value = "desktop" }
-        tag("model-register").assertIsDisplayed()
+        tag("model-register").assertDoesNotExist()
         shot("desktop-defaults")
+        tag("model-chat").performClick()
+        tag("model-register").assertDoesNotExist()
+        cancel()
+        tag("model-worker").performClick()
+        tag("model-register").performScrollTo().assertIsDisplayed()
+        shot("desktop-worker-empty")
     }
 
     @Test fun brandMatrix() {
@@ -203,8 +213,12 @@ class ModelPickerUiTest {
                 }
             }
         }
-        val open = tag("model-register")
-        open.performClick()
+        fun open() {
+            tag("model-register").assertDoesNotExist()
+            tag("model-worker").performClick()
+            tag("model-register").performScrollTo().performClick()
+        }
+        open()
         val name = tag("model-public-name")
         choose("agent", 0)
         tag("model-channel").performClick()
@@ -223,7 +237,7 @@ class ModelPickerUiTest {
         tag("model-readback").assertContentDescriptionEquals("Codex · Local")
         shot("register-readback")
         tag("model-register-done").performClick()
-        open.performClick()
+        open()
         choose("agent", 0)
         choose("channel", 0)
         choose("name", 1)
@@ -247,9 +261,9 @@ class ModelPickerUiTest {
         name.assertDoesNotExist()
         for (id in listOf("model-chat", "model-worker")) tag(id).assertExists()
         shot("register-saved")
-        open.performClick()
+        open()
         compose.runOnIdle { allow.value = false }
-        open.assertDoesNotExist()
+        tag("model-register").assertDoesNotExist()
         name.assertDoesNotExist()
     }
 

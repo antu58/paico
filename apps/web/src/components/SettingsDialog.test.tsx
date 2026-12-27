@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesktopBridge, FolderPermission, FolderPermissionsResult } from "../desktop";
+import {FolderPermissionsSetting} from "./FolderPermissionsSetting";
 import { ToastProvider } from "./Toast";
 import { SettingsDialog, type SettingsTab } from "./SettingsDialog";
 
@@ -18,6 +19,9 @@ const response = (entries = initial): FolderPermissionsResult => ({ supported: t
 let host: HTMLDivElement, root: Root;
 const render = (lang: "zh" | "en" = "zh", preview = false, initialTab: SettingsTab = "device") => act(async () => {
   root.render(<ToastProvider lang={lang}><SettingsDialog lang={lang} preview={preview} initialTab={initialTab} close={()=>{}} language={lang} setLanguage={()=>{}} theme="system" setTheme={()=>{}}/></ToastProvider>);
+});
+const permissions = (lang:"zh"|"en"="zh")=>act(async()=>{
+  root.render(<ToastProvider lang={lang}><FolderPermissionsSetting lang={lang}/></ToastProvider>);
 });
 const panel = () => document.querySelector<HTMLElement>(".folder-permissions-setting")!;
 const rows = () => [...panel().querySelectorAll<HTMLLIElement>("li")];
@@ -63,8 +67,7 @@ it("synchronizes the beta channel switch with the native preference", async () =
   bridge.desktop!.checkUpdate = check;
   await render("zh", false, "general");
   expect(document.body.textContent).not.toContain("自动更新");
-  expect(button("接收 Beta 版更新", document)).toBeUndefined();
-  await click(button("更新",document));
+  expect(document.querySelector(".account-center-nav,.profile-identity")).toBeNull();
   const toggle = button("接收 Beta 版更新", document);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await click(button("检查更新",document));
@@ -97,20 +100,25 @@ it("discards a delayed Web Beta reply after opting out and restores the preferen
   expect(document.body.textContent).toContain("No installers available");
   expect(document.querySelector('[role="alert"]')).toBeNull();
   await click(toggle());
-  await click(button("General",document));
-  await click(button("Updates",document));
+  await permissions();
+  await render("en",false,"updates");
   expect(toggle().getAttribute("aria-checked")).toBe("true");
 });
 
-it("loads the macOS directory list only on the device tab, without probing or opening System Settings", async () => {
+it("keeps local actions out of settings, lists permissions only on the local detail", async () => {
   const calls = mock();
   let changed!:()=>void;
-  const off=vi.fn();
+  const off=vi.fn(), stats=vi.fn();
+  Object.assign(bridge.desktop!,{skillCacheStats:stats,clearSkillCache:vi.fn()});
   bridge.desktop!.onFolderPermissionsChanged=notify=>{changed=notify;return off;};
-  await render("zh", false, "general");
+  await render("zh",true,"device");
+  expect(document.body.textContent).toMatch(/防止电脑休眠.*文件接收目录/);
+  expect(document.querySelector(".storage-more,.skill-cache-setting,.account-center-nav")).toBeNull();
   expect(panel()).toBeNull();
   expect(calls.folderPermissionsList).not.toHaveBeenCalled();
-  await click(button("本机设备", document));
+  expect(stats).not.toHaveBeenCalled();
+  expect(changed).toBeUndefined();
+  await permissions();
   expect(calls.folderPermissionsList).toHaveBeenCalledOnce();
   const toggle = button("macOS 系统权限");
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -123,7 +131,7 @@ it("loads the macOS directory list only on the device tab, without probing or op
   calls.folderPermissionsList.mockResolvedValueOnce(response(initial.slice(0,3)));
   await act(async()=>changed());
   expect(rows()).toHaveLength(3);
-  await click(button("通用",document));
+  await render();
   expect(off).toHaveBeenCalledOnce();
   expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
@@ -135,10 +143,11 @@ it("692 distinguishes last results and checks one location only after an explici
   const calls = mock();
   const entries = initial.map((entry, i) => ({...entry, status:(["granted","denied","missing","error"] as const)[i]}));
   calls.folderPermissionsList.mockResolvedValue(response(entries));
-  await render();
+  await permissions();
+  expect(panel().textContent).toContain("最近检查");
   expect(panel().textContent).not.toMatch(/一键预授权|完全磁盘访问|重新检查/);
   expect(rows().map(row => row.textContent)).toEqual(["桌面已授权","文稿未授权","下载位置不存在","Backup外置磁盘检查失败"]);
-  await render("en");
+  await permissions("en");
   expect(panel().textContent).toContain("Not authorized");
   expect(panel().textContent).not.toMatch(/Authorize all|Full Disk Access/);
   await click(button("How to allow · Documents · Not authorized"));
@@ -153,16 +162,16 @@ it("692 distinguishes last results and checks one location only after an explici
   expect(calls.folderPermissionCheck.mock.calls).toEqual([["documents"]]);
   expect(rows()[1].textContent).toContain("Authorized");
   expect(calls.folderPermissionsAuthorizeAll).not.toHaveBeenCalled();
-  await click(button("General", document));
+  await render("en");
   expect(panel()).toBeNull();
-  await click(button("Local Device", document));
+  await permissions("en");
   expect(calls.folderPermissionsList).toHaveBeenCalledTimes(2);
 });
 
 it("692 does not treat an unknown result as authorized", async () => {
   const calls = mock();
   calls.folderPermissionsList.mockResolvedValueOnce(response([{...initial[0],status:"unknown"} as unknown as FolderPermission]));
-  await render();
+  await permissions();
   expect(panel().textContent).toContain("未检查");
   expect(panel().textContent).not.toMatch(/可访问|拒绝|如何开启/);
   expect(calls.folderPermissionCheck).not.toHaveBeenCalled();
@@ -171,7 +180,7 @@ it("692 does not treat an unknown result as authorized", async () => {
 it("692 retries a failed list without probing and prevents overlapping requests", async () => {
   const calls = mock();
   calls.folderPermissionsList.mockRejectedValueOnce(Error("private path"));
-  await render("en");
+  await permissions("en");
   expect(panel().querySelector('[role="alert"]')?.textContent).toContain("Could not load locations");
   expect(panel().textContent).not.toContain("private path");
   let finish!: (value: FolderPermissionsResult) => void;
@@ -196,21 +205,21 @@ it("692 retries a failed list without probing and prevents overlapping requests"
 
 it.each(["win32", "linux"])("hides the panel on %s desktop", async platform => {
   const calls = mock(platform);
-  await render("en");
+  await permissions("en");
   expect(panel()).toBeNull();
   await render("zh", true);
   expect(panel()).toBeNull();
   expect(calls.folderPermissionsList).not.toHaveBeenCalled();
 });
 it("hides the panel on ordinary Web", async () => {
-  await render("en");
+  await permissions("en");
   expect(panel()).toBeNull();
   expect(button("Local Device", document)).toBeUndefined();
 });
 it("hides the panel when the native response is unsupported", async () => {
   const calls = mock();
   calls.folderPermissionsList.mockResolvedValueOnce({ supported: false, entries: [] });
-  await render("en");
+  await permissions("en");
   expect(panel()).toBeNull();
 });
 it("never simulates permissions in a Web preview", async () => {

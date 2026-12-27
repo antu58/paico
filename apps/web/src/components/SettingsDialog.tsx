@@ -1,6 +1,6 @@
 import {available,enabled,consent} from "../api/health";
-import { useState } from "react";
-import { ArrowDownCircle, ChevronRight, Info, Laptop, Settings2, Globe, SunMoon, ShieldCheck } from "lucide-react";
+import { useRef, useLayoutEffect, useState } from "react";
+import { ChevronRight, Globe, SunMoon, ShieldCheck } from "lucide-react";
 import { desktop } from "../desktop";
 import type { Lang, LanguagePreference, Theme } from "../preferences";
 import type { Account } from "../api/models";
@@ -11,9 +11,6 @@ import { Updates } from "./Updates";
 import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
-import { SkillCacheSetting, useSkillCacheSetting } from "./SkillCacheSetting";
-import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
-
 export type SettingsTab = "general" | "device" | "updates" | "about";
 type Props = {
   lang: Lang;
@@ -67,41 +64,25 @@ export function ProfileAbout({lang}: Pick<Props, "lang">) {
 }
 
 export function SettingsDialog(props: Props) {
-  const {lang, preview, initialTab = "general", close, account} = props;
+  const {lang, preview, initialTab, close} = props;
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  const showDevice = Boolean(desktop?.isDesktop || preview);
-  const [tab, setTab] = useState<SettingsTab>(initialTab === "device" && !showDevice ? "general" : initialTab);
-  const skillCache = useSkillCacheSetting(preview, tab === "device", lang);
-  const tabs = [
-    {id: "general", title: t("通用", "General"), icon: Settings2},
-    ...(showDevice ? [{id: "device", title: t("本机设备", "Local Device"), icon: Laptop}] : []),
-    {id: "updates", title: t("更新", "Updates"), icon: ArrowDownCircle},
-    {id: "about", title: t("关于", "About"), icon: Info},
-  ];
-  return <Modal className="account-center-modal settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
-    <div className="account-center-layout">
-      <nav className="account-center-nav" aria-label={t("设置导航", "Settings navigation")}>
-        {tabs.map(({id,title,icon:Icon}) => <button key={id} className={tab===id ? "selected" : ""} aria-current={tab===id ? "page" : undefined} onClick={()=>setTab(id as SettingsTab)}><Icon size={17}/>{title}</button>)}
-      </nav>
-      <section className={"account-center-content settings-content" + (tab === "device" ? "" : " profile-canvas")}>
-        {tab === "device" && <h3>{tabs.find(item=>item.id===tab)?.title}</h3>}
-        {tab === "general" && <>
-          {account && <ProfileHero {...props}/>}
-          <h3 className="profile-label">{t("偏好设置", "Preferences")}</h3>
-          <ProfilePreferences {...props}/>
-        </>}
-        {tab === "device" && <>
-          <PreventSleepSetting lang={lang} preview={preview} minimal />
-          <section className="settings-block receive-directory">
-            <strong>{t("文件接收目录", "Incoming files directory")}</strong>
-            <ReceiveDirectorySetting lang={lang} preview={preview}/>
-          </section>
-          <SkillCacheSetting lang={lang} state={skillCache}/>
-          <FolderPermissionsSetting lang={lang} settings/>
-        </>}
-        {tab === "updates" && <Updates zh={lang === "zh"}/>}
-        {tab === "about" && <ProfileAbout lang={lang}/>}
-      </section>
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if (initialTab && initialTab !== "general")
+      content.current?.querySelector(`[data-settings="${initialTab}"]`)?.scrollIntoView?.({block:"nearest"});
+  },[initialTab]);
+  return <Modal className="settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
+    <div className="settings-content profile-canvas" ref={content}>
+      <ProfilePreferences {...props}/>
+      {(desktop?.isDesktop || preview) && <div data-settings="device">
+        <PreventSleepSetting lang={lang} preview={preview} minimal />
+        {(desktop?.receiveDir || preview) && <section className="settings-block receive-directory">
+          <strong>{t("文件接收目录", "Incoming files directory")}</strong>
+          <ReceiveDirectorySetting lang={lang} preview={preview}/>
+        </section>}
+      </div>}
+      <div data-settings="updates"><Updates zh={lang === "zh"}/></div>
+      <div data-settings="about"><ProfileAbout lang={lang}/></div>
     </div>
   </Modal>;
 }

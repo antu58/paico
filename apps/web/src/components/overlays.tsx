@@ -305,6 +305,7 @@ export function Popover({
   label,
   autoFocus = true,
   className = "",
+  onClickCapture,
   onMouseEnter,
   onMouseLeave,
   placement = "side",
@@ -316,6 +317,7 @@ export function Popover({
   label: string;
   autoFocus?: boolean;
   className?: string;
+  onClickCapture?: React.MouseEventHandler<HTMLDivElement>;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   placement?: "side" | "below" | "below-start" | "above" | "above-center";
@@ -401,7 +403,7 @@ export function Popover({
     };
   }, [anchor,autoFocus,placement]);
   return createPortal(
-    <div className={"popover account-menu "+className} ref={ref} role={role} aria-label={label} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+    <div className={"popover account-menu "+className} ref={ref} role={role} aria-label={label} onClickCapture={onClickCapture} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
       {children}
     </div>,
     anchor.current?.closest("dialog") ?? document.body,

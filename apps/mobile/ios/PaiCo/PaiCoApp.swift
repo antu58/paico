@@ -1504,7 +1504,6 @@ private struct TabletIconRail: View {
     @Binding var focus: TabletFocus?
 
     @EnvironmentObject private var state: AppState
-    @State private var logout = false
     @State private var menuHeight: CGFloat = 0
     @State private var pendingClose: Task<Void, Never>?
 
@@ -1546,20 +1545,16 @@ private struct TabletIconRail: View {
         }
         .sheet(item: Binding(get: { focus?.detail == true ? focus : nil }, set: { focus = $0 })) { item in
             if #available(iOS 18, *) {
-                detail(item).presentationSizing(SettingsPresentation())
+                detail(item).presentationSizing(SettingsPresentation(compact: item == .settings))
             } else {
                 detail(item)
             }
-        }
-        .confirmationDialog(p.text("退出当前账号？", "Sign out of this account?"), isPresented: $logout, titleVisibility: .visible) {
-            Button(p.text("退出", "Sign out"), role: .destructive) { Task { await state.signOut() } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
         }
     }
 
     // Let a pointer travel diagonally from either trigger into its menu.
     private func hover(_ target: TabletFocus, inside: Bool) {
-        guard !logout, focus?.detail != true else { return }
+        guard focus?.detail != true else { return }
         if inside {
             pendingClose?.cancel()
             focus = target
@@ -1576,19 +1571,16 @@ private struct TabletIconRail: View {
         switch item {
         case .notice(let selection): NotificationCenterSheet(selection: selection)
         case .account: AccountCenterView(sheet: true).skiffSheetNavigation()
-        case .privacy, .settings:
-            Group {
-                if item == .privacy { PrivacyPolicyView() }
-                else { TabletSettingsView() }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SkiffSheetButton(.close) { focus = nil }
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("skiff-rail-close")
+        case .settings:
+            TabletSettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SkiffSheetButton(.close) { focus = nil }
+                            .keyboardShortcut(.cancelAction)
+                            .accessibilityIdentifier("skiff-rail-close")
+                    }
                 }
-            }
-            .skiffSheetNavigation()
+                .skiffSheetNavigation()
         default: EmptyView()
         }
     }
@@ -1657,23 +1649,9 @@ private struct TabletIconRail: View {
                         .accessibilityIdentifier("skiff-notifications-empty")
                 }
             } else {
-                item(.account, title: p.text("账号中心", "Account center"), symbol: "person")
+                item(.account, title: p.text("账号", "Account"), symbol: "person")
+                    .accessibilityIdentifier("skiff-account-center")
                 item(.settings, title: p.text("设置", "Settings"), symbol: "gearshape")
-                item(.privacy, title: p.text("隐私政策", "Privacy Policy"), symbol: "hand.raised")
-                    .accessibilityIdentifier("skiff-rail-privacy")
-                Divider()
-                Button(role: .destructive) {
-                    focus = nil
-                    logout = true
-                } label: {
-                    Label(p.text("退出登录", "Sign out"), systemImage: "rectangle.portrait.and.arrow.right")
-                        .foregroundStyle(SkiffTheme.danger)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .contentShape(Rectangle())
-                }
-                .disabled(state.busy)
-                .hoverEffect(.highlight)
             }
         }
         .font(.body)
@@ -1704,7 +1682,7 @@ private struct TabletIconRail: View {
 }
 
 private enum TabletFocus: Hashable, Identifiable {
-    case me, notifications, account, settings, privacy, notice(NotificationSelection)
+    case me, notifications, account, settings, notice(NotificationSelection)
 
     var id: Self { self }
     var detail: Bool { self != .me && self != .notifications }
@@ -1712,8 +1690,9 @@ private enum TabletFocus: Hashable, Identifiable {
 
 @available(iOS 18, *)
 private struct SettingsPresentation: PresentationSizing {
+    let compact: Bool
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        ProposedViewSize(width: 560, height: 680)
+        compact ? ProposedViewSize(width: 480, height: 420) : ProposedViewSize(width: 560, height: 680)
     }
 }
 
@@ -2227,16 +2206,11 @@ private struct TokenUsageCard: View {
 
 struct TabletSettingsView: View {
     @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ProfileCard {
-                        NavigationLink { AccountCenterView() } label: { ProfileIdentityRow() }
-                    }
-                    state.hostExtensions.view(.accountExtensions)
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)
                         PreferenceRows()

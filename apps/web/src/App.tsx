@@ -17,7 +17,6 @@ import {
   Sparkles,
   ChevronRight,
   Link,
-  LogOut,
   Monitor,
   PanelLeftOpen,
   Settings2,
@@ -57,7 +56,7 @@ import {
 import { desktop } from "./desktop";
 import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
 import { McpPage } from "./components/McpPage";
-import { AccountCenter, SignOutDialog } from "./components/AccountCenter";
+import { AccountCenter } from "./components/AccountCenter";
 import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
@@ -248,7 +247,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("pagehide",stop);window.removeEventListener("pageshow",resume);
     };
   },[state?.account?.user_id,state?.offline,desktopAuthState.status]);
-  const [railMenu, setRailMenu] = useState<"me" | "notice" | "signOut">();
+  const [railMenu, setRailMenu] = useState<"me" | "notice">();
   const noticeOpen = railMenu === "notice";
   const setNoticeOpen = useCallback((open:boolean) => setRailMenu(open ? "notice" : undefined), []);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1778,47 +1777,22 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     close: () => setSettingsTab(undefined),
     openAccount: () => setAccountCenterOpen(true),
   };
-  const accountDialog = accountCenterOpen && <AccountCenter key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
+  const accountDialog = accountCenterOpen && <AccountCenter hostSlots={mobile ? undefined : profileProps.hostSlots} key={`${currentEpoch}:${state.account.user_id}:${lang}`} signOut={()=>mutate({type:"account.logout"})} account={state.account} lang={lang} preview={api.mode==="preview"} close={()=>setAccountCenterOpen(false)} updated={setAccountProfile} userProfile={state.profile} avatarUrl={userAvatarUrl} offline={state.offline} onUploadAvatar={api.uploadUserAvatar?handleUploadUserAvatar:undefined} onDeleteAvatar={api.deleteUserAvatar?handleDeleteUserAvatar:undefined} deleted={async()=>{setAccountCenterOpen(false);await clearUserAvatarCache();if(api.mode==="remote")await clearDeletedAccount();else await mutate({type:"account.logout"});}}/>;
   const decisions=attentionEntries(state,lang);
   const noticeCount=decisions.length+(state.notifications?.filter(n=>n.status==="pending").length??0)+Number(!!availableUpdate);
   const hasNotice=noticeCount>0;
   const accountLabel=lang==="zh"?"我的":"Me";
-  const logoutButton = (
-    <button onClick={() => setRailMenu("signOut")}>
-      <LogOut size={16} strokeWidth={1.5} />
-      {lang === "zh" ? "退出登录" : "Sign out"}
-    </button>
-  );
-  const accountOptions = (
-    <>
-      <div className="account-identity">
-        <UserAvatar
-          avatarUrl={userAvatarUrl}
-          fallback={(accountProfile?.name||state?.account?.name)?.slice(0, 1) || "我"}
-          className="large"
-        />
-        <div>
-          <strong>{accountProfile?.name||state?.account?.name}</strong>
-          <small>{accountProfile?accountProfile.email:state?.account?.email}</small>
-        </div>
-      </div>
-      <div className="account-options">
-        <button onClick={()=>{setRailMenu(undefined);setAccountCenterOpen(true);}}>
-          <UserRound size={16} strokeWidth={1.5}/>
-          {lang==="zh"?"账号中心":"Account Center"}<ChevronRight size={14}/>
-        </button>
-        <button onClick={()=>openSettings()}>
-          <Settings2 size={16} strokeWidth={1.5}/>
-          {lang==="zh"?"设置":"Settings"}<ChevronRight size={14}/>
-        </button>
-        <div className="menu-divider" />{logoutButton}
-      </div>
-    </>
-  );
-  const accountButton = <RailMenu className="account-button" label={accountLabel}
+  const accountButton = <RailMenu className="account-button" menuClass="profile-options-menu" label={accountLabel}
     open={railMenu==="me"} setOpen={open=>setRailMenu(open?"me":undefined)}
     icon={<UserAvatar avatarUrl={userAvatarUrl} fallback={(accountProfile?.name||state.account.name).slice(0,1)} className="account-button-avatar"/>}>
-    {accountOptions}
+    <div className="account-options">
+      <button onClick={()=>{setRailMenu(undefined);setAccountCenterOpen(true);}}>
+        <UserRound/>{lang==="zh"?"账号":"Account"}
+      </button>
+      <button onClick={()=>openSettings()}>
+        <Settings2/>{lang==="zh"?"设置":"Settings"}
+      </button>
+    </div>
   </RailMenu>;
   const notificationCenter = (standalone=false) => <NotificationCenter open={noticeOpen} setOpen={setNoticeOpen} standalone={standalone} page={page==="notifications"?noticePage:undefined} decisions={decisions} openDecision={entry=>{
     if(mobile)chatBack.current="notifications";
@@ -2161,7 +2135,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         refresh={refreshHosts} created={created}/>}
       {accountDialog}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
-      {railMenu==="signOut" && <SignOutDialog t={(zh,en)=>lang==="zh"?zh:en} close={()=>setRailMenu(undefined)} signOut={()=>mutate({type:"account.logout"})}/>}
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
       </TaskDrawer>}

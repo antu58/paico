@@ -33,7 +33,7 @@ class TokenUsageUiTest {
         compose.waitUntil(10_000) { !model.busy }
         if (compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
-            compose.onNodeWithTag("tablet-user-Settings").performClick()
+            compose.onNodeWithTag("tablet-user-Account").performClick()
         } else compose.onNodeWithTag("nav-Me").performClick()
         compose.onNodeWithTag("usage-entry").performScrollTo().performClick()
         compose.onNodeWithText("暂无 Token 用量记录").assertIsDisplayed()

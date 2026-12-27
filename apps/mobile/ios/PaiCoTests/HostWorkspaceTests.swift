@@ -1523,6 +1523,9 @@ extension HostWorkspaceTests {
             state.workspace = try await HostExample.install(snapshot, on: hosts)
             let device = try XCTUnwrap(hosts.current?.nodes["desk"])
             XCTAssertNotNil(state.registrationContext(device))
+            let worker = try XCTUnwrap(hosts.modelContext("desk", .worker))
+            XCTAssertEqual(state.registrationContext(for: worker) != nil, kind == "desktop")
+            XCTAssertNil(state.registrationContext(for: try XCTUnwrap(hosts.modelContext("desk", .chat))))
             let panel = DeviceModelDefaults(host: device).environmentObject(state).environmentObject(state.preferences)
             let view = UIHostingController(rootView: panel)
             let size = view.sizeThatFits(in: CGSize(width: 360, height: 500))
@@ -1541,10 +1544,16 @@ extension HostWorkspaceTests {
             add(shot)
             return size.height
         }
+        let catalog = host.removeValue(forKey: "model_catalog")
+        _ = try await defaultsHeight("desktop")
+        let empty = try XCTUnwrap(hosts.modelContext("desk", .worker))
+        XCTAssertNil(empty.options)
+        host["model_catalog"] = catalog
         let serverHeight = try await defaultsHeight("server")
         let desktopHeight = try await defaultsHeight("desktop")
         XCTAssertGreaterThan(serverHeight, 80)
-        XCTAssertEqual(desktopHeight - serverHeight, 44, accuracy: 1)
+        XCTAssertEqual(desktopHeight, serverHeight, accuracy: 1)
+        XCTAssertNil(state.registrationContext(for: empty))
         // Keep the refresh queued so it cannot race with the PUT transport assertion.
         state.scene.active = false
         let original = try XCTUnwrap(hosts.current?.nodes["desk"])

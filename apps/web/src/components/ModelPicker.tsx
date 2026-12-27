@@ -27,7 +27,7 @@ export const ModelWriters = createContext<{
 } | null>(null);
 
 type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {device_type?:string; managed_models?:boolean; lang:Lang; scope:string; pending?:boolean; host_revision?:string|null};
-type DeviceProps = Common & {capabilities?:Device["capabilities"];effective_chat_model?:EffectiveModel; effective_worker_model?:EffectiveModel} & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
+type DeviceProps = Common & {registration?:Registration;capabilities?:Device["capabilities"];effective_chat_model?:EffectiveModel; effective_worker_model?:EffectiveModel} & Pick<Device,"default_worker_model"> & {onSave?:DeviceSave};
 
 export function modelWriters(scope:string,refresh:()=>Promise<unknown>) {
   const commands=api.hostCommands;
@@ -66,16 +66,14 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
       value={inherits ? node.default_chat_model : chat} effective={bot.effective_chat_model ?? (inherits ? node.effective_chat_model : undefined)}
       onSave={canEdit && bot.availability!=="moving" ? save : undefined}/>;
   }
-  return <>
-    <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>
-    {node.device_type==="desktop" && canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled) &&
-      <Registration key={scope} node={node} lang={lang} pending={pending} refresh={refresh}/>}
-  </>;
+  const registration = node.device_type==="desktop" && canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled)
+    ? {node,refresh} : undefined;
+  return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} registration={registration} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
 }
 
-export function DeviceModels({onSave,default_worker_model,capabilities,...props}:DeviceProps) {
+export function DeviceModels({onSave,default_worker_model,capabilities,registration,...props}:DeviceProps) {
   return <div className="device-models">
-    {(["chat","worker"] as const).map(target=><ModelRow key={target} {...props} target={target}
+    {(["chat","worker"] as const).map(target=><ModelRow key={target} {...props} target={target} registration={target==="worker" ? registration : undefined}
       effective={target==="chat" ? props.effective_chat_model : props.effective_worker_model}
       value={target==="chat" ? props.default_chat_model : default_worker_model}
       onSave={capabilities && !(target==="chat" || props.device_type==="cloud" ? capabilities.configure_chat : capabilities.configure_agents) ? undefined :
@@ -83,7 +81,7 @@ export function DeviceModels({onSave,default_worker_model,capabilities,...props}
   </div>;
 }
 
-type RowProps = Common & {target:Target|"pai";effective?:EffectiveModel;value?:ModelSelection|null;onSave?:PaiSave};
+type RowProps = Common & {registration?:Registration;target:Target|"pai";effective?:EffectiveModel;value?:ModelSelection|null;onSave?:PaiSave};
 function agentName(id:string|undefined,lang:Lang) {
   if(id==="pi-agent")return "Pi";
   return id && Object.hasOwn(deviceEngineNames,id) ? deviceEngineNames[id as keyof typeof deviceEngineNames] :
@@ -140,9 +138,11 @@ function ModelRow(props:RowProps) {
   const parts=initial && modelParts(initial,lang,item,props.effective,options);
   const shown=parts ? Object.values(parts).filter(Boolean).join(" · ")
     : pai && model_catalog && !options.length ? (zh?"没有可用模型":"No models available") : (zh?"未设置":"Not set");
-  const [open,setOpen]=useState<{scope:string;version:string}>();
+  const [open,setOpen]=useState<{scope:string;version:string;register?:boolean}>();
   const version=JSON.stringify([props.host_revision,value,initial,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[scope]);
+  useLayoutEffect(()=>{if(open?.register && !props.registration)setOpen(undefined);},[open,props.registration]);
+
   return <>
     <button type="button" className="model-row" aria-haspopup="dialog" title={shown} aria-label={title+": "+shown}
       onClick={()=>setOpen({scope,version})}>
@@ -150,12 +150,17 @@ function ModelRow(props:RowProps) {
       {initial && parts ? <ModelValue value={initial} parts={parts} item={item}/> : <span>{shown}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
-    {open?.scope===scope && <ModelEditor {...props} physical={physical} conflict={open.version!==version} options={options} title={title} value={initial} close={()=>setOpen(undefined)}/>}
+    {open?.scope===scope && (open.register ? props.registration &&
+      <RegisterEditor {...props.registration} lang={lang} pending={props.pending} title={channelTitle(lang)} close={()=>setOpen(undefined)}/> :
+      <ModelEditor {...props} onRegister={props.registration && (()=>setOpen({...open,register:true}))}
+        physical={physical} conflict={open.version!==version} options={options} title={title} value={initial} close={()=>setOpen(undefined)}/>)}
   </>;
 }
 
-function ModelEditor({target,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave}:RowProps & {
-  physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
+const channelTitle=(lang:Lang)=>lang==="zh"?"添加或重命名模型渠道":"Add or rename a model channel";
+
+function ModelEditor({onRegister,target,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave}:RowProps & {
+  onRegister?:()=>void;physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
 }) {
   const zh=lang==="zh";
   const [draft,select]=useState(value);
@@ -250,6 +255,8 @@ function ModelEditor({target,physical,lang,online,conflict,pending:checking,titl
       </label>}
       {(error || status) && <p role="status">{error || status}</p>}
     </fieldset>
+    {onRegister && <button type="button" className="text-button model-register" disabled={busy || checking || conflict}
+      onClick={onRegister}>{channelTitle(lang)}</button>}
   </Modal>;
 }
 
@@ -289,15 +296,7 @@ const registrationErrors:Record<string,[string,string]>={
   INVALID_INPUT:["请检查渠道名称、来源键和模型 ID","Check the channel name, provider key and model ID"],
 };
 
-function Registration({node,lang,pending,refresh}:{node:Device;lang:Lang;pending?:boolean;refresh:()=>Promise<void>}) {
-  const zh=lang==="zh";
-  const [open,show]=useState(false);
-  const title=zh?"添加或重命名模型渠道":"Add or rename a model channel";
-  return <>
-    <button className="text-button model-register" disabled={pending} onClick={()=>show(true)}>{title}</button>
-    {open && <RegisterEditor node={node} lang={lang} pending={pending} refresh={refresh} title={title} close={()=>show(false)}/>}
-  </>;
-}
+type Registration = {node:Device;refresh:()=>Promise<void>};
 
 function RegisterEditor({node,lang,pending,refresh,title,close}:{
   node:Device;lang:Lang;pending?:boolean;refresh:()=>Promise<void>;title:string;close:()=>void;

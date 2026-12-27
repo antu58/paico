@@ -338,9 +338,6 @@ extension HostWorkspace {
 }
 
 struct DeviceModelDefaults: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @State private var registration: ModelRegistration?
     let host: HostDevice
 
     var body: some View {
@@ -348,17 +345,7 @@ struct DeviceModelDefaults: View {
             ModelSettingRow(host: host, target: .chat).padding(.horizontal, 14)
             SkiffHairlineDivider()
             ModelSettingRow(host: host, target: .worker).padding(.horizontal, 14)
-            if host.device_type == "desktop", let context = state.registrationContext(host) {
-                SkiffHairlineDivider()
-                Button { registration = context } label: {
-                    Label(p.text("添加或编辑模型", "Add or edit model"), systemImage: "plus")
-                        .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }.padding(.horizontal, 14)
-            }
         }.linearPanel(width: 0)
-        .sheet(isPresented: Binding(get: { registration != nil }, set: { if !$0 { registration = nil } })) {
-            if let registration { ModelRegistrationForm(context: registration) }
-        }
     }
 }
 
@@ -499,7 +486,17 @@ struct ModelSettingRow: View {
     }
 }
 
+extension AppState {
+    func registrationContext(for picker: ModelContext) -> ModelRegistration? {
+        guard picker.target == .worker, let hosts, hosts.revalidated(picker) != nil,
+              let host = hosts.current?.nodes[picker.nodeID], host.device_type == "desktop" else { return nil }
+        return registrationContext(host)
+    }
+}
+
 struct ModelPicker: View {
+    @EnvironmentObject private var state: AppState
+    @State private var registration: ModelRegistration?
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     let hosts: HostWorkspace
@@ -545,6 +542,15 @@ struct ModelPicker: View {
                     Text(p.text("保存失败，请重试。", "Couldn’t save. Try again.")).foregroundStyle(SkiffTheme.danger)
                 }
             }
+            if let current = state.registrationContext(for: context) {
+                Button { registration = current } label: {
+                    Label(p.text("添加或编辑模型", "Add or edit model"), systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { registration != nil }, set: { if !$0 { registration = nil } })) {
+            if let registration { ModelRegistrationForm(context: registration) }
         }
         .disabled(saving)
         .navigationTitle(context.target.title(p))

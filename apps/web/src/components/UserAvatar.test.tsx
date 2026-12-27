@@ -184,14 +184,8 @@ describe("App end-to-end user avatar synchronization", () => {
     const railButton = host.querySelector<HTMLButtonElement>(".account-button")!;
     expect(railButton.querySelector("img")).toBeNull();
     await act(async () => railButton.click());
-    const settingsBtn = [...document.querySelectorAll<HTMLButtonElement>(".account-options button")]
-      .find(btn => btn.textContent?.includes("设置"))!;
-    await act(async () => settingsBtn.click());
+    await act(async () => document.querySelector<HTMLButtonElement>(".account-options button")!.click());
     await flush();
-
-    const settings = document.querySelector<HTMLDialogElement>("dialog.settings-dialog[open]")!;
-    expect(settings.querySelector("input.user-avatar-file-input")).toBeNull();
-    await act(async () => settings.querySelector<HTMLButtonElement>(".profile-identity")!.click());
     const dialog = document.querySelector<HTMLDialogElement>("dialog.profile-dialog[open]")!;
     const fileInput = dialog.querySelector<HTMLInputElement>("input.user-avatar-file-input")!;
     const pngFile = new File([makePngBytes(55)], "me.png", { type: "image/png" });
@@ -203,7 +197,7 @@ describe("App end-to-end user avatar synchronization", () => {
       expect(dialog.querySelector(".account-name-row img")).not.toBeNull();
     });
 
-    // Custom avatar appears in Settings and rail button via blob: URL (never raw /api/v1/users/)
+    // Custom avatar appears in Account and rail button via blob: URL (never raw /api/v1/users/)
     const settingsImg = dialog.querySelector<HTMLImageElement>(".account-name-row img");
     const railImg = host.querySelector<HTMLImageElement>(".account-button img");
     expect(settingsImg?.src).toMatch(/^blob:/);

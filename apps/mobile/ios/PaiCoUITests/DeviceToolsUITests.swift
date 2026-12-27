@@ -2,6 +2,49 @@ import XCTest
 import UIKit
 
 final class DeviceToolsUITests: XCTestCase {
+    @MainActor func testDeviceActionAlignment() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let orientation = XCUIDevice.shared.orientation
+        if !phone { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { app.terminate(); if !phone { XCUIDevice.shared.orientation = orientation } }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", phone ? "--preview-en" : "--preview-zh",
+                               phone ? "--preview-dark" : "--preview-light"]
+        app.launch()
+        let devices = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 12))
+        devices.tap()
+        for node in ["preview-no-cli", "preview-mac"] {
+            let row = app.buttons["skiff-node-row-" + node].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            let actions = ["skiff-manage-agents", "device-tool-add", "node-secret-add"].map { app.buttons[$0].firstMatch }
+            XCTAssertTrue(actions.last!.waitForExistence(timeout: 5))
+            let frames = actions.map(\.frame)
+            for frame in frames {
+                XCTAssertGreaterThanOrEqual(frame.width, 44)
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+                XCTAssertEqual(frame.midX, frames[0].midX, accuracy: 1)
+            }
+            XCTAssertLessThan(frames[0].maxY, frames[1].minY)
+            XCTAssertLessThan(frames[1].maxY, frames[2].minY)
+            print("Device actions", node, frames)
+            func capture(_ section: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = node + "-" + section
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            capture("top")
+            if !actions[2].isHittable {
+                app.scrollViews.containing(.button, identifier: "skiff-manage-agents").firstMatch.swipeUp()
+                capture("actions")
+            }
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
+        }
+    }
+
     @MainActor func testManagedAgentMenu() {
         continueAfterFailure = false
         let app = XCUIApplication()

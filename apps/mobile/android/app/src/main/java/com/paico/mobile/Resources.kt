@@ -687,8 +687,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
                         val details = attached[n.node_id]?.takeIf { it.owned && it.attached && !n.isCloud }
-                        if (!n.isCloud && host?.attached == true) client?.slot(HostSlot.NodeDetail)
-                        nodeDetailSections(n).forEach { section ->
+                        nodeDetailSections(n, details).forEach { section ->
                             when (section) {
                                 NodeDetailSection.DeviceInfo -> {
                                     DeviceGroup {
@@ -724,14 +723,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             }
                                         }
                                     }
-                                    if (n.hasDeviceStorage && (client == null || host?.owned == true)) {
-                                        DeviceDisks(n, model.display.english(), displayed && host?.online != false)
-                                    }
-                                    if (client != null && details != null && (details.hasModels || (details.deviceType == "desktop" && details.registrationEngines.isNotEmpty()) ||
-                                            details.effectiveChatModel != null || details.effectiveWorkerModel != null))
-                                        HostModels(model, client, details)
-                                    if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
                                 }
+                                NodeDetailSection.Storage -> if (client == null || host?.owned == true) {
+                                    DeviceDisks(n, model.display.english(), displayed && host?.online != false)
+                                }
+                                NodeDetailSection.Models -> if (client != null && details != null) HostModels(model, client, details)
                                 NodeDetailSection.Secrets -> DeviceSecretsSection(model, n)
                                 NodeDetailSection.ThirdPartyTools -> if (client == null || host?.owned == true) DeviceToolsSection(model, n)
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
@@ -827,6 +823,8 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 }
                             }
                         }
+                        if (!n.isCloud && ops != null) TransferPanel(model, transfers, transferIssues, ops.localNode, ops::cancel, ops::dismissIssue)
+                        if (!n.isCloud && host?.attached == true) client?.slot(HostSlot.NodeDetail)
                     }
                 }
             }

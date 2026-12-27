@@ -48,7 +48,7 @@ it("only exposes online supported actions and owned device removal in a compact 
   const rich={...node,supports_terminal:true,supports_remote_desktop:true};
   const draw=(n:Node)=>act(async()=>root.render(<NodeActions key={n.node_id+String(n.online)+n.type+String(n.owned)} node={n} lang="en" onDelete={remove} onRename={rename}/>));
   const open=()=>act(async()=>host.querySelector<HTMLButtonElement>(".node-more")!.click());
-  const items=()=>[...document.querySelectorAll(".node-menu button")].map(b=>b.textContent);
+  const items=()=>[...document.querySelectorAll(".node-menu > button")].map(b=>b.textContent);
   await draw(rich);await open();expect(items()).toEqual(["Send file","Open terminal","Remote desktop","Rename device","Delete device"]);
   expect(document.querySelector(".node-menu-divider")).not.toBeNull();
   expect(document.querySelector(".node-menu button.danger")?.textContent).toBe("Delete device");

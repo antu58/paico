@@ -61,7 +61,6 @@ async function run() {
         await page.locator(".account-button").click();
         await page.locator(".account-options:visible").getByRole("button",{name:t("设置","Settings"),exact:true}).click();
         const settings=page.locator(".settings-dialog");
-        await settings.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();
         await settings.getByText(t("防止电脑休眠","Prevent computer sleep"),{exact:true}).waitFor();
         await settings.getByText(t("文件接收目录","Incoming files directory"),{exact:true}).waitFor();
         assert.equal(await settings.locator(".settings-block").filter({hasText:t("文件接收目录","Incoming files directory")}).count(),1);

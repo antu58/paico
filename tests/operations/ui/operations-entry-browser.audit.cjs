@@ -66,8 +66,8 @@ async function audit(browser, theme, lang, width, admin) {
     await page.locator('[data-auth-state="signed-in"]').waitFor();
     page.setDefaultTimeout(8_000);
     if (width < 768) await page.getByRole("navigation",{name:lang==="zh"?"手机导航":"Mobile navigation"}).getByRole("button",{name:lang==="zh"?"我的":"Me",exact:true}).click();
-    else await page.getByRole("button",{name:"用户菜单"}).click();
-    await page.getByRole("button",{name:lang==="zh"?"账号中心":"Account Center",exact:true}).click();
+    else await page.locator(".account-button").click();
+    await page.getByRole("button",{name:width<768?/^(账号中心|Account Center)$/:/^(账号|Account)$/}).click();
     const dialog = page.getByRole("dialog",{name:lang==="zh"?"账号中心":"Account Center",exact:true});
     await dialog.locator(".profile-nickname").waitFor();
     const link = dialog.getByRole("link",{name:lang==="zh"?"管理后台":"Operations"});

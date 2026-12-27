@@ -131,19 +131,19 @@ class AccountSafetyUiTest {
         }
         if (wide) {
             compose.runOnIdle { model.page = Page.Nodes }
-            for (route in listOf("Settings", "Account", "SignOut")) {
+            for (route in listOf("Settings", "Account")) {
                 tag("tablet-user-menu-trigger").performClick()
                 tag("tablet-user-$route").performClick()
                 if (route == "Settings") {
                     tag("account-signout").assertDoesNotExist()
-                    tag("me-identity").performClick()
-                    tag("tablet-settings-dialog").assertDoesNotExist()
+                    tag("me-identity").assertDoesNotExist()
+                    compose.onNodeWithContentDescription("Close settings").performClick()
+                } else {
+                    tag("account-signout").performScrollTo().performClick()
+                    text("Sign Out?").assertIsDisplayed()
+                    text("Cancel").performClick()
+                    compose.onNodeWithContentDescription("Back").performClick()
                 }
-                if (route != "SignOut") tag("account-signout").performClick()
-                text("Sign Out?").assertIsDisplayed()
-                text("Cancel").performClick()
-                if (route != "SignOut") compose.onNodeWithContentDescription("Back").performClick()
-                if (route == "Settings") compose.onNodeWithContentDescription("Close settings").performClick()
                 tag("tablet-user-menu").assertDoesNotExist()
                 tag("rail-Nodes").assertIsSelected()
                 assertTrue(model.signedIn)

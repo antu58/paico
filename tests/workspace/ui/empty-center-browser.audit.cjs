@@ -231,7 +231,7 @@ async function run() {
           });
           if(mobile) await nav(t("我的","Me"));
           else await loc(".rail .account-button").click();
-          await page.getByRole("button",{name:t("账号中心","Account Center"),exact:true}).click();
+          await page.getByRole("button",{name:mobile?t("账号中心","Account Center"):t("账号","Account"),exact:true}).click();
           const account=loc(".account-center-modal[open]");
           await account.getByText(t("暂无访问令牌","No access tokens"),{exact:true}).waitFor();
           await check("account-tokens",".account-empty",".account-empty");

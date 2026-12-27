@@ -36,7 +36,8 @@ internal fun storageSize(bytes: Long): String {
 internal fun DeviceDisks(node: Node, english: Boolean, confirmed: Boolean) {
     val disks = if (confirmed) node.storageDisks(english) else emptyList()
     DeviceGroup {
-        if (disks.isEmpty()) StorageTitle(english, if (english) "Storage" else "存储空间")
+        val title = if (english) "Storage" else "存储空间"
+        if (disks.isEmpty()) StorageTitle(english, title) else Heading(title)
         disks.forEach { disk ->
             if (disk.valid) StorageUsage(english, disk.name, disk.total_bytes!!, disk.used_bytes!!)
             else StorageTitle(english, disk.name)

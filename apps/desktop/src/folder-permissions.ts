@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { watch } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { patchDesktopSettings, readDesktopSettings } from "./desktop-settings";
 
 export type FolderPermissionStatus = "unchecked" | "granted" | "denied" | "missing" | "error";
 export type FolderPermissionKind = "desktop" | "documents" | "downloads" | "volume";
@@ -17,8 +19,11 @@ export type FolderPermissionsResult = { supported: boolean; entries: FolderPermi
 export type SystemPrivacyTarget = "files_and_folders" | "full_disk_access";
 
 const volumeRoot = "/Volumes";
-type Target = Omit<FolderPermission, "status"> & { path: string; identity: string };
+type Target = Omit<FolderPermission, "status"> & { path: string; identity?: string };
+type Profile = { root: string; node_id: string };
 type Dependencies = {
+  profile: () => Promise<Profile>;
+  volumeUUID: (source: string) => Promise<string | undefined>;
   platform: NodeJS.Platform;
   home: string;
   fs: { listVolumes: (path: string) => ReturnType<typeof listVolumeEntries>; readDirectory: (path: string) => Promise<unknown> };
@@ -57,14 +62,22 @@ function visibleMounts(table: string): Map<string, string> {
   return mounts;
 }
 
+// Device numbers and mount names are reusable. Query metadata only, never
+// open the volume or pass its name/path to a process.
+async function volumeUUID(source: string) {
+  if (!/^\/dev\/disk\d+(s\d+)*$/.test(source)) return;
+  const { stdout } = await promisify(execFile)("/usr/sbin/diskutil", ["info", "-plist", source], { timeout: 2000 });
+  return stdout.match(/<key>VolumeUUID<\/key>\s*<string>([0-9a-f-]+)<\/string>/i)?.[1].toLowerCase();
+}
+
 export class FolderPermissions {
   private readonly deps: Dependencies;
-  private readonly results = new Map<string, { identity: string; status: FolderPermissionStatus }>();
   private pending: Promise<unknown> = Promise.resolve();
 
-  constructor(deps: Pick<Dependencies, "openExternal"> & Partial<Dependencies>) {
+  constructor(deps: Pick<Dependencies, "openExternal" | "profile"> & Partial<Dependencies>) {
     this.deps = {
       platform: process.platform,
+      volumeUUID,
       home: homedir(),
       fs: { listVolumes: listVolumeEntries, readDirectory: path => readdir(path) },
       // No shell or renderer-supplied arguments; mount with no arguments reads
@@ -72,6 +85,13 @@ export class FolderPermissions {
       mountTable: async () => (await promisify(execFile)("/sbin/mount", [], { timeout: 5000 })).stdout,
       ...deps,
     };
+  }
+
+  private async volumeIdentity(path: string, source?: string) {
+    if (!source) return;
+    return source.startsWith("/dev/")
+      ? this.deps.volumeUUID(source).catch(() => undefined)
+      : source + "\0" + path;
   }
 
   private async targets(): Promise<Target[]> {
@@ -95,23 +115,10 @@ export class FolderPermissions {
       const path = join(volumeRoot, entry.name);
       const source = mounts.get(path);
       if (source === undefined) continue;
-      targets.push({ id: "volume:" + entry.name, kind: "volume", name: entry.name, path, identity: source + "\0" + path });
-    }
-    const current = new Map(targets.map(target => [target.id, target.identity]));
-    for (const [id, result] of this.results) {
-      if (current.get(id) !== result.identity) this.results.delete(id);
+      const identity = await this.volumeIdentity(path, source);
+      targets.push({ id: "volume:" + entry.name, kind: "volume", name: entry.name, path, identity });
     }
     return targets;
-  }
-
-  private snapshot(targets: Target[]): FolderPermissionsResult {
-    return {
-      supported: this.deps.platform === "darwin",
-      entries: targets.map(({ id, kind, name, identity }) => {
-        const cached = this.results.get(id);
-        return { id, kind, name, status: cached?.identity === identity ? cached.status : "unchecked" };
-      }),
-    };
   }
 
   // Watch the parent only. A focus or mount change can refresh the list,
@@ -136,41 +143,61 @@ export class FolderPermissions {
     };
   }
 
-  async list(): Promise<FolderPermissionsResult> {
-    await this.pending;
-    if (this.deps.platform !== "darwin") return this.snapshot([]);
-    return this.snapshot(await this.targets());
-  }
+  list() { return this.request(); }
+  check(id: unknown) { return this.request({ id }); }
 
-  private async probe(target: Target): Promise<void> {
-    let status: FolderPermissionStatus;
-    try {
-      // Deliberately discard filenames; the only result is readability.
-      await this.deps.fs.readDirectory(target.path);
-      status = "granted";
-    } catch (error) {
-      switch ((error as NodeJS.ErrnoException).code) {
-        case "EPERM": case "EACCES": status = "denied"; break;
-        case "ENOENT": status = "missing"; break;
-        default: status = "error";
-      }
-    }
-    this.results.set(target.id, { identity: target.identity, status });
-  }
-
-  check(id: unknown): Promise<FolderPermissionsResult> {
+  private request(check?: { id: unknown }): Promise<FolderPermissionsResult> {
+    if (this.deps.platform !== "darwin") return Promise.resolve({ supported: false, entries: [] });
+    // Capture the login before queuing. A prompt can outlive its account.
+    const login = this.deps.profile().catch(() => undefined);
     const result = this.pending.then(async () => {
-      if (this.deps.platform !== "darwin") return this.snapshot([]);
+      const owner = await login;
+      if (!owner) throw Error("Login required");
       const targets = await this.targets();
-      // Resolve only a current, main-process-discovered target, never a path
-      // supplied by the renderer.
-      const target = targets.find(item => item.id === id);
-      if (!target) throw Error("Unknown folder permission target");
-      await this.probe(target);
-      return this.snapshot(targets);
+      if (owner !== await this.deps.profile()) throw Error("Login changed");
+      const selected = check && targets.find(target => target.id === check.id);
+      if (check && !selected) throw Error("Unknown folder permission target");
+      const file = join(owner.root, "folder-checks.json");
+      const history = readDesktopSettings(file);
+      const entries: FolderPermission[] = [];
+      for (const target of targets) {
+        const { id, kind, name, identity } = target;
+        const key = identity && createHash("sha256").update(JSON.stringify([owner.node_id, kind, identity])).digest("hex");
+        const last = key && history[key];
+        const known = last === "granted" || last === "denied" || last === "missing" || last === "error";
+        let status: FolderPermissionStatus = known ? last : "unchecked";
+        if (target === selected) {
+          status = await this.probe(target);
+          if (kind === "volume") {
+            const source = visibleMounts(await this.deps.mountTable()).get(target.path);
+            if (!source || identity !== await this.volumeIdentity(target.path, source)) throw Error("Volume changed");
+          }
+          if (owner !== await this.deps.profile()) throw Error("Login changed");
+          if (key && (status !== "error" || !known)) {
+            try { patchDesktopSettings(file, { [key]: status }); }
+            catch { throw Error("Could not save folder check"); }
+          }
+        }
+        entries.push({ id, kind, name, status });
+      }
+      return { supported: true, entries };
     });
     this.pending = result.catch(() => {});
     return result;
+  }
+
+  private async probe(target: Target): Promise<FolderPermissionStatus> {
+    try {
+      // Deliberately discard filenames; the only result is readability.
+      await this.deps.fs.readDirectory(target.path);
+      return "granted";
+    } catch (error) {
+      switch ((error as NodeJS.ErrnoException).code) {
+        case "EPERM": case "EACCES": return "denied";
+        case "ENOENT": return "missing";
+        default: return "error";
+      }
+    }
   }
 
   async openSystemPrivacySettings(target: unknown): Promise<void> {

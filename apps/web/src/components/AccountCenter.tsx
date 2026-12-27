@@ -1,3 +1,4 @@
+import {HostExtension, type HostExtensions} from "./HostExtensions";
 import { useCopyText } from "./useCopyText";
 import { useToast } from "./Toast";
 import { recoverRead } from "../api/recoverRead";
@@ -52,7 +53,7 @@ function CodeField({code,setCode,t,disabled=false}:{code:string;setCode:(v:strin
 }
 function ErrorLine({error}:{error:string}) {return error?<p className="danger-text small" role="alert">{error}</p>:null;}
 
-export function AccountCenter({account,lang,preview,close,signOut,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{account:Account;lang:Lang;preview:boolean;close:()=>void;signOut:()=>Promise<boolean>;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
+export function AccountCenter({hostSlots,account,lang,preview,close,signOut,deleted,request:provided,updated,userProfile,avatarUrl,offline=false,onUploadAvatar,onDeleteAvatar}:{hostSlots?:HostExtensions;account:Account;lang:Lang;preview:boolean;close:()=>void;signOut:()=>Promise<boolean>;deleted:()=>Promise<void>;request?:AccountRequest;updated?:(profile:AccountProfile)=>void;userProfile?:UserProfile|null;avatarUrl?:string|null;offline?:boolean;onUploadAvatar?:(file:File)=>Promise<void>;onDeleteAvatar?:()=>Promise<void>}) {
   const t:T=(zh,en)=>lang==="zh"?zh:en;
   const [request]=useState(()=>provided||(preview?previewAccount(account):accountRequest));
   const [editing,setEditing]=useState(false);
@@ -122,6 +123,7 @@ export function AccountCenter({account,lang,preview,close,signOut,deleted,reques
         </div>
         {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
       </> : !error && <p className="muted">{t("加载中…","Loading…")}</p>}
+      {hostSlots && <HostExtension extensions={hostSlots} slot="account.extensions" lang={lang}/>}
       <button className="profile-card profile-signout" onClick={()=>setAction("signOut")}>{t("退出登录","Sign Out")}</button>
       {profile && <>
         <header className="account-content-heading"><h3>{t("个人访问令牌","Personal access tokens")}</h3>

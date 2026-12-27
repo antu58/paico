@@ -36,16 +36,16 @@ async function run() {
         if(desktop){
           // Menu, shortcut, all settings sections, compact navigation and overlay regression.
           await page.locator(".account-button").click();
-          assert.deepEqual(await page.locator(".account-options button").allTextContents(),[t("账号中心","Account Center"),t("设置","Settings"),t("退出登录","Sign out")]);
+          assert.deepEqual(await page.locator(".account-options button").allTextContents(),[t("账号","Account"),t("设置","Settings")]);
           await screenshot("01-menu");
           await page.locator(".account-options").getByRole("button",{name:t("设置","Settings"),exact:true}).click();
           await dialog.waitFor();await page.keyboard.press("Control+,");assert.equal(await dialog.count(),1);
           const box=await dialog.boundingBox();assert.ok(Math.abs(box.x+box.width/2-576)<1&&Math.abs(box.y+box.height/2-440)<1,"centered settings");
           assert.doesNotMatch(await dialog.innerText(), /应用图标|App Icon/i);
           await screenshot("02-general");
-          await dialog.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();
+          await dialog.locator(".receive-directory").waitFor();
           assert.equal(await dialog.getByText("/Volumes/WorkDisk",{exact:true}).count(),0);await dialog.getByText("/Users/demo/Downloads",{exact:true}).waitFor();await screenshot("03-device");
-          await dialog.getByRole("button",{name:t("关于","About"),exact:true}).click();await dialog.getByText("0.1.0",{exact:true}).waitFor();await screenshot("04-about");
+          await dialog.getByText("0.1.0",{exact:true}).waitFor();await screenshot("04-about");
           await dialog.getByRole("button",{name:t("隐私政策","Privacy Policy"),exact:true}).click();await page.getByRole("dialog",{name:t("隐私政策","Privacy Policy")}).waitFor();await page.keyboard.press("Escape");await page.keyboard.press("Escape");
           await page.locator(".workspace-titlebar").getByRole("button",{name:t("展开派派详情","Expand Pai Details"),exact:true}).click();await page.locator("dialog.drawer-right[open] .bot-panel").waitFor();await screenshot("05-chat-drawer");await page.keyboard.press("Escape");
         }
@@ -98,7 +98,7 @@ async function run() {
           await nav(t("设备","Devices"));await page.setViewportSize({width:390,height:844});await page.locator(".mobile-detail-header").waitFor();
           await page.locator(".mobile-detail-header .mobile-list-button").click();await page.locator("dialog[open] .context-sidebar").waitFor();await page.keyboard.press("Escape");
           await screenshot("11-mobile-node-return");
-          await page.keyboard.press("Control+,");await dialog.waitFor();await dialog.getByRole("button",{name:t("本机设备","Local Device"),exact:true}).click();assert.equal(await dialog.getByText("/Volumes/WorkDisk",{exact:true}).count(),0);
+          await page.keyboard.press("Control+,");await dialog.waitFor();await dialog.locator(".receive-directory").waitFor();assert.equal(await dialog.getByText("/Volumes/WorkDisk",{exact:true}).count(),0);
           assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
           await screenshot("10-mobile-device");
         }

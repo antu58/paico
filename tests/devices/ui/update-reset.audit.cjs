@@ -131,7 +131,7 @@ async function check(page, platform, theme) {
     await settings.waitFor();
     assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
     await shot("settings",settings);
-    await button(settings,t("更新","Updates")).click();
+    await settings.locator(".updates").waitFor();
     if (desktop) {
       const beta = settings.getByRole("switch",{name:t("接收 Beta 版更新","Receive Beta Updates")});
       await beta.click();

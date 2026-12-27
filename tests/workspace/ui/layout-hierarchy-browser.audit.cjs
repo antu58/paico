@@ -111,7 +111,7 @@ async function audit(page,platform,theme,lang,width,height) {
   await loc(".account-button").click();
   await button(loc(".account-options"),t("设置","Settings")).click();
   await loc(".settings-dialog").waitFor();
-  await selected(".settings-dialog .account-center-nav .selected");
+  assert.equal(await loc(".settings-dialog .account-center-nav").count(),0);
   await shot("settings");
   await page.keyboard.press("Escape");
   await loc(".settings-dialog").waitFor({state:"hidden"});

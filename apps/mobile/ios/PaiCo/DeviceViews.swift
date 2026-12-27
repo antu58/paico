@@ -536,12 +536,11 @@ private struct NodeQuotaRow: View {
 }
 
 struct DeviceAddIcon: View {
-    var alignment: Alignment = .center
     var body: some View {
         Image(systemName: "plus")
             .font(.system(size: 16, weight: .medium))
             .foregroundStyle(SkiffTheme.accentText)
-            .frame(width: 44, height: 44, alignment: alignment)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
 }
@@ -729,12 +728,11 @@ struct NodeDetail: View {
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
-                                        DeviceAddIcon(alignment: .trailing)
+                                        DeviceAddIcon()
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(p.text("管理智能体", "Manage agents"))
                                     .accessibilityIdentifier("skiff-manage-agents")
-                                    .padding(.trailing, 12)
                                 }
                             }
                             .padding(.horizontal, 2)
