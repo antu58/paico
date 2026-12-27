@@ -63,14 +63,18 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
     val request = model.resourceJobs[session to card.id]
     val busy = request != null
     val tap = Modifier.heightIn(min = 48.dp)
-    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(LinearTokens.lg).background(linear.raised)
-        .testTag("resource-${card.id}").padding(horizontal = 12.dp, vertical = 4.dp)) {
+    var active by remember(card.rev) { mutableStateOf(card.items.last()) }
+    val candidate = message?.takeIf { it.canvasEligible && card.kind == "artifact" && active == card.items.last() && active.canvas != null }
+    val host = if (candidate != null) model.canvasFor(session) else null
+    val inline = host != null && canvasMode(active.canvas) == "standalone"
+    val shell = if (inline) Modifier.fillMaxWidth() else Modifier.widthIn(max = 520.dp).fillMaxWidth()
+        .clip(LinearTokens.lg).background(linear.raised).padding(horizontal = 12.dp, vertical = 4.dp)
+    Column(shell.testTag("resource-${card.id}")) {
         if (card.kind == "transfer") {
             TransferContent(model, session, card, busy)
             return@Column
         }
         var menu by remember { mutableStateOf(false) }
-        var active by remember(card.rev) { mutableStateOf(card.items.last()) }
         var preview by remember(card.rev) { mutableStateOf<ResourceItem?>(null) }
         var content by remember(card.rev) { mutableStateOf(ResourcePreview()) }
         val errors = remember(card.rev) { mutableStateMapOf<ResourceItem, Pair<String, String>>() }
@@ -126,16 +130,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                 FileReferences(model, session, card, busy, errors, ::download)
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ArtifactGlyph(ArtifactIcon.Document)
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    if (card.title.isNotBlank() && card.title.trim() != body?.trim() && card.title != active.name) {
-                        Text(card.title, color = linear.ink, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(active.name, style = MaterialTheme.typography.bodyMedium, color = linear.ink,
-                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                }
+            @Composable fun Versions() {
                 Box {
                     Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("resource-versions")
                         .clickable(enabled = !busy && size > 1, role = androidx.compose.ui.semantics.Role.Button) { menu = true },
@@ -159,20 +154,35 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                     }
                 }
             }
+            if (!inline) Row(verticalAlignment = Alignment.CenterVertically) {
+                ArtifactGlyph(ArtifactIcon.Document)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    if (card.title.isNotBlank() && card.title.trim() != body?.trim() && card.title != active.name) {
+                        Text(card.title, color = linear.ink, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(active.name, style = MaterialTheme.typography.bodyMedium, color = linear.ink,
+                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
+                Versions()
+            }
             key(active) {
                 val item = active
                 val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
                 val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
                 error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
-                val host = model.canvasFor(session)
                 var closed by remember(host, item) { mutableStateOf(false) }
                 var full by remember { mutableStateOf(false) }
                 val html = item.mime_type == "text/html"
-                val candidate = message?.takeIf { it.canvasEligible && item == card.items.last() && item.canvas != null }
                 val surface = if (candidate != null && !closed && preview == null) host?.mountedSurface(candidate, item) else null
                 val doc = surface?.doc
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(info.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.muted)
+                    if (inline) {
+                        Text(card.title.takeUnless { it.isBlank() || it == item.name } ?: model.t("预览", "Preview"),
+                            Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (size > 1) Versions()
+                    } else Text(info.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.muted)
                     if (candidate != null && host != null && (closed || preview != null)) {
                         ArtifactAction(ArtifactIcon.Eye, model.t("返回预览", "Back to preview"), "canvas-return", !busy) {
                             if (preview != null) inspect(item)
@@ -194,7 +204,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                             if (surface != null && doc != null) model.canvasWindow = CanvasWindow(surface.key, doc.hash, viewport)
                             else full = true
                         }
-                        ArtifactAction(ArtifactIcon.Close, model.t("关闭预览", "Close preview"), "resource-close", !busy) {
+                        if (!inline) ArtifactAction(ArtifactIcon.Close, model.t("关闭预览", "Close preview"), "resource-close", !busy) {
                             if (preview == item) inspect(item)
                             closed = true
                         }
@@ -228,7 +238,7 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                     else Image(image, item.name, Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 240.dp)
                         .testTag("resource-bitmap")
                         .clickable { full = true })
-                    if (full) ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), { full = false }) {
+                    if (full) ResourceFullscreen(if (inline) card.title else item.filename, model.t("退出全屏", "Exit full screen"), { full = false }) {
                         if (image == null) Source(true) else ZoomableImage(image, item.name, viewport)
                     }
                 }

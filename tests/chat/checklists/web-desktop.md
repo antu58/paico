@@ -39,6 +39,8 @@
 
 ## 作品画布
 
+- [实拍复核] `python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light artifact/inline`，桌面改用 `electron dark`，深浅色、宽窄屏逐张核对已授权 HTML 直接展示，单行标题无文件壳，内容增减自适应、长页内部滚动，切全屏和返回保持交互，源码只读，下载与原件相同，外联、外部导航均被拦截。
+
 - [自动] `canvasSurface.test.ts`、`canvasState.test.ts`、`App.test.tsx -t 718`：沙箱渲染只接受授权实例；按钮、整数滑杆切换与全屏返回不丢状态，丢 ACK 保留冻结快照。
 - [实拍复核] `node apps/web/test/canvas-preview.cjs --check`：逐张核对 samples 双作品、narrow 窄屏深色重试、chart 全屏无裁切；离线模拟回执不算真实发送。
 - [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。

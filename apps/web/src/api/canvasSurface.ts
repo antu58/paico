@@ -250,7 +250,13 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'";
         const port=new MessageChannel();
         ready=new Promise(resolve=>{
-          port.port1.onmessage=event=>event.data==="ready"?resolve():revoke();
+          port.port1.onmessage=({data})=>{
+            if (signal.aborted) return;
+            if (data==="ready") resolve();
+            else if (Number.isSafeInteger(data) && data>=96 && data<=560)
+              frame.style.setProperty("--canvas-height",data+"px");
+            else revoke();
+          };
           disconnect=()=>{port.port1.close();port.port2.close();resolve();};
         });
         frame.addEventListener("load",()=>{

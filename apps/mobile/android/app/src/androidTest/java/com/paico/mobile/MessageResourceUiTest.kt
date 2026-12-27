@@ -461,6 +461,17 @@ class MessageResourceUiTest {
         tag("chat-history").performTouchInput { swipeDown() }
         tag("canvas-expand").performScrollTo().assertIsDisplayed()
         verify("initial", false)
+        assertEquals(dark.toString(), js("matchMedia('(prefers-color-scheme: dark)').matches"))
+        tag("resource-versions").assertDoesNotExist()
+        compose.onNodeWithText(entry.name).assertDoesNotExist()
+        fun height() = compose.runOnIdle { web.height / web.resources.displayMetrics.density }
+        val initial = height()
+        assertTrue("Expected a compact canvas, got $initial", initial in 96f..310f)
+        js("document.querySelector('main').style.height='1800px'")
+        compose.waitUntil(5000) { height() > initial && height() <= 561f }
+        assertEquals("true", js("document.body.scrollHeight>innerHeight"))
+        js("document.querySelector('main').style.height=''")
+        compose.waitUntil(5000) { kotlin.math.abs(height() - initial) < 3 }
         js("document.querySelector('button').click()")
         verify("active", true)
         tag("canvas-expand").performScrollTo().performClick()
@@ -471,6 +482,7 @@ class MessageResourceUiTest {
         androidx.test.espresso.Espresso.pressBack()
         tag("resource-fullscreen").assertDoesNotExist()
         waitFor("artifact-page")
+        compose.waitUntil(5000) { kotlin.math.abs(height() - initial) < 3 }
         verify("back", false)
         assertEquals("true", js("!window.Android && !window.open && !window.RTCPeerConnection && origin==='null'"))
         js("fetch('https://example.invalid/').then(()=>window.sent=true,()=>window.sent=false);void 0")

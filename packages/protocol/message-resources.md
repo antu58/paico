@@ -24,7 +24,7 @@
 
 ## 画布 v1
 
-工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。省略声明时由 Core 生成 `kind:"html",mode:"standalone",assets:[]`。作者不能自行授予此模式。无声明且无校验记录的历史 HTML 仅为当前版本补充候选。已存快照保留原语义。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
+工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。主人直发轮可用 `resources.canvas`（后端 `publish_canvas`）提交 `title,content`，修订同时传 `message_id,expected_version`。复用作品的大小、版本、授权和同步协议。只有省略声明、通过自包含检查的 HTML 才由 Core 生成 `kind:"html",mode:"standalone",assets:[]`。作者不能自行授予此模式。无声明且无校验记录的历史 HTML 仅为当前版本补充候选。已存快照保留原语义。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
 
 ```json
 {"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}

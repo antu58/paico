@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import android.view.ContextThemeWrapper
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.FrameLayout
@@ -15,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -289,7 +292,7 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
     val item = message.resource?.items?.lastOrNull()?.takeIf { it.version == window.key.version && it.canvas != null } ?: return
     val held = host.mountedSurface(message, item) ?: return
     val doc = held.doc?.takeIf { it.hash == window.hash } ?: return
-    ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), { model.canvasWindow = null }) {
+    ResourceFullscreen(if (doc.html != null) message.resource.title else item.filename, model.t("退出全屏", "Exit full screen"), { model.canvasWindow = null }) {
         val single = doc.blocks.singleOrNull()
         if (doc.html != null) ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
         else if (single?.bitmap != null) ZoomableImage(single.bitmap.asImageBitmap(), single.text, window.viewport)
@@ -312,8 +315,14 @@ internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: Res
     }
     val html = surface.doc?.html
     if (html == null) CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
-    else if (model.canvasWindow?.key == surface.key) Spacer(Modifier.height(max))
-    else ArtifactPage(model, surface, html, Modifier.fillMaxWidth().height(max))
+    else {
+        val density = LocalDensity.current
+        var height by remember(surface) { mutableStateOf(176.dp) }
+        val limit = (LocalConfiguration.current.screenHeightDp * .6f).coerceIn(96f, 560f).dp
+        if (model.canvasWindow?.key == surface.key) Spacer(Modifier.height(height))
+        else ArtifactPage(model, surface, html, Modifier.fillMaxWidth().heightIn(96.dp, limit)
+            .onSizeChanged { height = with(density) { it.height.toDp() } })
+    }
 }
 
 @Composable
@@ -358,9 +367,10 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
         LinearTextButton(surface::reload) { Text(model.t("安全预览失败，重试", "Safe preview failed. Retry")) }
         return
     }
+    val theme = if (linear.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
     AndroidView(modifier = modifier.testTag("artifact-page"), factory = { context ->
         FrameLayout(context).apply {
-            val page = surface.page ?: WebView(context).apply {
+            val page = surface.page ?: WebView(ContextThemeWrapper(context, theme)).apply {
                 settings.apply {
                     allowFileAccess = false
                     allowContentAccess = false
@@ -405,7 +415,9 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
                 loadUrl(initial)
             }
             (page.parent as? ViewGroup)?.removeView(page)
-            addView(page)
+            val full = model.canvasWindow?.key == surface.key
+            addView(page, ViewGroup.LayoutParams.MATCH_PARENT,
+                if (full) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT)
         }
     }, onRelease = { it.removeAllViews() })
 }

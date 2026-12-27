@@ -348,6 +348,9 @@ func TestMessageResourcePolicy(t *testing.T) {
 		payload := map[string]any{}
 		c.issueTools(payload)
 		tools := payload["allowed_tools"].([]string)
+		if slices.Contains(tools, "publish_canvas") != (tc.kind == "owner") {
+			t.Fatal(tc.kind, "canvas grant")
+		}
 		for _, name := range []string{"reference_files", "publish_artifact", "propose_transfer"} {
 			if slices.Contains(tools, name) != tc.allowed {
 				t.Fatal(tc.kind, name)

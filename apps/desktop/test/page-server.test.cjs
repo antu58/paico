@@ -52,6 +52,14 @@ test("page server reuses its loopback origin and relays only same-origin request
   assert.match(policy, /frame-ancestors 'self'; sandbox allow-scripts$/);
   assert.match(policy, /script-src 'unsafe-inline';/);
 
+  mkdirSync(join(webRoot, "assets"));
+  writeFileSync(join(webRoot, "assets", "artifact.html"), "<title>Canvas</title>");
+  const canvas = await fetch(url + "assets/artifact.html");
+  const sandbox = canvas.headers.get("content-security-policy");
+  assert.match(sandbox, /default-src 'none';/);
+  assert.match(sandbox, /sandbox allow-scripts$/);
+  assert.doesNotMatch(sandbox, /allow-same-origin|allow-forms|allow-popups/);
+
   const api = url + "api/v1/workspace?cursor=1";
   const headers = { origin: new URL(url).origin };
   assert.equal((await fetch(api, { headers: { origin: "https://other.example" } })).status, 403);

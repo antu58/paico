@@ -49,6 +49,8 @@
 
 ## 作品画布
 
+- [实拍复核] `MessageResourceTests/testStandaloneCard`，深浅色、宽窄屏逐张核对已授权 HTML 直接展示，单行标题无文件壳，内容增减自适应、长页内部滚动，切全屏和返回保持交互，回到正文后高度复原，源码只读，外联被拦截。
+
 - [自动] `MessageResourceTests/testCanvasBoundary`、`testCanvasDebounce`、`testCanvasHandoff`：原生受控沙箱渲染，非法作品回退；快拖合并，重试不替换已冻结状态。
 - [实拍复核] `MessageResourceTests/testCanvasHostedCard`、`testCanvasViewer`、`testCanvasCore`：iPhone / iPad 逐张核对作品原卡、全屏预览与返回，深浅色按钮和整数滑杆不遮挡、选择保留。
 - [人工必核] 隔离 Core 点按钮、拖整数滑杆后核 PUT 保存；下条消息自动携带 `canvas_states`，ACK 后不重送。

@@ -75,7 +75,7 @@
 - `-only-testing:PaiCoUITests/PaiCoUITests/testPaiLifecycle` 使用独立预览数据，交互验证新建、进入会话、切换原生分段控件、取消删除、错误口令和确认删除。
 - 在 Debug 构建中同时传入 `--ui-testing-fresh --host-v1` 可使用隔离存储和当前网关的真实宿主请求。请只配置本地隔离网关与测试账号。正式存储和发行入口均不开启此路径。
 
-作品和网页快照按[画布 v1](../../../packages/protocol/message-resources.md#画布-v1)处理。`CoreCanvasHost` 对普通 HTML 核验授权、长度和摘要后用非持久 WKWebView 预览，显式画布继续使用原生控件。每个会话最多并发读取两份授权，单份回应最多 6 MiB，内联高度为 48–360 点，超出可滚动。全屏临时移动同一个视图，退出后放回原卡。网页状态随页面销毁。显式绑定的控件停止操作 300 毫秒后保存，已保存的修改由服务器交付水位决定是否随普通文字消息发送。进程退出会丢失未保存编辑及本地重试记录。
+作品和网页快照按[画布 v1](../../../packages/protocol/message-resources.md#画布-v1)处理。`CoreCanvasHost` 对普通 HTML 核验授权、长度和摘要后用非持久 WKWebView 预览，显式画布继续使用原生控件。每个会话最多并发读取两份授权，单份回应最多 6 MiB，原生控件高 48–360 点，独立 HTML 高度随内容变化，最小 96 点，最大 560 点且不超过窗口的 60%，超出可滚动。全屏临时移动同一个视图，退出后放回原卡。网页状态随页面销毁。显式绑定的控件停止操作 300 毫秒后保存，已保存的修改由服务器交付水位决定是否随普通文字消息发送。进程退出会丢失未保存编辑及本地重试记录。
 
 - 选测 `PaiCoTests/MessageResourceTests/testCanvasGrantAndHandoffWatermark`、`testCanvasImages`、`testCanvasBoundary`、`testCanvasHandoff`、`testCanvasDebounce` 和 `PaiCoTests/ChatReplyTests/test718CanvasRetryThroughChat`，分别检查授权与交付、图片、标记、状态、合并和同键重试。`testCanvasViewer` 覆盖普通图片和原件全屏。
 - `-only-testing:PaiCoTests/MessageResourceTests/testCanvasCore` 只连本机隔离网关。使用独立包名，测试前设置前缀 `TEST_RUNNER_CANVAS_` 的环境变量 `PORT`、`TOKEN`、`OWNER`、`SUBJECT`、`SESSION`、`ACTION`，缺少环境时跳过。用合成身份准备一份只含文字的网页快照、一份图片作品和一份含 `radius` 滑杆（0–24）的交互作品。`read` 只读，`write` 调节滑杆并核对 PUT，`receive` 发送另一端已保存的编辑，`retry` 用隔离故障代理截断首次 chat 202 和首次成功查键响应，再手动重发并核对原键。截图保存在 xcresult 附件。写入模式只对接测试宿主，不使用个人账号。

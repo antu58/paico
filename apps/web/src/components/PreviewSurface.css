@@ -92,5 +92,11 @@ dialog.preview-desktop[open] { padding-top: var(--titlebar-height, 42px); }
 .canvas-panel button[aria-pressed=true] { background: var(--composer-send-bg); color: var(--composer-send-fg); }
 .canvas-panel [role=status] { color: var(--danger); font-size: 12px; }
 
-.artifact-page { display: block; border: 0; width: 100%; height: min(55dvh, 480px); }
-.preview-surface[open] .artifact-page { height: calc(100dvh - 80px); }
+.canvas-panel:has(.artifact-page) { display: block; max-width: none; padding: 0; }
+.artifact-page {
+  display: block;
+  border: 0;
+  width: 100%;
+  height: clamp(96px, var(--canvas-height, 240px), min(60dvh, 560px));
+}
+.inline-canvas dialog[open] .preview-body :is(div,.artifact-page) { height: 100%; }

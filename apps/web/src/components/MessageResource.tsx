@@ -236,6 +236,31 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
     {canPreview && collapsed && previewButton}
     {inspectButton}{downloadButton}
   </div>;
+  const versions = <label className="artifact-version">
+        <select value={current.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
+          const chosen = card.versions[event.target.selectedIndex];
+          setVersion(chosen.version);
+          resume();
+          if (chosen.version !== spec?.version && chosen.mime_type !== "text/html") void inspect(chosen);
+        }}>{card.versions.map(v => <option key={v.version} value={v.version}>v{v.version}</option>)}</select>
+        {card.versions.length > 1 && <ChevronDown aria-hidden/>}
+      </label>;
+  if (canPreview && spec.mode==="standalone" && canvas?.client) {
+    const title = card.title && card.title !== current.name ? card.title : t("预览","Preview");
+    const actions = <>
+      {card.versions.length>1 && versions}
+      {view ? previewButton : inspectButton}{downloadButton}
+    </>;
+    return <section className="inline-canvas" aria-busy={!!busy}>
+      <CanvasResource spec={spec} client={canvas.client} owner={canvas.owner} session={canvas.session}
+        zh={zh} title={title} actions={actions} source={view?.text}>
+        <div className="preview-toolbar"><bdi>{title}</bdi>{actions}</div>
+        {view ? <pre>{view.text}</pre> : <small role="status">{t("无法安全预览","Safe preview unavailable.")}</small>}
+      </CanvasResource>
+      {progress}
+      {issues.has(current) && <small role="alert" className="resource-error">{issues.get(current)}</small>}
+    </section>;
+  }
   return <section className="message-resource artifact-resource" aria-busy={!!busy}>
     <div className="file-line">
       <FileText/>
@@ -245,15 +270,7 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
         <small>{formatStorage(current.size_bytes)}</small>
         {issues.has(current) && <small className="resource-error">{issues.get(current)}</small>}
       </div>
-      <label className="artifact-version">
-        <select value={current.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
-          const chosen = card.versions[event.target.selectedIndex];
-          setVersion(chosen.version);
-          resume();
-          if (chosen.version !== spec?.version && chosen.mime_type !== "text/html") void inspect(chosen);
-        }}>{card.versions.map(v => <option key={v.version} value={v.version}>v{v.version}</option>)}</select>
-        {card.versions.length > 1 && <ChevronDown aria-hidden/>}
-      </label>
+      {versions}
     </div>
     {progress}
     {view ? <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
