@@ -7791,7 +7791,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
-        var chat = Conversation(id: "review", botID: bot.id, title: p.text("项目检查", "Project review"), status: "running")
+        var chat = Conversation(id: "review", botID: bot.id, title: "图片核对", status: "running")
         chat.active_turn_id = "review-turn"
         var source = ChatMessage(id: "source", user: true, content: "帮我检查这两张图的尺寸。")
         source.turn_id = chat.active_turn_id
@@ -7816,7 +7816,7 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: p, store: MemoryStore(), storage: storage)
         await app.startPreview()
         let bot = try XCTUnwrap(app.workspace.bots.first)
-        var chat = Conversation(id: "review", botID: bot.id, status: "running")
+        var chat = Conversation(id: "review", botID: bot.id, title: p.text("项目检查", "Project review"), status: "running")
         let task = p.text("检查项目目录", "Check project folder")
         chat.messages = [ChatMessage(id: "source", user: true, content: task)]
         func stage(_ name: String, _ turn: String?, _ count: Int, _ dots: Bool, _ text: String = "") async throws {
@@ -8293,6 +8293,10 @@ final class PaiCoTests: XCTestCase {
     }
 
     func testConversationOrderAcrossTimeZonesAndPrecision() {
+        var untitled = Conversation(id: "untitled", botID: "b")
+        untitled.topic_status = "active"
+        XCTAssertEqual(untitled.displayTitle(chinese: true), "新会话")
+        XCTAssertEqual(untitled.displayTitle(chinese: false), "New conversation")
         let times = ["invalid", "2026-01-01T09:00:00+09:00", "2026-01-01T00:00:00.001Z", "2026-01-01T00:00:00Z",
                      "2026-01-01T00:00:00.000001Z", "2026-01-01T00:00:00.000002Z"]
         let rows = times.enumerated().map { index, time in

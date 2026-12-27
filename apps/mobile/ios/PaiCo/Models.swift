@@ -2085,8 +2085,11 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     func displayTitle(chinese: Bool) -> String {
         if is_main == true { return chinese ? "主会话" : "Main" }
-        if topic_status != nil { return title }
-        return title.isEmpty || title == "新会话" || title == "New conversation" ? (chinese ? "新会话" : "New conversation") : title
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            (topic_status == nil && (title == "新会话" || title == "New conversation")) {
+            return chinese ? "新会话" : "New conversation"
+        }
+        return title
     }
     var unread: Bool { unread_count > 0 }
     var requiresCloseConfirmation: Bool { unread || needs_you || status == "running" }
