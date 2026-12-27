@@ -24,7 +24,7 @@
 | 编号与状态 | `AL-003 · Superseded` |
 | 原设计设想 | 启动时预检目录，保留工具的权限错误供终态索权。 |
 | 真实代价 | 未检查被画成拒绝，临时目录失败或重试已成功仍弹 macOS 权限卡。 |
-| 现行红线 | 铁律 4、6：按需检查；仅本机受保护目录仍阻塞当前任务时索权，重试成功或另因结束清除旧错误。 [设备清单](tests/devices/checklist.md) |
+| 现行红线 | 铁律 4、6：只在明确操作时检查，未知和拒绝分开显示。仅本机受保护目录仍阻塞当前任务时索权，重试成功或另因结束清除旧错误。 [设备清单](tests/devices/checklist.md) |
 | 编号与状态 | `AL-004 · Superseded` |
 | 原设计设想 | 常驻棋谱，无工具轮也注入教程，私有 MCP 重读规则，保留 8 KiB 历史路径台账。 |
 | 真实代价 | 无关上下文挤占对话预算，同一约束多处维护。 |
@@ -121,11 +121,11 @@
 | 编号与状态 | `AL-025 · Superseded` |
 | 原设计设想 | 按消息类型或派派的重要性标记决定提醒。 |
 | 真实代价 | 普通回执挤动列表，实际结项却因标记为普通而漏推。 |
-| 现行红线 | 铁律 1、4、6。Core 只给原待决卡和有本轮证据的重要结果创建提醒。按本代实际结项兜底，同轮只发一次；普通进度不推。 [输出评审](arch/reviews/t082.md)与[提交回放](server/output_test.go) |
+| 现行红线 | 铁律 1、4、6。Core 只给原待决卡和有本轮证据的重要结果创建提醒。普通结论随可见消息事务消费，按本代实际结项兜底，同轮只发一次。普通进度不推。 [输出评审](arch/reviews/t082.md)与[提交回放](server/output_test.go) |
 | 编号与状态 | `AL-026 · Superseded` |
 | 原设计设想 | 用历史快照验证出字，以设备忙闲决定前台等待。 |
 | 真实代价 | 终态掩盖代理缓冲；设备忙时追问等待被隐藏，旧取消卡挤到新轮底部。 |
-| 现行红线 | 铁律 1、5。[生成中核验](arch/reviews/t096.md)：按消息对账乐观泡，按会话、轮次和序号合流，设备卡不裁决前台；打断传到上游，隔离旧帧。 |
+| 现行红线 | 铁律 1、5。按原生事件隔离正文，在[模型生成中核验](arch/reviews/t096.md)各端反馈。按消息对账乐观泡，按会话、轮次和序号合流。设备卡不裁决前台，打断传到上游，隔离旧帧。 |
 | 编号与状态 | `AL-027 · Superseded` |
 | 原设计设想 | 合并智能体与渠道，云端隐藏智能体，来源失效时改用其他默认。 |
 | 真实代价 | 同名模型难辨账号，切换宿主丢失执行者信息，失效覆盖可能跨账号派发。 |
@@ -150,7 +150,42 @@
 | 原设计设想 | 用静态作品和文件卡承载界面与动效预览。 |
 | 真实代价 | 交互能力难发现，微调也容易绕到设备作业和文件传输。 |
 | 现行红线 | 铁律 1、3、5。主对话直接预览，主人明确定稿后才派工改代码。仅隔离运行已授权的完整作品，普通文件保持原卡。见[内联画布评审](arch/reviews/inline-canvas.md)。 |
+| 编号与状态 | `AL-033 · Superseded` |
+| 原设计设想 | 沿用连接和作业标识结算每次结果，内部通知统一禁停设备。 |
+| 真实代价 | 迟到的旧稿会唤醒下游，失效分支的旧进程仍在写入。 |
+| 现行红线 | 铁律 1、4、5。回执逐次核对决定编号，确认收件不能代替执行结果。失效通知仅授予原分支、本派派、本次执行的停止权。见[回执和结项评审](arch/reviews/release-976.md)。 |
 
 ### 评审触发条件
 
 新增字段、跨端状态或提示词先核生产者、权威落点与实际消费；可逆小修直接选测。协议、不可逆操作与重大跨模块改动先写[一页评审](arch/reviews/native-host.md)，核不做、原生替代、失败与恢复。跨派正文与附件授权见[长文评审](arch/reviews/long-text.md)。与红线冲突先请负责人裁决；拆旧或拦截后按新编号补记。
+
+<details>
+<summary>逐条核对 #976 合流前的编号、含义和证据</summary>
+
+[规则对照和复现依据](arch/reviews/release-976.md)
+
+[裁决 60029d01bb04:AL-001](arch/reviews/release-976.md)
+
+[裁决 60029d01bb04:AL-002](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-003](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-003](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-003](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-003](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-003](arch/reviews/release-976.md) · [裁决 8664181030b5:AL-003](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-003](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-003](arch/reviews/release-976.md) · [裁决 e2a76e488191:AL-003](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-003](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-003](arch/reviews/release-976.md) · [裁决 9cef703c7da7:AL-003](arch/reviews/release-976.md) · [裁决 a9b926bccc71:AL-003](arch/reviews/release-976.md) · [裁决 109c9717e59a:AL-003](arch/reviews/release-976.md) · [裁决 4d0dcbca512c:AL-003](arch/reviews/release-976.md) · [裁决 c46cf78b8312:AL-003](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-003](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-003](arch/reviews/release-976.md) · [裁决 e050522c32d6:AL-003](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-003](arch/reviews/release-976.md)
+
+[裁决 60029d01bb04:AL-004](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-007](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-007](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-007](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-007](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-007](arch/reviews/release-976.md) · [裁决 8664181030b5:AL-007](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-007](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-007](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-007](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-007](arch/reviews/release-976.md) · [裁决 109c9717e59a:AL-007](arch/reviews/release-976.md) · [裁决 4d0dcbca512c:AL-007](arch/reviews/release-976.md) · [裁决 c46cf78b8312:AL-007](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-007](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-007](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-007](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-008](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-008](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-008](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-008](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-008](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-008](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-008](arch/reviews/release-976.md) · [裁决 e2a76e488191:AL-008](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-008](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-008](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-008](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-008](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-008](arch/reviews/release-976.md)
+
+[裁决 c8f55e275e14:AL-017](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-017](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-017](arch/reviews/release-976.md)
+
+[裁决 c8f55e275e14:AL-018](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-018](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-018](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-025](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-025](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-025](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-025](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-025](arch/reviews/release-976.md) · [裁决 8664181030b5:AL-025](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-025](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-025](arch/reviews/release-976.md) · [裁决 e2a76e488191:AL-025](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-025](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-025](arch/reviews/release-976.md) · [裁决 9cef703c7da7:AL-025](arch/reviews/release-976.md) · [裁决 a9b926bccc71:AL-025](arch/reviews/release-976.md) · [裁决 109c9717e59a:AL-025](arch/reviews/release-976.md) · [裁决 4d0dcbca512c:AL-025](arch/reviews/release-976.md) · [裁决 c46cf78b8312:AL-025](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-025](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-025](arch/reviews/release-976.md) · [裁决 e050522c32d6:AL-025](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-025](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-026](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-026](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-026](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-026](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-026](arch/reviews/release-976.md) · [裁决 8664181030b5:AL-026](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-026](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-026](arch/reviews/release-976.md) · [裁决 e2a76e488191:AL-026](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-026](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-026](arch/reviews/release-976.md) · [裁决 9cef703c7da7:AL-026](arch/reviews/release-976.md) · [裁决 a9b926bccc71:AL-026](arch/reviews/release-976.md) · [裁决 109c9717e59a:AL-026](arch/reviews/release-976.md) · [裁决 4d0dcbca512c:AL-026](arch/reviews/release-976.md) · [裁决 c46cf78b8312:AL-026](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-026](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-026](arch/reviews/release-976.md) · [裁决 e050522c32d6:AL-026](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-026](arch/reviews/release-976.md)
+
+[裁决 e2f978ef7407:AL-027](arch/reviews/release-976.md) · [裁决 2966b1f79c00:AL-027](arch/reviews/release-976.md) · [裁决 178f93a83d40:AL-027](arch/reviews/release-976.md) · [裁决 c8f55e275e14:AL-027](arch/reviews/release-976.md) · [裁决 8a310ff431c8:AL-027](arch/reviews/release-976.md) · [裁决 8664181030b5:AL-027](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-027](arch/reviews/release-976.md) · [裁决 43e16d3e8c32:AL-027](arch/reviews/release-976.md) · [裁决 e2a76e488191:AL-027](arch/reviews/release-976.md) · [裁决 4a8e837793b7:AL-027](arch/reviews/release-976.md) · [裁决 bdd79a5fac69:AL-027](arch/reviews/release-976.md) · [裁决 109c9717e59a:AL-027](arch/reviews/release-976.md) · [裁决 4d0dcbca512c:AL-027](arch/reviews/release-976.md) · [裁决 c46cf78b8312:AL-027](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-027](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-027](arch/reviews/release-976.md) · [裁决 28f7e923d79e:AL-027](arch/reviews/release-976.md)
+
+[裁决 c8f55e275e14:AL-029](arch/reviews/release-976.md) · [裁决 60029d01bb04:AL-029](arch/reviews/release-976.md) · [裁决 2cc75179daab:AL-029](arch/reviews/release-976.md) · [裁决 cb3c322e105e:AL-029](arch/reviews/release-976.md)
+
+</details>
