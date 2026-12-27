@@ -117,8 +117,20 @@ func TestRegionalWorkspace(t *testing.T) {
 			}
 			upkeep(zone)
 			schedule(zone, false)
-			for range 2 {
+			host := a.userHosts(p)[0].host
+			syncID := func() string {
+				host.mu.Lock()
+				defer host.mu.Unlock()
+				return host.syncID
+			}
+			before := syncID()
+			for i := range 2 {
 				call("PATCH", path, "updateUserProfile", "", `{"preferred_timezone":"Asia/Tokyo"}`, 200)
+				after := syncID()
+				if (after != before) != (i == 0) {
+					t.Fatal("host must sync only when the time zone changes")
+				}
+				before = after
 			}
 			if !exists(ctx, a.db, `SELECT FROM event_outbox WHERE user_id=$1 AND type='profile.updated' HAVING count(*)=1`, p.UserID) {
 				t.Fatal("repeated time zone sync must not publish duplicate events")

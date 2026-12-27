@@ -6,7 +6,7 @@
 
 - [自动] `TestDeletedAccountFencesBackgroundWork` 注销后待发结论清空，重放不恢复。
 - [自动] `tests/auth/api/verify_refresh.py` 在独立本机栈验证访问令牌刷新、过期拒绝与跨用户会话隔离，不泄漏原令牌。
-- [自动] `TestRegionalWorkspace` 系统时区仅在差异变化时上报，相同值不重复发布 `profile.updated` 事件，已建定时任务保留原时区。
+- [自动] `TestRegionalWorkspace` 系统时区仅在差异变化时上报，时区变化通知在线主机，相同值不重发全量主机同步或 `profile.updated` 事件，已建定时任务保留原时区。
 - [自动] `TestLosAngelesScheduleTransitions` 跨夏令时切换窗口下定时任务按既有原时区正确计算下次触发时刻。
 - [自动] `apps/web/src/api/systemZone.test.ts` 验证时区同步并发去重、换号与失败恢复以及回读不反写。
 - [自动] `apps/web/src/api/browserUpdates.test.ts` 校验双通道版本比对、同版本构建号优先序及乱序/部分失败处理。
