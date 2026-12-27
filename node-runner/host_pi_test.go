@@ -50,7 +50,9 @@ if(['--version','--help'].includes(arg)) {
  if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.split("committed-page").length!==2)process.exit(3);
  dirty=true;
  const url=message.match(/http:\/\/127[.]0[.]0[.]1:[0-9]+/);
- if(url){require('node:http').get(url[0],res=>res.resume());return}
+ if(url){require('node:http').get(url[0],res=>{
+   res.on('end',()=>{end();send({type:'agent_end'});send({type:'agent_settled',aborted:false})});res.resume()
+ });return}
  if(message.includes('stall-fixture')){fs.writeFileSync(process.env.HOME+'/waiting','');return}
  if(message.includes('die-fixture'))process.exit(1);
  end();send({type:'agent_end'});send({type:'agent_settled',aborted:false});
@@ -219,5 +221,45 @@ func TestPiInterruptHTTP(t *testing.T) {
 			d.Input = []byte(`{"message":"successor"}`)
 			piRun(t, c, d)
 		})
+	}
+}
+
+func TestPiPreferenceChange(t *testing.T) {
+	c, d := piFixture(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+			t.Error("preference change canceled the active request")
+		}
+	}))
+	defer upstream.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	old := d
+	old.Input = []byte(fmt.Sprintf(`{"message":%q}`, upstream.URL))
+	done := make(chan string, 1)
+	go func() {
+		reply, err := c.runChat(ctx, old, "committed-page", nil, func(string) {}, nil)
+		if err != nil {
+			t.Errorf("old turn: %v", err)
+		}
+		done <- reply
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("missing first request")
+	}
+	c.toolbox.pi.invalidate(d.BotID, "")
+	close(release)
+	first := <-done
+	d.EngineGeneration++
+	second := piRun(t, c, d)
+	if first == "" || first == second || piRun(t, c, d) != second {
+		t.Fatal("old reply lost or process reused after changing model")
 	}
 }

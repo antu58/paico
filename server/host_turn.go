@@ -58,14 +58,21 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	var epoch int64
 	var setup string
 	var c hostChat
-	must(q.QueryRowContext(ctx, `SELECT setup_status,host_node_id,host_epoch,chat_engine,chat_model,chat_thinking,chat_provider,chat_speed FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL`, p.UserID, j.bot).Scan(&setup, &node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed))
+	var previous protocol.TurnEngine
+	var used bool
+	must(q.QueryRowContext(ctx, `SELECT b.setup_status,b.host_node_id,b.host_epoch,b.chat_engine,b.chat_model,b.chat_thinking,b.chat_provider,b.chat_speed,
+ s.chat_engine IS NOT NULL,coalesce(s.engine_generation,0),coalesce(s.chat_engine,''),coalesce(s.chat_model,''),coalesce(s.chat_thinking,''),coalesce(s.chat_provider,''),coalesce(s.chat_speed,'')
+ FROM bots b LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(b.user_id,b.id,$3)
+ WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL AND b.deleting_at IS NULL`, p.UserID, j.bot, j.session).Scan(
+		&setup, &node, &epoch, &c.Engine, &c.Model, &c.Thinking, &c.Provider, &c.Speed,
+		&used, &previous.EngineGeneration, &previous.Engine, &previous.Model, &previous.Thinking, &previous.Provider, &previous.Speed))
 	if a.seats != nil && seatDraining(ctx, q, p.UserID, node, node) {
 		return nil, hostError{"PAI_HOST_OFFLINE", node, true}
 	}
 	if setup != "ready" {
 		return nil, hostError{"HOST_INITIALIZING", node, true}
 	}
-	h := a.hosts(ctx, q, p)[node]
+	h := a.hosts(ctx, q, p, node)[node]
 	s := h.storage(j.bot, epoch)
 	if s == "ready" {
 		c, s = h.effective(c)
@@ -73,13 +80,21 @@ func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*host
 	if s != "ready" {
 		return nil, hostError{hostCode(s), node, true}
 	}
-	e := protocol.TurnEngine{Provider: c.Provider, Speed: c.Speed, Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, MessageID: j.messageID}
-	mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT engine_generation+CASE WHEN chat_engine IS NOT NULL AND (chat_engine,chat_model,chat_thinking,chat_provider,chat_speed) IS DISTINCT FROM ($4,$5,$6,$7,$8) THEN 1 ELSE 0 END FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3`, p.UserID, j.bot, j.session, c.Engine, c.Model, c.Thinking, c.Provider, c.Speed).Scan(&e.EngineGeneration))
+	e := protocol.TurnEngine{Provider: c.Provider, Speed: c.Speed, Engine: c.Engine, Model: c.Model, Thinking: c.Thinking, EngineGeneration: previous.EngineGeneration}
+	if used && previous != e {
+		e.EngineGeneration++
+	}
+	e.MessageID = j.messageID
 	return &hostTurn{n: h.conn, contextWindow: h.modelOption(c.ModelSelection).ContextWindow, frame: protocol.Message{ConnectionID: h.ConnectionID, BotID: j.bot, HostEpoch: epoch, SessionID: j.session, TurnID: j.turn}, offer: protocol.TurnOfferPayload{TurnEngine: e}}, hostError{node: node, send: true}
 }
 func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
 	x, e := a.turnRoute(ctx, a.db, j)
 	if x == nil {
+		return e
+	}
+	// A second offer may refresh preferences on the same host only.
+	if old := j.host; old != nil && (old.n != x.n || old.frame.HostEpoch != x.frame.HostEpoch) {
+		e.code = "HOST_CHANGED"
 		return e
 	}
 	// Resolve managed defaults outside the transaction and before starting the offer deadline.
@@ -134,14 +149,18 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) b
 	}
 	err := a.offerHost(ctx, j, mode)
 	var stopped stoppedChatTurn
-	claimed := false
-	tx(ctx, a.db, func(t *sql.Tx) {
+	claimed, refresh := false, false
+	claim := func(t *sql.Tx) {
 		userLock(ctx, t, j.p.UserID)
 		if !exists(ctx, t, `SELECT FROM session_messages m WHERE session_id=$1 AND id=$2 AND `+foregroundRunnable, j.session, j.messageID) {
 			return
 		}
 		if err.code == "" {
 			err = a.recheckHost(ctx, t, j)
+			if err.code == "HOST_CHANGED" && !refresh {
+				refresh = true
+				return
+			}
 		}
 		if err.code == "" && (j.host.frame.ConnectionID != j.options.str("host_connection_id") || string(j.options["host_epoch"]) != string(mustJSON(j.host.frame.HostEpoch))) {
 			err.code = "HOST_CHANGED"
@@ -161,7 +180,12 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, interrupt bool) b
 		a.activateHost(ctx, t, j)
 		changed(ctx, t, "UPDATE session_messages SET status='sent',turn_id=$2 WHERE id=$1 AND status='queued'", j.messageID, j.turn)
 		claimed = true
-	})
+	}
+	tx(ctx, a.db, claim)
+	if refresh {
+		err = a.offerHost(ctx, j, mode)
+		tx(ctx, a.db, claim)
+	}
 	if stopped.turn != "" {
 		a.finishStoppedChat(j.p, j.session, stopped)
 		a.cancelHost(j.p, stopped.turn)

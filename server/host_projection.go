@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -43,13 +45,20 @@ type hostSnapshot struct {
 }
 type hostRoster map[string]*hostSnapshot
 
-// One account read under userLock. Never derive a lease from SQL online alone.
-func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
-	rows, err := q.QueryContext(ctx, `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
+// A workspace reads its roster. Turn admission and edits load only the
+// named host. SQL registration alone never establishes a live lease.
+func (a *app) hosts(ctx context.Context, q querier, p actor, nodes ...string) hostRoster {
+	query := `SELECT n.id,n.device_type,n.host_protocol,n.host_configured_at,coalesce(n.connection_id,''),n.owner_subject=$2,
  coalesce(n.online AND n.connection_expires_at>clock_timestamp(),false),coalesce(n.default_worker_engine,''),n.agent_probes,n.supports_agents,n.default_chat_model,n.default_worker_model,n.worker_selection_required,n.managed_models,
  coalesce((SELECT json_agg(json_build_object('engine',engine,'model',model,'thinking',thinking,'enabled',enabled,'ready',ready,'authorized',auth_status<>'unauthenticated') ORDER BY engine) FROM node_agents WHERE user_id=n.user_id AND node_id=n.id),'[]'),
  coalesce((SELECT json_agg(id ORDER BY id) FROM bots WHERE user_id=n.user_id AND host_node_id=n.id AND deleted_at IS NULL),'[]')
- FROM agent_nodes n WHERE n.user_id=$1 AND n.host_protocol=1`, p.UserID, p.Subject)
+ FROM agent_nodes n WHERE n.user_id=$1 AND n.host_protocol=1`
+	args := []any{p.UserID, p.Subject}
+	if len(nodes) > 0 {
+		query += " AND n.id=ANY($3)"
+		args = append(args, pq.Array(nodes))
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	must(err)
 	defer rows.Close()
 	out := hostRoster{}
@@ -111,7 +120,7 @@ func (a *app) hosts(ctx context.Context, q querier, p actor) hostRoster {
 	return out
 }
 func (a *app) markHostReady(ctx context.Context, t *sql.Tx, p actor, node string) {
-	h := a.hosts(ctx, t, p)[node]
+	h := a.hosts(ctx, t, p, node)[node]
 	if h == nil {
 		return
 	}
@@ -328,7 +337,8 @@ func (r hostRoster) decorate(b map[string]any) {
 func (a *app) hostBot(ctx context.Context, q querier, p actor, bot string) map[string]any {
 	var b map[string]any
 	must(json.Unmarshal(one(ctx, q, botSelect+" AND x.id=$2 AND x.deleted_at IS NULL", p.UserID, bot), &b))
-	a.hosts(ctx, q, p).decorate(b)
+	node, _ := b["host_node_id"].(string)
+	a.hosts(ctx, q, p, node).decorate(b)
 	return b
 }
 func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot string, i input) {
@@ -351,7 +361,7 @@ func (a *app) patchHost(w http.ResponseWriter, r *http.Request, p actor, bot str
 				JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL `+lock, p.UserID, bot).Scan(&node, &epoch, &kind)
 		require(err != sql.ErrNoRows, 404, "Pai not found")
 		must(err)
-		h := a.hosts(ctx, q, p)[node]
+		h := a.hosts(ctx, q, p, node)[node]
 		if kind == "cloud" && (!modern || h == nil || !h.ManagedModels) {
 			panic(hostError{"HOST_MANAGED", node, false})
 		}

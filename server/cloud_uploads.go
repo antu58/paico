@@ -13,7 +13,7 @@ import (
 func (a *app) uploadHost(ctx context.Context, q querier, p actor, bot, session, target string) *nodeConn {
 	require(a.requireWritableChat(ctx, q, p, session) == bot, 404, "session not found")
 	require(exists(ctx, q, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id=$3`, p.UserID, bot, target), 409, "HOST_CHANGED: attachment target changed")
-	h := a.hosts(ctx, q, p)[target]
+	h := a.hosts(ctx, q, p, target)[target]
 	require(h != nil && h.Owned, 403, "attachment host unavailable")
 	require(h.Online, 409, "PAI_HOST_OFFLINE: 派派所在电脑已离线，无法发送附件")
 	require(h.conn.chatUploads, 409, "UNSUPPORTED: update the receiving computer")

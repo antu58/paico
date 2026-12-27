@@ -266,7 +266,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 			refreshExternalAgentReadiness(ctx, t, p.UserID, nid, seen)
 			if personal && n.host != nil {
-				a.reconcileDefaults(ctx, t, p, a.hosts(ctx, t, p)[nid])
+				a.reconcileDefaults(ctx, t, p, a.hosts(ctx, t, p, nid)[nid])
 			}
 			if m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 				notifyDeviceJoined(ctx, t, p.UserID, nid)

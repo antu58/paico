@@ -65,16 +65,24 @@ type chatProcess struct {
 	profile                      [3]os.FileInfo
 	idle                         *time.Timer
 	last                         time.Time
+	retired                      bool
 }
 
 func (p *piPool) invalidate(bot, session string) {
 	p.Lock()
 	var stopped []*chatProcess
 	for c := range p.clients {
-		if (bot == "" || bot == c.bot) && (session == "" || session == c.session) {
-			p.drop(c, false)
-			stopped = append(stopped, c)
+		if bot != "" && bot != c.bot || session != "" && session != c.session {
+			continue
 		}
+		// Preferences invalidate reuse. The turn's context owns cancellation
+		// on interrupt, deletion, revocation and disconnect.
+		if c.idle == nil {
+			c.retired = true
+			continue
+		}
+		p.drop(c, false)
+		stopped = append(stopped, c)
 	}
 	p.Unlock()
 	for _, c := range stopped {
@@ -131,18 +139,22 @@ func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatP
 			continue
 		}
 		if c.bot == d.BotID && c.session == d.SessionID {
+			if c.idle == nil {
+				if c.key != key {
+					c.retired = true
+				}
+				continue
+			}
 			if c.key != key {
 				p.drop(c, false)
 				continue
 			}
-			if c.idle != nil {
-				if !c.idle.Stop() {
-					p.drop(c, true)
-					continue
-				}
-				c.idle = nil
-				return c, nil
+			if !c.idle.Stop() {
+				p.drop(c, true)
+				continue
 			}
+			c.idle = nil
+			return c, nil
 		}
 		if c.idle != nil && (oldest == nil || c.last.Before(oldest.last)) {
 			oldest = c
@@ -167,7 +179,7 @@ func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatP
 }
 func (p *piPool) put(c *chatProcess, success bool) {
 	p.Lock()
-	if !success || !p.clients[c] {
+	if !success || c.retired || !p.clients[c] {
 		p.drop(c, false)
 		p.Unlock()
 		<-c.done

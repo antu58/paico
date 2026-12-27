@@ -14,7 +14,7 @@ import (
 )
 
 func (a *app) prepareTarget(ctx context.Context, q querier, p actor, node string) (*nodeConn, string) {
-	h := a.hosts(ctx, q, p)[node]
+	h := a.hosts(ctx, q, p, node)[node]
 	switch {
 	case h == nil:
 		if exists(ctx, q, `SELECT FROM agent_nodes WHERE user_id=$1 AND owner_subject=$2 AND id=$3`, p.UserID, p.Subject, node) {
@@ -147,7 +147,7 @@ func (a *app) readHostMemory(w http.ResponseWriter, r *http.Request, p actor, bo
 		var key string
 		var e int64
 		must(t.QueryRowContext(ctx, `SELECT host_node_id,host_epoch FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NULL`, p.UserID, bot).Scan(&key, &e))
-		h := a.hosts(ctx, t, p)[key]
+		h := a.hosts(ctx, t, p, key)[key]
 		if n != nil && (key != node || epoch != e || h == nil || n != h.conn || revision != h.project().Revision) {
 			panic(hostError{"HOST_CHANGED", node, false})
 		}

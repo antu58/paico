@@ -297,7 +297,7 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		if !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
-		h := a.hosts(ctx, t, n.host.actor)[n.host.node]
+		h := a.hosts(ctx, t, n.host.actor, n.host.node)[n.host.node]
 		if h == nil {
 			return
 		}

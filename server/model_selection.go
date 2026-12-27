@@ -323,7 +323,7 @@ func publicModel(c *protocol.ModelSelection) any {
 func (a *app) updateModels(ctx context.Context, t *sql.Tx, p actor, node string, i input) {
 	require(a.owner(ctx, t, p), 403, "owner required")
 	require(i["default_worker_engine"] == nil, 400, "duplicate execution default")
-	h := a.hosts(ctx, t, p)[node]
+	h := a.hosts(ctx, t, p, node)[node]
 	require(h != nil && h.Online, 409, "host offline")
 	require(h.DeviceType == "desktop" || h.DeviceType == "server", 409, "use managed model directory")
 	for _, k := range []string{"default_chat_model", "default_worker_model"} {

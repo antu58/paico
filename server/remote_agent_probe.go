@@ -83,7 +83,7 @@ func (a *app) registerNodeModel(w http.ResponseWriter, r *http.Request) {
 	if !a.owner(ctx, a.db, p) {
 		reject("HOST_FORBIDDEN")
 	}
-	h := a.hosts(ctx, a.db, p)[node]
+	h := a.hosts(ctx, a.db, p, node)[node]
 	if h == nil {
 		reject("HOST_NOT_FOUND")
 	}
@@ -125,7 +125,7 @@ func (a *app) registerNodeModel(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := h.conn.deviceRPC(ctx, protocol.Message{Type: protocol.ProbeAgentsRequest, Payload: mustJSON(v)}, agentProbeTimeout, "AGENT_PROBE")
 	if reply.Error == "" {
-		if now := a.hosts(ctx, a.db, p)[node]; now != nil && now.conn == h.conn {
+		if now := a.hosts(ctx, a.db, p, node)[node]; now != nil && now.conn == h.conn {
 			for _, m := range now.catalog() {
 				if m.Accepts(v) && m.ProviderLabel == v.ProviderName && (v.Speed == "" || v.Speed == m.Speed) && (v.Thinking == "" || v.Thinking == m.Thinking) {
 					jsonOut(w, 200, m)
