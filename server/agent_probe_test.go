@@ -77,3 +77,31 @@ func TestNodeModelCapabilities(t *testing.T) {
 		t.Errorf("expected 32 distinct safe IDs, got %d", n)
 	}
 }
+
+func TestDeviceThinkingCatalog(t *testing.T) {
+	f, _, mid := personalFixture(t)
+	memoryDeviceDispatcher(t, f, mid)
+	ctx, db := f.ctx, f.a.db
+	args := map[string]any{"to": "device:My laptop", "description": "核对", "thinking": "max"}
+	for _, levels := range [][]string{{"medium"}, {"medium", "max"}} {
+		p := protocol.AgentProbeStatus{Engine: "codex", Managed: true, Found: true, Available: true, Runnable: true, Status: "ready", Models: []protocol.AgentModelCapability{{ID: "same", IsDefault: true, SupportedThinkingLevels: levels, DefaultThinking: "medium"}}}
+		p.PopulateModels()
+		exec(ctx, db, `UPDATE agent_nodes SET host_protocol=1,agent_probes=$1,default_worker_model='{"engine":"codex","provider":"openai","model":"same","thinking":"medium"}' WHERE id='test-device'`, probeJSON([]protocol.AgentProbeStatus{p}))
+		if len(levels) == 1 {
+			if got := f.action(f.sender, "cards.send", args, 409); got["code"] != "thinking_unsupported" {
+				t.Fatal(got)
+			}
+		} else {
+			frame, next := f.startOwnerTurn("用 max 核对")
+			auditHost(t, frame, next, `
+ if(!results.length)return call("devices.list",{online_only:true});
+ if(results.length===1){
+  const n=results[0].result.find(n=>n.node_id==="test-device"), d=n.default_worker_model;
+  const m=n.model_catalog.find(m=>m.engine===d.engine && m.provider===d.provider && m.model===d.model);
+  if(d.thinking==="medium" && m.thinking_levels.includes("max"))return call("cards.send",{to:"device:"+n.node_id,description:"核对",thinking:"max"});
+ }`, "", "")
+		}
+		f.fact("SELECT FROM agent_nodes WHERE id='test-device' AND default_worker_model->>'thinking'='medium'")
+	}
+	f.fact("SELECT FROM workers HAVING count(*)=1 AND min(thinking)='max'")
+}

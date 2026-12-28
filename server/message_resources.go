@@ -282,6 +282,9 @@ func resourceRPC(ctx context.Context, n *nodeConn, m protocol.Message) protocol.
 	if out.Error != "" {
 		status := map[string]int{"NOT_FOUND": 404, "FILE_CHANGED": 409, "TOO_LARGE": 413, "CLOUD_STORAGE_QUOTA_EXCEEDED": 413, "ACCESS_REVOKED": 403, "CONFLICT": 409, "BUSY": 429, "SOURCE_RETAINED": 409, "DELIVERY_UNKNOWN": 409, "INTERRUPTED": 409}[out.Error]
 		require(status != 0, 409, "INTERRUPTED: invalid device reply")
+		if out.Error == "CLOUD_STORAGE_QUOTA_EXCEEDED" {
+			fail(status, out.Error+": 个人云空间不足，请清理文件后重试")
+		}
 		fail(status, out.Error+": resource unavailable")
 	}
 	return out

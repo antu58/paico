@@ -69,7 +69,7 @@
 | 原设计设想 | 附件上传落盘后，将文件名和路径写进对话上下文。 |
 | 真实代价 | 禁用读图工具后，模型只收到文字引用，看不到截图却仍能猜答。 |
 | 现行红线 | 铁律 1：从客户端上传追到推理请求实际携带像素或内容；不能读取就明示，不能靠开放文件权限补救。 |
-| 证据 | [原生 CLI 回环](runtime/bot-runtime/host-images.test.mjs) |
+| 证据 | [原生 CLI 回环](runtime/bot-runtime/host-images.test.mjs)与[会话接续](arch/reviews/chat-recovery.md)。历史图只能占剩余容量，旧轮引导不能打断新轮。 |
 | 编号与状态 | `AL-015 · Superseded` |
 | 原设计设想 | 以 CLI 功能开关的探测结果判断模型看不到原生工具。 |
 | 真实代价 | Codex 0.180.0 的模型预设仍在 `additional_tools` 声明执行与协作工具，调用会中断对话。 |
@@ -170,6 +170,12 @@
 | 原设计设想 | 托管设备也先按本机默认引擎检查可执行性。 |
 | 真实代价 | 升级后旧引擎和重选标记挡住有效的平台默认，设备详情和实际派工不一致。 |
 | 现行红线 | #1003 铁律 1、7。托管模型的展示和派发只认受信来源，显式选择失效或停用不得改投。见[托管执行回放](server/managed_host_test.go)。 |
+
+合流时保留共享源 AL-034。以下同号规则只改编号，原文与回放不变。
+
+- [裁决 c79e67ae1eb9:AL-034](arch/reviews/shared-sources.md) 空画布发送改为 AL-035。
+- [裁决 8b50f9349e32:AL-034](arch/reviews/shared-sources.md) 周期汇报改为 AL-036。
+- [裁决 a34a71e7ca01:AL-034](arch/reviews/shared-sources.md) 托管执行改为 AL-037。
 
 ### 评审触发条件
 

@@ -304,18 +304,29 @@ func parseAttachmentIDs(i input) []string {
 }
 
 // Bind references in the admission transaction; the host fetches content on demand.
-func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, session, messageID string, ids []string) []chatAttachment {
+func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, session, messageID string, ids []string, files []localFileRef) []chatAttachment {
 	selected := make([]chatAttachment, 0, len(ids))
 	var imageBytes int64
+	count := len(ids)
+	for _, file := range files {
+		if file.imageMIME() == "" {
+			continue
+		}
+		require(file.Source == "transferred", 409, "CHAT_IMAGE_UPLOAD_REQUIRED: 请将图片作为附件上传")
+		count++
+		require(count <= protocol.MaxChatAttachments, 400, "invalid attachment list (maximum 5)")
+		require(file.SizeBytes <= protocol.MaxCloudUploadBytes, 413, "CHAT_IMAGE_SIZE_EXCEEDED: 单张图片不能超过 20 MiB")
+		imageBytes += file.SizeBytes
+	}
 	for _, key := range ids {
 		meta := readAttachmentMeta(ctx, t, p.UserID, key, true)
 		require(!meta.Deleting && !meta.Message.Valid && meta.Bot.Valid && meta.Bot.String == bot && meta.Session.Valid && meta.Session.String == session, 409, "attachment already used or belongs to another conversation")
 		if meta.Kind == "image" {
 			imageBytes += meta.Size
-			require(imageBytes <= protocol.MaxChatImageBytes, 413, "CHAT_IMAGE_SIZE_EXCEEDED: Images exceed 40 MiB per message")
 		}
 		selected = append(selected, meta)
 	}
+	require(imageBytes <= protocol.MaxChatImageBytes, 413, "CHAT_IMAGE_SIZE_EXCEEDED: Images exceed 40 MiB per message")
 	for _, meta := range selected {
 		require(exists(ctx, t, `SELECT FROM chat_uploads u JOIN bots b ON b.user_id=u.user_id AND b.id=$2
 			WHERE u.id=$1 AND u.user_id=$3 AND u.session_id=$4 AND u.node_id=b.host_node_id AND u.saved_path IS NOT NULL AND NOT u.deleting`, meta.ID, bot, p.UserID, session), 409, "HOST_CHANGED")

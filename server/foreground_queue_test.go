@@ -188,9 +188,12 @@ func setupQueueRuntime(t *testing.T, a *app) *queueRuntimeFixture {
 	return rt
 }
 func (f foregroundTestAPI) asyncSend(message string) <-chan int {
+	return f.asyncDelivery(message, "queue")
+}
+func (f foregroundTestAPI) asyncDelivery(message, delivery string) <-chan int {
 	done := make(chan int, 1)
 	go func() {
-		r := httptest.NewRequest("POST", "/", bytes.NewReader(mustJSON(map[string]string{"client_message_id": id(), "session_id": f.session, "message": message}))).WithContext(context.WithValue(context.Background(), contextKey{}, f.p))
+		r := httptest.NewRequest("POST", "/", bytes.NewReader(mustJSON(map[string]string{"client_message_id": id(), "session_id": f.session, "message": message, "delivery": delivery}))).WithContext(context.WithValue(context.Background(), contextKey{}, f.p))
 		r.SetPathValue("id", f.bot)
 		w := httptest.NewRecorder()
 		recoverHTTP(http.HandlerFunc(f.a.plainChat)).ServeHTTP(w, r)
@@ -583,4 +586,91 @@ func TestRapidImageInterrupt(t *testing.T) {
 		t.Fatalf("want A,B got %q", got)
 	}
 	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT interrupted HAVING count(*)=1", f.origin)
+}
+
+func TestUnansweredImages(t *testing.T) {
+	t.Run("count", func(t *testing.T) { unansweredImages(t, 100, 5) })
+	t.Run("bytes", func(t *testing.T) { unansweredImages(t, 10<<20, 4) })
+}
+
+func unansweredImages(t *testing.T, size, want int) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	rt := setupQueueRuntime(t, f.a)
+	defer rt.releaseAll()
+	rt.mu.Lock()
+	rt.failOnce["second"] = true
+	rt.mu.Unlock()
+	images := func(prefix string) []string {
+		var ids []string
+		for i := 0; i < 3; i++ {
+			key := id()
+			ids = append(ids, key)
+			exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,'fixture-host',$3,$4,$7,$5,$6)`, key, f.p.UserID, f.origin, prefix+".png", digest(key), "/managed/"+key, size)
+			exec(f.ctx, f.a.db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind) VALUES($1,$2,$3,$4,$1,$1,$1,$5,'image/png',$6,'image')`, key, f.p.UserID, api.bot, f.origin, prefix+".png", size)
+		}
+		return ids
+	}
+	rt.hold("first")
+	api.send("first", "interrupt", images("old"), 202)
+	a := rt.next("first")
+	current := images("new")
+	api.send("second", "interrupt", current, 202)
+	rt.aborted(a)
+	check := func(start protocol.TurnStartPayload) {
+		if len(start.Resources) != want || !strings.Contains(string(start.Input), "omitted_history_images") {
+			t.Errorf("history not bounded or omission hidden: %d", len(start.Resources))
+		}
+		for _, key := range current {
+			if !strings.Contains(string(mustJSON(start.Resources)), key) {
+				t.Error("lost recent image")
+			}
+		}
+	}
+	queueEventually(t, func() bool {
+		return !exists(f.ctx, f.a.db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NOT NULL", f.origin)
+	})
+	if len(rt.requests) > 0 {
+		check(rt.next("second").start)
+	} else {
+		t.Error("second failed before inference")
+	}
+	last := api.send("text", "queue", nil, 202)
+	d := rt.next("text").start
+	check(d)
+	if len(d.History) != 2 || !strings.Contains(string(d.History[1]), "second") {
+		t.Fatal("lost pending text")
+	}
+	api.waitReply(last["message_id"].(string), "reply text")
+	after := api.send("after", "queue", nil, 202)
+	api.waitReply(after["message_id"].(string), "reply after")
+	if len(rt.next("after").start.Resources) != 0 {
+		t.Fatal("carried images past answer")
+	}
+}
+
+func TestLateChat(t *testing.T) {
+	for _, kind := range []string{"interrupt", "promote", "archived"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+			body := string(mustJSON(map[string]string{"session_id": f.origin, "message": "old", "client_message_id": id(), "delivery": "interrupt", "turn_id": id()}))
+			switch kind {
+			case "archived":
+				topics := topicTest{f}
+				topics.main()
+				api.session = topics.request("POST", "bots/"+api.bot+"/topics", map[string]string{"title": "Late"}, 201)["id"].(string)
+				f.a.changeTopic(f.ctx, f.p, api.session, true, nil)
+				api.send("late", "queue", nil, 409)
+				f.fact("SELECT 1 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1)", api.session)
+			case "interrupt":
+				api.call(f.a.plainChat, "POST", api.bot, body, "", 409)
+			case "promote":
+				mid := api.send("queued", "queue", nil, 202)["message_id"].(string)
+				api.call(f.a.interruptWithQueuedMessage, "POST", api.session, string(mustJSON(map[string]string{"turn_id": id()})), mid, 409)
+				f.fact("SELECT FROM session_messages WHERE id=$1 AND status='queued'", mid)
+			}
+			f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, f.turn)
+		})
+	}
 }
