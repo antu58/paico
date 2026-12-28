@@ -35,7 +35,7 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.conte
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND (c.target_session_id=m.session_id OR
       c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
-    m.queue_input->'topic_split' AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
+    ` + publicTopicSplit + ` AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
     '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,

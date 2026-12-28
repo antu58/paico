@@ -138,11 +138,22 @@ type topicSplit struct {
 const proposedInTurn = `SELECT FROM session_messages WHERE session_id=$1 AND queue_input->>'activity_turn_id'=$2 AND queue_input ? 'topic_split'
  AND position>(SELECT position FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='user' LIMIT 1)`
 
+// Old sessions can contain a pending suggestion superseded before expiry
+// was recorded. The first read and a concurrent decision must agree.
+const laterOwnerInput = `EXISTS(SELECT FROM session_messages later WHERE later.session_id=m.session_id AND later.position>m.position
+ AND later.role='user' AND later.queue_input ? 'owner_workbench')`
+const publicTopicSplit = `(CASE WHEN m.queue_input @> '{"topic_split":{"status":"pending"}}' AND ` + laterOwnerInput + `
+ THEN (m.queue_input->'topic_split')||'{"status":"expired"}' ELSE m.queue_input->'topic_split' END)`
+const pendingTopicSplit = publicTopicSplit + `->>'status'='pending'`
+
 // Expiry is terminal but is not a decline (no seven-day cooldown).
 func expireTopicSplit(ctx context.Context, t *sql.Tx, user, session, turn string) {
-	exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{topic_split,status}','"expired"'),content=$3
+	exec(ctx, t, `WITH expired AS (UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{topic_split,status}','"expired"'),content=$3
  WHERE session_id=$1 AND ($2='' OR queue_input->>'activity_turn_id'=$2) AND queue_input#>>'{topic_split,status}'='pending'
- AND position>(SELECT position FROM session_messages WHERE session_id=$1 AND role='user' AND queue_input ? 'owner_workbench' ORDER BY position DESC LIMIT 1)`,
+ AND position>(SELECT position FROM session_messages WHERE session_id=$1 AND role='user' AND queue_input ? 'owner_workbench' ORDER BY position DESC LIMIT 1)
+ RETURNING id)
+ UPDATE bot_sessions SET last_message_preview=$3,updated_at=clock_timestamp() WHERE id=$1
+ AND (SELECT id FROM session_messages WHERE session_id=$1 ORDER BY position DESC LIMIT 1) IN (SELECT id FROM expired)`,
 		session, turn, localized(userLanguage(ctx, t, user), "拆分建议已失效", "Topic suggestion expired"))
 }
 
@@ -158,7 +169,7 @@ func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 		bot := topicBot(ctx, t, p, main)
 		var raw []byte
 		var files string
-		err := t.QueryRowContext(ctx, `SELECT queue_input->'topic_split',coalesce(queue_input->>'topic_files','') FROM session_messages WHERE session_id=$1 AND id=$2 AND role='assistant' AND queue_input ? 'topic_split'
+		err := t.QueryRowContext(ctx, `SELECT `+publicTopicSplit+`,coalesce(queue_input->>'topic_files','') FROM session_messages m WHERE session_id=$1 AND id=$2 AND role='assistant' AND queue_input ? 'topic_split'
    AND EXISTS(SELECT FROM bot_sessions WHERE id=$1 AND is_main) FOR UPDATE`, main, proposal).Scan(&raw, &files)
 		require(err != sql.ErrNoRows, 404, "TOPIC_SPLIT_NOT_FOUND: proposal unavailable")
 		must(err)

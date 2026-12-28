@@ -38,7 +38,7 @@ func historyPage(ctx context.Context, q querier, user, session string, limit int
         CASE WHEN (SELECT count(*) FROM recent)>$3 THEN (SELECT 'p'||min(position) FROM page) ELSE '' END
     FROM (`+projectedMessages+` JOIN bot_sessions s ON s.id=m.session_id
     WHERE s.user_id=$1 AND s.id=$2 AND (m.position IN (SELECT position FROM page) OR
-        m.status='queued' OR d.status='pending' OR m.queue_input#>>'{topic_split,status}'='pending' OR m.turn_id=s.active_turn_id)) row`,
+        m.status='queued' OR d.status='pending' OR `+pendingTopicSplit+` OR m.turn_id=s.active_turn_id)) row`,
 		user, session, limit).Scan(&items, &next))
 	return items, next
 }

@@ -41,13 +41,12 @@ func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, source
 	// Ignore punctuation, case and spacing. Rephrasing the title alone must not
 	// bypass a recent refusal with the same background.
 	require(!exists(ctx, t, `SELECT FROM session_messages m WHERE m.session_id=$1 AND m.queue_input ? 'topic_split'
- AND (m.queue_input->>'activity_turn_id'=$4 OR m.queue_input#>>'{topic_split,status}'='pending' OR (m.queue_input#>>'{topic_split,status}'='declined'
+ AND (m.queue_input->>'activity_turn_id'=$4 OR `+pendingTopicSplit+` OR (m.queue_input#>>'{topic_split,status}'='declined'
  AND (m.queue_input->>'decided_at')::timestamptz>now()-interval '7 days'
  AND (regexp_replace(lower(m.queue_input#>>'{topic_split,title}'),'[[:space:][:punct:]]','','g')=regexp_replace(lower($2),'[[:space:][:punct:]]','','g')
  OR m.queue_input#>>'{topic_split,context_summary}'=$3)))`, c.Session, title, summary, c.Turn), 409, "TOPIC_COOLDOWN: already proposed or recently declined")
-	require(!exists(ctx, t, `SELECT FROM session_messages m WHERE m.id=$1 AND (m.queue_input ? 'topic_sent'
- OR EXISTS(SELECT FROM session_messages later WHERE later.session_id=m.session_id AND later.position>m.position
- AND later.role='user' AND later.queue_input ? 'owner_workbench'))`, source), 409, "TOPIC_SPLIT_RESOLVED: superseded")
+	require(!exists(ctx, t, `SELECT FROM session_messages m WHERE m.id=$1 AND (m.queue_input ? 'topic_sent' OR `+laterOwnerInput+`)`,
+		source), 409, "TOPIC_SPLIT_RESOLVED: superseded")
 	card := topicSplit{id(), "pending", title, summary, ""}
 	text := localized(userLanguage(ctx, t, c.Actor.UserID), "建议拆分为话题：", "Suggested topic: ") + title
 	files, previous := topicSource(ctx, t, c.Session, source)

@@ -103,9 +103,9 @@
 
 ## 主会话与话题
 
-- [自动] #1033 `TestTopicSplitDevice` 从主人实际派工开始，排队、运行和待回执分别在拆分前后交错。确认后主会话运行设备为 0，新话题为 1（已结束则只计待回执），工作台、任务动态和推送一致。核原编号、同代唯一回执、重复结算、并行任务隔离和停止范围。
+- [自动] #1033 `TestTopicSplitDevice` 从主人实际派工开始，同轮派工、排队、运行、失败和待回执分别在拆分前后交错。确认后主会话运行设备为 0，新话题为 1（已结束则只计待回执），工作台、任务动态和推送一致。核原编号、同代唯一回执、重复结算、并行任务隔离和停止范围。
 - [自动] #1033 `TestActionBridgeReplay` 在真实跨运行时动作目录上核对拆题建议后未绑定任务的重复问题返回 409，保留其他任务的原卡操作。宿主专属的两项网页动作不能借用该轮授权。
-- [自动] #1033 `TestTopicSplitDecision` 在确认后重放原轮提议、流式步骤、追问和最终答复。原卡只收起一次，后续直发、打断或转题使旧建议失效，旧卡不可再确认。四端尾页、定位页收到乱序待决状态仍不可操作。
+- [自动] #1033 `TestTopicSplitDecision` 在确认后重放原轮提议、流式步骤、追问和最终答复。原卡只收起一次，后续直发、打断或转题使旧建议失效，旧卡不可再确认，列表预览同步收起。升级前遗留的跨轮旧卡不得重新生效或拦截新请求。四端尾页、定位页收到乱序待决状态仍不可操作。
 - [自动] #1033 `TestSessionAttachmentsPostgres` 把带截图和文件的消息拆到新话题、转到已有话题。回读完整内容，拒绝跨账号和跨会话重绑，删除目标保留原件，删除来源后引用失效。无关旧图、草稿和敏感消息不得带入。
 - [实拍复核] #1033 `tests/chat/ui/topics.audit.cjs` 调用 `tests/chat/ui/topic-history.cjs`，与 `TopicsTests/testThousandMessageHistory`、`ChatReplyUiTest#thousandMessageHistory` 一起验证千条含 Markdown、代码和步骤的会话。首屏只取最近一页，翻页保持阅读位置，快速回底立即收首字不跳动，跨多屏出字到最后一字仍贴底，连续出字时记录旧消息解析次数、帧间隔和内存。
 - [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 对照发送、等候、确认、切换的原图，核对运行设备、截图和文件，原卡不会再次询问。iPhone 和 iPad 逐帧检查上缘、末行、输入框与渐隐。

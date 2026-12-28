@@ -25,7 +25,7 @@ func (f topicTest) accept(proposal string, want int) map[string]any {
 // Replay the two orderings of a result racing with an owner's split. Both
 // the dispatch and the conclusion travel through the real card/Host path.
 func TestTopicSplitDevice(t *testing.T) {
-	for _, phase := range []string{"queued", "running", "receipt", "parallel", "stop"} {
+	for _, phase := range []string{"queued", "running", "same-turn", "receipt", "failed", "parallel", "stop"} {
 		t.Run(phase, func(t *testing.T) {
 			base, _, mid := personalFixture(t)
 			f := topicTest{base}
@@ -43,6 +43,11 @@ func TestTopicSplitDevice(t *testing.T) {
 				exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user','请核对灯光','{"owner_workbench":true}')`, id(), main, f.turn)
 				f.sender = f.cap(f.p, f.bots[0], main, f.turn)
 			}
+			var frame hostPacket
+			var next func(string) hostPacket
+			if phase == "same-turn" {
+				frame, next = f.startOwnerBridge("核对灯光，单独开个话题")
+			}
 			work := dispatch("核对灯光")
 			worker, task := work["activity"].(string), work["task_id"].(string)
 			state := func(status string) {
@@ -55,8 +60,10 @@ func TestTopicSplitDevice(t *testing.T) {
 			if phase != "queued" {
 				state("running")
 			}
-			a.finishPlainChat(f.p, main, f.turn, "已派工", "", true)
-			frame, next := f.startOwnerBridge("把刚才的任务拆成话题")
+			if phase != "same-turn" {
+				a.finishPlainChat(f.p, main, f.turn, "已派工", "", true)
+				frame, next = f.startOwnerBridge("把刚才的任务拆成话题")
+			}
 			proposal := f.propose()
 			if phase == "receipt" {
 				state("succeeded")
@@ -125,7 +132,11 @@ func TestTopicSplitDevice(t *testing.T) {
 				return
 			}
 			if phase != "receipt" {
-				state("succeeded")
+				if phase == "failed" {
+					state("failed")
+				} else {
+					state("succeeded")
+				}
 				f.fact(`SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 AND payload->>'session_id'=$2 AND payload->>'operation'='update'`, anchor["id"], topic)
 			}
 			page := f.request("GET", "bots/"+f.bots[0]+"/topics", nil, 200)
@@ -133,21 +144,25 @@ func TestTopicSplitDevice(t *testing.T) {
 			activity(page["items"].([]any)[0].(map[string]any), 0, 1)
 			api.call(a.deleteChatSession, "DELETE", topic, "", "", 409)
 			j, _ := f.claim()
-			if j.Session != topic || j.WorkerID != worker || j.Task != task || !strings.Contains(j.Prompt, "1400") {
+			if j.Session != topic || j.WorkerID != worker || j.Task != task || (j.ResultStatus == "failed") != (phase == "failed") {
 				t.Fatal("receipt routed outside the new topic")
 			}
 			input, _, finish := a.startTestCard(t, j)
-			if !strings.Contains(string(input.Input), "1400") || strings.Contains(string(input.Input), "票务") {
+			if phase != "failed" && (!strings.Contains(j.Prompt, "1400") || !strings.Contains(string(input.Input), "1400")) || strings.Contains(string(input.Input), "票务") {
 				t.Fatal("wrong continuation input")
 			}
-			finish("已核对，余款 1400 元")
+			answer, wantStatus, notices := "已核对，余款 1400 元", "done", 1
+			if phase == "failed" {
+				answer, wantStatus, notices = "核对失败，请检查设备。", "blocked", 0
+			}
+			finish(answer)
 			d := a.collaborationDispatcher()
 			d.saveOutcome(j, chatModelReply{Text: "重复"}, nil)
 			d.releaseOutputs(ctx, time.Now().Add(time.Minute))
-			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=1 AND bool_and(session_id=$2 AND content='已核对，余款 1400 元')", j.Turn, topic)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=1 AND bool_and(session_id=$2 AND content=$3)", j.Turn, topic, answer)
 			f.fact("SELECT FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id WHERE c.reply_to_card_id=$1 AND c.status='done' AND m.session_id=$2", worker, topic)
-			f.fact("SELECT FROM notification_intents WHERE visible_session_id=$1 AND message_id=$2 HAVING count(*)=1", topic, foregroundReplyID(topic, j.Turn))
-			f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND session_id=$2", task, topic)
+			f.fact("SELECT FROM notification_intents WHERE message_id=$1 HAVING count(*)=$2 AND count(*) FILTER (WHERE visible_session_id<>$3)=0", foregroundReplyID(topic, j.Turn), notices, topic)
+			f.fact("SELECT FROM items WHERE id=$1 AND status=$3 AND session_id=$2", task, topic, wantStatus)
 			t.Logf("after accept main=%d topic=%d pending=%d; one conclusion in topic", left, workers, receipts)
 		})
 	}
@@ -236,6 +251,24 @@ func TestTopicSplitDecision(t *testing.T) {
 			}
 			f.accept(pid, 409)
 			f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{topic_split,status}'='expired'", pid)
+			f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview NOT LIKE '%展厅灯光%'", main)
 		})
 	}
+}
+
+func TestTopicSplitBeforeUpgrade(t *testing.T) {
+	f := topicFixture(t, "提炼灯光话题")
+	main := f.main()
+	old := f.propose()
+	// A direct exchange admitted before expiry was introduced left the old
+	// proposal pending. Do not require a data migration to retire it.
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+ VALUES($1,$2,'user','聊点别的','{"owner_workbench":true}')`, id(), main)
+	page, _ := historyPage(f.ctx, f.a.db, f.p.UserID, main, 30)
+	if !strings.Contains(string(page), `"expired"`) {
+		t.Error("stale pending proposal on first load")
+	}
+	f.accept(old, 409)
+	f.startOwnerBridge("现在拆分灯光话题")
+	f.accept(f.propose(), 200)
 }
