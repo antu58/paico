@@ -125,7 +125,8 @@ class MessageResourcesTest {
     @Test fun deviceErrors() {
         assertEquals("送达未确认，请先核对接收目录", resourceError("DELIVERY_UNKNOWN").first)
         assertEquals("设备忙，请稍后重试", resourceError("BUSY").first)
-        assertEquals("存储空间不足" to "Not enough storage", resourceError("CLOUD_STORAGE_QUOTA_EXCEEDED"))
+        val quota = ApiFailure(413, json("code" to "CLOUD_STORAGE_QUOTA_EXCEEDED"))
+        assertEquals("个人云空间不足，请清理文件后重试" to "Personal cloud storage is full. Delete files and try again.", resourceError(quota))
     }
 
     @Test fun transferActions() {

@@ -9732,7 +9732,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(queued.last?.attachments?.first?.filename, "queue.txt")
         await app.cancelQueuedMessage(sessionID: id, messageID: queued[0].id)
         XCTAssertFalse(try session().messages.contains { $0.id == queued[0].id })
-        await app.interruptQueuedMessage(sessionID: id, messageID: queued[1].id)
+        await app.interruptQueuedMessage(sessionID: id, messageID: queued[1].id, observedTurn: oldTurn)
         let afterInterrupt = try session()
         let newTurn = try XCTUnwrap(afterInterrupt.active_turn_id)
         XCTAssertNotEqual(oldTurn, newTurn)
@@ -9805,8 +9805,15 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
                 case "/api/v1/bots/\(HostExample.bot)/chat":
                     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
-                    XCTAssertEqual(fields["delivery"] as? String, "queue")
                     let text = try XCTUnwrap(fields["message"] as? String)
+                    if text == "Late" {
+                        XCTAssertEqual(fields["delivery"] as? String, "interrupt")
+                        XCTAssertEqual(fields["turn_id"] as? String, "old-turn")
+                        return (409, MockProtocol.json(["code": "TURN_CHANGED"]))
+                    }
+                    XCTAssertEqual(fields["delivery"] as? String, "queue")
+                    XCTAssertNil(fields["turn_id"])
+                    if text == "Archived" { return (409, MockProtocol.json(["code": "TOPIC_ARCHIVED"])) }
                     var message = ChatMessage(id: text, user: true, content: text)
                     message.client_message_id = fields["client_message_id"] as? String
                     if text == "Older gateway" {
@@ -9833,7 +9840,8 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (409, MockProtocol.json(["error": "already claimed"]))
                 case "/api/v1/sessions/s/queue/promote/interrupt":
                     XCTAssertEqual(request.httpMethod, "POST")
-                    XCTAssertTrue(body(request).isEmpty)
+                    let fields = try JSONSerialization.jsonObject(with: body(request)) as? [String: String]
+                    XCTAssertEqual(fields, ["turn_id": "claimed-turn"])
                     stopFixture("claimed-turn")
                     let i = try XCTUnwrap(server.messages.firstIndex { $0.id == "promote" })
                     server.active_turn_id = "new-turn"; server.messages[i].turn_id = "new-turn"; server.messages[i].status = "sending"
@@ -9872,6 +9880,16 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(try session().foregroundBusy)
         await app.stopAll(sessionID: "s")
         XCTAssertEqual(allRequests, 0)
+        app.setDraftText("Late", sessionID: "s")
+        let late = try XCTUnwrap(app.beginSend(bot: bot, conversation: "s", message: "Late", dispatch: false, agent: nil, interrupt: true))
+        app.conversations[0].active_turn_id = "newer"
+        await app.deliver(late)
+        XCTAssertEqual(app.draftText(for: "s"), "Late")
+        XCTAssertTrue(app.operationToasts.contains { $0.title.contains("轮次已变化") })
+        app.setDraftText("Archived", sessionID: "s")
+        await app.send(bot: bot, conversation: "s", message: "Archived", dispatch: false, agent: nil)
+        XCTAssertEqual(app.draftText(for: "s"), "Archived")
+        XCTAssertTrue(app.operationToasts.contains { $0.title.contains("话题已归档") })
         for text in ["cancel", "claimed", "promote"] {
             app.setDraftText(text, sessionID: "s")
             let admitted = await app.send(bot: bot, conversation: "s", message: text, dispatch: false, agent: nil)
@@ -9889,7 +9907,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertNil(app.error)
         XCTAssertEqual(try session().messages.first { $0.id == "claimed" }?.status, "sending")
         XCTAssertEqual(try session().active_turn_id, "claimed-turn")
-        await app.interruptQueuedMessage(sessionID: "s", messageID: "promote")
+        try await app.interruptQueuedMessage(sessionID: "s", messageID: "promote", observedTurn: session().active_turn_id)
         XCTAssertEqual(try session().active_turn_id, "new-turn")
         XCTAssertEqual(try session().messages.first { $0.id == "promote" }?.status, "sending")
         XCTAssertTrue(try session().messages.contains { $0.id == "stopped-old-turn" && $0.interrupted == true })
@@ -10294,7 +10312,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(failure.allowsRetry)
         XCTAssertEqual(collab.source?.label(p), "From Delivery assistant")
         await state.cancelQueuedMessage(sessionID: sessionID, messageID: collab.id)
-        await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id)
+        await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id, observedTurn: nil)
         XCTAssertEqual(message(collab.id)?.status, "queued")
         XCTAssertTrue(message("feedback-forward")?.allowsQueuedActions == true)
         for (channel, expected) in [("feishu", "Feishu"), ("wechat", "WeCom"), ("webhook", "Webhook"), ("session", "another chat")] {

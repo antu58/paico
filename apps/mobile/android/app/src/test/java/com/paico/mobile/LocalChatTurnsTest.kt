@@ -30,6 +30,23 @@ class LocalChatTurnsTest {
     private fun turn(first: NewSessionDraft? = null) =
         LocalSend("account", draft.selection, " same ", emptyList(), false, null, false, first, 1L)
 
+    @Test fun lateInterruptKeepsObservedTurnAndExplainsConflicts() = runBlocking {
+        val requests = mutableListOf<JsonObject?>()
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                requests.add(body)
+                return json()
+            }
+        }, "fixture")
+        val send = turn().copy(interrupt = true, observedTurn = "old")
+        send.post(repo)
+        send.copy(interrupt = false).post(repo)
+        repo.interruptQueuedMessage(send.id, "queued", "new")
+        assertEquals(listOf("old", null, "new"), requests.map { it?.get("turn_id")?.asString })
+        assertTrue(deviceFailureHint("TURN_CHANGED")?.first.orEmpty().contains("轮次已变化"))
+        assertTrue(deviceFailureHint("TOPIC_ARCHIVED")?.first.orEmpty().contains("话题已归档"))
+    }
+
     @Test fun exactAdmissionAndLegacyPaging() = runBlocking {
         val send = turn().copy(key = "a+b")
         val row = send.bubble.copy(id = "real", status = "sent").wire()

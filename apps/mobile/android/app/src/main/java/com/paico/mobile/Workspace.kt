@@ -1361,13 +1361,14 @@ class Repository(
                                       interrupt: Boolean = false, newSessionId: String? = null,
                                       clientMessageId: String? = newDraftSessionId(),
                                       localFiles: List<DeviceFileRef> = emptyList(), reply: ReplyTarget? = null, explicitQueue: Boolean = false,
-                                      canvas: List<CanvasEdit> = emptyList()): JsonObject {
+                                      canvas: List<CanvasEdit> = emptyList(), observedTurn: String? = null): JsonObject {
         require(!execute || (attachmentIds.isEmpty() && localFiles.isEmpty()))
         require(localFiles.size <= MAX_CHAT_DEVICE_FILES)
         require(newSessionId == null || (conversation.isBlank() && attachmentIds.isEmpty() &&
             newSessionId.matches(Regex("[0-9a-f]{32}")) && !clientMessageId.isNullOrBlank() &&
             clientMessageId.toByteArray(Charsets.UTF_8).size <= 128))
         val payload = json("message" to message, "delivery" to if (interrupt) "interrupt" else "queue")
+        if (interrupt && newSessionId == null && !observedTurn.isNullOrBlank()) payload.addProperty("turn_id", observedTurn)
         if (canvas.isNotEmpty()) {
             require(!execute && agent == null && reply == null && newSessionId == null && canvas.all { it.key.session == conversation })
             payload.add("canvas_states", gson.toJsonTree(canvas.map { it.wire() }))
@@ -1392,8 +1393,9 @@ class Repository(
     internal suspend fun cancelQueuedMessage(sessionId: String, messageId: String) {
         request("/sessions/${enc(sessionId)}/queue/${enc(messageId)}", "DELETE")
     }
-    internal suspend fun interruptQueuedMessage(sessionId: String, messageId: String) =
-        objectAt("/sessions/${enc(sessionId)}/queue/${enc(messageId)}/interrupt", "POST")
+    internal suspend fun interruptQueuedMessage(sessionId: String, messageId: String, observedTurn: String? = null) =
+        objectAt("/sessions/${enc(sessionId)}/queue/${enc(messageId)}/interrupt", "POST",
+            observedTurn?.takeIf { it.isNotBlank() }?.let { json("turn_id" to it) })
     internal suspend fun stopAll(sessionId: String): Conversation =
         Conversation.from(objectAt("/sessions/${enc(sessionId)}/stop", "POST", json("scope" to "all")).getAsJsonObject("session"))
     internal suspend fun stopChat(sessionId: String, turnId: String) =

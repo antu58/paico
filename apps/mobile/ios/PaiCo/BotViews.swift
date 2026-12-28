@@ -1809,7 +1809,10 @@ private struct ChatActivityBar: View {
             Text(message.content.isEmpty ? p.text("附件", "Attachment") : message.content)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if message.allowsQueuedActions {
-                Button { Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id) } } label: {
+                Button {
+                    let turn = state.activeReply(in: session) ?? session.active_turn_id
+                    Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id, observedTurn: turn) }
+                } label: {
                     Text(p.text("引导", "Steer")).foregroundStyle(SkiffTheme.accentText)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("skiff-queue-interrupt-" + message.id)

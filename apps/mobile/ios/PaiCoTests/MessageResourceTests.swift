@@ -496,6 +496,7 @@ final class MessageResourceTests: XCTestCase {
     }
 
     func testTransferDeliveryErrors() async throws {
+        XCTAssertEqual(resourceError("CLOUD_STORAGE_QUOTA_EXCEEDED").zh, "个人云空间不足，请清理文件后重试")
         let codes = ["DELIVERY_UNKNOWN", "SOURCE_RETAINED", "BUSY", "CLOUD_STORAGE_QUOTA_EXCEEDED", ""]
         let entries = codes.enumerated().map { index, code in
             ["id": "item\(index)", "name": "report-\(index).pdf", "node_id": "desktop-1",

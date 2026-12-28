@@ -1481,6 +1481,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(session.historyFocus)void loadHistory({id:session.session_id,latest:true});
     return sendTo({bot,session,draft:draftSession?activeDraft:undefined},content,agent_id,dispatch,attachments,delivery,localFiles);
   }
+  function chatConflict(code?:string) {
+    if(code==="TURN_CHANGED")return lang==="zh"?"当前轮次已变化，请确认后重试。":"The active turn changed. Check the chat and try again.";
+    if(code==="TOPIC_ARCHIVED")return lang==="zh"?"话题已归档，请先恢复话题。":"This topic is archived. Restore it first.";
+  }
   async function sendTo(
     {bot,session,draft}:{bot:Bot;session:Session;draft?:ChatDraft},
     content:string,
@@ -1503,6 +1507,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const replyKey=!retry && reply ? composer.replyKey(JSON.stringify([content,attachments.map(a=>a.id),localFiles,delivery])) : undefined;
     const lazySession=retry?.lazySession ?? Boolean(draft&&!draft.preparationAttempted&&!draft.prepared);
     const turn = localTurns.begin({bot_id:bot.bot_id,session_id:id,lazySession,content,attachments,
+      turn_id:delivery==="interrupt" ? visibleStream?.turn_id || session.active_turn_id || undefined : undefined,
       local_files:localFiles,agent_id,dispatch,delivery,reply},retry,replyKey);
     if(!turn)return false;
     const {controller,clientMessageId} = turn;
@@ -1532,7 +1537,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const sent = await api.send(
         {
           ...(lazySession?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
-          content, agent_id, dispatch, delivery, reply, canvas:turn.canvas,
+          content, agent_id, dispatch, delivery, turn_id:turn.turn_id, reply, canvas:turn.canvas,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
           onAccepted(message, authoritative) {
@@ -1629,7 +1634,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(retry)files.add(localFiles);
       }else localTurns.fail(turn,"rejected");
       const {code}=e;
-      const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
+      const hint=chatConflict(code)??quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
       noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "HOST_AGENT_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
         : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
@@ -1670,6 +1675,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
       if(error instanceof RemoteRequestError&&error.status===409) {
+        const hint=chatConflict(error.code);
+        if(hint)noticeError(hint);
         try {
           const next=await (api.sync?.({sessionIds:[action.session_id]})??api.load());
           if(epoch===authEpoch.current){setState(prev=>reconcileWorkspace(prev,next));updateLiveChats(settleLiveChats(liveChatsRef.current,before,next));}

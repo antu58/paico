@@ -61,6 +61,12 @@ it.each(["BUSY","CLOUD_STORAGE_QUOTA_EXCEEDED","SOURCE_RETAINED","DELIVERY_UNKNO
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it("preserves a cloud quota rejection without retrying the transfer",async()=>{
+  request.mockResolvedValueOnce(Response.json({code:"CLOUD_STORAGE_QUOTA_EXCEEDED"},{status:413}));
+  await expect(client.transfer(card,"retry",signal)).rejects.toThrow("CLOUD_STORAGE_QUOTA_EXCEEDED");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("rejects unsafe paths and invalid save names",async()=>{
   for (const id of ["..","%2e%2e","a/b","a\\b","//invalid.test"])
     await expect(client.bytes("m",{...file,id},signal)).rejects.toThrow("NOT_FOUND");

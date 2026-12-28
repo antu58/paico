@@ -157,11 +157,11 @@ internal fun ColumnScope.ChatComposer(
 ) {
     val target = Selection(conversation.botId, conversation.id)
     val input = model.composerText(target)
-    fun send(interrupt: Boolean, queue: Boolean = false) {
+    fun send(observedTurn: String?, queue: Boolean = false) {
         if (!model.canSubmitChat(conversation.botId)) return
         onSubmit()
         model.composerTyping(null)
-        model.submitComposerText(target, input, interrupt, queue)
+        model.submitComposerText(target, input, observedTurn, queue)
     }
     val workspace = model.workspace
     val running = remember(conversation, workspace.collaborations, workspace.workers) {
@@ -319,8 +319,8 @@ internal fun ColumnScope.ChatComposer(
                                         key.isAltPressed, key.isMetaPressed, key.deviceId >= 0 && key.flags and HardwareKey.FLAG_SOFT_KEYBOARD == 0,
                                         value.composition != null, canSend, replying) ?: return@onPreviewKeyEvent false
                                     if (key.repeatCount == 0) when (action) {
-                                        ComposerKey.Send -> send(replying)
-                                        ComposerKey.Queue -> send(false, queue = true)
+                                        ComposerKey.Send -> send(turn)
+                                        ComposerKey.Queue -> send(null, queue = true)
                                         ComposerKey.Newline -> {
                                             val pos = value.selection.min
                                             change(TextFieldValue(input.replaceRange(pos, value.selection.max, "\n"), TextRange(pos + 1)))
@@ -354,7 +354,7 @@ internal fun ColumnScope.ChatComposer(
                     ) {
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
                         Spacer(Modifier.weight(1f))
-                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(false, queue = true) }, enabled = canSend,
+                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(null, queue = true) }, enabled = canSend,
                             modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
                             Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
                         }
@@ -375,7 +375,7 @@ internal fun ColumnScope.ChatComposer(
                                 }
                             }
                         } else IconButton(
-                            onClick = { send(replying) },
+                            onClick = { send(turn) },
                             enabled = canSend,
                             modifier = Modifier.size(48.dp).testTag("composer-send")
                                 .semantics { contentDescription = model.t("发送", "Send") }
@@ -495,7 +495,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                         Text(message.text.ifBlank { model.t("附件", "Attachment") }, Modifier.weight(1f), maxLines = 1,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                         if (message.canManageQueue) {
-                            TextButton(onClick = { model.interruptQueuedMessage(chat.id, message.id) }, enabled = enabled,
+                            TextButton(onClick = { model.interruptQueuedMessage(chat, message.id) }, enabled = enabled,
                                 modifier = Modifier.testTag("queue-send-now-${message.id}"), contentPadding = PaddingValues(4.dp)) {
                                 Text(model.t("引导", "Steer"), color = linear.link)
                             }

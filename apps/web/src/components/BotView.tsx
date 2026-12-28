@@ -1117,7 +1117,8 @@ export function BotView({
             {hasActivity && <ActivityBar key={session.session_id} phone={phone}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
-                action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id})
+                action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,
+                  ...(type==="session.queue.interrupt"?{turn_id:turn||session.active_turn_id||undefined}:{})})
               }))}>
               {pending.length>0 && <button type="button" className="running-bookmark reply-bookmark" onClick={locateQuestion}
                 title={zh?"定位待回复的问题，再点切换":"Find a pending question. Press again to cycle."}>

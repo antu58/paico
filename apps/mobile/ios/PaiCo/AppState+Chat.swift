@@ -94,6 +94,7 @@ extension AppState {
         let dispatch: Bool
         let agent: AgentChoice?
         let interrupt: Bool
+        let observedTurn: String?
         let explicitQueue: Bool
         enum Failure { case offline, hostOffline, unconfirmed, rejected }
         var failure: Failure?
@@ -179,6 +180,7 @@ extension AppState {
         var send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
                              lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
                              message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt,
+                             observedTurn: interrupt ? activeReply(in: row) ?? row.active_turn_id : nil,
                              explicitQueue: explicitQueue && reply?.question != true)
         if let host = canvasHost, host.state.scope == send.scope, draft == nil, reply == nil,
            !dispatch, agent == nil, hasDraftText(message) {
@@ -331,7 +333,7 @@ extension AppState {
                 revision += 1
                 admitted(send, user: result.message)
                 if result.message != nil {
-                    mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
+                    mergeAdmission(result, sessionID: id, observedTurn: send.observedTurn ?? previous.active_turn_id)
                     requestSync(workspace: true, transfers: false, refreshTasks: send.reply != nil, sessionIDs: [id])
                     return
                 }
@@ -406,9 +408,8 @@ extension AppState {
                     accepted = false
                     return
                 }
-                if case SkiffError.http(409, _) = error {
-                    showLocalToast(zh: "消息未发送，请核对会话和内容。", en: "Message not sent. Check the conversation and content.",
-                                   resourceType: "session", resourceID: id, error: true)
+                if case SkiffError.http(409, let code) = error {
+                    showChatConflict(code, sessionID: id)
                     accepted = false
                     return
                 }
@@ -481,11 +482,22 @@ extension AppState {
         }
     }
 
-    func interruptQueuedMessage(sessionID: String, messageID: String) async {
+    func showChatConflict(_ code: String, sessionID: String, queued: Bool = false) {
+        let hint: (String, String)
+        switch code {
+        case "TURN_CHANGED": hint = ("当前轮次已变化，请确认后重试。", "The active turn changed. Check the chat and try again.")
+        case "TOPIC_ARCHIVED": hint = ("话题已归档，请先恢复话题。", "This topic is archived. Restore it first.")
+        default:
+            if queued { return }
+            hint = ("消息未发送，请核对会话和内容。", "Message not sent. Check the conversation and content.")
+        }
+        showLocalToast(zh: hint.0, en: hint.1, resourceType: "session", resourceID: sessionID, error: true)
+    }
+
+    func interruptQueuedMessage(sessionID: String, messageID: String, observedTurn: String?) async {
         guard conversations.first(where: { $0.id == sessionID })?.messages.contains(where: { $0.id == messageID && $0.allowsQueuedActions }) == true,
               queueActions.insert(messageID).inserted else { return }
         defer { queueActions.remove(messageID) }
-        let observedTurn = conversations.first { $0.id == sessionID }?.active_turn_id
         await perform(chatSession: sessionID, concurrentChat: true) {
             try await endpoint.interrupt(self, sessionID: sessionID, messageID: messageID, observedTurn: observedTurn)
         }

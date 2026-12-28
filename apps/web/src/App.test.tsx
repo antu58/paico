@@ -4369,6 +4369,11 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeTruthy();
   expect(document.body.textContent).toContain("附件暂时无法清理，请重试取消");
   await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeUndefined();
+  vi.mocked(api.mutate).mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,"TURN_CHANGED"));
+  await click(rowAction("Send now","引导"));
+  expect(api.mutate).toHaveBeenLastCalledWith(expect.objectContaining({type:"session.queue.interrupt",turn_id:first}));
+  expect(document.body.textContent).toContain("轮次已变化");
+  expect(queued("Send now")).toBeTruthy();
   await click(rowAction("Send now","引导"));await advance(250);
   expect(stored().active_turn_id).not.toBe(first);
   expect(stored().messages.find(m=>m.message_id===realId)).toMatchObject({status:"sending"});
@@ -5475,12 +5480,19 @@ describe("unused chat drafts",()=>{
    expect(input().value).toBe("");expect(host.querySelectorAll(".user-message")).toHaveLength(1);
    expect(ownList("艾拉")).toBeNull();
    await typeText(input(),"Follow-up");await click(titleButton("发送消息"));
-   expect(send.mock.calls[1][0]).toMatchObject({session_id:id,delivery:"interrupt",content:"Follow-up"});
+   expect(send.mock.calls[1][0]).toMatchObject({session_id:id,delivery:"interrupt",turn_id:"turn-first",content:"Follow-up"});
    expect(send.mock.calls[1][0].new_session_id).toBeUndefined();
    await click(findSession("开发派派","Dev recent"));
    await act(async()=>{acceptFirst(message,real);finishFirst(state);});
    expect(selected()).toBe("Dev recent");expect(temporary()).toHaveLength(0);
    expect(ownList("艾拉")).toBeNull();
+ });
+ it.each([["TURN_CHANGED","轮次已变化"],["TOPIC_ARCHIVED","话题已归档"]])("retains the draft and explains %s",async(code,hint)=>{
+   vi.spyOn(api,"send").mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,code));
+   await render();
+   await typeText(input(),"Late");await click(sendButton());
+   expect(input().value).toBe("Late");
+   expect(document.body.textContent).toContain(hint);
  });
  it.each(["SESSION_ID_CONFLICT","INTENT_CONFLICT","INTENT_CANCELED","DELETION_IN_PROGRESS","VERSION_CONFLICT"])("710 reads back %s without switching sessions or resending",async code=>{
    const send=vi.spyOn(api,"send").mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,code));

@@ -78,7 +78,7 @@ class UnusedSessionUiTest {
         val original = model.selection
         fun send(input: String) {
             model.updateComposerText(model.selection, input)
-            model.submitComposerText(model.selection, input, false)
+            model.submitComposerText(model.selection, input, null)
         }
         compose.runOnIdle {
             send("setup")

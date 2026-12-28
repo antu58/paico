@@ -1017,7 +1017,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "session.queue.interrupt": {
         const queuePath="/sessions/"+encodeURIComponent(a.session_id)+"/queue/"+encodeURIComponent(a.message_id);
         if(a.type==="session.queue.cancel")await write(queuePath,"DELETE");
-        else await write(queuePath+"/interrupt","POST");
+        else await write(queuePath+"/interrupt","POST",a.turn_id?{turn_id:a.turn_id}:undefined);
         break;
       }
       case "session.retry":
@@ -1481,7 +1481,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         client_message_id:req.client_message_id??=chatID(),
         ...(req.new_session_id?{new_session_id:req.new_session_id}:{session_id:id,execute:reply?undefined:req.dispatch||false}),
         ...(reply?{quoted_message_id:reply.id,expected_version:reply.version}:{}),
-        ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt"}:req.delivery==="enqueue"?{explicit_queue:true}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
+        ...(answering?{delivery:"queue"}:req.delivery==="interrupt"?{delivery:"interrupt",turn_id:req.new_session_id?undefined:req.turn_id||undefined}:req.delivery==="enqueue"?{explicit_queue:true}:{}),...(req.attachment_ids?.length?{attachment_ids:req.attachment_ids}:{}),
         ...(req.local_files?.length?{local_files:req.local_files}:{})},req.signal?AbortSignal.any([req.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000));
       if(identity!==authIdentity())throw new DOMException("登录身份已切换","AbortError");
       if(result.session_id && result.session_id!==id)throw new Error("Invalid chat session");

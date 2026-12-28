@@ -327,8 +327,8 @@ audit("transfer/outcomes",{kind:"transfer",operation:"move",target_node_id:"clou
   async ({card,calls,shot,lang})=>{
     assert.equal(await card.locator(".resource-name").count(),5);
     assert.equal(await card.locator("button").count(),0);
-    const rows=lang==="zh"?["已完成","已送达，源文件保留","送达未确认，请先核对接收目录","设备忙","存储空间不足"]:
-      ["Completed","Delivered, original retained","Delivery unconfirmed. Check the receiving folder first.","Device busy","Not enough storage"];
+    const rows=lang==="zh"?["已完成","已送达，源文件保留","送达未确认，请先核对接收目录","设备忙","个人云空间不足，请清理文件后重试"]:
+      ["Completed","Delivered, original retained","Delivery unconfirmed. Check the receiving folder first.","Device busy","Personal cloud storage is full. Delete files and try again."];
     for(const [i,text] of rows.entries()) assert.ok((await card.locator(".resource-row").nth(i+1).innerText()).includes(text));
     assert.deepEqual(calls,[]);
     await shot("outcomes");
