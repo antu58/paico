@@ -43,6 +43,7 @@ type Config struct {
 	DefaultScopes                    []string
 	SelfLoginEnabled                 bool
 	AutoRegistrationEnabled          bool
+	ExternalProvidersDisabled        bool
 	AppReviewUserID                  string
 	AppReviewClientID                string
 	AppReviewCode                    string
@@ -116,6 +117,7 @@ func ConfigFromEnv() Config {
 		DefaultScopes:                    []string{"openid", "profile", "email", "phone"},
 		SelfLoginEnabled:                 envBool("IDENTITY_SELF_LOGIN_ENABLED", false),
 		AutoRegistrationEnabled:          envBool("IDENTITY_AUTO_REGISTRATION_ENABLED", false),
+		ExternalProvidersDisabled:        envBool("IDENTITY_EXTERNAL_PROVIDERS_DISABLED", false),
 		AppReviewUserID:                  env("IDENTITY_APP_REVIEW_USER_ID", ""),
 		AppReviewClientID:                env("IDENTITY_APP_REVIEW_CLIENT_ID", ""),
 		AppReviewCode:                    env("IDENTITY_APP_REVIEW_CODE", ""),

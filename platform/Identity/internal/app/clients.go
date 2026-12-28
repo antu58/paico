@@ -367,7 +367,7 @@ func (a *App) handleUpdateClient(w http.ResponseWriter, r *http.Request) {
 			if len(next.IntrospectionResources) == 0 {
 				return Client{}, errors.New("resource_server client requires introspection_resources")
 			}
-		} else if !a.config.AutoRegistrationEnabled {
+		} else if a.config.ExternalProvidersDisabled {
 			next.AllowedLoginWays = []string{"self"}
 			next.DefaultIdentityProvider = ""
 		}
@@ -605,7 +605,7 @@ func (a *App) clientFromCreateRequest(request createClientRequest, now time.Time
 	if role != clientRoleInteractive {
 		normalizedLoginWays = []string{}
 		defaultProvider = ""
-	} else if !a.config.AutoRegistrationEnabled {
+	} else if a.config.ExternalProvidersDisabled {
 		normalizedLoginWays = []string{"self"}
 		defaultProvider = ""
 	}

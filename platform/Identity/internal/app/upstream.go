@@ -38,7 +38,7 @@ func (a *App) identityProviderForAuthorize(clientID, providerID string) (Identit
 		}
 		return provider, nil
 	}
-	if !a.config.AutoRegistrationEnabled {
+	if a.config.ExternalProvidersDisabled {
 		return IdentityProvider{}, errExternalIdentityProviderLoginDisabled
 	}
 	provider, ok := a.store.IdentityProvider(providerID)
@@ -68,7 +68,7 @@ func (a *App) providerForAuthorizeRequest(authRequest authorizeRequest) (Identit
 	if err != nil {
 		return IdentityProvider{}, false, errors.New("identity providers unavailable")
 	}
-	if client.DefaultIdentityProvider != "" && (a.config.AutoRegistrationEnabled || client.DefaultIdentityProvider == "self") {
+	if client.DefaultIdentityProvider != "" && (!a.config.ExternalProvidersDisabled || client.DefaultIdentityProvider == "self") {
 		provider, err := a.identityProviderForAuthorize(client.ID, client.DefaultIdentityProvider)
 		if err != nil {
 			return IdentityProvider{}, false, errors.New("default identity provider is unavailable: " + err.Error())
@@ -161,7 +161,7 @@ func (a *App) handleUpstreamProviderCallback(w http.ResponseWriter, r *http.Requ
 		redirectOAuthError(w, r, authState.AuthRequest, "invalid_request", "upstream provider mismatch")
 		return
 	}
-	if !a.config.AutoRegistrationEnabled {
+	if a.config.ExternalProvidersDisabled {
 		redirectOAuthError(w, r, authState.AuthRequest, "access_denied", errExternalIdentityProviderLoginDisabled.Error())
 		return
 	}
@@ -188,90 +188,7 @@ func (a *App) handleUpstreamProviderCallback(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	now := time.Now()
-	user, err := a.store.FindOrCreateUserByExternalIdentity(provider, claims, now, a.config.AutoRegistrationEnabled)
-	if err != nil {
-		if errors.Is(err, ErrUserNotRegistered) {
-			redirectOAuthError(w, r, authState.AuthRequest, "access_denied", err.Error())
-			return
-		}
-		redirectOAuthError(w, r, authState.AuthRequest, "server_error", err.Error())
-		return
-	}
-	if user.Disabled {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authState.AuthRequest.ClientID,
-			IdentityProvider: provider.ID,
-			Identifier:       upstreamLoginIdentifier(claims),
-			IPAddress:        a.requestIP(r),
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "user_disabled",
-			CreatedAt:        now,
-		})
-		redirectOAuthError(w, r, authState.AuthRequest, "access_denied", "user not found or disabled")
-		return
-	}
-	if err := validateOIDCClaimsForUser(user, authState.AuthRequest.Claims); err != nil {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authState.AuthRequest.ClientID,
-			IdentityProvider: provider.ID,
-			Identifier:       upstreamLoginIdentifier(claims),
-			IPAddress:        a.requestIP(r),
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "claims_not_satisfied",
-			CreatedAt:        now,
-		})
-		redirectOAuthError(w, r, authState.AuthRequest, "invalid_request", err.Error())
-		return
-	}
-
-	authCode := AuthCode{
-		Code:                randomToken(32),
-		ClientID:            authState.AuthRequest.ClientID,
-		RedirectURI:         authState.AuthRequest.RedirectURI,
-		Scope:               authState.AuthRequest.Scope,
-		Audience:            authState.AuthRequest.Audience,
-		Nonce:               authState.AuthRequest.Nonce,
-		CodeChallenge:       authState.AuthRequest.CodeChallenge,
-		CodeChallengeMethod: authState.AuthRequest.CodeChallengeMethod,
-		IdentityProvider:    authState.AuthRequest.IdentityProvider,
-		AMR:                 []string{"federated"},
-		ACR:                 "urn:identity:acr:federated",
-		Claims:              authState.AuthRequest.Claims,
-		UserID:              user.ID,
-		AuthTime:            now,
-		ExpiresAt:           now.Add(a.config.AuthCodeTTL),
-	}
-	authCode.BrowserSessionID, err = a.beginSSOSession(w, r, user, provider.ID, authCode.AMR, authCode.ACR, authCode.AuthTime)
-	if err != nil {
-		redirectOAuthError(w, r, authState.AuthRequest, "temporarily_unavailable", "could not establish browser session")
-		return
-	}
-	if err := a.store.SaveAuthCode(authCode); err != nil {
-		redirectOAuthError(w, r, authState.AuthRequest, "temporarily_unavailable", "could not establish browser session")
-		return
-	}
-	a.recordLoginEvent(LoginEvent{
-		UserID:           user.ID,
-		ClientID:         authState.AuthRequest.ClientID,
-		IdentityProvider: provider.ID,
-		Identifier:       upstreamLoginIdentifier(claims),
-		IPAddress:        a.requestIP(r),
-		UserAgent:        requestUserAgent(r),
-		Success:          true,
-		CreatedAt:        now,
-	})
-
-	values := url.Values{}
-	values.Set("code", authCode.Code)
-	if authState.AuthRequest.State != "" {
-		values.Set("state", authState.AuthRequest.State)
-	}
-	sendAuthorizeResponse(w, r, authState.AuthRequest, values)
+	a.completeUpstreamLogin(w, r, provider, claims, authState)
 }
 
 type upstreamIDTokenLoginPayload struct {
@@ -292,12 +209,13 @@ type upstreamIDTokenLoginPayload struct {
 
 type upstreamIDTokenCompletionPayload struct {
 	TransactionID string `json:"transaction_id"`
+	InviteCode    string `json:"invite_code"`
 	IDToken       string `json:"id_token"`
 }
 
 func (a *App) handleCreateUpstreamIDTokenTransaction(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider_id")
-	if !a.config.AutoRegistrationEnabled {
+	if a.config.ExternalProvidersDisabled {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", errExternalIdentityProviderLoginDisabled.Error())
 		return
 	}
@@ -356,7 +274,7 @@ func (a *App) handleCreateUpstreamIDTokenTransaction(w http.ResponseWriter, r *h
 
 func (a *App) handleUpstreamIDTokenLogin(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("provider_id")
-	if !a.config.AutoRegistrationEnabled {
+	if a.config.ExternalProvidersDisabled {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", errExternalIdentityProviderLoginDisabled.Error())
 		return
 	}
@@ -406,90 +324,7 @@ func (a *App) handleUpstreamIDTokenLogin(w http.ResponseWriter, r *http.Request)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", err.Error())
 		return
 	}
-	user, err := a.store.FindOrCreateUserByExternalIdentity(provider, claims, now, a.config.AutoRegistrationEnabled)
-	if err != nil {
-		a.recordLoginEvent(LoginEvent{
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: provider.ID,
-			Identifier:       upstreamLoginIdentifier(claims),
-			IPAddress:        a.requestIP(r),
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    externalLoginFailureReason(err),
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", err.Error())
-		return
-	}
-	if user.Disabled {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: provider.ID,
-			Identifier:       upstreamLoginIdentifier(claims),
-			IPAddress:        a.requestIP(r),
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "user_disabled",
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user not found or disabled")
-		return
-	}
-	if err := validateOIDCClaimsForUser(user, authRequest.Claims); err != nil {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: provider.ID,
-			Identifier:       upstreamLoginIdentifier(claims),
-			IPAddress:        a.requestIP(r),
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "claims_not_satisfied",
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-
-	authCode := AuthCode{
-		Code:                randomToken(32),
-		ClientID:            authRequest.ClientID,
-		RedirectURI:         authRequest.RedirectURI,
-		Scope:               authRequest.Scope,
-		Audience:            authRequest.Audience,
-		Nonce:               authRequest.Nonce,
-		CodeChallenge:       authRequest.CodeChallenge,
-		CodeChallengeMethod: authRequest.CodeChallengeMethod,
-		IdentityProvider:    authRequest.IdentityProvider,
-		AMR:                 []string{"federated"},
-		ACR:                 "urn:identity:acr:federated",
-		Claims:              authRequest.Claims,
-		UserID:              user.ID,
-		AuthTime:            now,
-		ExpiresAt:           now.Add(a.config.AuthCodeTTL),
-	}
-	if err := a.store.SaveAuthCode(authCode); err != nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not persist authorization code")
-		return
-	}
-	a.recordLoginEvent(LoginEvent{
-		UserID:           user.ID,
-		ClientID:         authRequest.ClientID,
-		IdentityProvider: provider.ID,
-		Identifier:       upstreamLoginIdentifier(claims),
-		IPAddress:        a.requestIP(r),
-		UserAgent:        requestUserAgent(r),
-		Success:          true,
-		CreatedAt:        now,
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"code":         authCode.Code,
-		"state":        authRequest.State,
-		"redirect_uri": authRequest.RedirectURI,
-		"expires_in":   int(a.config.AuthCodeTTL.Seconds()),
-	})
+	a.completeUpstreamLogin(w, r, provider, claims, authState)
 }
 
 func parseUpstreamIDTokenCompletionRequest(w http.ResponseWriter, r *http.Request) (upstreamIDTokenCompletionPayload, error) {
@@ -622,18 +457,4 @@ func providerClientSecret(provider IdentityProvider, now time.Time) (string, err
 
 func (a *App) upstreamCallbackURL(providerID string) string {
 	return a.config.Issuer + "/oauth2/providers/" + url.PathEscape(providerID) + "/callback"
-}
-
-func upstreamLoginIdentifier(claims map[string]any) string {
-	if sub, ok := stringClaim(claims, "sub"); ok {
-		return sub
-	}
-	return ""
-}
-
-func externalLoginFailureReason(err error) string {
-	if errors.Is(err, ErrUserNotRegistered) {
-		return "user_not_registered"
-	}
-	return "user_upsert_failed"
 }

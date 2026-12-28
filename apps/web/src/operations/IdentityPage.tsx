@@ -1,6 +1,6 @@
 import {useOperationsExtensions, type HostExtensions, type OperationsPanel} from "../components/HostExtensions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Puzzle, Users, Sun, Moon } from "lucide-react";
+import { Bell, Puzzle, Ticket, Users, Sun, Moon } from "lucide-react";
 import { AppIcon } from "../components/AppIcon";
 import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
@@ -8,12 +8,14 @@ import { useLanguagePreference, useThemePreference } from "../preferences";
 import { AccountError, authorizeOperations, t, type AccountClient, type VerificationReceipt } from "./api";
 import { Button, Field } from "./ui";
 import { UsersPanel } from "./UsersPanel";
+import { RegistrationPanel } from "./RegistrationPanel";
 import { PushPanel } from "./PushPanel";
 import { SkiffRecommendedSkillsPanel } from "./SkiffRecommendedSkillsPanel";
 import "./operations.css";
 
 const builtins = [
   {id: "users-panel", label: t("用户管理", "Users"), icon: Users, Panel: UsersPanel},
+  {id: "registration-panel", label: t("注册策略与邀请码", "Registration & invites"), icon: Ticket, Panel: RegistrationPanel},
   {id: "skiff-skills-panel", label: t("推荐技能", "Recommended skills"), icon: Puzzle, Panel: SkiffRecommendedSkillsPanel},
   {id: "push-panel", label: t("消息推送", "Push notifications"), icon: Bell, Panel: PushPanel},
 ];

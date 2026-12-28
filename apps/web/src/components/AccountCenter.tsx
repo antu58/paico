@@ -1,4 +1,6 @@
+import { useCooldown } from "./useCooldown";
 import {HostExtension, type HostExtensions} from "./HostExtensions";
+import { PersonalInvite } from "./PersonalInvite";
 import { useCopyText } from "./useCopyText";
 import { useToast } from "./Toast";
 import { recoverRead } from "../api/recoverRead";
@@ -32,12 +34,6 @@ function message(error:unknown,t:T) {
   if(e?.code==="reauthentication_unavailable")return t("没有已验证的联系方式，请先验证联系方式。","Verify a contact before continuing.");
   if(e?.status===403)return t("暂时无法访问账号中心，请检查账号权限。","Account access is unavailable. Check your account permissions.");
   return t("操作未完成，请检查输入或稍后重试。","Unable to complete the request. Check your input or try again.");
-}
-function useCooldown() {
-  const [until,setUntil]=useState(0),[now,setNow]=useState(Date.now());
-  const remaining=Math.max(0,Math.ceil((until-now)/1000));
-  useEffect(()=>{if(!remaining)return;const timer=setTimeout(()=>setNow(Date.now()),1000);return()=>clearTimeout(timer);},[remaining,now]);
-  return [remaining,(seconds=60)=>{setNow(Date.now());setUntil(Date.now()+seconds*1000);}] as const;
 }
 function useAction(t:T, notify?: (text:string) => void) {
   const lock=useRef(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -121,6 +117,7 @@ export function AccountCenter({hostSlots,account,lang,preview,close,signOut,dele
             </div>;
           })}
         </div>
+        {!preview && <PersonalInvite key={profile.id} request={request} lang={lang}/>}
         {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
       </> : !error && <p className="muted">{t("加载中…","Loading…")}</p>}
       {hostSlots && <HostExtension extensions={hostSlots} slot="account.extensions" lang={lang}/>}

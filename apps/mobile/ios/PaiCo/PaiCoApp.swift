@@ -246,7 +246,9 @@ struct PaiCoApp: App {
                 Task { await state.syncSystemTimeZone() }
             }
             .onOpenURL { url in
-                notifications.receiveLink(url.absoluteString)
+                if !state.acceptInvite(url), url.scheme == "skiff", url.query == nil, url.fragment == nil {
+                    notifications.receiveLink(url.absoluteString)
+                }
             }
             .observingApp(state, phase: phase)
             .task(id: phase) {
@@ -360,6 +362,7 @@ struct LoginView: View {
     @State private var resendAt = Date.distantPast
     @State private var verifyAt = Date.distantPast
     @State private var invalidPhone = false
+    @State private var providers: [AuthService.Provider]?
     private enum Field { case email, code }
     @FocusState private var focused: Field?
     private var email: String { address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -421,69 +424,16 @@ struct LoginView: View {
 
                             VStack(alignment: .leading, spacing: compactPhoneForm ? 12 : 18) {
                                 if state.appUpdate != nil { UpdateCard() }
-                                signInAddress
-
-                                VStack(alignment: .leading, spacing: 7) {
-                                    SkiffFieldLabel(p.text("验证码", "Verification code"))
-                                    HStack(spacing: 8) {
-                                        SkiffInputFrame(focused: focused == .code, minHeight: 44, fill: SkiffTheme.input) {
-                                            TextField(p.text("六位验证码", "Six-digit code"), text: $code,
-                                                      prompt: Text(p.text("六位验证码", "Six-digit code")).foregroundStyle(SkiffTheme.weak))
-                                                .font(.callout)
-                                                .monospacedDigit()
-                                                .foregroundStyle(SkiffTheme.ink)
-                                                .textFieldStyle(.plain)
-                                                .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
-                                                .textContentType(.oneTimeCode)
-                                                .onChange(of: code) { _, value in
-                                                    code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                                                }
-                                                .focused($focused, equals: .code)
-                                                .submitLabel(.done)
-                                                .onSubmit { focused = nil }
-                                                .disabled(state.busy || !codeReady)
-                                                .accessibilityIdentifier("skiff-login-code")
-                                        }
-
-                                        CodeCountdown(deadline: resendAt) { remaining in
-                                            Button {
-                                                Task { await sendCode() }
-                                            } label: {
-                                                Text(remaining == 0
-                                                     ? p.text("发送验证码", "Send code")
-                                                     : p.text("\(remaining) 秒后重发", "Resend in \(remaining)s"))
-                                                    .lineLimit(1)
-                                            }
-                                            .buttonStyle(SkiffSecondaryButtonStyle(compact: false))
-                                            .fixedSize(horizontal: true, vertical: false)
-                                            .disabled(state.busy || remaining > 0 || (phoneMode ? phone.isEmpty : !emailValid))
-                                            .accessibilityIdentifier("skiff-login-send-code")
-                                        }
-                                    }
+                                if providers?.contains(where: { $0.type == "self" }) != false {
+                                    localLogin
                                 }
-
-                                if codeReady && state.error == nil {
-                                    Text(phoneMode
-                                         ? p.text("若该手机号已开通账号，请查收短信验证码。", "If this number has an active account, check your text messages for a code.")
-                                         : p.text("若该邮箱已开通账号，验证码将发送至邮箱，请查收。",
-                                                  "If this email has an active account, a verification code has been sent."))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(SkiffTheme.success)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                if providers?.isEmpty == true {
+                                    Text(p.text("当前无法登录，请联系管理员。", "Sign-in is unavailable. Contact your administrator."))
+                                        .font(.callout).foregroundStyle(SkiffTheme.muted)
                                 }
-
-                                CodeCountdown(deadline: verifyAt) { remaining in
-                                    SkiffPrimaryButton(
-                                        title: remaining > 0 ? p.text("\(remaining) 秒后重试", "Retry in \(remaining)s") : p.text("登录", "Sign in"),
-                                        busy: state.busy,
-                                        fullWidth: true
-                                    ) {
-                                        Task { await signIn() }
-                                    }
-                                    .disabled(state.busy || !codeReady || code.count != 6 || remaining > 0)
-                                    .accessibilityIdentifier("skiff-login-submit")
+                                ForEach(providers ?? [], id: \.provider_id) { provider in
+                                    if provider.type != "self" { ProviderLoginButton(provider: provider) }
                                 }
-                                .padding(.top, 2)
                             }
                         }
                         .padding(compactPhoneForm ? 16 : (wide ? 32 : 8))
@@ -510,6 +460,81 @@ struct LoginView: View {
         .foregroundStyle(SkiffTheme.ink)
         .onChange(of: identifier) { _, _ in code = ""; invalidPhone = false }
         .onChange(of: phone) { _, _ in invalidPhone = false }
+        .task {
+            guard !state.storage.isIsolated || ProcessInfo.processInfo.arguments.contains("--host-v1") else { return }
+            providers = try? await state.auth.loginOptions()
+        }
+        .onChange(of: state.challengeIdentifier) { _, challenge in
+            if challenge.isEmpty { code = ""; focused = nil }
+        }
+        .sheet(item: $state.registration) { form in
+            InviteRegistrationSheet(form: form)
+        }
+    }
+
+    @ViewBuilder private var localLogin: some View {
+        signInAddress
+
+        VStack(alignment: .leading, spacing: 7) {
+            SkiffFieldLabel(p.text("验证码", "Verification code"))
+            HStack(spacing: 8) {
+                SkiffInputFrame(focused: focused == .code, minHeight: 44, fill: SkiffTheme.input) {
+                    TextField(p.text("六位验证码", "Six-digit code"), text: $code,
+                              prompt: Text(p.text("六位验证码", "Six-digit code")).foregroundStyle(SkiffTheme.weak))
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(SkiffTheme.ink)
+                        .textFieldStyle(.plain)
+                        .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
+                        .textContentType(.oneTimeCode)
+                        .onChange(of: code) { _, value in
+                            code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                        }
+                        .focused($focused, equals: .code)
+                        .submitLabel(.done)
+                        .onSubmit { focused = nil }
+                        .disabled(state.busy || !codeReady)
+                        .accessibilityIdentifier("skiff-login-code")
+                }
+
+                CodeCountdown(deadline: resendAt) { remaining in
+                    Button {
+                        Task { await sendCode() }
+                    } label: {
+                        Text(remaining == 0
+                             ? p.text("发送验证码", "Send code")
+                             : p.text("\(remaining) 秒后重发", "Resend in \(remaining)s"))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(SkiffSecondaryButtonStyle(compact: false))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(state.busy || remaining > 0 || (phoneMode ? phone.isEmpty : !emailValid))
+                    .accessibilityIdentifier("skiff-login-send-code")
+                }
+            }
+        }
+
+        if codeReady && state.error == nil {
+            Text(phoneMode
+                 ? p.text("请留意短信中的验证码。", "Check your text messages for a verification code.")
+                 : p.text("请留意邮箱中的验证码。", "Check your email for a verification code."))
+                .font(.system(size: 13))
+                .foregroundStyle(SkiffTheme.success)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        CodeCountdown(deadline: verifyAt) { remaining in
+            SkiffPrimaryButton(
+                title: remaining > 0 ? p.text("\(remaining) 秒后重试", "Retry in \(remaining)s") : p.text("登录", "Sign in"),
+                busy: state.busy,
+                fullWidth: true
+            ) {
+                Task { await signIn() }
+            }
+            .disabled(state.busy || !codeReady || code.count != 6 || remaining > 0)
+            .accessibilityIdentifier("skiff-login-submit")
+        }
+        .padding(.top, 2)
     }
 
     private var signInBrand: some View {

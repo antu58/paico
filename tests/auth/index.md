@@ -46,3 +46,11 @@
 Web 与 Electron 共用界面。运行 `npm --prefix apps/web test -- seats.test.ts SeatGate.test.tsx`。本地执行 `npm --prefix apps/web run build`，按需安装桌面端锁定依赖。定点执行 `SKIFF_QA_CASE=chrome-390-busy python3 tests/run.py tests/auth/ui/seat-login.audit.cjs`。短屏末行选 `chrome-320-end`，桌面忙机选 `electron-1120-busy`，由脚本隔离合成登录与席位事件。原生及候选包另按分端清单和共通清单验证。
 
 Apple 端选择 `PaiCoTests/SeatAdmissionTests`、`PaiCoTests/SeatLoginTests`（含 `testScreens`）。Android 选择 `com.paico.mobile.SeatLoginTest`、`com.paico.mobile.SeatLoginUiTest`，设备测试仅使用隔离安装与独立数据。
+
+## 注册与邀请
+
+在独立数据库及缓存上从 `platform/Identity` 执行 `go test -race -count=1 ./...`，从根执行 `go test -race -count=1 ./server -run '^Test(IdentityRegistrationBoundary|AdminAuthIdentityScopes|RejectUntrustedGateway)$'`。Web 与桌面共用 `npm --prefix apps/web test -- auth.test.ts serviceWorker.test.ts LoginScreen.test.tsx AccountCenter.test.tsx`。管理员发码和作废见[运营清单](../operations/checklist.md)。
+
+Apple 原生选 `PaiCoTests/InviteRegistrationTests`，Android JVM 选 `com.paico.mobile.InviteRegistrationTest`，设备定点选 `InviteRegistrationUiTest#login` 或 `InviteRegistrationUiTest#account`。部署路由选 `python3 -B -m unittest discover -s deploy -p 'test_contract_checks.py' -k RegistrationGateway`。桌面代理选 `npm --prefix apps/desktop run build && node --test apps/desktop/test/page-server.test.cjs`。
+
+真实联调只用本机一次性环境。先导出 `PAICO_E2E_ISOLATED=1`、`SKIFF_QA_URL`（网关）、`SKIFF_QA_MAIL_URL`（Mailpit），两个地址仅允许本机回环 `http://127.0.0.1:端口`。若本地网关使用 HTTPS，地址仍须为 `127.0.0.1`，并将 `NODE_EXTRA_CA_CERTS` 指向本次测试自签证书的 PEM 公钥文件。运行 `go test -race -count=1 tests/auth/api/invite_gateway_test.go` 检查放行、CORS、限流与 404。构建 Web 和桌面后，定点运行 `SKIFF_QA_CASE=chrome-light python3 tests/run.py tests/auth/ui/invite-registration.audit.cjs`。其余可选 `chrome-dark`、`electron-light`、`electron-dark`。该脚本用本地引导管理员邮箱，会切换注册策略、创建用户、领码和作废，禁止连接共享环境。每例独立初始化测试数据，避免触发管理员发信冷却。

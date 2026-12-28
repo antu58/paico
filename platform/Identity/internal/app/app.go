@@ -109,6 +109,8 @@ func (a *App) mountAuthorizationServerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/sessions/{family_id}", a.handleRevokeSession)
 	mux.HandleFunc("GET /api/login-history", a.handleListLoginHistory)
 	mux.HandleFunc("GET /api/me", a.handleGetMe)
+	mux.HandleFunc("GET /api/me/invite-code", a.handleMyInviteCode)
+	mux.HandleFunc("POST /api/me/invite-code", a.handleMyInviteCode)
 	mux.HandleFunc("PATCH /api/me", a.handleUpdateMe)
 	mux.HandleFunc("POST /api/reauth/verification-codes", a.handleCreateReauthenticationCode)
 	mux.HandleFunc("POST /api/reauth", a.handleReauthenticate)
@@ -134,6 +136,7 @@ func (a *App) mountLoginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /oauth2/providers/{provider_id}/id-token", a.handleUpstreamIDTokenLogin)
 	mux.HandleFunc("POST /login/codes", a.handleCreateVerificationCode)
 	mux.HandleFunc("POST /login", a.handleLogin)
+	mux.HandleFunc("POST /login/activate", a.handleInviteActivation)
 }
 
 func (a *App) mountAdminRoutes(mux *http.ServeMux) {
@@ -167,6 +170,12 @@ func (a *App) mountAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/users/{user_id}/personal-access-tokens", a.handleAdminListUserPersonalAccessTokens)
 	mux.HandleFunc("POST /admin/users/{user_id}/personal-access-tokens", a.handleAdminCreateUserPersonalAccessToken)
 	mux.HandleFunc("DELETE /admin/users/{user_id}/personal-access-tokens/{token_id}", a.handleAdminRevokeUserPersonalAccessToken)
+	mux.HandleFunc("GET /admin/registration-policy", a.handleRegistrationPolicy)
+	mux.HandleFunc("PUT /admin/registration-policy", a.handleUpdateRegistrationPolicy)
+	mux.HandleFunc("GET /admin/invite-codes", a.handleListInviteCodes)
+	mux.HandleFunc("POST /admin/invite-codes", a.handleCreateInviteCode)
+	mux.HandleFunc("GET /admin/invite-codes/{code_id}/uses", a.handleInviteCodeUses)
+	mux.HandleFunc("POST /admin/invite-codes/{code_id}/revoke", a.handleRevokeInviteCode)
 	mux.HandleFunc("GET /admin/audit-logs", a.handleAdminAuditLogs)
 	mux.HandleFunc("GET /admin/identity-providers", a.handleListIdentityProviders)
 	mux.HandleFunc("POST /admin/identity-providers", a.handleCreateIdentityProvider)

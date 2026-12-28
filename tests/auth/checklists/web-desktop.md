@@ -27,3 +27,6 @@
 - [自动] `npm --prefix apps/web test -- src/components/SeatGate.test.tsx` 验证 2、4 台展示当前权益，未挂接订阅仍能选设备和取消，挂接后关闭、确认及迟到回调隔离，20 台直接选择且返回不露升级。
 - [自动] `apps/web/src/components/SeatGate.test.tsx` 验证只按服务端标记和顺序分组，离线设备与 Web 可选，确认返回不退出，忙机须明确等待任务结束，失效的选择不得提交，取消失败只可重试取消。
 - [人工必核] 在隔离 Chrome 和 Electron 核对满额首页、选择、确认和等待的深浅双语、宽窄屏与短屏安全区。检查列表末行可达、底部取消登录按钮全宽可点、选择页无总数、返回恢复滚动与焦点。
+
+- [自动] `auth.test.ts`、`LoginScreen.test.tsx`、`AccountCenter.test.tsx` 验证 202 先停在输入框、片段凭证只进内存、保留原回调和 PKCE、账号名额和复制状态。恶意重启地址不得重定向，邀请信息不写会话令牌或泄露给第三方。
+- [实拍复核] `tests/auth/ui/invite-registration.audit.cjs` 选 `SKIFF_QA_CASE=chrome-light` 或 `electron-dark`。用隔离 Chrome 与 Electron 核对宽窄、深浅的登录、错误态及账号分组，取消不请求激活，成功回到原工作台，桌面链接不使用回环页面地址。

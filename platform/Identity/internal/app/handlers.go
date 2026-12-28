@@ -27,9 +27,16 @@ func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"auto_registration_enabled":            a.config.AutoRegistrationEnabled,
-		"identity_provider_management_enabled": a.config.AutoRegistrationEnabled,
+	w.Header().Set("Cache-Control", "no-store")
+	p, err := a.registrationPolicy(a.store.db)
+	if err != nil {
+		registrationUnavailable(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"registration_mode":                    p.Mode,
+		"auto_registration_enabled":            p.Mode == registrationOpen,
+		"identity_provider_management_enabled": !a.config.ExternalProvidersDisabled,
 	})
 }
 
@@ -181,6 +188,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 	if a.redirectToLoginFrontend(w, r, "login", url.Values{
 		"login_challenge": {loginChallenge},
+		"invite":          {authRequest.Invite},
 		"login_hint":      {authRequest.LoginHint},
 		"restart_url":     {a.authorizeURL(authRequest)},
 	}) {
@@ -261,9 +269,14 @@ func (a *App) handleCreateVerificationCode(w http.ResponseWriter, r *http.Reques
 	if !a.allowRateLimit(w, "verification_code:identifier:"+rateLimitPart(identifier), a.config.VerificationCodeRateLimit) {
 		return
 	}
-	canIssueCode := true
+	policy, err := a.registrationPolicy(a.store.db)
+	if err != nil {
+		registrationUnavailable(w)
+		return
+	}
+	canIssueCode := policy.Mode != registrationAdminOnly
 	var existingUser User
-	if !a.config.AutoRegistrationEnabled || a.config.AppReviewClientID == loginState.AuthRequest.ClientID {
+	if !canIssueCode || a.config.AppReviewClientID == loginState.AuthRequest.ClientID {
 		existingUser, canIssueCode, err = a.store.UserByIdentifier(identifier)
 		if err != nil {
 			writeOAuthError(w, http.StatusServiceUnavailable, "server_error", "login is temporarily unavailable")
@@ -271,7 +284,7 @@ func (a *App) handleCreateVerificationCode(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	reviewLogin := a.config.isAppReviewLogin(loginState.AuthRequest.ClientID, existingUser)
-	canIssueCode = canIssueCode || a.config.AutoRegistrationEnabled
+	canIssueCode = canIssueCode || policy.Mode != registrationAdminOnly
 	if reviewLogin {
 		canIssueCode = !existingUser.Disabled && !existingUser.IsAdmin
 	}
@@ -402,130 +415,21 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !reviewLogin {
-		user, err = a.store.FindOrCreateUserByIdentifier(identifier, now, a.config.AutoRegistrationEnabled)
-	}
-	if err != nil {
-		failureReason := "user_upsert_failed"
-		description := err.Error()
-		if errors.Is(err, ErrUserNotRegistered) {
-			failureReason = "user_not_registered"
-			description = "invalid verification code"
-		}
-		a.recordLoginEvent(LoginEvent{
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: "self",
-			Identifier:       identifier,
-			IPAddress:        ipAddress,
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    failureReason,
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", description)
-		return
-	}
-	if user.Disabled {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: "self",
-			Identifier:       identifier,
-			IPAddress:        ipAddress,
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "user_disabled",
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "user not found or disabled")
-		return
-	}
-	if err := validateOIDCClaimsForUser(user, authRequest.Claims); err != nil {
-		a.recordLoginEvent(LoginEvent{
-			UserID:           user.ID,
-			ClientID:         authRequest.ClientID,
-			IdentityProvider: "self",
-			Identifier:       identifier,
-			IPAddress:        ipAddress,
-			UserAgent:        requestUserAgent(r),
-			Success:          false,
-			FailureReason:    "claims_not_satisfied",
-			CreatedAt:        now,
-		})
-		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
 	loginState, err = a.store.ConsumeLoginRequest(loginChallenge, time.Now())
 	if err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "invalid login challenge")
 		return
 	}
-	authRequest = loginState.AuthRequest
-
-	authCode := AuthCode{
-		Code:                randomToken(32),
-		ClientID:            authRequest.ClientID,
-		RedirectURI:         authRequest.RedirectURI,
-		Scope:               authRequest.Scope,
-		Audience:            authRequest.Audience,
-		Nonce:               authRequest.Nonce,
-		CodeChallenge:       authRequest.CodeChallenge,
-		CodeChallengeMethod: authRequest.CodeChallengeMethod,
-		IdentityProvider:    authRequest.IdentityProvider,
-		AMR:                 []string{"otp"},
-		ACR:                 "urn:identity:acr:otp",
-		Claims:              authRequest.Claims,
-		UserID:              user.ID,
-		AuthTime:            now,
-		ExpiresAt:           now.Add(a.config.AuthCodeTTL),
-	}
+	login := verifiedLogin{verifiedIdentity: verifiedIdentity{Identifier: identifier}, Request: loginState.AuthRequest, AuthTime: now}
 	if reviewLogin {
-		authCode.AMR = []string{"pwd"}
-		authCode.ACR = appReviewLoginACR
-	} else {
-		authCode.BrowserSessionID, err = a.beginSSOSession(w, r, user, "self", authCode.AMR, authCode.ACR, authCode.AuthTime)
-		if err != nil {
-			writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not establish browser session")
+		if err := validateOIDCClaimsForUser(user, login.Request.Claims); err != nil {
+			a.loginFailure(w, r, login, user, jsonResponse, err)
 			return
 		}
-	}
-	if err := a.store.SaveAuthCode(authCode); err != nil {
-		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not establish browser session")
+		a.issueLogin(w, r, login, user, jsonResponse, true)
 		return
 	}
-	a.recordLoginEvent(LoginEvent{
-		UserID:           user.ID,
-		ClientID:         authRequest.ClientID,
-		IdentityProvider: "self",
-		Identifier:       identifier,
-		IPAddress:        ipAddress,
-		UserAgent:        requestUserAgent(r),
-		Success:          true,
-		CreatedAt:        now,
-	})
-	if err := a.store.ResetRateLimit("login:identifier:" + rateLimitPart(identifier)); err != nil {
-		log.Printf("reset login rate limit failed: %v", err)
-	}
-
-	values := url.Values{}
-	values.Set("code", authCode.Code)
-	if authRequest.State != "" {
-		values.Set("state", authRequest.State)
-	}
-	if jsonResponse {
-		responseParameters := map[string]string{"code": authCode.Code}
-		if authRequest.State != "" {
-			responseParameters["state"] = authRequest.State
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"redirect_uri":        authRequest.RedirectURI,
-			"response_mode":       authRequest.ResponseMode,
-			"response_parameters": responseParameters,
-			"expires_in":          int(a.config.AuthCodeTTL.Seconds()),
-		})
-		return
-	}
-	sendAuthorizeResponse(w, r, authRequest, values)
+	a.completeVerifiedLogin(w, r, login, jsonResponse, nil)
 }
 
 func (a *App) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -643,6 +547,7 @@ type authorizeRequest struct {
 	CodeChallengeMethod       string
 	Prompt                    []string
 	LoginHint                 string
+	Invite                    string `json:",omitempty"`
 	MaxAge                    *int
 	ResponseMode              string
 	Claims                    OIDCClaimsRequest
@@ -652,6 +557,7 @@ type loginRequestPayload struct {
 	LoginChallenge   string `json:"login_challenge"`
 	Identifier       string `json:"identifier"`
 	VerificationCode string `json:"verification_code"`
+	InviteCode       string `json:"invite_code"`
 }
 
 type verificationCodeRequestPayload struct {
@@ -774,7 +680,20 @@ func (a *App) redirectToLoginFrontend(w http.ResponseWriter, r *http.Request, mo
 		return true
 	}
 	query := frontendURL.Query()
+	fragment := url.Values{}
+	if hint := normalizeInviteCode(values.Get("invite")); hint != "" {
+		fragment.Set("invite", hint)
+	}
+	if mode == "invite" {
+		fragment.Set("pending_invite_ticket", values.Get("pending_invite_ticket"))
+	}
+	if len(fragment) != 0 {
+		frontendURL.Fragment = fragment.Encode()
+	}
 	for key, items := range values {
+		if key == "invite" || key == "pending_invite_ticket" {
+			continue
+		}
 		query.Del(key)
 		for _, item := range items {
 			if strings.TrimSpace(item) != "" {
@@ -858,6 +777,7 @@ func (a *App) parseAuthorizeRequest(values url.Values) (authorizeRequest, error)
 		CodeChallengeMethod:       strings.TrimSpace(values.Get("code_challenge_method")),
 		Prompt:                    prompt,
 		LoginHint:                 strings.TrimSpace(values.Get("login_hint")),
+		Invite:                    normalizeInviteCode(values.Get("invite")),
 		MaxAge:                    maxAge,
 		ResponseMode:              responseMode,
 		Claims:                    claims,

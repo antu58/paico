@@ -76,6 +76,7 @@ self.addEventListener("fetch", (event) => {
     !url.pathname.startsWith(scope) ||
     (path && !jelly && !/^(?:assets\/|flat-avatars\/|soft-avatars\/|(?:theme-init\.js|manifest\.webmanifest|(?:icon|favicon|apple-touch-icon)[a-z0-9-]*\.(?:svg|png|ico))$)/.test(path)) ||
     url.searchParams.has("code") || url.searchParams.has("error") ||
+    url.searchParams.has("invite") || url.searchParams.has("pending_invite_ticket") ||
     !jelly && !["script", "style", "image", "font", "document", "manifest"].includes(
       request.destination,
     )

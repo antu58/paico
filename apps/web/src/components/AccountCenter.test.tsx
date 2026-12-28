@@ -54,7 +54,8 @@ describe("embedded account center",()=>{
     await click("Unlink");
     expect(top().textContent).toContain("Unlink Phone");
     expect(top().textContent).toContain(profile.phone);
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledWith("/api/me/invite-code", "GET");
   });
   it("replays a PAT creation after 428 and reveals the token only once",async()=>{
     let recent=false,tokens:PersonalToken[]=[];
@@ -215,4 +216,44 @@ it.each([true, false])("shows the new operations link only for an Identity admin
     expect(new URL(entry!.href).pathname).toBe("/operations/");
     expect(entry?.rel).toBe("noopener noreferrer");
   } else expect(entry).toBeNull();
+});
+
+describe("personal invitations", () => {
+  const renderInvites = async (invite: object) => {
+    const request = vi.fn(async (path: string, method = "GET") => {
+      if (path === "/api/me") return profile;
+      if (path === "/api/me/personal-access-tokens") return {personal_access_tokens:[]};
+      if (path.startsWith("/api/me/invite-code")) return method === "POST" ? {
+        ...invite, invite_code:{active:true,status:"active",code:"ABC23456",effective_max_uses:3}
+      } : invite;
+      throw new Error("Unexpected endpoint");
+    });
+    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="zh" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+    return request;
+  };
+  it("hides when disabled and no history exists",async()=>{
+    await renderInvites({enabled:false,registration_mode:"open",user_invite_quota:0,invite_code:null,uses:[]});
+    expect(top().textContent).not.toContain("我的邀请码");
+  });
+  it("claims only on request and copies the code and gateway link",async()=>{
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator",{clipboard:{writeText}});
+    const request = await renderInvites({enabled:true,registration_mode:"invite_only",user_invite_quota:3,invite_code:null,used_count:0,uses:[],total:0});
+    expect(request.mock.calls.some(([,method])=>method==="POST")).toBe(false);
+    await click("领取邀请码");
+    expect(request.mock.calls.filter(([,method])=>method==="POST")).toHaveLength(1);
+    await click("复制邀请码");
+    await click("复制邀请链接");
+    expect(writeText.mock.calls[0][0]).toBe("ABC23456");
+    expect(new URL(writeText.mock.calls[1][0]).searchParams.get("invite")).toBe("ABC23456");
+  });
+  it.each(["revoked","exhausted","disabled"])("keeps %s history read-only even if a stale code was returned",async status=>{
+    await renderInvites({enabled:status!=="disabled",registration_mode:"invite_only",user_invite_quota:status==="disabled"?0:1,
+      invite_code:{active:false,status,code:"STALE234",effective_max_uses:status==="disabled"?0:1},used_count:2,
+      uses:[{invited_user_id:"invited-user",used_at:"2026-01-01T00:00:00Z"}],total:1});
+    expect(top().textContent).toContain("我的邀请码");
+    expect(top().textContent).toContain("invited-user");
+    if (status==="disabled") expect(top().textContent).toContain("已邀请 2 人");
+    expect(top().textContent).not.toMatch(/STALE234|复制邀请|领取邀请码/);
+  });
 });

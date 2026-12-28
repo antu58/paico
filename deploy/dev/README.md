@@ -74,7 +74,9 @@ docker compose -p skiff-dev -f deploy/dev/docker-compose.yml --env-file "$HOME/s
 
 边缘 Nginx 只读挂载 [404 页面](../../apps/web/public/404.html)，与 Web 构建产物共用同一文件。浏览器缺页和未获准的后台请求都返回相同的 404 正文和 `Cache-Control: no-store`，API 客户端保留网关的错误响应。
 
-边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 `identity-provider:18082/internal/admin-session` 做只读探测。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载此接口。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。`POST /login`、`/login/codes` 和协议路径继续走 Gateway。
+边缘 Nginx 在任何跳转或静态响应前对 `/operations`、历史 `/skiff/operations` 及其子路径执行 `auth_request /_internal/ops-auth`，直连 `identity-provider:18082/internal/admin-session` 做只读探测。`IDENTITY_INTERNAL_ADDR=:18082` 只在 Compose 后端网络侦听，不映射到宿主机，不注册 Gateway 路由；发行方监听 `:18081` 不挂载此接口。只允许启用的管理员；访客、普通和禁用账号直接收到 HTTP 404。`POST /login`、`/login/codes`、`/login/activate` 和协议路径继续走 Gateway。
+
+升级注册功能时，先对 **Identity 独立数据库**执行 `identity-migrate up`，确认版本为 `000013` 且没有未完成的迁移，再启动新 Identity 与客户端。无需修改派派协作业务库。首次初始化沿用 `IDENTITY_AUTO_REGISTRATION_ENABLED`，默认关闭，之后以管理员在 `/operations/#registration-panel` 保存的策略为准。邀请码模式下普通用户邀请名额默认是 0，仅管理员可发码。重新生成并应用 Identity 的公共客户端配置后，`skiff-client` 可使用管理员已启用的 Google 和 Apple，未配置提供商时仍只显示本地登录，`skiff-local-cli` 只允许本地登录。邀请链接使用站点根目录加 `?invite=`，不要把完整链接、验证码或登录凭证写入日志。
 
 共享域名可设 `VITE_BASE_PATH=/skiff/` 构建 Web。需同步调整边缘路径与静态挂载（转发到根路径静态服务时去掉前缀）、账号跳转、Web 回调 `/skiff/callback` 和运维回调 `/skiff/operations/` 的登记，并在新前缀及兼容入口保留相同的访问检查。
 

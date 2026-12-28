@@ -4,6 +4,9 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonElement
@@ -91,7 +94,7 @@ data class LoginChallenge(val identifier: String, val verifier: String, val stat
         "state" to state, "nonce" to nonce, "code_challenge" to pkceChallenge(verifier), "code_challenge_method" to "S256"
     )
     fun authorizationCode(reply: JsonObject, gateway: Gateway): String {
-        val params = reply.getAsJsonObject("response_parameters") ?: throw AuthFailure()
+        val params = reply.obj("response_parameters") ?: reply
         if (reply.str("redirect_uri") != gateway.redirect || params.str("state") != state) throw AuthFailure()
         return params.str("code").takeIf { it.isNotBlank() } ?: throw AuthFailure()
     }
@@ -248,6 +251,9 @@ class HttpTransport(private val gateway: Gateway) : Transport {
             }.method(method, payload).build()
             val toolRequest = path.matches(Regex("/api/v1/nodes/[^/]+/tools(?:/.*)?"))
             val client = when {
+                method == "POST" && (path == "/login" || path == "/login/activate" ||
+                    path.substringBefore('?') == "/identity-api/api/me/invite-code" ||
+                    path.startsWith("/oauth2/providers/")) -> noReplayHttp
                 nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
                     method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
@@ -363,7 +369,11 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private val attachmentHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
     private val mutex = Mutex()
-    private var challenge: LoginChallenge? = null
+    private var challenge by mutableStateOf<LoginChallenge?>(null)
+    internal val challengeIdentifier get() = challenge?.identifier.orEmpty()
+    private class Invite(val pending: LoginChallenge, val ticket: String, val expiresAt: Long)
+    private var invite by mutableStateOf<Invite?>(null)
+    internal val inviteExpiresAt get() = invite?.expiresAt
     private var session: TokenSession? = null
     @Volatile internal var ownerGeneration = 0L
         private set
@@ -376,20 +386,99 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         put("Content-Type", "application/json")
         put("Origin", gateway.canonical)
     }
-    suspend fun sendCode(identifier: String) = mutex.withLock {
+    internal fun cancelLogin() {
         challenge = null
+        invite = null
+    }
+    internal suspend fun loginOptions(): List<LoginProvider> {
+        val params = mapOf("client_id" to gateway.clientId, "redirect_uri" to gateway.redirect, "scope" to "openid profile skiff.access")
+        val value = http.send("/oauth2/login-options?" + form(params), "GET", null, emptyMap()).value.asJsonObject
+        return value.rows("login_options").mapNotNull {
+            val id = it.str("provider_id")
+            val type = it.str("type")
+            if (id.matches(loginProviderId) && type in setOf("self", "google", "apple")) LoginProvider(id, type) else null
+        }
+    }
+    internal suspend fun browserLoginUrl(provider: String, prefill: String): String = mutex.withLock {
+        require(provider.matches(loginProviderId))
+        cancelLogin()
+        val pending = LoginChallenge.create("").let { it.copy(state = "paico-android." + it.state) }
+        challenge = pending
+        // Build a same-origin URL locally. Never open an arbitrary URL from login options.
+        val params = pending.parameters(gateway).toMutableMap()
+        params["identity_provider"] = provider
+        if (prefill.isNotBlank()) params["invite"] = normalizeInvite(prefill)
+        gateway.canonical + "/oauth2/authorize?" + form(params)
+    }
+    internal fun awaitsBrowserState(state: String) = challenge?.let { it.id.isEmpty() && it.state == state } == true
+    internal suspend fun finishBrowserLogin(link: LoginLink): TokenSession? = mutex.withLock {
+        val pending = challenge?.takeIf { awaitsBrowserState(link.state) } ?: return@withLock null
+        challenge = null
+        if (link.code.isBlank()) return@withLock null
+        exchange(pending, link.code)
+    }
+    internal suspend fun loginWithIdToken(provider: String, credential: suspend (String) -> String): TokenSession? = mutex.withLock {
+        require(provider.matches(loginProviderId))
+        cancelLogin()
+        val pending = LoginChallenge.create("")
+        val path = "/oauth2/providers/$provider/id-token"
+        // The form endpoint accepts the original resource as well as the PKCE parameters.
+        val transaction = http.send("$path/transactions", "POST", form(pending.parameters(gateway)),
+            mapOf("Content-Type" to "application/x-www-form-urlencoded")).also {
+                if (it.status != 201) throw AuthFailure()
+            }.value.asJsonObject
+        val id = transaction.str("transaction_id").ifBlank { throw AuthFailure() }
+        val nonce = transaction.str("nonce").ifBlank { throw AuthFailure() }
+        val input = json("transaction_id" to id, "id_token" to credential(nonce).ifBlank { throw AuthFailure() })
+        verifiedLogin(pending, http.send(path, "POST", input.toString(), headers()))
+    }
+    suspend fun sendCode(identifier: String) = mutex.withLock {
+        cancelLogin()
         val pending = LoginChallenge.create(identifier)
-        val auth = http.send("/oauth2/authorize?" + form(pending.parameters(gateway)), "GET", null, emptyMap())
+        val params = pending.parameters(gateway) + ("identity_provider" to "self")
+        val auth = http.send("/oauth2/authorize?" + form(params), "GET", null, emptyMap())
         val id = auth.value.asJsonObject.str("login_challenge").takeIf { it.isNotBlank() } ?: throw AuthFailure()
         http.send("/login/codes", "POST", json("identifier" to pending.identifier, "login_challenge" to id).toString(), headers())
         challenge = pending.copy(id = id)
     }
-    suspend fun login(identifier: String, code: String): TokenSession = mutex.withLock {
+    suspend fun login(identifier: String, code: String): TokenSession? = mutex.withLock {
         val pending = challenge ?: throw AuthFailure()
-        if (pending.identifier != identifier.trim().lowercase()) throw AuthFailure()
+        if (pending.id.isEmpty() || pending.identifier != identifier.trim().lowercase()) throw AuthFailure()
         val reply = http.send("/login", "POST", json("identifier" to pending.identifier,
             "login_challenge" to pending.id, "verification_code" to code).toString(), headers())
-        val authorization = pending.authorizationCode(reply.value.asJsonObject, gateway)
+        challenge = null
+        verifiedLogin(pending, reply)
+    }
+    private suspend fun verifiedLogin(pending: LoginChallenge, reply: HttpReply): TokenSession? {
+        val payload = reply.value.asJsonObject
+        if (reply.status == 202) {
+            val ticket = payload.str("pending_invite_ticket")
+            val ttl = payload.str("expires_in", "600").toIntOrNull() ?: throw AuthFailure()
+            if (payload.str("status") != "invite_required" || ticket.isBlank() || ticket.length > 128 || ttl !in 1..600) throw AuthFailure()
+            invite = Invite(pending, ticket, System.currentTimeMillis() + ttl * 1000L)
+            return null
+        }
+        if (reply.status != 200) throw AuthFailure()
+        return exchange(pending, pending.authorizationCode(payload, gateway))
+    }
+    internal suspend fun activateInvite(code: String): TokenSession = mutex.withLock {
+        val current = invite ?: throw AuthFailure()
+        val path = "/login/activate"
+        val body = json("pending_invite_ticket" to current.ticket, "invite_code" to normalizeInvite(code))
+        val reply = try {
+            if (System.currentTimeMillis() >= current.expiresAt)
+                throw ApiFailure(400, json("error" to "invalid_invite_ticket"), path = path)
+            http.send(path, "POST", body.toString(), headers())
+        } catch (e: ApiFailure) {
+            if (e.body.str("error") in setOf("invalid_invite_ticket", "registration_mode_changed")) invite = null
+            throw e
+        }
+        if (invite !== current) throw CancellationException()
+        invite = null
+        if (reply.status != 200) throw AuthFailure()
+        exchange(current.pending, current.pending.authorizationCode(reply.value.asJsonObject, gateway))
+    }
+    private suspend fun exchange(pending: LoginChallenge, authorization: String): TokenSession {
         val tokens = token(mapOf("grant_type" to "authorization_code", "client_id" to gateway.clientId,
             "code" to authorization, "redirect_uri" to gateway.redirect, "code_verifier" to pending.verifier,
             "resource" to gateway.resource))
@@ -398,8 +487,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         restricted = false
         persist(next)
         accountBearer = null
-        challenge = null
-        next
+        return next
     }
     private suspend fun token(fields: Map<String, String>): JsonObject =
         http.send("/oauth2/token", "POST", form(fields), mapOf("Content-Type" to "application/x-www-form-urlencoded")).value.asJsonObject
@@ -426,7 +514,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     private suspend fun forget() {
         ownerGeneration++
         restricted = false
-        session = null; challenge = null; accountBearer = null
+        session = null; cancelLogin(); accountBearer = null
         updates.value = null
         withContext(NonCancellable + Dispatchers.IO) { store.clear() }
     }
@@ -494,8 +582,8 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     }
     // A rotating refresh token belongs to the login, not to either resource.
     // Keep the entire exchange and atomic write inside the same mutex as business refresh.
-    private suspend fun accountToken(owner: Long?, rejected: String? = null): String = mutex.withLock {
-        if (owner != null && owner != ownerGeneration) throw CancellationException("Account changed")
+    private suspend fun accountToken(owner: Long, rejected: String? = null): String = mutex.withLock {
+        if (owner != ownerGeneration) throw CancellationException("Account changed")
         val current = session ?: throw SessionExpired()
         accountBearer?.let { (token, expires) ->
             if (token != rejected && expires > System.currentTimeMillis() + 30_000) return@withLock token
@@ -531,13 +619,15 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             !path.contains(".."))
         suspend fun send(token: String) = http.send("/identity-api$path", method, body?.toString(),
             mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")).value.asJsonObject
-        val owner = if (path.startsWith("/api/me/deletion")) ownerGeneration else null
+        val owner = ownerGeneration
         val token = accountToken(owner)
-        return try { send(token) } catch (e: ApiFailure) {
+        val result = try { send(token) } catch (e: ApiFailure) {
             // A wrong verification code is also HTTP 401; never replay it as a token failure.
             if (e.status != 401 || e.body.str("error") == "reauthentication_failed") throw e
             send(accountToken(owner, token))
         }
+        if (owner != ownerGeneration) throw CancellationException("Account changed")
+        return result
     }
     private suspend fun active(rejected: String? = null, owner: Long? = null): TokenSession = mutex.withLock {
         if (owner != null && owner != ownerGeneration) throw SessionExpired()

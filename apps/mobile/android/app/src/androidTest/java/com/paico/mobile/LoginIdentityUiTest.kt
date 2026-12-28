@@ -61,13 +61,13 @@ class LoginIdentityUiTest {
             // Drive the next successful send with a fixture; no real email/account traffic.
             compose.runOnIdle { limited = false; model.sendCode("fixture@example.test") }
             compose.waitUntil(10_000) { !model.busy && model.challengeIdentifier.isNotBlank() }
-            val hint = "If this email has an active account, a verification code has been sent."
+            val hint = "If this email can be used to sign in, check your inbox for a code."
             compose.onNodeWithText(hint).assertIsDisplayed()
             assertNull(model.error)
             compose.waitForIdle()
             captureUxScreenshot("login-accepted-dark")
             compose.runOnIdle { model.changeAppearance(Appearance.light); model.changeLanguage(Language.zh) }
-            compose.onNodeWithText("若该邮箱已开通账号，验证码将发送至邮箱，请查收。").assertIsDisplayed()
+            compose.onNodeWithText("若该邮箱可用于登录，请查收验证码。").assertIsDisplayed()
             compose.waitForIdle()
             captureUxScreenshot("login-accepted-light")
         } finally {

@@ -1,9 +1,12 @@
+import { useCooldown } from "./useCooldown";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Languages } from "lucide-react";
-import { basePath } from "../routes";
+import { basePath, nativeCallback } from "../routes";
+import { clearInviteHint, nativeSignInLink } from "../api/loginInvite";
+import { InviteForm } from "./InviteForm";
 import { ToastProvider } from "./Toast";
 import { desktop } from "../desktop";
-import { RemoteAuth, AuthRequestError } from "../api/auth";
+import { RemoteAuth, AuthRequestError, type PendingInvite, type LoginOption } from "../api/auth";
 import { RemoteRequestError } from "../api/clientErrors";
 import { useLanguagePreference, useThemePreference } from "../preferences";
 import { LanguageOptions } from "./LanguageOptions";
@@ -35,8 +38,8 @@ function loginFeedback(error: unknown): LoginFeedback {
 function loginMessage(feedback: LoginFeedback, lang: Lang, retryAfter: number, phone: boolean): string {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   return {
-    sent: phone ? t("若该手机号已开通账号，请查收验证码短信。", "If this phone number has an active account, look for a text message with your code.")
-      : t("若该邮箱已开通账号，验证码将发送至邮箱，请查收。", "If this email has an active account, a verification code has been sent."),
+    sent: phone ? t("若该手机号可用于登录，请查收短信验证码。", "If this phone number can be used to sign in, look for a text message with your code.")
+      : t("若该邮箱可用于登录，请查收验证码。", "If this email can be used to sign in, check your inbox for a code."),
     rate: retryAfter > 0 ? t(`发送过于频繁，请 ${retryAfter} 秒后再试。`, `Too many requests. Try again in ${retryAfter}s.`) : t("发送过于频繁，请稍后再试。", "Too many requests. Please try again later."),
     account: phone ? t("该手机号尚未开通账号或已被停用，请检查号码或联系管理员。", "This phone number does not have an active account. Check the number or contact your administrator.")
       : t("该邮箱尚未开通账号或已被停用，请检查是否输错或联系管理员。", "This email does not have an active account. Check for typos or contact your administrator."),
@@ -51,7 +54,22 @@ function loginMessage(feedback: LoginFeedback, lang: Lang, retryAfter: number, p
       : t("登录失败，请检查邮箱或重新发送验证码后重试。", "Sign-in failed. Check your email or request a new code and try again."),
   }[feedback];
 }
-export function LoginPage() {
+function restartBrowserLogin() {
+  const restart = new URLSearchParams(location.search).get("restart_url");
+  if (restart && URL.canParse(restart)) {
+    const original = new URL(restart);
+    if (original.origin === location.origin && original.pathname === "/oauth2/authorize" &&
+        original.searchParams.get("redirect_uri") === location.origin + nativeCallback) {
+      const cancelled = new URL(nativeCallback, location.origin);
+      cancelled.searchParams.set("error", "access_denied");
+      cancelled.searchParams.set("state", original.searchParams.get("state") || "");
+      if (nativeSignInLink(cancelled)) return location.replace(cancelled.href);
+    }
+  }
+  location.replace(basePath);
+}
+
+export function LoginPage({ticket = ""}: {ticket?: string}) {
   const [language, setLanguage, lang] = useLanguagePreference();
   const [, , theme] = useThemePreference();
   useEffect(() => {
@@ -59,13 +77,15 @@ export function LoginPage() {
     document.documentElement.lang = lang;
     document.title = lang === "zh" ? "登录 · 派派协作" : "Sign in · PaiCo";
   }, [theme, lang]);
-  const [auth] = useState(() => {
-    const challenge = new URLSearchParams(location.search).get("login_challenge");
+  const [{auth, pending}] = useState(() => {
+    const query = new URLSearchParams(location.search);
+    const challenge = query.get("login_challenge"), mode = query.get("mode");
     const remote = new RemoteAuth("");
-    return challenge ? remote.browserLogin(challenge) : remote;
+    if (mode === "invite" || ticket) return {auth:remote.browserLogin(""), pending:remote.invite(ticket)};
+    return {auth:challenge || mode === "providers" ? remote.browserLogin(challenge || "", mode === "providers" ? query : undefined) : remote};
   });
   return <ToastProvider lang={lang}><LoginScreen auth={auth} lang={lang} language={language} setLanguage={setLanguage} theme={theme}
-    restartLogin={auth instanceof RemoteAuth ? undefined : () => location.replace(basePath)}
+    initialInvite={pending} restartLogin={auth instanceof RemoteAuth ? undefined : restartBrowserLogin}
     callbackError={null} login={async () => {if (auth instanceof RemoteAuth) location.replace(basePath);}} /></ToastProvider>;
 }
 
@@ -73,13 +93,15 @@ export function LoginScreen({
   auth,
   login,
   restartLogin,
+  initialInvite,
   callbackError,
   lang,
   language,
   setLanguage,
   theme = "light",
 }: {
-  auth: Pick<RemoteAuth, "requestCode" | "verifyCode">;
+  auth: Pick<RemoteAuth, "requestCode" | "verifyCode"> & Partial<Pick<RemoteAuth, "beginLogin" | "loginOptions">>;
+  initialInvite?: PendingInvite;
   login: () => Promise<void>;
   restartLogin?: () => void;
   callbackError: unknown;
@@ -89,13 +111,18 @@ export function LoginScreen({
   theme?: ResolvedTheme;
 }) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
+  const [pending, setPending] = useState(initialInvite);
+  const [options, setOptions] = useState<LoginOption[]>();
+  useEffect(() => {
+    let active = true;
+    auth.loginOptions?.().then(list => { if (active) setOptions(list); }).catch(() => {});
+    return () => {active = false;};
+  }, [auth]);
   const [usePhone, setUsePhone] = useState(false);
   const [phone, setPhone] = useState<PhoneInput>({region: defaultPhoneRegion, number: ""});
   const [email, setEmail] = useState(""),
     [code, setCode] = useState(""),
     [sentIdentifier, setSentIdentifier] = useState(""),
-    [cooldownUntil, setCooldownUntil] = useState(0),
-    [seconds, setSeconds] = useState(0),
     [busy, setBusy] = useState<"send" | "login" | null>(null),
     [feedback, setFeedback] = useState<LoginFeedback | null>(null),
     [retryAfter, setRetryAfter] = useState(0),
@@ -105,17 +132,10 @@ export function LoginScreen({
   const requestInFlight = useRef(false);
   const identifier = usePhone ? phoneIdentifier(phone) : email.trim().toLowerCase();
   const codeReady = !!sentIdentifier && sentIdentifier === identifier;
+  const [seconds, cooldown] = useCooldown();
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      const remaining = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
-      setSeconds(remaining);
-      if (remaining) timer = setTimeout(tick, Math.min(1000, cooldownUntil - Date.now()));
-      else setFeedback(previous => previous === "rate" ? null : previous);
-    };
-    tick();
-    return () => clearTimeout(timer);
-  }, [cooldownUntil]);
+    if (!seconds) setFeedback(previous => previous === "rate" ? null : previous);
+  }, [seconds]);
   useEffect(() => {
     if (!languageOpen) return;
     const outside = (event: PointerEvent) => { if (!languageRef.current?.contains(event.target as Node)) setLanguageOpen(false); };
@@ -124,10 +144,6 @@ export function LoginScreen({
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [languageOpen]);
-  function cooldown(duration = resendSeconds) {
-    setSeconds(duration);
-    setCooldownUntil(Date.now() + duration * 1000);
-  }
   function failure(error: unknown) {
     const result = loginFeedback(error);
     const retry = error instanceof AuthRequestError ? error.retryAfter : 0;
@@ -159,8 +175,9 @@ export function LoginScreen({
     requestInFlight.current = true;
     setBusy("login"); setFeedback(null); setDismissedCallback(true);
     try {
-      await auth.verifyCode(identifier, code);
-      await login();
+      const invite = await auth.verifyCode(identifier, code);
+      if (invite) { resetCode(); setPending(invite); }
+      else await login();
     } catch (error) { failure(error); }
     finally { requestInFlight.current = false; setBusy(null); }
   }
@@ -181,12 +198,15 @@ export function LoginScreen({
       <main className="login-main">
         <div className="login-card">
           <div className="login-brand"><div className="brand-mark"><AppIcon theme={theme} /></div><h1>{t("派派协作", "PaiCo")}</h1></div>
-          {feedback === "challenge" && restartLogin ? (
+          {pending ? <InviteForm pending={pending} lang={lang} done={login} close={() => {
+            clearInviteHint(); setPending(undefined); resetCode(); restartLogin?.();
+          }}/> : feedback === "challenge" && restartLogin ? (
             <div className="login-form">
               <p className="danger-text" role="alert">{t("登录链接已失效，请返回工作台重新登录。", "This sign-in link has expired. Return to the workspace to sign in again.")}</p>
               <button type="button" className="primary full-width" onClick={restartLogin} autoFocus>{t("返回工作台", "Back to workspace")}</button>
             </div>
-          ) : <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          ) : <>
+          {(!options || options.some(option => option.type === "self")) && <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
             {usePhone ? <PhoneNumberField label={t("手机号", "Phone number")} value={phone} disabled={!!busy} t={t} inputRef={identifierRef}
               onChange={value => { setPhone(value); resetCode(); }} /> : <label className="field"><span>{t("邮箱", "Email")}</span>
               <input ref={identifierRef} type="email" required autoComplete="email" value={email} disabled={!!busy} placeholder="you@example.com" onChange={(e) => { setEmail(e.target.value); resetCode(); }} />
@@ -209,6 +229,12 @@ export function LoginScreen({
               {usePhone ? t("邮箱登录", "Sign in with email") : t("手机号登录", "Sign in with phone")}
             </button>
           </form>}
+          {options?.filter(option => option.type !== "self").map(option => {
+            const name = option.type === "apple" ? "Apple" : "Google";
+            return <button key={option.provider_id} type="button" className="secondary full-width login-provider" disabled={!!busy}
+              onClick={() => void auth.beginLogin?.(option).catch(failure)}>{t(`使用 ${name} 登录`, `Sign in with ${name}`)}</button>;
+          })}
+          </>}
           <AvailableUpdate zh={lang === "zh"}/>
         </div>
       </main>

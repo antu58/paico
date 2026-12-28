@@ -86,6 +86,8 @@ try {
     CFBundleVersion: String(pkg.build_number),
     LSApplicationCategoryType: "public.app-category.productivity",
   })) set(plist, key, value);
+  run("/usr/bin/plutil", ["-replace", "CFBundleURLTypes", "-json",
+    JSON.stringify([{CFBundleURLName: bundleId, CFBundleURLSchemes: ["skiff"]}]), plist]);
   run("/usr/bin/plutil", ["-remove", "ElectronAsarIntegrity", plist]);
   run("/usr/bin/plutil", ["-replace", "CFBundleDevelopmentRegion", "-string", "zh-Hans", plist]);
   writeAppInfoPlistLocalizations(plist, resources, pkg.productName, englishDisplayName, set);

@@ -224,7 +224,7 @@ func bootstrapConfidentialClientSpecs(config Config, now time.Time) ([]WorkloadI
 		if len(client.GrantTypes) == 0 && role == clientRoleInteractive {
 			client.GrantTypes = append([]string(nil), defaultInteractiveGrantTypes...)
 		}
-		if role == clientRoleInteractive && (len(client.AllowedLoginWays) == 0 || !config.AutoRegistrationEnabled) {
+		if role == clientRoleInteractive && (len(client.AllowedLoginWays) == 0 || config.ExternalProvidersDisabled) {
 			client.AllowedLoginWays = []string{"self"}
 			client.DefaultIdentityProvider = ""
 		} else if role == clientRoleResource {
@@ -419,7 +419,7 @@ func bootstrapPublicClientSpecs(config Config, now time.Time) ([]Client, error) 
 		if len(client.GrantTypes) == 0 {
 			client.GrantTypes = append([]string(nil), defaultInteractiveGrantTypes...)
 		}
-		if len(client.AllowedLoginWays) == 0 || !config.AutoRegistrationEnabled {
+		if len(client.AllowedLoginWays) == 0 || config.ExternalProvidersDisabled {
 			client.AllowedLoginWays = []string{"self"}
 			client.DefaultIdentityProvider = ""
 		}
@@ -474,7 +474,7 @@ func defaultFirstPartyLoginWays() []string {
 }
 
 func firstPartyLoginWaysForConfig(config Config) []string {
-	if !config.AutoRegistrationEnabled {
+	if config.ExternalProvidersDisabled {
 		return []string{"self"}
 	}
 	return defaultFirstPartyLoginWays()

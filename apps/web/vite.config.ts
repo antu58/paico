@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const target = env.VITE_GATEWAY_URL || "http://127.0.0.1:28130";
   const proxy = Object.fromEntries(
-    ["/identity-api", "/api", "/oauth2", "/login", "/ws", "/notifications", "/push"].map((path) => [
+    ["/identity-api", "/api", "/admin", "/oauth2", "/login", "/ws", "/notifications", "/push"].map((path) => [
       path,
       {
         target,

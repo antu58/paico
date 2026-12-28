@@ -25,3 +25,9 @@
 - [自动] `apps/web/src/api/seats.test.ts` 用每个测试页面自己的存储验证身份、工作台隔离、席位流、回读、换入与撤销竞态。错误响应不放行，首读成功只启动一次，换号后旧撤销失败不覆盖新请求，撤销失败刷新后仍只能重试，已激活忽略旧取消帧并沿用已核实身份，非席位 423 不触发门禁，冲突后退出失败仍仅能重试撤销，拒绝重复设备和超过三项的推荐组。
 - [实拍复核] `tests/auth/ui/seat-login.audit.cjs` 按动作选单一 Chrome 或隔离 Electron 渲染进程，复核关键画面。完整验收覆盖深浅宽窄、中英、短屏安全区、末行、忙机确认、等待与底部取消的可见性和边界，验证真实工作台挂载时机。
 - [自动] `apps/web/src/api/seats.test.ts` 验证订阅路径缺省拒绝，仅精确方法与同源路径匹配，拒绝别名、相似路径、跨源、查询和片段。取消后旧代次授权失效。订阅槽的注册不依赖主机或工作台。设备及数量只取席位快照，不合并工作台主机。
+
+## 注册策略与邀请码
+
+- [自动] 在一次性 PostgreSQL、Redis、NATS 上运行 Identity 的 `TestRegistrationPolicy`、`TestInvite` 和第三方登录用例。覆盖首次环境默认、保存后跨实例生效、旧账号免扣、未注册先验身份、错码重填、限流、过期、并发抢最后一次、收紧到零和永久作废。由 000012 升级 000013 后原账号可登录。
+- [自动] `TestIdentityRegistrationBoundary` 核对 Core 不接管身份和运营入口。用 `tests/auth/api/invite_gateway_test.go` 在隔离网关验证注册策略、邀请码、使用明细、个人码和激活原样到达 Identity，保留 Cookie、Bearer 和 Retry-After，匿名运营页和私有资源均为 404。核对正式客户端允许已启用的 Google、Apple 和本地登录，CLI 保持本地登录。用 `serviceWorker.test.ts` 确认离线缓存不收录邀请链接和激活凭证。
+- [实拍复核] `tests/auth/ui/invite-registration.audit.cjs`、`InviteRegistrationTests/testScreens` 和 `InviteRegistrationUiTest#login`、`InviteRegistrationUiTest#account`。从邀请链接进入四端，老账号直登，新账号验证后才见预填框。输错可重填，429 按返回秒数提示，过期或取消可重新登录，成功只换一次授权。账号中心无名额且无记录时隐藏，有名额时按需领码、复制码或链接、核对使用记录。停用、收紧、用尽或作废后只读，切号不残留。

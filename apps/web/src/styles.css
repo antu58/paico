@@ -3162,6 +3162,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .desktop-preview-window > div { border-bottom: 1px solid var(--line); }
 .login-screen {
   min-height: 100dvh;
+  background: var(--sidebar);
   display: flex;
   flex-direction: column;
   padding: 16px 24px;
@@ -3209,15 +3210,15 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   width: min(400px, 100%);
   padding: 32px 32px 22px;
   background: var(--bg);
-  border: 1px solid var(--line);
   border-radius: 16px;
-  box-shadow: 0 6px 24px -8px var(--hairline);
 }
 .login-brand { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 26px; }
 .login-brand .brand-mark { width: 44px; height: 44px; border-radius: 10px; }
 .login-brand h1 { font-size: 24px; }
 .login-card .primary, .login-card .secondary { min-height: 44px; }
 .login-card input { min-height: 44px; }
+.login-provider { margin-top: 8px; }
+#login-invite-code { letter-spacing: .08em; }
 .login-card .primary:disabled {
   opacity: 1;
   color: var(--muted);
@@ -3290,11 +3291,11 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .mobile-nav button:active, .mobile-list-button:active { background: var(--selected); border-radius: 10px; }
   .mobile-list-button { width: 44px; height: 44px; }
   .topbar-actions .icon-button { width: 44px; height: 44px; }
-  .login-screen { padding: max(12px, env(safe-area-inset-top)) 16px 12px; }
+  .login-screen { padding: max(12px, env(safe-area-inset-top)) 16px 12px; background: var(--bg); }
   .login-language > .secondary { min-height: 44px; }
   .login-language-menu button, .language-options button { min-height: 44px; }
   .login-main { padding: 16px 0 max(24px, env(safe-area-inset-bottom)); }
-  .login-card { padding: 8px; border: 0; box-shadow: none; }
+  .login-card { padding: 8px; }
   .login-card input { font-size: 16px; }
   .login-card .primary, .login-card .secondary { min-height: 44px; }
   .session-controls .secondary { min-height: 44px; }
@@ -5083,6 +5084,14 @@ button.timeline-row:is(:hover,:focus-visible) strong { color:var(--accent-text);
 .profile-dialog .account-content-heading { margin: 8px 12px 0; }
 .profile-dialog .account-content-heading h3 { margin: 0; }
 .profile-dialog .account-content-heading button { min-width: 44px; min-height: 44px; color: var(--accent-text); font-size: 13px; font-weight: 550; }
+.personal-invite { padding: 6px 15px 10px; font-size: 13px; }
+.personal-invite-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 30px; flex-wrap: wrap; }
+.personal-invite-row h3 { margin: 0; font-weight: 500; font-size: 15px; line-height: 38px; }
+.personal-invite-row strong { font-size: 17px; letter-spacing: .08em; user-select: all; }
+.personal-invite button { min-height: 44px; color: var(--accent-text); font-weight: 550; }
+.personal-invite button:hover { text-decoration: underline; }
+.personal-invite .invite-use { border-top: 1px solid var(--profile-separator); padding: 10px 0; overflow-wrap: anywhere; }
+.personal-invite .invite-use time { color: var(--muted); font-size: 12px; }
 .profile-dialog .account-empty { min-height: 76px; font-size: 13px; }
 .account-token-list { gap: 0; }
 .account-token { position: relative; background: transparent; padding: 10px 15px 14px; border-radius: 0; }

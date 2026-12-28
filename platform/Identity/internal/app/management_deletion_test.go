@@ -164,8 +164,8 @@ func TestManagementDeletionRequiresAdminWriteAndRecentAuthentication(t *testing.
 	}
 }
 
-func TestPrivateModeRejectsIdentityProviderDeletion(t *testing.T) {
-	a, server, _ := newPrivateTestServer(t, Config{Issuer: "http://identity.test"})
+func TestExternalProvidersDisabledRejectsIdentityProviderDeletion(t *testing.T) {
+	a, server, _ := newPrivateTestServer(t, Config{Issuer: "http://identity.test", ExternalProvidersDisabled: true})
 	_, token := directInteractiveUserAccessToken(t, a, true)
 	provider := managementTestProvider(t, a, false)
 	userJSON(t, http.MethodDelete, server.URL+"/admin/identity-providers/"+provider.ID, token, nil, http.StatusForbidden)

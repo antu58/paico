@@ -37,6 +37,28 @@ struct AccountCodeReply: Codable {
     var status: String?
 }
 
+struct PersonalInvites: Decodable {
+    struct Code: Decodable {
+        let code: String?
+        let code_hint, status: String
+        let active: Bool
+    }
+    struct Use: Decodable {
+        let invited_user_id, used_at: String
+    }
+    let enabled: Bool
+    let user_invite_quota, used_count, remaining_uses, offset, limit, total: Int
+    let invite_code: Code?
+    let uses: [Use]
+
+    var visible: Bool { enabled || invite_code != nil || used_count > 0 }
+    var canClaim: Bool { enabled && invite_code == nil }
+    var shareableCode: String? {
+        guard enabled, remaining_uses > 0, invite_code?.active == true else { return nil }
+        return invite_code?.code
+    }
+}
+
 enum AccountPATOperation: Equatable {
     case create(name: String, days: Int)
     case revoke(String)
@@ -52,6 +74,8 @@ enum AccountPATOperation: Equatable {
     @Published private(set) var person: IdentityPerson?
     @Published private(set) var tokens: [PersonalAccessToken] = []
     @Published private(set) var tokensLoaded = false
+    @Published private(set) var invites: PersonalInvites?
+    @Published private(set) var inviteBusy = false
     @Published var sheet: Sheet?
     @Published private(set) var pending: AccountPATOperation?
     @Published private(set) var revealedToken: String?
@@ -73,6 +97,7 @@ enum AccountPATOperation: Equatable {
         _ = try await request(path, method, fields)
     }
     func accept(_ person: IdentityPerson) {
+        if self.person?.id != person.id { invites = nil }
         self.person = person
         updated(person)
     }
@@ -94,6 +119,30 @@ enum AccountPATOperation: Equatable {
         try Task.checkCancellation()
         tokens = fresh
         tokensLoaded = true
+    }
+    func loadInvites(offset: Int = 0, claim: Bool = false) async throws {
+        guard !inviteBusy else { return }
+        inviteBusy = true
+        defer { inviteBusy = false }
+        let owner = person?.id
+        let path = "/api/me/invite-code?limit=5&offset=\(offset)"
+        do {
+            let page = try await read(PersonalInvites.self, path, claim ? "POST" : "GET")
+            try Task.checkCancellation()
+            guard owner == person?.id else { return }
+            invites = page.visible ? page : nil
+        } catch SkiffError.http(let status, let reason) where [401, 403, 404].contains(status) {
+            invites = nil
+            if claim { throw SkiffError.http(status, reason) }
+        }
+    }
+    func claimInvite() async {
+        guard invites?.canClaim == true else { return }
+        do { try await loadInvites(claim: true) }
+        catch {
+            self.error = error
+            try? await loadInvites()
+        }
     }
     func rename(_ name: String) async -> Bool {
         await run {
@@ -368,6 +417,10 @@ private struct AccountCenterForm: View {
                     HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
                 }
 
+                if let invites = model.invites {
+                    PersonalInviteCard(model: model, page: invites)
+                }
+
                 if showsExtensions { state.hostExtensions.view(.accountExtensions) }
 
                 ProfileGroup {
@@ -471,6 +524,12 @@ private struct AccountCenterForm: View {
             if let error = await model.load() { throw error }
             return true
         }
+        .recoveringRead(id: model.person?.id) {
+            guard model.person != nil else { return true }
+            guard !model.inviteBusy else { return false }
+            try await model.loadInvites(offset: model.invites?.offset ?? 0)
+            return true
+        }
         .confirmationDialog(p.text("撤销此令牌？", "Revoke this token?"), isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), titleVisibility: .visible) {
             if let revoke { Button(p.text("撤销令牌", "Revoke token"), role: .destructive) { Task { await model.beginPAT(.revoke(revoke.id)) } } }
         } message: { Text(p.text("此令牌将立即失效。", "This token will stop working immediately.")) }
@@ -497,6 +556,109 @@ private struct AccountCenterForm: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-account-" + kind)
+    }
+}
+
+private struct PersonalInviteCard: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @ObservedObject var model: AccountCenterModel
+    let page: PersonalInvites
+
+    var body: some View {
+        ProfileGroup {
+            HStack(alignment: .firstTextBaseline) {
+                Text(p.text("我的邀请码", "My invite code")).font(.body.weight(.semibold)).foregroundStyle(SkiffTheme.ink)
+                Spacer(minLength: 8)
+                if page.user_invite_quota > 0 {
+                    Text(p.text("已用 \(page.used_count) / \(page.user_invite_quota)", "\(page.used_count) / \(page.user_invite_quota) used"))
+                        .monospacedDigit()
+                } else {
+                    Text(p.text("已邀请 \(page.used_count) 人", "\(page.used_count) invited"))
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(SkiffTheme.muted)
+            .padding(.horizontal, 15)
+            .padding(.top, 15)
+
+            if page.canClaim {
+                Button {
+                    Task { await model.claimInvite() }
+                } label: {
+                    if model.inviteBusy { ProgressView() }
+                    else { Text(p.text("领取邀请码", "Get invite code")) }
+                }
+                .padding(.horizontal, 3)
+                .accessibilityIdentifier("skiff-invite-claim")
+            } else if let code = page.shareableCode {
+                Text(code)
+                    .font(.system(.title3, design: .monospaced).weight(.medium))
+                    .tracking(1)
+                    .foregroundStyle(SkiffTheme.ink)
+                    .padding(.horizontal, 15)
+                    .padding(.top, 10)
+                HStack(spacing: 0) {
+                    Button(p.text("复制邀请码", "Copy code")) { state.copyText(code) }
+                        .accessibilityIdentifier("skiff-invite-copy")
+                    Button(p.text("复制邀请链接", "Copy invite link")) { state.copyText(state.gateway.inviteLink(code)) }
+                        .accessibilityIdentifier("skiff-invite-link")
+                }
+                .padding(.horizontal, 3)
+            } else {
+                Text([page.invite_code?.code_hint, status].compactMap { $0 }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(SkiffTheme.muted).padding(15)
+            }
+
+            if !page.uses.isEmpty {
+                ProfileSeparator()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(p.text("成功邀请", "Successful invitations")).font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.muted)
+                    ForEach(page.uses.indices, id: \.self) { index in
+                        let use = page.uses[index]
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(use.invited_user_id.isEmpty ? p.text("账号已注销", "Deleted account") : use.invited_user_id)
+                                .font(.subheadline)
+                            if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: use.used_at.contains(".")).parse(use.used_at) {
+                                Text(date, format: .dateTime.year().month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(SkiffTheme.muted)
+                            }
+                        }
+                    }
+                    if page.total > page.limit {
+                        HStack {
+                            Button(p.text("上一页", "Previous")) { move(-page.limit) }.disabled(page.offset == 0)
+                            Spacer()
+                            Button(p.text("下一页", "Next")) { move(page.limit) }.disabled(page.offset + page.limit >= page.total)
+                        }
+                    }
+                }
+                .padding(15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .foregroundStyle(SkiffTheme.ink)
+        .font(.subheadline)
+        .buttonStyle(SkiffSecondaryButtonStyle(compact: true, ghost: true))
+        .disabled(model.inviteBusy)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("skiff-personal-invite")
+    }
+
+    private var status: String {
+        switch page.invite_code?.status {
+        case "revoked": p.text("已作废", "Revoked")
+        case "expired": p.text("已过期", "Expired")
+        case "exhausted": p.text("名额已用完", "All spots used")
+        default: p.text("已停用", "Disabled")
+        }
+    }
+
+    private func move(_ delta: Int) {
+        Task {
+            do { try await model.loadInvites(offset: max(0, page.offset + delta)) }
+            catch { model.error = error }
+        }
     }
 }
 
@@ -1284,6 +1446,8 @@ private extension View {
     switch reason {
     case "reauthentication_failed", "invalid_verification_code", "invalid verification code", "code_expired":
         return p.text("验证码错误或已过期，请核对后重试。", "The code is incorrect or expired. Check it and try again.")
+    case "invite_code_revoked": return p.text("邀请码已作废。", "This code has been revoked.")
+    case "user_invites_disabled": return p.text("邀请已停用。", "Invitations have been disabled.")
     case "last_login_contact", "verified_contact_required":
         return p.text("请至少保留一种已验证的联系方式。", "Keep at least one verified contact.")
     case "identifier_in_use", "already_bound":

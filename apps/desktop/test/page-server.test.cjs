@@ -71,3 +71,29 @@ test("page server reuses its loopback origin and relays only same-origin request
     ["second", "/api/v1/workspace?cursor=1", second],
   ]);
 });
+
+test("invite activation and account routes preserve credentials, response and retry delay", async t => {
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer fixture");
+    assert.equal(req.headers.cookie, "session=fixture");
+    res.writeHead(429, { "Retry-After": "17" });
+    res.end(req.method + " " + req.url);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const webRoot = mkdtempSync(join(tmpdir(), "paico-invite-"));
+  t.after(() => rmSync(webRoot, {recursive:true, force:true}));
+  writeFileSync(join(webRoot, "index.html"), "");
+  const page = createPageServer({ webRoot, packaged: true,
+    gateway: () => "http://127.0.0.1:" + server.address().port, proxyFor: async () => undefined });
+  t.after(() => page.close());
+  const url = await page.pageURL();
+  const headers = { origin: new URL(url).origin, authorization: "Bearer fixture", cookie: "session=fixture" };
+  for (const path of ["login/activate", "identity-api/api/me/invite-code", "api/me/invite-code"]) {
+    const response = await fetch(url + path, { method: "POST", headers });
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("Retry-After"), "17");
+    assert.equal(await response.text(), "POST /" + path);
+  }
+});

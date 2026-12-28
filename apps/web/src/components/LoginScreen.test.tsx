@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateGate } from "./AppUpdate";
 import type { UpdateState } from "../update-state";
 import { LoginScreen, LoginPage } from "./WorkspaceDialogs";
-import { AuthRequestError } from "../api/auth";
+import { AuthRequestError, type PendingInvite } from "../api/auth";
+import { takeLoginInvite } from "../api/loginInvite";
 import { useLanguagePreference } from "../preferences";
 import { basePath } from "../routes";
 
@@ -13,7 +14,7 @@ const mock = vi.hoisted(() => ({
   desktop: undefined as unknown,
   beginLogin: vi.fn<() => Promise<void>>(),
   requestCode: vi.fn<(email: string) => Promise<void>>(),
-  verifyCode: vi.fn<(email: string, code: string) => Promise<void>>(),
+  verifyCode: vi.fn<(email: string, code: string) => Promise<void | PendingInvite>>(),
   login: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("../desktop", () => ({ get desktop() { return mock.desktop; } }));
@@ -172,7 +173,7 @@ describe("direct email login", () => {
     await click("发送验证码");
     expect(mock.requestCode).toHaveBeenCalledWith("test@example.test");
     expect(button("60 秒后重发").disabled).toBe(true);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("若该邮箱已开通账号，验证码将发送至邮箱，请查收。");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("若该邮箱可用于登录，请查收验证码。");
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(button("59 秒后重发").disabled).toBe(true);
     await input("#login-verification-code", "123456");
@@ -332,7 +333,7 @@ describe.each(["zh", "en"] as const)("localized feedback in %s", lang => {
     await render();
     await input("input[type=email]", "test@example.test");
     await click(send);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe(zh ? "若该邮箱已开通账号，验证码将发送至邮箱，请查收。" : "If this email has an active account, a verification code has been sent.");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(zh ? "若该邮箱可用于登录，请查收验证码。" : "If this email can be used to sign in, check your inbox for a code.");
   });
   it.each([90, 15])("shows retry-after %s and uses at least the standard resend cooldown", async retry => {
     vi.useFakeTimers();
@@ -367,5 +368,89 @@ describe.each(["zh", "en"] as const)("localized feedback in %s", lang => {
     await input("input[type=email]", "test@example.test");
     await click(send);
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(copy.network[index]);
+  });
+});
+
+describe("invitation wall", () => {
+  afterEach(() => {
+    history.replaceState({}, "", "/");
+    sessionStorage.clear();
+  });
+
+  it("offers only configured providers without displaying any invite field", async () => {
+    const providers = [
+      {type:"google" as const, provider_id:"workspace", authorize_url:"/oauth2/authorize"},
+      {type:"apple" as const, provider_id:"apple", authorize_url:"/oauth2/authorize"},
+    ];
+    const auth = {...mock, loginOptions:async()=>providers};
+    await act(async () => root.render(<LoginScreen auth={auth} login={mock.login} callbackError={null} lang="zh" language="zh" setLanguage={vi.fn()} />));
+    expect(host.querySelector("input")).toBeNull();
+    await click("使用 Google 登录");
+    await click("使用 Apple 登录");
+    expect(mock.beginLogin.mock.calls).toEqual([[providers[0]],[providers[1]]]);
+  });
+
+  it("only shows the hint after identity verification and keeps wrong codes editable", async () => {
+    history.replaceState({}, "", "/?invite=aBc%2023456");
+    takeLoginInvite();
+    const activate = vi.fn().mockRejectedValueOnce(new AuthRequestError("bad", 400, 0, "invalid_invite_code")).mockResolvedValueOnce(undefined);
+    mock.verifyCode.mockResolvedValueOnce({activate, expiresAt:Date.now()+600000});
+    await render();
+    expect(host.querySelector("#login-invite-code")).toBeNull();
+    expect(location.search).toBe("");
+    await input("input[type=email]", "test@example.test");
+    await click("发送验证码");
+    await input("#login-verification-code","123456");
+    await click("登录");
+    expect(mock.login).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLInputElement>("#login-invite-code")?.value).toBe("ABC23456");
+    expect(host.querySelector("#login-verification-code")).toBeNull();
+    await click("完成注册");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("邀请码");
+    await input("#login-invite-code","DD234567");
+    await click("完成注册");
+    expect(mock.verifyCode).toHaveBeenCalledOnce();
+    expect(mock.login).toHaveBeenCalledOnce();
+  });
+
+  it("uses a fragment ticket only in memory and honors Retry-After, expiry and restart", async () => {
+    vi.useFakeTimers();
+    history.replaceState({}, "", "/login/?mode=invite&restart_url=https://other.example/#pending_invite_ticket=fixture-ticket&invite=XYZ23456");
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({error:"rate_limit"},{status:429,headers:{"Retry-After":"7"}}))
+      .mockResolvedValueOnce(Response.json({error:"invalid_invite_ticket"},{status:400}));
+    vi.stubGlobal("fetch",fetcher);
+    await act(async () => root.render(<LoginPage ticket={takeLoginInvite()} />));
+    expect(location.hash).toBe("");
+    expect(JSON.stringify(sessionStorage)).not.toContain("fixture-ticket");
+    await click("完成注册");
+    expect(fetcher.mock.calls[0][0]).toBe("/login/activate");
+    expect(button("完成注册").disabled).toBe(true);
+    expect(host.textContent).toContain("7 秒");
+    await act(async () => vi.advanceTimersByTimeAsync(7000));
+    await click("完成注册");
+    expect(button("重新登录")).toBeTruthy();
+    expect(host.querySelector("input")).toBeNull();
+  });
+
+  it("treats a refreshed invitation page without a ticket as expired", async () => {
+    history.replaceState({}, "", "/login/?mode=invite");
+    await act(async () => root.render(<LoginPage />));
+    expect(button("重新登录")).toBeTruthy();
+    expect(host.querySelector("input")).toBeNull();
+  });
+
+  it("cancels without activating or reusing the consumed verification code", async () => {
+    const activate = vi.fn();
+    mock.verifyCode.mockResolvedValueOnce({activate, expiresAt:Date.now()+600000});
+    await render();
+    await input("input[type=email]", "test@example.test");
+    await click("发送验证码");
+    await input("#login-verification-code","123456");
+    await click("登录");
+    await click("取消");
+    expect(host.querySelector<HTMLInputElement>("#login-verification-code")?.value).toBe("");
+    expect(button("登录").disabled).toBe(true);
+    expect(activate).not.toHaveBeenCalled();
+    expect(mock.login).not.toHaveBeenCalled();
   });
 });

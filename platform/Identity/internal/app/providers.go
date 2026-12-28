@@ -267,12 +267,12 @@ func (a *App) handleTestIdentityProvider(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *App) requireIdentityProviderManagement(w http.ResponseWriter) bool {
-	if a.config.AutoRegistrationEnabled {
+	if !a.config.ExternalProvidersDisabled {
 		return true
 	}
 	writeJSON(w, http.StatusForbidden, map[string]string{
 		"error":             "identity_provider_management_disabled",
-		"error_description": "external identity providers are disabled in private deployment mode",
+		"error_description": "external identity providers are disabled for this deployment",
 	})
 	return false
 }
@@ -316,11 +316,19 @@ func (a *App) handleLoginOptions(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	effectiveDefaultProvider := client.DefaultIdentityProvider
-	if !a.config.AutoRegistrationEnabled && effectiveDefaultProvider != "self" {
+	if a.config.ExternalProvidersDisabled && effectiveDefaultProvider != "self" {
 		effectiveDefaultProvider = ""
 	}
 
+	policy, err := a.registrationPolicy(a.store.db)
+	if err != nil {
+		registrationUnavailable(w)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
+		"registration_mode":         policy.Mode,
+		"auto_registration_enabled": policy.Mode == registrationOpen,
 		"client_id":                 client.ID,
 		"default_identity_provider": effectiveDefaultProvider,
 		"login_options":             options,
@@ -705,7 +713,7 @@ func (a *App) availableIdentityProviders(client Client) ([]IdentityProvider, err
 }
 
 func (a *App) availableExternalIdentityProviders(client Client) ([]IdentityProvider, error) {
-	if !a.config.AutoRegistrationEnabled {
+	if a.config.ExternalProvidersDisabled {
 		return nil, nil
 	}
 	providers, err := a.store.IdentityProviders()
@@ -781,6 +789,9 @@ func (a *App) identityProviderAuthorizeURL(provider IdentityProvider, values url
 	next.Set("redirect_uri", values.Get("redirect_uri"))
 	next.Set("scope", scope)
 	next.Set("identity_provider", provider.ID)
+	if resource := values.Get("resource"); resource != "" {
+		next.Set("resource", resource)
+	}
 	if state := values.Get("state"); state != "" {
 		next.Set("state", state)
 	}

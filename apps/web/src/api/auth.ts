@@ -1,3 +1,4 @@
+import { clearInviteHint, inviteHint, normalizeInvite } from "./loginInvite";
 import { seatSubscriptionRequests } from "#workspace";
 import { basePath, callbackPath, nativeCallback, operationsPath } from "../routes";
 import { desktop, type DesktopAuthState } from "../desktop";
@@ -187,7 +188,7 @@ export function getAuth(): AuthSession | null {
   return null;
 }
 async function saveAuth(value:AuthSession,newLogin=false){
-  if(newLogin){generation++;accountToken=undefined;resetBrowserSessionRenewal();}
+  if(newLogin){clearInviteHint();generation++;accountToken=undefined;resetBrowserSessionRenewal();}
   const next={...value,gateway,clientId:oidcClient,...(newLogin?{loginId:crypto.randomUUID()}: {})};
   if(desktop?.storeAuthSession){updateDesktopAuth(sessionState(await desktop.storeAuthSession(next)));}
   else {storage().setItem(tokenKey,JSON.stringify(next));if(storage()!==sessionStorage)sessionStorage.removeItem(tokenKey);}
@@ -201,6 +202,7 @@ async function saveAuth(value:AuthSession,newLogin=false){
   scheduleRefresh();
 }
 export function clearAuth() {
+  clearInviteHint();
   generation++;accountToken=undefined;resetBrowserSessionRenewal();clearTimeout(refreshTimer);restoreFlight=undefined;
   updateDesktopAuth({status:"signed_out",session:null},false);
   storage().removeItem(tokenKey);sessionStorage.removeItem(tokenKey);sessionStorage.removeItem(pendingKey);
@@ -432,6 +434,36 @@ export class AuthRequestError extends Error {
     this.name = "AuthRequestError";
   }
 }
+type LoginGrant = {redirect_uri: string; response_mode?: "query" | "form_post"; response_parameters: {code: string; state?: string}};
+type InviteRequired = {status: "invite_required"; pending_invite_ticket: string; expires_in: number};
+export type PendingInvite = {expiresAt: number; activate: (code: string) => Promise<void>};
+export type LoginOption = {type: "google" | "apple" | "self"; provider_id: string; authorize_url: string};
+
+function browserGrant(result: LoginGrant) {
+  const target = new URL(result.redirect_uri);
+  const params = result.response_parameters;
+  if (target.origin !== location.origin || target.username || target.password || !params?.code ||
+      ![callbackPath, nativeCallback, operationsPath, "/account/"].includes(target.pathname)) {
+    throw new AuthRequestError("Invalid callback", 400, 0, "login_context_expired", "", "/login");
+  }
+  clearInviteHint();
+  if (result.response_mode === "form_post") {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = target.href;
+    for (const key of ["code", "state"] as const) {
+      const value = params[key];
+      if (value) form.append(Object.assign(document.createElement("input"), {type:"hidden", name:key, value}));
+    }
+    document.body.append(form);
+    form.submit();
+    return;
+  }
+  target.searchParams.set("code", params.code);
+  if (params.state) target.searchParams.set("state", params.state);
+  location.replace(target.href);
+}
+
 export class RemoteAuth {
   private challenge?: {
     identifier: string;
@@ -446,7 +478,7 @@ export class RemoteAuth {
     let r: Response;
     try {
       r = await fetch(this.base.replace(/\/$/, "") + path, {
-        credentials: "include",
+        credentials: "include", redirect: "error", cache: "no-store",
         ...init,
         headers: { Accept: "application/json", "Accept-Language": requestLanguage(), ...init?.headers },
       });
@@ -463,35 +495,69 @@ export class RemoteAuth {
       const retryAfter = Number.isFinite(delay) ? Math.max(0, Math.ceil(delay)) : 0;
       throw new AuthRequestError(detail || code || `Authentication failed (${r.status})`, r.status, retryAfter, code, detail, endpoint);
     }
+    if (endpoint === "/login" && ((r.status === 202) !== (data?.status === "invite_required") ||
+        r.status === 202 && (!data.pending_invite_ticket || typeof data.pending_invite_ticket !== "string" ||
+          data.pending_invite_ticket.length > 128 || !Number.isInteger(data.expires_in) || data.expires_in <= 0))) {
+      throw new AuthRequestError("Invalid login", 400, 0, "login_context_expired");
+    }
     return data as T;
+  }
+  invite(ticket: string, seconds = 600, finish: (grant: LoginGrant) => void | Promise<void> = browserGrant): PendingInvite {
+    const expiresAt = ticket ? Date.now() + Math.min(seconds, 600) * 1000 : 0;
+    const epoch = generation;
+    return {expiresAt, activate: async code => {
+      if (epoch !== generation || Date.now() >= expiresAt) throw new AuthRequestError("Expired", 400, 0, "invalid_invite_ticket");
+      const result = await this.request<LoginGrant>("/login/activate", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({pending_invite_ticket:ticket, invite_code:normalizeInvite(code)}),
+      });
+      if (epoch !== generation) throw new DOMException("Account changed", "AbortError");
+      await finish(result);
+    }};
+  }
+  private async submitLogin(body: object, finish: (grant: LoginGrant) => void | Promise<void>): Promise<PendingInvite | void> {
+    const result = await this.request<LoginGrant | InviteRequired>("/login", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+    });
+    if (result && "status" in result && result.status === "invite_required") {
+      return this.invite(result.pending_invite_ticket, result.expires_in, finish);
+    }
+    if (!result || !("response_parameters" in result)) throw new AuthRequestError("Invalid login", 400, 0, "login_context_expired");
+    await finish(result);
+  }
+  async loginOptions(query = new URLSearchParams({client_id:oidcClient, redirect_uri:redirect()})) {
+    const params = new URLSearchParams();
+    for (const name of ["client_id","redirect_uri","scope","resource","state","nonce","prompt","max_age","login_hint","response_mode","claims","code_challenge","code_challenge_method"]) {
+      const value = query.get(name);
+      if (value) params.set(name, value);
+    }
+    const result = await this.request<{login_options: LoginOption[]}>("/oauth2/login-options?" + params);
+    return result.login_options.filter(option => ["self", "google", "apple"].includes(option.type));
   }
   // A server-issued browser challenge belongs to the requesting OIDC client,
   // never to the workbench token store. Only the Identity response can select
   // the registered redirect; never take a destination from the login URL.
-  browserLogin(challenge: string) {
-    const submit = <T>(path: string, identifier: string, verification_code?: string) =>
-      this.request<T>(path, {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({login_challenge: challenge, identifier, verification_code}),
-      });
+  browserLogin(challenge: string, providers?: URLSearchParams) {
     return {
-      requestCode: (identifier: string) => submit<void>("/login/codes", identifier),
-      verifyCode: async (identifier: string, code: string) => {
-        const result = await submit<{redirect_uri: string; response_parameters: {code: string; state?: string}}>("/login", identifier, code);
-        const target = new URL(result.redirect_uri);
-        const params = result.response_parameters;
-        if (target.origin !== location.origin || target.username || target.password || !params?.code ||
-            ![callbackPath, nativeCallback, operationsPath, "/account/"].includes(target.pathname)) {
-          throw new AuthRequestError("Invalid callback", 400, 0, "login_context_expired", "", "/login");
+      requestCode: (identifier: string) => this.request<void>("/login/codes", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({login_challenge: challenge, identifier}),
+      }),
+      verifyCode: (identifier: string, verification_code: string) =>
+        this.submitLogin({login_challenge:challenge, identifier, verification_code}, browserGrant),
+      loginOptions: providers ? () => this.loginOptions(providers) : undefined,
+      beginLogin: async (option?: LoginOption) => {
+        if (!option) return;
+        const target = new URL(option.authorize_url, location.origin);
+        if (target.origin !== location.origin || target.pathname !== "/oauth2/authorize" || target.username || target.password) {
+          throw new AuthRequestError("Invalid provider", 400, 0, "login_context_expired");
         }
-        target.searchParams.set("code", params.code);
-        if (params.state) target.searchParams.set("state", params.state);
-        location.replace(target.href);
+        location.assign(target.href);
       },
     };
   }
-  private async authorization(silent = false) {
-    const verifier = random(64), state = random(32), nonce = random(32);
+  private async authorization(silent = false, external = false) {
+    const verifier = random(64), state = desktop && external ? "paico-desktop." + random(24) : random(32), nonce = random(32);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
     const pending = { verifier, state, nonce, gateway, clientId: oidcClient, redirect: redirect(), createdAt: Date.now(), ...(silent ? { silent: true } : {}) };
     const params = new URLSearchParams({
@@ -502,11 +568,17 @@ export class RemoteAuth {
     if (silent) params.set("prompt", "none");
     return { pending, url: gateway + "/oauth2/authorize?" + params };
   }
-  async beginLogin() {
-    const { pending, url } = await this.authorization();
+  async beginLogin(option?: LoginOption) {
+    const { pending, url } = await this.authorization(false, !!option);
+    const target = new URL(url);
+    if (option) {
+      target.searchParams.set("identity_provider", option.provider_id);
+      target.searchParams.set("prompt", "login");
+    }
+    if (desktop && inviteHint()) target.searchParams.set("invite", inviteHint());
     sessionStorage.setItem(pendingKey, JSON.stringify(pending));
-    if (desktop) await desktop.authorize(url);
-    else location.assign(url);
+    if (desktop) await desktop.authorize(target.href);
+    else location.assign(target.href);
   }
   async trySilentLogin(): Promise<boolean> {
     const eligible = () => !desktop && !legacyLogin() && !getAuth() &&
@@ -592,6 +664,7 @@ export class RemoteAuth {
     );
     const params = new URLSearchParams({
       client_id: oidcClient,
+      identity_provider: "self",
       response_type: "code",
       redirect_uri: redirect(),
       scope: "openid profile skiff.access",
@@ -617,27 +690,22 @@ export class RemoteAuth {
     if (!this.challenge || this.challenge.identifier !== identifier.trim().toLowerCase()) throw new AuthRequestError("Missing login challenge", 400, 0, "login_context_expired", "", "/login");
     const { verifier, state, id } = this.challenge;
     identifier = this.challenge.identifier;
-    const result = await this.request<{
-      redirect_uri: string;
-      response_parameters: { state: string; code: string };
-    }>("/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        identifier,
-        login_challenge: id,
-        verification_code: code,
-      }),
+    const clear = () => { if (this.challenge?.id === id) this.challenge = undefined; };
+    const pending = await this.submitLogin({identifier, login_challenge:id, verification_code:code}, grant => {
+      clear();
+      return this.exchange(grant, identifier, state, verifier);
     });
+    if (pending) clear();
+    return pending;
+  }
+  private async exchange(result: LoginGrant, identifier: string, state: string, verifier: string) {
     if (
       result.redirect_uri !== redirect() ||
       result.response_parameters?.state !== state ||
       !result.response_parameters?.code
     ) {
-      this.challenge = undefined;
       throw new AuthRequestError("Invalid authorization callback", 400, 0, "login_context_expired", "", "/login");
     }
-    this.challenge = undefined;
     const token = await this.request<{
       access_token: string;
       expires_in?: number;

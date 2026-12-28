@@ -68,3 +68,21 @@ func TestCallbackRejectsUnknownCapability(t *testing.T) {
 		t.Fatalf("expected 401, got %d", w.Code)
 	}
 }
+
+func TestIdentityRegistrationBoundary(t *testing.T) {
+	h := (&app{}).handler()
+	for _, operation := range []string{
+		"GET /api/capabilities", "GET /oauth2/login-options", "POST /login/activate",
+		"GET /admin/registration-policy", "PUT /admin/registration-policy",
+		"GET /admin/invite-codes", "POST /admin/invite-codes", "GET /admin/invite-codes/id/uses",
+		"POST /admin/invite-codes/id/revoke", "GET /api/me/invite-code", "POST /api/me/invite-code",
+		"GET /operations", "GET /operations/", "GET /operations/assets/private.js",
+	} {
+		method, path, _ := strings.Cut(operation, " ")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		if w.Code != http.StatusNotFound || w.Header().Get("Location") != "" {
+			t.Errorf("Core must not serve %s: %d", operation, w.Code)
+		}
+	}
+}

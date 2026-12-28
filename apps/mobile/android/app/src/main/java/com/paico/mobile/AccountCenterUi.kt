@@ -135,6 +135,7 @@ private fun AccountCenterContent(model: AppModel, wide: Boolean, request: Accoun
                         ProfileContact(model, info, type) { contact = type to it }
                     }
                 }
+                AccountInvites(model, request)
             }
             if (wide) {
                 if (model.preview) TokenUsageEntry(model) { usageOpen = true }

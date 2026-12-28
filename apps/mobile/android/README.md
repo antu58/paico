@@ -10,7 +10,7 @@
 
 1. **复制配置**：`cp -n skiff.config.example.json skiff.local.json`。填写设备能访问的 HTTPS 源站 `gateway_origin`，按需修改 `android_application_id`（默认 `com.paico.app`）。
 2. **打开工程**：在 Android Studio 打开 `apps/mobile/android/`（工程 `PaiCo`，源码命名空间 `com.paico.mobile`），启动模拟器或连接测试设备。使用命令行时执行 `cd apps/mobile/android`。
-3. **安装启动**：点击 **Run**，或执行 `./gradlew installDebug` 后打开派派协作，用管理员已开通的账号登录。换地址后重新构建。
+3. **安装启动**：点击 **Run**，或执行 `./gradlew installDebug` 后打开派派协作，按当前服务提供的方式登录。换地址后重新构建。
 
 只改一次构建可用 `./gradlew assembleDebug -PskiffGatewayOrigin=https://gateway.example.org -PskiffApplicationId=org.example.paico`，输出在 `app/build/outputs/apk/debug/app-debug.apk`。Debug 使用调试签名；正式签名和厂商推送配置须匹配实际包名，私有配置不要提交。
 
@@ -70,6 +70,12 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 ### 退出登录和注销账号
 
 手机、平板分别按上方隔离截图步骤选 `AccountSafetyUiTest`，传入 `viewport=phone` 或 `viewport=tablet`。仅使用临时存储、预览身份和模拟请求。核对设置根页、各账号入口、退出确认与取消、教学子页返回和暂不、注销两步取消、口令严格匹配、验证码失败和防重复提交。截图为 `skiff-android-ux/<viewport>-account-*.png`。用 `./gradlew :app:testUiTestUnitTest --tests 'com.paico.mobile.Stage3Test.*ccount*'` 检查切换登录后旧请求不能用新账号重试。
+
+### 邀请注册
+
+`./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.InviteRegistrationTest` 验证邮箱和手机共用的登录流程、原生 ID Token 授权、系统浏览器回调、原授权续接、名额变化及切号隔离。Google 和 Apple 入口由登录选项决定，使用系统浏览器。浏览器里的邀请码验证完成后，经 `/skiff/callback` 交回授权码。登录深链 `skiff://login?invite=…` 只预填，不自动提交。
+
+沿用定向截图的独立测试包，分别运行 `InviteRegistrationUiTest#login` 和 `InviteRegistrationUiTest#account`。前者核对登录页、原生凭据限流后返回、错码重填与一次验证码进入工作台，后者核对「我的邀请码」按需出现、领取、复制、历史、收紧及作废。两项只使用合成响应、临时存储和内存剪贴板，深浅色原图位于 `skiff-android-ux/<viewport>-invite-*.png`。
 
 ### 派派分组与详情
 

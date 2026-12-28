@@ -112,7 +112,7 @@ class CoreTest {
         }
         val auth = AuthClient(gw, store, transport)
         auth.sendCode("tester@example.com")
-        val session = auth.login("tester@example.com", "123456")
+        val session = requireNotNull(auth.login("tester@example.com", "123456"))
         assertTrue(session.valid())
         assertEquals(session, store.value)
         assertEquals("user", auth.request("/api/me").asJsonObject.str("user_id"))
