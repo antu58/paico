@@ -15,9 +15,18 @@ const { desktop, root, web, buildDesktop, bundleHost } = require("./package-buil
 const pkg = require("../package.json");
 const executable = "Skiff";
 const englishDisplayName = "PaiCo";
-const output = join(desktop, "dist-app");
+const arch = process.env.PAICO_MAC_ARCH ?? process.arch;
+if (!["x64", "arm64"].includes(arch)) throw Error("PAICO_MAC_ARCH 仅支持 x64 或 arm64");
+const cross = arch !== process.arch;
+const notarize = process.argv.includes("--notarize");
+const distribution = notarize || process.argv.includes("--distribution");
+const profile = process.env.PAICO_NOTARY_PROFILE;
+if (notarize && !profile?.trim()) throw Error("公证需要 PAICO_NOTARY_PROFILE 钥匙串配置");
+const output = join(desktop, "dist-app", distribution || cross ? arch : "");
 const destination = join(output, pkg.productName + ".app");
 const identity = findSigningIdentity();
+if (distribution && !identity.name.startsWith("Developer ID Application:"))
+  throw Error("正式打包需要 Developer ID Application 签名身份");
 console.log("macOS 签名：" + (identity.hash === "-" ? "ad-hoc" : "codesign"));
 if (identity.hash === "-")
   console.warn("无持久钥匙串会话：ad-hoc 签名应用仅保存本次运行的登录会话。");
@@ -37,13 +46,36 @@ try {
   const copy = (from, to) => run("/usr/bin/ditto", [from, to]);
   const plist = join(contents, "Info.plist");
   const set = (file, key, value) => run("/usr/bin/plutil", ["-replace", key, "-string", value, file]);
-  const sign = (path, deep = false) => run("/usr/bin/codesign", [
-    "--force", ...(deep ? ["--deep"] : []), "--sign", identity.hash, "--timestamp=none", path,
+  const sign = (path, entitlements) => run("/usr/bin/codesign", [
+    "--force", "--sign", identity.hash,
+    ...(distribution ? ["--timestamp", "--options", "runtime"] : ["--timestamp=none"]),
+    ...(distribution && entitlements ? ["--entitlements", join(__dirname, entitlements)] : []), path,
   ]);
 
-  // require("electron") also downloads the matching release on first use.
-  const electronApp = resolve(dirname(require("electron")), "../..");
-  copy(electronApp, app);
+  let nodeSource = process.execPath;
+  if (cross) {
+    const download = (url, checksum) => {
+      const file = join(stage, url.split("/").pop());
+      run("/usr/bin/curl", ["-q", "-fsSL", "--proto", "=https", "--retry", "2", "--max-time", "600", "-o", file, url]);
+      if (execFileSync("/usr/bin/shasum", ["-a", "256", file], { encoding: "utf8" }).split(" ")[0] !== checksum)
+        throw Error("SHA-256 校验失败：" + file);
+      return file;
+    };
+    const version = pkg.devDependencies.electron;
+    const zip = `electron-v${version}-darwin-${arch}.zip`;
+    const archive = download(`https://github.com/electron/electron/releases/download/v${version}/${zip}`,
+      require("electron/checksums.json")[zip]);
+    run("/usr/bin/ditto", ["-x", "-k", archive, stage]);
+    renameSync(join(stage, "Electron.app"), app);
+    const nodeDir = `node-v24.15.0-darwin-${arch}`;
+    const tar = download(`https://nodejs.org/dist/v24.15.0/${nodeDir}.tar.gz`, arch === "arm64"
+      ? "372331b969779ab5d15b949884fc6eaf88d5afe87bde8ba881d6400b9100ffc4"
+      : "ffd5ee293467927f3ee731a553eb88fd1f48cf74eebc2d74a6babe4af228673b");
+    nodeSource = join(stage, nodeDir, "bin/node");
+    run("/usr/bin/tar", ["-xzf", tar, "-C", stage, nodeDir + "/bin/node"]);
+  } else {
+    copy(resolve(dirname(require("electron")), "../.."), app);
+  }
   renameSync(join(contents, "MacOS/Electron"), join(contents, "MacOS", executable));
   for (const [key, value] of Object.entries({
     CFBundleDisplayName: pkg.productName,
@@ -71,12 +103,16 @@ try {
     set(helperPlist, "CFBundleName", newName);
     set(helperPlist, "CFBundleExecutable", newName);
     set(helperPlist, "CFBundleIdentifier", bundleId + ".helper" + (kind ? "." + kind.toLowerCase() : ""));
-    sign(helper);
+    sign(helper, !kind || kind === "Renderer" ? "mac-jit.plist" : undefined);
   }
-  // The downloaded Electron release has linker-signed binaries, but not
-  // sealed framework bundles. Seal these before signing the enclosing app.
+  // Sign nested binaries before sealing their containing frameworks.
+  sign(join(frameworks, "Squirrel.framework/Versions/A/Resources/ShipIt"));
+  const electron = join(frameworks, "Electron Framework.framework/Versions/A");
+  for (const dir of ["Libraries", "Helpers"])
+    for (const file of readdirSync(join(electron, dir)))
+      if (dir === "Helpers" || file.endsWith(".dylib")) sign(join(electron, dir, file));
   for (const folder of readdirSync(frameworks).filter((name) => name.endsWith(".framework")))
-    sign(join(frameworks, folder), true);
+    sign(join(frameworks, folder));
 
   rmSync(join(resources, "default_app.asar"), { force: true });
   rmSync(join(resources, "electron.icns"), { force: true });
@@ -96,23 +132,49 @@ try {
     copyFileSync(join(desktop, "assets", name), join(appRoot, "assets", name));
   copy(join(web, "dist"), join(resources, "web"));
   run("npm", ["ci", "--omit=dev"], { cwd: appRoot });
-  run("go", ["build", "-o", join(resources, "node-runner"), "./node-runner"], { cwd: root });
+  run("go", ["build", "-o", join(resources, "node-runner"), "./node-runner"], {
+    cwd: root, env: { ...process.env, GOOS: "darwin", GOARCH: arch === "x64" ? "amd64" : arch,
+      ...(cross ? { CGO_ENABLED: "0" } : {}) },
+  });
 
-  sign(bundleHost(resources));
+  const node = bundleHost(resources, false, nodeSource);
+  if (distribution || cross) {
+    for (const file of [join(contents, "MacOS", executable), node, join(resources, "node-runner")])
+      run("/usr/bin/lipo", [file, "-verify_arch", arch === "x64" ? "x86_64" : arch]);
+  }
+  // Intel Node 24 uses executable pages outside MAP_JIT. Limit this exception to Node.
+  sign(node, arch === "x64" ? "mac-node-x64.plist" : "mac-jit.plist");
+  if (distribution && !cross) run(node, [join(resources, "runtime/bot-runtime/host.mjs"), "--check"]);
   sign(join(resources, "node-runner"));
-  sign(app);
+  sign(app, "mac-jit.plist");
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
   run("/usr/bin/plutil", ["-lint", plist]);
+
+  // AppleDouble sidecars next to framework symlinks break strict code signing on extraction.
+  const archiveApp = (source, zip) => run("/usr/bin/ditto", [
+    "-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", source, zip,
+  ]);
+  if (notarize) {
+    const upload = join(stage, "PaiCo.zip");
+    archiveApp(app, upload);
+    const result = execFileSync("xcrun", ["notarytool", "submit", upload, "--keychain-profile", profile,
+      "--wait", "--output-format", "json"], { encoding: "utf8" });
+    if (JSON.parse(result).status !== "Accepted") throw Error("Apple 未通过公证");
+    run("xcrun", ["stapler", "staple", app]);
+    run("xcrun", ["stapler", "validate", app]);
+    run("/usr/sbin/spctl", ["--assess", "--type", "execute", app]);
+  }
 
   // Publish only after successful build and validation.
   rmSync(destination, { recursive: true, force: true });
   renameSync(app, destination);
-  const release = resolve(process.env.PAICO_RELEASE_DIR || join(desktop, "release"));
+  const release = resolve(process.env.PAICO_RELEASE_DIR || join(desktop, "release", notarize ? "notarized" : distribution ? "signed" : ""));
   mkdirSync(release, { recursive: true });
-  const archive = join(release, `PaiCo-${pkg.version}-macOS-${process.arch}.zip`);
-  run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "--norsrc", destination, archive]);
+  const archive = join(release, `PaiCo-${pkg.version}-macOS-${arch}.zip`);
+  archiveApp(destination, archive);
   console.log("打包完成：" + archive);
-  console.log("启动：open " + JSON.stringify(destination));
+  if (cross) console.log("未运行目标架构应用，须在对应 Mac 验证启动");
+  else console.log("启动：open " + JSON.stringify(destination));
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

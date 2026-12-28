@@ -60,6 +60,23 @@ open "apps/desktop/dist-app/派派协作.app"
 
 打包会编译 Web、Electron 和本机架构的执行器，并写入网关配置。改地址后重新打包。无证书时仅做本机临时签名；正式分发使用 Developer ID 签名并另行公证。签名身份仅在本机指定。
 
+### macOS 分发
+
+按锁文件安装依赖，使用原生 Electron、官方独立版 Node.js 24 和 Go。打包会复制 Node 可执行文件，不支持依赖外部 libnode 的构建。用 `SKIFF_MAC_SIGN_IDENTITY` 指定发布团队的 Developer ID Application 证书指纹。
+
+```sh
+# 签名并生成 ZIP，不提交公证
+npm --prefix apps/desktop run package:mac -- --distribution
+# 仅在获准提交 Apple 且 PAICO_NOTARY_PROFILE 已指定本机 notarytool 钥匙串配置时运行
+npm --prefix apps/desktop run package:mac -- --notarize
+```
+
+分别设置 `PAICO_MAC_ARCH=x64` 和 `PAICO_MAC_ARCH=arm64` 生成两套包，默认使用当前 Node 架构。交叉构建核对目标 Electron 和 Node 的 SHA-256，按目标架构编译执行器。分发应用位于 `apps/desktop/dist-app/<arch>/派派协作.app`，ZIP 默认写入 `apps/desktop/release/signed/`，公证、装订票据和 Gatekeeper 检查通过后重新归档到 `apps/desktop/release/notarized/`。可用 `PAICO_RELEASE_DIR` 覆盖 ZIP 目录。
+
+用 `node --test apps/desktop/test/mac-signing.test.cjs` 验证身份选择和错误配置。用系统归档实用工具解压后，为同一命令设置目标 `PAICO_MAC_ARCH`、ZIP 绝对路径 `PAICO_TEST_MAC_ZIP` 和应用绝对路径 `PAICO_TEST_MAC_APP`，复验框架元数据、架构和签名。仅本机架构执行 Node 和 Electron 自检；发布前还要在对应 Mac 上验证启动和设备执行。
+
+在 Python 3.11+ 虚拟环境安装 `dmgbuild==2.0.0`。从仓库根目录执行 `python apps/desktop/scripts/package-dmg.py "$app" "$dmg"`，输入为复验后的解压应用，输出为待独立签名、公证和装订的镜像。只读挂载，核对 700 × 460 窗口、普通和 Retina 拖拽指引、Applications 链接、签名及票据。
+
 ### Windows x64 免安装版
 
 在 macOS、Linux 或 Windows 上完成前两步，另备 Python 3（Windows 用 `python`，其余用 `python3`），执行：
