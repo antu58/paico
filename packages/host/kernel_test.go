@@ -634,6 +634,14 @@ func TestPiWebGuard(t *testing.T) {
 		if ready {
 			k.runtime.Web = &WebTools{}
 		}
+		calls := 0
+		k.runtime.Search = func(_ context.Context, engine protocol.TurnEngine, v protocol.ToolCallPayload) protocol.ToolResultPayload {
+			calls++
+			if engine.MessageID != "turn" || v.OperationID != "op" || string(v.Args) != `{"query":"news"}` {
+				t.Fatal("wrong search")
+			}
+			return protocol.ToolResultPayload{OK: true, Result: marshal("source")}
+		}
 		k.runtime.ContainsSecret = func(s string) bool { return strings.Contains(s, "protected-value") }
 		k.runtime.Run = func(_ context.Context, d protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), call func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 			if (len(d.AllowedTools) == 1) != ready {
@@ -644,6 +652,13 @@ func TestPiWebGuard(t *testing.T) {
 					t.Fatal("unsafe call", err)
 				}
 			}
+			if _, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: json.RawMessage(`{"query":"protected\u002dvalue"}`)}); err != os.ErrPermission {
+				t.Fatal("escaped secret")
+			}
+			res, err := call(protocol.ToolCallPayload{Tool: "web_search", OperationID: "op", Args: marshal(map[string]string{"query": "news"})})
+			if ready && (err != nil || !res.OK || string(res.Result) != `"source"` || calls != 1) || !ready && (err != os.ErrPermission || calls != 0) {
+				t.Fatal("wrong search authorization", calls, err)
+			}
 			return "done", nil
 		}
 		k.send = func(m protocol.Message) error {
@@ -652,6 +667,6 @@ func TestPiWebGuard(t *testing.T) {
 			}
 			return nil
 		}
-		k.run(t.Context(), turn, protocol.TurnStartPayload{AllowedTools: []string{"web_search"}}, "")
+		k.run(t.Context(), turn, protocol.TurnStartPayload{TurnEngine: protocol.TurnEngine{MessageID: "turn"}, AllowedTools: []string{"web_search"}}, "")
 	}
 }

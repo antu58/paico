@@ -33,6 +33,7 @@ func (f RuntimeFailure) Error() string { return f.Code }
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
 	Web            *WebTools
+	Search         func(context.Context, protocol.TurnEngine, protocol.ToolCallPayload) protocol.ToolResultPayload
 	Invalidate     func(bot, session string)
 	ContainsSecret func(string) bool
 	Ready          func(protocol.TurnEngine) bool
@@ -654,6 +655,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 		}
 		if web {
+			if v.Tool == "web_search" && k.runtime.Search != nil {
+				return k.runtime.Search(ctx, d.TurnEngine, v), nil
+			}
 			return k.runtime.Web.Call(ctx, v), nil
 		}
 		if v.Tool == "save_secret" {
