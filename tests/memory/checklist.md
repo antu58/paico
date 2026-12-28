@@ -7,6 +7,7 @@
 - [自动] `TestWorkspaceMemoryBoundary`、`TestNoStandaloneMemoryRead` 与 `deploy/test_contract_checks.py` 验证信息页仅显示最后更新时间。即使是在线主人也没有读取正文或单条、手工写记忆的独立路由，宿主拒绝绕过对话的读取帧。更正、查找与遗忘由派派在对话内完成。
 - [自动] `TestMemorySummaryBudget`、`TestMemoryDraft`、`TestMemoryJournalHistory`、`TestMemoryViewFences` 与 `BenchmarkMemory` 对照长短混合的百条、千条和万条样本。摘要按字节预算保留主人锁定项和完整 ID，能按原 ID 找到归档全文。暂存中历史不能冒充现行偏好，撤回使旧稿失效，失败操作不污染同轮其他改动。
 - [自动] #1032 `TestMemoryOnDemand` 验证历史规则按需查询、记住新规则落盘、跨轮改撤和换模不复活，未调用前零正文。
+- [自动] #1024 `TestMemoryQueryTerms` 用空格分隔的多个关键词查同一条事实或同一行笔记，核对词序、大小写、跨记录误拼、零命中和逐字 ID。dev 另开新话题盲问随机偏好，须看到检索、原值和未变的提交时间。
 - [自动] `TestContextAnchors`、`TestWorkspaceProfileProjectionAndNotice` 压缩续聊、跨引擎和宿主重建均只投射一份最新固定规则与身份。宿主收到完整独立简介，缺省身份已含的简介不再传入模型。记忆不自动进入请求，摘要不能授予工具，用量仍准确。
 - [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活。
 - [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/{host-pi,pi-rpc}.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，同源模板不超过 8 行。只提示必要时用协作工具找其他派派，不常驻名单。Host 首轮精简契约不超过 1750 字符，Pi 内核不超过 190 字节，记忆与设备发现响应不超过 2400 字节，合计估算不超过 825。保留主动维护、只读目录、禁止明文密钥及仅主会话长线议题或明确要求才提议拆分；拒绝不重复，外部来信不提议。

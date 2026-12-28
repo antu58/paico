@@ -521,7 +521,7 @@ func TestMemoryOnDemand(t *testing.T) {
 			t.Error("committed memory pushed into a new conversation")
 		}
 		if strings.Contains(string(d.Input), "之前定过什么") {
-			if !strings.Contains(d.MemoryRules, "偏好") || !strings.Contains(d.MemoryRules, "memory") {
+			if !strings.Contains(d.MemoryRules, "偏好") || !strings.Contains(d.MemoryRules, "memory") || !strings.Contains(d.MemoryRules, "已有长期记忆") {
 				t.Error("missing query guidance")
 			}
 			result, err := tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"query": "周报"})})

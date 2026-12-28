@@ -373,6 +373,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 		}
 		memoryTools(&data)
+		if t.memory != nil && len(t.memory.known) > 0 && slices.Contains(data.AllowedTools, "read_memory_index") {
+			data.MemoryRules += "已有长期记忆。跨话题仍适用的格式或偏好须核实，检索未命中不代表没有约定。"
+		}
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()

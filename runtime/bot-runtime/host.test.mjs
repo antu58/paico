@@ -409,6 +409,8 @@ test('inline canvas is a direct closed action with no device or file grant', {sk
   assert.equal(action.additionalProperties,false);
   assert.equal(action.properties.content.maxLength,65536);
   assert.match(action.description,/inline.*HTML/i);
+  assert.match(action.description,/preview.*without.*sign-off/i);
+  assert.match(action.description,/code changes.*require.*owner.*sign-off/i);
   const frame=run(grants,'resources.canvas',args);
   assert.equal(frame.tool,'publish_canvas');
   assert.deepEqual(frame.args,args);

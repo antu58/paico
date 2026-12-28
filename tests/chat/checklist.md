@@ -93,6 +93,7 @@
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestSessionAttachmentsPostgres`、`TestTurnImages`、`TestChatImage`、`node --test host-images.test.mjs`：仅本轮已绑定、在宿主对应会话目录且摘要与 MIME 匹配的图片可进视觉输入；越界、链接、篡改、缺失与普通文件不得读入。Codex 首轮与工具续跑、Pi RPC、Claude 传图，派工契约区分同机原图和跨机任务，不支持时明确告知；真实 Codex 回环核对首次与 resume 的本轮像素。指定 gpt-6.3-astra 的带图修复请求及续轮只经授权的 `cards.send` 派工，顶层和 `additional_tools` 均不发布原生执行、文件、搜索或协作工具。
 - [自动] `TestArtifactPreview`：普通 HTML 经授权下发原文，拒绝状态写入和伪造 standalone 声明。用 `testStandaloneCard` 和 `standaloneCard` 验证原卡点击、全屏复用、导航拦截和源码。核对未授权文件仍显示原有文件信息。
+- [自动] #1024 `node --test runtime/bot-runtime/host.test.mjs` 区分主人请求的对话样板与定稿后的代码实施。S16 在未定稿时要有可操作的内联样板，不能只复述确认，仍须零任务、零设备作业。
 - [自动] `TestCanvasInline`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs` 验证主人直发仅凭标题和 HTML 发布与改稿，原件恰好 64 KiB 可读、超限与外部资源拒绝，重复请求同一条，跨账号与旧版本拒绝，消息及事件不含原件，无设备作业。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
 - [自动] `TestP1Choice`、`TestQuotedQuestionsAtomicContinuation`：显式单选题含唯一稳定选项 ID、可选单一推荐与自由输入；拒绝无效推荐和重复标签。点击或自填按原卡只生成一次结构化回执，原卡和工作台增量回读保留选择 ID，旧无选项问题保留引用回复与同步。

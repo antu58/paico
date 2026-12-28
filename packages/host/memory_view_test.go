@@ -214,3 +214,25 @@ func TestMemoryViewFences(t *testing.T) {
 		}
 	})
 }
+
+func TestMemoryQueryTerms(t *testing.T) {
+	p := memoryFixture(t, 0)
+	if _, err := p.commit(t.Context(), nonce(), []Change{
+		{Body: "借阅简报的第一行只写「风桅」", Evidence: nonce()},
+		{Body: "每周归档安排在周五", Evidence: nonce()},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.atomic("memory/journal/2026-01.md", "2026-01-01 | Weekly notes | 周五归档\n2026-01-02 | 借阅简报 | 发送\n"); err != nil {
+		t.Fatal(err)
+	}
+	a := testMemoryTurn(t, p)
+	for q, want := range map[string]string{"第一行 借阅简报": "风桅", "weekly\t归档": "Weekly notes", "借阅简报 周五": "", "风桅 缺词": ""} {
+		r := a.tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"query": q})})
+		var hits []struct{ Text string }
+		if !r.OK || json.Unmarshal(r.Result, &hits) != nil ||
+			want == "" && len(hits) != 0 || want != "" && (len(hits) != 1 || !strings.Contains(hits[0].Text, want)) {
+			t.Errorf("unexpected result for %q: %s", q, r.Result)
+		}
+	}
+}

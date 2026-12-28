@@ -333,9 +333,18 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 		facts, m, hotCount = v.facts, v.meta, v.hotCount
 	}
 	hits := []map[string]any{}
-	q = strings.ToLower(q)
+	terms := strings.Fields(strings.ToLower(q))
+	matches := func(body string) bool {
+		body = strings.ToLower(body)
+		for _, term := range terms {
+			if !strings.Contains(body, term) {
+				return false
+			}
+		}
+		return true
+	}
 	for i, f := range facts {
-		if id != "" && f.id != id || id == "" && !strings.Contains(strings.ToLower(f.body), q) || !a.p.safe(f.body) {
+		if id != "" && f.id != id || id == "" && !matches(f.body) || !a.p.safe(f.body) {
 			continue
 		}
 		name := hot
@@ -357,7 +366,7 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 			return err
 		}
 		for line := range strings.Lines(body) {
-			if len(line) > factLimit || !strings.Contains(strings.ToLower(line), q) || !a.p.safe(line) {
+			if len(line) > factLimit || !matches(line) || !a.p.safe(line) {
 				continue
 			}
 			a.observe(line)
