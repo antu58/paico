@@ -390,6 +390,8 @@ class ChatReplyUiTest {
         var done = false
         var sent = false
         open(dark, english = english) { snapshot ->
+            // The preview also has two pending collaborations for this Pai in a different chat.
+            snapshot.add("collaborations", com.google.gson.JsonArray())
             val messages = mutableListOf(Message("user", question, "u", turnId = "review", createdAt = time).wire())
             if (count > 0) {
                 messages += Message("assistant", intro, "intro", activityTurnId = "review", createdAt = time).wire()
