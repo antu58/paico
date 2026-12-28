@@ -9,6 +9,7 @@ import { actions, previewLimit, type Action, type ResourceClient, type ResourceE
 import { Modal } from "./overlays";
 import { Filename, ImagePreview, PreviewSurface } from "./PreviewSurface";
 import { useToast } from "./Toast";
+import { ClearedFile } from "./ChatAttachments";
 import { FilePreview } from "./FilePreview";
 import "./MessageResource.css";
 
@@ -206,18 +207,24 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   const progress = busy && <div className="resource-row"><small role="status">{busy}</small>
     <button onClick={() => active.current?.abort()}>{t("取消","Cancel")}</button></div>;
   if (card.kind === "files") {
-    const access = card.items.map(item=>{
+    const items=card.items.filter(file=>file.status!=="cleared");
+    const cleared=card.items.filter(file=>file.status==="cleared");
+    const access = items.map(item=>{
       const node = nodes.find(n=>n.node_id===item.node_id);
       return [item.id,item.preview_kind,node?.online,node?.owned];
     });
-    return <section className="message-resource file-resource" aria-busy={!!busy}>
-      <FileList key={JSON.stringify([offline,access])} card={card} client={client} zh={zh} localNodeId={localNodeId}
+    return <>
+    {cleared.length>0 && <div className="message-attachments">{cleared.map(file=>
+      <ClearedFile key={file.id} name={file.name} mime={file.mime_type} zh={zh}/>)}</div>}
+    {items.length>0 && <section className="message-resource file-resource" aria-busy={!!busy}>
+      <FileList key={JSON.stringify([offline,access])} card={{...card,items}} client={client} zh={zh} localNodeId={localNodeId}
         nodes={nodes} offline={offline} busy={!!busy} issues={issues} download={download} reason={reason}
         cancel={()=>active.current?.abort()}/>
       {progress}
-    </section>;
+    </section>}</>;
   }
   const current = card.versions.find(v => v.version === version) ?? card.versions.at(-1)!;
+  if(card.status==="cleared")return <ClearedFile name={current.name} mime={current.mime_type} zh={zh}/>;
   const spec = canvas?.client && canvasSpec(canvas.message);
   const canPreview = spec && spec.version === current.version;
   const html = current.mime_type === "text/html";

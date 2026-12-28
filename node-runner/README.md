@@ -101,6 +101,8 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 
 Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工具登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
+需要临时 Git 工作树时，只能建在 `$PAICO_WORKSPACES_DIR/<repo>/<name>`，不得散落在主仓旁或会话缓存中。节点默认使用系统用户的 `~/.paico/workspaces`，不随托管 CLI 的 HOME 改变。可在启动节点前用 `PAICO_WORKSPACES_DIR` 指定独立的绝对路径或 `~/` 路径；相对路径或与节点状态目录重叠的覆盖回退到默认值。节点不预建工作树，清理会话缓存不回收工作树。
+
 注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱。
@@ -156,7 +158,8 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 | `SKIFF_ENABLE_REMOTE_DESKTOP` | `enable_remote_desktop` | false |
 | `SKIFF_VNC_ADDR` | `vnc_addr` | `127.0.0.1:5900`，仅允许回环 IP |
 
-- 文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
+- 聊天上传和执行临时文件归入 `hosts/<服务和账号节点摘要>/<派派>/sessions/<会话>/<目录编号>/`。派派在其中的 `tmp/` 工作，设备作业只将临时目录指向这里，项目工作目录不变。清理只按原身份和目录编号执行，不跟随符号链接或消息中的路径。普通文件传输接收目录、外部副本、项目、记忆和技能不参与清理。
+- 普通传输文件经 WebRTC DataChannel 直达本机（Pion WebRTC v4，显式启用 mDNS 查询兼容 Safari `.local` 候选）；服务端在内存转发 SDP/Trickle ICE、活跃进度与终态。流式写接收目录临时文件，验证 SHA-256 后以同文件系统原子发布并同名加序号；自动保存，无需确认。优先使用服务端下发的 `ice_servers`（含短期 TURN 凭据），由 ICE 优先直连、必要时经 TURN 转发加密数据包。25 秒建连超时，不通过 HTTP 中转文件。
 - `node-runner -probe-agents` 为独立诊断入口，检查桌面工具仓的托管版本（用 `SKIFF_DESKTOP_DATA` 指定目标账号的 `state_dir`）。追加 `-probe-local-only` 只核对安装，不执行智能体。桌面应用不启动这个命令。
 - 节点先以本地探测和快速硬件指标注册；收到 `registered` 后在后台补全 CLI 版本、模型、GPU 指标及 Agy 分组配额，完成即发送一次心跳，后续每 15 秒的保活心跳不等待探测完成。Agy 识别新版 `~/.gemini/antigravity-cli/antigravity-oauth-token`、Gemini 凭据及 API Key，优先读取新版设置；托管 Agy 还须成功获取模型列表才能就绪。后台复用 5 分钟内存模型列表缓存，凭据变化或显式完整扫描立即刷新；`agy usage` 的剩余百分比换算为已用百分比，分别呈现模型组的 5 小时与 7 天窗口，零值重置时间省略。注册及心跳不上传凭据、安装路径或命令参数。
 - 个人 runner 注册声明 `probe_agents_supported`；收到 `probe_agents_request` 后后台执行有界完整扫描（最多 4 个并发请求、每次 12 秒超时），回复同 `request_id` 的 `probe_agents_result` 及最新探测清单。托管工具派工时锁定当前版本，其余工具在路径缓存未命中时重新查找；迟到的后台探测不会覆盖较新的探测结果。探测不会阻塞任务调度，不接收远程命令、路径或参数。

@@ -959,13 +959,17 @@ struct Workbench: View {
                 botPath = phoneSearch ? [] : tabs.active.map { [$0.destination] } ?? []
             }
         }
-        .alert(p.text("删除会话？", "Delete conversation?"), isPresented: Binding(
-            get: { state.conversationToDelete != nil }, set: { if !$0 { state.conversationToDelete = nil } }
-        ), presenting: state.conversationToDelete) { c in
-            Button(p.text("确认删除", "Delete"), role: .destructive) { Task { await state.deleteConversation(c) } }
+        .alert(state.sessionCleanup?.deleting == true ? p.text("确认删除话题", "Delete topic?") : p.text("清理会话缓存", "Clear chat cache"),
+               isPresented: Binding(get: { state.sessionCleanup != nil }, set: { shown in
+                   if !shown { Task { @MainActor in state.sessionCleanup = nil } }
+               }),
+               presenting: state.sessionCleanup) { request in
+            Button(request.deleting ? p.text("确认删除", "Delete") : p.text("确认清理", "Clear cache"), role: .destructive) {
+                Task { await state.confirmSessionCleanup(request) }
+            }
             Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { c in
-            Text(state.deleteConfirmationMessage(c))
+        } message: { request in
+            Text(state.cleanupMessage(request))
         }
     }
 

@@ -817,6 +817,14 @@ export function createPreviewApi(
       throw new RemoteRequestError("附件暂时无法清理，请重试取消。",503);
     } finally {canceling.delete(message.message_id);}
   }
+  function previewCache(target:Session) {
+    const state=load();
+    const session=state.sessions.find(s=>s.session_id===target.session_id && s.bot_id===target.bot_id);
+    if(!state.account || !session || (!session.is_main && !session.topic_status))throw Error("Invalid chat");
+    const files=[...(session.draft_attachments??[]),...session.messages.flatMap(m=>m.attachments??[])].filter(a=>!a.cleared);
+    const version=JSON.stringify([state.account.user_id,...files.map(a=>a.id)]);
+    return {state,session,files,version};
+  }
   const api:PreviewApi = {
     ...previewDeviceTools(id => load().nodes.find(n=>n.node_id===id)?.tools ?? [], (id,tools) => {
       const state=load();
@@ -825,6 +833,21 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
+    sessionCache:{
+      async get(target){
+        const {files,version}=previewCache(target);
+        return {size_bytes:files.reduce((sum,a)=>sum+a.size_bytes,0),estimated:false,version};
+      },
+      async clear(target,expected){
+        const {state,session,files,version}=previewCache(target);
+        if(session.status==="running")throw new RemoteRequestError("SESSION_CACHE_BUSY",409,undefined,"SESSION_CACHE_BUSY");
+        if(version!==expected)throw new RemoteRequestError("SESSION_CACHE_CHANGED",409,undefined,"SESSION_CACHE_CHANGED");
+        const messages=session.messages.map(m=>({...m,attachments:m.attachments?.map(a=>({...a,cleared:true,content_url:undefined}))}));
+        publishSession(releasePreviewAttachments(state,{session_id:session.session_id}),{...session,messages,draft_attachments:[],updated_at:now()});
+        await Promise.all(files.map(file=>blobs.delete(file.id)));
+        return {pending:false};
+      },
+    },
     topics:{
       async list(id,status,limit,offset){
         const rows=load().sessions.filter(s=>s.bot_id===id && !s.deleting_at);

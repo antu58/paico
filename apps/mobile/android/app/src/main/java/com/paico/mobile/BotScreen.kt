@@ -360,6 +360,7 @@ private fun MemberList(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (main != null && !preparing) SidebarIndicator(model, main, active)
                             }
+                            if (main != null && !preparing && !deleting) SessionActions(model, main)
                             if (preparing) {
                                 val failed = model.hosts?.failedSetup(member.id) != null
                                 Text(if (failed) model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),
@@ -431,6 +432,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
             ConnectorSource(model, session)
         }
         SidebarIndicator(model, session, selected, state)
+        if (session.topicStatus != null) SessionActions(model, session)
     }
 }
 
@@ -509,20 +511,7 @@ internal fun ConversationRow(
                 )
             }
         }
-        Box {
-            var menu by remember(session.id) { mutableStateOf(false) }
-            LinearIconAction("⋯", model.t("会话操作", "Conversation actions") + " · " + title,
-                Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
-            LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                EditTitleItem(model, session) { menu = false }
-                if (session.unread) LinearDropdownItem(model.t("标记已读", "Mark read"),
-                    { menu = false; model.markRead(session.id) }, enabled = !model.busy)
-                val active = session.topicStatus == "active"
-                LinearDropdownItem(if (active) model.t("归档", "Archive") else model.t("重新激活", "Reactivate"),
-                    { menu = false; model.topics.archive(session) },
-                    Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
-            }
-        }
+        SessionActions(model, session, details = true)
     }
 }
 

@@ -234,7 +234,7 @@ extension AppState {
         conversationOwner = nil
         pendingConversationActivation = nil
         titleEdit = nil
-        conversationToDelete = nil
+        sessionCleanup = nil
         newRecord = nil
         memberDeletionRequest = nil
         navigationRequest = nil

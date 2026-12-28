@@ -10,10 +10,10 @@ import (
 )
 
 // Direct connector threads and their separate owner admission chats are both external.
-const internalTopic = workbenchSession + ` AND s.connector_id IS NULL AND s.deleting_at IS NULL
- AND s.activated_at IS NOT NULL AND NOT s.attachment_only
+const internalConversation = workbenchSession + ` AND s.connector_id IS NULL AND s.deleting_at IS NULL
  AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.id=s.collaboration_id AND c.origin IN ('external_im','external_webhook'))
  AND NOT EXISTS(SELECT FROM admissions a WHERE a.user_id=s.user_id AND a.session_id=s.id AND a.channel IN ('im','webhook'))`
+const internalTopic = internalConversation + ` AND s.activated_at IS NOT NULL AND NOT s.attachment_only`
 const topicBusy = "TOPIC_BUSY: active work or pending decision"
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
 const mainProtected = "MAIN_SESSION_FIXED: main session cannot be archived or deleted"
@@ -120,8 +120,12 @@ func topicBot(ctx context.Context, q querier, p actor, key string) string {
 }
 
 func lookupTopicBot(ctx context.Context, q querier, p actor, key string) string {
+	return lookupConversationBot(ctx, q, p, key, internalTopic)
+}
+
+func lookupConversationBot(ctx context.Context, q querier, p actor, key, scope string) string {
 	var bot string
-	err := q.QueryRowContext(ctx, `SELECT s.bot_id FROM bot_sessions s WHERE `+chatSessionOwner+` AND s.id=$3 AND `+internalTopic+`
+	err := q.QueryRowContext(ctx, `SELECT s.bot_id FROM bot_sessions s WHERE `+chatSessionOwner+` AND s.id=$3 AND `+scope+`
  AND EXISTS(SELECT FROM bots b WHERE b.user_id=s.user_id AND b.id=s.bot_id AND b.deleted_at IS NULL AND b.deleting_at IS NULL)`, p.UserID, p.Subject, key).Scan(&bot)
 	mustUnlessNoRows(err)
 	return bot

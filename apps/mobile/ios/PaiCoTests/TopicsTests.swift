@@ -293,6 +293,38 @@ import XCTest
         XCTAssertEqual(state.draftText(for: "main"), "Unsent")
     }
 
+    func testSessionCleanupIsBoundToPreviewAndCurrentAccount() async throws {
+        let state = try await fixture()
+        let main = try XCTUnwrap(state.chatConversation("main"))
+        await state.requestSessionCleanup(main, deleting: true)
+        XCTAssertNil(state.sessionCleanup)
+        var deletes = 0
+        MockProtocol.respond = { req in
+            XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/cache")
+            if req.httpMethod == "GET" {
+                return (200, MockProtocol.json(["size_bytes": 2_621_440, "estimated": true, "version": "before"]))
+            }
+            XCTAssertEqual(req.httpMethod, "DELETE")
+            XCTAssertEqual(req.url?.query, "version=before")
+            deletes += 1
+            return (409, MockProtocol.json(["code": "SESSION_CACHE_BUSY"]))
+        }
+        await state.requestSessionCleanup(main)
+        let request = try XCTUnwrap(state.sessionCleanup)
+        XCTAssertEqual(request.info.size_bytes, 2_621_440)
+        XCTAssertTrue(state.cleanupMessage(request).contains(ByteCountFormatter.string(fromByteCount: 2_621_440, countStyle: .file)))
+        XCTAssertTrue(request.info.estimated)
+        await state.confirmSessionCleanup(request)
+        XCTAssertEqual(deletes, 1)
+        guard case .http(409, "SESSION_CACHE_BUSY") = state.error as? SkiffError else {
+            return XCTFail("A running session must remain available")
+        }
+        XCTAssertEqual(state.draftText(for: "main"), "Unsent")
+        state.draftGeneration = UUID()
+        await state.confirmSessionCleanup(request)
+        XCTAssertEqual(deletes, 1)
+    }
+
     func testTopicPageRestoresMissingOwnerBeforeArchive() async throws {
         let state = try await fixture()
         state.conversations[0].user_id = nil
@@ -562,5 +594,28 @@ extension TopicsTests {
             if pad { try await capture(Workbench(initialTabs: tabs), name: "context") }
             else { try await capture(NavigationStack { BotChat(bot: member, requestedSession: "0") }, name: "context") }
         }
+    }
+}
+
+final class SessionCacheTests: XCTestCase {
+    func testClearedFilesDoNotRequireAnAddressOrStartACanvas() throws {
+        let messages = try JSONDecoder().decode([ChatMessage].self, from: Data(#"""
+        [{"id":"m","role":"user","content":"正文保留","attachments":[
+          {"id":"p","filename":"照片.png","kind":"image","mime_type":"image/png","size_bytes":32,"cleared":true},
+          {"id":"d","filename":"说明.pdf","kind":"file","mime_type":"application/pdf","size_bytes":64,"cleared":true}]},
+         {"id":"web","role":"assistant","content":"预览","status":"sent","resource_card":{
+          "schema":1,"id":"web","rev":2,"title":"预览","kind":"artifact","status":"cleared",
+          "versions":[{"name":"活动页.html","mime_type":"text/html","size_bytes":99,"version":1,
+          "canvas":{"schema":1,"kind":"html","mode":"standalone","complete":true,"assets":[]}}]}},
+         {"id":"f","role":"assistant","content":"脚本","status":"sent","resource_card":{
+          "schema":1,"id":"f","rev":2,"title":"脚本","kind":"files","items":[
+          {"node_id":"pc","device_name":"电脑","id":"1","status":"cleared","name":"临时.py","mime_type":"text/plain","size_bytes":24},
+          {"node_id":"pc","device_name":"电脑","id":"2","name":"项目.py","mime_type":"text/plain","size_bytes":24}]}}]
+        """#.utf8))
+        XCTAssertEqual(messages[0].content, "正文保留")
+        XCTAssertEqual(messages[0].attachments?.map(\.filename), ["照片.png", "说明.pdf"])
+        XCTAssertEqual(messages[1].resource?.versions?.last?.name, "活动页.html")
+        XCTAssertNil(messages[1].canvasCandidate)
+        XCTAssertEqual(messages[2].resource?.visibleItems.map(\.name), ["项目.py"])
     }
 }

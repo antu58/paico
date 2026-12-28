@@ -210,8 +210,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		piWebAccess:           m.PiWebAccess,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		steerSupported:        m.WorkerSteerSupported,
-		workerImages:          m.WorkerImages && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
-		chatUploads:           m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
+		workerImages:          m.WorkerImages && m.SessionCache && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
+		chatUploads:           m.SessionCache && m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
 		workerPermissions:     personal && m.WorkerPermissions,
 		nativeExecution:       personal && m.NativeExecution,
@@ -1075,8 +1075,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				images = unique
 			}
 		}
+		if sourceSession != "" && node.chatUploads && (job.NativeExecution || len(images) > 0) {
+			job.SessionID = sourceSession
+			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, sourceSession, job.NodeID)
+		}
 		if len(images) > 0 {
-			job.ImageSession = call.Session
 			bindWorkerImages(ctx, t, &job, images, call.SourceMessageID)
 			require(node.workerImages, 409, "update_required")
 		}

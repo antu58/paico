@@ -1112,6 +1112,19 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   const currentHosts = ()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity() ? hosts.confirmed : undefined;
   return {
     mode: "remote", canvas, topics, seats,
+    sessionCache:{
+      async get(session){
+        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/cache");
+        if(!Number.isSafeInteger(row?.size_bytes)||row.size_bytes<0||typeof row.estimated!=="boolean"||
+          typeof row.version!=="string"||!row.version)throw Error("Invalid cache summary");
+        return {size_bytes:row.size_bytes,estimated:row.estimated,version:row.version};
+      },
+      async clear(session,version){
+        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/cache?version="+encodeURIComponent(version),"DELETE");
+        if(typeof row?.pending!=="boolean")throw Error("Missing cleanup receipt");
+        return {pending:row.pending};
+      },
+    },
     get hosts() { return hosts; },
     hostCommands:hostCommands(base,currentHosts),
     mcp: mcpClient(async <T>(path:string,method:string,body?:unknown,signal?:AbortSignal)=>{

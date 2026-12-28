@@ -295,3 +295,55 @@ func TestPiWeb(t *testing.T) {
 		t.Fatal("settings changed")
 	}
 }
+
+func TestSessionCacheChatProcess(t *testing.T) {
+	c, d := piFixture(t)
+	c.UserID, c.NodeID = strings.Repeat("a", 32), "desk"
+	d.BotID, d.SessionID, d.CacheID = strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
+	c.HostModule = filepath.Join(c.StateDir, "simulate.mjs")
+	if err := os.WriteFile(c.HostModule, []byte(`import fs from "node:fs";
+import os from "node:os";
+fs.writeFileSync("page.html","page");
+fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var previous string
+	for range 2 {
+		proc, err := c.startChat(engine{}, d, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-proc.done:
+		case <-time.After(8 * time.Second):
+			proc.cancel()
+			t.Fatal("host did not finish")
+		}
+		folder, err := c.sessionStore().Directory(d.BotID, d.SessionID, d.CacheID, false, "tmp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer folder.Close()
+		if proc.dir == previous || filepath.Dir(proc.dir) != folder.Name() {
+			t.Fatal("CLI snapshot directory shared with another process or outside the session")
+		}
+		previous = proc.dir
+		if data, err := folder.ReadFile("example.py"); err != nil || string(data) != "script" {
+			t.Fatal("script missing", err)
+		}
+		if data, err := os.ReadFile(filepath.Join(proc.dir, "page.html")); err != nil || string(data) != "page" {
+			t.Fatal("web page missing", err)
+		}
+	}
+	m := protocol.Message{UserID: c.UserID, NodeID: c.NodeID, BotID: d.BotID, SessionID: d.SessionID, Resource: &protocol.ResourceRPC{Op: "session_cache_size", Identity: d.CacheID}}
+	if size, err := c.sessionStore().Cache(m); size != 14 || err != nil {
+		t.Fatal("wrong host usage", size, err)
+	}
+	m.Resource.Op = "clear_session_cache"
+	if _, err := c.sessionStore().Cache(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(previous); !os.IsNotExist(err) {
+		t.Fatal("temporary files remain after clearing")
+	}
+}

@@ -1013,7 +1013,7 @@ export function BotView({
                     <div className="user-bubble">
                       {m.quote && quoteLink(m.quote)}
                       {m.source && <MessageSource source={m.source} lang={lang}/>}
-                      <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
+                      <MessageAttachments zh={zh} attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                       <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                       {markdown}
                       {failure}
@@ -1030,7 +1030,7 @@ export function BotView({
                         onClick={()=>answer && jumpToMessage?.(answer)}>{zh?"已回复":"Replied"}</button>}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
                     </div>}
-                    <MessageAttachments attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
+                    <MessageAttachments zh={zh} attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
                     <ThinkingDuration ms={m.thinking_ms} zh={zh}/>
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}

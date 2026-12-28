@@ -22,7 +22,8 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   const secret="synthetic-worker-key",tunnels=[];
   const claims={"https://api.openai.com/auth":{chatgpt_account_id:"fixture"}};
   const codex="fixture."+btoa(JSON.stringify(claims))+".fixture";
-  const tools=[["write",{path:"test.txt",content:"worker"}],["bash",{command:"printf ' done' >> test.txt"}],["read",{path:"test.txt"}]];
+  const workspaces=join(cwd,"git trees"),prompt="Temporary Git worktrees: $PAICO_WORKSPACES_DIR/<repo>/<name>";
+  const tools=[["write",{path:"test.txt",content:"worker"}],["bash",{command:'printf "%s" "$PAICO_WORKSPACES_DIR" > root.txt && printf " done" >> test.txt'}],["read",{path:"test.txt"}]];
   let step=0,reflect=false,expired=false;
   const upstream=https.createServer({cert:await readFile(ca),key:await readFile(key)},async(req,res)=>{
     if(req.method!=="POST"){res.writeHead(404).end();return}
@@ -59,6 +60,7 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
     }
     assert.ok(req.headers.authorization==="Bearer "+secret && !JSON.stringify(body).includes(secret));
     assert.equal(body.model,"fixture");
+    assert.ok(JSON.stringify(body.messages).includes(prompt));
     const next=reflect?["write",{path:"leak.txt",content:secret}]:tools[step++];
     if(!next)assert.match(JSON.stringify(body.messages),/worker done/);
     res.writeHead(200,{"Content-Type":"text/event-stream"});
@@ -80,9 +82,9 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   await once(proxy.listen(0,"127.0.0.1"),"listening");
   t.after(()=>{upstream.closeAllConnections();proxy.close()});
   await rm(key);
-  const env={HOME:cwd,PATH:"/usr/local/bin:/usr/bin:/bin",PI_OFFLINE:"1",NODE_EXTRA_CA_CERTS:ca,HTTPS_PROXY:`http://127.0.0.1:${proxy.address().port}`};
+  const env={HOME:cwd,PAICO_WORKSPACES_DIR:workspaces,PATH:"/usr/local/bin:/usr/bin:/bin",PI_OFFLINE:"1",NODE_EXTRA_CA_CERTS:ca,HTTPS_PROXY:`http://127.0.0.1:${proxy.address().port}`};
   const run=(material)=>{
-    const child=spawn(process.execPath,[fileURLToPath(new URL("pi-worker.mjs",import.meta.url)),"Run fixture"],{cwd,env,signal:t.signal});
+    const child=spawn(process.execPath,[fileURLToPath(new URL("pi-worker.mjs",import.meta.url)),prompt],{cwd,env,signal:t.signal});
     child.stdin.end(JSON.stringify(material??{provider:"paico",credential:{type:"api_key",key:secret},model:"fixture",thinking:"off",api:"openai-completions",base_url:"https://1.1.1.1/v1"}));
     return child;
   };
@@ -95,6 +97,7 @@ test("659 Pi runs native workspace tools via the proxy without persisting creden
   assert.deepEqual(events.filter(e=>e.type==="worker_usage").map(({usage:u})=>[u.input_tokens,u.output_tokens,u.seq,u.final]),
     [[10,2,1,false],[20,4,2,false],[30,6,3,false],[40,8,4,true]]);
   assert.equal(await readFile(join(cwd,"test.txt"),"utf8"),"worker done");
+  assert.equal(await readFile(join(cwd,"root.txt"),"utf8"),workspaces);
   assert.deepEqual([...new Set(tunnels)],["1.1.1.1:443"]);
   for(const [provider,model,access,expected] of [["openai-codex","gpt-5.6-luna",codex,"codex done"],["anthropic","claude-fable-5","sk-ant-oat-"+secret,"claude done"]]){
     const child=run({provider,credential:{type:"oauth",access,refresh:"",expires:Date.now()+3600000},model,thinking:"high"});

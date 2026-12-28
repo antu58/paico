@@ -467,7 +467,8 @@ data class ExecutionConfirmation(val node: String, val engine: String? = null, v
     }
 }
 data class Attachment(val id: String, val filename: String, val mime_type: String,
-                      val size_bytes: Long, val kind: String, val content_url: String, val deleting: Boolean = false)
+                      val size_bytes: Long, val kind: String, val content_url: String?, val deleting: Boolean = false,
+                      val cleared: Boolean = false)
 data class SessionWorker(val id: String, val status: String, val summary: String = "",
                          val error: String = "", val updated_at: String = "", val task_id: String? = null) {
     val canCancel get() = status == "queued" || status == "running"
@@ -1250,7 +1251,7 @@ class Repository(
     suspend fun deleteAttachment(id: String) = delete("attachments", id)
     suspend fun attachmentContent(attachment: Attachment): ByteArray {
         require(!attachment.deleting)
-        require(attachment.content_url == "/api/v1/attachments/${enc(attachment.id)}/content")
+        require(!attachment.cleared && attachment.content_url == "/api/v1/attachments/${enc(attachment.id)}/content")
         return endpoint.attachmentContent(attachment.content_url)
     }
     suspend fun recommendedSkills() = rows("/recommended-skills").map(RecommendedSkill::from)
@@ -1352,6 +1353,9 @@ class Repository(
         }
         request("/sessions/${enc(id)}/state", "PATCH", payload)
     }
+    internal suspend fun sessionCache(id: String) = objectAt("/sessions/${enc(id)}/cache")
+    internal suspend fun clearSessionCache(id: String, version: String) =
+        objectAt("/sessions/${enc(id)}/cache?version=${enc(version)}", "DELETE").str("pending") == "true"
     suspend fun deleteConversation(id: String) { request("/sessions/${enc(id)}", "DELETE") }
     suspend fun chat(bot: String, message: String, conversation: String, execute: Boolean = false, agent: Agent? = null, attachmentIds: List<String> = emptyList()): String =
         chatDelivery(bot, message, conversation, execute, agent, attachmentIds).str("text")

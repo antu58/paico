@@ -30,7 +30,7 @@ func (i Image) Valid() bool {
 
 // Only Core's bound resources can supply pixels. Never hand a mutable
 // upload path to a CLI after checking it: snapshot the verified bytes.
-func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Image, error) {
+func (s SessionStore) TurnImages(d protocol.TurnStartPayload) ([]Image, error) {
 	var images []Image
 	total := 0
 	for _, raw := range d.Resources {
@@ -44,11 +44,11 @@ func TurnImages(d protocol.TurnStartPayload, root string, scope ...string) ([]Im
 		if !strings.HasPrefix(r.MimeType, "image/") {
 			continue
 		}
-		if !workerID.MatchString(d.SessionID) || !workerID.MatchString(r.ID) || !filepath.IsAbs(root) ||
+		if !workerID.MatchString(r.ID) ||
 			!protocol.ValidUploadName(r.Filename) || len(images) >= protocol.MaxChatAttachments {
 			return nil, os.ErrPermission
 		}
-		dir, err := ManagedDirectory(root, false, append(scope, d.SessionID, r.ID)...)
+		dir, err := s.Directory(d.BotID, d.SessionID, d.CacheID, false, r.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -129,11 +129,11 @@ func ManagedDirectory(parent string, create bool, parts ...string) (*os.Root, er
 }
 
 // WorkerTask exposes only verified originals in this device's managed directory.
-func WorkerTask(j protocol.Job, root string) (string, error) {
+func (s SessionStore) WorkerTask(j protocol.Job) (string, error) {
 	if len(j.Images) == 0 {
 		return j.Task, nil
 	}
-	images, err := TurnImages(protocol.TurnStartPayload{SessionID: j.ImageSession, Resources: j.Images}, root, "PaiCo", j.UserID)
+	images, err := s.TurnImages(protocol.TurnStartPayload{BotID: j.BotID, SessionID: j.SessionID, CacheID: j.CacheID, Resources: j.Images})
 	if err != nil || len(images) != len(j.Images) {
 		return "", os.ErrPermission
 	}
@@ -146,7 +146,7 @@ func WorkerTask(j protocol.Job, root string) (string, error) {
 }
 
 // Resolve the live Core receipt locally. Only the requested page reaches the adapter.
-func ChatTextPage(root, session string, raw json.RawMessage, scope ...string) protocol.ToolResultPayload {
+func (s SessionStore) ChatTextPage(d protocol.TurnStartPayload, raw json.RawMessage) protocol.ToolResultPayload {
 	var r struct {
 		ID               string `json:"text_upload"`
 		Filename, SHA256 string
@@ -156,10 +156,10 @@ func ChatTextPage(root, session string, raw json.RawMessage, scope ...string) pr
 		return protocol.ToolResultPayload{OK: true, Result: raw}
 	}
 	unavailable := protocol.ToolResultPayload{Code: "ATTACHMENT_UNAVAILABLE"}
-	if !workerID.MatchString(session) || !workerID.MatchString(r.ID) || !filepath.IsAbs(root) || !protocol.ValidUploadName(r.Filename) || filepath.Ext(r.Filename) != ".txt" {
+	if !workerID.MatchString(r.ID) || !protocol.ValidUploadName(r.Filename) || filepath.Ext(r.Filename) != ".txt" {
 		return unavailable
 	}
-	dir, err := ManagedDirectory(root, false, append(scope, session, r.ID)...)
+	dir, err := s.Directory(d.BotID, d.SessionID, d.CacheID, false, r.ID)
 	if err != nil {
 		return unavailable
 	}

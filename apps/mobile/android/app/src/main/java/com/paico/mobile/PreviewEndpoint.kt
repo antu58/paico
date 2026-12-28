@@ -1294,6 +1294,23 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     "attachments" to files.map { it.metadata }, "messages" to conversations.sessions.first { it.id == session }.messages.takeLast(2).map { it.wire() })
             }
             if (parts[0] == "sessions") {
+                if (sub.substringBefore('?') == "cache") {
+                    val session = previewSession(id)
+                    val files = attachments.filterValues { it.session == id }
+                    val version = files.keys.sorted().joinToString("-", prefix = "preview")
+                    if (method == "GET") return json("size_bytes" to files.values.sumOf { it.bytes.size.toLong() },
+                        "version" to version, "estimated" to false)
+                    if (method != "DELETE" || sub != "cache?version=$version")
+                        throw ApiFailure(409, json("code" to "SESSION_CACHE_CHANGED"))
+                    if (session.status == "running" || list("workers").any { it.str("session_id") == id && it.decode<Worker>().active })
+                        throw ApiFailure(409, json("code" to "SESSION_CACHE_BUSY"))
+                    removeAttachments { it.session == id }
+                    updatePreviewSession(session.copy(messages = session.messages.map { message ->
+                        message.copy(attachments = message.attachments.map { it.copy(content_url = null, cleared = true) })
+                    }))
+                    changed(id)
+                    return json("pending" to false)
+                }
                 if (sub == "approvals" && method == "POST") {
                     val message = pendingDecision(id, input, "agent-approval")
                     if (message.question_card?.approval_id != parts.getOrNull(3) ||
@@ -1512,7 +1529,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                             title = input.str("title", s.title))
                     })
                 }
-                else if (method == "DELETE") {
+                else if (method == "DELETE" && sub.isEmpty()) {
                     if (list("workers").any { it.str("session_id") == id && it.decode<Worker>().active })
                         throw ApiFailure(409, json("code" to "ACTIVE_WORKERS_EXIST"))
                     liveTurns.remove(id)?.job?.cancel()

@@ -21,6 +21,13 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 			defer func() { <-d.probeReaders }()
 			reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 			switch m.Resource.Op {
+			case "session_cache_size", "clear_session_cache":
+				size, err := d.config.sessionStore().Cache(m)
+				if err != nil {
+					reply.Error = "INTERRUPTED"
+				} else {
+					reply.Resource = &protocol.ResourceRPC{Op: m.Resource.Op, Identity: m.Resource.Identity, SizeBytes: size}
+				}
 			case "delete_upload":
 				if err := d.deleteUpload(m); err != nil {
 					reply.Error = "INTERRUPTED"
@@ -251,18 +258,18 @@ func (d *deviceOperations) resourceTarget(m protocol.Message, out *protocol.Mess
 		if r != nil || len(s.active) >= 2 {
 			return "BUSY"
 		}
-		dir := d.config.ReceivedDir
-		if !filepath.IsAbs(dir) || unsafeRepo(d.config, dir) || os.MkdirAll(dir, 0700) != nil {
-			return "ACCESS_REVOKED"
-		}
 		var err error
-		dir, err = validateSafePath(d.config.StateDir, dir)
-		if err != nil {
-			return "ACCESS_REVOKED"
-		}
 		if t.ChatSessionID != "" {
 			r, err = d.config.receiveFile(*t)
 		} else {
+			dir := d.config.ReceivedDir
+			if !filepath.IsAbs(dir) || unsafeRepo(d.config, dir) || os.MkdirAll(dir, 0700) != nil {
+				return "ACCESS_REVOKED"
+			}
+			dir, err = validateSafePath(d.config.StateDir, dir)
+			if err != nil {
+				return "ACCESS_REVOKED"
+			}
 			r, err = filerecv.New(dir, *t)
 		}
 		if err != nil {

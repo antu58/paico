@@ -197,6 +197,24 @@ func expandUserHome(path string) string {
 	return protocol.ExpandDeviceHome(strings.TrimSpace(path), home)
 }
 
+func (c config) workerWorkspacesDir(home string) string {
+	root := filepath.Clean(protocol.ExpandDeviceHome(strings.TrimSpace(os.Getenv(host.WorkspacesEnv)), home))
+	if filepath.IsAbs(root) && strings.IndexFunc(root, unicode.IsControl) < 0 {
+		// A new root can still alias session storage through an existing parent.
+		base := root
+		for filepath.Dir(base) != base {
+			if _, err := os.Lstat(base); !os.IsNotExist(err) {
+				break
+			}
+			base = filepath.Dir(base)
+		}
+		if real := existingProjectDir(base); real != "" && !unsafeRepo(c, filepath.Join(real, strings.TrimPrefix(root, base))) {
+			return root
+		}
+	}
+	return filepath.Join(home, ".paico", "workspaces")
+}
+
 func resolveTaskDir(c config, j protocol.Job) (string, string, error) {
 	target := taskTarget(j)
 	home, err := os.UserHomeDir()
@@ -925,15 +943,23 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
 		agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 	}
+	agentEnv, temp, err := c.sessionEnv(agentEnv, j.BotID, j.SessionID, j.CacheID)
+	if err != nil {
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "worker cache unavailable")
+		return
+	}
+	if temp != nil {
+		defer temp.Close()
+	}
 	promptJob := j
-	instruction, cleanup, err := host.WorkerDocument(j.Task)
+	instruction, cleanup, err := host.WorkerDocument(j.Task, temp)
 	if err != nil {
 		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task document unavailable")
 		return
 	}
 	defer cleanup()
 	promptJob.Task = instruction
-	taskText, err := host.WorkerTask(promptJob, c.ReceivedDir)
+	taskText, err := c.sessionStore().WorkerTask(promptJob)
 	if err != nil {
 		fail(protocol.ExecutionFailure("image_unavailable", 0, false), "")
 		return
@@ -965,6 +991,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	userHome, _ := os.UserHomeDir()
+	agentEnv = withEnv(agentEnv, host.WorkspacesEnv, c.workerWorkspacesDir(userHome))
 	promptJob.Task += fmt.Sprintf("\nDevice user_home: %q. Working directory: %q. Changes are immediate; shell ~ may refer to a managed profile.", userHome, cwd)
 	if j.Engine == "gemini" {
 		agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", "false")
@@ -1000,7 +1027,7 @@ launchStep:
 		_ = conn.Close()
 		return
 	}
-	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory))
+	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory), temp)
 	if err != nil {
 		fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), "decision document unavailable")
 		return
@@ -1393,6 +1420,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.MessageResources = true
 	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
+	registration.SessionCache = registration.ChatUploads
 	registration.ProbeAgentsSupported = true
 	registration.RegisterModels = c.StateDir != ""
 	registration.ManagedCLISupported = c.toolbox != nil

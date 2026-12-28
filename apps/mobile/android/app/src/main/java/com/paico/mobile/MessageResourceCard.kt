@@ -59,6 +59,7 @@ private fun ArtifactAction(icon: ArtifactIcon, label: String, tag: String, enabl
 
 @Composable
 internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?, message: Message? = null) {
+    if (card.status == "cleared") return ClearedFile(model, card.items.last().name)
     val context = LocalContext.current
     val request = model.resourceJobs[session to card.id]
     val busy = request != null

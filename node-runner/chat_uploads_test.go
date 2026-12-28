@@ -8,14 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestChatImage(t *testing.T) {
 	c := config{ReceivedDir: t.TempDir(), StateDir: t.TempDir(), UserID: strings.Repeat("a", 32), NodeID: "desk"}
 	data := []byte("\x89PNG\r\n\x1a\nfixture")
-	tr := protocol.Transfer{ID: strings.Repeat("b", 32), ChatSessionID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, FileName: "screen shot.bin", FileSize: int64(len(data)), SHA256: hash(data)}
+	tr := protocol.Transfer{ChatBotID: strings.Repeat("1", 32), ChatCacheID: strings.Repeat("2", 32), ID: strings.Repeat("b", 32), ChatSessionID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, FileName: "screen shot.bin", FileSize: int64(len(data)), SHA256: hash(data)}
 	r, err := c.receiveFile(tr)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +29,7 @@ func TestChatImage(t *testing.T) {
 	}
 	raw, _ := json.Marshal(map[string]string{"id": tr.ID, "path": path, "filename": tr.FileName, "mime_type": "image/png", "sha256": tr.SHA256})
 	dir := t.TempDir()
-	turn := protocol.TurnStartPayload{SessionID: tr.ChatSessionID, Resources: []json.RawMessage{raw}}
+	turn := protocol.TurnStartPayload{BotID: tr.ChatBotID, CacheID: tr.ChatCacheID, SessionID: tr.ChatSessionID, Resources: []json.RawMessage{raw}}
 	clean, err := c.stageImages(dir, turn)
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +42,8 @@ func TestChatImage(t *testing.T) {
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("snapshot retained")
 	}
-	job := protocol.Job{Task: "compare", UserID: c.UserID, ImageSession: turn.SessionID, Images: turn.Resources}
-	job.Task, err = host.WorkerTask(job, c.ReceivedDir)
+	job := protocol.Job{BotID: tr.ChatBotID, CacheID: tr.ChatCacheID, Task: "compare", UserID: c.UserID, SessionID: turn.SessionID, Images: turn.Resources}
+	job.Task, err = c.sessionStore().WorkerTask(job)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +60,7 @@ func TestChatUploadCleanup(t *testing.T) {
 	body := []byte("original")
 	c := config{UserID: user, NodeID: "desk", ReceivedDir: t.TempDir(), StateDir: t.TempDir()}
 	d := newDeviceOperations(t.Context(), c, nil)
-	tr := protocol.Transfer{ID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, ChatSessionID: session, FileName: "notes.txt", SHA256: hash(body), FileSize: int64(len(body))}
+	tr := protocol.Transfer{ChatBotID: strings.Repeat("1", 32), ChatCacheID: strings.Repeat("2", 32), ID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, ChatSessionID: session, FileName: "notes.txt", SHA256: hash(body), FileSize: int64(len(body))}
 	m := protocol.Message{Transfer: &tr, UserID: user, SessionID: session, Resource: &protocol.ResourceRPC{}}
 	receive := func(want string) string {
 		t.Helper()
@@ -77,6 +76,9 @@ func TestChatUploadCleanup(t *testing.T) {
 		return tr.SavedPath
 	}
 	path := receive("")
+	if !inside(c.StateDir, path) || inside(c.ReceivedDir, path) {
+		t.Fatal("chat copy still depends on the transfer directory")
+	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != string(body) {
 		t.Fatalf("missing copy %s: %v", path, err)
 	}
@@ -100,7 +102,7 @@ func TestChatUploadCleanup(t *testing.T) {
 		t.Fatal("deleted a different file")
 	}
 	tr.SHA256 = hash(body)
-	for _, field := range []*string{&m.SessionID, &tr.ChatSessionID, &tr.TargetNodeID, &tr.FileName, &tr.ID, &m.Resource.Path, &m.Resource.Root} {
+	for _, field := range []*string{&m.SessionID, &tr.ChatSessionID, &tr.ChatBotID, &tr.ChatCacheID, &tr.TargetNodeID, &tr.FileName, &tr.ID, &m.Resource.Path, &m.Resource.Root} {
 		old := *field
 		*field = "../notes.txt"
 		if d.deleteUpload(m) == nil {
@@ -121,14 +123,14 @@ func TestChatUploadCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "linked")
-	if err := os.Symlink(c.ReceivedDir, alias); err != nil {
+	if err := os.Symlink(c.StateDir, alias); err != nil {
 		t.Fatal(err)
 	}
-	d.config.ReceivedDir = alias
+	d.config.StateDir = alias
 	if d.deleteUpload(m) == nil {
-		t.Fatal("accepted a linked receive root")
+		t.Fatal("accepted a linked state root")
 	}
-	d.config.ReceivedDir = c.ReceivedDir
+	d.config.StateDir = c.StateDir
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +149,7 @@ func TestChatTextPage(t *testing.T) {
 	c := config{UserID: strings.Repeat("a", 32), NodeID: "desk", ReceivedDir: t.TempDir(), StateDir: t.TempDir()}
 	session := strings.Repeat("b", 32)
 	data := []byte(strings.Repeat("😀", 4095) + "界" + "TAIL")
-	tr := protocol.Transfer{ID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, ChatSessionID: session, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(data)), SHA256: hash(data)}
+	tr := protocol.Transfer{ChatBotID: strings.Repeat("1", 32), ChatCacheID: strings.Repeat("2", 32), ID: strings.Repeat("c", 32), TargetNodeID: c.NodeID, ChatSessionID: session, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(data)), SHA256: hash(data)}
 	receiver, err := c.receiveFile(tr)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +164,7 @@ func TestChatTextPage(t *testing.T) {
 	}
 	read := func(scope string, offset int) protocol.ToolResultPayload {
 		receipt, _ := json.Marshal(map[string]any{"text_upload": tr.ID, "filename": tr.FileName, "sha256": tr.SHA256, "offset": offset})
-		return c.chatTextPage(scope, receipt)
+		return c.sessionStore().ChatTextPage(protocol.TurnStartPayload{BotID: tr.ChatBotID, SessionID: scope, CacheID: tr.ChatCacheID}, receipt)
 	}
 	var page struct {
 		Content string

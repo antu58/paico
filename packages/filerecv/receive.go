@@ -108,7 +108,8 @@ func (r *Receiver) ID() string            { return r.transfer.ID }
 func (r *Receiver) Size() int64           { return r.transfer.FileSize }
 func (r *Receiver) Matches(t protocol.Transfer) bool {
 	prior := r.transfer
-	return prior.ID == t.ID && prior.ChatSessionID == t.ChatSessionID && prior.FileName == t.FileName &&
+	return prior.ID == t.ID && prior.ChatSessionID == t.ChatSessionID && prior.ChatBotID == t.ChatBotID &&
+		prior.ChatCacheID == t.ChatCacheID && prior.FileName == t.FileName &&
 		prior.SHA256 == t.SHA256 && prior.FileSize == t.FileSize
 }
 

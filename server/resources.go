@@ -159,6 +159,7 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	}
 	exec(ctx, t, `DELETE FROM scheduled_tasks WHERE user_id=$1 AND executor_bot_id=$2`, user, bot)
 	exec(ctx, t, "DELETE FROM workers WHERE user_id=$1 AND bot_id=$2", user, bot)
+	retireSessionDirectories(ctx, t, user, bot, "")
 	exec(ctx, t, "INSERT INTO host_bot_cleanup SELECT user_id,host_node_id,id FROM bots WHERE user_id=$1 AND id=$2", user, bot)
 	// Preserve history when deleting a pre-watermark Pai, not a failed setup.
 	exec(ctx, t, `UPDATE users SET onboarding_complete=true WHERE id=$1 AND NOT onboarding_complete

@@ -1141,6 +1141,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     fun errorText(e: Throwable): String = loginErrorText(e, display.english()) ?: nodeAliasErrorText(e, display.english()) ?: connectorErrorText(e) ?: when (e) {
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
         is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
+            "SESSION_CACHE_BUSY" -> t("派派或设备正在执行任务，请等执行完成后再清理。", "Wait for the Pai or device to finish before clearing files.")
+            "SESSION_CACHE_CHANGED" -> t("会话文件已变化，请重新确认。", "Chat files changed. Review the size again.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -2156,12 +2158,38 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun resetConversation(id: String, idle: Boolean = false, clearNeeds: Boolean = false) =
         mutate { resetConversationState(id, if (idle) "idle" else null, if (clearNeeds) false else null) }
+    internal fun requestSessionCleanup(session: Conversation, deleting: Boolean, show: (SessionCleanup) -> Unit) =
+        launchAction(quiet = true) {
+            val repo = repository ?: return@launchAction
+            if (deleting && session.isMain != false) return@launchAction
+            val info = repo.sessionCache(session.id)
+            if (repo === repository) show(SessionCleanup(repo, session.id, deleting, info.str("size_bytes").toLong(),
+                info.str("estimated") == "true", info.str("version").also { require(it.isNotBlank()) }))
+        }
+
+    internal fun confirmSessionCleanup(request: SessionCleanup) {
+        if (repository !== request.repo) return
+        val id = request.id
+        if (request.deleting) return deleteConversation(id)
+        launchAction {
+            if (drafts(id).any { it.uploading }) throw ApiFailure(409, json("code" to "SESSION_CACHE_BUSY"))
+            val pending = request.repo.clearSessionCache(id, request.version)
+            if (repository !== request.repo) return@launchAction
+            clearSessionAttachments(id)
+            refreshChatMutation(request.repo, id)
+            if (pending) showOperationToast("设备上线后将自动释放空间", "Space will be freed when the device reconnects")
+            else showOperationToast("会话缓存已清理", "Chat cache cleared")
+        }
+    }
+
     fun deleteConversation(id: String) = launchAction {
         if (book.sessions.any { it.id == id && it.isMain == true }) return@launchAction
         repository?.let { repo ->
             try { repo.deleteConversation(id) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { runCatching { syncWorkspace(repo) }; throw e }
+            if (repository !== repo) return@launchAction
+            book.sessions.firstOrNull { it.id == id }?.let { topics.invalidate(it.botId) }
             forgetSends(id)
             clearSessionAttachments(id)
             book = book.remove(id)
@@ -3029,7 +3057,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             ?: outbox.rows.firstOrNull { turn -> turn.attachments.any { it.id == attachment.id } }?.id
             ?: attachmentDrafts.entries.firstOrNull { (_, entries) -> entries.any { it.attachment?.id == attachment.id } }?.key
     suspend fun attachmentBytes(attachment: Attachment): ByteArray? {
-        if (attachment.deleting) return null
+        if (attachment.deleting || attachment.cleared) return null
         val repo = repository ?: return null
         val session = attachmentSession(attachment) ?: return null
         return try {

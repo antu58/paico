@@ -170,6 +170,53 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testSessionCacheLight() { sessionCache(theme: "light") }
+    @MainActor func testSessionCacheDark() { sessionCache(theme: "dark") }
+
+    @MainActor private func sessionCache(theme: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); if pad { XCUIDevice.shared.orientation = original } }
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-pattern-b", "--preview-session-cache", "--preview-zh", "--preview-" + theme]
+        app.launch()
+        let name = (pad ? "ipad-" : "ios-") + theme + "-"
+        let menu = app.buttons["session-cache-menu-preview-main-preview-bot"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        let clear = app.buttons["清理会话缓存"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["删除话题"].firstMatch.exists)
+        screenshot(name + "menu")
+        clear.tap()
+        let confirm = app.alerts.buttons["确认清理"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS '项目代码'")).firstMatch.exists)
+        screenshot(name + "confirm")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
+        app.buttons["skiff-member-row-preview-bot"].tap()
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'session-cleared-file'"))
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertGreaterThanOrEqual(cards.count, 4)
+        XCTAssertTrue(cards.element(boundBy: 0).label.contains("文件已清理"))
+        XCTAssertTrue(app.staticTexts["skiff-operation-toast"].waitForNonExistence(timeout: 6))
+        screenshot(name + "cleared")
+        app.buttons["skiff-chat-member-details"].tap()
+        app.buttons["话题"].firstMatch.tap()
+        let actions = app.buttons["skiff-topic-actions-pattern-read"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 6))
+        actions.tap()
+        XCTAssertTrue(clear.waitForExistence(timeout: 4))
+        app.buttons["删除话题"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.buttons["确认删除"].waitForExistence(timeout: 5))
+        screenshot(name + "delete")
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(actions.waitForExistence(timeout: 4))
+    }
+
     @MainActor func testTopicNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()

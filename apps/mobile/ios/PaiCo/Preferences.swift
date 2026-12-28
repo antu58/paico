@@ -249,6 +249,8 @@ final class Preferences: ObservableObject {
         case SkiffError.http(413, "ATTACHMENT_COUNT_EXCEEDED"): text("每条消息最多 5 个附件。", "Up to five attachments per message.")
         case SkiffError.sessionEngineUnavailable, SkiffError.http(409, "SESSION_ENGINE_UNAVAILABLE"):
             text("当前设备的对话智能体暂不可用，请稍后重试。", "The chat agent on this device is unavailable. Try again later.")
+        case SkiffError.http(409, "SESSION_CACHE_BUSY"): text("会话正在执行，请等回复、传输和设备任务完成后再清理。", "Wait for replies, transfers and device tasks to finish.")
+        case SkiffError.http(409, "SESSION_CACHE_CHANGED"): text("会话文件已变化，请重新确认。", "Files changed. Check the size and confirm again.")
         case SkiffError.http(409, "SESSION_CLOSED"):
             text("当前会话已关闭，请新建或选择其他会话。", "This chat is closed. Start a new chat or select another.")
         case SkiffError.http(409, "SCHEDULE_LIMIT_REACHED"): text("定时任务已达上限，请先停用或删除其他任务。", "Schedule limit reached. Pause or delete another task first.")

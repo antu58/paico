@@ -64,6 +64,7 @@ internal fun canvasMode(marker: JsonObject?): String? {
 }
 
 internal fun canvasRow(row: JsonObject) = row.str("status") == "sent" && row.str("role") == "assistant" &&
+    row.obj("resource_card")?.str("status") != "cleared" &&
     (!row.has("interrupted") || row.get("interrupted") == JsonPrimitive(false)) &&
     (!row.has("attachment_count") || row.get("attachment_count")?.toString() == "0") &&
     listOf("question_card", "task_card", "secret_export_card", "execution_route", "source", "card_status",

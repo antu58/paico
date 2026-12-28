@@ -51,8 +51,10 @@ func scanAttachment(s attachmentScanner) (m chatAttachment, err error) {
 
 // Only the public metadata is serialized. Keep storage identities and scope
 // fields inside the service; clients fetch content via the authenticated URL.
-const publicAttachmentJSON = `json_build_object('id',a.id,'source','transferred','filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind,'content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting)`
-const messageAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id) AND a.session_id=m.session_id AND a.message_id=m.id AND NOT a.deleting),'[]') AS attachments`
+const publicAttachmentJSON = `jsonb_build_object('id',a.id,'source','transferred','filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind)
+	|| CASE WHEN a.deleting AND a.message_id IS NOT NULL THEN '{"cleared":true}'::jsonb
+	ELSE jsonb_build_object('content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting) END`
+const messageAttachments = `COALESCE(m.queue_input->'cleared_attachments','[]') || COALESCE((SELECT jsonb_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id) AND a.session_id=m.session_id AND a.message_id=m.id),'[]') AS attachments`
 const sessionDraftAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=bot_sessions.user_id AND a.session_id=bot_sessions.id AND a.message_id IS NULL),'[]') AS draft_attachments`
 
 func readAttachmentMeta(ctx context.Context, q querier, user, key string, lock bool) chatAttachment {
@@ -166,7 +168,7 @@ func (a *app) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 				must(err)
 			}
 		}
-		trackUpload(ctx, t, p.UserID, target, transfer)
+		trackUpload(ctx, t, p.UserID, bot, target, &transfer)
 	})
 	if !duplicate {
 		// Recheck ownership and the session after upload, before linking the object.
@@ -197,7 +199,7 @@ func (a *app) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	// Never present arbitrary HTML, SVG or script as inline same-origin content.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Vary", "Authorization")
 	w.Header().Set("Content-Type", meta.MimeType)
 	if meta.Kind != "image" {
@@ -233,8 +235,9 @@ func (a *app) attachmentDeletionConn(ctx context.Context, user string) (*sql.Con
 // A node may call Core for its storage lease. Release both the advisory lock
 // and the SQL connection before requesting cleanup, even on partial failure.
 func (a *app) withChatDeletion(ctx context.Context, user string, fn func(*sql.Conn)) {
+	defer a.cleanupUploads(context.WithoutCancel(ctx), user, "")
+	defer a.fileLocks.lock(user + "/attachments")()
 	conn, release := a.attachmentDeletionConn(ctx, user)
-	defer a.cleanupUploads(ctx, user, "")
 	defer release()
 	fn(conn)
 }
@@ -261,7 +264,10 @@ func (a *app) deleteAttachmentObjectRow(ctx context.Context, conn *sql.Conn, use
 	// Complete bookkeeping even when the browser disconnects after remote DELETE.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	exec(cleanup, conn, `WITH removed AS (DELETE FROM session_attachments WHERE user_id=$1 AND id=$2 RETURNING id)
+	exec(cleanup, conn, `WITH removed AS (DELETE FROM session_attachments WHERE user_id=$1 AND id=$2 RETURNING *),
+		remembered AS (UPDATE session_messages m SET queue_input=jsonb_set(m.queue_input,'{cleared_attachments}',
+			COALESCE(m.queue_input->'cleared_attachments','[]') || jsonb_build_array(`+publicAttachmentJSON+`))
+			FROM removed a WHERE m.id=a.message_id AND m.session_id=a.session_id)
 		UPDATE chat_uploads SET deleting=true WHERE user_id=$1 AND id IN (SELECT id FROM removed)`, user, meta.ID)
 }
 
@@ -343,7 +349,7 @@ func bindWorkerImages(ctx context.Context, t *sql.Tx, j *protocol.Job, ids []str
  FROM session_attachments a JOIN chat_uploads u USING(user_id,session_id,id)
  WHERE a.user_id=$1 AND a.bot_id=$2 AND a.session_id=$3 AND u.node_id=$4 AND a.id=ANY($5)
  AND a.kind='image' AND a.message_id IS NOT NULL AND ($6='' OR a.message_id=$6)
- AND NOT a.deleting AND NOT u.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, j.UserID, j.BotID, j.ImageSession, j.NodeID, pq.Array(ids), message)
+ AND NOT a.deleting AND NOT u.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, j.UserID, j.BotID, j.SessionID, j.NodeID, pq.Array(ids), message)
 	must(err)
 	defer rows.Close()
 	for rows.Next() {

@@ -167,6 +167,17 @@ struct MessageResourceView: View {
     }
 
     var body: some View {
+        if card.kind == .artifact, card.status == .cleared, let item = card.versions?.last {
+            ClearedFile(name: item.name)
+        } else if card.kind == .files {
+            ForEach((card.items ?? []).filter { $0.status == .cleared }, id: \.key) { item in
+                ClearedFile(name: item.name, image: item.mime_type.hasPrefix("image/"))
+            }
+            if !rows.isEmpty { available }
+        } else { available }
+    }
+
+    private var available: some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 switch card.kind {

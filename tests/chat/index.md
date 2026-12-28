@@ -29,6 +29,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 会话缓存 | `go test -race -count=1 ./server ./node-runner ./packages/host -run '^Test(SessionCache.*\|ChatUpload.*\|SessionAttachmentsPostgres\|P2PTransferEndToEnd)$'`、`npm --prefix apps/web test -- SessionCache.test.tsx`、`SKIFF_QA_CASE=chrome-390-light python3 tests/run.py tests/chat/ui/session-cache.audit.cjs`、iOS `PaiCoTests/SessionCacheTests`、`TopicsTests/testSessionCleanupIsBoundToPreviewAndCurrentAccount` 与 `PaiCoUITests/testSessionCacheLight` 或 `testSessionCacheDark`、Android `SessionCacheTest` 与 `SessionCacheUiTest#light` 或 `#dark` | 使用隔离 PG、Redis、合成文件和原生设备。设置 `SKIFF_TEST_P2P_HEADLESS=1` 复测无头节点。Chrome 390、820、1360 或 Electron 1240，light 或 dark 各定点实拍 |
 | 输入框粘贴文件 | `npm --prefix apps/web test -- App.test.tsx -t 'desktop local file references|keeps archive read-only'`、`npm --prefix apps/web test -- ChatAttachments.test.tsx`。构建桌面端，设置本机 Vite preview 模式的 SKIFF_QA_URL 和 Playwright 的 NODE_PATH 后执行 `python3 tests/run.py tests/chat/ui/paste-files.audit.cjs` | 仅合成粘贴事件与临时文件，系统快捷键和文件管理器另核 |
 | 同轮结项与设备回执 | `go test -race -count=1 ./server -run '^TestDeviceHandoff(IndependentCompletion\|PendingDecision\|ReceiptHistory)$'` | 独立 PostgreSQL，核对消息、提醒与过时进度抑制 |
 | 动态窗口、只读引用与滚动整理 | `go test -race -count=1 ./server ./packages/host ./server/notification -run '^Test(Context.*\|MemoryUpdateSSEOnly)$'` | 独立 PostgreSQL、Redis 和回环 Host；核对原文、摘要、恢复、拒绝与 SSE |

@@ -333,3 +333,84 @@ extension AppState {
         }
     }
 }
+
+struct SessionCleanup {
+    struct Info: Decodable {
+        let size_bytes: Int64
+        let estimated: Bool
+        let version: String
+    }
+    let row: Conversation
+    let info: Info
+    let deleting: Bool
+    let owner: UUID
+}
+
+extension AppState {
+    func requestSessionCleanup(_ row: Conversation, deleting: Bool = false) async {
+        guard let current = chatConversation(row.id), current.botID == row.botID,
+              !deleting || current.is_main != true else { return }
+        let owner = draftGeneration
+        await perform {
+            let info: SessionCleanup.Info
+            if preview {
+                let files = current.messages.flatMap { $0.attachments ?? [] } + drafts(for: row.id).compactMap(\.attachment)
+                info = .init(size_bytes: files.filter { $0.cleared != true }.reduce(0) { $0 + $1.size_bytes },
+                             estimated: false, version: "preview")
+            } else {
+                info = try await topicRequest(current.botID, path: sessionPath(current.id, suffix: "/cache"))
+            }
+            guard info.size_bytes >= 0, !info.version.isEmpty, owner == draftGeneration else { throw SkiffError.invalidResponse }
+            sessionCleanup = SessionCleanup(row: current, info: info, deleting: deleting, owner: owner)
+        }
+    }
+
+    func confirmSessionCleanup(_ request: SessionCleanup) async {
+        let id = request.row.id
+        guard request.owner == draftGeneration, let row = chatConversation(id), row.botID == request.row.botID else { return }
+        if request.deleting { await deleteConversation(row); return }
+        await perform {
+            guard !drafts(for: id).contains(where: \.pending) else { throw SkiffError.http(409, "SESSION_CACHE_BUSY") }
+            var pending = false
+            if preview {
+                endpoint.discardFiles(self, sessionID: id)
+                if let i = conversations.firstIndex(where: { $0.id == id }) {
+                    conversations[i].messages = row.messages.map { message in
+                        var item = message
+                        item.attachments = message.attachments?.map {
+                            var file = $0
+                            file.content_url = nil
+                            file.cleared = true
+                            return file
+                        }
+                        return item
+                    }
+                }
+            } else {
+                struct Receipt: Decodable { let pending: Bool }
+                let path = sessionPath(id, suffix: "/cache?version=" + HTTPClient.segment(request.info.version))
+                let receipt: Receipt = try await topicRequest(row.botID, path: path, method: "DELETE")
+                pending = receipt.pending
+            }
+            attachmentDrafts[id] = nil
+            if canvasHost?.state.scope.session == id { canvasHost = nil }
+            if !preview { try await reload(sessionIDs: [id]) }
+            showLocalToast(zh: pending ? "设备上线后将自动释放空间" : "会话缓存已清理",
+                           en: pending ? "Space will be freed when the device reconnects" : "Chat cache cleared",
+                           resourceType: "session", resourceID: id)
+        }
+    }
+
+    func cleanupMessage(_ request: SessionCleanup) -> String {
+        let info = request.info, row = request.row
+        let name = row.is_main == true ? preferences.text("主会话", "Main") : row.displayTitle(chinese: preferences.chinese)
+        let size = ByteCountFormatter.string(fromByteCount: info.size_bytes, countStyle: .file)
+        let sizeText = info.estimated ? preferences.text("预计可释放", "Estimated space") : preferences.text("可释放空间", "Space to free")
+        let action = request.deleting ? deleteConfirmationMessage(row) : preferences.text(
+            "仅清理「\(name)」中上传的附件和生成的临时文件，保留聊天记录和记忆。",
+            "Only uploads and temporary files in “\(name)” will be cleared. Messages and memory will stay.")
+        return sizeText + " " + size + "\n\n" + action +
+            preferences.text("不影响项目代码和另存到其他位置的文件。", " Project code and files saved elsewhere are unaffected.") +
+            (info.estimated ? preferences.text("\n离线设备将在上线后自动清理。", "\nUnavailable devices will clear their files when they reconnect.") : "")
+    }
+}

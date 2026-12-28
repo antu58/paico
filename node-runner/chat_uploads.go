@@ -14,19 +14,20 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func (c config) sessionStore() host.SessionStore {
+	return host.SessionStore{State: c.StateDir, Service: c.Server, User: c.UserID, Node: c.NodeID}
+}
+
 // Managed copies never share a directory with ordinary transfers. Both the
 // WebRTC receiver and the private attachment channel use this same layout.
 func (c config) receiveFile(t protocol.Transfer) (*filerecv.Receiver, error) {
 	if t.ChatSessionID == "" {
 		return filerecv.New(c.ReceivedDir, t)
 	}
-	if t.TargetNodeID != c.NodeID || !filerecv.Valid(t) || !validID.MatchString(t.ChatSessionID) || !validID.MatchString(c.UserID) || !filepath.IsAbs(c.ReceivedDir) || unsafeRepo(c, c.ReceivedDir) {
+	if t.TargetNodeID != c.NodeID || !filerecv.Valid(t) {
 		return nil, os.ErrPermission
 	}
-	if err := os.MkdirAll(c.ReceivedDir, 0700); err != nil {
-		return nil, err
-	}
-	root, err := host.ManagedDirectory(c.ReceivedDir, true, "PaiCo", c.UserID, t.ChatSessionID, t.ID)
+	root, err := c.sessionStore().Directory(t.ChatBotID, t.ChatSessionID, t.ChatCacheID, true, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,8 +36,8 @@ func (c config) receiveFile(t protocol.Transfer) (*filerecv.Receiver, error) {
 
 // No arbitrary paths, recursive deletes or symlink following. A replacement
 // is not the copy we delivered: verify its identity and digest at unlink.
-func removeUpload(ctx context.Context, parent string, t protocol.Transfer, parts ...string) error {
-	dir, err := host.ManagedDirectory(parent, false, parts...)
+func (c config) removeUpload(ctx context.Context, t protocol.Transfer) error {
+	dir, err := c.sessionStore().Directory(t.ChatBotID, t.ChatSessionID, t.ChatCacheID, false, t.ID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -81,7 +82,7 @@ func (d *deviceOperations) deleteUpload(m protocol.Message) error {
 	if d.resources.active[t.ID] != nil {
 		return os.ErrExist
 	}
-	return removeUpload(d.ctx, c.ReceivedDir, *t, "PaiCo", c.UserID, m.SessionID, t.ID)
+	return c.removeUpload(d.ctx, *t)
 }
 
 // The adapter receives only fixed names in its private cwd. A pooled
@@ -90,7 +91,7 @@ func (c config) stageImages(dir string, d protocol.TurnStartPayload) (func(), er
 	if !validID.MatchString(c.UserID) {
 		return nil, os.ErrPermission
 	}
-	images, err := host.TurnImages(d, c.ReceivedDir, "PaiCo", c.UserID)
+	images, err := c.sessionStore().TurnImages(d)
 	if err != nil {
 		return nil, err
 	}
@@ -115,11 +116,4 @@ func (c config) stageImages(dir string, d protocol.TurnStartPayload) (func(), er
 		}
 	}
 	return clean, nil
-}
-
-func (c config) chatTextPage(session string, raw []byte) protocol.ToolResultPayload {
-	if !validID.MatchString(c.UserID) {
-		return protocol.ToolResultPayload{Code: "ATTACHMENT_UNAVAILABLE"}
-	}
-	return host.ChatTextPage(c.ReceivedDir, session, raw, "PaiCo", c.UserID)
 }

@@ -1,6 +1,6 @@
 import { devicePreviews } from "../api/attachmentDrafts";
 import { Filename } from "./PreviewSurface";
-import { TextDraftIcon } from "./ChatAttachments";
+import { ClearedFile, TextDraftIcon } from "./ChatAttachments";
 import { File, Folder, FolderOpen, X } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import type { LocalFileRef } from "../api/models";
@@ -46,7 +46,8 @@ export function MessageLocalFiles({files, lang, localNodeId, onError}: {files?: 
   if (!files?.length) return null;
   const zh=lang==="zh";
   const bridge=window.skiffDesktop;
-  return <div className="message-attachments message-local-files">{files.map(file=>{
+  return <div className="message-attachments message-local-files">{files.map((file,index)=>{
+    if(file.cleared)return <ClearedFile key={index} name={file.name} zh={zh}/>;
     const Icon=file.is_directory?Folder:File;
     const reveal=bridge?.isDesktop && file.node_id && file.node_id===localNodeId ? bridge.revealLocalFile : undefined;
     const details=<>

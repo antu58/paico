@@ -527,6 +527,8 @@ func (a *app) routes() []route {
 	add("POST", "/api/v1/collaborations/{id}/cancel", "cancelCollaboration", a.cancelCollaborationHTTP)
 	add("GET", "/api/v1/bots/{id}/topics", "listTopics", a.topics)
 	add("POST", "/api/v1/bots/{id}/topics", "createTopic", a.topics)
+	add("GET", "/api/v1/sessions/{id}/cache", "getSessionCache", a.sessionCache)
+	add("DELETE", "/api/v1/sessions/{id}/cache", "clearSessionCache", a.sessionCache)
 	add("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic", a.updateTopic)
 	add("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit", a.decideTopicSplit)
 	add("GET", "/api/v1/bots/{id}/sessions", "listChatSessions", a.chatSessions)

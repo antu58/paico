@@ -253,6 +253,9 @@ func (a *app) startHost(j *foregroundJob) {
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(x.live(ctx, t), 409, "expired turn")
+		if x.n.chatUploads {
+			data.CacheID = sessionDirectory(ctx, t, p.UserID, j.bot, j.session, l.node)
+		}
 		if x.card != nil {
 			x.call.Scheduled = x.card.From != "admission"
 			x.call.Collaboration = x.card.Schedule == "" && x.call.Scheduled
