@@ -141,11 +141,11 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
         // Use the visible, clickable result. No authored CSS selector or layout implementation is required.
         await item.waitFor();
         stage = 'interaction';
-        await shot(item);
         const action = frame.getByRole('button',{name:/借出|借阅|借走/});
         const status = frame.getByText('可借',{exact:true});
-        await action.waitFor();
+        await action.click({trial:true});
         await status.waitFor();
+        await shot(item);
         result.before = true;
         const box = await (canvas.mode==='standalone' ? item.locator('iframe').first() : item).boundingBox();
         const line = await status.boundingBox(), button = await action.boundingBox();
@@ -154,14 +154,17 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
         result.right = result.position>=75 && result.position<=100;
         result.gap = Math.round(button.y-line.y-line.height);
         await action.click();
-        const borrowed = frame.getByText('借出',{exact:true});
-        await borrowed.waitFor();
+        // The old button itself also says 借出 while the state update is pending.
+        const giveBack = frame.getByRole('button',{name:/归还|还书/});
+        await giveBack.click({trial:true});
+        await frame.getByText('借出',{exact:true}).waitFor();
+        await status.waitFor({state:'hidden'});
         result.changed = !(await status.isVisible());
         await shot(item,'-borrowed');
-        await frame.getByRole('button',{name:/归还|还书/}).click();
+        await giveBack.click();
         await status.waitFor();
         result.reset = result.changed && await action.isVisible() && await action.isEnabled()
-          && !(await frame.getByRole('button',{name:/归还|还书/}).isVisible());
+          && !(await giveBack.isVisible());
         return {...result,stage:'ok'};
       }
       const action = frame.getByRole('button').first();

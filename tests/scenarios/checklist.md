@@ -53,7 +53,7 @@
 
 按[协作对照](coordination.md)逐项验收。下列隔离命令均在已设置 `PAICO_E2E_ISOLATED=1` 且无共享环境凭据的终端运行。对照原生动作、实际产物和先后顺序，过程提示只能作定位线索。
 
-- [自动] **S16** 「先给我点点看。再往右。间距减半。定稿了，你们自己核对，让我选了封签再结项。」`python3 tests/run.py tests/scenarios/e2e/verify.py --scene S16 --live --temporary` 从一张卡串到双向协作、拍板、提醒、记忆和收尾。任何一段失效都保留首败，禁止补贴半成品、代派、代答或换样本拼绿。
+- [自动] **S16** 「先给我点点看。再往右。间距减半。定稿了，你们自己核对，让我选了封签再结项。」`python3 tests/run.py tests/scenarios/e2e/verify.py --scene S16 --live --temporary` 从一张卡串到双向协作、拍板、提醒、记忆和收尾。按钮可点后再取首图。异步借出须等可借状态消失和归还按钮出现，复位后再核对三稿的间距和位置。任何一段失效都保留首败，禁止补贴半成品、代派、代答或换样本拼绿。
 - [自动] **S16 定稿后对照** `python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene managed` 本人直接拍板与多派交接后拍板，中间进度静默，均应在原话题收到一次含选择结果、验收号的答复和唯一完成提醒。只有任务状态、回执摘要和待决提醒不够。
 - [自动] **S17** 「封面先给开发接着做，说明和库存也别等。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S17` 下游收到的是可用版本且实际开工，交出封面的派派和另一条独立支线此时都还在推进。只有并排的任务名不算。
 - [自动] **S18** 「做到哪儿了？先继续。现在保留编号，换成第二版。」`python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S18` 先核真实进度且原进程未重开，再核旧动作停止、新要求只执行一次、原进度保留。
