@@ -78,6 +78,9 @@
         EA9720000000000000000002 = {isa = PBXBuildFile; fileRef = EA9720000000000000000001; };
         DC7130000000000000000005 = {isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/protocol/testdata/host-v1"; sourceTree = SOURCE_ROOT; };
         DC7130000000000000000006 = {isa = PBXBuildFile; fileRef = DC7130000000000000000005; };
+        DA1020000000000000000001 = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "../../../tests/fixtures/chat/markdown/reply.md"; sourceTree = SOURCE_ROOT; };
+        DA1020000000000000000002 = {isa = PBXBuildFile; fileRef = DA1020000000000000000001; };
+        DA1020000000000000000003 = {isa = PBXBuildFile; fileRef = DA1020000000000000000001; };
         DC8140000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceStorageTests.swift; sourceTree = "<group>"; };
         DC7130000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostWorkspaceTests.swift; sourceTree = "<group>"; };
         DC7680000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSecretsTests.swift; sourceTree = "<group>"; };
@@ -99,7 +102,7 @@
         DD0000000000000000000007 = { isa = XCConfigurationList; buildConfigurations = (DD0000000000000000000005, DD0000000000000000000006,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         DD0000000000000000000008 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DD0000000000000000000002, DD3900000000000000000006, DA6110000000000000000006,); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000009 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-        DD0000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        DD0000000000000000000010 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (DA1020000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
         DD0000000000000000000011 = { isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = AC44A5EE06496B21A17CA082; remoteInfo = PaiCo; };
         DD0000000000000000000012 = { isa = PBXTargetDependency; target = AC44A5EE06496B21A17CA082; targetProxy = DD0000000000000000000011; };
         DD0000000000000000000013 = { isa = PBXNativeTarget; buildConfigurationList = DD0000000000000000000007; buildPhases = (DD0000000000000000000008, DD0000000000000000000009, DD0000000000000000000010,); buildRules = (); dependencies = (DD0000000000000000000012,); fileSystemSynchronizedGroups = (EA9920000000000000000003,); name = PaiCoUITests; productName = PaiCoUITests; productReference = DD0000000000000000000003; productType = "com.apple.product-type.bundle.ui-testing"; };
@@ -382,6 +385,7 @@
 				DC7130000000000000000003,
 				DC7680000000000000000003,
                 DC7130000000000000000005,
+                DA1020000000000000000001,
                 EA9720000000000000000001,
 				D88904000000000000000001,
 				D88905000000000000000001,
@@ -751,6 +755,7 @@
 			"files" = (
                 F20000000000000000000004,
                 DC7130000000000000000006,
+                DA1020000000000000000002,
                 EA9720000000000000000002,
 			);
 			"runOnlyForDeploymentPostprocessing" = 0;

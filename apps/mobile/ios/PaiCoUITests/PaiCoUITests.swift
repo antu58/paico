@@ -643,6 +643,110 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testMarkdownReplyLight() throws { try checkMarkdownReply("light") }
+    @MainActor func testMarkdownReplyDark() throws { try checkMarkdownReply("dark") }
+    @MainActor func testMarkdownReplyLarge() throws { try checkMarkdownReply("dark", large: true) }
+
+    @MainActor private func openMarkdownReply(_ source: String, theme: String, large: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["PREVIEW_CHAT_REPLY"] = source
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+        if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
+        app.launch()
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let row = app.buttons["skiff-member-row-preview-bot"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+        }
+        return app
+    }
+
+    @MainActor func testMarkdownReplyLongHeader() {
+        let column = "需要在同一行完整显示的本周全部交付模块及设备检查记录"
+        let app = openMarkdownReply("## 检查范围\n\n| \(column) | 数量 |\n| --- | --- |\n| 文件 | 123 |", theme: "light")
+        defer { app.terminate() }
+        let header = app.staticTexts[column].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(header.frame.width, 280)
+        XCTAssertEqual(header.frame.height, app.staticTexts["数量"].firstMatch.frame.height, accuracy: 1)
+        screenshot("reply-first-section")
+    }
+
+    @MainActor private func checkMarkdownReply(_ theme: String, large: Bool = false) throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let app = try openMarkdownReply(String(contentsOf: file, encoding: .utf8), theme: theme, large: large)
+        defer { app.terminate() }
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let title = app.staticTexts["交付检查记录"].firstMatch
+        let expand = app.buttons["展开全部 12 行"].firstMatch
+        let full = app.buttons["全屏查看表格"].firstMatch
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        func shot(_ part: String) { screenshot("reply-\(large ? "large" : theme)-\(part)") }
+        func copy(_ label: String) {
+            let button = app.buttons[label].firstMatch
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 1e-6)
+            button.tap()
+            XCTAssertTrue(toast.waitForExistence(timeout: 3))
+            XCTAssertEqual(toast.label, "已复制")
+            shot(label)
+            XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(expand.waitForExistence(timeout: 10))
+        XCTAssertFalse(list.staticTexts["历史"].exists)
+        shot("bottom")
+        for _ in 0..<4 where !title.isHittable { list.swipeDown(velocity: .fast) }
+        XCTAssertTrue(title.isHittable)
+        shot("top")
+        let code = app.buttons["复制代码"].firstMatch
+        for part in 1...5 {
+            if code.isHittable && code.frame.midY < list.frame.midY + 50 { break }
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.81))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.25)),
+                       withVelocity: .slow, thenHoldForDuration: 0.15)
+            shot("middle-\(part)")
+        }
+        XCTAssertTrue(app.staticTexts["bash"].firstMatch.isHittable)
+        let body = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "for target in web")).firstMatch
+        XCTAssertGreaterThan(body.frame.height, 44, "The code block must show all three lines")
+        if body.frame.maxX > code.frame.maxX {
+            let start = body.frame.minX
+            body.swipeLeft()
+            XCTAssertLessThan(body.frame.minX, start)
+            shot("code-end")
+        }
+        copy("复制代码")
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.75))
+            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.55)),
+                   withVelocity: .slow, thenHoldForDuration: 0.15)
+        copy("复制表格")
+        let position = full.frame.minY
+        full.tap()
+        XCTAssertTrue(app.navigationBars["表格"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["历史"].exists)
+        shot("full")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let last = app.staticTexts["负责人"].firstMatch
+            XCTAssertFalse(last.isHittable)
+            app.staticTexts["通过率"].firstMatch.swipeLeft()
+            XCTAssertTrue(last.isHittable)
+            shot("end")
+        }
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        XCTAssertEqual(full.frame.minY, position, accuracy: 2)
+        if !expand.isHittable { list.swipeUp() }
+        expand.tap()
+        XCTAssertTrue(list.staticTexts["历史"].waitForExistence(timeout: 5))
+        let fold = app.buttons["收起"].firstMatch
+        if !fold.isHittable { list.swipeUp() }
+        shot("expanded")
+        fold.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        XCTAssertFalse(list.staticTexts["历史"].exists)
+    }
+
     @MainActor func testWideTableLight() { checkWideTable("light") }
     @MainActor func testWideTableDark() { checkWideTable("dark") }
 

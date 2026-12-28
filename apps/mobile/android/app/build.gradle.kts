@@ -86,6 +86,7 @@ android {
     }
     sourceSets.getByName("main").assets.directories.add(jellyAssets.get().asFile.path)
     sourceSets.getByName("androidTest").assets.directories.add("../../../../packages/protocol/testdata/host-v1")
+    sourceSets.getByName("androidTest").assets.directories.add("../../../../tests/fixtures/chat/markdown")
     sourceSets.getByName("androidTest").assets.directories.add(testPhotos.get().asFile.path)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

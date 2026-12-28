@@ -935,6 +935,99 @@ extension HostSetupTests {
         }
     }
 
+    @MainActor func testMarkdownReplyStream() async throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let (app, bot) = try await noticeFixture()
+        app.preferences.language = .zh
+        var chat = Conversation(id: "s", botID: bot.id, status: "running")
+        chat.next_before_cursor = ""
+        chat.active_turn_id = "turn"
+        chat.messages = (0..<36).map { ChatMessage(id: "old-\($0)", user: false, content: "检查记录 \($0)") }
+        app.conversations = [chat]
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let root = NavigationStack { BotChat(bot: bot, requestedSession: chat.id) }
+            .environmentObject(app.preferences).environmentObject(app).environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.makeKeyAndVisible()
+        func history(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > window.bounds.height { return scroll }
+            for child in view.subviews {
+                if let list = history(child) { return list }
+            }
+            return nil
+        }
+        func advance(_ n: Int, _ chunk: String) throws {
+            XCTAssertTrue(try app.liveChatStreams.event(streamEvent("delta", n, delta: chunk, bot: bot.id)))
+        }
+        try advance(1, String(source.prefix(1)))
+        try await Task.sleep(for: .milliseconds(700))
+        let list = try XCTUnwrap(history(window))
+        let signal = try XCTUnwrap(app.liveChatStreams.entries["s"]?.signal)
+        var count = 0, updates = 0
+        let leaf = signal.objectWillChange.sink { count += 1 }
+        let shell = app.objectWillChange.sink { updates += 1 }
+        defer { leaf.cancel(); shell.cancel() }
+        let initialHeight = list.contentSize.height
+        var remaining = source.dropFirst()
+        var intervals = [TimeInterval]()
+        while !remaining.isEmpty {
+            let chunk = remaining.prefix(7)
+            let start = CACurrentMediaTime()
+            try advance(intervals.count + 2, String(chunk))
+            remaining = remaining[chunk.endIndex...]
+            try await Task.sleep(for: .milliseconds(8))
+            intervals.append(CACurrentMediaTime() - start)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertGreaterThan(intervals.count, 100)
+        XCTAssertEqual(count, intervals.count)
+        XCTAssertEqual(updates, 0)
+        let contentUpdates = (bubble: count, shell: updates)
+        XCTAssertEqual(app.liveChatStreams.entries["s"]?.stream.text, source)
+        XCTAssertGreaterThan(list.contentSize.height, initialHeight + 500)
+        let gap = list.contentSize.height - list.bounds.height - list.contentOffset.y
+        XCTAssertEqual(gap, 0, accuracy: 2)
+        try await screenshot(window, "reply-stream-follow")
+        app.searchMessageJump = .init(sessionID: chat.id, messageID: "old-20")
+        try await Task.sleep(for: .milliseconds(800))
+        let position = list.contentOffset.y
+        XCTAssertLessThan(position, list.contentSize.height * 0.6)
+        for n in 1...40 {
+            try advance(intervals.count + 1 + n, "继续核对。")
+            try await Task.sleep(for: .milliseconds(8))
+            XCTAssertEqual(list.contentOffset.y, position, accuracy: 1)
+        }
+        // A delta arrives faster than a display frame. Compare settled layouts on both sides of end.
+        let pendingHeight = list.contentSize.height
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(list.contentOffset.y, position, accuracy: 1)
+        let height = list.contentSize.height
+        XCTAssertTrue(try app.liveChatStreams.event(streamEvent("end", intervals.count + 42, bot: bot.id)))
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(list.contentOffset.y, position, accuracy: 1)
+        let handoff = list.contentSize.height - height
+        XCTAssertEqual(handoff, 0, accuracy: 2)
+        var final = try XCTUnwrap(app.liveChatStreams.message(for: chat.id))
+        final.id = "persisted"
+        chat.messages.append(final)
+        chat.active_turn_id = nil
+        chat.status = "idle"
+        app.conversations = [chat]
+        app.liveChatStreams.reconcile([chat])
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertNil(app.liveChatStreams.message(for: chat.id))
+        XCTAssertEqual(list.contentOffset.y, position, accuracy: 1)
+        let sorted = intervals.sorted()
+        print("Last delta layout before end \(height - pendingHeight) pt")
+        let peak = try XCTUnwrap(intervals.indices.max { intervals[$0] < intervals[$1] })
+        print("Slowest stream chunk \(peak + 1), interval ms \(intervals[peak] * 1000)")
+        print("Markdown stream chunks \(intervals.count), \(contentUpdates), p50 ms \(sorted[sorted.count / 2] * 1000), p95 ms \(sorted[sorted.count * 95 / 100] * 1000), bottom gap \(gap), scroll drift \(list.contentOffset.y - position), handoff drift \(handoff)")
+    }
+
     @MainActor func testContextCompactionScroll() async throws {
         let (app, bot) = try await noticeFixture()
         var chat = Conversation(id: "s", botID: bot.id)

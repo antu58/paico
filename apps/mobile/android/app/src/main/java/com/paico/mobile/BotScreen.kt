@@ -806,10 +806,13 @@ private fun Chat(
                                         else if (message.pendingAnswer && message.replyTarget != null && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
-                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(model, text) }
+                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                                SharedMarkdown(model, text, reply = message.role == "assistant")
+                                            }
                                         }
                                         else if (text != null && !(message.canvasEligible && text == message.resource?.title &&
-                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone")) SharedMarkdown(model, text)
+                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone"))
+                                            SharedMarkdown(model, text, reply = message.role == "assistant")
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
@@ -926,7 +929,7 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 
 @Composable
 private fun LiveReply(model: AppModel, row: AppModel.StreamRow) {
-    SharedMarkdown(model, row.text, streaming = !row.ended)
+    SharedMarkdown(model, row.text, streaming = !row.ended, reply = true)
 }
 
 @Composable

@@ -1285,11 +1285,12 @@ code {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.chat-inner .markdown { font-size: 15px; line-height: 1.62; }
+.chat-inner .markdown { line-height: 1.62; }
+.chat-inner .markdown:not(.reply-markdown) { font-size: 15px; }
 .chat-inner .markdown > :first-child { margin-top: 0; }
 .chat-inner .markdown > :last-child { margin-bottom: 0; }
-.chat-inner .markdown li::marker { color: var(--muted); }
-.chat-inner .markdown :not(pre) > code {
+.chat-inner .markdown:not(.reply-markdown) li::marker { color: var(--muted); }
+.chat-inner .markdown:not(.reply-markdown) :not(pre) > code {
   font-size: .9em;
   border: 1px solid var(--hairline);
   padding-block: 1px;
@@ -1395,6 +1396,71 @@ code {
   border-radius: 4px;
   padding: 4px 8px;
 }
+
+/* Only the reply body and its full-screen table share this type scale. */
+.reply-markdown {
+  --reply-ink: light-dark(#363b45, #c8cfd9);
+  --reply-line: light-dark(#eceef2, #1c1e23);
+  color: light-dark(#1f2329, #e6e8ec);
+  font-size: 13.5px;
+}
+.reply-markdown p { margin-bottom: 8px; }
+.reply-markdown :is(h1,h2,h3,strong) { color: var(--text); font-weight: 600; }
+.reply-markdown :is(h1,h2) { margin: 18px 0 7px; font-weight: 700; }
+.reply-markdown h2 { font-size: 14px; letter-spacing: .01em; }
+.reply-markdown h2:not(:first-child) { border-top: 1px solid var(--reply-line); padding-top: 12px; }
+.reply-markdown h3 { margin: 10px 0 5px; font-size: 13.5px; letter-spacing: normal; }
+.reply-markdown h2 + h3 { margin-top: 0; }
+.reply-markdown :is(ul,ol) { margin: 5px 0 10px; padding-inline-start: 16px; }
+.reply-markdown li { color: var(--reply-ink); }
+.reply-markdown li::marker { color: light-dark(#8a909e, #666c77); }
+.reply-markdown li > :is(ul,ol,p) { margin-block: 4px; }
+.reply-markdown :not(pre) > code {
+  font: 12px var(--mono);
+  padding: 1px 5px;
+  color: light-dark(#3b46a8, #b4b9ff);
+  background: light-dark(rgba(94,106,210,.09), rgba(164,170,255,.13));
+  box-decoration-break: clone;
+}
+.reply-markdown .reply-warning {
+  margin: 6px 0 9px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  background: light-dark(rgba(145,99,38,.07), rgba(213,175,118,.1));
+  color: light-dark(#6b4819, #e7c996);
+}
+.reply-markdown blockquote {
+  margin-block: 8px;
+  padding: 4px 10px;
+  border-left-color: var(--rail-active-fg);
+  background: var(--surface);
+  color: var(--reply-ink);
+  font-size: 12.5px;
+}
+.reply-markdown .code-block { margin-block: 8px; border-radius: 7px; background: var(--surface); }
+.code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-inline: 10px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--reply-line);
+}
+.code-head span { overflow: hidden; text-overflow: ellipsis; }
+.code-head button { position: static; flex: none; }
+.reply-markdown .code-block pre { padding: 9px 11px; font-size: 12px; overflow-wrap: normal; }
+.reply-markdown pre code { font: inherit; }
+.reply-markdown .markdown-table { margin-block: 8px 12px; font-size: 12.5px; }
+.reply-markdown .markdown-table .table-frame { border-radius: 8px; }
+.reply-markdown table { line-height: 1.62; }
+.reply-markdown :is(th,td) { padding: 6px 10px; }
+.reply-markdown th { font-size: .92em; color: var(--muted); white-space: nowrap; max-width: none; }
+.reply-markdown td { border-color: var(--reply-line); }
+.reply-markdown tbody tr:first-child td { border-color: var(--line); }
 .thinking {
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -4784,7 +4850,7 @@ button.structured-task-link:hover { background:var(--hover); }
     width: var(--sidebar-status-ring-size);
     height: var(--sidebar-status-ring-size);
   }
-  .chat-inner .markdown { font-size: 14px; }
+  .chat-inner .markdown:not(.reply-markdown) { font-size: 14px; }
 }
 /* Keep the tab faces compact on touch-only screens. */
 @media (min-width: 768px) and (pointer: coarse) and (not (any-pointer: fine)) {

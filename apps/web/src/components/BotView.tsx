@@ -382,7 +382,7 @@ function StreamMarkdown({body,ended,scroll,pinned,lang}:{lang:"zh"|"en";body:Ret
     const view=scroll.current;
     if(view && pinned.current)view.scrollTop=view.scrollHeight;
   },[content,scroll,pinned]);
-  return <Markdown lang={lang} content={content} streaming={!ended}/>;
+  return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
 
 function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivElement | null>; children: React.ReactNode}) {
@@ -879,7 +879,7 @@ export function BotView({
             {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
               <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
           </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
-            : <Markdown lang={lang} content={running.reply} streaming={!running.ended} />}
+            : <Markdown reply lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
   );
@@ -994,7 +994,7 @@ export function BotView({
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
               const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
-              const markdown = text && !canvasTitle && <Markdown lang={lang} content={text} cache={markdownCache} />;
+              const markdown = text && !canvasTitle && <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache} />;
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");

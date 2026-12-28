@@ -2,6 +2,8 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。上滑有渐隐，用户消息和文档样式不变。
+- [自动] #1020 `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh markdown`、`PaiCoTests/HostSetupTests/testMarkdownReplyStream`、`ChatReplyUiTest#markdownStream` 连续追加正文、代码和表格，检查流式内容与结束后相同，光标不进入剪贴板，已读位置不跳动，可独立解析的已结束段落继续复用。
 - [实拍复核] #1010 `tests/chat/ui/markdown-table.audit.js`、`PaiCoUITests/PaiCoUITests/testWideTableLight`、`ChatReplyUiTest#wideTableDark` 向会话输入编号、判定、涉及端和长描述共 12 行 Markdown 表格。检查浅表头、横分隔、短词不竖排、超长表头和连续网址不越过相邻列、长文换行不压到下一行、横滑至末列渐隐消失。默认 10 行，展开、收起、全屏、复制全表和关闭返回均可用，10 行以内不折叠。
 - [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
 - [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。

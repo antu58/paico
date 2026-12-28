@@ -263,6 +263,12 @@ extension PreviewRepository {
         if includeActiveWorkers || ProcessInfo.processInfo.arguments.contains("--preview-active-workers") {
             seedPreviewActiveWorkers(state)
         }
+        if state.storage.isIsolated, let reply = ProcessInfo.processInfo.environment["PREVIEW_CHAT_REPLY"] {
+            var chat = state.previewMain("preview-bot")
+            chat.messages = [ChatMessage(user: true, content: "请核对 `CODE_1020` 的交付记录。"),
+                             ChatMessage(user: false, content: reply)]
+            state.conversations.upsert(chat)
+        }
         if state.storage.isIsolated && previewArgs.contains("--preview-long-table") {
             var chat = state.previewMain("preview-bot")
             let rows = (1...12).map { index in

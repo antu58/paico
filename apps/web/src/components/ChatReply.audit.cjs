@@ -23,6 +23,7 @@ const extension=fixturePath ? JSON.parse(readFileSync(fixturePath,"utf8")) : nul
 const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const [platform,theme,size,lang,action] = process.argv.slice(2);
 const desktop = platform==="electron", width = Number(size), zh = lang==="zh";
+const largeText=action==="markdown" && width===320;
 const t = (cn,en)=>zh?cn:en;
 const now = new Date().toISOString();
 const row = (id,role,content,fields)=>({id,role,content,created_at:now,reply_kind:"message",...fields});
@@ -60,8 +61,8 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (action==="device" || action==="thinking" || action==="steps" || action==="order") {
-  mine.content=t("检查项目目录","Check project folder");
+if (["device","thinking","steps","order","markdown"].includes(action)) {
+  mine.content=action==="markdown" ? "请核对 `reports/mobile` 中的交付记录。" : t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
   chat.needs_you=false;
@@ -306,6 +307,142 @@ async function verify(page,shot) {
     const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
+  }
+  if(action==="markdown") {
+    const content=readFileSync(resolve(__dirname,"../../../../tests/fixtures/chat/markdown/reply.md"),"utf8");
+    const live=loc("[data-live-stream] .markdown"),view=loc(".chat-scroll");
+    await loc(".stream-thinking").waitFor();
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.copied=value;}}});
+      document.execCommand=()=>false;
+    });
+    emit("chat.stream.start",{seq:0});
+    const split=content.indexOf("| 主题 |");
+    let part=0;
+    async function feed(text) {
+      for(const delta of text.match(/[\s\S]{1,5}/gu)) {
+        emit("chat.stream.delta",{seq:++part,delta});
+        await new Promise(resolve=>setTimeout(resolve,8));
+      }
+    }
+    const perf=await page.context().newCDPSession(page);
+    await perf.send("Performance.enable");
+    const metrics=async()=>Object.fromEntries((await perf.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value]));
+    const before=await metrics(),start=performance.now();
+    await feed(content.slice(0,split));
+    await live.locator("tbody tr").nth(8).waitFor();
+    await page.waitForFunction(()=>{
+      const el=document.querySelector(".chat-scroll");
+      return el.scrollHeight-el.scrollTop-el.clientHeight<2;
+    });
+    const h1=await live.locator("h1").elementHandle();
+    await view.hover();
+    await page.mouse.wheel(0,-240);
+    await page.waitForFunction(()=>{
+      const el=document.querySelector(".chat-scroll");
+      return el.scrollHeight-el.scrollTop-el.clientHeight>120;
+    });
+    const track=await view.evaluateHandle(el=>{
+      const position=()=>el.querySelector(".code-block").getBoundingClientRect().top;
+      const top=el.scrollTop,y=position();
+      let peakDrift=0,frames=0,id;
+      function sample() {
+        peakDrift=Math.max(peakDrift,Math.abs(el.scrollTop-top),Math.abs(position()-y));
+        frames++;
+        id=requestAnimationFrame(sample);
+      }
+      sample();
+      return ()=>{cancelAnimationFrame(id);return {frames,peakDrift,scrollDrift:Math.abs(el.scrollTop-top),anchorDrift:Math.abs(position()-y)};};
+    });
+    await feed(content.slice(split));
+    await live.locator("p").filter({hasText:"模块并更新报告。"}).locator(".stream-cursor").waitFor({state:"attached"});
+    assert.ok(await h1.evaluate(el=>el.isConnected));
+    const after=await metrics();
+    const ms=name=>Math.round((after[name]-before[name])*1000);
+    console.log(JSON.stringify({deltas:part,elapsedMs:Math.round(performance.now()-start),
+      layouts:after.LayoutCount-before.LayoutCount,layoutMs:ms("LayoutDuration"),scriptMs:ms("ScriptDuration")}));
+    const body=await live.innerText();
+    await shot("stream");
+    messages.push(row("final","assistant",content,{turn_id:"dispatch",reply_to_message_id:"mine"}));
+    chat.active_turn_id=null;
+    chat.status="idle";
+    emit("chat.stream.end",{turn_id:"dispatch",seq:part+1,status:"completed",message_id:"final"});
+    const md=msg("final").locator(".markdown");
+    await md.waitFor();
+    assert.equal(await md.innerText(),body);
+    assert.equal(await loc(".stream-cursor").count(),0);
+    const drift=await track.evaluate(stop=>stop());
+    console.log(JSON.stringify(drift));
+    assert.ok(drift.frames>1 && drift.peakDrift<2 && drift.scrollDrift<2 && drift.anchorDrift<2);
+    assert.match(await view.evaluate(el=>getComputedStyle(el).maskImage),/16px/);
+    assert.equal(await msg("mine").locator("code").evaluate(el=>getComputedStyle(el).borderWidth),"1px");
+    assert.deepEqual(await md.evaluate(el=>{
+      const s=getComputedStyle(el),code=getComputedStyle(el.querySelector("p code"));
+      return [s.fontSize,parseFloat(s.lineHeight).toFixed(2),s.color,code.fontSize,code.borderWidth,code.color,code.backgroundColor];
+    }),[largeText?"18px":"13.5px",largeText?"29.16":"21.87",theme==="light"?"rgb(31, 35, 41)":"rgb(230, 232, 236)",largeText?"18px":"12px","0px",
+      theme==="light"?"rgb(59, 70, 168)":"rgb(180, 185, 255)",theme==="light"?"rgba(94, 106, 210, 0.09)":"rgba(164, 170, 255, 0.13)"]);
+    assert.equal(await md.locator("ul ul li").count(),2);
+    assert.deepEqual(await md.evaluate(el=>{
+      const style=selector=>getComputedStyle(el.querySelector(selector));
+      const h2=style("h2"),pre=style("pre");
+      return [style("p").marginBottom,h2.marginTop,h2.borderTopWidth,h2.fontWeight,style("h2 + h3").marginTop,
+        style("li").marginTop,style("blockquote").borderLeftWidth,style(".code-block").borderRadius,
+        parseFloat(pre.lineHeight)/parseFloat(pre.fontSize),style(".table-frame").borderRadius,style("th").whiteSpace,style("td").padding];
+    }),["8px","18px","1px","700","0px","4px","2px","7px",1.5,"8px","nowrap","6px 10px"]);
+    assert.equal(await md.locator(".code-head span").innerText(),"bash");
+    assert.deepEqual(await md.locator("th").evaluateAll(cells=>cells.map(c=>getComputedStyle(c).textAlign)),["start","right","right","start","start"]);
+    assert.equal(await md.locator("tbody td").nth(1).evaluate(el=>getComputedStyle(el).fontVariantNumeric),"tabular-nums");
+    await view.evaluate(el=>el.scrollTop=0);
+    await shot("head");
+    const focus=target=>target.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+    await focus(md.locator(".code-block"));
+    const button=md.locator(".code-block button");
+    if(width<768) assert.ok(await button.evaluate(el=>el.offsetWidth>=44 && el.offsetHeight>=44));
+    if(largeText) {
+      const left=(await button.boundingBox()).x;
+      assert.ok(await md.locator("pre").evaluate(el=>{el.scrollLeft=el.scrollWidth;return el.scrollLeft>0;}));
+      assert.equal((await button.boundingBox()).x,left);
+    }
+    await button.click();
+    assert.equal(await page.evaluate(()=>window.copied),content.split("```bash\n")[1].split("```")[0]);
+    assert.equal(await loc(".toast[data-tone=success]").innerText(),t("已复制","Copied"));
+    await shot("code");
+    const table=md.locator(".markdown-table"),toggle=table.locator(".table-expand");
+    assert.equal(await table.locator("tbody tr").count(),10);
+    await table.getByRole("button",{name:t("复制表格","Copy table")}).click();
+    const cells=content.split("\n").filter(line=>line.startsWith("| ")&&!line.includes("---"))
+      .map(line=>line.slice(2,-2).split(" | ").join("\t")).join("\n");
+    assert.equal(await page.evaluate(()=>window.copied),cells);
+    await loc(".toast[data-tone=success]").waitFor({state:"hidden"});
+    await focus(table);
+    await shot("folded");
+    await table.getByRole("button",{name:t("全屏查看表格","View table full screen")}).click();
+    const modal=loc(".table-modal");
+    await modal.waitFor();
+    await modal.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+    assert.equal(await modal.locator("tbody tr").count(),12);
+    await shot("full");
+    await page.evaluate(()=>window.copied=null);
+    await modal.getByRole("button",{name:t("复制表格","Copy table")}).click();
+    assert.equal(await page.evaluate(()=>window.copied),cells);
+    await page.keyboard.press("Escape");
+    await modal.waitFor({state:"detached"});
+    await toggle.click();
+    assert.equal(await table.locator("tbody tr").count(),12);
+    await toggle.click();
+    assert.equal(await table.locator("tbody tr").count(),10);
+    const viewport=table.locator(".table-viewport");
+    const overflow=await viewport.evaluate(el=>el.scrollWidth>el.clientWidth+1);
+    if(width<768) assert.ok(overflow);
+    if(overflow) {
+      await table.locator(".table-frame[data-more]").waitFor();
+      await viewport.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:"instant"}));
+      await table.locator(".table-frame:not([data-more])").waitFor();
+      await view.evaluate(el=>el.scrollTop=el.scrollHeight);
+      await loc(".toast[data-tone=success]").waitFor({state:"hidden"});
+      await shot("end");
+    }
+    return;
   }
   if(action==="order") {
     await loc(".stream-thinking").waitFor();
@@ -711,7 +848,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["markdown","order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -743,8 +880,8 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
       const outDir=process.env.SKIFF_QA_DIST ? realpathSync(process.env.SKIFF_QA_DIST) : "dist";
       assert.ok(outDir==="dist" || outDir.startsWith(root+sep));
       vite=await (await import("vite")).preview({root:resolve(__dirname,"../.."),build:{outDir},preview:{port:0,host:"127.0.0.1"}});
-      context=await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",headless:true,viewport:{width,height:820},
-        serviceWorkers:"block",hasTouch:width<768});
+      context=await chromium.launchPersistentContext("",{channel:"chrome",headless:true,viewport:{width,height:820},
+        args:largeText?["--blink-settings=minimumFontSize=18"]:[],serviceWorkers:"block",hasTouch:width<768});
       page=context.pages()[0];
       await page.goto("http://127.0.0.1:"+vite.httpServer.address().port);
     }
@@ -777,7 +914,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await verify(page,async id=>{
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
         [...document.querySelectorAll(".composer,.chat-scroll,.user-bubble,.quote-link")].every(el=>el.scrollWidth<=el.clientWidth+1)));
-      await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:"css"});
+      await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:action==="markdown"?"device":"css"});
     });
     assert.deepEqual(unexpected,[]);
   } catch (error) {

@@ -8332,6 +8332,54 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(conversation.canReset, "Protect the short interval before the server marks a new user message as sending")
     }
 
+    @MainActor func testMarkdownReplyLayout() throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let blocks = NativeMarkdown.blocks(try String(contentsOf: file, encoding: .utf8))
+        let list = try XCTUnwrap(blocks.firstIndex { if case .listItem = $0 { true } else { false } })
+        guard case .listItem("•", _, 2) = blocks[list + 1] else { return XCTFail("Lost nested item") }
+        XCTAssertEqual(blocks[list + 1].replyGap(after: blocks[list]), 4)
+        let section = MarkdownBlock.heading(2, "标题")
+        XCTAssertEqual(section.replyGap(after: nil), 0)
+        XCTAssertEqual(section.replyGap(after: .paragraph("正文")), 18)
+        XCTAssertEqual(MarkdownBlock.heading(3, "小节").replyGap(after: section), 7)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        guard let code = blocks.first(where: { if case .code = $0 { true } else { false } }),
+              case .code(let value) = code else { return XCTFail("Missing code") }
+        let parsed = NativeMarkdown.codeParts(value, reply: true)
+        XCTAssertEqual(parsed.language, "bash")
+        XCTAssertTrue(app.copyText(parsed.code))
+        XCTAssertEqual(board.string, "for target in web desktop ios android; do\n  printf '%s\\n' \"$target\"\ndone")
+        XCTAssertEqual(NativeMarkdown.codeParts("swift title=demo\n  line\n", reply: true).code, "  line\n")
+        guard let table = blocks.first(where: { if case .table = $0 { true } else { false } }),
+              case .table(let rows) = table else { return XCTFail("Missing table") }
+        XCTAssertEqual(NativeMarkdown.numericColumns(rows), [1, 2])
+        XCTAssertEqual(NativeMarkdown.numericColumns([
+            ["空", "占比", "编号", "数值", "错误格式"],
+            ["", "-1.5%", "2", "**+1,280.50**", "12,34"],
+            [" ", "  ", "T-001", "`2`", "2"],
+            ["", "+3.4％", "", "  0 ", ""]
+        ]), [1, 3])
+        XCTAssertTrue(app.copyText(NativeMarkdown.tableText(rows)))
+        XCTAssertTrue(board.string?.hasSuffix("历史\t101\t100%\t返回阅读位置\t小陈") == true)
+    }
+
+    @MainActor func testMarkdownReplyCursorWidth() {
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            for source in ["复核本次记录并更新报告", "末尾 `CODE_1020`"] {
+                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).dynamicTypeSize(size))
+                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).dynamicTypeSize(size))
+                let full = end.sizeThatFits(in: CGSize(width: 1024, height: 999))
+                for width in [full.width, 88] {
+                    let limit = CGSize(width: width, height: 999)
+                    XCTAssertEqual(live.sizeThatFits(in: limit), end.sizeThatFits(in: limit), "\(size) \(source) at \(width)pt")
+                }
+            }
+        }
+    }
+
     func testLongTableCopyIncludesFoldedRows() {
         let rows = [["编号", "判定"]] + (1...12).map { [String($0), "**通过**"] }
         let text = NativeMarkdown.tableText(rows)

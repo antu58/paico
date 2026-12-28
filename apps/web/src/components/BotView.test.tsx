@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Plugin } from "unified";
 import { BotView } from "./BotView";
-import { Markdown } from "./ui";
+import { chatMarkdownCache, Markdown } from "./ui";
 import { AgentApproval } from "./AgentApproval";
 import { previewSeed } from "../api/seed";
 import { createPreviewApi } from "../api/preview";
@@ -12,6 +13,59 @@ import { emptySession } from "../api/sessions";
 import type { Message } from "../api/models";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("scopes reply Markdown to Pai even when a user or a document reuses the same parse tree",()=>{
+  const cache=chatMarkdownCache();
+  const content="## 结果\n\n⚠️ 缺少样本\n\n|项目|数量|占比|混合|空|\n|---|---|---|---|---|\n|甲|**1,024**|98.5%|2||\n|乙|`-12`|100％|待查||\n|丙| | | ||\n\n```c++ meta\n  f();\n```";
+  const render=(reply:boolean,readOnly=false)=>new DOMParser().parseFromString(
+    renderToStaticMarkup(<Markdown {...{content,reply,cache,readOnly}}/>),"text/html");
+  const pai=render(true);
+  expect(pai.querySelector(".reply-markdown > h2:first-child")?.textContent).toBe("结果");
+  expect(pai.querySelector(".reply-warning")?.textContent).toBe("⚠️ 缺少样本");
+  expect(pai.querySelector(".code-head span")?.textContent).toBe("c++");
+  for(const row of pai.querySelectorAll("tr"))
+    expect([...row.cells].map(cell=>cell.style.textAlign)).toEqual(["","right","right","",""]);
+  for(const other of [render(false),render(false,true)]) {
+    expect(other.querySelector(".reply-markdown,.reply-warning,.code-head,[style*=right]")).toBeNull();
+    expect(other.querySelector("pre")?.textContent).toBe("  f();\n");
+  }
+});
+
+it("reuses completed reply Markdown before a list without splitting open blocks or links",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const parsed:string[]=[];
+  const cache:Plugin=()=> (_tree,file)=>{parsed.push(String(file));};
+  const host=document.createElement("div"),root=createRoot(host);
+  const draw=(content:string)=>act(async()=>root.render(<Markdown reply streaming cache={cache} content={content}/>));
+  try {
+    const open="已结束\n\n## 检查\n\n- 甲\n\n- 乙\n\n```sh\necho a";
+    await draw(open);
+    parsed.length=0;
+    await draw(open+"\n\necho b\n```");
+    expect(parsed.join("")).not.toContain("已结束");
+    expect(host.querySelectorAll("ul")).toHaveLength(1);
+    expect(host.querySelector("pre")?.textContent).toBe("echo a\n\necho b\n");
+    await draw("前文 [来源][doc]\n\n- 甲\n\n[doc]: https://example.org/");
+    expect(host.querySelector("a")?.href).toBe("https://example.org/");
+  } finally { act(()=>root.unmount()); }
+});
+
+it("keeps reply Markdown code and cursor in place while copying only the literal source",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const writeText=vi.fn(async()=>{});
+  vi.stubGlobal("navigator",{clipboard:{writeText}});
+  const host=document.createElement("div"),root=createRoot(host);
+  const draw=(code:string)=>act(async()=>root.render(<Markdown reply streaming content={"```bash\n"+code}/>));
+  try {
+    await draw("  echo");
+    const pre=host.querySelector("pre");
+    await draw("  echo a\n  echo b");
+    expect(host.querySelector("pre")).toBe(pre);
+    expect(host.querySelectorAll("pre code .stream-cursor")).toHaveLength(1);
+    await act(async()=>host.querySelector<HTMLButtonElement>('.code-head button')!.click());
+    expect(writeText).toHaveBeenCalledWith("  echo a\n  echo b\n");
+  } finally { act(()=>root.unmount()); }
+});
 
 it("folds only long tables and copies every row even while folded",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
@@ -23,7 +77,7 @@ it("folds only long tables and copies every row even while folded",async()=>{
   const host=document.createElement("div");
   document.body.append(host);
   const root=createRoot(host);
-  const draw=(n:number)=>act(async()=>root.render(<Markdown content={["|编号|判定|","|---|---|",
+  const draw=(n:number)=>act(async()=>root.render(<Markdown reply content={["|编号|判定|","|---|---|",
     ...Array.from({length:n},(_,i)=>"|"+(i+1)+"|**通过**|")].join("\n")}/>));
   const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
   try {
@@ -36,6 +90,7 @@ it("folds only long tables and copies every row even while folded",async()=>{
     expect(writeText).toHaveBeenCalledWith(["编号\t判定",...Array.from({length:12},(_,i)=>(i+1)+"\t通过")].join("\n"));
     await click('[aria-label="全屏查看表格"]');
     expect(document.querySelector("dialog tbody")?.querySelectorAll("tr")).toHaveLength(12);
+    expect(document.querySelector<HTMLTableCellElement>("dialog th")?.style.textAlign).toBe("right");
     await click('dialog [aria-label="关闭"]');
     expect(host.querySelector("tbody")?.rows.length).toBe(10);
     await click('[aria-expanded=false]');

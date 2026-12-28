@@ -174,6 +174,10 @@ class AuditClosureTest {
         val input = "|编号|判定|\n|---|---|\n" + (1..12).joinToString("\n") { "|$it|**通过**|" }
         val table = parseMarkdown(input).firstChild as TableBlock
         assertEquals("编号\t判定\n" + (1..12).joinToString("\n") { "$it\t通过" }, table.tableText())
+        assertTrue(numericColumn(sequenceOf("", " -42 ", "1,024", "+5.25%", "90％")))
+        assertFalse(numericColumn(sequenceOf("", "  ")))
+        assertFalse(numericColumn(sequenceOf("1", "T-012")))
+        assertFalse(numericColumn(sequenceOf("12,34")))
     }
 
     @Test fun markdownParsesBlocksAndOnlyAllowsSafeWebLinks() {

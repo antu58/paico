@@ -4,6 +4,8 @@
 
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
+- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
+- [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
 - [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `SyncDeltaTest.deviceWork` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
 
