@@ -14,6 +14,7 @@ import (
 	"github.com/lib/pq"
 )
 
+const retiredOpsSeedSlug = "engineering-ops"
 const paicoDesignSeedSlug = "paico-design"
 const previousDesignSeedSlug = "skiff" + "-design"
 
@@ -49,7 +50,7 @@ func loadRecommendedSeed(slug string) (string, map[string][]byte) {
 	return string(body), files
 }
 
-func (a *app) upgradePackagedSeed(ctx context.Context, t *sql.Tx, slug, description string) func() {
+func (a *app) reconcilePackagedSeed(ctx context.Context, t *sql.Tx, slug, description string) func() {
 	var key, hash string
 	var raw []byte
 	err := t.QueryRowContext(ctx, `SELECT id,content_hash,references_manifest FROM recommended_skills
@@ -72,12 +73,16 @@ func (a *app) upgradePackagedSeed(ctx context.Context, t *sql.Tx, slug, descript
 	if strings.HasPrefix(slug, "engineering-") {
 		// Only intact releases; source_type alone survives admin edits.
 		previous := map[string][]string{
-			"engineering-arch": {"6c97d416918cdace421d020c76d885034af313f57b4e8ad417f8c9013563296d"},
-			"engineering-test": {"6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645", "0621bbd16a6c582a7cb72f4cb171c05fe17cc1be8077cb59ae6f327beec8c962"},
-			"engineering-ops":  {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240"},
+			"engineering-arch": {"6c97d416918cdace421d020c76d885034af313f57b4e8ad417f8c9013563296d", "e08b7282d246d8e5d43d5827e22488ea53903d5dd3214e4a1e51d1f9a2d01731"},
+			"engineering-test": {"6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645", "0621bbd16a6c582a7cb72f4cb171c05fe17cc1be8077cb59ae6f327beec8c962", "070b99a5a9e7a2fefd3edd303952299bc7cfe07b2c35745e4e157b0e58d5ba75"},
+			retiredOpsSeedSlug: {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240", "7fc7b13bf05548d5882e6d121bb76038307f850f6f8a6b54b6a505a8c8abbcfd"},
 		}
 		if !slices.Contains(previous[slug], fingerprint) {
 			return nil
+		}
+		if slug == retiredOpsSeedSlug {
+			changed(ctx, t, "DELETE FROM recommended_skills WHERE id=$1", key)
+			return detachSkillFiles(t, skillDirectory(a.root, "_platform", "recommended-skills"), safeID(key))
 		}
 		body, files := loadRecommendedSeed(slug)
 		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)

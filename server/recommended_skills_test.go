@@ -20,7 +20,6 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 		{"okf-consume", "general", "OKF 文档消费", "Read OKF docs", "Docs General"},
 		{"okf-audit", "developer", "OKF 文档审查", "Audit OKF docs", "Docs Review Development"},
 		{"engineering-arch", "developer", "工程架构", "Engineering Architecture", "Architecture Review Development"},
-		{"engineering-ops", "ops", "工程运维", "Engineering Operations", "Ops Deployment Development"},
 		{"engineering-test", "qa", "工程测试", "Engineering Testing", "Testing Quality Development"},
 		{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
 	}
@@ -87,10 +86,9 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 	ctx := t.Context()
 	a.initRecommendedSkills(ctx)
 	a.testOwner(t, "platform-owner")
-	for slug, oldHash := range map[string]string{
-		"engineering-arch": "1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d",
-		"engineering-test": "1c931decfbaa9a13234e9e6d61c415ff162bf1d35bcaec487d7f8377e5d1c90e",
-		"engineering-ops":  "f5d5290790b4cff3d4eb8de816a4be1f3ebf312519f2665284ac7954c53b789c",
+	for slug, hashes := range map[string]struct{ old, last string }{
+		"engineering-arch": {"1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d", "c9120e92f8ff12d98a3662f0321d45b56e9a87d71d2c3ead59c294246a3883e5"},
+		"engineering-test": {"1c931decfbaa9a13234e9e6d61c415ff162bf1d35bcaec487d7f8377e5d1c90e", "8cc1b279017cb7ad18f82e69eab881f1108d4b540b4d850395a029b137ca0c17"},
 	} {
 		var key string
 		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", slug).Scan(&key))
@@ -104,23 +102,19 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 				refs[i].Size, refs[i].Hash = 1718, "92954834d89257f6ed22ac6c5ec20eaaacf6f42991e2567064c3794850bc2b9d"
 			case "scripts/validate_arch.py":
 				refs[i].Size, refs[i].Hash = 10751, "53e3f4183929a04bc80b07a60677b7fd9968582a10c6f74840ccf28c33b8d0b2"
-			case "assets/OPS.md":
-				refs[i].Size, refs[i].Hash = 5920, "9696f83a853f112a18830c064f235090215003f665f85356f2867b3205e34ca6"
-			case "assets/environment.md":
-				refs[i].Size, refs[i].Hash = 2611, "6c9a742d48fb9f59ce888cec916f4106b0f57370ee3077c352ae162dde8aafd9"
-			case "assets/runbook.md":
-				refs[i].Size, refs[i].Hash = 2306, "16c7b9171592647ad2401b01454097570b3c486f050147b3c729a5b1f57d129f"
-			case "assets/shared-standards.md":
-				refs[i].Size, refs[i].Hash = 3792, "61cc471bdd4719d381c3e7691b9e68b6ce2ac33f704f56fd90287819e7acc982"
-			case "scripts/validate_ops.py":
-				refs[i].Size, refs[i].Hash = 14634, "4e588838924a1183065974bb8b4921e2fb8e35dc0686fdc67a0ecc884cb38fcc"
 			}
 		}
-		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, oldHash, string(mustJSON(refs)))
+		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, hashes.old, string(mustJSON(refs)))
 		a.initRecommendedSkills(ctx)
 		body, _ := loadRecommendedSeed(slug)
 		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND NOT enabled AND name='custom'`, key, digest(body)) {
 			t.Fatal("missed upgrade", slug)
+		}
+		// The last published revision only differs in SKILL.md.
+		exec(ctx, a.db, "UPDATE recommended_skills SET content_hash=$2 WHERE id=$1", key, hashes.last)
+		a.initRecommendedSkills(ctx)
+		if !exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2", key, digest(body)) {
+			t.Fatal("missed handbook update", slug)
 		}
 		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,content='custom body' WHERE id=$1`, key, digest("custom body"))
 		a.initRecommendedSkills(ctx)
@@ -133,13 +127,21 @@ func TestRetiredRecommendedSkills(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()
 	const base = "/api/v1/"
-	for _, slug := range []string{"ui-auto-test", "flow-closure-audit"} {
+	for _, slug := range []string{"ui-auto-test", "flow-closure-audit", "engineering-ops"} {
 		create := func() string {
 			row := platformObject(t, callPlatform(t, a, "POST", base+"admin/recommended-skills", "", `{"slug":"`+slug+`","content":"# Original","files":[{"path":"references/old.md","content":"original"}]}`, true, 201))
 			return row["id"].(string)
 		}
 		key := create()
 		exec(ctx, a.db, "UPDATE recommended_skills SET source_type='builtin_seed',source_ref=slug WHERE id=$1", key)
+		if slug == retiredOpsSeedSlug {
+			// An administrator's rewrite can still be marked builtin_seed.
+			a.initRecommendedSkills(ctx)
+			if !exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1 AND content='# Original'", key) {
+				t.Fatal("removed administrator edit")
+			}
+			continue
+		}
 		copyID := platformObject(t, callPlatform(t, a, "POST", base+"recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
 		a.initRecommendedSkills(ctx)
 		if exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1", key) || !exists(ctx, a.db, "SELECT 1 FROM skills WHERE id=$1 AND recommended_skill_id IS NULL AND deleted_at IS NULL", copyID) {

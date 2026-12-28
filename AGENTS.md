@@ -12,11 +12,12 @@
 6. **先测后改**：确定开发后先更新模块清单与用例，修缺陷补反例和脱敏回放，再改业务代码；单条足够不跑整组。
 7. **界面实证**：UI 改动必须按端用真实截图验收，逐张核图。
 
-## 先加载 Skill，再读文档
+## 按任务加载 Skill，再读对应文档
 
 | 任务 | Skill | 入口与要求 |
 | --- | --- | --- |
 | 新需求立项、重大改动、生产与消费核查、减法巡检、推翻旧设计 | `engineering-arch` | 先读 [ARCHITECTURE.md](ARCHITECTURE.md) 的产品目标、核心信条、模块边界与错题本，按七条铁律评审；拆旧或拦下错误设计后补记错题。 |
 | UI / 交互开发与评审 | `paico-design` | [DESIGN.md](DESIGN.md) → 复用各端 Design Tokens，核对文案红线。 |
 | 需求开发与变更、修 Bug、补用例、选测回归、发版准出 | `engineering-test` | [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md)；[界面定点选测](tests/shared/environment.md#界面定点选测)指定单个状态。 |
-| 连接环境、包名与签名、构建模板、配置变更、部署排障、备份升级、漂移核对、发布回退 | `engineering-ops` | [OPS.md](OPS.md) → [ops/index.md](ops/index.md)；默认只读，写前授权；运维与测试记录分开，只用安装版 Skill 脚本，不复制入库。 |
+
+环境、构建签名、部署排障、备份、发布与回退直接看 [OPS.md](OPS.md)。默认只读，写前授权；本地凭据隔离在 `.ops.local/`。

@@ -42,15 +42,9 @@
 
 **Redis 认证漂移**：[共享声明](../../deploy/redis.yml)通过标准输入加载默认用户的 ACL 摘要，探针用 `REDISCLI_AUTH`。仅在内存比对进程参数、容器 Cmd/Args、探针与日志，禁止 `--requirepass`、`-a` 或明文口令；容器环境仍含凭据，限制 Docker 访问，只输出判定。未认证 PING 须返回 NOAUTH、认证返回 PONG、探针健康；不符即阻断放行。
 
-根 `.gitignore` 精确命中 `/.ops.local/` 与 `/ops/.runs/`，实际生效、零跟踪，不忽略整个 `ops/`。隔离失败或无法重定向则拒绝落盘。用 Python 3.9+ 在 Git 根调用安装版 `engineering-ops`（`SKILL_DIR` 为其绝对目录），不复制 Skill 脚本：
+连接前确认隔离目录不是软链，属主与权限符合上文要求。在仓库根用 `git check-ignore -v .ops.local/probe ops/.runs/probe` 确认两条根忽略规则生效，`git ls-files -- .ops.local ops/.runs` 必须无输出。隔离失败就停止，不绕道落盘。
 
-```sh
-ops() { python3 -B "${SKILL_DIR:?}/scripts/ops_runs.py" "$@"; }
-# (umask 077; ops init) || exit 1  # 仅首次获准初始化
-ops check || exit 1                # 每次连接前；不证明身份可用
-```
-
-干净检出无需初始化，直接执行 `python3 -B "$SKILL_DIR/scripts/validate_ops.py" --strict`，错误和警告均阻断。获准记录时仅由一层执行 `RUN_DIR=$(ops start) || exit 1`，取 `ID=${RUN_DIR##*/}`，各工具显式把脱敏输出指向 `ops/.runs/<ID>/`。所有写入进程退出后在 finally 中 `ops finish "${RUN_DIR##*/}"` 并保留原退出码。结束不等于通过。`ops clean "$ID"` 只预览，确认无人使用且获准后才加 `--yes`。备份原件留在受控库，测试另走 [tests/.runs/](../../tests/shared/environment.md)。
+只留脱敏记录，备份原件存受控库，测试另走 [tests/.runs/](../../tests/shared/environment.md)。提交或交付前用 `gitleaks` 离线扫描 Git 增量、解包内容与报告，开启 `--redact=100`，有命中立即阻断。
 
 ## 原生脚本登记
 
