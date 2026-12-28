@@ -13,18 +13,19 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+var expectedRecommendedSeeds = [...]struct {
+	slug, role, zh, en, tags string
+}{
+	{"paico-design", "design", "PaiCo设计风格", "PaiCo Design Style", "Design UI General"},
+	{"okf-generate", "developer", "OKF 文档生成", "Write OKF docs", "Docs Development General"},
+	{"okf-consume", "general", "OKF 文档消费", "Read OKF docs", "Docs General"},
+	{"okf-audit", "developer", "OKF 文档审查", "Audit OKF docs", "Docs Review Development"},
+	{"engineering-arch", "developer", "工程架构", "Engineering Architecture", "Architecture Review Development"},
+	{"engineering-test", "qa", "工程测试", "Engineering Testing", "Testing Quality Development"},
+	{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
+}
+
 func TestRecommendedSkillSeeds(t *testing.T) {
-	seeds := []struct {
-		slug, role, zh, en, tags string
-	}{
-		{"paico-design", "design", "PaiCo设计风格", "PaiCo Design Style", "Design UI General"},
-		{"okf-generate", "developer", "OKF 文档生成", "Write OKF docs", "Docs Development General"},
-		{"okf-consume", "general", "OKF 文档消费", "Read OKF docs", "Docs General"},
-		{"okf-audit", "developer", "OKF 文档审查", "Audit OKF docs", "Docs Review Development"},
-		{"engineering-arch", "developer", "工程架构", "Engineering Architecture", "Architecture Review Development"},
-		{"engineering-test", "qa", "工程测试", "Engineering Testing", "Testing Quality Development"},
-		{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
-	}
 	private := regexp.MustCompile(`(?i)/Users/|/home/|/tmp/|/var/folders/|[a-z]:\\Users\\|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[a-z0-9]{30,}|sk-[a-z0-9_-]{30,}`)
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
@@ -34,10 +35,10 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 			a.initRecommendedSkills(ctx)
 			var got []recommendedSkill
 			must(json.Unmarshal(many(ctx, a.db, "SELECT "+recommendedColumns+",r.content FROM recommended_skills r WHERE r.enabled AND r.source_type='builtin_seed' ORDER BY r.sort_order"), &got))
-			if len(got) != len(seeds) {
-				t.Fatalf("got %d seeds, want %d", len(got), len(seeds))
+			if len(got) != len(expectedRecommendedSeeds) {
+				t.Fatalf("got %d seeds, want %d", len(got), len(expectedRecommendedSeeds))
 			}
-			for i, want := range seeds {
+			for i, want := range expectedRecommendedSeeds {
 				s := got[i]
 				name := want.zh
 				if locale == "en-US" {

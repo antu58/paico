@@ -89,8 +89,10 @@ func (a *app) cleanupDirectories(ctx context.Context, user, node string) {
 const cacheBusy = "SESSION_CACHE_BUSY: 会话正在执行，请等回复和设备任务完成后再清理。"
 
 func (a *app) requireCacheIdle(ctx context.Context, q querier, user, session string) {
+	// A split moves delivery, but the running process still uses its dispatch directory.
 	require(!exists(ctx, q, `SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND active_turn_id IS NOT NULL
-		UNION ALL SELECT FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+`
+		UNION ALL SELECT FROM workers w LEFT JOIN task_cards c ON (c.user_id,c.id)=(w.user_id,w.id)
+			WHERE w.user_id=$1 AND (w.session_id=$2 OR c.origin_session_id=$2) AND w.status IN `+collaborationActive+`
 		UNION ALL SELECT FROM session_messages WHERE session_id=$2 AND (status IN ('queued','sending') OR queue_input @> '{"resource_card":{"kind":"transfer","status":"running"}}')`, user, session), 409, cacheBusy)
 	a.transferMu.Lock()
 	defer a.transferMu.Unlock()

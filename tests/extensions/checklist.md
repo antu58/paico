@@ -16,6 +16,7 @@
 - [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库七项推荐的中英文元数据、标签检索和落盘清单，工程架构与工程测试包含模板、脚本，所有包均无个人路径和凭据。
 - [自动] `TestPaicoDesignSeedUpgrade`、`TestPaicoDesignRecommendedPackage` 验证旧设计种子原位更新至 2.2.0，保留个人副本、管理员编辑、停用和删除状态。
 - [自动] `TestRetiredRecommendedSkills` 验证重启只清理退场内置推荐和平台文件，同名手工记录、已装个人副本及其引用仍可读；运维种子的管理员改稿不得删除。
+- [自动] `TestRecommendedSkillSeeds`、`TestRetiredRecommendedSkills`、`TestPlatformSkillsIsolationAndCopy` 联查中英推荐清单与公开列表，撤下的运维技能不复活，用户安装的副本保留，管理员停用或删除后重启不覆盖。
 - [自动] `TestOwnerSkillActions`、`TestPlatformSkillsIsolationAndCopy` 与 `TestSkillReferenceCache` 验证三层技能隔离、个人副本版本递增及节点只读缓存一致性。
 - [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/host-pi.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 Host 授权范围内的精确动作发现。
 - [自动] `apps/web/src/components/McpPage.test.tsx` 验证列表加载失败隐藏上游诊断、重试恢复空态且不依赖云节点。
