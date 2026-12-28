@@ -49,7 +49,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
             FROM session_messages m WHERE session_id=$1 AND role='user'
  AND (`+retrySource+`) FOR UPDATE`, key, requested).
 			Scan(&messageID, &message, &messageStatus, &oldTurn, &expectedAttachments, &webhookOrigin, &source, &localFiles, &canvasStates, &collaborationOrigin))
-		require(!exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND id=$3", p.UserID, key, messageID), 409, "回执正在排队重试")
+		require(!exists(ctx, t, "SELECT 1 FROM "+deliveryCards+" c WHERE user_id=$1 AND delivery_session_id=$2 AND id=$3", p.UserID, key, messageID), 409, "回执正在排队重试")
 		require(!webhookOrigin, 409, "入站 Webhook 请从接入入口测试或由外部系统重发；如需执行任务，请在会话中明确提出")
 		rows, err := t.QueryContext(ctx, `SELECT `+attachmentColumns+` FROM session_attachments WHERE user_id=$1 AND session_id=$2 AND bot_id=$3 AND message_id=$4 ORDER BY created_at,id`, p.UserID, key, bot, messageID)
 		must(err)
@@ -80,7 +80,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
             AND ((`+ownerInput+`) OR queue_input#>>'{source,kind}' NOT IN ('schedule','admission'))`, messageID), 409, "请核对原任务结果，如需继续请重新发送")
 		require(exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND `+workbenchSession, key), 409, "请在原连接器对话重新发送消息")
 		require(!exists(ctx, t, deviceHandoff, key, oldTurn.String), 409, localized(userLanguage(ctx, t, p.UserID), "设备任务已提交，请查看任务卡。", "Device work already submitted. Check the task card."))
-		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
+		require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND status='queued' AND NOT(queue_input ? 'canceling') UNION ALL SELECT FROM `+deliveryCards+` c WHERE delivery_session_id=$1 AND status='pending'`, key), 409, localized(userLanguage(ctx, t, p.UserID), "请在当前队列处理完后重试。", "Retry when the conversation queue is empty."))
 		require((failure || messageStatus == "failed") && !active, 409, "当前回复仍在处理中")
 		require(messageID == j.messageID, 409, "retry source changed")
 		if e := a.recheckHost(ctx, t, j); e.code != "" {

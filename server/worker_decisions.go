@@ -374,7 +374,7 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	must(err)
 	var refs []byte
 	var session string
-	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),coalesce(w.session_id,''),jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref')
+	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),coalesce(c.origin_session_id,''),jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref')
  FROM workers w JOIN task_cards c USING(user_id,id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
  WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs))
 	var images []string

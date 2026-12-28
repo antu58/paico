@@ -135,6 +135,17 @@ type topicSplit struct {
 	Session string `json:"session_id,omitempty"`
 }
 
+const proposedInTurn = `SELECT FROM session_messages WHERE session_id=$1 AND queue_input->>'activity_turn_id'=$2 AND queue_input ? 'topic_split'
+ AND position>(SELECT position FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='user' LIMIT 1)`
+
+// Expiry is terminal but is not a decline (no seven-day cooldown).
+func expireTopicSplit(ctx context.Context, t *sql.Tx, user, session, turn string) {
+	exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{topic_split,status}','"expired"'),content=$3
+ WHERE session_id=$1 AND ($2='' OR queue_input->>'activity_turn_id'=$2) AND queue_input#>>'{topic_split,status}'='pending'
+ AND position>(SELECT position FROM session_messages WHERE session_id=$1 AND role='user' AND queue_input ? 'owner_workbench' ORDER BY position DESC LIMIT 1)`,
+		session, turn, localized(userLanguage(ctx, t, user), "拆分建议已失效", "Topic suggestion expired"))
+}
+
 func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 	ctx, p, main := r.Context(), who(r), safeID(r.PathValue("id"))
 	i := readInput(w, r)
@@ -146,8 +157,9 @@ func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 		userLock(ctx, t, p.UserID)
 		bot := topicBot(ctx, t, p, main)
 		var raw []byte
-		err := t.QueryRowContext(ctx, `SELECT queue_input->'topic_split' FROM session_messages WHERE session_id=$1 AND id=$2 AND role='assistant' AND queue_input ? 'topic_split'
-   AND EXISTS(SELECT FROM bot_sessions WHERE id=$1 AND is_main) FOR UPDATE`, main, proposal).Scan(&raw)
+		var files string
+		err := t.QueryRowContext(ctx, `SELECT queue_input->'topic_split',coalesce(queue_input->>'topic_files','') FROM session_messages WHERE session_id=$1 AND id=$2 AND role='assistant' AND queue_input ? 'topic_split'
+   AND EXISTS(SELECT FROM bot_sessions WHERE id=$1 AND is_main) FOR UPDATE`, main, proposal).Scan(&raw, &files)
 		require(err != sql.ErrNoRows, 404, "TOPIC_SPLIT_NOT_FOUND: proposal unavailable")
 		must(err)
 		var card topicSplit
@@ -164,12 +176,17 @@ func (a *app) decideTopicSplit(w http.ResponseWriter, r *http.Request) {
 			card.Session = createTopic(ctx, t, p.UserID, bot, card.Title)
 			text = localized(lang, "已拆分为话题：", "Split into topic: ") + card.Title
 			opening := map[string]string{"proposal_id": proposal, "source_session_id": main, "context_summary": card.Summary}
-			insertTopicMessage(ctx, t, card.Session, id(), card.Summary, map[string]any{"topic_context": opening})
-			result["session_id"], result["session"] = card.Session, one(ctx, t, topicSelect, p.UserID, card.Session)
+			insertTopicMessage(ctx, t, card.Session, id(), card.Summary, map[string]any{"topic_context": opening, "topic_files": files})
+			moveTopicWork(ctx, t, p.UserID, bot, main, proposal, card.Session)
+			var target map[string]any
+			must(json.Unmarshal(one(ctx, t, topicSelect, p.UserID, card.Session), &target))
+			messages, before := historyPage(ctx, t, p.UserID, card.Session, 30)
+			target["messages"], target["next_before_cursor"], target["has_more"] = messages, before, before != ""
+			result["session_id"], result["session"] = card.Session, target
 		}
 		changed(ctx, t, `UPDATE session_messages SET content=$3,queue_input=queue_input||jsonb_build_object('topic_split',$4::jsonb,'decided_at',clock_timestamp()) WHERE session_id=$1 AND id=$2`, main, proposal, text, string(mustJSON(card)))
-		exec(ctx, t, `UPDATE bot_sessions SET last_message_preview=$3,updated_at=now() WHERE id=$1 AND
-          (SELECT id FROM session_messages WHERE session_id=$1 ORDER BY position DESC LIMIT 1)=$2`, main, proposal, textPreview(text, 160))
+		exec(ctx, t, `UPDATE bot_sessions SET last_message_preview=CASE WHEN
+          (SELECT id FROM session_messages WHERE session_id=$1 ORDER BY position DESC LIMIT 1)=$2 THEN $3 ELSE last_message_preview END,updated_at=clock_timestamp() WHERE id=$1`, main, proposal, textPreview(text, 160))
 		result["topic_split"] = card
 	})
 	jsonOut(w, 200, result)

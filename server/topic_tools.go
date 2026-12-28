@@ -8,13 +8,31 @@ import (
 
 // A private chat ID alone is not a grant. Never inherit authority from a relay,
 // a background job or an external request, including full-trust ingress.
-func requireTopicTurn(ctx context.Context, t *sql.Tx, c callContext) {
+func requireTopicTurn(ctx context.Context, t *sql.Tx, c callContext) string {
 	requireWorkspaceTurn(ctx, t, c)
 	source, _ := c.directInput(ctx, t)
 	require(c.pass().direct && source != "" && topicBot(ctx, t, c.Actor, c.Session) == c.Bot, 403, topicDenied)
+	return source
 }
 
-func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, i input) topicSplit {
+// Freeze the referenced exchange, never "the last file in the chat". An
+// explicit quote replaces the adjacent message, even if it has no files.
+func topicSource(ctx context.Context, t *sql.Tx, session, source string) (files, previous string) {
+	must(t.QueryRowContext(ctx, `SELECT
+ CASE WHEN m.queue_input ? 'sensitive' THEN ''
+      WHEN m.attachment_count>0 OR m.queue_input ? 'local_files' THEN m.id
+      WHEN origin.attachment_count>0 OR origin.queue_input ? 'local_files' THEN origin.id ELSE '' END,
+ coalesce(origin.turn_id,'')
+ FROM session_messages m
+ LEFT JOIN session_messages quoted ON (quoted.session_id,quoted.id)=(m.session_id,m.queue_input->>'quoted_message_id')
+ LEFT JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(quoted.reply_to_message_id,m.queue_input->>'quoted_message_id',
+    (SELECT id FROM session_messages WHERE session_id=m.session_id AND role='user' AND position<m.position ORDER BY position DESC LIMIT 1))
+ AND `+ownerHistorySource+`
+ WHERE m.session_id=$1 AND m.id=$2`, session, source).Scan(&files, &previous))
+	return
+}
+
+func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, source string, i input) topicSplit {
 	require(exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND is_main`, c.Session), 403, topicDenied)
 	title, summary := topicTitle(i.str("title")), i.str("context_summary")
 	require(summary != "", 400, "empty topic summary")
@@ -23,13 +41,18 @@ func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, i inpu
 	// Ignore punctuation, case and spacing. Rephrasing the title alone must not
 	// bypass a recent refusal with the same background.
 	require(!exists(ctx, t, `SELECT FROM session_messages m WHERE m.session_id=$1 AND m.queue_input ? 'topic_split'
- AND (m.queue_input#>>'{topic_split,status}'='pending' OR (m.queue_input#>>'{topic_split,status}'='declined'
+ AND (m.queue_input->>'activity_turn_id'=$4 OR m.queue_input#>>'{topic_split,status}'='pending' OR (m.queue_input#>>'{topic_split,status}'='declined'
  AND (m.queue_input->>'decided_at')::timestamptz>now()-interval '7 days'
  AND (regexp_replace(lower(m.queue_input#>>'{topic_split,title}'),'[[:space:][:punct:]]','','g')=regexp_replace(lower($2),'[[:space:][:punct:]]','','g')
- OR m.queue_input#>>'{topic_split,context_summary}'=$3)))`, c.Session, title, summary), 409, "TOPIC_COOLDOWN: already proposed or recently declined")
+ OR m.queue_input#>>'{topic_split,context_summary}'=$3)))`, c.Session, title, summary, c.Turn), 409, "TOPIC_COOLDOWN: already proposed or recently declined")
+	require(!exists(ctx, t, `SELECT FROM session_messages m WHERE m.id=$1 AND (m.queue_input ? 'topic_sent'
+ OR EXISTS(SELECT FROM session_messages later WHERE later.session_id=m.session_id AND later.position>m.position
+ AND later.role='user' AND later.queue_input ? 'owner_workbench'))`, source), 409, "TOPIC_SPLIT_RESOLVED: superseded")
 	card := topicSplit{id(), "pending", title, summary, ""}
 	text := localized(userLanguage(ctx, t, c.Actor.UserID), "建议拆分为话题：", "Suggested topic: ") + title
-	insertTopicMessage(ctx, t, c.Session, card.ID, text, map[string]any{"topic_split": card, "activity_turn_id": c.Turn})
+	files, previous := topicSource(ctx, t, c.Session, source)
+	a.sealCardStream(ctx, t, c.Actor.UserID, c.Session, c.Turn, false)
+	insertTopicMessage(ctx, t, c.Session, card.ID, text, map[string]any{"topic_split": card, "activity_turn_id": c.Turn, "topic_files": files, "previous_turn": previous})
 	return card
 }
 
@@ -80,12 +103,12 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 	require(i["ask"] == nil, 400, "unsupported topic option")
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		requireTopicTurn(ctx, t, c)
+		source := requireTopicTurn(ctx, t, c)
 		if tool == "suggest_topic_split" {
 			result = struct {
 				topicSplit
 				WaitingFor string `json:"waiting_for"`
-			}{a.proposeTopic(ctx, t, c, i), "owner"}
+			}{a.proposeTopic(ctx, t, c, source, i), "owner"}
 			return
 		}
 		bot = i.str("bot_id")
@@ -121,11 +144,13 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 			result = one(ctx, t, `SELECT session_id,id AS message_id FROM session_messages WHERE id=$1 AND session_id=$2`, mid, key)
 			return
 		}
-		meta := map[string]string{"source_session_id": c.Session, "source_bot_id": c.Bot}
+		meta := map[string]any{"source_session_id": c.Session, "source_bot_id": c.Bot, "ask": false}
+		files, _ := topicSource(ctx, t, c.Session, source)
+		expireTopicSplit(ctx, t, p.UserID, c.Session, c.Turn)
 		mid := id()
-		insertTopicMessage(ctx, t, key, mid, message, map[string]any{"topic_message": meta})
+		insertTopicMessage(ctx, t, key, mid, message, map[string]any{"topic_message": meta, "topic_files": files})
 		receipt.save(ctx, t, mid)
-		changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn)
+		changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true,"topic_sent":true}' WHERE session_id=$1 AND id=$2`, c.Session, source)
 		result = map[string]any{"session_id": key, "message_id": mid}
 	})
 	return result

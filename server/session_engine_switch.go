@@ -34,11 +34,11 @@ func (a *app) handoffPrompt(ctx context.Context, q querier, call callContext, pr
 		LEFT JOIN (
 			SELECT coalesce(receipt.origin_message_id,src.id) AS anchor,req.to_kind,req.result_summary
 			FROM task_cards req JOIN session_messages src ON src.session_id=req.origin_session_id AND src.id=req.origin_message_id
-			LEFT JOIN task_cards receipt ON receipt.user_id=req.user_id AND receipt.reply_to_card_id=req.id
+			LEFT JOIN `+deliveryCards+` receipt ON receipt.user_id=req.user_id AND receipt.reply_to_card_id=req.id
 			WHERE $8 AND $6='' AND req.user_id=$1 AND req.from_bot_id=$2 AND req.origin_session_id=$3
 			AND req.kind='request' AND req.to_kind IN ('device','pai') AND req.status='done'
 			AND req.origin IN ('owner_workbench','schedule') AND req.grant_ref IS NULL AND req.secret_refs='[]'
-			AND (NOT req.need_callback AND $7='' OR receipt.status='done' AND receipt.target_session_id=$3)
+			AND (NOT req.need_callback AND $7='' OR receipt.status='done' AND receipt.delivery_session_id=$3)
 			AND src.role='assistant' AND src.history_audience=$6 AND src.status='sent' AND NOT src.interrupted
 			AND src.queue_input ? 'activity_turn_id' AND NOT (src.queue_input ?| array['sensitive','source','failed_source'])
 			AND NOT EXISTS(SELECT FROM session_messages u WHERE u.session_id=$3 AND u.turn_id=src.queue_input->>'activity_turn_id'
@@ -58,7 +58,7 @@ func (a *app) handoffPrompt(ctx context.Context, q querier, call callContext, pr
 		AND ($6<>'' OR NOT m.webhook_origin AND NOT (m.queue_input ? 'source') AND (
             (`+ownerInput+`) OR m.role='assistant' AND origin.id IS NULL AND (
                 done.anchor IS NOT NULL OR m.turn_id IS NULL AND m.id=$10 OR EXISTS (
-                    SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.target_session_id=s.id AND c.turn_id=m.turn_id
+                    SELECT FROM `+deliveryCards+` c WHERE c.user_id=s.user_id AND c.delivery_session_id=s.id AND c.turn_id=m.turn_id
                     AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done'))))
 		AND ($7='' OR EXISTS (
 			SELECT FROM session_messages origin WHERE origin.session_id=s.id AND origin.turn_id=$7

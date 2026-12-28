@@ -10,7 +10,7 @@ import (
 // unrelated inputs are not authority, even in a dedicated conversation.
 func turnCollaboration(ctx context.Context, t *sql.Tx, user, session, turn string) string {
 	var key string
-	err := t.QueryRowContext(ctx, `SELECT id FROM task_cards WHERE user_id=$1 AND target_session_id=$2 AND turn_id=$3 AND status='running'`, user, session, turn).Scan(&key)
+	err := t.QueryRowContext(ctx, `SELECT id FROM `+deliveryCards+` c WHERE user_id=$1 AND delivery_session_id=$2 AND turn_id=$3 AND status='running'`, user, session, turn).Scan(&key)
 	mustUnlessNoRows(err)
 	return key
 }

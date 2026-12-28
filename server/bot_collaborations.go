@@ -317,7 +317,7 @@ func validateCollaborationParents(ctx context.Context, t *sql.Tx, user, owner, t
 }
 
 func collaborationBlocked(ctx context.Context, t *sql.Tx, user, key, session string) bool {
-	return exists(ctx, t, `SELECT 1 FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id)=(c.user_id,c.target_session_id)
+	return exists(ctx, t, `SELECT 1 FROM `+deliveryCards+` c JOIN bot_sessions s ON (s.user_id,s.id)=(c.user_id,c.delivery_session_id)
 		WHERE c.user_id=$1 AND c.id=$2 AND s.id=$3 AND `+collaborationHasPending, user, key, session)
 }
 

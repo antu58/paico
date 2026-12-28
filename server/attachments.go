@@ -52,7 +52,19 @@ func scanAttachment(s attachmentScanner) (m chatAttachment, err error) {
 // Only the public metadata is serialized. Keep storage identities and scope
 // fields inside the service; clients fetch content via the authenticated URL.
 const publicAttachmentJSON = `json_build_object('id',a.id,'source','transferred','filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind,'content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting)`
-const messageAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id) AND a.session_id=m.session_id AND a.message_id=m.id AND NOT a.deleting),'[]') AS attachments`
+
+// A topic references a visible owner message, never the object store. Both
+// sessions must still belong to the caller. Deleting either cannot rebind a file.
+const topicAttachmentSource = ` LEFT JOIN session_messages origin ON m.role='assistant'
+ AND origin.id=m.queue_input->>'topic_files'
+ AND origin.session_id=coalesce(m.queue_input#>>'{topic_context,source_session_id}',m.queue_input#>>'{topic_message,source_session_id}')
+ AND ` + ownerHistorySource + ` AND EXISTS(SELECT FROM bot_sessions s
+ WHERE s.id=origin.session_id AND s.user_id=$1 AND ` + internalTopic + `) `
+const messageAttachments = `coalesce(origin.attachment_count,m.attachment_count) AS attachment_count,
+ coalesce(origin.queue_input->'local_files',m.queue_input->'local_files','[]'::jsonb) AS local_files,
+ COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a
+ WHERE a.user_id=$1 AND a.session_id=coalesce(origin.session_id,m.session_id)
+ AND a.message_id=coalesce(origin.id,m.id) AND NOT a.deleting),'[]') AS attachments`
 const sessionDraftAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=bot_sessions.user_id AND a.session_id=bot_sessions.id AND a.message_id IS NULL),'[]') AS draft_attachments`
 
 func readAttachmentMeta(ctx context.Context, q querier, user, key string, lock bool) chatAttachment {

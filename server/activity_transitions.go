@@ -35,12 +35,20 @@ func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, status, task string) {
 	terminal := status == "succeeded" || status == "failed" || status == "canceled"
 	if terminal {
+		if session != "" && status != "canceled" {
+			placeDeviceReceipt(ctx, t, user, worker, session)
+		}
 		exec(ctx, t, `DELETE FROM worker_commands WHERE user_id=$1 AND worker_id=$2 AND (delivered_at IS NOT NULL OR command_type='worker_resume')`, user, worker)
 		settleDispatch(ctx, t, user, task)
 	}
 	if session == "" {
 		return
 	}
+	// card_result already refreshes the original dispatch. The new topic
+	// has a second timeline link to the same activity.
+	exec(ctx, t, `INSERT INTO event_outbox(type,user_id,resource_type,resource_id,payload)
+ SELECT 'message.created',w.user_id,'message',w.message_id,jsonb_build_object('session_id',w.session_id,'operation','update')
+ FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2 AND w.session_id<>c.origin_session_id`, user, worker)
 	if terminal || status == "waiting_user" {
 		lang := userLanguage(ctx, t, user)
 		preview := map[string]string{"succeeded": localized(lang, "设备执行已完成", "Device execution completed"), "failed": localized(lang, "设备执行失败", "Device execution failed"), "canceled": localized(lang, "设备执行已取消", "Device execution canceled"), "waiting_user": localized(lang, "设备执行需要你确认", "Device execution needs your confirmation")}[status]

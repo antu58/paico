@@ -58,8 +58,8 @@ func (stops *collaborationStops) cancelBranch(ctx context.Context, t *sql.Tx, p 
 	var tree []struct{ ID, Session, Target, Turn, Schedule string }
 	must(json.Unmarshal(many(ctx, t, `WITH RECURSIVE branch(id) AS (
         SELECT $2::text UNION SELECT c.id FROM branch b JOIN task_cards c ON c.user_id=$1 AND (c.parent_id=b.id OR c.reply_to_card_id=b.id))
-        SELECT c.id,coalesce(c.target_session_id,c.origin_session_id,'') AS session,c.to_kind AS target,coalesce(c.turn_id,'') AS turn,coalesce(c.schedule_id,'') AS schedule
-        FROM task_cards c JOIN branch b ON c.id=b.id WHERE c.user_id=$1 AND c.status IN ('pending','running') ORDER BY c.created_seq FOR UPDATE OF c`, p.UserID, key), &tree))
+        SELECT c.id,coalesce(c.delivery_session_id,c.origin_session_id,'') AS session,c.to_kind AS target,coalesce(c.turn_id,'') AS turn,coalesce(c.schedule_id,'') AS schedule
+        FROM `+deliveryCards+` c JOIN branch b ON c.id=b.id WHERE c.user_id=$1 AND c.status IN ('pending','running') ORDER BY c.created_seq FOR UPDATE OF c`, p.UserID, key), &tree))
 	for _, c := range tree {
 		switch c.Target {
 		case "pai":

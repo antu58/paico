@@ -72,7 +72,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 		}
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, c.Actor.UserID)
-			if !x.publicSource(ctx, t) || exists(ctx, t, deviceHandoff, c.Session, c.Turn) {
+			if !x.publicSource(ctx, t) || exists(ctx, t, deviceHandoff, c.Session, c.Turn) || exists(ctx, t, proposedInTurn, c.Session, c.Turn) {
 				return
 			}
 			body := a.searchRedact(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))
@@ -113,9 +113,9 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 	x.seq, x.gap = v.Seq, safe != body
 }
 
-// The text already seen before dispatch belongs immediately before the
-// original device card, even when a fast receipt supersedes the final answer.
-func (a *app) sealDispatchPrefix(ctx context.Context, t *sql.Tx, user, session, turn string) {
+// A dispatch keeps the text preceding its card. A proposal replaces the
+// unfinished confirmation draft and is itself the only actionable message.
+func (a *app) sealCardStream(ctx context.Context, t *sql.Tx, user, session, turn string, keepPrefix bool) {
 	stream := a.chatStreams.get(user, session, turn)
 	if stream == nil {
 		return
@@ -123,7 +123,7 @@ func (a *app) sealDispatchPrefix(ctx context.Context, t *sql.Tx, user, session, 
 	body := stream.freeze()
 	onTransactionRollback(t, stream.unfreeze)
 	onTransactionCommit(t, func() { a.chatStreams.finish(user, session, turn, "completed", "") })
-	if strings.TrimSpace(body) == "" {
+	if !keepPrefix || strings.TrimSpace(body) == "" {
 		return
 	}
 	body = a.searchRedact(a.sourceMask(ctx, t, user).text(body))

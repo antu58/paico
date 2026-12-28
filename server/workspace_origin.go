@@ -122,8 +122,8 @@ func (c callContext) directInput(ctx context.Context, q querier) (id, content st
 	return
 }
 
-const cardBinding = ` FROM task_cards j
- WHERE (j.user_id,j.to_bot_id,j.target_session_id,j.turn_id)=($1,$2,$3,$4)
+const cardBinding = ` FROM ` + deliveryCards + ` j
+ WHERE (j.user_id,j.to_bot_id,j.delivery_session_id,j.turn_id)=($1,$2,$3,$4)
  AND EXISTS(SELECT` + activeSession + ` AND ` + workbenchSession + `)
  AND (j.task_id IS NULL OR EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.epoch)=(j.user_id,j.task_id,j.task_epoch)))`
 const runningCard = `j.status='running' AND j.lease_until>clock_timestamp()`

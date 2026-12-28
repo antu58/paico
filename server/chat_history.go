@@ -22,7 +22,7 @@ func messageLimit(r *http.Request) int {
 	return n
 }
 
-const projectedMessages = "SELECT " + publicSessionMessageColumns + "," + messageAttachments + " FROM session_messages m" + messageDecision
+const projectedMessages = "SELECT " + publicSessionMessageColumns + "," + messageAttachments + " FROM session_messages m" + messageDecision + topicAttachmentSource
 
 // Keep pending decisions, the current input and queued messages actionable
 // beyond the initial page. Earlier pages only contain the requested range.
