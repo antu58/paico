@@ -325,7 +325,7 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 			payload["continuation"] = continuation
 		}
-		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,CASE WHEN strpos(summary,btrim(persona,E' \n\r\t'))=0 THEN summary ELSE '' END AS summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
+		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,CASE WHEN persona='' OR strpos(summary,btrim(persona,E' \n\r\t'))=0 THEN summary ELSE '' END AS summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if activities := x.call.cancelableActivities(); len(activities) > 0 {
 			payload["cancelable_activities"] = slices.Sorted(maps.Keys(activities))
 		}

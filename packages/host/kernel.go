@@ -355,6 +355,14 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if role, e := p.load(soul); e == nil && p.safe(role) {
 				data.Soul = role
 				t.memory.observe(role)
+				// A generated SOUL contains the display summary when no persona was set.
+				var profile map[string]json.RawMessage
+				var summary string
+				if strings.HasPrefix(role, "# ") && json.Unmarshal(data.Profile, &profile) == nil &&
+					json.Unmarshal(profile["summary"], &summary) == nil && summary != "" && strings.HasSuffix(role, "\n"+summary+"\n") {
+					delete(profile, "summary")
+					data.Profile = marshal(profile)
+				}
 			}
 			var in struct {
 				Message string

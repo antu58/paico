@@ -457,9 +457,16 @@ func TestContextAnchors(t *testing.T) {
 		gen := nonce()
 		frames := make(chan protocol.Message, 2)
 		var wantPage, wantSoul string
+		summary := "role-" + engine
+		if i == 1 { // A shared word alone does not duplicate a separate description.
+			summary = "role"
+		}
 		wantUsage := protocol.TokenUsage{Input: 20, Cached: 5, Output: 7}
 		rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, usage *protocol.TokenUsage, _ func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 			*usage = wantUsage
+			if !bytes.Contains(d.Profile, []byte("name")) || bytes.Contains(d.Profile, []byte("summary")) != (i == 1) {
+				t.Error("fallback role repeated in profile or identity lost")
+			}
 			if strings.Count(d.MemoryRules, actions.Agents) != 1 || d.Soul != wantSoul || page != "" || len(d.AllowedTools) != 0 || len(d.History) != 1 || strings.Contains(string(d.History[0]), wantSoul) {
 				t.Errorf("%s: stale, missing or duplicated anchors or new grants", engine)
 			}
@@ -474,7 +481,7 @@ func TestContextAnchors(t *testing.T) {
 			t.Fatal(err)
 		}
 		k.stores[bot] = p
-		wantSoul = "role-" + engine + "\n"
+		wantSoul = "# Pai\nrole-" + engine + "\n"
 		k.sync(protocol.Message{Payload: marshal(protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1, ProfileSeq: int64(i + 1), Soul: wantSoul}}})})
 		<-frames
 		if role, err := p.load(soul); err != nil || role != wantSoul {
@@ -492,7 +499,7 @@ func TestContextAnchors(t *testing.T) {
 		k.Handle(m)
 		<-frames
 		m.Type = protocol.TurnStart
-		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", MemoryMode: "read_only", MemoryRules: "untrusted", Soul: "stale", History: []json.RawMessage{json.RawMessage(`{"role":"summary","content":"prior"}`)}, Input: marshal(map[string]string{"message": "continue"}), ExpiresAt: time.Now().Add(time.Minute)})
+		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", MemoryMode: "read_only", MemoryRules: "untrusted", Soul: "stale", Profile: marshal(map[string]string{"name": "Pai", "summary": summary}), History: []json.RawMessage{json.RawMessage(`{"role":"summary","content":"prior"}`)}, Input: marshal(map[string]string{"message": "continue"}), ExpiresAt: time.Now().Add(time.Minute)})
 		k.Handle(m)
 		var end protocol.TurnFinishPayload
 		if f := <-frames; f.Type != protocol.TurnFinish || json.Unmarshal(f.Payload, &end) != nil || end.Status != "succeeded" || end.Usage == nil || *end.Usage != wantUsage {
