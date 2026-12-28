@@ -117,6 +117,11 @@ func (a *app) deviceToolsAPI(w http.ResponseWriter, r *http.Request) {
 	result = *m.ToolLogin
 	require(validID.MatchString(result.SessionID) && (sid == "" || result.SessionID == sid) && result.Tool == tool && result.Flow == "device_code" && !result.ExpiresAt.IsZero() && result.ExpiresAt.Before(time.Now().Add(6*time.Minute)) && slices.Contains([]string{"pending", "completed", "failed", "expired", "canceled"}, result.Status), 502, toolUnavailable)
 	result.NodeID = node
+	if result.Status != "failed" {
+		result.ErrorCode = ""
+	} else if !slices.Contains([]string{protocol.ToolNetwork, protocol.ToolRateLimit, protocol.ToolAuth, protocol.ToolNoCode}, result.ErrorCode) {
+		result.ErrorCode = protocol.ToolLoginFailed
+	}
 	if result.Status == "pending" && !result.ExpiresAt.After(time.Now()) {
 		result.Status = "expired"
 	}

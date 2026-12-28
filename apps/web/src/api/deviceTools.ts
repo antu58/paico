@@ -18,6 +18,7 @@ export type ToolLogin = {
   tool: string;
   status: "pending" | "completed" | "succeeded" | "expired" | "failed" | "canceled";
   flow: DeviceTool["login_flow"];
+  error_code?: string;
   auth_url?: string;
   user_code?: string;
   expires_at: string;

@@ -121,6 +121,8 @@ final class DeviceToolsTests: XCTestCase {
     }
 
     func testStrictChallengeAndEncoding() throws {
+        let failed = try JSONDecoder().decode(DeviceToolLogin.self, from: Data(#"{"status":"failed","error_code":"DEVICE_TOOL_NETWORK"}"#.utf8))
+        XCTAssertEqual(failed.failure, .network)
         let page = DeviceToolLogin.authorizationPage
         XCTAssertEqual(login(code: "TEST-1234", url: page).challenge, "TEST-1234")
         XCTAssertFalse(login().hasChallenge)
@@ -143,7 +145,7 @@ final class DeviceToolsTests: XCTestCase {
     }
 
     @MainActor func testFriendlyErrorsDiscardDiagnostics() {
-        let known: [DeviceToolFailure] = [.offline, .busy, .unavailable, .timeout, .notFound, .loginNotFound]
+        let known: [DeviceToolFailure] = [.offline, .busy, .unavailable, .timeout, .notFound, .loginNotFound, .network, .rateLimit, .auth, .noCode, .loginFailed]
         let p = Preferences(defaults: UserDefaults(suiteName: #function)!)
         defer { p.defaults.removePersistentDomain(forName: #function) }
         for failure in known {

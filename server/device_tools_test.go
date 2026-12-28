@@ -71,6 +71,21 @@ func checkDeviceTools(t *testing.T, f *agentProbeFixture, ws *websocket.Conn, no
 	if !strings.Contains(rpc("GET", "/login/current", "getDeviceToolLogin", protocol.ToolLoginStatus, 200), sid) {
 		t.Fatal("session not recovered")
 	}
+	view.Status = "failed"
+	for _, code := range []string{"DEVICE_TOOL_NETWORK", "DEVICE_TOOL_AUTH", "DEVICE_TOOL_RATE_LIMIT", "DEVICE_TOOL_NO_CODE", "private-diagnostic"} {
+		view.ErrorCode = code
+		got := rpc("GET", "/login/"+sid, "getDeviceToolLogin", protocol.ToolLoginStatus, 200)
+		if code == "private-diagnostic" {
+			code = "DEVICE_TOOL_LOGIN_FAILED"
+		}
+		if !strings.Contains(got, code) || strings.Contains(got, "ABCD-") || strings.Contains(got, "login/device") {
+			t.Fatal("unsafe failure")
+		}
+	}
+	view.Status = "pending"
+	if strings.Contains(rpc("POST", "/github/login/start", "startDeviceToolLogin", protocol.ToolLoginStart, 200), "error_code") {
+		t.Fatal("failure on pending session")
+	}
 	view.AuthURL += "?code=private-code"
 	rpc("GET", "/login/"+sid, "getDeviceToolLogin", protocol.ToolLoginStatus, 502)
 	view.Status = "canceled"

@@ -18,9 +18,13 @@ type Props = {client: DeviceToolsApi & {mode:"preview" | "remote"}; node:Pick<No
 export function DeviceToolsSection({client,node,lang,offline,pending,resume,paused}:Props) {
   const t = (zh:string,en:string) => lang==="zh" ? zh : en;
   function failure(error:unknown, fallback:string) {
-    if (!(error instanceof RemoteRequestError)) return fallback;
-    if (error.status===401 || error.status===403) return t("无法操作此设备，请检查当前账号。","You can’t manage this device. Check which account is signed in.");
-    switch (error.code) {
+    if (error instanceof RemoteRequestError && (error.status===401 || error.status===403)) return t("无法操作此设备，请检查当前账号。","You can’t manage this device. Check which account is signed in.");
+    switch (error instanceof RemoteRequestError ? error.code : error) {
+      case "DEVICE_TOOL_NETWORK": return t("无法连接 GitHub，请检查设备网络后重试。","Can’t reach GitHub. Check the device’s network and try again.");
+      case "DEVICE_TOOL_RATE_LIMIT": return t("GitHub 请求过于频繁，请稍后重试。","Too many GitHub requests. Try again later.");
+      case "DEVICE_TOOL_AUTH": return t("GitHub 授权失败，请确认账号并重新授权。","GitHub authorization failed. Check your account and authorize again.");
+      case "DEVICE_TOOL_NO_CODE": return t("GitHub 未发放设备码，可能已限流，请稍后重试。", "GitHub didn’t issue a code. You may have reached a request limit. Try again later.");
+      case "DEVICE_TOOL_LOGIN_FAILED": return t("GitHub 登录失败，请检查设备上的 GitHub CLI 后重试。","GitHub sign-in failed. Check GitHub CLI on the device and try again.");
       case "operation_not_found":
       case "route_not_found": return t("服务端接口版本不匹配，请联系管理员更新网关。","Server API mismatch. Ask your administrator to update the gateway.");
       case "DEVICE_TOOL_BUSY": return t("工具正在处理另一项操作，请稍后重试。","The tool is busy. Try again in a moment.");
@@ -163,7 +167,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume,paus
         if (!Array.isArray(value.tools) || !value.tools.some(t=>t.id===tool.id && signedIn(t))) return fail();
         setResult({base:current.current,tools:value.tools}); succeed(tool.name); return;
       }
-      if (value.status!=="pending") return fail(value.status==="expired");
+      if (value.status!=="pending") return fail(value.status==="expired",value.status==="failed"?value.error_code:undefined);
       attempt.session = value.session_id;
       deadline = Math.min(deadline,Date.parse(value.expires_at));
       const remaining = deadline-Date.now();

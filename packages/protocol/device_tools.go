@@ -12,6 +12,11 @@ const (
 	ToolManage      = "tool_manage"
 	ToolLogout      = "tool_logout"
 	ToolResult      = "tool_result"
+	ToolNetwork     = "DEVICE_TOOL_NETWORK"
+	ToolRateLimit   = "DEVICE_TOOL_RATE_LIMIT"
+	ToolAuth        = "DEVICE_TOOL_AUTH"
+	ToolNoCode      = "DEVICE_TOOL_NO_CODE"
+	ToolLoginFailed = "DEVICE_TOOL_LOGIN_FAILED"
 	GitHubDeviceURL = "https://github.com/login/device"
 )
 
@@ -37,6 +42,7 @@ type DeviceToolLogin struct {
 	Tool      string       `json:"tool"`
 	Status    string       `json:"status"`
 	Flow      string       `json:"flow"`
+	ErrorCode string       `json:"error_code,omitempty"`
 	AuthURL   string       `json:"auth_url,omitempty"`
 	UserCode  string       `json:"user_code,omitempty"`
 	ExpiresAt time.Time    `json:"expires_at"`
