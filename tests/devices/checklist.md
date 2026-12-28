@@ -1,10 +1,10 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
 - [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
-- [自动] `TestDeviceWork` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
-- [自动] `HostWorkspaceTests/testApplicationResources`、`AppEditionTest` 分别验证两个移动端的独立应用入口。公开入口原样读取工作台，空注册不授予能力。验证账号切换、详情撤权和旧快照失效，应用包可加载 9 张工作图集，深浅色沿用画布和选中语义色。
+- [自动] `TestDeviceWorkOwner` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
+- [自动] `HostWorkspaceTests/testApplicationResources`、`AppEditionTest` 分别验证两个移动端的独立应用入口。公开入口原样读取工作台，空注册不授予能力。验证账号切换、详情撤权和旧快照失效，应用包可加载 9 张工作图集，深浅色沿用画布和选中语义色。`ModelSettingsTests/testModelRegistration` 还要核验中英文报错只描述设备限制。
 - [自动] `TestGitHubDeviceFlow`、`TestGitHubManagedToolbox` 与收件回读用例覆盖设备工具登录、取消、禁用、同名冲突和单链接文件校验。宿主独立指定工具及文件边界，不能因复用传输而取得设备权限。
-- [自动] `TestDeviceWork` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。暂停前后均不能通过旧接口读写记忆。
+- [自动] `TestDeviceWorkPause`、`TestDeviceWorkFiles`、`TestDeviceWorkServerHost` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。暂停前后均不能通过旧接口读写记忆。
 - [自动] `TestNodeAgentWorkerDefaults` 暂停前签发的执行卡在暂停时提交即失效，恢复后重放也不派工。带单次模型覆盖的请求同样拒绝，恢复后原默认选择不变。
 - [自动] `TestWorkerCodexDeliveryEvidence`、`TestWorkerPermissionBoundary`、`TestWorkerPermissionLifecycle`、`TestPermissionStopsWithTool` 和 `TestWorkerDecisionConversationLifecycle` 验证无关警告不改成功、失败进程不留待批卡，原生批准须绑定有效期内的原进程、原请求和原连接。
 - [自动] `TestHostModelSelection`、`TestNativePermissionCodex`、`TestNativePermissionClaude`、`TestHostWorkerNative/permissions`、`TestWorkerDecisionConversationLifecycle`：按探测保存实体执行权限，对话、未知模式和丢失能力不放宽。原生请求只在当前连接、当前作业的原卡允许本次或拒绝，不重启执行；拒绝后不得另弹系统目录权限卡；取消、超时及断线不留进程或可重放授权。

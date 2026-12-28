@@ -1565,6 +1565,8 @@ extension HostWorkspaceTests {
         for language in [Language.zh, .en] {
             state.preferences.language = language
             let codes = ["HOST_MODEL_UNSUPPORTED", "HOST_MODEL_UNAVAILABLE", "HOST_FORBIDDEN", "HOST_NOT_FOUND", "HOST_MANAGED", "PAI_HOST_OFFLINE", "INVALID_INPUT", "private payload"]
+            XCTAssertEqual(ModelRegistration.message(.http(409, "HOST_MANAGED"), state.preferences),
+                           language == .zh ? "托管设备不能添加模型。" : "You can’t add models to managed devices.")
             let messages = codes.map { ModelRegistration.message(.http(409, $0), state.preferences) }
             XCTAssertEqual(Set(messages).count, codes.count)
             for (message, code) in zip(messages, codes) { XCTAssertFalse(message.contains(code)) }

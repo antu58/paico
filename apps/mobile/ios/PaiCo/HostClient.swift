@@ -381,7 +381,7 @@ struct ModelRegistration: Equatable {
             case "HOST_MODEL_UNAVAILABLE": return p.text("渠道或模型不可用。", "Channel or model unavailable.")
             case "HOST_FORBIDDEN": return p.text("没有修改权限。", "You don’t have permission to edit this device.")
             case "HOST_NOT_FOUND": return p.text("找不到设备。", "Device not found.")
-            case "HOST_MANAGED": return p.text("无法在派派空间添加模型。", "Models can’t be added in Pai Space.")
+            case "HOST_MANAGED": return p.text("托管设备不能添加模型。", "You can’t add models to managed devices.")
             case "PAI_HOST_OFFLINE": return p.text("设备已离线。", "Device offline.")
             case "INVALID_INPUT": return p.text("请检查渠道和模型信息。", "Check the channel and model details.")
             default: break

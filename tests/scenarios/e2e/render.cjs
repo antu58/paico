@@ -32,7 +32,7 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
       };
     },{origin,theme});
     await context.route('**/*', async route=>{
-      const request = route.request(), url = new URL(request.url()), p = url.pathname.replace('/api/v1/pc/', '/api/v1/');
+      const request = route.request(), url = new URL(request.url()), p = url.pathname;
       const reply = json=>route.fulfill({json});
       if (url.origin!==origin) return route.abort();
       if (request.method()==='GET' && /^\/flat-avatars\/png-(256|512)\/[a-z0-9-]+\.png$/.test(p)) {

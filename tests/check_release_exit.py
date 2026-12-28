@@ -53,19 +53,13 @@ def collect_docs():
             if candidate.is_file():
                 docs.append(candidate)
         docs.extend(sorted((module / "checklists").glob("*.md")))
-    if (ROOT / "commercial/TESTING.md").is_file():
-        docs.append(ROOT / "commercial/TESTING.md")
-        for folder in (ROOT / "commercial/tests").iterdir():
-            if not folder.name.startswith(".") and folder.is_dir():
-                docs.extend(folder.glob("*.md"))
     return [doc for doc in docs if doc.is_file()]
 
 
 def main():
     _, cases = runner.select(["--list"])
-    native = set().union(*(tests(pkg) for pkg in ("./server/...", "./node-runner/...", "./packages/...",
-                                                  "./commercial/cmd/...", "./commercial/host", "./commercial/services", "./commercial/integration",
-                                                  "./commercial/native", "./commercial/release-platform/...")))
+    packages = ("./server/...", "./node-runner/...", "./packages/...", "./platform/file-platform/internal/files")
+    native = set().union(*(tests(pkg) for pkg in packages))
     api = go = 0
     for doc in collect_docs():
         rel = doc.relative_to(ROOT).as_posix()
