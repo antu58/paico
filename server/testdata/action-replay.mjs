@@ -101,6 +101,9 @@ async function invoke(action,input={},expected=200){
   await invoke("connectors.send",{connector_id:missing,text:"no"},403);
   await invoke("search.workspace",{query:"Bridge"});
   await invoke("suggest_topic_split",{title:"Roadmap",context_summary:"Outline next quarter"});
+  await invoke("cards.send",{to:"owner",description:"Confirm the same split again?"},409);
+  await invoke("web_search",{query:"Roadmap"},403);
+  await invoke("fetch_content",{url:"https://example.invalid/"},403);
   await invoke("topics.list");
   const skipped=await invoke("topics.manage",{mode:"restore",session_ids:[missing]});
   assert.equal(skipped.items[0].reason,"unavailable");
