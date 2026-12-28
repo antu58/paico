@@ -251,7 +251,7 @@ internal fun SessionActions(model: AppModel, session: Conversation, details: Boo
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("$sizeText $size", color = linear.ink, fontWeight = FontWeight.SemiBold)
                     Text(action + model.t("不影响项目代码和另存到其他位置的文件。", " Project code and files saved elsewhere are unaffected."))
-                    if (request.estimated) Text(model.t("设备上线后会自动清理。", "Files will be cleared when the device reconnects."))
+                    if (request.estimated) Text(model.t("离线设备将在上线后自动清理。", "Files will be cleared when the device reconnects."))
                 }
             }, confirmButton = {
                 LinearDangerButton({ cleanup = null; model.confirmSessionCleanup(request) },

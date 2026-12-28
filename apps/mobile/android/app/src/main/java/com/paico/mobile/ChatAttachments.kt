@@ -116,7 +116,7 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
 }
 
 @Composable
-internal fun FileGlyph(download: Boolean = false, image: Boolean = false) {
+internal fun FileGlyph(download: Boolean = false, image: Boolean = false, code: Boolean = false) {
     val tint = linear.secondary
     Canvas(Modifier.size(if (download) 17.dp else 20.dp)) {
         val unit = size.width / 20f
@@ -130,6 +130,15 @@ internal fun FileGlyph(download: Boolean = false, image: Boolean = false) {
                 lineTo(11 * unit, 13 * unit)
                 lineTo(14 * unit, 10 * unit)
                 lineTo(18 * unit, 14 * unit)
+            } else if (code) {
+                moveTo(6 * unit, 6 * unit)
+                lineTo(2 * unit, 10 * unit)
+                lineTo(6 * unit, 14 * unit)
+                moveTo(14 * unit, 6 * unit)
+                lineTo(18 * unit, 10 * unit)
+                lineTo(14 * unit, 14 * unit)
+                moveTo(12 * unit, 3 * unit)
+                lineTo(8 * unit, 17 * unit)
             } else if (download) {
                 moveTo(10 * unit, 2 * unit)
                 lineTo(10 * unit, 13 * unit)
@@ -243,7 +252,12 @@ internal fun ClearedFile(model: AppModel, name: String, image: Boolean = false) 
         .background(linear.surfaceHoverSoft).testTag("session-cleared-file").semantics(mergeDescendants = true) {}
         .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FileGlyph(image = image)
+        val ext = name.substringAfterLast('.', "").lowercase()
+        Box(Modifier.size(32.dp).background(linear.secondary.copy(alpha = 0.10f), LinearTokens.sm),
+            contentAlignment = Alignment.Center) {
+            FileGlyph(image = image || ext in listOf("png", "jpg", "jpeg", "webp", "gif", "heic"),
+                code = ext in listOf("py", "js", "ts", "sh", "html", "css", "sql"))
+        }
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyMedium, color = linear.muted,
                 maxLines = 1, overflow = TextOverflow.MiddleEllipsis)

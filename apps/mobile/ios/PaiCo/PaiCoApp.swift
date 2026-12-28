@@ -960,7 +960,9 @@ struct Workbench: View {
             }
         }
         .alert(state.sessionCleanup?.deleting == true ? p.text("确认删除话题", "Delete topic?") : p.text("清理会话缓存", "Clear chat cache"),
-               isPresented: Binding(get: { state.sessionCleanup != nil }, set: { if !$0 { state.sessionCleanup = nil } }),
+               isPresented: Binding(get: { state.sessionCleanup != nil }, set: { shown in
+                   if !shown { Task { @MainActor in state.sessionCleanup = nil } }
+               }),
                presenting: state.sessionCleanup) { request in
             Button(request.deleting ? p.text("确认删除", "Delete") : p.text("确认清理", "Clear cache"), role: .destructive) {
                 Task { await state.confirmSessionCleanup(request) }

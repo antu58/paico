@@ -202,6 +202,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 6))
         XCTAssertGreaterThanOrEqual(cards.count, 4)
         XCTAssertTrue(cards.element(boundBy: 0).label.contains("文件已清理"))
+        XCTAssertTrue(app.staticTexts["skiff-operation-toast"].waitForNonExistence(timeout: 6))
         screenshot(name + "cleared")
         app.buttons["skiff-chat-member-details"].tap()
         app.buttons["话题"].firstMatch.tap()

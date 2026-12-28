@@ -93,6 +93,8 @@ class SessionCacheUiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("session-cleared-file").fetchSemanticsNodes().size == 4 }
         compose.onAllNodesWithTag("session-cleared-file").assertAll(hasClickAction().not())
         compose.onNodeWithText("帮我把活动海报做成网页。").assertIsDisplayed()
+        // The Compose tree can precede the platform navigation transition.
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(800, 5000)
         shot("cleared")
         assertEquals(1, deletes)
     }

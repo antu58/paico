@@ -404,13 +404,13 @@ extension AppState {
     func cleanupMessage(_ request: SessionCleanup) -> String {
         let info = request.info, row = request.row
         let name = row.is_main == true ? preferences.text("主会话", "Main") : row.displayTitle(chinese: preferences.chinese)
-        let size = ByteCountFormatter.string(fromByteCount: info.size_bytes, countStyle: .binary)
+        let size = ByteCountFormatter.string(fromByteCount: info.size_bytes, countStyle: .file)
         let sizeText = info.estimated ? preferences.text("预计可释放", "Estimated space") : preferences.text("可释放空间", "Space to free")
         let action = request.deleting ? deleteConfirmationMessage(row) : preferences.text(
             "仅清理「\(name)」中上传的附件和生成的临时文件，保留聊天记录和记忆。",
             "Only uploads and temporary files in “\(name)” will be cleared. Messages and memory will stay.")
         return sizeText + " " + size + "\n\n" + action +
             preferences.text("不影响项目代码和另存到其他位置的文件。", " Project code and files saved elsewhere are unaffected.") +
-            (info.estimated ? preferences.text("\n设备上线后会自动清理。", "\nUnavailable devices will clear their files when they reconnect.") : "")
+            (info.estimated ? preferences.text("\n离线设备将在上线后自动清理。", "\nUnavailable devices will clear their files when they reconnect.") : "")
     }
 }

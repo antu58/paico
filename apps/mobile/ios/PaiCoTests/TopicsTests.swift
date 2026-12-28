@@ -302,7 +302,7 @@ import XCTest
         MockProtocol.respond = { req in
             XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/cache")
             if req.httpMethod == "GET" {
-                return (200, MockProtocol.json(["size_bytes": 100, "estimated": true, "version": "before"]))
+                return (200, MockProtocol.json(["size_bytes": 2_621_440, "estimated": true, "version": "before"]))
             }
             XCTAssertEqual(req.httpMethod, "DELETE")
             XCTAssertEqual(req.url?.query, "version=before")
@@ -311,7 +311,8 @@ import XCTest
         }
         await state.requestSessionCleanup(main)
         let request = try XCTUnwrap(state.sessionCleanup)
-        XCTAssertEqual(request.info.size_bytes, 100)
+        XCTAssertEqual(request.info.size_bytes, 2_621_440)
+        XCTAssertTrue(state.cleanupMessage(request).contains(ByteCountFormatter.string(fromByteCount: 2_621_440, countStyle: .file)))
         XCTAssertTrue(request.info.estimated)
         await state.confirmSessionCleanup(request)
         XCTAssertEqual(deletes, 1)
