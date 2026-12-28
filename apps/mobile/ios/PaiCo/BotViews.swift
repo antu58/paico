@@ -244,7 +244,13 @@ private final class ChatBottomScroll {
     }
 
     func update(_ layout: ChatTimelineLayout, session id: String, scroll: @escaping () -> Void) {
+        let changedRows = follow.layout?.rows != layout.rows
         guard sessionID == id, follow.update(layout) else { return }
+        if changedRows || !layout.isNearBottom {
+            cancel()
+            scroll()
+            return
+        }
         request(id, scroll: scroll)
     }
 
@@ -807,10 +813,12 @@ struct BotChat: View {
             !queued.contains($0.id) && !($0.user && reserved.contains($0.client_message_id ?? ""))
         }
         let messages = timeline + local.map(\.message)
-        // Measure the latest request and reply together. Image decoding can
-        // change their height while the lazy history still has estimated bounds.
-        let tail = timeline.suffix(2)
-        let history = timeline.dropLast(tail.count)
+        // Measure the latest exchange, including the local send, in one stack.
+        // Advance the boundary in groups, so adding a reply doesn't reparent
+        // the preceding tall answer and discard its measured height.
+        let offset = (max(1, messages.first?.position ?? 1) - 1) % 4
+        let tail = messages.suffix(4 + (offset + messages.count) % 4)
+        let history = messages.dropLast(tail.count)
         let jump = state.searchMessageJump
         let handedOff = messages.compactMap { $0.task_card?.to_kind == "device" ? $0.task_card?.id : nil }
         let standalone = workers.filter { $0.task_id == nil && !handedOff.contains($0.id) }
@@ -1004,7 +1012,6 @@ struct BotChat: View {
                         .scrollTargetLayout()
                     }
                     ForEach(tail, id: \.timelineKey) { row($0, proxy: proxy) }
-                    ForEach(local) { row($0.message, proxy: proxy) }
                     ForEach(standalone) { worker in
                         workerCard(worker)
                             .background(searchHighlight?.messageID == "run-" + worker.id ? SkiffTheme.accent.opacity(0.12) : Color.clear)

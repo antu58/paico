@@ -178,6 +178,7 @@ extension AppState {
             row.window = .init(history: ChatHistory(messages),
                                before: after.isEmpty ? page.next_before_cursor : window?.before,
                                after: window != nil && !before.isEmpty ? window?.after : page.next_after_cursor)
+            row.mergeSplitDecisions(from: conversations[index])
             conversations[index] = row
             renewViewLease()
             return
@@ -188,6 +189,7 @@ extension AppState {
         let removed = Set(old.messages.map(\.id)).subtracting(row.messages.map(\.id))
         let rows = page.items.filter { !known.contains($0.id) && !removed.contains($0.id) } + (keep ? row.messages : [])
         row.messages = rows.mergingResources(from: row.messages)
+        row.mergeSplitDecisions(from: conversations[index])
         row.next_before_cursor = page.next_before_cursor
         row.history_pending = nil
         if before.isEmpty, row.draft_attachments == old.draft_attachments {

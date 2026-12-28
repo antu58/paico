@@ -647,14 +647,8 @@ extension AppState {
                     next[i].topic_status = previous[id]?.topic_status
                     if next[i].archived { next[i].topic_status = "archived" }
                 }
-                var messages = next[i].messages.mergingResources(from: history?.messages ?? [])
-                // A delayed snapshot cannot reopen a settled split.
-                for j in messages.indices where messages[j].topic_split?.status == "pending" {
-                    if let old = history?.byID[messages[j].id]?.topic_split, old.status != "pending" {
-                        messages[j].topic_split = old
-                    }
-                }
-                next[i].messages = messages
+                next[i].messages = next[i].messages.mergingResources(from: history?.messages ?? [])
+                next[i].mergeSplitDecisions(from: previous[id])
             }
             // A start may have arrived while the delta request was in flight.
             // Preserve that observed turn, never infer it from background status.

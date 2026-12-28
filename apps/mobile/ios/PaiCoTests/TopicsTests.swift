@@ -22,7 +22,7 @@ import XCTest
         ["id": "p", "role": "assistant", "session_id": "main", "content": "fallback", "topic_split": proposal(status)]
     }
 
-    private func fixture() async throws -> AppState {
+    private func fixture(chat: Bool = false) async throws -> AppState {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let store = storage.makeSessionStore()
         let gateway = try Gateway(Gateway.local)
@@ -34,7 +34,7 @@ import XCTest
         let hosts = try XCTUnwrap(state.hosts)
         hosts.reset(HostExample.account)
         _ = hosts.receive(.ready, from: HostExample.account)
-        state.workspace = try await HostExample.install(HostExample.page(), on: hosts)
+        state.workspace = try await HostExample.install(chat ? HostExample.chat("phone") : HostExample.page(), on: hosts)
         state.loading = false
         var main = row("main")
         main["messages"] = [message("pending")]
@@ -51,6 +51,396 @@ import XCTest
         MockProtocol.respond = nil
         MockProtocol.hold = nil
         super.tearDown()
+    }
+
+    func testSplitFencesWindowAndLateDraft() async throws {
+        let app = try await fixture()
+        for status in ["accepted", "declined", "expired"] {
+            let pending = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(message("pending")))
+            var closed = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(message(status)))
+            closed.activity_turn_id = "split"
+            var main = try XCTUnwrap(app.chatConversation("main"))
+            guard case .split = closed.topicCard(in: main) else { return XCTFail(status) }
+            XCTAssertTrue(ChatHistory([closed]).persisted("split"))
+            XCTAssertTrue([closed].persistedTurn("split"))
+            XCTAssertFalse([closed].persistedTurn("next"))
+            main.messages = []
+            main.window = .init(history: ChatHistory([closed]), before: "", after: "next")
+            app.conversations = [main]
+            main.messages = [pending]
+            main.window = .init(history: ChatHistory([pending]), before: "", after: "next")
+            var snapshot = app.workspace
+            snapshot.sessions = [main]
+            snapshot.sessionChanges = ["main"]
+            try await app.applySnapshot(snapshot)
+            let result = try XCTUnwrap(app.chatConversation("main"))
+            XCTAssertEqual(result.messages.first?.topic_split?.status, status)
+            XCTAssertEqual(result.window?.history.messages.first?.topic_split?.status, status)
+        }
+    }
+
+    func testTopicReceiptAfterSummary() async throws {
+        let app = try await fixture()
+        var target = row("5")
+        app.conversations.append(try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(target)))
+        let context = ["source_session_id": "main", "proposal_id": "p", "context_summary": "交付检查"]
+        target["messages"] = [["id": "context", "session_id": "5", "role": "assistant", "content": "", "topic_context": context]]
+        target["next_before_cursor"] = ""
+        let receipt = MockProtocol.json(["topic_split": proposal("accepted"), "session_id": "5", "session": target])
+        MockProtocol.respond = { _ in (200, receipt) }
+        let selected = try await app.resolveSplit("p", sessionID: "main", title: "整理手记")
+        XCTAssertEqual(selected, "5")
+        XCTAssertEqual(app.chatConversation("5")?.messages.first?.topic_context?.context_summary, "交付检查")
+    }
+
+    @MainActor private final class HistoryClock: NSObject {
+        var frame: (TimeInterval) -> Void = { _ in }
+        @objc func tick(_ link: CADisplayLink) { frame(link.timestamp) }
+        func start() -> CADisplayLink {
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.add(to: .main, forMode: .common)
+            return link
+        }
+    }
+
+    private func historyWindow(_ app: AppState, dark: Bool) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        app.preferences.language = .zh
+        var tabs = SessionTabs()
+        tabs.open(SessionTab(botID: bot, sessionID: "main"))
+        app.navigationRequest = Destination(id: bot, conversation: "main")
+        let root = Workbench(initialTabs: tabs).environmentObject(app.preferences)
+            .environmentObject(app).environment(\.scenePhase, .active)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func transcript(_ view: UIView) -> UIScrollView? {
+        if let list = view as? UIScrollView, list.contentSize.height > view.bounds.height * 2,
+           list.bounds.width > 240, list.bounds.height > 240 { return list }
+        for subview in view.subviews {
+            if let match = transcript(subview) { return match }
+        }
+        return nil
+    }
+
+    private func screenshot(_ window: UIWindow, _ scene: String, checking list: UIScrollView? = nil) throws -> Data {
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        let data = try XCTUnwrap(image.pngData())
+        let snapshot = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        snapshot.name = scene
+        snapshot.lifetime = .keepAlways
+        add(snapshot)
+        if let list {
+            // SwiftUI's bottom offset can be exact even when no history is painted.
+            var rect = window.convert(list.bounds, from: list)
+            rect.origin.y += 24
+            rect.size.height *= 0.42
+            let crop = try XCTUnwrap(image.cgImage?.cropping(to: rect.applying(.init(scaleX: image.scale, y: image.scale))))
+            let sample = try XCTUnwrap(CGContext(data: nil, width: 240, height: 144, bitsPerComponent: 8,
+                bytesPerRow: 240, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            sample.draw(crop, in: CGRect(x: 0, y: 0, width: 240, height: 144))
+            let pixels = Data(bytes: try XCTUnwrap(sample.data), count: 240 * 144)
+            let dark = window.overrideUserInterfaceStyle == .dark
+            XCTAssertGreaterThan(pixels.filter { dark ? $0 > 95 : $0 < 160 }.count, 20, scene)
+        }
+        return data
+    }
+
+    private func record(_ lines: [String], _ name: String) {
+        let file = XCTAttachment(data: Data(lines.joined(separator: "\n").utf8), uniformTypeIdentifier: "public.comma-separated-values-text")
+        file.name = name
+        file.lifetime = .keepAlways
+        add(file)
+    }
+
+    private nonisolated static func historyLine(_ i: Int, long: Bool = false) -> [String: Any] {
+        let review = """
+        ## 检查记录
+
+        检查 **设备任务** 的回执和 `状态`，保留本轮变更的依据。请核对各端显示是否一致。
+
+        - 检查设备与附件
+        - 执行测试并收集记录
+        - 核对最终结果
+
+        ```swift
+        let rows = records.sorted()
+        for row in rows {
+            print(row)
+        }
+        ```
+
+        """
+        let content = long || i % 8 == 0 ? String(repeating: review, count: long ? 8 : 3)
+            : (i % 8 == 3 ? "- 检查设备\n- 执行测试\n- 核对结果" : "本次检查已完成。")
+        return ["id": "h\(i)", "session_id": "main", "position": i, "role": i % 4 == 1 ? "user" : "assistant",
+                "content": "第 \(i) 条\n\n" + content, "created_at": "2026-12-28T09:15:00Z", "status": "sent"]
+    }
+
+    private func streamDelta(_ seq: Int) throws -> WorkspaceEvent {
+        let fields: [String: Any] = ["session_id": "main", "bot_id": bot, "turn_id": "split", "seq": seq, "delta": "进度\(seq) "]
+        return try JSONDecoder().decode(WorkspaceEvent.self, from: MockProtocol.json([
+            "event_id": String(seq), "type": "chat.stream.delta", "user_id": "owner", "resource_type": "session",
+            "resource_id": "main", "occurred_at": Conversation.now(), "payload": fields
+        ]))
+    }
+
+    func testLongSplitLight() async throws { try await longSplit(dark: false) }
+    func testLongSplitDark() async throws { try await longSplit(dark: true) }
+
+    private func longSplit(dark: Bool) async throws {
+        let app = try await fixture(chat: true)
+        let member = try XCTUnwrap(app.workspace.bots.first)
+        let text = "把刚才的设备任务和截图拆到新话题继续。"
+        let name = dark ? "dark" : "light"
+        var main = row("main")
+        main["next_before_cursor"] = ""
+        // Exercise both the last and the penultimate long answer.
+        var history = (1...48).map { Self.historyLine($0, long: $0 % 6 == 0) }
+        if dark {
+            history[46] = Self.historyLine(47, long: true)
+            history[47]["content"] = "设备任务正在执行。"
+        }
+        main["messages"] = history
+        app.conversations = [try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(main))]
+        app.workspace.sessions = app.conversations
+        var worker = Worker(user_id: "owner", task_id: "t179", id: "job", bot_id: bot, task: "核对交付截图",
+                            status: "running", node_id: "desk", engine: "codex", log_summary: "", session_id: "main")
+        app.workspace.workers = [worker]
+        app.setDraftText(text, sessionID: "main")
+        let page = HostExample.mainTopics(user: "owner")
+        MockProtocol.respond = { _ in (200, page) }
+        let window = try historyWindow(app, dark: dark)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1100))
+        let scroll = try XCTUnwrap(transcript(window))
+        let image = try screenshot(window, name + "-before", checking: scroll)
+        let log = Data("设备执行记录\n检查通过".utf8)
+        func file(_ id: String, bytes: Data, image: Bool) -> [String: Any] {
+            ["id": id, "filename": image ? "会话截图.png" : "检查记录.txt", "size_bytes": bytes.count,
+             "kind": image ? "image" : "file", "mime_type": image ? "image/png" : "text/plain",
+             "content_url": "/api/v1/attachments/\(id)/content"]
+        }
+        let files = [file("screen", bytes: image, image: true), file("log", bytes: log, image: false)]
+        let context = ["source_session_id": "main", "proposal_id": "p", "context_summary": "继续核对截图和设备任务记录。"]
+        var target = row("5")
+        target["next_before_cursor"] = ""
+        target["messages"] = [["id": "context", "role": "assistant", "session_id": "5",
+                               "content": "", "topic_context": context, "attachments": files]]
+        target["runtime_activity"] = ["running": true, "active_turn": false, "running_workers": 1,
+                                      "active_collaborations": 0, "pending_receipts": 0, "queued_messages": 0]
+        let receipt = MockProtocol.json(["topic_split": proposal("accepted"), "session_id": "5", "session": target])
+        let chatPath = "/api/v1/bots/\(bot)/chat"
+        let decidePath = "/api/v1/sessions/main/topic-split"
+        var summary = row("main")
+        summary["status"] = "running"
+        summary["active_turn_id"] = "split"
+        let request = expectation(description: "chat")
+        let deciding = expectation(description: "decision")
+        var admit: (() -> Void)?, commit: (() -> Void)?
+        MockProtocol.hold = { path, resume in
+            if path == chatPath { admit = resume; request.fulfill(); return true }
+            if path == decidePath { commit = resume; deciding.fulfill(); return true }
+            return false
+        }
+        MockProtocol.respond = { req in
+            switch req.url?.path {
+            case chatPath:
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body(req)) as? [String: Any])
+                XCTAssertEqual(payload["message"] as? String, text)
+                let user: [String: Any] = ["id": "ask", "position": 49, "session_id": "main", "turn_id": "split",
+                    "role": "user", "content": text, "status": "sending", "client_message_id": try XCTUnwrap(payload["client_message_id"])]
+                return (202, MockProtocol.json(["session_id": "main", "message_id": "ask", "session": summary, "message": user]))
+            case decidePath: return (200, receipt)
+            case "/api/v1/attachments/screen/content": return (200, image)
+            case "/api/v1/attachments/log/content": return (200, log)
+            default: return (200, page)
+            }
+        }
+        var stage = "outbox"
+        var frames = ["phase,time,offset,content,viewport,gap"]
+        var lostTail = 0, consecutive = 0
+        let clock = HistoryClock()
+        clock.frame = { time in
+            let h = scroll.contentSize.height, y = scroll.contentOffset.y, view = scroll.bounds.height
+            frames.append("\(stage),\(time),\(y),\(h),\(view),\(h - y - view)")
+            consecutive = abs(h - y - view) > 3 ? consecutive + 1 : 0
+            lostTail = max(lostTail, consecutive)
+        }
+        let link = clock.start()
+        defer { link.invalidate(); record(frames, name + "-split-frames") }
+        func capture(_ label: String) async throws {
+            try await Task.sleep(for: .milliseconds(320))
+            _ = try screenshot(window, name + "-" + label, checking: scroll)
+            XCTAssertEqual(scroll.contentSize.height - scroll.contentOffset.y - scroll.bounds.height, 0, accuracy: 3, label)
+        }
+        let send = try XCTUnwrap(app.beginSend(bot: member, conversation: "main", message: text, dispatch: false, agent: nil))
+        let task = Task { await app.deliver(send) }
+        await fulfillment(of: [request], timeout: 4)
+        try await capture(stage)
+        stage = "waiting"
+        admit?()
+        let sent = await task.value
+        XCTAssertTrue(sent)
+        XCTAssertEqual(app.chatConversation("main")?.active_turn_id, "split")
+        try await capture(stage)
+        stage = "stream"
+        XCTAssertTrue(try app.liveChatStreams.event(streamDelta(1)))
+        try await capture(stage)
+        stage = "proposal"
+        var card = message("pending")
+        card["position"] = 50
+        card["activity_turn_id"] = "split"
+        var snapshot = app.workspace
+        var chat = try XCTUnwrap(app.chatConversation("main"))
+        chat.messages[chat.messages.count - 1].status = "sent"
+        chat.messages.append(try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(card)))
+        chat.status = "idle"
+        chat.active_turn_id = nil
+        snapshot.sessions = [chat]
+        snapshot.sessionChanges = ["main"]
+        try await app.applySnapshot(snapshot)
+        XCTAssertNil(app.liveChatStreams.entries["main"])
+        try await capture(stage)
+        stage = "confirm"
+        let split = Task { try await app.resolveSplit("p", sessionID: "main", title: "整理手记") }
+        await fulfillment(of: [deciding], timeout: 4)
+        try await capture(stage)
+        XCTAssertLessThanOrEqual(lostTail, 1, "Follow the tail in the same layout pass")
+        stage = "accepted"
+        commit?()
+        let selected = try await split.value
+        XCTAssertEqual(selected, "5")
+        // The workers domain arrives separately from the split receipt.
+        worker.session_id = selected
+        app.workspace.workers = [worker]
+        app.navigationRequest = Destination(id: bot, conversation: selected)
+        try await Task.sleep(for: .milliseconds(950))
+        let topic = try XCTUnwrap(app.chatConversation("5"))
+        XCTAssertEqual(app.activeConversation, "5")
+        XCTAssertEqual(topic.runtime_activity?.running_workers, 1)
+        XCTAssertEqual(topic.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: []).count, 1)
+        XCTAssertEqual(chat.backgroundWork(workspaceWorkers: app.workspace.workers, collaborations: []).count, 0)
+        let attachments = try XCTUnwrap(topic.messages.first?.attachments)
+        XCTAssertEqual(attachments.map(\.id), ["screen", "log"])
+        for item in attachments {
+            let actual = try await app.attachmentData(item)
+            XCTAssertEqual(actual, item.isImage ? image : log)
+        }
+        _ = try screenshot(window, name + "-context")
+        var relayed = topic
+        let envelope: [String: Any] = ["source_session_id": "main", "source_bot_id": bot, "ask": false]
+        let relay: [String: Any] = ["id": "relay", "session_id": "5", "role": "assistant", "content": "请查收交付材料。",
+                                      "topic_message": envelope, "attachments": files]
+        relayed.messages = [try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json(relay))]
+        app.conversations = [chat, relayed]
+        try await Task.sleep(for: .milliseconds(550))
+        _ = try screenshot(window, name + "-relay")
+    }
+
+    func testThousandMessageHistory() async throws {
+        let app = try await fixture(chat: true)
+        var main = row("main")
+        main["messages"] = (971...1000).map { Self.historyLine($0) }
+        main["next_before_cursor"] = "970"
+        main["status"] = "running"
+        main["active_turn_id"] = "split"
+        app.conversations = [try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(main))]
+        app.workspace.sessions = app.conversations
+        app.setDraftText("", sessionID: "main")
+        let page = HostExample.mainTopics(user: "owner")
+        var pages = 0
+        MockProtocol.respond = { req in
+            guard req.url?.path == "/api/v1/sessions/main/messages" else { return (200, page) }
+            let query = URLComponents(url: try XCTUnwrap(req.url), resolvingAgainstBaseURL: false)?.queryItems
+            XCTAssertEqual(query?.first(where: { $0.name == "message_limit" })?.value, "48")
+            let high = try XCTUnwrap(Int(query?.first(where: { $0.name == "before_cursor" })?.value ?? ""))
+            let low = max(0, high - 48)
+            pages += 1
+            return (200, MockProtocol.json(["items": ((low + 1)...high).map { Self.historyLine($0) },
+                                            "next_before_cursor": low == 0 ? "" : String(low)]))
+        }
+        func footprint() -> UInt64 {
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            XCTAssertEqual(result, KERN_SUCCESS)
+            return info.phys_footprint
+        }
+        let window = try historyWindow(app, dark: false)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1100))
+        let list = try XCTUnwrap(transcript(window))
+        XCTAssertEqual(app.chatConversation("main")?.messages.count, 30)
+        let initial = footprint()
+        for _ in 0..<21 {
+            let cursor = try XCTUnwrap(app.chatConversation("main")?.olderCursor)
+            try await app.loadHistory("main", before: cursor)
+        }
+        XCTAssertEqual(pages, 21)
+        XCTAssertEqual(app.chatConversation("main")?.messages.count, 1000)
+        XCTAssertEqual(app.chatConversation("main")?.olderCursor, "")
+        let frames = try (1...361).map { try streamDelta($0) }
+        XCTAssertTrue(try app.liveChatStreams.event(frames[0]))
+        try await Task.sleep(for: .milliseconds(650))
+        let loaded = footprint()
+        var updates = 0, deltas = 0
+        let signal = try XCTUnwrap(app.liveChatStreams.entries["main"]?.signal)
+        let leaf = signal.objectWillChange.sink { deltas += 1 }
+        let shell = app.objectWillChange.sink { updates += 1 }
+        defer { leaf.cancel(); shell.cancel() }
+        var rows = ["phase,time,offset,content,viewport,shell,delta"]
+        func measure(_ phase: String, _ action: @escaping (Int) -> Void) async {
+            var index = 0
+            let ready = expectation(description: phase)
+            let clock = HistoryClock()
+            clock.frame = { time in
+                guard index < 180 else { return }
+                action(index)
+                rows.append("\(phase),\(time),\(list.contentOffset.y),\(list.contentSize.height),\(list.bounds.height),\(updates),\(deltas)")
+                index += 1
+                if index == 180 { ready.fulfill() }
+            }
+            let link = clock.start()
+            await fulfillment(of: [ready], timeout: 30)
+            link.invalidate()
+        }
+        await measure("stream") { i in XCTAssertTrue(app.liveChatStreams.event(frames[i + 1])) }
+        XCTAssertEqual(deltas, 180)
+        XCTAssertEqual(updates, 0)
+        try await Task.sleep(for: .milliseconds(450))
+        let gap = list.contentSize.height - list.bounds.height - list.contentOffset.y
+        XCTAssertEqual(gap, 0, accuracy: 3)
+        _ = try screenshot(window, "thousand-tail", checking: list)
+        app.searchMessageJump = .init(sessionID: "main", messageID: "h506")
+        // Let the search highlight finish its own fade before isolating stream updates.
+        try await Task.sleep(for: .milliseconds(2100))
+        let anchor = list.contentOffset.y
+        XCTAssertLessThan(anchor, list.contentSize.height * 0.85)
+        let initialUpdates = updates
+        await measure("reading") { i in XCTAssertTrue(app.liveChatStreams.event(frames[i + 181])) }
+        XCTAssertEqual(deltas, 360)
+        XCTAssertEqual(updates, initialUpdates)
+        let drift = list.contentOffset.y - anchor
+        XCTAssertEqual(drift, 0, accuracy: 2)
+        _ = try screenshot(window, "thousand-reading", checking: list)
+        await measure("scroll") { i in
+            let distance = CGFloat(min(i, 179 - i)) * 22
+            list.setContentOffset(CGPoint(x: 0, y: anchor - distance), animated: false)
+        }
+        rows.insert("footprintBytes,\(initial),\(loaded),\(footprint()),gap,\(gap),drift,\(drift)", at: 0)
+        record(rows, "thousand-frames")
+        _ = try screenshot(window, "thousand-scrolled", checking: list)
     }
 
     func testHeaderMotion() async throws {
