@@ -1585,33 +1585,42 @@ struct ChatPortrait: View {
     }
 }
 
+struct ChatPortraitFrame: View {
+    let frame: HeaderFrames.Frame
+    let size: CGFloat
+
+    var body: some View {
+        Image(decorative: frame.image, scale: 1).resizable()
+            .frame(width: size * frame.aspect, height: size * frame.extent)
+    }
+}
+
 private struct ChatPortraitPlayback: View {
     let bot: Bot
     let size: CGFloat
-    let motion: HeaderMotion?
-    @Environment(\.displayScale) private var displayScale
-    @State private var frame: CGImage?
+    let motion: PortraitMotion?
+    @State private var frame: HeaderFrames.Frame?
 
     var body: some View {
-        // Keep the task on one container when the first frame replaces the still.
-        ZStack {
+        // The extra row belongs to the ornament. Never scale or move the photo slot.
+        ZStack(alignment: .bottom) {
             if let frame {
-                Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                ChatPortraitFrame(frame: frame, size: size)
             } else {
                 MemberAvatar(bot: bot, size: size)
             }
         }
-        .frame(width: size * 1.5, height: size)
-        .task(id: displayScale) {
+        .frame(width: size * 1.5, height: size + ceil(size * 26 / 236), alignment: .bottom)
+        .task {
             guard let motion else { return }
             repeat {
-                if motion == .idle {
+                if motion.action == .idle {
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
-                guard let decoder = HeaderFrames(motion, pixelWidth: Int(ceil(size * 1.5 * displayScale))) else { return }
+                guard let decoder = HeaderFrames(motion) else { return }
                 await decoder.play { frame = $0 }
                 frame = nil
-            } while motion == .idle && !Task.isCancelled
+            } while motion.action == .idle && !Task.isCancelled
         }
     }
 }

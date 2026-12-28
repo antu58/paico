@@ -86,10 +86,10 @@
 
 - [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
 
-- [自动] `PaiCoTests/TopicsTests/testHeaderMotion` 核对同派派跨会话执行优先、思考与空闲、其他派派与其他账号隔离，设备和协作关联的会话归属不符不得误触发，身份匹配、原版透明动画和工作图集解码及单轮打盹被打断。
-- [自动] `PaiCoTests/TopicsTests/testCustomHeaderMotion` 用服务端默认耳机照验证自定义颜色、无饰品与八款饰品、图集帧数及尺寸、并发任务与取消。设备派出、运行或等用户时都不触发工作，另有派派活跃轮次时仍按该轮判定。`PaiCoTests/TopicsTests/testLegacyPortraitIdentity` 核对珊瑚、芒果、旧文件名与别名直接使用同款工作态，非法照片与其他派派身份不得误用。已删除或归属不符的会话不触发工作。
+- [自动] `PaiCoTests/TopicsTests/testHeaderMotion` 核对同派派跨会话执行优先、思考与空闲、其他派派与其他账号隔离，设备和协作关联的会话归属不符不得误触发，身份匹配、分层动画解码及单轮打盹被打断。
+- [自动] `PaiCoTests/TopicsTests/testPortraitLayerOrder` 核对眼白高光、触手、镜框遮挡与帆尖。`PaiCoTests/TopicsTests/testCustomHeaderMotion` 用服务端默认耳机照验证自定义颜色、无饰品与八款饰品、三态时长、上扩及尺寸、并发任务与取消。设备派出、运行或等用户时都不触发工作，另有派派活跃轮次时仍按该轮判定。`PaiCoTests/TopicsTests/testLegacyPortraitIdentity` 核对珊瑚、芒果、旧文件名与别名直接使用同款工作态，非法照片与其他派派身份不得误用。已删除或归属不符的会话不触发工作。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTopicNavigation`、`PaiCoTests/HostSetupTests/testThinkingAppearance` 检查顶栏头像居中，消息不重复显示双方头像和名称，保留来源、计时和下方操作。正文左缘、用户气泡右缘与输入框两端齐平，键盘出现时末行可见，输入框仅保留中性细边。
-- [实拍复核] `PaiCoTests/HostSetupTests/testPortraitActivity` 在 iPhone 与 iPad 逐台检查原版三态、多色与饰品的伞盖和触手、设备派出恢复成片及深浅色滚动渐隐。原版实际等待一分钟进入打盹。
+- [实拍复核] `PaiCoTests/HostSetupTests/testPortraitActivity` 在 iPhone 与 iPad 逐台检查各配色与饰品三态的伞盖、触手与饰品上沿、设备派出恢复成片及深浅色滚动渐隐。每种形象实际等待一分钟进入打盹。`PaiCoTests/HostSetupTests/testPortraitSamples` 实拍六色四种装扮的同帧矩阵并记录耗时和驻留内存。
 - [人工必核] 同一派派空闲打盹一轮后静止，思考或执行到来立即打断，切话题不中断；切派派、换账号、离线、减弱动态、退后台或遮挡后不串动画，自定义色与饰品保留。`PaiCoTests/HostSetupTests/testThinkingAppearance` 对照真实蓝色耳机照静止、另一话题执行的两个不同帧、iPhone 全局搜索遮挡恢复成片和结束后静止，工作时可见操作电脑。
 
 - [实拍复核] `PaiCoTests/HostSetupTests/testContextCompactionScroll` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦略深，全程无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。

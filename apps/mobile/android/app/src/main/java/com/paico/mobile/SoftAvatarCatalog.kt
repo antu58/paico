@@ -8,7 +8,7 @@ import android.util.LruCache
 import com.google.gson.JsonParser
 import java.util.Base64
 
-internal data class WorkAppearance(val rgb: Int, val ornament: Int, val original: Boolean = false)
+internal data class PaiAppearance(val rgb: Int, val ornament: Int)
 
 internal class SoftAvatarCatalog private constructor(
     val legacy: Map<String, String>, val defaultId: String,
@@ -39,16 +39,16 @@ internal class SoftAvatarCatalog private constructor(
     fun normalize(id: String): String = preset(id) ?: defaultId
     fun normalize(member: Bot): String = preset(member) ?: if (member.protected) ELLA_ID else defaultId
 
-    fun appearance(member: Bot): WorkAppearance? {
+    fun appearance(member: Bot): PaiAppearance? {
         val photo = member.avatar
         if (jellyPhoto(photo, member.protected) != null) {
             val (_, _, hex, accessory) = photo.split(':', limit = 5)
-            return WorkAppearance(hex.toInt(16), accessory.toInt(), photo.startsWith("jelly:1:6068DE:0:-3300:-1600:"))
+            return PaiAppearance(hex.toInt(16), accessory.toInt())
         }
         val id = preset(member) ?: return null
         if (id == ELLA_ID && !member.protected) return null
         val item = flat.getValue(id)
-        return WorkAppearance(item.rgb, item.ornament, id == ELLA_ID)
+        return PaiAppearance(item.rgb, item.ornament)
     }
 
     fun name(id: String, english: Boolean = false) = flat.getValue(normalize(id)).run { if (english) nameEn else name }

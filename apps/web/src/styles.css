@@ -1051,10 +1051,22 @@ code {
   justify-content: center;
   border: 0;
   height: auto;
-  min-height: 68px;
+  min-height: 72px;
 }
-.pai-motion { display: grid; place-items: center; width: 94px; height: 62px; }
-.pai-motion > :is(img, canvas) { object-fit: contain; width: 100%; height: 62px; }
+.pai-motion { --base: 62px; position: relative; display: grid; place-items: center; width: 94px; height: var(--base); margin-top: 7px; }
+.pai-motion > canvas {
+  position: absolute;
+  pointer-events: none;
+  bottom: 0;
+  left: 50%;
+  translate: -50% 0;
+  width: calc(var(--base) * 416 / 279);
+  height: calc(var(--base) * 305 / 279);
+}
+.pai-motion > canvas[data-motion="work"] {
+  width: calc(var(--base) * 352 / 236);
+  height: calc(var(--base) * 262 / 236);
+}
 .topbar-actions {
   margin-left: auto;
   display: flex;
@@ -4387,9 +4399,8 @@ button.runtime-title:hover { color:var(--text); }
 }
 
 @media (max-height: 480px) and (max-width: 767px) {
-  .chat-area > .compact-chat-heading { min-height: 48px; }
-  .pai-motion { width: 66px; height: 44px; }
-  .pai-motion > :is(img, canvas) { height: 44px; }
+  .chat-area > .compact-chat-heading { min-height: 53px; }
+  .pai-motion { --base: 44px; width: 66px; margin-top: 5px; }
   .pai-motion > .avatar { --avatar-size: 38px; }
   .chat-scroll .chat-inner:not(:has(> :is(.empty,.river-empty):only-child)) { padding-bottom: max(24px, var(--overlay-height, 0px)); }
 }

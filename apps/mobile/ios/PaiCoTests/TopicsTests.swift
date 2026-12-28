@@ -56,11 +56,11 @@ import XCTest
     func testHeaderMotion() async throws {
         let state = try await fixture()
         var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
-        XCTAssertEqual(ella.animation(for: .work), .work)
+        XCTAssertEqual(ella.animation(for: .work), .init(action: .work, rgb: 0x6068DE, ornament: 0))
         ella.avatar = "jelly:1:6068DE:1:-3300:-1600:other"
         XCTAssertNil(ella.animation(for: .work))
         ella.avatar = "mascot:panda"
-        XCTAssertEqual(ella.animation(for: .work), .customWork(rgb: 0x388DE4, ornament: 1))
+        XCTAssertEqual(ella.animation(for: .work), .init(action: .work, rgb: 0x388DE4, ornament: 1))
         ella.avatar = "mascot:ella"
         ella.kind = .member
         XCTAssertNil(ella.animation(for: .work))
@@ -125,12 +125,12 @@ import XCTest
         state.conversations[0].messages.append(ask)
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
 
-        for (motion, frames) in [(HeaderMotion.idle, 192), (.ponder, 168), (.work, 96)] {
-            let decoder = try XCTUnwrap(HeaderFrames(motion, pixelWidth: 189))
+        for (motion, frames) in [(HeaderMotion.idle, 87), (.ponder, 84), (.work, 48)] {
+            let decoder = try XCTUnwrap(HeaderFrames(.init(action: motion, rgb: 0, ornament: 0)))
             XCTAssertEqual(decoder.count, frames)
             let first = await decoder.frame(0)
             XCTAssertNotNil(first)
-            XCTAssertEqual(first?.image.width, 189)
+            XCTAssertEqual(first?.image.width, 208)
             let last = await decoder.frame(frames - 1)
             XCTAssertNotNil(last)
         }
@@ -140,20 +140,20 @@ import XCTest
         let digest = String(repeating: "a", count: 64)
         var member = Bot(avatar: "mascot:design", avatar_filename: "product-\(digest).png")
         XCTAssertEqual(member.softAvatarID, "mascot:design")
-        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xFA795E, ornament: 0))
+        XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0xFA795E, ornament: 0))
         member.avatar = nil
         XCTAssertEqual(member.softAvatarID, "mascot:product")
-        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF5B537, ornament: 0))
+        XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0xF5B537, ornament: 0))
         member.avatar_filename = "H1-\(digest).webp"
         XCTAssertEqual(member.softAvatarID, "mascot:cat")
-        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF3892E, ornament: 1))
+        XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0xF3892E, ornament: 1))
         member.avatar_filename = "../design-\(digest).png"
         XCTAssertEqual(member.softAvatarID, "mascot:cloudlet")
         XCTAssertNil(member.animation(for: .work))
         member.avatar = "mascot:H1"
-        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0xF3892E, ornament: 1))
-        XCTAssertNil(member.animation(for: .ponder))
-        XCTAssertNil(member.animation(for: .idle))
+        XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0xF3892E, ornament: 1))
+        XCTAssertNotNil(member.animation(for: .ponder))
+        XCTAssertNotNil(member.animation(for: .idle))
     }
 
     func testCustomHeaderMotion() async throws {
@@ -162,18 +162,18 @@ import XCTest
         let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
         let photo = try XCTUnwrap(photos["mascot:panda"])
         var member = Bot(id: bot, name: "Panda", avatar: photo)
-        XCTAssertNil(member.animation(for: .idle))
-        XCTAssertNil(member.animation(for: .ponder))
-        XCTAssertEqual(member.animation(for: .work), .customWork(rgb: 0x388DE4, ornament: 1))
-        for ornament in 0...8 {
-            let clip = HeaderMotion.customWork(rgb: 0x388DE4, ornament: ornament)
-            let frames = try XCTUnwrap(HeaderFrames(clip))
-            XCTAssertEqual(frames.count, 48)
-            let first = await frames.frame(0)
-            let last = await frames.frame(47)
-            XCTAssertEqual(first?.image.width, 288)
-            XCTAssertEqual(last?.image.height, 192)
-            XCTAssertEqual(last?.delay, .seconds(1.0 / 12))
+        XCTAssertNotNil(member.animation(for: .idle))
+        XCTAssertNotNil(member.animation(for: .ponder))
+        XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0x388DE4, ornament: 1))
+        for action in [HeaderMotion.idle, .ponder, .work] {
+            for ornament in 0...8 {
+                let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: 0x388DE4, ornament: ornament)))
+                let first = await frames.frame(0)
+                let last = await frames.frame(frames.count - 1)
+                XCTAssertEqual(first?.image.width, 208)
+                XCTAssertEqual(last?.image.height, action == .work ? 155 : 152)
+                if action == .idle { XCTAssertEqual(first?.delay, .milliseconds(1633)) }
+            }
         }
         member.avatar = photos[SoftAvatarCatalog.ellaID]
         XCTAssertNil(member.animation(for: .work))
@@ -213,8 +213,31 @@ import XCTest
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
     }
 
+    func testPortraitLayerOrder() async throws {
+        func image(_ action: HeaderMotion, _ rgb: Int, _ id: Int, _ index: Int) async throws -> Data {
+            let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: rgb, ornament: id)))
+            let frame = await frames.frame(index)
+            return try XCTUnwrap(frame?.image.dataProvider?.data) as Data
+        }
+        let black = try await image(.work, 0, 7, 2)
+        let orange = try await image(.work, 0xF3892E, 7, 2)
+        let rim = 4 * (81 * 208 + 118)
+        XCTAssertEqual(black[rim..<rim+4], orange[rim..<rim+4])
+        XCTAssertGreaterThan(black[rim+2], 200)
+        for (x, y) in [(58, 57), (40, 119), (92, 112)] {
+            let i = 4 * (y * 208 + x)
+            XCTAssertEqual(black[i], black[i+1])
+            XCTAssertEqual(black[i], black[i+2])
+            XCTAssertEqual(black[i+3], 255)
+        }
+        let eye = try await image(.ponder, 0, 0, 7)
+        XCTAssertGreaterThan(eye[4 * (73 * 208 + 96) + 2], 210)
+        let sail = try await image(.idle, 0, 8, 55)
+        XCTAssertGreaterThan(sail[4 * (2 * 208 + 83) + 3], 180)
+    }
+
     func testHeaderMotionNap() async throws {
-        let nap = try XCTUnwrap(HeaderFrames(.idle))
+        let nap = try XCTUnwrap(HeaderFrames(.init(action: .idle, rgb: 0x6068DE, ornament: 0)))
         var count = 0
         let interrupted = Task { await nap.play { _ in count += 1 } }
         try await Task.sleep(for: .milliseconds(350))

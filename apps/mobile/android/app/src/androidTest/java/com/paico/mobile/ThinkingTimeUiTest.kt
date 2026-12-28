@@ -1,7 +1,11 @@
 package com.paico.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -86,6 +90,64 @@ class ThinkingTimeUiTest {
         compose.onNodeWithTag("chat-latest").assertDoesNotExist()
         assertEquals(listOf("message_limit=48&message_id=target", "message_limit=48&before_cursor=p4",
             "message_limit=48&after_cursor=p6"), pages)
+    }
+
+    @Test fun portraitSamples() {
+        val assets = compose.activity.assets
+        fun open(motion: PaiMotion, color: Int, id: Int): PaiFrames {
+            fun pack(name: String) = assets.open("motion/$name.pma").use { it.readBytes() }
+            return PaiFrames(pack(motion.name.lowercase()), PaiAppearance(color, id),
+                if (id == 0) null else pack("ornament-$id"))
+        }
+        // Measure one live clip at a time, before holding any contact-sheet images.
+        for (motion in PaiMotion.entries) {
+            val before = android.os.Debug.getPss()
+            val start = System.nanoTime()
+            open(motion, 0, 1).use { frames ->
+                val loaded = System.nanoTime()
+                val samples = LongArray(frames.count) { i ->
+                    val now = System.nanoTime()
+                    frames.frame(i)
+                    PaiPortrait(frames, motion)
+                    (System.nanoTime() - now) / 1000
+                }
+                val first = samples.first()
+                samples.sort()
+                android.util.Log.i("PaiFrames", "$motion frames=${samples.size} loadUs=${(loaded-start)/1000} firstUs=$first " +
+                    "p50Us=${samples[samples.size/2]} p95Us=${samples[samples.size*95/100]} maxUs=${samples.last()} " +
+                    "pssKiB=$before..${android.os.Debug.getPss()}")
+            }
+        }
+        var rows by mutableStateOf<List<List<PaiPortrait>>>(emptyList())
+        var dark by mutableStateOf(false)
+        compose.setContent {
+            LinearTheme(dark) {
+                Column(Modifier.fillMaxSize().background(linear.canvas).statusBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    for (items in rows) Row {
+                        for (image in items) Box(Modifier.size(84.dp, 63.dp), contentAlignment = Alignment.BottomCenter) {
+                            image.Draw()
+                        }
+                    }
+                }
+            }
+        }
+        // Real display sizes. Rows are body colours and columns are none, headset, glasses, boat.
+        for ((motion, index) in listOf(PaiMotion.Ponder to 7, PaiMotion.Work to 2, PaiMotion.Nap to 55)) {
+            val samples = listOf(0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0).map { color ->
+                listOf(0, 1, 7, 8).map { id ->
+                    open(motion, color, id).use {
+                        it.frame(index)
+                        PaiPortrait(it, motion)
+                    }
+                }
+            }
+            for (night in listOf(false, true)) {
+                compose.runOnIdle { rows = samples; dark = night }
+                compose.waitForIdle()
+                captureUxScreenshot("samples-${if (night) "dark" else "light"}-${motion.name.lowercase()}")
+            }
+        }
     }
 
     @Test fun headerMotion() {
@@ -231,12 +293,11 @@ class ThinkingTimeUiTest {
         compose.waitUntil(10_000) { !captureBlack && black.startsWith("jelly:1:000000:7:") }
         for (id in listOf("ella", "visual-orange", "panda", "lion", "rabbit", "black")) {
             fun capture(clip: String) {
-                if (clip == "work" || id == "ella" && (clip == "ponder" || clip == "nap")) {
+                if (clip in listOf("work", "ponder", "nap")) {
                     val tag = "pai-motion-" + clip.replaceFirstChar { it.uppercase() }
                     compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithTag(tag).assertIsDisplayed()
-                    // AnimatedImageDrawable uses the real clock, including nap's initial hold.
-                    if (clip == "nap") android.os.SystemClock.sleep(3_500) else compose.mainClock.advanceTimeBy(1_300)
+                    compose.mainClock.advanceTimeBy(if (clip == "nap") 3_500 else 1_300)
                 } else {
                     for (name in PaiMotion.entries) compose.onNodeWithTag("pai-motion-$name").assertDoesNotExist()
                 }
@@ -261,10 +322,8 @@ class ThinkingTimeUiTest {
             capture("dispatched")
             scrollToFade()
             capture("scroll")
-            if (id == "ella") {
-                compose.mainClock.advanceTimeBy(60_100)
-                capture("nap")
-            }
+            compose.mainClock.advanceTimeBy(60_100)
+            capture("nap")
         }
     }
 

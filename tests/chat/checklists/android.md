@@ -86,7 +86,7 @@
 - [自动] `PaiMotionTest` 和 `JellyPhotoTest` 核对跨话题的协作、工具步骤和后台轮次优先于首字前思考，单独设备派发、运行和待批均保持空闲。已结束的消息流移除后，过期摘要不能重启思考。未载入的协作按两端派派与回执要求判断，已知会话冲突时不跨账号或派派。切换照片、旧预设与自定义体色时，伞盖和触手沿用同一着色规则。
 - [实拍复核] `TopicsUiTest#navigation` 逐图检查上方派派和下方标签居中，单主会话隐藏标签、长按关闭及草稿复原。正文、用户气泡与输入框两缘齐平，底部渐隐，不留重复署名空位，浅深色均无彩色聚焦光圈。
 - [人工必核] 空闲一分钟后仅播放一轮打盹，工作即时打断。切话题不从头播放，系统减少动画、退后台、离线时回到真实静态头像，回前台按最新状态展示。
-- [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 核对首字与设备派发后停止思考，原版播放三态，其他颜色和饰品只在真实工作时播放同色图集。深浅主题下检查滚动列表的上下缘。
+- [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 核对首字与设备派发后停止思考，各配色与饰品均播放三态，黑色触手无偏色，惊醒时帆尖完整。`ThinkingTimeUiTest#portraitSamples` 记录同帧六色四款组合、解码耗时与进程内存。深浅主题下检查滚动列表的上下缘。
 
 - [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦仅加深细边，框外不投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 

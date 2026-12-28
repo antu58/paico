@@ -63,11 +63,11 @@ final class SoftAvatarCatalog {
         preset(id, filename: filename)?.canonicalID ?? (ella ? Self.ellaID : Self.defaultID)
     }
 
-    func animation(for bot: Bot, activity: HeaderMotion) -> HeaderMotion? {
-        guard let item = preset(bot.avatar, filename: bot.avatar_filename) else { return nil }
-        if item.canonicalID == Self.ellaID { return bot.protected ? activity : nil }
-        guard activity == .work, let rgb = Int(item.color.dropFirst(), radix: 16) else { return nil }
-        return .customWork(rgb: rgb, ornament: item.ornament)
+    func animation(for bot: Bot, activity: HeaderMotion) -> PortraitMotion? {
+        guard let item = preset(bot.avatar, filename: bot.avatar_filename),
+              item.canonicalID != Self.ellaID || bot.protected,
+              let rgb = Int(item.color.dropFirst(), radix: 16) else { return nil }
+        return .init(action: activity, rgb: rgb, ornament: item.ornament)
     }
 
     func name(_ id: String, chinese: Bool = true) -> String {
@@ -158,28 +158,13 @@ enum JellyPhoto {
 }
 
 extension Bot {
-    func animation(for activity: HeaderMotion) -> HeaderMotion? {
+    func animation(for activity: HeaderMotion) -> PortraitMotion? {
         guard let avatar, JellyPhoto.image(avatar, ella: protected) != nil else {
             return SoftAvatarCatalog.shared.animation(for: self, activity: activity)
         }
-        if avatar.hasPrefix("jelly:1:6068DE:0:-3300:-1600:") { return activity }
-        guard activity == .work else { return nil }
         let fields = avatar.split(separator: ":", maxSplits: 4)
         guard let rgb = Int(fields[2], radix: 16), let ornament = Int(fields[3]) else { return nil }
-        return .customWork(rgb: rgb, ornament: ornament)
-    }
-}
-
-enum HeaderMotion: Hashable {
-    case idle, ponder, work, customWork(rgb: Int, ornament: Int)
-
-    var resource: String {
-        switch self {
-        case .idle: "nap"
-        case .ponder: "ponder"
-        case .work: "work"
-        case .customWork(_, let ornament): "work-\(ornament)"
-        }
+        return .init(action: activity, rgb: rgb, ornament: ornament)
     }
 }
 
@@ -221,94 +206,5 @@ extension AppState {
             thinking = true
         }
         return thinking ? .ponder : .idle
-    }
-}
-
-// The decoder belongs to one visible clip. Cache thumbnails, not hundreds of full RGBA frames.
-actor HeaderFrames {
-    struct Frame {
-        let image: CGImage
-        let delay: Duration
-    }
-    nonisolated let count: Int
-    private let pixelWidth: Int
-    private let source: CGImageSource
-    private let motion: HeaderMotion
-    private var frames: [Int: Frame] = [:]
-    private var sheet: CGImage?
-
-    init?(_ motion: HeaderMotion, pixelWidth: Int = 144) {
-        self.pixelWidth = pixelWidth
-        guard let url = Bundle.main.url(forResource: motion.resource, withExtension: "webp", subdirectory: "motion"),
-              let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        self.motion = motion
-        self.source = source
-        if case .customWork = motion {
-            guard CGImageSourceGetCount(source) == 1 else { return nil }
-            count = 48
-        } else {
-            count = CGImageSourceGetCount(source)
-            guard count > 1 else { return nil }
-        }
-    }
-
-    // Tint one lossless sheet off the main thread. G shades both bell and tentacles. B is the highlight.
-    // CGContext premultiplies both channels by alpha, so the result must be capped at alpha too.
-    private func tint(_ rgb: Int) -> CGImage? {
-        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == 288 * 8, image.height == 192 * 6,
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                      bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let color = [rgb >> 16, rgb >> 8 & 255, rgb & 255]
-        for y in 0..<image.height {
-            if Task.isCancelled { return nil }
-            let row = bytes.advanced(by: y * context.bytesPerRow)
-            for i in stride(from: 0, to: context.bytesPerRow, by: 4) where row[i] == 0 && row[i + 3] != 0 {
-                let shade = Int(row[i + 1]), highlight = Int(row[i + 2]), alpha = Int(row[i + 3])
-                for c in 0..<3 {
-                    row[i+c] = UInt8(min(alpha, (color[c] * shade + 64) / 128 + highlight))
-                }
-            }
-        }
-        return context.makeImage()
-    }
-
-    func frame(_ index: Int) -> Frame? {
-        guard (0..<count).contains(index) else { return nil }
-        if let cached = frames[index] { return cached }
-        if case .customWork(let rgb, _) = motion {
-            if sheet == nil { sheet = tint(rgb) }
-            let rect = CGRect(x: index % 8 * 288, y: index / 8 * 192, width: 288, height: 192)
-            guard let image = sheet?.cropping(to: rect) else { return nil }
-            let frame = Frame(image: image, delay: .seconds(1.0 / 12))
-            frames[index] = frame
-            return frame
-        }
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixelWidth,
-            kCGImageSourceShouldCacheImmediately: true
-        ] as CFDictionary) else { return nil }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-        let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
-        let delay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double ?? 1 / 24
-        let result = Frame(image: image, delay: .seconds(max(0.03, delay)))
-        if motion != .idle { frames[index] = result }
-        return result
-    }
-
-    func play(_ show: @MainActor (CGImage) -> Void) async {
-        var deadline = ContinuousClock.now
-        repeat {
-            for index in 0..<count {
-                guard !Task.isCancelled, let next = frame(index) else { return }
-                await show(next.image)
-                // Include decoding in the frame budget without replaying a backlog after a stall.
-                deadline = max(.now, deadline + next.delay)
-                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            }
-        } while motion != .idle
     }
 }

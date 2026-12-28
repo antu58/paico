@@ -83,8 +83,8 @@ describe("local avatar catalogue", () => {
     const photos = JSON.parse(readFileSync(new URL("../../../../server/assets/default-photos.json", import.meta.url), "utf8"));
     const avatar = photos["mascot:panda"];
     expect(paiPortrait({...old, avatar})).toMatchObject({photo:jellyImage(avatar), editor:avatar, id:"mascot:panda", color:avatar.split(":")[2], ornament:"1", animate:true});
-    expect(paiPortrait({...old, avatar:"mascot:ella", kind:"secretary"}).original).toBe(true);
-    expect(paiPortrait({avatar:"mascot:ella", kind:"member"})).toMatchObject({original:false, animate:false});
+    expect(paiPortrait({...old, avatar:"mascot:ella", kind:"secretary"}).animate).toBe(true);
+    expect(paiPortrait({avatar:"mascot:ella", kind:"member"})).toMatchObject({animate:false});
     for (const avatar of ["", "mascot:unknown", "jelly:1:6068DE:1:-3300:-1600:"]) {
       expect(paiPortrait({avatar, avatar_filename:"../" + old.avatar_filename})).toMatchObject({id:"mascot:cloudlet", animate:false});
       expect(paiPortrait({avatar, kind:"secretary"})).toMatchObject({id:"mascot:ella", animate:false});

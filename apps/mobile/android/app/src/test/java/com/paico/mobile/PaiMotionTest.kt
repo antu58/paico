@@ -135,20 +135,50 @@ class PaiMotionTest {
         assertNull(motion(idle, Workspace(schedules = listOf(schedule.copy(executor_bot_id = "peer")))))
     }
 
-    @Test fun recolorOnlyBodyKeepingAlphaAndHighlights() {
-        val rgb = 0x388DE4
-        assertEquals(0x7F388DE4, workPixel(0x7F008000, rgb))
-        assertEquals(0x7F1D4873, workPixel(0x7F004001, rgb))
-        assertEquals(0x7FFFFFFF, workPixel(0x7F00FFFF, rgb))
-        assertEquals(0x100000, workPixel(0x100000, rgb))
-        assertEquals(0x7F108000, workPixel(0x7F108000, rgb))
-        assertEquals(0x008000, workPixel(0x008000, rgb))
+    @Test fun allLooksShareThreeClipsAndEightIndependentBanks() {
+        val files = java.io.File("../../../../packages/jelly-avatar/motion").listFiles()!!.toList()
+        val names = listOf("ponder", "work", "nap") + (1..8).map { "ornament-$it" }
+        assertEquals(names.map { "$it.pma" }.toSet(), files.map { it.name }.toSet())
+        assertTrue(files.sumOf { it.length() } < 6_000_000)
     }
 
-    @Test fun legacyPresetsUseTheirOwnWorkPortrait() {
+    @Test fun layeredFramesKeepEyeHighlightsAndScreenOrder() {
+        fun pack(name: String) = java.io.File("../../../../packages/jelly-avatar/motion/$name.pma").readBytes()
+        for ((name, ms) in mapOf("ponder" to 7000, "work" to 4000, "nap" to 8000)) {
+            val body = pack(name)
+            PaiFrames(body, PaiAppearance(0, 0)).use { frames ->
+                assertEquals(ms, (0 until frames.count).sumOf { frames.frame(it) })
+                if (name == "ponder") {
+                    frames.frame(7)
+                    assertTrue((frames.pixels[73*frames.width+96] and 255) > 210)
+                }
+            }
+            for (id in 1..8) PaiFrames(body, PaiAppearance(0x117799, id), pack("ornament-$id")).use { frames ->
+                frames.frame(0)
+                frames.frame(frames.count-1)
+                if (name == "nap" && id == 8) {
+                    frames.frame(55) // Original frame 137, sail at the top of the bleed.
+                    assertTrue((frames.pixels[2*frames.width+83] ushr 24) > 180)
+                }
+            }
+        }
+        fun rim(color: Int) = PaiFrames(pack("work"), PaiAppearance(color, 7), pack("ornament-7")).use { frames ->
+            frames.frame(2)
+            if (color == 0) for ((x,y) in listOf(58 to 57, 40 to 119, 92 to 112)) {
+                val p = frames.pixels[y*frames.width+x]
+                assertEquals(255, p ushr 24)
+                assertEquals((p and 255)*0x10101, p and 0xffffff)
+            }
+            frames.pixels[81*frames.width+118]
+        }
+        assertEquals(rim(0), rim(0xF3892E))
+        assertTrue((rim(0) and 255) > 200)
+    }
+
+    @Test fun legacyPresetsUseTheirOwnPortrait() {
         val ella = Bot("pai", "Ella", kind = "secretary", avatar = "mascot:ella")
         val catalog = SoftAvatarCatalog.preview()
-        assertTrue(catalog.appearance(ella)!!.original)
+        assertEquals(PaiAppearance(0x6068DE, 0), catalog.appearance(ella))
         for (id in listOf("mascot:product", "mascot:design", "mascot:H1", "mascot:scallop")) {
             assertNotNull(id, catalog.appearance(ella.copy(kind = "member", avatar = id)))
         }
@@ -158,11 +188,11 @@ class PaiMotionTest {
         val digest = "a".repeat(64)
         val member = Bot("pai", "Pai", avatar_filename = "product-$digest.png")
         assertEquals("mascot:product", catalog.normalize(member))
-        assertEquals(WorkAppearance(0xF5B537, 0), catalog.appearance(member))
-        assertEquals(WorkAppearance(0xFA795E, 0), catalog.appearance(member.copy(avatar = "mascot:design")))
+        assertEquals(PaiAppearance(0xF5B537, 0), catalog.appearance(member))
+        assertEquals(PaiAppearance(0xFA795E, 0), catalog.appearance(member.copy(avatar = "mascot:design")))
         val headphones = member.copy(avatar_filename = "H1-$digest.webp")
         assertEquals("mascot:cat", catalog.normalize(headphones))
-        assertEquals(WorkAppearance(0xF3892E, 1), catalog.appearance(headphones))
+        assertEquals(PaiAppearance(0xF3892E, 1), catalog.appearance(headphones))
         assertEquals(catalog.appearance(headphones), catalog.appearance(member.copy(avatar = "mascot:H1")))
         val invalid = member.copy(avatar_filename = "../design-$digest.png")
         assertEquals("mascot:cloudlet", catalog.normalize(invalid))

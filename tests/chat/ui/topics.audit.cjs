@@ -222,31 +222,29 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         await photo.evaluate(img=>img.decode());
       };
       for(const id of ["ella","visual-orange","panda","lion","rabbit","black"]) {
-        const original=id==="ella";
         bots[0].avatar=photos["mascot:"+id];
         workers.length=0;
         delete main.runtime_activity;
         topics[0].runtime_activity={...runtime,active_turn:true};
         await reconnect();
-        if(original)await loc('.pai-motion img[data-motion="ponder"]').waitFor();
-        else await still();
+        await loc('.pai-motion canvas[data-motion="ponder"]').waitFor();
         await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
         await shot(id+"-ponder");
         topics[0].runtime_activity={...runtime,active_collaborations:1};
         await reconnect();
         await loc('.pai-motion [data-motion="work"]').waitFor();
-        if(!original) {
+        {
           const first=await motion.evaluate(c=>c.toDataURL());
-          await page.clock.fastForward(1040);
+          await page.clock.runFor(1040);
           assert.notEqual(await motion.evaluate(c=>c.toDataURL()),first);
           await motion.evaluate((canvas,hex)=>{
             const rgb=[0,2,4].map(k=>parseInt(hex.slice(k,k+2),16));
-            const data=canvas.getContext("2d").getImageData(0,0,288,192).data;
+            const data=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
             // Opaque samples on the bell, short tentacle and reaching arm, clear of the computer.
-            for(const [x0,x1,y0,y1] of [[74,99,101,112],[40,91,136,172],[100,155,136,178]]){
+            for(const [x0,x1,y0,y1] of [[38,55,91,99],[32,51,115,130],[67,92,118,126]]){
               let seen=0;
               for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-                const at=(288*y+x)*4;
+                const at=(canvas.width*y+x)*4;
                 if(data[at+3]!==255)continue;
                 seen++;
                 for(let k=0;k<3;k++){
@@ -273,14 +271,22 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         assert(await scroll.evaluate(el=>el.scrollTop>0 && el.scrollTop+el.clientHeight<el.scrollHeight &&
           getComputedStyle(el).maskImage.includes("linear-gradient")));
         await shot(id+"-scroll");
+        await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+500)));
         await page.clock.fastForward(60_100);
-        if(original){
-          await loc('.pai-motion img[data-motion="nap"]').waitFor();
-          // WebP playback uses real time. Skip the 1.6-second opening hold for this still.
-          await page.waitForTimeout(3600);
-          await shot(id+"-nap");
-          await page.clock.fastForward(8100);
-        }
+        await loc('.pai-motion canvas[data-motion="nap"]').waitFor();
+        // 1.6 s opening hold plus frame 137 at 30 fps, the sail's highest point.
+        await page.clock.runFor(6180);
+        assert(await motion.evaluate(canvas=>{
+          const r=canvas.getBoundingClientRect(), base=canvas.parentElement.getBoundingClientRect();
+          return r.top>=0 && r.top<base.top && Math.abs(r.bottom-base.bottom)<0.1;
+        }));
+        if(id==="lion") assert(await motion.evaluate(canvas=>{
+          const top=canvas.getContext("2d").getImageData(0,0,canvas.width,4).data;
+          return top.some((value,i)=>i%4===3 && value>160);
+        }));
+        await shot(id+"-nap");
+        await page.clock.runFor(1850);
+        await page.clock.resume();
         await still();
       }
       assert.deepEqual(unexpected,[]);

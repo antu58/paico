@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import nap from "../../../../packages/jelly-avatar/motion/nap.webp";
-import ponder from "../../../../packages/jelly-avatar/motion/ponder.webp";
-import work from "../../../../packages/jelly-avatar/motion/work.webp";
+import { PaiFrames } from "./paiFrames";
 import { paiPortrait } from "../api/avatars";
 import type { Bot, Session, Workspace } from "../api/models";
 import { persistedTurn, visibleChat, type LiveChats } from "../api/chatStreams";
 import { Avatar } from "./ui";
 
-const clips = {nap, ponder, work};
-type Clip = keyof typeof clips;
+type Clip = "nap" | "ponder" | "work";
 
 function activity(sessions: Session[], state: Workspace, bot: string, streams?: LiveChats) {
   const owner = state.account?.user_id;
@@ -43,48 +40,63 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
   return thinking ? "ponder" : undefined;
 }
 
-// The atlas reserves red=0 for the tintable bell and tentacles. Eyes, computer and
-// accessories are pre-rendered in the same scene and keep their own RGB.
-function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament: string}) {
+async function load(name: string, signal: AbortSignal) {
+  const url = new URL(`../../../../packages/jelly-avatar/motion/${name}.pma`,import.meta.url);
+  const response = await fetch(url,{signal});
+  if (!response.ok) throw Error("Missing portrait");
+  return response.arrayBuffer();
+}
+
+function AnimatedPortrait({bot,clip,color,ornament,finish}: {
+  bot: Bot; clip: Clip; color: string; ornament: string; finish: (value: false)=>void;
+}) {
   const target = useRef<HTMLCanvasElement>(null);
   const [ready,setReady] = useState(false);
   useEffect(()=>{
-    const image = new Image();
+    const cancel = new AbortController();
+    const {signal} = cancel;
     let timer: number | undefined;
-    image.onload = () => {
+    const stop = () => {
+      if (signal.aborted) return;
+      setReady(false);
+      finish(false);
+    };
+    Promise.all([load(clip,signal),ornament==="0" ? undefined : load("ornament-"+ornament,signal)]).then(([body,patch])=>{
       const canvas = target.current;
-      if (!canvas || image.naturalWidth !== canvas.width*8 || image.naturalHeight !== canvas.height*6) return;
-      const output = canvas.getContext("2d", {willReadFrequently:true});
-      if (!output) return;
-      const {width, height} = canvas;
-      const rgb = [0,2,4].map(i=>parseInt(color.slice(i,i+2),16));
-      const start = performance.now();
-      // Tint only the visible frame. A full second decoded atlas costs 10 MiB.
+      if (!canvas || signal.aborted) return;
+      const frames = new PaiFrames(body,color,ornament,patch);
+      const output = canvas.getContext("2d");
+      if (!output) return stop();
+      canvas.width = frames.width;
+      canvas.height = frames.height;
+      const pixels = output.createImageData(frames.width,frames.height);
+      let index = 0, deadline = 0;
       const draw = () => {
-        const elapsed = performance.now()-start;
-        const index = Math.floor(elapsed*12/1000);
-        const frame = index%48;
-        output.clearRect(0,0,width,height);
-        output.drawImage(image,frame%8*width,Math.floor(frame/8)*height,width,height,0,0,width,height);
-        const pixels = output.getImageData(0,0,width,height);
-        const data = pixels.data;
-        for (let i=0;i<data.length;i+=4) {
-          if (!data[i+3] || data[i]) continue;
-          const light = data[i+1]/128, shine = data[i+2];
-          for (let k=0;k<3;k++) data[i+k] = Math.round(rgb[k]*light+shine);
+        if (signal.aborted) return;
+        if (index === frames.count) {
+          if (clip==="nap") return stop();
+          index = 0;
         }
-        output.putImageData(pixels,0,0);
-        timer = window.setTimeout(draw,Math.ceil((index+1)*1000/12-(performance.now()-start)));
+        try {
+          const delay = frames.frame(index++,pixels.data);
+          output.putImageData(pixels,0,0);
+          if (!deadline) {
+            setReady(true);
+            deadline = performance.now();
+          }
+          const now = performance.now();
+          deadline = Math.max(now,deadline+delay);
+          timer = window.setTimeout(draw,Math.ceil(deadline-now));
+        } catch { stop(); }
       };
       draw();
-      setReady(true);
-    };
-    image.src = new URL(`../../../../packages/jelly-avatar/motion/work-${ornament}.webp`,import.meta.url).href;
-    return ()=>{image.onload=null;window.clearTimeout(timer);};
-  },[color,ornament]);
+    }).catch(stop);
+    return ()=>{cancel.abort();window.clearTimeout(timer);};
+  },[clip,color,ornament,finish]);
+
   return <>
     {!ready && <Avatar bot={bot} size={54}/>}
-    <canvas ref={target} hidden={!ready} width={288} height={192} data-motion="work" aria-hidden="true"/>
+    <canvas ref={target} hidden={!ready} data-motion={clip} aria-hidden="true"/>
   </>;
 }
 
@@ -94,11 +106,10 @@ export function PaiMotion({bot, state, sessions, streams, offline}: {
   const host = useRef<HTMLSpanElement>(null);
   const [visible,setVisible] = useState(false);
   const [sleeping,setSleeping] = useState(false);
-  const [loaded,setLoaded] = useState<Clip>();
-  const {original,animate,color,ornament} = useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
+  const {animate,color,ornament} = useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
   const eligible = animate && !offline && navigator.hardwareConcurrency > 2;
   const busy = eligible && visible && activity(sessions,state,bot.bot_id,streams);
-  const clip = original && eligible && visible && (busy || (sleeping && "nap"));
+  const clip = eligible && visible && (busy || (sleeping && "nap"));
 
   useEffect(()=>{
     if (!eligible) return;
@@ -124,19 +135,14 @@ export function PaiMotion({bot, state, sessions, streams, offline}: {
   },[eligible]);
 
   useEffect(()=>{
-    if (!original || !visible || !eligible || busy) {setSleeping(false);return;}
-    // Count one full cycle from the first decoded frame, even on a cold cache.
-    if (sleeping && loaded !== "nap") return;
-    if (!sleeping && loaded) {setLoaded(undefined);return;}
-    const timer = setTimeout(()=>setSleeping(!sleeping),sleeping ? 8000 : 60000);
+    if (!visible || !eligible || busy) {setSleeping(false);return;}
+    if (sleeping) return;
+    const timer = setTimeout(()=>setSleeping(true),60000);
     return ()=>clearTimeout(timer);
-  },[original,visible,eligible,busy,sleeping,loaded]);
+  },[visible,eligible,busy,sleeping,color,ornament]);
 
   return <span className="pai-motion" ref={host}>
-    {!original && visible && busy === "work"
-      ? <WorkPortrait key={color+ornament} bot={bot} color={color} ornament={ornament}/>
-      : (!clip || loaded !== clip) && <Avatar bot={bot} size={54}/>}
-    {clip && <img key={clip} alt="" draggable={false} data-motion={clip} src={clips[clip]}
-      hidden={loaded !== clip} onLoad={()=>setLoaded(clip)} onError={()=>{setLoaded(undefined);setSleeping(false);}}/>}
+    {clip ? <AnimatedPortrait key={clip+color+ornament} bot={bot} clip={clip}
+      color={color} ornament={ornament} finish={setSleeping}/> : <Avatar bot={bot} size={54}/>}
   </span>;
 }
