@@ -18,6 +18,76 @@ struct MainSessionLoader: View {
     }
 }
 
+private struct ToolStepRow: View, Equatable {
+    let steps: [ToolStep]
+    let active, chinese: Bool
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.active == rhs.active && lhs.chinese == rhs.chinese && lhs.steps == rhs.steps
+    }
+
+    private var running: Bool { active && steps.last?.status == .running }
+
+    private func title(_ step: ToolStep) -> String {
+        let action = chinese ? step.label : step.label_en
+        let state: String
+        switch step.status {
+        case .running where active: return chinese ? "正在\(action)…" : "\(action)…"
+        case .succeeded: state = chinese ? "已完成" : "Completed"
+        case .failed: state = chinese ? "失败" : "Failed"
+        case .canceled, .running: state = chinese ? "已取消" : "Canceled"
+        }
+        return state + " · " + action
+    }
+
+    private var summary: String {
+        guard let last = steps.last else { return "" }
+        if running || steps.count == 1 { return title(last) }
+        if steps.allSatisfy({ $0.status == .succeeded }) {
+            return chinese ? "已完成 \(steps.count) 步" : "\(steps.count) steps completed"
+        }
+        return chinese ? "共 \(steps.count) 步 · 部分未完成" : "\(steps.count) steps · Some incomplete"
+    }
+
+    private var heading: some View {
+        HStack(spacing: 6) {
+            if running {
+                Image(systemName: "circle.fill").font(.system(size: 6))
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    .accessibilityHidden(true)
+            }
+            Text(summary).lineLimit(1)
+            if steps.count > 1 {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption2).accessibilityHidden(true)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if steps.count > 1 {
+                Button { expanded.toggle() } label: {
+                    heading.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityValue(expanded ? (chinese ? "已展开" : "Expanded") : (chinese ? "已收起" : "Collapsed"))
+                .buttonStyle(.plain)
+                .padding(.top, -10)
+                .padding(.bottom, expanded ? 0 : -10)
+                if expanded {
+                    ForEach(steps) { step in Text(title(step)).padding(.leading, 12) }
+                }
+            } else {
+                heading.frame(minHeight: 24)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(SkiffTheme.muted)
+    }
+}
+
 private struct SystemNoticePill: View {
     let update: MemoryUpdate?
     let chinese: Bool
@@ -404,7 +474,7 @@ struct BotChat: View {
             }
             Group {
                 if let current {
-                    if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
+                    if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice || $0.tool_steps != nil }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
                         RiverEmptyState(scene: .call, title: p.text("开始一段新对话", "Start a conversation"))
@@ -818,6 +888,7 @@ struct BotChat: View {
         let outbox = session.window == nil ? state.outbox(for: session) : []
         let workers = session.window == nil ? runningWork.workers : []
         let waiting = live == nil ? state.liveChatStreams.waitingRow(in: session) : nil
+        let turn = state.activeReply(in: session)
         let queued = Set(session.waitingQueue.map(\.id))
         let local = outbox.filter { $0.failed || !$0.explicitQueue }
         let reserved = Set(local.filter { $0.canvas != nil }.map(\.id))
@@ -839,7 +910,11 @@ struct BotChat: View {
             standalone.contains { "run-" + $0.id == jump?.messageID })
         let spacing: CGFloat = 18
         @ViewBuilder func row(_ message: ChatMessage, proxy: ScrollViewProxy) -> some View {
-            if message.isSystemNotice {
+            if let steps = message.tool_steps {
+                ToolStepRow(steps: steps, active: message.activity_turn_id == turn, chinese: p.chinese)
+                    .equatable()
+                    .id(message.id)
+            } else if message.isSystemNotice {
                 SystemNoticePill(update: message.memory_update, chinese: p.chinese)
                     .id(message.id)
             } else if message.system {

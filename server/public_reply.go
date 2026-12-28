@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -43,22 +44,28 @@ func (s *liveChatStream) hasPrefix() bool {
 	return len(s.current) > 0
 }
 
+// Public transitions may be prose or links, never raw objects or local paths.
+var privateStep = regexp.MustCompile(`(?i)\{\s*"|(?:^|[^:/a-z0-9])(?:[a-z]:[\\/]|/[\w.-]+/)`)
+
 // Partial frames are ephemeral. Only the active host can publish and only a
 // complete replacement can recover from a missing delta. Reject unknown
 // fields before accepting the sequence number, including hidden tool output.
 func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage) {
 	c := x.call
 	stream := a.chatStreams.get(c.Actor.UserID, c.Session, c.Turn)
-	if stream == nil {
-		return
-	}
-	var v struct {
-		protocol.TurnStreamPayload
-		Args json.RawMessage `json:"args"` // legacy steps may carry private args
-	}
+	var v protocol.TurnStreamPayload
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&v) != nil || v.Seq <= x.seq || (v.Delta == nil) == (v.Text == nil) {
+	if decoder.Decode(&v) != nil || v.Seq <= x.seq {
+		return
+	}
+	if v.Tool != "" || v.Status != "" {
+		if v.Text == nil && v.Delta == nil && x.card == nil && (stream != nil || v.Status != "running") {
+			a.toolActivity(ctx, x, v)
+		}
+		return
+	}
+	if stream == nil || (v.Delta == nil) == (v.Text == nil) {
 		return
 	}
 	if v.Delta != nil && (x.gap || v.Seq != x.seq+1) {
@@ -67,7 +74,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 	}
 	if v.StepID != "" {
 		if _, err := hex.DecodeString(v.StepID); err != nil || len(v.StepID) != 64 || v.Text == nil || len(*v.Text) >= 128<<10 ||
-			strings.TrimSpace(*v.Text) == "" || strings.ContainsRune(*v.Text, 0) || x.card != nil || len(x.receipts) > 0 {
+			strings.TrimSpace(*v.Text) == "" || strings.ContainsRune(*v.Text, 0) || privateEnvelope(*v.Text) || privateStep.MatchString(*v.Text) || x.card != nil || len(x.receipts) > 0 {
 			return
 		}
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -75,7 +82,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 			if !x.publicSource(ctx, t) || exists(ctx, t, deviceHandoff, c.Session, c.Turn) {
 				return
 			}
-			body := a.searchRedact(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))
+			body := a.searchRedact(redactContextPaths(a.receiptSafeText(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))))
 			mid := digest("step:" + c.Session + ":" + c.Turn + ":" + v.StepID)[:32]
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
                 VALUES($1,$2,'assistant',$3,jsonb_build_object('activity_turn_id',$4::text,'step_source',$5::text,'thinking_ms',$6::bigint),clock_timestamp())
@@ -87,7 +94,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 		})
 		return
 	}
-	if v.Args != nil || !x.publicSource(ctx, a.db) {
+	if !x.publicSource(ctx, a.db) {
 		return
 	}
 	var body string

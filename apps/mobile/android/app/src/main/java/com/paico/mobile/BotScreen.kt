@@ -731,6 +731,10 @@ private fun Chat(
                                 TopicMessageCard(model, conversation, card)
                                 return@Box
                             }
+                            if (message.toolSteps != null) {
+                                ToolStepRow(message.toolSteps, message.activityTurnId == conversation.activeTurnId, model.display.english())
+                                return@Box
+                            }
                             if (message.hasSystemPill) {
                                 SystemMessagePill(message, model.display.english())
                                 return@Box

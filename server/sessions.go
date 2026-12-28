@@ -28,7 +28,7 @@ const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_ma
 const chatSessionFrom = eventbus.SessionFromSQL
 const chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
 
-const publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
+var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
     (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND c.target_session_id=m.session_id)) LIMIT 1) card) AS task_card,
@@ -39,6 +39,10 @@ const publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.conte
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
     m.queue_input->'canvas_ack' AS canvas_ack,
     m.queue_input->>'client_message_id' AS client_message_id,coalesce(m.reply_to_message_id,m.queue_input->>'failed_source') AS reply_to_message_id,m.queue_input->>'activity_turn_id' AS activity_turn_id,m.queue_input->'retryable' AS retryable,m.interrupted,m.engine_switch,CASE WHEN m.role='system' THEN m.queue_input->'memory_update' END AS memory_update,
+    CASE WHEN m.role='system' AND m.queue_input ? 'tool_steps' THEN
+        CASE WHEN m.queue_input#>>'{tool_steps,-1,status}'='running' AND NOT EXISTS(SELECT FROM bot_sessions live
+          WHERE live.id=m.session_id AND live.active_turn_id=m.queue_input->>'activity_turn_id')
+          THEN jsonb_set(m.queue_input->'tool_steps','{-1,status}','"canceled"') ELSE m.queue_input->'tool_steps' END END AS tool_steps,
     CASE WHEN m.role='system' THEN m.queue_input->'context_compaction' END AS context_compaction,m.queue_input->'source' AS source,
     COALESCE(m.queue_input->'local_files','[]'::jsonb) AS local_files`
 

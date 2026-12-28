@@ -765,6 +765,55 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
     }
 
+    @MainActor func testToolStepsLight() { checkToolSteps("light") }
+    @MainActor func testToolStepsDark() { checkToolSteps("dark") }
+
+    @MainActor private func checkToolSteps(_ theme: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        app.launchArguments = ["--preview", "--ui-testing-fresh", phone ? "--preview-zh" : "--preview-en", "--preview-" + theme]
+        app.launchEnvironment["PREVIEW_CHAT_MESSAGES"] = """
+        [
+          {"id":"owner","role":"user","position":1,"content":"\(phone ? "按上次的约定检查项目。" : "Check the project as agreed.")"},
+          {"id":"body","role":"assistant","position":2,"content":"\(phone ? "我先核对上次的约定。" : "I'll check what we agreed.")","activity_turn_id":"turn"},
+          {"id":"tools","role":"system","position":3,"session_id":"preview-main-preview-bot","created_at":"2026-12-25T03:00:00Z",
+           "status":"sent","content":"","activity_turn_id":"turn","tool_steps":[
+             {"id":"one","label":"搜索记忆","label_en":"Searching memory","status":"succeeded","args":"hidden"},
+             {"id":"two","label":"读取技能","label_en":"Reading a skill","status":"succeeded"},
+             {"id":"three","label":"查看设备","label_en":"Checking devices","status":"succeeded"}]},
+          {"id":"dispatch","role":"assistant","position":4,"content":"","activity_turn_id":"turn",
+           "task_card":{"id":"mac","kind":"request","created_at":"2026-12-25T03:00:01Z","created_seq":1,"from_kind":"pai",
+                        "to_kind":"device","to_name":"Mac","status":"running","description":"","need_callback":true}}
+        ]
+        """
+        app.launch()
+        defer { app.terminate() }
+        if phone {
+            let row = app.buttons["skiff-member-row-preview-bot"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+        }
+        let toggle = app.buttons[phone ? "已完成 3 步" : "3 steps completed"].firstMatch
+        let detail = app.staticTexts[phone ? "已完成 · 搜索记忆" : "Completed · Searching memory"].firstMatch
+        let card = app.buttons["activity-toggle-mac"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44 - 1e-6)
+        XCTAssertFalse(detail.exists)
+        XCTAssertTrue(card.isHittable)
+        XCTAssertLessThan(toggle.frame.maxY, card.frame.minY)
+        screenshot("tool-steps-\(theme)-collapsed")
+        toggle.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts[phone ? "已完成 · 查看设备" : "Completed · Checking devices"].exists)
+        XCTAssertFalse(app.staticTexts["hidden"].exists)
+        XCTAssertTrue(card.isHittable)
+        screenshot("tool-steps-\(theme)-expanded")
+        toggle.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(card.isHittable)
+    }
+
     @MainActor func testMarkdownReplyLight() throws { try checkMarkdownReply("light") }
     @MainActor func testMarkdownReplyDark() throws { try checkMarkdownReply("dark") }
     @MainActor func testMarkdownReplyLarge() throws { try checkMarkdownReply("dark", large: true) }

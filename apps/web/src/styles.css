@@ -1107,6 +1107,58 @@ code {
 .chat-inner > .empty { gap: 8px; }
 .chat-inner > .empty h3 { font-size: 20px; line-height: 1.35; text-wrap: balance; }
 .chat-inner > .empty .primary { margin-top: 12px; min-height: 42px; padding-inline: 20px; }
+.chat-inner > :has(+ .tool-steps) { margin-bottom: 10px; }
+.tool-steps {
+  color: var(--muted);
+  font-size: calc(12rem / 14);
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+.tool-steps > :is(button,span) {
+  display: block;
+  line-height: 26px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 5px;
+}
+.tool-steps button { position: relative; padding-inline-end: 18px; }
+.tool-steps button:hover { color: var(--ink-muted); }
+.tool-steps button::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  background: var(--select-chevron);
+  transform: rotate(-90deg);
+}
+.tool-steps button[aria-expanded=true]::after { transform: none; }
+.tool-steps[data-running] > :first-child::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tool-steps ol {
+  scroll-margin-bottom: var(--bottom-fade, 0px);
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 12px;
+  margin: 4px 0 6px 2px;
+}
+.tool-steps li + li { margin-top: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .tool-steps[data-running] > :first-child::before { animation: stream-breathe 1.2s ease-in-out infinite; }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .tool-steps > :is(button,span) { line-height: 44px; }
+}
 .chat-inner > :has(+ .memory-update-row) { margin-bottom: 14px; }
 .memory-update-row {
   position: relative;

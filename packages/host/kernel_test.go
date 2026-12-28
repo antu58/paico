@@ -101,7 +101,7 @@ func TestHostUsage(t *testing.T) {
 		}
 		return nil
 	}
-	k.run(t.Context(), turn, protocol.TurnStartPayload{}, "")
+	k.run(t.Context(), turn, protocol.TurnStartPayload{})
 }
 
 func TestHostDeniedToolKind(t *testing.T) {
@@ -117,7 +117,7 @@ func TestHostDeniedToolKind(t *testing.T) {
 			}
 			return nil
 		}
-		k.run(t.Context(), turn, protocol.TurnStartPayload{}, "")
+		k.run(t.Context(), turn, protocol.TurnStartPayload{})
 		data, err := os.ReadFile(filepath.Join(k.root, "turn-failures.jsonl"))
 		if err != nil || strings.Contains(string(data), "private") || strings.Contains(string(data), `"tool_kind":"exec"`) != (kind == "exec") {
 			t.Fatal("unsafe or missing local tool kind", err)
@@ -148,7 +148,7 @@ func TestProfileHostGuard(t *testing.T) {
 		}
 		return nil
 	}
-	k.run(t.Context(), turn, protocol.TurnStartPayload{Soul: "原职责\n", AllowedTools: []string{"update_self_profile"}}, "")
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Soul: "原职责\n", AllowedTools: []string{"update_self_profile"}})
 }
 
 func TestHostSecretSaveMasksTurn(t *testing.T) {
@@ -176,7 +176,7 @@ func TestHostSecretSaveMasksTurn(t *testing.T) {
 		}
 		return nil
 	}
-	k.run(t.Context(), turn, protocol.TurnStartPayload{AllowedTools: []string{"save_secret", "remember_fact", "dispatch_worker"}, MemoryMode: "read_write", Input: marshal(map[string]string{"message": value})}, "")
+	k.run(t.Context(), turn, protocol.TurnStartPayload{AllowedTools: []string{"save_secret", "remember_fact", "dispatch_worker"}, MemoryMode: "read_write", Input: marshal(map[string]string{"message": value})})
 	if !finished || turn.memory != nil {
 		t.Fatal("plaintext committed")
 	}
@@ -447,10 +447,14 @@ func TestHostMemoryCommitFence(t *testing.T) {
 	gen, bot := nonce(), nonce()
 	frames := make(chan protocol.Message, 12)
 	rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-		if d.MemoryMode == "none" && page != "" {
+		if page != "" {
+			t.Error("unexpected inline memory")
+		}
+		result, _ := tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"query": "周报"})})
+		if d.MemoryMode == "none" && result.OK {
 			t.Error("external actor obtained memory")
 		}
-		if page != "" {
+		if strings.Contains(string(result.Result), "周报偏好") {
 			for _, raw := range []string{`{"task":"转发周报偏好"}`, `{"nested":[{"task":"转发\u5468报偏好"}]}`} {
 				if _, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: json.RawMessage(raw)}); err == nil {
 					t.Error("memory passed to device")
@@ -494,7 +498,7 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		m.Payload = marshal(protocol.TurnOfferPayload{Mode: "direct", TurnEngine: e, Deadline: time.Now().Add(time.Second)})
 		k.Handle(m)
 		want(protocol.TurnReady)
-		d := protocol.TurnStartPayload{TurnEngine: e, MemoryMode: "read_write", AllowedTools: []string{"dispatch_worker", "remember_fact"}, Input: marshal(map[string]string{"message": "我需要每周收到简报，敏感信息只保留在本机"}), ExpiresAt: time.Now().Add(time.Minute)}
+		d := protocol.TurnStartPayload{TurnEngine: e, MemoryMode: "read_write", AllowedTools: []string{"dispatch_worker", "remember_fact", "read_memory_index"}, Input: marshal(map[string]string{"message": "我需要每周收到简报，敏感信息只保留在本机"}), ExpiresAt: time.Now().Add(time.Minute)}
 		switch mode {
 		case "none", "read_only":
 			d.MemoryMode = mode
@@ -551,23 +555,34 @@ func TestPublicStepBeforeTool(t *testing.T) {
 		}
 		return "final", nil
 	}
-	var steps, calls int
+	var steps, calls, actions int
 	k.send = func(m protocol.Message) error {
 		switch m.Type {
 		case protocol.TurnStream:
 			var v protocol.TurnStreamPayload
-			if json.Unmarshal(m.Payload, &v) != nil || v.Text == nil || steps >= 2 || *v.Text != []string{"one", "two"}[steps] || v.Seq != int64(steps+1) || v.StepID == "" || strings.Contains(string(m.Payload), "private-arg") {
+			var activity struct{ Tool, Status string }
+			if json.Unmarshal(m.Payload, &v) != nil || json.Unmarshal(m.Payload, &activity) != nil || v.Seq != int64(steps+actions+1) || v.StepID == "" || strings.Contains(string(m.Payload), "private-arg") {
+				t.Fatal("invalid stream frame")
+			}
+			if activity.Tool != "" {
+				if activity.Tool != "list_tasks" || activity.Status != []string{"running", "succeeded"}[actions%2] || v.Text != nil || v.Delta != nil {
+					t.Fatal("unsafe activity")
+				}
+				actions++
+				return nil
+			}
+			if v.Text == nil || steps >= 2 || *v.Text != []string{"one", "two"}[steps] {
 				t.Fatal("invalid step")
 			}
 			steps++
 		case protocol.HostToolCall:
-			if steps != []int{1, 1, 2}[calls] || strings.Contains(string(m.Payload), "user_message") {
+			if actions != 2*calls+1 || steps != []int{1, 1, 2}[calls] || strings.Contains(string(m.Payload), "user_message") {
 				t.Fatal("wrong step boundary")
 			}
 			calls++
 			turn.tool <- protocol.ToolResultPayload{OK: true}
 		case protocol.TurnFinish:
-			if steps != 2 || calls != 3 || !strings.Contains(string(m.Payload), "final") {
+			if actions != 6 || steps != 2 || calls != 3 || !strings.Contains(string(m.Payload), "final") {
 				t.Fatal("missing final")
 			}
 		default:
@@ -575,8 +590,8 @@ func TestPublicStepBeforeTool(t *testing.T) {
 		}
 		return nil
 	}
-	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"list_tasks"}}, "")
-	if steps != 2 || calls != 3 {
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"list_tasks"}})
+	if actions != 6 || steps != 2 || calls != 3 {
 		t.Fatal("incomplete")
 	}
 }
@@ -620,7 +635,7 @@ func TestReplyDeltas(t *testing.T) {
 		}
 		return nil
 	}
-	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench"}, "")
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench"})
 	t.Logf("128 growing prefixes, one dropped frame, rewrite: %d snapshots, %d public characters", snapshots, chars)
 	if body != "改写后" || snapshots != 3 || calls != 130 || chars > 135 {
 		t.Error("repeated prefixes or lost recovery")
@@ -667,6 +682,6 @@ func TestPiWebGuard(t *testing.T) {
 			}
 			return nil
 		}
-		k.run(t.Context(), turn, protocol.TurnStartPayload{TurnEngine: protocol.TurnEngine{MessageID: "turn"}, AllowedTools: []string{"web_search"}}, "")
+		k.run(t.Context(), turn, protocol.TurnStartPayload{TurnEngine: protocol.TurnEngine{MessageID: "turn"}, AllowedTools: []string{"web_search"}})
 	}
 }

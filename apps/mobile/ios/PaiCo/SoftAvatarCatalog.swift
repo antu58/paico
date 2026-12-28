@@ -193,10 +193,12 @@ extension AppState {
                 if chat.active_turn_id == nil && entry == nil && chat.runtime_activity?.active_turn == true { thinking = true }
                 continue
             }
-            if entry?.stream.turn_id == turn && entry?.visible == true { continue }
             let steps = chat.messages.lazy.filter { $0.activity_turn_id == turn }
             if steps.contains(where: { $0.task_card?.kind == "request" && $0.task_card?.to_kind == "device" }) { continue }
-            if steps.contains(where: {
+            let tools = steps.first(where: { $0.tool_steps != nil })?.tool_steps
+            if tools?.last?.status == .running { return .work }
+            if entry?.stream.turn_id == turn && entry?.visible == true { continue }
+            if tools != nil || steps.contains(where: {
                 $0.role == "assistant" && $0.task_card == nil && $0.question_card == nil && $0.execution_route == nil &&
                     $0.content.contains { !$0.isWhitespace }
             }) { return .work }

@@ -28,12 +28,13 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	p := c.pass()
 	// A claimed card has passed queue admission even if it carries no workspace rights.
 	memory := toolRule{p.mode != "none" || p.upkeep || p.bound && c.host != nil && c.host.card != nil, false, []string{"read_memory_index", "remember_fact", "forget_fact"}}
+	skills := toolRule{c.host != nil && len(c.host.skills) > 0 && (p.execute || c.origin() == originBusinessEvent), false, []string{"read_skill"}}
 	cancel := toolRule{p.direct || len(c.cancelableActivities()) != 0, false, []string{"cancel_worker"}}
 	if p.mode == "wait_once" {
-		return []toolRule{memory, cancel, {true, true, []string{"dispatch_worker", "send_to_bot"}}}
+		return []toolRule{memory, skills, cancel, {true, true, []string{"dispatch_worker", "send_to_bot"}}}
 	}
 	return []toolRule{
-		memory, cancel,
+		memory, skills, cancel,
 		{p.internal && f.pi, false, []string{"web_search", "fetch_content"}},
 		{p.direct, false, []string{"save_secret", "read_context", "publish_canvas"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic", "manage_topics"}},

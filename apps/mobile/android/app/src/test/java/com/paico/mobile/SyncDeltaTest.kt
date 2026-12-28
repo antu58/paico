@@ -253,6 +253,101 @@ class SyncDeltaTest {
         assertNull(running.reconcile(listOf(chat), emptyMap()) { true }.label(9_000))
     }
 
+    private fun tools(count: Int, status: String = "running") = json("id" to "group", "session_id" to "s",
+        "activity_turn_id" to "t", "role" to "system", "status" to "sent", "content" to "",
+        "created_at" to "2026-12-28T11:00:00Z", "position" to 1002,
+        "tool_steps" to (1..count).map { json("id" to "op-$it", "label" to "查看设备", "label_en" to "Checking devices",
+            "status" to if (it == count) status else "succeeded", "args" to "private-marker") })
+
+    @Test fun toolStepsRequestOnlyTheAffectedConversation() {
+        val cursor = EventCursor("me")
+        val frame = SseFrame("message.created", "20", json("event_id" to "20", "type" to "message.created",
+            "user_id" to "me", "resource_type" to "message", "resource_id" to "group",
+            "payload" to json("session_id" to "s", "role" to "system", "operation" to "update")).toString())
+        val change = requireNotNull(cursor.accept(frame))
+        assertTrue(change.invalidatesWorkspace())
+        assertEquals("s", change.payload.str("session_id"))
+        assertTrue(change.workspaceDomains().isEmpty())
+        assertNull(cursor.accept(frame))
+        assertEquals(setOf("tasks"), change.copy(payload = json("role" to "assistant")).workspaceDomains())
+    }
+
+    @Test fun toolStepsReplaceOneRowDuringTheLiveTurn() {
+        val initial = Conversation("s", "b", activeTurnId = "t", messages =
+            (1L..1000L).map { Message("assistant", "历史", "old-$it", position = it) } +
+                Message("user", "查设备", "u", turnId = "t", position = 1001))
+        fun update(chat: Conversation, revision: Int, row: JsonObject): Conversation {
+            val patch = json("id" to "s", "bot_id" to "b", "active_turn_id" to "t", "revision" to revision,
+                "changed_message_ids" to listOf("group"), "messages" to listOf(row))
+            return mergeWorkspace(Workspace(sessions = listOf(chat)), json("sessions" to listOf(patch))).sessions.single()
+        }
+        val streams = LiveChatStreams().accept(event("start", 0), 1000)
+        fun motion(chat: Conversation) = paiMotion("b", null, listOf(chat), Workspace()) { streams }
+        assertEquals(PaiMotion.Ponder, motion(initial))
+        var chat = initial
+        for (count in 1..3) {
+            chat = update(chat, count, tools(count))
+            assertEquals(1002, chatTimeline(chat.messages, null).size)
+            assertTrue(initial.messages.indices.all { initial.messages[it] === chat.messages[it] })
+            val group = chat.messages.last()
+            assertEquals("group", group.id)
+            assertEquals(count, group.wire().rows("tool_steps").size)
+            assertFalse(group.wire().toString().contains("private-marker"))
+            assertEquals("t", streams.foregroundTurn(chat))
+            assertNull(streams.waitingRow(chat))
+            assertNull(streams.reconcile(listOf(chat), emptyMap()).entries["s"]?.thinkingSince)
+            assertEquals(PaiMotion.Work, motion(chat))
+        }
+        val prefix = streams.accept(event("delta", 1, "已核对"))
+        assertEquals(PaiMotion.Work, paiMotion("b", null, listOf(chat), Workspace()) { prefix })
+        chat = update(chat, 4, tools(3, "succeeded"))
+        assertEquals(PaiMotion.Work, motion(chat))
+        assertNull(paiMotion("b", null, listOf(chat), Workspace()) { prefix })
+        assertEquals(chat, update(chat, 2, tools(2)))
+        assertEquals(chat.messages, Conversation.from(chat.wire()).messages)
+        assertNull(streams.waitingRow(chat))
+        val transition = Message("assistant", "已核对，正在安排任务。", "note", activityTurnId = "t", position = 1003)
+        val request = json("kind" to "request", "to_kind" to "device", "status" to "running").decode<HandoffCard>()
+        val device = Message("assistant", "", "card", task_card = request, activityTurnId = "t", position = 1004)
+        val dispatched = chat.copy(messages = chat.messages + transition + device)
+        assertNull(motion(dispatched))
+        assertEquals(listOf("group", "note", "card"), chatTimeline(dispatched.messages, null).takeLast(3).map { it.id })
+        assertEquals(PaiMotion.Ponder, paiMotion("b", null, listOf(dispatched.copy(activeTurnId = "new")), Workspace()))
+    }
+
+    @Test fun toolStepsStayWithTheirTurnWhenLegacyRowsCrossAQueuedFollowUp() {
+        val group = json("items" to listOf(tools(1, "succeeded"))).sessionMessages("items", "s").single()
+            .copy(position = null, createdAt = "")
+        val rows = listOf(Message("user", "查设备", "before", turnId = "t"),
+            Message("user", "还有呢？", "next", turnId = "other"), group,
+            Message("assistant", "Mac 在线。", "note", activityTurnId = "t"),
+            Message("assistant", "已派发。", "reply", turnId = "t"))
+        assertEquals(listOf("before", "group", "note", "reply", "next"), chatTimeline(rows, null).map { it.id })
+    }
+
+    @Test fun toolStepsRejectMalformedOrForeignMessages() {
+        fun read(row: JsonObject) = json("items" to listOf(row)).sessionMessages("items", "s")
+        fun title(status: String, active: Boolean = true, english: Boolean = false) =
+            read(tools(1, status)).single().toolSteps!!.single().title(active, english)
+        assertEquals("正在查看设备…", title("running"))
+        assertEquals("已完成 · 查看设备", title("succeeded"))
+        assertEquals("失败 · 查看设备", title("failed"))
+        assertEquals("已取消 · 查看设备", title("running", active = false))
+        assertEquals("Checking devices…", title("running", english = true))
+        assertEquals("Completed · Checking devices", title("succeeded", english = true))
+        for (status in listOf("succeeded", "failed", "canceled"))
+            assertEquals(status, read(tools(1, status)).single().wire().rows("tool_steps").single().str("status"))
+        val invalid = listOf(tools(0), tools(13), tools(2, "unknown"),
+            tools(1).apply { addProperty("session_id", "peer") }, tools(1).apply { remove("activity_turn_id") },
+            tools(1).apply { addProperty("activity_turn_id", true) },
+            tools(1).apply { addProperty("content", "private-marker") }, tools(1).apply { remove("status") },
+            tools(1).apply { add("tool_steps", gson.toJsonTree(listOf(1))) },
+            tools(2).apply { rows("tool_steps").first().addProperty("status", "running") },
+            tools(2).apply { rows("tool_steps").last().addProperty("id", "op-1") },
+            tools(1).apply { rows("tool_steps").single().addProperty("label", "长".repeat(17)) })
+        invalid.forEach { assertTrue(it.toString(), read(it).isEmpty()) }
+    }
+
     @Test fun deviceWork() {
         val chat = Conversation("s", "b", status = "running", activeTurnId = "t")
         val card = Message("assistant", "", "confirm", QuestionCard("item-decision", "", "", "", emptyList()), activityTurnId = "t")

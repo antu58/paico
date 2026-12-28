@@ -123,7 +123,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 两层设备记忆
 
-- `router-bot/MEMORY.md` 是核心事实索引（本机启动时只带前 8 KiB 和全文位置，云端上限 64 KiB）；一行一事实，带 `YYYY-MM-DD` 日期，新事实在前，及时清理过时条目。
+- `router-bot/MEMORY.md` 是本机事实索引。设备任务启动时只保留笔记目录，不自动带入记忆内容。一行一事实，带 `YYYY-MM-DD` 日期，新事实在前，及时清理过时条目。
 - `router-bot/memory/<topic>.md` 是按需读写的详细笔记。runner 自动建立权限 0700 的真实目录，现有索引和主题笔记不随规则刷新覆盖。两层均只记录本机项目路径、环境依赖、排障经验，严禁保存密钥、令牌或凭据。
 
 ## 外部 CLI 与 Worker 模型

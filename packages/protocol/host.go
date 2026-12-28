@@ -138,7 +138,6 @@ type TurnStartPayload struct {
 	Input            json.RawMessage   `json:"input"`
 	Resources        []json.RawMessage `json:"resources"`
 	AllowedTools     []string          `json:"allowed_tools"`
-	MemoryDeltaBytes int               `json:"memory_delta_bytes,omitempty"` // Local only: prepended facts in the complete page.
 	MemoryRules      string            `json:"memory_rules,omitempty"`
 	Soul             string            `json:"soul,omitempty"`
 	MemoryMode       string            `json:"memory_mode"`
@@ -150,7 +149,9 @@ type TurnCancelPayload struct {
 }
 
 type TurnStreamPayload struct {
-	StepID string  `json:"step_id,omitempty"` // Stable operation, full public snapshot only.
+	StepID string  `json:"step_id,omitempty"` // Public snapshot or tool activity, never arguments.
+	Tool   string  `json:"tool,omitempty"`
+	Status string  `json:"status,omitempty"`
 	Seq    int64   `json:"seq"`
 	Delta  *string `json:"delta,omitempty"`
 	Text   *string `json:"text,omitempty"`

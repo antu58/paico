@@ -28,6 +28,8 @@ async function invoke(action,input={},expected=200){
   return res.json().catch(()=>({}));
 }
 {
+  await invoke("web_search",{query:"offline"},403);
+  await invoke("fetch_content",{url:"https://example.org"},403);
   await invoke("memory",{query:"fixture memory"},403);
   await invoke("memory.remember",{fact:"hello"},403);
   await invoke("memory.forget",{entry_id:"fixture"},403);
@@ -72,6 +74,7 @@ async function invoke(action,input={},expected=200){
   const {skill_id}=await invoke("skills.create",{name:"Bridge skill",content:"fixture"},201);
   await invoke("skills.update",{skill_id,content:"new version"});
   await invoke("skills.mount",{skill_id});
+  await invoke("skills.read",{skill_id,version:2},403); // Not in this turn’s issued index.
   await invoke("skills.unmount",{skill_id});
   // Only Host projects these aliases; direct Core calls must fail closed.
   await invoke("remote.read",{report_id:missing},404);

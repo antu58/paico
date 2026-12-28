@@ -31,8 +31,9 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
     const steps = s.messages.filter(m=>m.activity_turn_id===turn);
     // The same turn may still appear active after its device request was published.
     if (steps.some(m=>m.task_card?.kind==="request" && m.task_card.to_kind==="device")) continue;
+    if (steps.some(m=>m.tool_steps?.at(-1)?.status==="running")) return "work";
     if (live?.turn_id===turn && live.text.trim()) continue;
-    if (steps.some(m=>m.role==="assistant" && !m.task_card && !m.question_card && !m.execution_route && m.content.trim())) return "work";
+    if (steps.some(m=>m.tool_steps?.length || (m.role==="assistant" && !m.task_card && !m.question_card && !m.execution_route && m.content.trim()))) return "work";
     if (live?.turn_id===turn && live.showedBody) continue;
     if (!live && s.turn_revision!=null && !s.history_pending && !s.messages.some(m=>m.role==="user" && m.turn_id===turn)) return "work";
     thinking = true;

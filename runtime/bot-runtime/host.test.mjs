@@ -127,9 +127,8 @@ console.log(JSON.stringify({result:require('fs').readFileSync(0,'utf8')}));`,{mo
     assert.match(prefix,/this turn.s tools/i);
     assert.match(prefix,/never (?:store|save).*credentials/i);
     assert.match(prefix,/memory\.remember/);
-    for(const key of ['fixed-rules','fixed-soul','context.read','base-page','frozen-goal'])assert.ok(prefix.includes(key),key);
-    assert.equal(prompt.split('base-page').length,2);
-    if(i)assert.ok(prompt.indexOf('新增记忆')>prompt.indexOf('input-1'));
+    for(const key of ['fixed-rules','fixed-soul','context.read','frozen-goal'])assert.ok(prefix.includes(key),key);
+    assert.doesNotMatch(prompt,/base-page|新增记忆|private_memory/);
     return prefix;
   };
   assert.equal(run(0),run(1));

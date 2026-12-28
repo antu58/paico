@@ -1,4 +1,4 @@
-SOUL.md：身份职责。
-MEMORY.md：主人长期记忆索引。
-memory 查记忆。
+SOUL.md：身份与职责。
+历史约定或主人偏好，用 memory 按需查长期记忆（MEMORY.md）；主人要求记住时用 memory.remember。
+匹配已挂载的技能时用 skills.read。必要时用协作工具找其他派派。
 绝不保存明文密钥。

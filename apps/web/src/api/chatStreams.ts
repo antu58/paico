@@ -206,7 +206,7 @@ export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"t
 
 export function suppressWaitingRow(session:Session, turn:string) {
   return session.messages.some(m=>
-    (m.activity_turn_id===turn && m.role==="assistant" && !m.question_card && !m.task_card && !!m.content.trim()) ||
+    (m.activity_turn_id===turn && (m.tool_steps?.length || (m.role==="assistant" && !m.question_card && !m.task_card && !!m.content.trim()))) ||
     ((m.turn_id===turn || m.activity_turn_id===turn) && !m.card_status &&
       (m.execution_route || m.task_card?.kind==="request" || (m.question_card && m.question_card.kind!=="bot-collaboration"))));
 }

@@ -10173,6 +10173,81 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertFalse(background.foregroundBusy)
     }
 
+    @MainActor func testToolStepUpdates() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        var chat = Conversation(id: "s", botID: "b", status: "running")
+        chat.active_turn_id = "turn"
+        var source = ChatMessage(id: "owner", user: true, content: "按上次的约定检查项目。")
+        source.turn_id = "turn"
+        source.position = 1
+        chat.messages = [source]
+        let step = ["id": "1", "label": "搜索记忆", "label_en": "Searching memory", "status": "running", "args": "hidden"]
+        var group: [String: Any] = ["id": "group", "position": 2, "created_at": "2026-12-25T03:00:00Z",
+                                    "session_id": "s", "role": "system", "status": "sent", "content": "",
+                                    "activity_turn_id": "turn", "tool_steps": [step], "error": "hidden"]
+        func delta(_ revision: Int, _ rows: [[String: Any]]) throws -> Conversation {
+            var next = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json([
+                "id": "s", "bot_id": "b", "active_turn_id": "turn", "revision": revision, "status": "running",
+                "changed_message_ids": rows.compactMap { $0["id"] as? String }, "messages": rows
+            ]))
+            next.applyMessageChanges(to: chat)
+            return next
+        }
+        let first = try delta(1, [group, group])
+        XCTAssertEqual(first.messagesWithLiveReply(nil).map(\.id), ["owner", "group"])
+        XCTAssertNil(app.liveChatStreams.waitingRow(in: first))
+        XCTAssertEqual(app.activeReply(in: first), "turn")
+        app.conversations = [first]
+        XCTAssertEqual(app.headerMotion(for: "b"), .work)
+        chat = first
+        let second = ["id": "2", "label": "读取技能", "label_en": "Reading a skill", "status": "succeeded"]
+        let third = ["id": "3", "label": "查看设备", "label_en": "Checking devices", "status": "succeeded"]
+        group["tool_steps"] = [step.merging(["status": "succeeded"]) { $1 }, second, third]
+        let text: [String: Any] = ["id": "body", "role": "assistant", "activity_turn_id": "turn", "position": 3, "content": "沿用上次的约定。"]
+        chat = try delta(2, [text, group])
+        XCTAssertEqual(chat.messagesWithLiveReply(nil).map(\.id), ["owner", "group", "body"])
+        XCTAssertEqual(try delta(1, [group]), chat)
+        let tools = try XCTUnwrap(chat.message("group"))
+        let json = String(decoding: try JSONEncoder().encode(tools), as: UTF8.self)
+        XCTAssertTrue(json.contains("Checking devices"))
+        XCTAssertFalse(json.contains("hidden"))
+        XCTAssertNil(tools.replyTarget)
+        XCTAssertFalse(chat.history.persisted("turn"))
+        app.conversations = [chat]
+        XCTAssertEqual(app.headerMotion(for: "b"), .work)
+        XCTAssertTrue(try app.liveChatStreams.event(streamEvent("delta", 1, delta: "已查到")))
+        XCTAssertEqual(app.headerMotion(for: "b"), .idle)
+        XCTAssertTrue(try app.liveChatStreams.event(streamEvent("snapshot", 2, text: "")))
+        XCTAssertEqual(app.headerMotion(for: "b"), .work)
+        var sent = ChatMessage(id: "device", user: false, content: "")
+        sent.task_card = .previewDevice("mac", task: "核对项目", status: "running")
+        sent.position = 4
+        sent.activity_turn_id = "turn"
+        chat.messages.append(sent)
+        app.conversations = [chat]
+        XCTAssertEqual(app.headerMotion(for: "b"), .idle)
+        var reply = ChatMessage(id: "answer", user: false, content: "已开始检查。")
+        reply.turn_id = "turn"
+        reply.position = 5
+        chat.messages.append(reply)
+        XCTAssertEqual(chat.messagesWithLiveReply(nil).map(\.id), ["owner", "group", "body", "device", "answer"])
+        XCTAssertTrue(chat.history.persisted("turn"))
+        let interrupted = [second.merging(["status": "failed"]) { $1 }, third.merging(["status": "canceled"]) { $1 }]
+        let partial = try delta(3, [group.merging(["tool_steps": interrupted]) { $1 }])
+        XCTAssertEqual(partial.message("group")?.tool_steps?.map(\.status), [.failed, .canceled])
+        let excessive = (0...12).map { i in second.merging(["id": String(i)]) { $1 } }
+        for invalid: [String: Any] in [["session_id": "other"], ["activity_turn_id": ""], ["status": "failed"], ["content": "hidden"],
+                                       ["tool_steps": [step.merging(["label": " "]) { $1 }]], ["tool_steps": excessive],
+                                       ["tool_steps": [step.merging(["status": "unknown"]) { $1 }]],
+                                       ["tool_steps": [step.merging(["label_en": "first\nsecond"]) { $1 }]],
+                                       ["tool_steps": [step, step]], ["tool_steps": [step, second]],
+                                       ["tool_steps": ["hidden"]], ["tool_steps": []], ["tool_steps": "hidden"]] {
+            let row = group.merging(invalid) { $1 }
+            XCTAssertNil(try delta(3, [row]).message("group"))
+        }
+    }
+
     func testDeviceWork() throws {
         var chat = Conversation(id: "s", botID: "b", status: "running")
         chat.active_turn_id = "turn"
@@ -10223,7 +10298,13 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         var chat = Conversation(id: "s", botID: "b")
-        chat.messages = (0..<140).map { ChatMessage(id: String($0), user: true, content: "old") }
+        let group = try JSONDecoder().decode(ChatMessage.self, from: MockProtocol.json([
+            "id": "old-tools", "session_id": "s", "role": "system", "status": "sent", "content": "",
+            "activity_turn_id": "old", "created_at": "2026-12-25T03:00:00Z",
+            "tool_steps": [["id": "1", "label": "查看设备", "label_en": "Checking devices", "status": "succeeded"]]
+        ]))
+        chat.messages = (0..<1000).map { ChatMessage(id: String($0), user: true, content: "old") } + [group]
+        XCTAssertEqual(chat.messages.count, 1001)
         app.conversations = [chat]
         app.activeConversation = "other"
         await app.receiveWorkspaceEvent(try streamEvent("start", 0))

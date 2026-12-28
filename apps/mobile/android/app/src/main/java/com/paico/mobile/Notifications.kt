@@ -63,8 +63,10 @@ internal fun WorkspaceEvent?.invalidatesWorkspace() =
         type != "token_usage.updated")
 internal fun WorkspaceEvent?.refreshesNodes() = this == null || resourceType in setOf("node", "node_agent") ||
     type.startsWith("node.")
+internal val WorkspaceEvent.systemMessage get() = type == "message.created" && payload.str("role") == "system"
 internal fun WorkspaceEvent?.workspaceDomains(): Set<String> = when {
     this == null -> setOf("tasks")
+    systemMessage -> emptySet()
     resourceType == "bot" || type.startsWith("bot.") -> setOf("bots", "tasks")
     type == "worker.updated" -> setOf("workers")
     type == "collaboration.updated" -> setOf("collaborations")
@@ -254,7 +256,7 @@ internal data class LiveChatStreams(val entries: Map<String, Entry> = emptyMap()
             chat.messages.none { it.role == "user" && it.turnId == turn }) return null
         if (chat.messages.any {
                 (it.isPendingCard && (it.turnId == turn || it.activityTurnId == turn)) ||
-                    (it.activityTurnId == turn && it.task_card != null) ||
+                    (it.activityTurnId == turn && (it.task_card != null || it.toolSteps != null)) ||
                     (it.activityTurnId == turn && it.role == "assistant" && it.question_card == null && it.task_card == null && it.text.isNotBlank())
             }) return null
         return Message("assistant", "", "stream-$turn", turnId = turn)

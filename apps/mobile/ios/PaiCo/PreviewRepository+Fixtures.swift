@@ -282,6 +282,12 @@ extension PreviewRepository {
             }
             state.conversations.upsert(chat)
         }
+        if state.storage.isIsolated, let raw = ProcessInfo.processInfo.environment["PREVIEW_CHAT_MESSAGES"],
+           let rows = try? JSONDecoder().decode([TranscriptRow].self, from: Data(raw.utf8)) {
+            var chat = state.previewMain("preview-bot")
+            chat.messages = rows.compactMap(\.message)
+            state.conversations.upsert(chat)
+        }
         if state.storage.isIsolated && previewArgs.contains("--preview-long-table") {
             var chat = state.previewMain("preview-bot")
             let rows = (1...12).map { index in

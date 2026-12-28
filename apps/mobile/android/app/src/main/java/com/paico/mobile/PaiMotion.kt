@@ -52,10 +52,11 @@ internal fun paiMotion(
             if (row.activeTurnId == null && live == null && row.runtimeActivity?.active_turn == true) thinking = true
             continue
         }
-        if (live?.stream?.turnId == turn && live.stream.text.isNotBlank()) continue
         val steps = row.messages.filter { it.activityTurnId == turn }
         if (steps.any { it.task_card?.kind == "request" && it.task_card.to_kind == "device" }) continue
-        if (steps.any { it.role == "assistant" && it.task_card == null && it.question_card == null &&
+        if (steps.any { it.toolSteps?.lastOrNull()?.status == "running" }) return PaiMotion.Work
+        if (live?.stream?.turnId == turn && live.stream.text.isNotBlank()) continue
+        if (steps.any { it.toolSteps != null || it.role == "assistant" && it.task_card == null && it.question_card == null &&
                 it.execution_route == null && it.text.isNotBlank() }) return PaiMotion.Work
         if (live?.stream?.turnId == turn && live.showedBody) continue
         // A missing cursor means that only the session summary has arrived.

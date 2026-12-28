@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -391,16 +392,33 @@ type WorkerReconcileItem struct {
 // BoundWorkerSummary keeps terminal summaries small, valid UTF-8 and PostgreSQL-safe.
 func BoundWorkerSummary(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", ""))
-	if utf8.RuneCountInString(s) <= MaxWorkerSummaryChars {
+	return TextPreview(s, MaxWorkerSummaryChars)
+}
+
+// TextPreview prefers a recent sentence or line, then a whole word.
+// Bound the scan even when the source is a complete execution report.
+func TextPreview(s string, limit int) string {
+	if limit < 2 {
+		return ""
+	}
+	r := []rune(s[:min(len(s), limit*utf8.UTFMax)])
+	if len(r) <= limit {
 		return s
 	}
-	i := 0
-	// Return a rune-aligned prefix including space for the ellipsis.
-	for range MaxWorkerSummaryChars - 1 {
-		_, size := utf8.DecodeRuneInString(s[i:])
-		i += size
+	end := limit - 1
+	space := 0
+	for i := end; i >= limit-min(limit/5, 200); i-- {
+		if unicode.IsSpace(r[i]) && space == 0 {
+			space = i
+		}
+		if strings.ContainsRune("。！？!?\r\n", r[i-1]) || r[i-1] == '.' && unicode.IsSpace(r[i]) {
+			return strings.TrimSpace(string(r[:i])) + "…"
+		}
 	}
-	return s[:i] + "…"
+	if space > 0 {
+		end = space
+	}
+	return strings.TrimSpace(string(r[:end])) + "…"
 }
 
 // ModelOption is safe to project to an owner without runtime or credential details.

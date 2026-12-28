@@ -16,7 +16,7 @@ def lifecycle(f):
         text = f.chat(session, question)
         require(text.strip() and first not in text and second not in text, '未挂载仍命中或无有效回复')
 
-    row = f.api.post('/skills', {'name': f.tag, 'scope': 'bot', 'content': body(first)}, 201)
+    row = f.api.post('/skills', {'name': f.tag, 'scope': 'bot', 'description': '生成两行验收简报', 'content': body(first)}, 201)
     key = row['id']
     resource, mounted = '/skills/' + key, path + '/' + key
     f.defer(f.api.delete, resource)

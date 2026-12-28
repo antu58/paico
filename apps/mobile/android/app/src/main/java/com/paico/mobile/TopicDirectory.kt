@@ -86,6 +86,7 @@ internal class TopicDirectory(private val model: AppModel) {
     fun revision(bot: String) = connection + (revisions[bot] ?: 0L)
     fun receive(event: WorkspaceEvent?) {
         if (event == null) { connection++; selectedRevision++; return }
+        if (event.systemMessage) return
         val id = when (event.type) {
             "session.updated" -> event.resourceId
             "message.created" -> event.payload.str("session_id")

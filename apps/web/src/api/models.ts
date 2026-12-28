@@ -159,6 +159,7 @@ export type TopicSplit = {
 };
 export type TopicContext = {source_session_id:string; proposal_id:string; context_summary:string};
 export type TopicMessage = {source_session_id:string; source_bot_id:string; ask:boolean; conclusion?:string | null};
+export type ToolStep = {id:string; label:string; label_en:string; status:"running"|"succeeded"|"failed"|"canceled"};
 export type Message = {
   position?: number;
   thinking_ms?: number;
@@ -177,6 +178,7 @@ export type Message = {
   role: "user" | "assistant" | "system";
   context_compaction?: {summarized_messages:number};
   memory_update?: {added:number; edited:number; removed:number};
+  tool_steps?: ToolStep[];
   engine_switch?: {from_engine:string;to_engine:string;to_model:string} | null;
   source?: {
     kind: "collaboration" | "forward";

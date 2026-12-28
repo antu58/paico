@@ -48,11 +48,11 @@ class ChatReplyUiTest {
     }
 
     private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
-                     table: String? = null, workspace: ((JsonObject) -> Unit)? = null) {
-        val fixture = PreviewEndpoint(dark)
+                     table: String? = null, english: Boolean = dark, workspace: ((JsonObject) -> Unit)? = null) {
+        val fixture = PreviewEndpoint(english)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
-            Message(if (user) "user" else "assistant", if (dark) en else zh, id, createdAt = time, replyKind = "message")
+            Message(if (user) "user" else "assistant", if (english) en else zh, id, createdAt = time, replyKind = "message")
         rows = listOf(line("q1", "周几安排访谈？", "Which day for the interview?").copy(replyKind = "question", question_card = card)) +
             (if (history) (1..14).map { line("a$it", "备忘 $it", "Note $it") } else emptyList()) +
             listOf(line("u", "下午有空。", "Afternoons work.", true),
@@ -132,7 +132,7 @@ class ChatReplyUiTest {
         val app = model
         waitFor { !app.loading && !app.busy }
         compose.runOnIdle {
-            app.changeLanguage(if (dark) Language.en else Language.zh)
+            app.changeLanguage(if (english) Language.en else Language.zh)
             app.changeAppearance(if (dark) Appearance.dark else Appearance.light)
             app.enterPreview(endpoint)
         }
@@ -463,6 +463,108 @@ class ChatReplyUiTest {
         tag("chat-thinking").assertDoesNotExist()
         tag("stop-review").assertIsDisplayed()
         shot("steps")
+    }
+
+    @Test fun toolStepsLight() = toolSteps(false)
+    @Test fun toolStepsDark() = toolSteps(true)
+
+    private fun toolSteps(dark: Boolean) {
+        val english = InstrumentationRegistry.getArguments().getString("language") == "en"
+        val theme = if (dark) "dark" else "light"
+        val question = if (english) "Check the latest report on my Mac." else "按之前的要求，检查 Mac 上的最新报告。"
+        val intro = if (english) "I’ll check your instructions and find the device." else "我先核对之前的要求，看看哪台设备可用。"
+        val progress = if (english) "Your Mac is online. I’ll send the task now." else "Mac 在线，我这就派发任务。"
+        val labels = listOf("搜索记忆" to "Searching memory", "读取技能" to "Reading a skill", "查看设备" to "Checking devices")
+        val summary = if (english) "3 steps completed" else "已完成 3 步"
+        var count = 0
+        var done = false
+        var sent = false
+        open(dark, english = english) { snapshot ->
+            // The preview also has two pending collaborations for this Pai in a different chat.
+            snapshot.add("collaborations", com.google.gson.JsonArray())
+            val messages = mutableListOf(Message("user", question, "u", turnId = "review", createdAt = time).wire())
+            if (count > 0) {
+                messages += Message("assistant", intro, "intro", activityTurnId = "review", createdAt = time).wire()
+                messages += json("id" to "group", "role" to "system", "status" to "sent",
+                    "activity_turn_id" to "review", "content" to "", "created_at" to time,
+                    "tool_steps" to labels.take(count).mapIndexed { i, (zh, en) ->
+                        json("id" to "step-$i", "label" to zh, "label_en" to en,
+                            "status" to if (!done && i == count - 1) "running" else "succeeded")
+                    })
+            }
+            if (sent) {
+                snapshot.add("workers", gson.toJsonTree(listOf(Worker("mac", "bot-1", question, "running", "demo-mac",
+                    "codex", session_id = "s-1"))))
+                messages += Message("assistant", progress, "note", activityTurnId = "review", createdAt = time).wire()
+                val card = HandoffCard("mac", "request", "T-1032", "review", null, "Mac", "pai", "device",
+                    null, question, null, time, 1, null, null, "running", null, null, true,
+                    title = if (english) "Review latest report" else "检查最新报告")
+                messages += Message("assistant", "", "card", task_card = card, activityTurnId = "review", createdAt = time).wire()
+                messages += Message("assistant", if (english) "T-1032 is running on Mac." else "Mac 已开始执行 T-1032。",
+                    "result", turnId = "review", createdAt = time).wire()
+            }
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("active_turn_id", if (sent) null else "review")
+                addProperty("needs_you", false)
+                addProperty("status", "running")
+                messages.forEachIndexed { index, row ->
+                    row.addProperty("position", index + 1)
+                    row.addProperty("session_id", "s-1")
+                }
+                add("messages", gson.toJsonTree(messages))
+            }
+        }
+        fun text(value: String) = compose.onNodeWithText(value, substring = true, useUnmergedTree = true)
+        fun refresh() {
+            val before = reads
+            compose.runOnIdle { model.refresh() }
+            waitFor { reads > before && !model.busy }
+            tag("chat-thinking").assertDoesNotExist()
+            if (!sent) compose.onAllNodesWithText(intro, substring = true, useUnmergedTree = true).assertCountEquals(1)
+        }
+        fun stream(seq: Int, value: String) = compose.runOnIdle {
+            model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.snapshot", "s-1",
+                json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "review", "seq" to seq, "text" to value)))
+        }
+        stream(1, intro)
+        text(intro).assertIsDisplayed()
+        stream(2, "")
+        for ((zh, en) in labels) {
+            count++
+            refresh()
+            text(if (english) "$en…" else "正在$zh…").assertIsDisplayed()
+            tag("stop-review").assertIsDisplayed()
+        }
+        if (InstrumentationRegistry.getArguments().getString("motion") == "true")
+            waitFor { compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isNotEmpty() }
+        shot("tool-steps-$theme-running")
+        done = true
+        refresh()
+        val toggle = compose.onNodeWithText(summary).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val first = text(if (english) labels.first().second else labels.first().first)
+        first.assertDoesNotExist()
+        shot("tool-steps-$theme-folded")
+        toggle.performClick()
+        labels.forEach { (zh, en) -> text(if (english) en else zh).assertIsDisplayed() }
+        shot("tool-steps-$theme-open")
+        toggle.performClick()
+        first.assertDoesNotExist()
+        val node = toggle.fetchSemanticsNode().id
+        stream(3, progress.take(6))
+        text(progress.take(6)).assertIsDisplayed()
+        stream(4, progress)
+        text(progress).assertIsDisplayed()
+        assertEquals(node, toggle.fetchSemanticsNode().id)
+        stream(5, "")
+        sent = true
+        refresh()
+        val positions = listOf(text(summary), text(progress), tag("activity-toggle-mac"), text("T-1032"))
+            .map { it.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y }
+        assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+        tag("runtime-device").assertIsDisplayed()
+        tag("stop-review").assertDoesNotExist()
+        tag("pai-motion-Work").assertDoesNotExist()
+        shot("tool-steps-$theme-device")
     }
 
     @Test fun deviceLight() = device(false)

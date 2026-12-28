@@ -26,9 +26,9 @@
 - [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管宿主忽略遗留实体机执行模型、引擎与重选标记，平台默认预览和派发一致，托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。远程重试回执必须匹配原决定编号，缺失编号不得结算。命令即使已确认送达，旧结果也不能结算，当前编号的空白成功结果必须记为失败。
 - [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
 - [自动] #1015 `TestWorkerPrivateInput`、`TestSealedWorkerRules`、`TestWorkerWorkspacesDir`、`TestSessionCacheWorkerTemp`、`managed-agent.test.cjs` 和 `pi-worker.test.mjs`：桌面保留节点覆盖，Pi 模型和原生 shell 分别收到规则与根目录；实体执行按系统用户家目录或显式根注入 `PAICO_WORKSPACES_DIR`，不随托管 HOME 或会话临时目录切换。临时 Git 工作树只放在 `<根>/<repo>/<name>`，不得散落在主仓旁；清会话后工作树仍可用。
-- [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到记忆和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
+- [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 仅收到设备记忆目录和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
-- [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：本机长记忆保留索引线索与全文位置，默认最多注入 8 KiB 正文，不改原件。
+- [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：#1032 本机长记忆只保留目录，不注入正文，不改原件，符号链接仍拒绝。
 
 本清单覆盖 Host v1 协议、设备密钥安全、原生执行与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 

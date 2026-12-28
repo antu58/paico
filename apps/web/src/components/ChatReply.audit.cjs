@@ -61,7 +61,7 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (["device","thinking","steps","order","markdown"].includes(action)) {
+if (["device","thinking","steps","tool-steps","order","markdown"].includes(action)) {
   mine.content=action==="markdown" ? "请核对 `reports/mobile` 中的交付记录。" : t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
@@ -79,6 +79,20 @@ if (action==="reader") {
     row("reply","assistant","我会按这几项检查。\n\n- 标题与正文\n- 列表层级\n- 代码缩进\n- 表格列宽\n- 小窗口滚动\n- 长路径\n- 复制内容\n- 中英文切换\n- 复验记录"), mine,
     row("ack","assistant",t("我会把缺少的样本和复查结果分开列出。","I’ll list missing samples and review results separately.")));
   chat.needs_you=false;
+}
+const toolHistory=action==="tool-steps" && width===320;
+const labels=[["查看设备","Checking devices"],["搜索记忆","Searching memory"],["读取技能","Reading skill"]];
+if (action==="tool-steps") {
+  if(toolHistory) {
+    const steps=labels.map(([label,label_en],i)=>({id:"step"+i,label,label_en,status:"succeeded"}));
+    messages.unshift(...Array.from({length:334},(_,i)=>[
+      row("owner"+i,"user",t("核对上一份报告。","Review the previous report."),{position:i*3+1,turn_id:"old"+i}),
+      row("history"+i,"system","",{position:i*3+2,session_id:"chat",status:"sent",activity_turn_id:"old"+i,tool_steps:steps}),
+      row("reply"+i,"assistant",t("测试通过。","The tests passed."),{position:i*3+3,turn_id:"old"+i})
+    ]).flat());
+  }
+  mine.content=t("按约定在电脑上跑测试。","Run the tests on my computer using our previous settings.");
+  mine.position=messages.length;
 }
 const historyReads=[], readThrough=[];
 if(action==="order") {
@@ -147,8 +161,10 @@ const server = createServer(async (req,res)=>{
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
     const sessions = [main,...topics];
-    if((action==="order" || action==="reader") && path.endsWith("/delta"))
-      sessions[0]={...main,changed_message_ids:messages.map(m=>m.id)};
+    if(["order","reader","tool-steps"].includes(action) && path.endsWith("/delta")) {
+      const changed=messages.slice(toolHistory?mine.position-1:0);
+      sessions[0]={...main,messages:changed,changed_message_ids:changed.map(m=>m.id)};
+    }
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
       tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
@@ -413,9 +429,10 @@ async function verify(page,shot) {
     assert.equal(await input.inputValue(),draft);
   }
   let seq=0;
-  function emit(type, fields={}) {
+  function emit(type, fields={},message) {
     const payload={session_id:"chat",bot_id:chat.bot_id,turn_id:chat.active_turn_id,...fields};
     const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
+    if(message)Object.assign(data,{resource_type:"message",resource_id:message.id,payload:{session_id:"chat",role:message.role,...fields}});
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
   }
@@ -590,6 +607,80 @@ async function verify(page,shot) {
     assert.equal(historyReads.length,2,JSON.stringify(historyReads));
     await shot("latest");
     assert.deepEqual(readThrough,["4802"]);
+    return;
+  }
+  if (action==="tool-steps") {
+    await loc(".stream-thinking").waitFor();
+    await header("ponder");
+    emit("chat.stream.start",{seq:0});
+    const group=row("tools","system","",{activity_turn_id:"dispatch",position:mine.position+1,session_id:"chat",status:"sent",reply_kind:null,tool_steps:[]});
+    const text=row("transition","assistant",t("找到了之前的约定。","I found the previous settings."),{activity_turn_id:"dispatch",position:mine.position+2});
+    const summary=msg("tools"),toggle=summary.locator("button"),view=loc(".chat-scroll");
+    const end=async()=>{
+      const gap=await view.evaluate(v=>v.scrollHeight-v.clientHeight-v.scrollTop);
+      assert.ok(gap<2,"gap below the current step: "+gap+"px");
+    };
+    if(toolHistory)assert.equal(await loc(".tool-steps").count(),334);
+    messages.push(group);
+    for(const [label,label_en] of labels) {
+      const index=group.tool_steps.length;
+      group.tool_steps.push({id:"step"+index,label,label_en,status:"running"});
+      emit("message.created",{operation:index?"update":"insert"},group);
+      await summary.filter({hasText:t("正在"+label+"…",label_en+"…")}).waitFor();
+      await header("work");
+      assert.equal(await loc(".tool-steps").count(),toolHistory?335:1);
+      assert.equal(await loc(".stream-thinking,.tool-steps li").count(),0);
+      if(index===2){await shot("running");await end();}
+      group.tool_steps[index].status="succeeded";
+      emit("message.created",{operation:"update"},group);
+      await summary.filter({hasText:index?t("已完成 "+(index+1)+" 步",(index+1)+" steps completed"):
+        t("已完成 · "+label,"Completed · "+label_en)}).waitFor();
+      if(index===1) {
+        if(toolHistory) {
+          await toggle.click();
+          await shot("tail");
+          const bounds=await view.boundingBox(), details=await summary.locator("ol").boundingBox();
+          assert.ok(details.y+details.height<=bounds.y+bounds.height-24,"expanded steps must clear the bottom fade");
+          await toggle.click();
+        }
+        messages.push(text);
+        emit("message.created",{operation:"insert"},text);
+        await msg(text.id).filter({hasText:text.content}).waitFor();
+      }
+    }
+    text.content+=t("先跑单元测试，完成后再核对报告。"," I’ll run the unit tests first and then review the report.");
+    emit("message.created",{operation:"update"},text);
+    await msg(text.id).filter({hasText:text.content}).waitFor();
+    await shot("collapsed");
+    await end();
+    if(width<768)assert.ok((await toggle.boundingBox()).height>=44);
+    await toggle.click();
+    assert.deepEqual(await summary.locator("li").allTextContents(),labels.map(([cn,en])=>t("已完成 · "+cn,"Completed · "+en)));
+    await shot("expanded");
+    await toggle.press("Enter");
+    await summary.locator("li").waitFor({state:"detached"});
+    if(toolHistory) {
+      await msg("history30").scrollIntoViewIfNeeded();
+      const top=(await msg("history30").boundingBox()).y;
+      text.content+=t("确认后我会告诉你结果。"," I’ll let you know the result.");
+      emit("message.created",{operation:"update"},text);
+      await msg(text.id).filter({hasText:text.content}).waitFor();
+      assert.equal((await msg("history30").boundingBox()).y,top);
+      await view.evaluate(v=>v.scrollTop=v.scrollHeight);
+    }
+    await input.focus();
+    const card=row("device","assistant","",{position:mine.position+3,activity_turn_id:"dispatch",task_card:{id:"device",
+      kind:"request",created_at:now,created_seq:1,task_code:"T-021",from_kind:"pai",to_kind:"device",to_name:"MacBook Pro",
+      status:"running",description:mine.content,need_callback:true}});
+    workers.push({id:"device",session_id:"chat",bot_id:chat.bot_id,node_id:workspace.nodes[0].node_id,task:mine.content,status:"running",engine:"codex"});
+    messages.push(card);
+    emit("message.created",{operation:"insert"},card);
+    await msg("device").locator(".handoff-card").filter({hasText:t("执行中","Running")}).waitFor();
+    await header();
+    assert.deepEqual(await loc(".chat-inner > [data-message-id]").evaluateAll(rows=>rows.slice(-4).map(r=>r.dataset.messageId)),
+      ["mine","tools","transition","device"]);
+    assert.ok(await input.evaluate(el=>el===document.activeElement));
+    await shot("dispatch");
     return;
   }
   if (action==="steps") {
@@ -959,7 +1050,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["reader","markdown","order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["reader","markdown","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -1007,7 +1098,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
       localStorage.setItem("skiff.theme",theme);
       localStorage.setItem("skiff.language",lang);
     },{theme,lang});
-    if(["thinking","steps","device"].includes(action)) {
+    if(["thinking","steps","tool-steps","device"].includes(action)) {
       avatar=require("../../../../server/assets/default-photos.json")["mascot:ella"];
       await page.emulateMedia({reducedMotion:"no-preference"});
     }

@@ -5,6 +5,8 @@
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
 - [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、渐隐、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。
+- [自动] #1032 `SyncDeltaTest.toolSteps*` 回放同轮连续三次工具调用。系统事件只触发会话增量，不额外请求任务列表。原地更新同一条步骤消息，重复、旧版本、异常字段和跨会话数据不串入，旧版历史遇到排队追问时保持原轮顺序。步骤不结束前台轮，不再显示思考三点，派发设备后头像回到静止。千条历史沿用旧消息对象。
+- [实拍复核] #1032 `ChatReplyUiTest#toolStepsLight`、`#toolStepsDark` 逐图检查运行中的灰色动作、完成后三步收成一行、点开才显示明细，过渡正文和设备卡按顺序保留，深浅色、宽窄屏下无重复、遮挡或参数。排除预览中同一派派在其他会话的待回执协作，验证单独派工后头像挂机。`PaiMotionTest.targetCollaborationCanPrecedeItsSessionButCannotCrossAccounts` 单独验证仍在协作时保持干活态。
 - [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
 - [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
 - [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。

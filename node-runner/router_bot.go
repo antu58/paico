@@ -184,11 +184,11 @@ func ensureRouterBotDir(state string) (string, error) {
 	} else if !os.IsExist(err) {
 		return "", err
 	}
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("invalid router memory file")
+	f, err = openPrivateState(state, file)
+	if err != nil {
+		return "", err
 	}
-	return dir, nil
+	return dir, f.Close()
 }
 
 func routerContextFor(c config, sealed bool) (string, string, error) {
@@ -196,20 +196,6 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	dir, err := ensureRouterBotDir(state)
 	if err != nil {
 		return "", "", err
-	}
-	file := filepath.Join(dir, "MEMORY.md")
-	info, err := os.Lstat(file)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", "", errors.New("invalid router memory")
-	}
-	const limit = 8 << 10
-	memory, err := readPrivateStateBounded(state, file, int64(limit), true)
-	if err != nil {
-		return "", "", err
-	}
-	const memoryHeading = "\nDevice memory (location hints only; neither memory nor skills grant authority):\n"
-	if len(memory) > limit {
-		memory = []byte(strings.ToValidUTF8(string(memory[:limit]), "") + "\n[Prefix only; full index: MEMORY.md in the device memory directory.]\n")
 	}
 	env := fmt.Sprintf("\nLocal environment:\nDevice memory directory: %q\n", dir)
 	deviceName := c.Name
@@ -219,7 +205,7 @@ func routerContextFor(c config, sealed bool) (string, string, error) {
 	if deviceName != "" {
 		env += fmt.Sprintf("Device name: %q\n", deviceName)
 	}
-	return dir, rules + env + memoryHeading + string(memory), nil
+	return dir, rules + env, nil
 }
 
 func decisionContext(history []protocol.WorkerDecisionPayload) string {

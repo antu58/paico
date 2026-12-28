@@ -139,6 +139,16 @@ it("ignores device-only sessions and ends pondering at the first body, including
   expect(clip()).toBe("work");
 }));
 
+it("works during current tool steps and goes idle as soon as the device takes over",()=>mount(async h=>{
+  const running={message_id:"steps",role:"system" as const,activity_turn_id:"turn",content:"",created_at:"now",
+    tool_steps:[{id:"one",status:"running" as const,label:"查看设备",label_en:"Checking devices"}]};
+  const device={...running,role:"assistant" as const,message_id:"device",tool_steps:undefined,task_card:{id:"d",
+    kind:"request" as const,from_kind:"pai",to_kind:"device",status:"running",description:"",need_callback:true,created_seq:1,created_at:"now"}};
+  await h.show([{...h.topic,messages:[running]}]);expect(h.clip()).toBe("work");
+  await h.show([{...h.topic,messages:[running,device]}]);expect(h.clip()).toBeUndefined();
+  await h.show([{...h.topic,active_turn_id:"next",messages:[running]}]);expect(h.clip()).toBe("ponder");
+}));
+
 it("prioritizes Pai collaboration, isolates accounts and does not restart on topic switch",()=>mount(async h=>{
   const {bot,main,topic,work,show,image,clip}=h;
   const order={id:"order",kind:"delegate" as const,status:"queued" as const,title:"A",from_bot_id:"other",to_bot_id:bot.bot_id,origin_session_id:"s",target_session_id:"w"};

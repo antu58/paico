@@ -158,6 +158,18 @@ func hostLoop(t *testing.T, drop bool) {
 			}
 		}
 		if strings.Contains(string(d.Input), "dispatch") {
+			if page != "" || !strings.Contains(d.MemoryRules, "偏好") {
+				return "", errors.New("unexpected memory injection")
+			}
+			hit, e := tool(protocol.ToolCallPayload{Tool: "read_memory_index", OperationID: digest("memory:" + d.MessageID), Args: json.RawMessage(`{"query":"周报"}`)})
+			if e != nil || !hit.OK || !strings.Contains(string(hit.Result), "中文周报") {
+				return "", errors.New("prior preference unavailable")
+			}
+			host.ReportDiscovery(ctx, digest("find:"+d.MessageID))
+			list, e := tool(protocol.ToolCallPayload{Tool: "lookup_nodes", OperationID: digest("devices:" + d.MessageID), Args: json.RawMessage(`{}`), UserMessage: "我来查看设备。"})
+			if e != nil || !list.OK {
+				return "", errors.New("devices unavailable")
+			}
 			v, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: json.RawMessage(`{"node_id":"E2","task":"check files"}`)})
 			if e != nil || !v.OK {
 				return "", errors.New("dispatch failed")
@@ -378,9 +390,17 @@ func hostLoop(t *testing.T, drop bool) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("cross node dispatch timed out")
 	}
-	<-started
+	dispatched := <-started
 	queueEventually(t, func() bool {
-		return exists(ctx, a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='completed'", session)
+		return exists(ctx, a.db, `SELECT FROM session_messages prefix
+			JOIN session_messages steps USING(session_id) JOIN session_messages text USING(session_id)
+			JOIN session_messages card USING(session_id)
+			WHERE prefix.session_id=$1 AND prefix.queue_input->>'activity_turn_id'=$2 AND prefix.content='partial'
+			AND steps.queue_input->>'activity_turn_id'=$2 AND jsonb_array_length(steps.queue_input->'tool_steps')=3
+			AND steps.queue_input#>>'{tool_steps,-1,status}'='succeeded' AND steps.role='system'
+			AND text.queue_input->>'activity_turn_id'=$2 AND text.content='我来查看设备。'
+			AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'
+			AND prefix.position<steps.position AND steps.position<text.position AND text.position<card.position`, session, dispatched.TurnID)
 	})
 	if exists(ctx, a.db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('memory_revisions','bot_memory_events','bot_memory_save_requests')") {
 		t.Fatal("memory copied")
@@ -553,12 +573,9 @@ func hostLoop(t *testing.T, drop bool) {
 	a.setBotSkill(ctx, p, bot, skill, true)
 	send("large skill", 202)
 	queueEventually(t, func() bool {
-		return exists(ctx, a.db, `SELECT FROM session_messages m JOIN bot_sessions b ON b.id=m.session_id WHERE b.id=$1 AND b.active_turn_id IS NULL AND m.status='failed' AND m.error LIKE '%256 KiB%'`, session)
+		return starts.Load() == 6 && exists(ctx, a.db, `SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL`, session)
 	})
 	a.setBotSkill(ctx, p, bot, skill, false)
-	if starts.Load() != 5 {
-		t.Fatal("oversized input reached Host")
-	}
 	disable(200, "")
 	if a.hostBot(ctx, a.db, p, bot)["availability"] != "agent_unavailable" || snapshot()["onboarding"].(map[string]any)["stage"] != "complete" {
 		t.Fatal("removed history")

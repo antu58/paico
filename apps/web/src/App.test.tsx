@@ -3792,6 +3792,52 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(undefined,4000);
     expect(elapsed()).toBe("");
   });
+  it("keeps tool steps in one row, renders details on demand and leaves old groups alone during streaming",async()=>{
+    const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
+    const user=userMessage();
+    const one={id:"a",label:"查看设备",label_en:"Checking devices",status:"succeeded" as const};
+    const group={message_id:"tools",role:"system" as const,status:"sent",content:"",activity_turn_id:turn,
+      created_at:at(),tool_steps:[{...one,status:"running" as const}]};
+    const change={...event("start",0),type:"message.created",resource_type:"message",resource_id:"tools",payload:{session_id:streamID}};
+    f.revise({status:"running",active_turn_id:turn,messages:[user]});
+    await f.sendEvent(event("start",0),150);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    f.revise({messages:[{...group,message_id:"stale",activity_turn_id:"old"},user,group]});
+    await f.sendEvent(change,150);
+    const row=host.querySelector<HTMLElement>('[data-message-id="tools"]')!;
+    expect(row?.textContent).toBe("正在查看设备…");
+    expect(host.querySelector("#message-stale")?.textContent).toBe("已取消 · 查看设备");
+    expect(host.querySelector(".stream-thinking,.memory-update")).toBeNull();
+    const failure={...one,id:"b",label:"读取技能",label_en:"Reading skill",status:"failed" as const};
+    const completed={...group,tool_steps:[one,failure,{...one,id:"c",status:"canceled" as const}]};
+    f.revise({messages:[user,completed]});
+    await f.sendEvent({...change,event_id:"finish"},150);
+    expect(host.querySelector('[data-message-id="tools"]')).toBe(row);
+    expect(row.querySelector("li")).toBeNull();
+    expect(row.textContent).toBe("共 3 步 · 部分未完成");
+    const button=row.querySelector("button")!;
+    await click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(row.querySelectorAll("li")).toHaveLength(3);
+    expect(row.textContent).toContain("失败");
+    expect(row.textContent).toContain("已取消");
+    await click(button);
+    expect(row.querySelector("li")).toBeNull();
+    let reads=0;
+    const old=Array.from({length:1000},(_,i)=>({...completed,message_id:"old"+i,activity_turn_id:"old"+i,
+      tool_steps:[one,{...one,id:"d",get status(){reads++;return "succeeded" as const;}}]}));
+    f.revise({messages:[...old,user,completed]});
+    await f.sendEvent({...change,event_id:"history"},150);
+    expect(host.querySelectorAll(".tool-steps")).toHaveLength(1001);
+    expect(host.querySelectorAll(".tool-steps *")).toHaveLength(1001);
+    expect(host.querySelectorAll(".tool-steps li")).toHaveLength(0);
+    expect(reads).toBeGreaterThan(0);
+    reads=0;
+    await f.sendEvent(event("delta",1,{delta:"第一段"}));
+    await f.sendEvent(event("delta",2,{delta:"第二段"}));
+    expect(bubbles()[0].textContent).toContain("第一段第二段");
+    expect(reads).toBe(0);
+  });
   it("memory update and context compaction refresh only the original session and preserve live text, focus and reading position",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();

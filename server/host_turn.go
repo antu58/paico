@@ -33,7 +33,11 @@ type hostTurn struct {
 		Source string `json:"source"`
 		Body   string `json:"body"`
 	}
-	previousOwner  string
+	previousOwner string
+	skills        []struct {
+		ID      string `json:"skill_id"`
+		Version int    `json:"version"`
+	}
 	textUploads    []string
 	imageIDs       []string
 	pendingInputs  []string
@@ -45,6 +49,7 @@ type hostTurn struct {
 	offer          protocol.TurnOfferPayload
 	preference     protocol.ModelSelection
 	previous       protocol.TurnEngine
+	steps          []toolStep
 	grant          []string
 	call           callContext
 	seq            int64
@@ -274,6 +279,10 @@ func (a *app) startHost(j *foregroundJob) {
 			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
 		}
 		hints["pi_web_access"] = x.n.piWebAccess && (data.Engine == "pi-agent" || data.Engine == protocol.ManagedEngine)
+		payload := map[string]any{}
+		if pass.execute || data.Origin == originBusinessEvent {
+			x.skillIndex(ctx, t, payload, 0)
+		}
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		if slices.Contains(data.AllowedTools, "remember_fact") {
@@ -308,7 +317,7 @@ func (a *app) startHost(j *foregroundJob) {
 				message = a.handoffPrompt(ctx, t, x.call, message, dispatch, false)
 			}
 		}
-		payload := map[string]any{"message": message}
+		payload["message"] = message
 		if x.card != nil && x.card.periodic {
 			payload["schedule_contract"] = "Recurring task. The final report goes to the owner. NO_REPLY means silent. Finishing this run does not require closing the task; closing it stops future runs."
 		}
@@ -319,11 +328,7 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 			payload["continuation"] = continuation
 		}
-		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,persona,summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
-		if pass.execute || data.Origin == originBusinessEvent {
-			payload["skills"] = many(ctx, t, `SELECT s.name,s.id AS skill_id,v.version,v.content_hash,v.content,v.references_manifest AS references FROM skills s JOIN bot_skills bs ON (s.user_id,s.id)=(bs.user_id,bs.skill_id) JOIN LATERAL(SELECT version,content_hash,content,references_manifest FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1)v ON true WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
-   AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3) ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
-		}
+		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,CASE WHEN persona='' OR strpos(summary,btrim(persona,E' \n\r\t'))=0 THEN summary ELSE '' END AS summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if activities := x.call.cancelableActivities(); len(activities) > 0 {
 			payload["cancelable_activities"] = slices.Sorted(maps.Keys(activities))
 		}
@@ -347,8 +352,9 @@ func (a *app) startHost(j *foregroundJob) {
    GROUP BY i.user_id,i.id ORDER BY max(c.created_seq) DESC LIMIT 8`, p.UserID, j.bot, j.session); len(tasks) > 2 {
 				payload["receipt_tasks"] = tasks
 			}
-			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,w.task_id,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
+			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,w.task_id,i.code AS task_code,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
    FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+   LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
    WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND w.status IN ('queued','running','waiting_user')
    ORDER BY w.created_at DESC LIMIT 20`, p.UserID, j.bot, j.session))
 			if states := j.options["canvas_states"]; states != nil {

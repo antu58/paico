@@ -245,7 +245,10 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		defer clean()
 	}
 	enc := json.NewEncoder(proc.in)
-	frame := map[string]any{"executable": e.Executable, "script": e.script, "turn": d, "memory": page}
+	frame := map[string]any{"executable": e.Executable, "script": e.script, "turn": d}
+	if d.Origin == "memory_upkeep" {
+		frame["memory"] = page
+	}
 	if d.Engine == "codex" && d.Provider != "" && d.Provider != "openai" {
 		ch, valid := activeCodexChannel()
 		if !valid || ch.ID != d.Provider || ch.URL == "" {
@@ -281,6 +284,8 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 					return "", err
 				}
 			}
+		case "discovery":
+			host.ReportDiscovery(ctx, v.OperationID)
 		case "tool":
 			private = private || v.Tool == "save_secret"
 			r, err := tool(v.ToolCallPayload)

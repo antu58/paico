@@ -920,7 +920,7 @@ type dispatchOrigin struct {
 
 func (a *app) taskCardText(title, description, task string) (string, string) {
 	description = a.connectorText(firstConfigured(strings.TrimSpace(description), task), "")
-	description = a.collaborationSummary(description, 360)
+	description = strings.Join(strings.Fields(protocol.TextPreview(a.receiptSafeText(description), 360)), " ")
 	if strings.TrimSpace(title) == "" {
 		title = description
 	} else {
