@@ -288,8 +288,12 @@ class TopicsUiTest {
                     return json("main_session" to main().wire(), "items" to items, "has_more" to false)
                 if (path.endsWith("/read")) return json()
                 return fixture.request(path, method, body).also {
-                    if (path.substringBefore('?') == "/api/v1/workspace")
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
                         it.asJsonObject.add("sessions", gson.toJsonTree(listOf(main().wire()) + items))
+                        val job = Worker("job", "bot-1", "核对交付截图", "running", "demo-mac", "codex",
+                            session_id = if (resolved) "new" else "main", task_id = "t179")
+                        it.asJsonObject.add("workers", gson.toJsonTree(listOf(job)))
+                    }
                 }
             }
         }
@@ -301,6 +305,7 @@ class TopicsUiTest {
         compose.runOnIdle { model.openChat("bot-1", "main") }
         val accept = compose.onNodeWithTag("topic-accept")
         accept.assertIsDisplayed()
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         screenshot = java.io.ByteArrayOutputStream().use {
             compose.onNodeWithTag("chat-history").captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             it.toByteArray()
@@ -312,6 +317,8 @@ class TopicsUiTest {
         compose.runOnIdle { model.refresh() }
         compose.waitUntil(10_000) { !model.busy && model.book.sessions.first { it.id == "main" }.runtimeActivity?.running_workers == 0 }
         assertEquals(1, model.book.sessions.first { it.id == "new" }.runtimeActivity?.running_workers)
+        assertEquals("new", model.workspace.workers.single().session_id)
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         runBlocking(Dispatchers.Main) {
             assertNull(model.attachmentBytes("unrelated", file))
             val original = requireNotNull(model.downloadAttachment("main", file))
