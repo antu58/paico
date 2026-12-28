@@ -35,7 +35,7 @@ function buildDesktop() {
 }
 
 // Run the staged entrypoint with its public tool contracts.
-function bundleHost(resources, windows = false) {
+function bundleHost(resources, windows = false, nodeSource = process.execPath) {
   const dir = join(resources, "runtime/bot-runtime");
   mkdirSync(join(dir, "actions"), { recursive: true });
   copyFileSync(join(root, "runtime/bot-runtime/actions/catalog.json"), join(dir, "actions/catalog.json"));
@@ -57,9 +57,9 @@ if hashlib.sha256(data).hexdigest() != "48d1892809ac34d21aed7b21b3fbf6d6a4273b34
 pathlib.Path(sys.argv[1]).write_bytes(data)
 `, node]);
   } else {
-    copyFileSync(process.execPath, node);
+    copyFileSync(nodeSource, node);
   }
-  const runner = windows && process.platform !== "win32" ? process.execPath : node;
+  const runner = nodeSource !== process.execPath || (windows && process.platform !== "win32") ? process.execPath : node;
   execFileSync(runner, [entry, "--check"]);
   if (!JSON.parse(execFileSync(runner, [join(dir, "web/managed.mjs")], { input: "{}", env: {} })).ok)
     throw Error("Pi 联网扩展加载失败");
