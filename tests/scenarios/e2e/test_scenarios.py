@@ -50,6 +50,13 @@ class Selection(unittest.TestCase):
                     verify.main(args.split())
             auth.assert_not_called()
 
+    def test_s10_runs_current_host_memory_checks(self):
+        names = {name for package, name in checks('S10') if package == 'packages/host'}
+        self.assertIn('TestMemoryOnDemand', names)
+        files = list((verify.ROOT / 'packages/host').glob('*_test.go'))
+        for name in names:
+            self.assertTrue(any(f'func {name}(' in path.read_text() for path in files), name)
+
     def test_release_is_serial_explicit_and_strips_dev_environment(self):
         with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(verify, 'authorize') as auth:
             self.assertEqual(verify.main(['--release', '--dry-run']), 0)
@@ -59,11 +66,12 @@ class Selection(unittest.TestCase):
                 self.assertIn(case, DAILY)
                 self.assertEqual(sum(line.startswith(case + ' 隔离栈 ') for line in lines), 1)
             auth.assert_not_called()
-        with patch.dict(os.environ, dict(PATH='local', PAICO_E2E_AUTH_FILE='never', PAICO_DEV_ACCOUNT='never',
-                                         RUN_DIR='paperboat'), clear=True), patch('verify.subprocess.run') as run:
+        paths = dict(PATH='local', RUN_DIR='paperboat', PAICO_PUBLIC_SOURCE='/tmp/public')
+        dev = dict(PAICO_E2E_AUTH_FILE='never', PAICO_DEV_ACCOUNT='never', HTTPS_PROXY='never', OPENAI_API_KEY='never')
+        with patch.dict(os.environ, paths | dev, clear=True), patch('verify.subprocess.run') as run:
             run.return_value.returncode = 1
             self.assertEqual(verify.release_local('a' * 40), 'FAIL')
-            self.assertEqual(run.call_args.kwargs['env'], dict(PATH='local', RUN_DIR='paperboat', PAICO_E2E_ISOLATED='1'))
+            self.assertEqual(run.call_args.kwargs['env'], dict(paths, PAICO_E2E_ISOLATED='1'))
             self.assertEqual(run.call_args.args[0][-4:], ['--local', '--all', '--ref', 'a' * 40])
             self.assertNotIn('PAICO_E2E_ISOLATED', os.environ)
 

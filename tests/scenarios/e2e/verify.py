@@ -87,7 +87,7 @@ def release_local(revision):
     # Never pass dev credentials, proxy settings or the provider environment to the fixture.
     if os.getenv('DOCKER_HOST'):
         return 'BLOCKED'
-    env = {k: os.environ[k] for k in ('HOME', 'PATH', 'TMPDIR', 'RUN_DIR') if k in os.environ}
+    env = {k: os.environ[k] for k in ('HOME', 'PATH', 'TMPDIR', 'RUN_DIR', 'PAICO_PUBLIC_SOURCE') if k in os.environ}
     env['PAICO_E2E_ISOLATED'] = '1'
     code = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()),
                            '--local', '--all', '--ref', revision], env=env).returncode
