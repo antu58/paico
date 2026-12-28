@@ -126,6 +126,13 @@ it("keeps the follow-up stream across worker, configuration and stale history up
   expect(applyStreamEvent(refreshed,piece("end",2,{status:"canceled"}))).toBe(refreshed);
 });
 
+it("fences a late confirmation draft as soon as its split card arrives",()=>{
+  const live=applyStreamEvent(applyStreamEvent(new Map(),piece("start",0)),piece("delta",1,{delta:"Confirm?"}));
+  const chat={...session,messages:[{message_id:"p",created_at:startedAt,role:"assistant" as const,content:"Plan",activity_turn_id:"turn",
+    topic_split:{proposal_id:"p",title:"Plan",context_summary:"Notes",status:"pending" as const}}]};
+  expect(conversationReply(live,chat)).toBeUndefined();
+  expect(settleLiveChats(live,live,{...workspace,sessions:[chat]}).get(chat.session_id)?.closed).toBe(true);
+});
 it("keeps public steps separate without restarting thinking or ending the live turn",()=>{
   const steps=["one","two"].map((content,i)=>({message_id:String(i),created_at:startedAt,role:"assistant" as const,content,activity_turn_id:"turn"}));
   const chat={...session,messages:steps};

@@ -93,10 +93,18 @@ class TopicsTest {
 
     @Test fun rejectedActionsCannotBeRevivedByReorderedSnapshots() {
         val original = main.copy(messages = listOf(Message.from(card("pending"))))
-        for (state in listOf("accepted", "declined")) {
+        for (state in listOf("accepted", "declined", "expired")) {
             val terminal = main.copy(messages = listOf(Message.from(card(state))))
+            assertEquals(state, (terminal.messages.single().topicCard as TopicCard.Split).status)
             assertEquals(terminal, original.mergeTopicState(terminal))
             assertEquals(terminal, terminal.mergeTopicState(original))
+            val focus = original.copy(window = MessageWindow(original.messages, "", ""))
+            assertEquals(terminal.messages, focus.mergeTopicState(terminal).visibleMessages)
+            val closed = main.copy(window = MessageWindow(terminal.messages, "", ""))
+            assertEquals(terminal.messages, original.mergeTopicState(closed).messages)
+            val delta = original.wire().apply { add("changed_message_ids", gson.toJsonTree(listOf("p"))) }
+            val replay = mergeWorkspace(Workspace(sessions = listOf(closed)), json("sessions" to listOf(delta)))
+            assertEquals(terminal.messages, replay.sessions.single().visibleMessages)
         }
         val archived = topic.copy(topicStatus = "archived")
         val generic = topic.copy(topicStatus = null)
@@ -105,11 +113,23 @@ class TopicsTest {
         assertEquals(generic, generic.mergeTopicState(archived.copy(botId = "x")))
     }
 
+    @Test fun splitFencesOnlyItsOwnLiveDraft() {
+        val proposal = Message.from(card("pending")).copy(activityTurnId = "split")
+        val live = Message("assistant", "再确认一次？", "live", turnId = "split")
+        assertEquals(listOf(proposal), chatTimeline(listOf(proposal), live))
+        assertEquals(2, chatTimeline(listOf(proposal), live.copy(turnId = "next")).size)
+        assertEquals(2, chatTimeline(listOf(proposal.copy(topicCard = null)), live).size)
+    }
+
     @Test fun lateCreationNeverReopensAnArchivedTopic() {
         assertEquals(topic, topic.creationTarget(null))
         assertEquals(topic, topic.creationTarget(topic.copy(topicStatus = null)))
         val renamed = topic.copy(title = "Latest")
         assertEquals(renamed, topic.creationTarget(renamed))
+        val created = topic.copy(messages = listOf(Message("assistant", "Context", "c")), beforeCursor = "")
+        assertEquals(created.copy(title = renamed.title), created.creationTarget(renamed))
+        val populated = renamed.copy(messages = listOf(Message("assistant", "Latest", "r")), beforeCursor = "")
+        assertEquals(populated, created.creationTarget(populated))
         for (blocked in listOf(topic.copy(topicStatus = "archived"), topic.copy(botId = "other"),
             topic.copy(userId = "other"), topic.copy(isMain = true), topic.copy(deletingAt = "now"))) {
             assertNull(topic.creationTarget(blocked))

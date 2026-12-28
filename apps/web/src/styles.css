@@ -1095,7 +1095,8 @@ code {
 .chat-inner > .empty { gap: 8px; }
 .chat-inner > .empty h3 { font-size: 20px; line-height: 1.35; text-wrap: balance; }
 .chat-inner > .empty .primary { margin-top: 12px; min-height: 42px; padding-inline: 20px; }
-.chat-inner > :has(+ .memory-update-row) { margin-bottom: 14px; }
+.chat-page { display: flow-root; }
+.chat-page > :has(+ .memory-update-row) { margin-bottom: 14px; }
 .memory-update-row {
   position: relative;
   overflow: clip;
@@ -1160,7 +1161,7 @@ code {
   gap: 12px;
   margin-bottom: 24px;
 }
-.chat-inner > :is(.assistant-message, .user-message):last-child { margin-bottom: 0; }
+.chat-page:last-child > :is(.assistant-message, .user-message):last-child { margin-bottom: 0; }
 .message-content > :has(+ .message-time) { margin-bottom: 0; }
 .message-time {
   display: flex;

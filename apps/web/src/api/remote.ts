@@ -65,7 +65,7 @@ import {
   defaultScheduleLimits,
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
-import {validSplit,validTopicTitle,type TopicClient,type TopicStatus} from "./topics";
+import {keepDecisions,knownSplit,validSplit,validTopicTitle,type TopicClient,type TopicStatus} from "./topics";
 import { matchesWorkspaceAction, recentSessions } from "./sessions";
 import { shareRows, sameSnapshot, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
@@ -488,11 +488,12 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         throw new DOMException("Account changed","AbortError");
       signal?.throwIfAborted();
     }
-    const rows=mapMessages(page?.items.filter((m:Row)=>m.session_id===id || (!through && !m.session_id))??[],id);
-    if(through && !rows.some(m=>m.message_id===through))throw new RemoteRequestError(copy("找不到这条消息","Message unavailable"),404);
+    const received=mapMessages(page?.items.filter((m:Row)=>m.session_id===id || (!through && !m.session_id))??[],id);
+    if(through && !received.some(m=>m.message_id===through))throw new RemoteRequestError(copy("找不到这条消息","Message unavailable"),404);
     const sessions=unfilteredCache.sessions.map(s=>{
       if(s.session_id!==id || s.bot_id!==original.bot_id)return s;
       if(!page)return {...s,historyFocus:undefined};
+      const rows=s.is_main ? keepDecisions(received,key=>knownSplit(s,key)) : received;
       if(through)return {...s,historyFocus:{messages:rows,before:page.next_before_cursor,after:page.next_after_cursor}};
       const browsing=focus && (before || after);
       const keep=browsing ? focus.messages : before || s!==original ? s.messages : [];
@@ -755,7 +756,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       name:b.name,summary:b.summary||b.purpose||"",avatar:b.avatar,avatar_file_id:b.avatar_file_id,avatar_filename:b.avatar_filename,color:"teal",soul:b.persona,skill_ids:b.skill_ids||[],
     })):previous.bots;
     const mappedSkills=Array.isArray(skills)?skills.filter(s=>s && s.builtin!==true).map(mapSkill):previous.skills;
-    const known=new Map(previous.sessions.map(s=>[s.session_id,s]));
+    const known=new Map((unfilteredCache.account?.user_id===userId ? unfilteredCache.sessions : []).map(s=>[s.session_id,s]));
     const ordinary=reconcileResources(unfilteredCache.account?.user_id===userId?unfilteredCache.sessions:[],
       (snapshot.sessions||[]).map(row=>mergeMessageChanges(known.get(row.id),mapSession(row),row.changed_message_ids)));
     const sessions=snapshot.sessions||snapshot.session_ids?recentSessions(mergeSessionDelta(previous.sessions,snapshot.sessions?ordinary:undefined,snapshot.session_ids))

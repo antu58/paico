@@ -79,6 +79,7 @@ import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
 import { topicCard, topicReadOnly } from "../api/topics";
 import { TopicCard } from "./TopicCard";
+import { ChatHistory } from "./ChatHistory";
 import { TopicStatusAction } from "./TopicStatusAction";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
@@ -552,8 +553,8 @@ export function BotView({
   const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
   // Older executions may have a decision instead of a device request.
   // Keep their status next to the latest decision, never at the end of history.
-  const requests = new Set(session?.messages.map(deviceRequestId));
-  const decisions = new Map(session?.messages.map(m=>[m.question_card?.worker_decision?.worker_id,m.message_id]));
+  const requests = useMemo(()=>new Set(session?.messages.map(deviceRequestId)),[session?.messages]);
+  const decisions = useMemo(()=>new Map(session?.messages.map(m=>[m.question_card?.worker_decision?.worker_id,m.message_id])),[session?.messages]);
   const attached = new Map<string,WorkerSummary>();
   const standalone: WorkerSummary[] = [];
   if (!session?.historyFocus) for (const w of summaryById.values()) {
@@ -666,7 +667,8 @@ export function BotView({
         if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
         else hi = mid;
       }
-      const row = rows[lo];
+      const page=rows[lo];
+      const row=page?.classList.contains("chat-page") ? Array.from(page.children).find(el=>el.getBoundingClientRect().bottom>top) : page;
       reading = row ? {row, offset:row.getBoundingClientRect().top - top} : undefined;
       positions.set(id,{top:view.scrollTop,row:row?.id,offset:reading?.offset});
     };
@@ -706,8 +708,9 @@ export function BotView({
       viewport.removeEventListener("scroll", fit);
     };
   }, [Boolean(session),session?.topic_status]);
-  const jumpMessagePresent = Boolean(messageJump && session?.session_id === messageJump.sessionId &&
-    (session.messages.some(m => m.message_id === messageJump.messageId || attached.get(m.message_id)?.id === messageJump.messageId) || standalone.some(w=>w.id===messageJump.messageId)));
+  const jumpRow = messageJump && session?.session_id === messageJump.sessionId
+    ? session.messages.find(m => m.message_id === messageJump.messageId || attached.get(m.message_id)?.id === messageJump.messageId) : undefined;
+  const jumpMessagePresent = Boolean(jumpRow || messageJump && session?.session_id === messageJump.sessionId && standalone.some(w=>w.id===messageJump.messageId));
   useEffect(() => {
     if (!messageJump || !jumpMessagePresent) return;
     const target = document.getElementById("message-" + messageJump.messageId);
@@ -966,7 +969,8 @@ export function BotView({
                 </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
             )}
-            {session&&timeline.map((m) => {
+            {session&&<ChatHistory key={session.session_id} rows={timeline}
+              anchor={jumpRow?.message_id ?? positions.get(session.session_id)?.row?.slice("message-".length)}>{m=>{
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (isSystemNote(m))
                 return <SystemNote key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
@@ -1084,7 +1088,7 @@ export function BotView({
                   </div>
                 </div>
               )}{decisionWorker && workerRow(decisionWorker)}</Fragment>;
-            })}
+            }}</ChatHistory>}
             {standalone.length>0 && <aside aria-label={zh?"设备执行":"Device activity"}>
               {standalone.map(workerRow)}
             </aside>}

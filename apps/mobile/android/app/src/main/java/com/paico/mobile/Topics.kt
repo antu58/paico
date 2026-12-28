@@ -19,7 +19,7 @@ sealed interface TopicCard {
             require(data.nonEmpty("proposal_id") == proposal)
             val status = data.nonEmpty("status")
             val target = if (status == "accepted") data.nonEmpty("session_id") else {
-                require(status in setOf("pending", "declined") && data["session_id"]?.isJsonNull != false)
+                require(status in setOf("pending", "declined", "expired") && data["session_id"]?.isJsonNull != false)
                 null
             }
             return Split(proposal, status, data.nonEmpty("title").also { require(it.validTopicTitle()) },
@@ -114,7 +114,9 @@ internal fun Conversation.creationTarget(known: Conversation?): Conversation? {
         known.externalChatId.isNotEmpty()) return null
     return when (known.topicStatus) {
         null -> this
-        "active" -> known
+        "active" -> if (known.messages.isEmpty() && known.beforeCursor == null && messages.isNotEmpty() && !olderThan(known))
+            known.copy(messages = messages, beforeCursor = beforeCursor, runtimeActivity = runtimeActivity ?: known.runtimeActivity)
+        else known
         else -> null
     }
 }
@@ -124,15 +126,19 @@ internal fun Conversation.archivedSince(previous: Conversation?) =
 
 // Workspace summaries can omit topic_status. A stale timeline must not restore a resolved action.
 internal fun Conversation.mergeTopicState(previous: Conversation?): Conversation {
-    if (previous == null || previous.botId != botId || this === previous) return this
+    if (previous == null || previous.id != id || previous.botId != botId || this === previous ||
+        (userId.isNotEmpty() && previous.userId.isNotEmpty() && userId != previous.userId)) return this
     val status = topicStatus ?: previous.topicStatus?.takeIf { isMain == false }?.let {
         if (closedAt.isNotEmpty()) "archived" else it
     }
-    if (isMain != true || messages === previous.messages) return if (status == topicStatus) this else copy(topicStatus = status)
-    val resolved = previous.messages.filter { it.topicCard is TopicCard.Split && it.topicCard.status != "pending" }
+    if (isMain != true) return if (status == topicStatus) this else copy(topicStatus = status)
+    if (messages === previous.messages && window === previous.window) return this
+    val resolved = sequenceOf(previous.messages, previous.window?.messages.orEmpty(), messages, window?.messages.orEmpty())
+        .flatten().mapNotNull { it.topicCard as? TopicCard.Split }
+        .filter { it.status != "pending" }.associateBy { it.proposal }
     if (resolved.isEmpty()) return this
-    val byId = resolved.associateBy { it.id }
-    return copy(topicStatus = status, messages = messages.map { message ->
-        if ((message.topicCard as? TopicCard.Split)?.status == "pending") byId[message.id] ?: message else message
-    })
+    return updateCards { message ->
+        val card = resolved[message.id]
+        if (card != null && (message.topicCard as? TopicCard.Split)?.status == "pending") message.copy(topicCard = card) else message
+    }
 }

@@ -616,18 +616,20 @@ private fun Chat(
         messages.filter { it.role == "user" && it.quote?.content != null }
             .associate { it.quote!!.message_id to it.id }
     }
-    val linkedWorkerIds = messages.mapNotNullTo(mutableSetOf()) { it.task_card?.takeIf { c -> c.to_kind == "device" }?.id }
-    // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
-    messages.forEach { message ->
-        if (!message.pendingWorkerDecision) return@forEach
-        val decision = message.question_card?.worker_decision ?: return@forEach
-        val worker = workerRows[decision.worker_id] ?: return@forEach
-        val task = tasksById[worker.id] ?: return@forEach
-        if (worker.status == "waiting_user" && worker.summary.isBlank() && worker.error.isBlank() &&
-            task.node_id == decision.node_id && task.task == decision.title && task.log_summary.isBlank()
-        ) linkedWorkerIds += worker.id
+    val unlinkedWorkers = remember(messages, workerRows, tasksById) {
+        val linked = messages.mapNotNullTo(mutableSetOf()) { it.task_card?.takeIf { c -> c.to_kind == "device" }?.id }
+        // A pending decision may already show this device and task. Keep rows with any extra progress or errors.
+        messages.forEach { message ->
+            if (!message.pendingWorkerDecision) return@forEach
+            val decision = message.question_card?.worker_decision ?: return@forEach
+            val worker = workerRows[decision.worker_id] ?: return@forEach
+            val task = tasksById[worker.id] ?: return@forEach
+            if (worker.status == "waiting_user" && worker.summary.isBlank() && worker.error.isBlank() &&
+                task.node_id == decision.node_id && task.task == decision.title && task.log_summary.isBlank()
+            ) linked += worker.id
+        }
+        workerRows.values.filter { it.active && it.task_id == null && it.id !in linked }
     }
-    val unlinkedWorkers = workerRows.values.filter { it.active && it.task_id == null && it.id !in linkedWorkerIds }
     val bottomIndex = messages.size + unlinkedWorkers.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
@@ -723,12 +725,24 @@ private fun Chat(
                     itemsIndexed(messages, key = { index, message ->
                         message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it:${message.quote?.message_id.orEmpty()}" }
                             ?: message.id.ifBlank { "local-$index" }
+                    }, contentType = { _, message ->
+                        when {
+                            message === live || message === waiting -> "live"
+                            message.topicCard != null -> "topic"
+                            message.task_card != null -> "task"
+                            message.question_card != null || message.execution_route != null -> "decision"
+                            else -> message.role
+                        }
                     }) { _, message ->
                         Box(Modifier.widthIn(max = 756.dp).fillMaxWidth()) {
                             val card = message.topicCard
                             if (card != null && (card !is TopicCard.Split || conversation.isMain == true) &&
                                 (card !is TopicCard.Context || conversation.isMain == false)) {
-                                TopicMessageCard(model, conversation, card)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TopicMessageCard(model, conversation, card, message.text)
+                                    MessageAttachments(model, conversation.id, message.attachments)
+                                    message.localFiles.forEach { DeviceFileChip(model, it) }
+                                }
                                 return@Box
                             }
                             if (message.hasSystemPill) {
@@ -849,7 +863,7 @@ private fun Chat(
                             }
                         }
                     }
-                    items(unlinkedWorkers, key = { "worker-${it.id}" }) { worker ->
+                    items(unlinkedWorkers, key = { "worker-${it.id}" }, contentType = { "worker" }) { worker ->
                         Row(Modifier.widthIn(max = 756.dp).fillMaxWidth()
                             .then(if (highlighted == worker.id) Modifier.border(1.dp, linear.link.copy(alpha = highlightPulse.value), LinearTokens.md) else Modifier),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -859,7 +873,7 @@ private fun Chat(
                             }
                         }
                     }
-                    items(local, key = { "intent:${it.key}:${it.reply?.id.orEmpty()}" }) { turn ->
+                    items(local, key = { "intent:${it.key}:${it.reply?.id.orEmpty()}" }, contentType = { "user" }) { turn ->
                         UserMessageBubble(model, conversation, turn.bubble, wide, turn = turn)
                     }
                     item(key = "chat-bottom") { Spacer(Modifier.height(2.dp)) }

@@ -1,5 +1,6 @@
 import type {Workspace,Session,Message,Bot} from "./models";
 import { reconcileResources } from "./messageResources";
+import {keepDecisions,knownSplit} from "./topics";
 
 const botFields = new Set<keyof Bot>([
   "bot_id","host_node_id","setup_status","setup_error","kind","role_type","deleting_at","last_node_id","last_engine",
@@ -73,6 +74,10 @@ function isOlder(next:Session, current:Session) {
 
 export function mergeMessageChanges(old: Session | undefined, row: Session, changed?: string[]): Session {
   if (old && isOlder(row, old)) return old;
+  if(old?.is_main && row.is_main && old.bot_id===row.bot_id && old.session_id===row.session_id && old.user_id===row.user_id) {
+    const messages=keepDecisions(row.messages,id=>knownSplit(old,id));
+    if(messages!==row.messages)row={...row,messages};
+  }
   if (!changed) return row;
   const updates = new Map(row.messages.map(m => [m.message_id, m]));
   const changedIds = new Set(changed);

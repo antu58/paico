@@ -15,6 +15,7 @@ it("counts trimmed Unicode code points and fails closed on malformed cards",()=>
   const session={...emptySession("m","b"),is_main:true};
   const row:Message={...message,message_id:"p",role:"assistant",created_at:""};
   expect(topicCard(row,session)).toBe("split");
+  expect(topicCard({...row,topic_split:{...split,status:"expired"}},session)).toBe("split");
   for(const patch of [{proposal_id:"x"},{status:"accepted"},{session_id:"t"},{context_summary:42},{title:[]}])
     expect(topicCard({...row,topic_split:{...split,...patch}} as Message,session)).toBeUndefined();
   expect(topicCard(row,{...session,is_main:undefined})).toBeUndefined();

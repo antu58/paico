@@ -29,10 +29,11 @@ export function TopicCard({session,message,bots,lang,offline}: {
     const name = source ? memberDisplayName(source,lang) : zh ? "派派" : "Pai";
     return <section className="topic-context">
       <small>{zh ? "来自 " : "From "}{name} · {note.ask ? (zh ? "提问" : "Question") : (zh ? "结论" : "Conclusion")}</small>
-      {note.conclusion && <p>{note.conclusion}</p>}
+      <p>{note.conclusion ?? message.content}</p>
     </section>;
   }
   const split = message.topic_split!;
+  if (split.status === "expired") return <small className="topic-kept">{zh ? "拆分建议已失效" : "Topic suggestion expired"}</small>;
   if (split.status === "declined") return <small className="topic-kept">
     <Check size={15} aria-hidden/>{zh ? "已留在主会话" : "Kept in Main"}
   </small>;

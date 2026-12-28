@@ -19,7 +19,7 @@ assert(!phoneOnly || process.env.SKIFF_QA_CASE!=="all","conflicting PAICO_PHONE_
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
-async function check(platform, width, theme, lang, chrome, count=31, portrait, palette) {
+async function check(platform, width, theme, lang, chrome, count=31, portrait, palette, stress) {
   const app = platform === "electron", mobile = width < 768;
   const t = (zh, en) => lang === "zh" ? zh : en;
   const name = [platform, width, theme, lang].join("-");
@@ -42,6 +42,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       "把上午的安排再放慢一点。","那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。"];
     main.messages=Array.from({length:24},(_,i)=>message("plan"+i,{role:i%2?"assistant":"user",content:lines[i%lines.length]}));
   }
+  const history=stress==="history" && require("./topic-history.cjs")(main,message);
+  const transfer=stress==="transfer" && require("./topic-transfer.cjs")({main,message,bot,workers,split,now});
   const long=t("跨设备协作中的设计评审、历史记录整理和会前资料准备清单","Design review and meeting notes across devices");
   const topics=Array.from({length:count},(_,i)=>row("row"+i,i<2?long:i<5?i+" "+long:t("备忘 ","Notes ")+i));
   if(mobile && count)topics[0].messages=[message("list",{session_id:"row0",
@@ -68,6 +70,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     const send = (data, status = 200) => res.writeHead(status, {"Content-Type":"application/json", "Cache-Control":"no-store"}).end(JSON.stringify(data));
     if (path === "/oauth2/browser-session") return send({protocol_version:1, active:true});
     if (req.headers.authorization !== "Bearer synthetic") return send({}, 401);
+    if(transfer && path.startsWith("/api/v1/attachments/"))return transfer.content(res,path);
     if (path === "/api/me") return send({subject:"fixture", user_id:"fixture"});
     if (path === "/notifications/stream") {
       clients.add(res);
@@ -84,9 +87,11 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     }
     const rows=[external,...topics,main];
     if(/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path))
-      return send({...workspace,bots,sessions:rows.map(({topic_status,...s})=>s),tasks:[],skills:[],workers,schedules:[],connectors:[],notifications:[]});
+      return send({...workspace,bots,sessions:rows.map(({topic_status,...s})=>history && path.endsWith("/delta") ?
+        {...s,changed_message_ids:[],messages:[]} : s),tasks:[],skills:[],workers,schedules:[],connectors:[],notifications:[]});
     const current=rows.find(s=>path.startsWith("/api/v1/sessions/"+s.id+"/"));
     if(current && path.endsWith("/read")){current.unread_count=0;return send({});}
+    if(history && current===main && path.endsWith("/messages") && searchParams.has("before_cursor"))return send(history.older(searchParams));
     if(current && path.endsWith("/messages"))return send({items:current.messages,has_more:false});
     if(path==="/api/v1/bots/"+bot+"/topics" && req.method==="GET"){
       const offset=Number(searchParams.get("offset")),limit=Number(searchParams.get("limit"));
@@ -109,7 +114,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       const target=row("new-"+sequence,data.title||split.title);
       Object.assign(split,{status:"accepted",session_id:target.id,title:target.title});
       target.messages=[message("summary",{session_id:target.id,topic_context:{source_session_id:main.id,proposal_id:"proposal",context_summary:split.context_summary}})];
-      target.messages.push(message("files",{session_id:target.id,content:"",resource_card:{
+      if(transfer)transfer.attach(target);
+      else target.messages.push(message("files",{session_id:target.id,content:"",resource_card:{
         schema:1,id:"files",kind:"files",rev:1,title:"Review",items:[{id:"f",name:"plan.txt",size_bytes:10,
           node_id:"mac",device_name:"Mac",mime_type:"text/plain",preview_kind:"text"}]}}));
       topics.unshift(target); update();
@@ -173,7 +179,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      if (palette || !process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
+      if (stress || palette || !process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
         await page.screenshot({path:join(out,name+"-"+step+".png"),scale:palette?"device":"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
@@ -206,6 +212,11 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await tap(rows.nth(index));
     };
     await heading.waitFor();
+    if(history)return await history.verify(page,emit,shot);
+    if(transfer){
+      if(mobile)await heading.tap();
+      return await transfer.verify({page,create,emit,shot,writes,selected,mainTab,topics,desktop:app && browser,out});
+    }
     if(palette) {
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
       const scroll=loc(".chat-scroll"), motion=loc(".pai-motion [data-motion]");
@@ -805,6 +816,9 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
 
 (async()=>{
   const cases = [
+    ["chrome",1180,"dark","zh",0,false,"history"],["electron",1180,"light","zh",0,false,"history"],
+    ["chrome",1210,"light","zh",0,false,"transfer"],["chrome",393,"dark","zh",0,false,"transfer"],
+    ["electron",1210,"dark","zh",0,false,"transfer"],
     ...["chrome","electron"].flatMap(platform=>["light","dark"].map(theme=>[platform,1280,theme,"zh",1,true])),
     ...["chrome","electron"].flatMap(platform=>[[platform,1291,"light","zh",4],[platform,1291,"dark","en",1]]),
     ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],
@@ -816,7 +830,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     row=>row.slice(0,4).join("-"));
   let chrome;
   try {
-    for (const [platform,width,theme,lang,count,palette] of selected) {
+    for (const [platform,width,theme,lang,count,palette,stress] of selected) {
       const photo=width===1291 && count===4;
       if (platform==="chrome" || photo || palette) chrome ??= await chromium.launch({channel:"chrome",args:["--use-mock-keychain"]});
       let portrait;
@@ -847,7 +861,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         if(palette) photos["mascot:black"]=saved;
         else portrait=saved;
       }
-      await check(platform,width,theme,lang,chrome,count,portrait,palette);
+      await check(platform,width,theme,lang,chrome,count,portrait,palette,stress);
     }
   } finally { await chrome?.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

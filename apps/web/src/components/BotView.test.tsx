@@ -238,6 +238,7 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
   const main={...emptySession("main",bot.bot_id),is_main:true,messages:[
     message("offer",{topic_split:proposal}),
     message("stale",{topic_split:{...proposal,proposal_id:"stale",status:"declined"}}),
+    message("expired",{topic_split:{...proposal,proposal_id:"expired",status:"expired"}}),
     message("done",{topic_split:{...proposal,proposal_id:"done",session_id:"archive",status:"accepted"}}),
     message("broken",{topic_split:{...proposal,proposal_id:"unrelated"}}),
   ]};
@@ -256,6 +257,8 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
   expect(host.querySelector(".session-select, [aria-label=新建会话]")).toBeNull();
   expect(host.querySelector(".topic-split")?.textContent).toContain("拆为话题");
   expect(host.querySelector(".topic-kept")?.textContent).toContain("已留在主会话");
+  expect(host.querySelector("#message-expired")?.textContent).toContain("已失效");
+  expect(host.querySelector("#message-expired button")).toBeNull();
   expect(host.querySelector(".topic-created")?.textContent).toContain("已拆分为话题");
   expect([...host.querySelectorAll(".markdown")].map(row=>row.textContent)).toEqual(["compat broken"]);
   const scroll=host.querySelector<HTMLElement>(".chat-scroll")!;

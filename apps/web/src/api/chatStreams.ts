@@ -190,6 +190,7 @@ export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"t
   if(!index){
     const turns=new Set<string>(), replies=new Set<string>(), parents=new Set<string>();
     for(const m of session.messages){
+      if(m.role==="assistant" && m.activity_turn_id && m.topic_split?.proposal_id===m.message_id)turns.add(m.activity_turn_id);
       if(m.role!=="assistant"||m.task_card||m.activity_turn_id||m.question_card?.kind==="bot-collaboration"||
         m.question_card?.kind==="agent-approval"||m.question_card?.kind==="workspace-action")continue;
       replies.add(m.message_id);

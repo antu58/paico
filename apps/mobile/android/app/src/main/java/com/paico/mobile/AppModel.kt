@@ -586,6 +586,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (mutation) actionRevision++
         val updated = book.sessions.map { row ->
             val incoming = changes.remove(row.id)?.takeIf { it.botId == row.botId } ?: return@map row
+            if (mutation && row.messages.isEmpty() && incoming.messages.isNotEmpty() && !incoming.olderThan(row)) return@map incoming
             row.copy(isMain = incoming.isMain, topicStatus = incoming.topicStatus,
                 userId = incoming.userId, title = incoming.title, closedAt = incoming.closedAt)
         } + changes.values
@@ -736,12 +737,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (!allowConversation()) return@withLock
                         val previous = book.sessions.find { it.id == sessionId && it.botId == botId }
                         val source = if (session.olderThan(previous)) requireNotNull(previous) else session
-                        val loaded = if (messageId != null && (page.before.isNotEmpty() || page.after.isNotEmpty())) {
+                        val loaded = (if (messageId != null && (page.before.isNotEmpty() || page.after.isNotEmpty())) {
                             source.copy(messages = previous?.messages.orEmpty(), beforeCursor = previous?.beforeCursor,
                                 draft_attachments = previous?.draft_attachments.orEmpty(),
                                 window = MessageWindow(page.messages, page.before, page.after))
                         } else source.copy(messages = page.messages, draft_attachments = page.drafts,
-                            beforeCursor = page.before, window = null).mergeTopicState(previous).mergeResources(previous)
+                            beforeCursor = page.before, window = null)).mergeTopicState(previous).mergeResources(previous)
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
                         book = book.copy(sessions = book.sessions.filterNot { it.id == sessionId } + loaded)
@@ -1848,7 +1849,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     target != null -> row.copy(window = MessageWindow(page.messages, page.before, page.after))
                     row.window != original.window -> return
                     else -> row.extendHistory(page, newer = after.isNotEmpty())
-                }
+                }.mergeTopicState(row)
                 book = book.copy(sessions = book.sessions.map { if (it.id == id) next else it })
                 if (viewedConversation == id) {
                     if (latest) {
@@ -3024,29 +3025,26 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             finally { deletingAttachments = deletingAttachments - localId }
         }
     }
-    private fun attachmentSession(attachment: Attachment): String? =
-        book.sessions.firstOrNull { session -> session.visibleMessages.any { message -> message.attachments.any { it.id == attachment.id } } }?.id
-            ?: outbox.rows.firstOrNull { turn -> turn.attachments.any { it.id == attachment.id } }?.id
-            ?: attachmentDrafts.entries.firstOrNull { (_, entries) -> entries.any { it.attachment?.id == attachment.id } }?.key
-    suspend fun attachmentBytes(attachment: Attachment): ByteArray? {
-        if (attachment.deleting) return null
+    private fun ownsAttachment(session: String, attachment: Attachment) =
+        book.sessions.find { it.id == session }?.visibleMessages?.any { attachment in it.attachments } == true ||
+            outbox.rows.any { it.id == session && attachment in it.attachments } ||
+            attachmentDrafts[session]?.any { it.attachment == attachment } == true
+    suspend fun attachmentBytes(session: String, attachment: Attachment): ByteArray? {
+        if (attachment.deleting || !ownsAttachment(session, attachment)) return null
         val repo = repository ?: return null
-        val session = attachmentSession(attachment) ?: return null
         return try {
             val bytes = repo.attachmentContent(attachment)
-            bytes.takeIf { repository === repo && attachmentSession(attachment) == session && it.size.toLong() == attachment.size_bytes }
+            bytes.takeIf { repository === repo && ownsAttachment(session, attachment) && it.size.toLong() == attachment.size_bytes }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
     }
-    suspend fun downloadAttachment(attachment: Attachment): File? {
+    suspend fun downloadAttachment(session: String, attachment: Attachment): File? {
         val account = workspace.account ?: return null
         val repo = repository ?: return null
-        val session = attachmentSession(attachment) ?: return null
         val origin = gateway.canonical
-        val bytes = attachmentBytes(attachment) ?: return null
-        if (repository !== repo || attachmentSession(attachment) != session) return null
+        val bytes = attachmentBytes(session, attachment) ?: return null
         val file = withContext(Dispatchers.IO) { draftStore.write(origin, account.subject, session, attachment, bytes) }
-        return if (repository === repo && attachmentSession(attachment) == session) file
+        return if (repository === repo && ownsAttachment(session, attachment)) file
             else { file.delete(); null }
     }
 
