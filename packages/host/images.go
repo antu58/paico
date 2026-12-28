@@ -133,7 +133,7 @@ func (s SessionStore) WorkerTask(j protocol.Job) (string, error) {
 	if len(j.Images) == 0 {
 		return j.Task, nil
 	}
-	images, err := s.TurnImages(protocol.TurnStartPayload{BotID: j.BotID, SessionID: j.ImageSession, CacheID: j.ImageCacheID, Resources: j.Images})
+	images, err := s.TurnImages(protocol.TurnStartPayload{BotID: j.BotID, SessionID: j.SessionID, CacheID: j.CacheID, Resources: j.Images})
 	if err != nil || len(images) != len(j.Images) {
 		return "", os.ErrPermission
 	}

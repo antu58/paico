@@ -116,13 +116,21 @@ internal fun AttachmentPicker(model: AppModel, enabled: Boolean) {
 }
 
 @Composable
-internal fun FileGlyph(download: Boolean = false) {
+internal fun FileGlyph(download: Boolean = false, image: Boolean = false) {
     val tint = linear.secondary
     Canvas(Modifier.size(if (download) 17.dp else 20.dp)) {
         val unit = size.width / 20f
         val outline = Stroke(1.5f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val icon = Path().apply {
-            if (download) {
+            if (image) {
+                addRoundRect(androidx.compose.ui.geometry.RoundRect(2 * unit, 3 * unit, 18 * unit, 17 * unit,
+                    androidx.compose.ui.geometry.CornerRadius(2 * unit)))
+                moveTo(2 * unit, 14 * unit)
+                lineTo(7 * unit, 9 * unit)
+                lineTo(11 * unit, 13 * unit)
+                lineTo(14 * unit, 10 * unit)
+                lineTo(18 * unit, 14 * unit)
+            } else if (download) {
                 moveTo(10 * unit, 2 * unit)
                 lineTo(10 * unit, 13 * unit)
                 moveTo(5 * unit, 8 * unit)
@@ -146,6 +154,7 @@ internal fun FileGlyph(download: Boolean = false) {
                 lineTo(11 * unit, 14 * unit)
             }
         }
+        if (image) drawCircle(tint, 1.4f * unit, androidx.compose.ui.geometry.Offset(13.5f * unit, 7 * unit))
         drawPath(icon, tint, style = outline)
     }
 }
@@ -229,7 +238,23 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
 }
 
 @Composable
+internal fun ClearedFile(model: AppModel, name: String, image: Boolean = false) {
+    Row(Modifier.widthIn(max = 260.dp).fillMaxWidth().clip(LinearTokens.md)
+        .background(linear.surfaceHoverSoft).testTag("session-cleared-file").semantics(mergeDescendants = true) {}
+        .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FileGlyph(image = image)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyMedium, color = linear.muted,
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(model.t("文件已清理", "File cleared"), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
 internal fun DeviceFileChip(model: AppModel, file: DeviceFileRef, modifier: Modifier = Modifier, embedded: Boolean = false) {
+    if (file.cleared == true) return ClearedFile(model, file.name)
     val label = model.nodeDisplayName(file.node_id, file.device_name)
     val outline = if (embedded) modifier else modifier.clip(LinearTokens.md).background(linear.canvas)
         .then(Modifier.padding(7.dp))
@@ -317,7 +342,8 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
     val coroutine = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         attachments.forEach { attachment ->
-            if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
+            if (attachment.cleared) ClearedFile(model, attachment.filename, attachment.kind == "image")
+            else if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
                 val owner = model.workspace.account?.user_id
                 var selected by rememberSaveable(owner, sessionId, attachment.id) { mutableStateOf(false) }
                 val viewport = rememberImageViewport(owner, sessionId, attachment.id)

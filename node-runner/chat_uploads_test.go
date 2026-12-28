@@ -42,7 +42,7 @@ func TestChatImage(t *testing.T) {
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("snapshot retained")
 	}
-	job := protocol.Job{BotID: tr.ChatBotID, ImageCacheID: tr.ChatCacheID, Task: "compare", UserID: c.UserID, ImageSession: turn.SessionID, Images: turn.Resources}
+	job := protocol.Job{BotID: tr.ChatBotID, CacheID: tr.ChatCacheID, Task: "compare", UserID: c.UserID, SessionID: turn.SessionID, Images: turn.Resources}
 	job.Task, err = c.sessionStore().WorkerTask(job)
 	if err != nil {
 		t.Fatal(err)

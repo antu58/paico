@@ -328,7 +328,9 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | POST /sessions/{id}/read | 传 `through_revision` 仅确认已展示的版本。旧版本不清新未读，返回最新 BotSession。省略版本兼容旧端，保留 needs_you |
 | PATCH /sessions/{id}/state | `{title?,status?:"idle"|"running",has_unread?,needs_you?}`；标题仅本人显式保存（含确认 AI 回填），去首尾空白后 1–60 个 Unicode 码点，否则 400 INVALID_SESSION_TITLE。跨号改名或生成均 403 SESSION_ACCESS_DENIED。保存触发 `session.updated`，记忆整理不改名。状态按运行中的工作和原卡重算，打断使用 `POST /sessions/{id}/stop`；200 BotSession |
 | POST /sessions/{id}/title/generate | `{}`；仅返回 `{title}`，按当前语言用所属宿主总结近期有效对话，不带工具或记忆。取消请求中止独立轮次。不产生聊天记录或改名事件；422 INSUFFICIENT_CONTEXT、409 PAI_HOST_OFFLINE / HOST_MODEL_UNAVAILABLE / HOST_AGENT_UNAVAILABLE、429 CLI_QUOTA_EXHAUSTED、504 HOST_TIMEOUT、502 TITLE_GENERATION_FAILED |
-| DELETE /sessions/{id} | 204；同步清理会话所有附件底层对象，并发旧回复不会重建会话；存在活动 Worker 返回 409 ACTIVE_WORKERS_EXIST；须先完成或取消来源于此会话的未完成任务，否则 409 |
+| GET /sessions/{id}/cache | 返回 `{size_bytes, estimated, version}`。按设备实测并加上作品版本正文，离线设备按已知上传大小估计。 |
+| DELETE /sessions/{id}/cache?version=… | 主会话和话题均可清理。保留聊天记录和记忆，返回 `{pending}` 表示是否还在等待设备回执。执行中或版本变化时返回 409 `SESSION_CACHE_BUSY` 或 `SESSION_CACHE_CHANGED`。 |
+| DELETE /sessions/{id} | 204，同步清理非主话题的缓存，离线设备重连后回收。主会话、运行中的任务和待处理的确认会阻止删除。归档保留文件。 |
 | POST /sessions/{id}/retry | `{message_id}`；按失败的原用户消息重新请求模型（含纯文本），复用已绑定附件，接受返回 202；已成功重试返回已有回复，并发 409 |
 | POST /bots/{id}/chat | `{message,session_id?,new_session_id?,client_message_id,quoted_message_id?,expected_version?,attachment_ids?:string[],local_files?:LocalFileRef[],delivery?:"queue"或"interrupt",turn_id?,execute?:boolean,node_id?,account_id?,engine?,model?,thinking?}`；接收返回 202 `{session_id,message_id,queued,session,message}`，缺键返回 400。指定 interrupt 则停止旧轮次并优先执行新消息，返回 202。`new_session_id` 与非空 `session_id` 互斥，首条消息事务创建并入队；同会话与非空 `client_message_id` 重放返回同一权威消息。省略两种会话 ID 时服务端自动分配 |
 | POST /sessions/{id}/stop | 默认或 `scope:"turn"` 只停止生成，`cancel_queued:true` 可一并取消前台队列及附件。`scope:"all"` 同时停止当前轮次、取消前台队列和本会话未终态 Worker、撤销待处理回执、终止本会话接单；对要求回执的发单递归终止关联协作轮次和设备执行，保留目标会话中无关的工作。可选 `turn_id` 不匹配时不执行。200 `{session,stopped_turn_id,interrupted_message_id,canceled_queued,canceled_workers}`，无对应 ID 时返回空字符串。 |
@@ -390,15 +392,15 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 
 ### 会话附件
 
-`Attachment = {id, filename, mime_type, size_bytes, kind:"image"|"file", content_url, deleting?}`；`content_url` 为 `/api/v1/attachments/{id}/content`，不含访问令牌。所有接口须当前账户 Bearer 鉴权。
+`Attachment = {id, filename, mime_type, size_bytes, kind:"image"|"file", content_url?, deleting?, cleared?}`；`content_url` 为 `/api/v1/attachments/{id}/content`，不含访问令牌。已清理的附件保留文件名，返回 `cleared: true` 并移除下载地址。所有接口须当前账户 Bearer 鉴权。
 
 | 方法/路径（均以 /api/v1 开头） | 请求和响应 |
 | --- | --- |
 | POST /attachments | multipart/form-data `file`（单文件 ≤20 MiB）、必填 `session_id`、`bot_id`、`target_node_id`、可选 `client_upload_id`（同会话幂等上传，同键不同文件 409）；201 Attachment；文件超限 413。 |
-| GET /attachments/{id}/content | 200 真实字节，跨用户 404；`X-Content-Type-Options: nosniff`、`Cache-Control: private, max-age=3600`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
+| GET /attachments/{id}/content | 200 真实字节，跨用户或已清理返回 404。`X-Content-Type-Options: nosniff`、`Cache-Control: private, no-store`、`Vary: Authorization`，非图片 `Content-Disposition: attachment`。 |
 | DELETE /attachments/{id} | 204 取消未发草稿并立即释放空间；已绑定消息 409。 |
 
-会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点声明 `chat_uploads` 后可接收会话上传和 `delete_upload`；会话删除后由原节点按身份清理，离线重连补清。本机 `reference` 不进入账本。取消排队时清理不再引用的直传副本。每天核查一次，连续两次未被消息或附件引用的直传副本按同一身份清理，重启重新计时。
+会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点同时声明 `chat_uploads` 和 `session_cache` 后可接收会话上传和 `delete_upload`。整次清理只下发原会话的目录编号，收到成功回执再销账。本机 `reference` 不进入账本。取消排队时清理不再引用的直传副本。每天核查一次，连续两次未被消息或附件引用的直传副本按同一身份清理，重启重新计时。
 
 `attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。PNG、JPEG、WebP、GIF 图片使用 `attachment_ids` 或同会话托管直传回执。裸路径返回 409 `CHAT_IMAGE_UPLOAD_REQUIRED`。托管图片与本轮附件合计最多 5 个，图片总量 ≤40 MiB。宿主按会话和摘要校验原图。未答历史优先保留近期图片，超过剩余容量时传 `omitted_history_images:true`，历史图片不授予派工权限。
 

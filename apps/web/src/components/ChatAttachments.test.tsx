@@ -112,7 +112,8 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   await act(async()=>button("话题操作 架构与技术选型").click());
   await act(async()=>document.querySelector<HTMLButtonElement>(".agent-menu .danger")!.click());
   const confirm=document.querySelector("dialog")!;
-  expect(confirm.textContent).toContain("会话附件也将一并删除");
+  expect(confirm.textContent).toContain("上传的附件和生成的临时文件会一并清理");
+  expect(confirm.textContent).toContain("不影响项目代码和另存到其他位置的文件");
   await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
   await expect(api.attachmentContent(sendSpy.mock.calls[0][1][0].id)).rejects.toThrow();
   expect(host.querySelector(".user-message img")).toBeNull();
@@ -236,4 +237,24 @@ it("retains failed pasted text and retries with the same upload identity",async(
   await act(async()=>drafts.drafts[0].retry!());
   expect(upload).toHaveBeenCalledTimes(2);
   expect(upload.mock.calls[0][1]?.client_upload_id).toBe(upload.mock.calls[1][1]?.client_upload_id);
+});
+
+it("clears only the confirmed preview uploads, retaining message names and rejecting stale sizes",async()=>{
+  const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
+  const session=(await api.load()).sessions.find(s=>s.bot_id===scope.bot_id && s.is_main)!;
+  const target={...scope,session_id:session.session_id};
+  const cache=api.sessionCache!;
+  const image=await api.uploadAttachment(photo,target);
+  await api.send({session_id:session.session_id,content:"正文",agent_id:"",attachment_ids:[image.id]},()=>{});
+  const old=await cache.get(session);
+  const draft=await api.uploadAttachment(doc,target);
+  await expect(cache.clear(session,old.version)).rejects.toMatchObject({code:"SESSION_CACHE_CHANGED"});
+  const info=await cache.get(session);
+  expect(info.size_bytes).toBe(photo.size+doc.size);
+  await cache.clear(session,info.version);
+  for(const file of [image,draft])await expect(api.attachmentContent(file.id)).rejects.toThrow();
+  const row=(await api.load()).sessions.find(s=>s.session_id===session.session_id)!;
+  expect(row.draft_attachments).toEqual([]);
+  expect(row.messages.find(m=>m.content==="正文")?.attachments?.[0]).toMatchObject({filename:"shot.png",cleared:true});
+  expect((await cache.get(session)).size_bytes).toBe(0);
 });

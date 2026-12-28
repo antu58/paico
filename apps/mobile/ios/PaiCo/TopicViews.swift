@@ -238,6 +238,7 @@ struct TopicList: View {
             Button(p.text("标为已读", "Mark as read"), systemImage: "envelope.open") { Task { await state.markConversationRead(row.id) } }
                 .disabled(state.busy)
         }
+        SessionCacheActions(row: row)
         if state.canClearAttention(row) {
             Button(p.text("清除需要你", "Clear attention"), systemImage: "checkmark.circle") {
                 Task { _ = await state.resetConversationState(row.id, needsYou: false) }
@@ -400,5 +401,39 @@ struct TopicCardView: View {
                 if let target = try await state.resolveSplit(id, sessionID: session.id, title: title) { choose(target) }
             } catch { self.error = p.topicError(error) }
         }
+    }
+}
+
+struct SessionCacheActions: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let row: Conversation
+    var body: some View {
+        Button(p.text("清理会话缓存", "Clear chat cache"), systemImage: "eraser") {
+            Task { await state.requestSessionCleanup(row) }
+        }
+        if row.is_main == false && row.topic_status == "active" {
+            Button(p.text("删除话题", "Delete topic"), systemImage: "trash", role: .destructive) {
+                Task { await state.requestSessionCleanup(row, deleting: true) }
+            }
+        }
+    }
+}
+
+struct SessionCacheMenu: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let row: Conversation
+    var body: some View {
+        Menu {
+            if row.is_main == false { SessionTitleAction(id: row.id) }
+            SessionCacheActions(row: row)
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(SkiffTheme.muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(state.busy || row.deleting_at != nil)
+        .accessibilityLabel(p.text("会话操作", "Conversation actions"))
+        .accessibilityIdentifier("session-cache-menu-" + row.id)
     }
 }

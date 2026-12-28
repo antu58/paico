@@ -308,6 +308,24 @@ extension PreviewRepository {
                 .init(id: "pattern-old", botID: "preview-independent-manager", title: t("历史讨论", "Old discussion"), lastMessageAt: old)
             ]
         }
+        if ProcessInfo.processInfo.arguments.contains("--preview-session-cache") {
+            var main = state.previewMain("preview-bot")
+            main.messages = try! JSONDecoder().decode([ChatMessage].self, from: Data(#"""
+            [{"id":"draft","role":"user","content":"按这份设计，帮我做一个活动页。","status":"sent","attachments":[
+              {"id":"photo","kind":"image","mime_type":"image/png","size_bytes":93216,"filename":"海报草图.png","cleared":true},
+              {"id":"pdf","kind":"file","mime_type":"application/pdf","size_bytes":2621440,"filename":"春季发布会主视觉提案与渠道物料尺寸说明（校对版）.pdf","content_url":"/api/v1/attachments/pdf/content"}]},
+             {"id":"web","role":"assistant","content":"活动页已经做好了，手机上也能预览。","status":"sent",
+              "resource_card":{"id":"web","schema":1,"rev":2,"title":"活动页","kind":"artifact","status":"cleared",
+              "versions":[{"version":1,"name":"活动页.html","mime_type":"text/html","size_bytes":1234}]}},
+             {"id":"script","role":"assistant","content":"生成页面用的脚本也放在这里。","status":"sent",
+              "resource_card":{"id":"script","schema":1,"rev":2,"title":"脚本","kind":"files",
+              "items":[{"id":"code","name":"build-page.py","mime_type":"text/plain","size_bytes":28,"node_id":"pc","device_name":"电脑","status":"cleared"}]}}]
+            """#.utf8))
+            state.conversations.upsert(main)
+            if let i = state.conversations.firstIndex(where: { $0.id == "pattern-read" }) {
+                state.conversations[i].messages = main.messages
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-topic-navigation") {
             for (offset, i) in state.conversations.indices.enumerated() {
                 state.conversations[i].user_id = initialWorkspace.account?.user_id

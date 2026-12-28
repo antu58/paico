@@ -23,14 +23,17 @@ import java.io.FileOutputStream
 @Composable
 internal fun FileReferences(model: AppModel, session: String, card: MessageResource, busy: Boolean,
                             errors: Map<ResourceItem, Pair<String, String>>, download: (List<ResourceItem>) -> Unit) {
+    val (cleared, items) = card.items.partition { it.status == "cleared" }
+    cleared.forEach { ClearedFile(model, it.filename, it.mime_type.startsWith("image/")) }
+    if (items.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ResourceItem?>(null) }
     val client = model.fileClient
     val current = model.viewedConversation == session && model.foreground
     val online = model.toolNetworkAvailable && model.approvalsOnline
     val tap = Modifier.heightIn(min = 48.dp)
-    val count = card.items.size
-    val single = card.items.singleOrNull()
+    val count = items.size
+    val single = items.singleOrNull()
     fun offline(item: ResourceItem) = !online || model.workspace.nodes.any { it.node_id == item.node_id && !it.online }
     @Composable fun Source(item: ResourceItem) {
         val disconnected = offline(item)
@@ -47,9 +50,9 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
                 style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             if (single != null) Source(single)
             else {
-                val devices = card.items.map { it.device_name }.distinct()
+                val devices = items.map { it.device_name }.distinct()
                 val source = devices.singleOrNull() ?: model.t("${devices.size} 台设备", "${devices.size} devices")
-                Text("${fileSizeLabel(card.items.sumOf { it.size_bytes })} · $source", color = linear.muted,
+                Text("${fileSizeLabel(items.sumOf { it.size_bytes })} · $source", color = linear.muted,
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -58,7 +61,7 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
     }
     var refreshed by remember { mutableStateOf<MessageResource?>(null) }
     if (!open) return
-    if (client != null && current && online && refreshed == null && card.items.any { it.preview_kind == null }) {
+    if (client != null && current && online && refreshed == null && items.any { it.preview_kind == null }) {
         var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
         LaunchedEffect(card) {
             try {
@@ -70,10 +73,10 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
         failure?.let { Text(model.t(it.first, it.second), color = linear.danger) }
     }
     val authorized = refreshed ?: card
-    if (single == null) LinearTextButton({ download(card.items) }, tap, !busy && online) {
+    if (single == null) LinearTextButton({ download(items) }, tap, !busy && online) {
         Text(model.t("全部下载", "Download all"))
     }
-    card.items.forEachIndexed { index, item ->
+    items.forEach { item ->
         if (single == null) {
             Text(item.filename, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                 style = MaterialTheme.typography.titleSmall, color = linear.ink)
@@ -82,7 +85,7 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
         (errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError))?.let {
             Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium)
         }
-        val file = authorized.items[index]
+        val file = authorized.items.first { it.id == item.id }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (file.previewKind != null && client != null) LinearTextButton({ preview = file },
                 tap.testTag("preview-${item.id}"), current && !offline(item)) {

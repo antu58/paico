@@ -1,16 +1,17 @@
-import { DialogActions, Popover } from "./overlays";
+import { Popover } from "./overlays";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DraftText, DraftPreviews } from "../api/chatDrafts";
 import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { SessionSource } from "./CollaborationCard";
 import { type Bot, type Session } from "../api/models";
-import { needsDeleteConfirmation, sessionAttentionLabels, sessionDisplayTitle } from "../api/sessions";
-import { CompactTime, Modal } from "./ui";
+import { needsDeleteConfirmation, sessionDisplayTitle } from "../api/sessions";
+import { CompactTime } from "./ui";
 import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
-import { EditTitleAction, SessionTitleEditor } from "./SessionTitle";
+import { SessionCacheDialog } from "./SessionCache";
+import { ClearCacheAction, EditTitleAction, SessionTitleEditor, useTitleMenu } from "./SessionTitle";
 import { TopicStatusAction, useTopicAction } from "./TopicStatusAction";
 import { recoverRead } from "../api/recoverRead";
 import { useTopics } from "../api/topics";
@@ -99,13 +100,12 @@ export function AllSessions({
   const deleteLabel = zh ? "删除话题" : "Delete topic";
   const [pendingId, setPendingId] = useState<string>();
   const pending=sessions.find(s=>s.session_id===pendingId && s.topic_status==="active");
-  const labels = pending ? sessionAttentionLabels(pending, lang) : [];
+  const cache=useTitleMenu()?.cache;
   const [busy, setBusy] = useState(false);
   function closeMenu() {
     anchor.current?.focus({preventScroll:true});
     setMenuId(undefined);
   }
-  const hasAttachments = (session: Session) => Boolean(session.draft_attachments?.length) || session.messages.some(m => m.attachments?.length);
   function preview(session: Session) {
     const text = draftPreviews?.get(session.session_id);
     if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
@@ -115,7 +115,7 @@ export function AllSessions({
   }
   async function remove(session: Session, confirmed = false) {
     const hasLocalDraft = draftPreviews?.has(session.session_id) || draftSessionIds.includes(session.session_id);
-    if (!confirmed && needsDeleteConfirmation(session, hasLocalDraft)) {
+    if (!confirmed && (cache || needsDeleteConfirmation(session, hasLocalDraft))) {
       setPendingId(session.session_id);
       return;
     }
@@ -210,46 +210,15 @@ export function AllSessions({
       {menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
         <EditTitleAction session={menu} lang={lang} beforeEdit={closeMenu}/>
         <TopicStatusAction key={menu.session_id} session={menu} lang={lang} done={closeMenu}/>
+        <ClearCacheAction session={menu} lang={lang} done={closeMenu}/>
         {menu.topic_status === "active" && <button className="danger" disabled={busy} onClick={event=>{
           event.stopPropagation();
           closeMenu();
           void remove(menu);
         }}><Trash2 size={15} aria-hidden/>{deleteLabel}</button>}
       </Popover>}
-      {pending && (
-        <Modal
-          title={zh ? "确认删除话题" : "Delete topic?"}
-          closeLabel={zh ? "关闭" : "Close"}
-          dismissible={!busy}
-          close={() => {
-            if (!busy) setPendingId(undefined);
-          }}
-        >
-          <p>
-            {zh
-              ? `删除「${sessionDisplayTitle(pending, lang)}」后，对话记录无法恢复。`
-              : `After you delete “${sessionDisplayTitle(pending, lang)}”, its messages can’t be recovered.`}
-            {hasAttachments(pending) && (zh ? "会话附件也将一并删除。" : " Attachments will also be deleted.")}
-          </p>
-          {labels.length > 0 && <p className="muted">{labels.join(zh ? "、" : ", ")}</p>}
-          <DialogActions>
-            <button
-              className="secondary ghost"
-              disabled={busy}
-              onClick={() => setPendingId(undefined)}
-            >
-              {zh ? "取消" : "Cancel"}
-            </button>
-            <button
-              className="danger"
-              disabled={busy}
-              onClick={() => void remove(pending, true)}
-            >
-              {zh ? "确认删除" : "Delete"}
-            </button>
-          </DialogActions>
-        </Modal>
-      )}
+      {pending && <SessionCacheDialog key={pending.session_id} session={pending} api={cache} zh={zh}
+        close={()=>setPendingId(undefined)} remove={()=>remove(pending,true)}/>}
     </>
   );
 }

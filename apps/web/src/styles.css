@@ -1737,6 +1737,25 @@ code {
   max-width: min(254px, 100%);
   min-width: 0;
 }
+.attachment-file.cleared-file {
+  gap: 9px;
+  padding: 9px 12px 9px 9px;
+  width: min(232px, 100%);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink-muted) 6%, var(--surface));
+  border-color: var(--hairline);
+}
+.cleared-file-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink-muted) 9%, transparent);
+  color: var(--muted);
+}
+.cleared-file .attachment-file-details strong { color: var(--ink-muted); font-size: 13px; }
+.cleared-file .attachment-file-details small { margin-top: 1px; font-size: 12px; }
 .attachment-file-details { flex: 1; min-width: 0; }
 .attachment-file-details strong {
   display: block;

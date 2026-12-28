@@ -1075,8 +1075,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				images = unique
 			}
 		}
+		if sourceSession != "" && node.chatUploads {
+			job.SessionID = sourceSession
+			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, sourceSession, job.NodeID)
+		}
 		if len(images) > 0 {
-			job.ImageSession = call.Session
 			bindWorkerImages(ctx, t, &job, images, call.SourceMessageID)
 			require(node.workerImages, 409, "update_required")
 		}

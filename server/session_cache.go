@@ -96,6 +96,8 @@ func cacheVersion(ctx context.Context, q querier, user, session string) string {
 	var key string
 	must(q.QueryRowContext(ctx, `SELECT concat_ws(':',s.created_at,s.turn_revision,
 		(SELECT string_agg(id,',' ORDER BY id) FROM chat_uploads WHERE user_id=s.user_id AND session_id=s.id AND NOT deleting),
+		(SELECT string_agg(v.message_id||':'||v.version,',' ORDER BY v.message_id,v.version) FROM artifact_versions v
+		 JOIN session_messages m ON v.message_id=m.id WHERE v.user_id=s.user_id AND m.session_id=s.id),
 		(SELECT string_agg(result_id,',' ORDER BY result_id) FROM session_intent_receipts WHERE user_id=s.user_id AND session_id=s.id AND scope='session-cache'))
 		FROM bot_sessions s WHERE user_id=$1 AND id=$2`, user, session).Scan(&key))
 	return digest(session + ":" + key)
@@ -105,17 +107,22 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 	a.requireOwner(r)
 	ctx, p, session := r.Context(), who(r), safeID(r.PathValue("id"))
 	w.Header().Set("Cache-Control", "private, no-store")
+	owner := func(q querier) string {
+		bot := lookupConversationBot(ctx, q, p, session, internalConversation)
+		require(bot != "", 403, topicDenied)
+		return bot
+	}
 	if r.Method == http.MethodGet {
-		bot := topicBot(ctx, a.db, p, session)
+		bot := owner(a.db)
 		version := cacheVersion(ctx, a.db, p.UserID, session)
 		var size int64
 		must(a.db.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(v.body)),0) FROM artifact_versions v
 			JOIN session_messages m ON m.id=v.message_id WHERE v.user_id=$1 AND m.session_id=$2`, p.UserID, session).Scan(&size))
 		var dirs []cacheDirectory
-		must(json.Unmarshal(many(ctx, a.db, `SELECT coalesce(d.intent_key,u.node_id) AS node,coalesce(d.result_id,'') AS key,coalesce(u.size,0) AS size FROM
-			(SELECT intent_key,result_id FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND scope='session-cache') d
-			FULL JOIN (SELECT node_id,sum(size_bytes) AS size FROM chat_uploads WHERE user_id=$1 AND session_id=$3 AND NOT deleting AND saved_path IS NOT NULL GROUP BY node_id) u
-			ON d.intent_key=u.node_id`, p.UserID, bot, session), &dirs))
+		must(json.Unmarshal(many(ctx, a.db, `SELECT d.intent_key AS node,d.result_id AS key,coalesce(sum(u.size_bytes),0) AS size
+			FROM session_intent_receipts d LEFT JOIN chat_uploads u ON (u.user_id,u.session_id,u.node_id)=(d.user_id,d.session_id,d.intent_key)
+			AND NOT u.deleting AND u.saved_path IS NOT NULL
+			WHERE d.user_id=$1 AND d.bot_id=$2 AND d.session_id=$3 AND d.scope='session-cache' GROUP BY d.intent_key,d.result_id`, p.UserID, bot, session), &dirs))
 		estimated := false
 		for _, d := range dirs {
 			if n, ok := a.cacheRPC(ctx, p.UserID, bot, session, d.Node, d.Key, "session_cache_size"); ok {
@@ -131,7 +138,7 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 	version := strictQuery(r, "version").Get("version")
 	var bot string
 	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
-		bot = topicBot(ctx, conn, p, session)
+		bot = owner(conn)
 		a.requireCacheIdle(ctx, conn, p.UserID, session)
 		require(version == cacheVersion(ctx, conn, p.UserID, session), 409, "SESSION_CACHE_CHANGED: 会话文件已变化，请重新确认。")
 		a.deleteAttachmentFiles(ctx, conn, p.UserID, session, false)

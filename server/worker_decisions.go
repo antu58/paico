@@ -384,9 +384,12 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 		node := a.nodes[nodeKey(job.UserID, job.NodeID)]
 		a.nodesMu.Unlock()
 		require(!job.NativeExecution || node == nil || node.nativeExecution && (job.Permission == "" || node.workerPermissions), 409, "请更新设备后再恢复。 Update the device before resuming.")
+		if session != "" && (node == nil || node.chatUploads) {
+			job.SessionID = session
+			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, session, job.NodeID)
+		}
 		if len(images) > 0 {
 			require(node != nil && node.workerImages, 409, "image_unavailable")
-			job.ImageSession = session
 			bindWorkerImages(ctx, t, &job.Job, images, "")
 		}
 	}

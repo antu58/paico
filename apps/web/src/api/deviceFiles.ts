@@ -31,6 +31,8 @@ type Upload = {
   transfers: Pick<ReturnType<typeof createNodeCapabilitiesApi>, "send">;
 };
 
+export const transferredDrafts=new WeakSet<LocalFileRef>();
+
 export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,session_id,prepare,signal}:Upload): Promise<LocalFileRef> {
   const zh=lang==="zh";
   const target=state.bots.find(bot=>bot.bot_id===bot_id)?.host_node_id;
@@ -50,7 +52,9 @@ export async function uploadDeviceFile(file: File, {state,lang,transfers,bot_id,
       throw Error("Missing transfer receipt");
     const name=path.split(/[\\/]/).pop();
     if(!name || name==="." || name==="..")throw Error("Missing file name");
-    return {node_id:target,device_name,name,path,size_bytes:file.size,is_directory:false};
+    const ref={node_id:target,device_name,name,path,size_bytes:file.size,is_directory:false};
+    transferredDrafts.add(ref);
+    return ref;
   } catch {
     throw Error(zh?`上传到 ${device_name} 失败，请检查网络和磁盘空间。`:`Upload to ${device_name} failed. Check the connection and disk space.`);
   }

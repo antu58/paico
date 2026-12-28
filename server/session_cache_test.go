@@ -62,6 +62,11 @@ func TestSessionCache(t *testing.T) {
 	var count int
 	must(a.db.QueryRowContext(ctx, "SELECT count(*) FROM session_messages WHERE session_id=$1", main).Scan(&count))
 	clear(id(), 409)
+	previous := get()["version"].(string)
+	exec(ctx, a.db, "INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,2,'later')", p.UserID, artifact)
+	if !strings.Contains(clear(previous, 409), "SESSION_CACHE_CHANGED") {
+		t.Fatal("a newer file version needs a fresh confirmation")
+	}
 	if !strings.Contains(clear(get()["version"].(string), 200), `"pending":true`) {
 		t.Fatal("offline cleanup must stay pending")
 	}
@@ -92,4 +97,34 @@ func TestSessionCache(t *testing.T) {
 	url = "/api/v1/sessions/" + id() + "/cache"
 	callPlatformAs(t, a, p.Subject, "GET", url, "getSessionCache", "", false, 403)
 	clear(version, 403)
+}
+
+func TestSessionCacheDraft(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	a, p, ctx, bot, session := f.a, f.p, f.ctx, f.bots[0], id()
+	a.gatewayIP = "127.0.0.1"
+	exec(ctx, a.db, "INSERT INTO bot_sessions(user_id,id,bot_id,title,activated_at,attachment_only) VALUES($1,$2,$3,'draft',now(),true)", p.UserID, session, bot)
+	tx(ctx, a.db, func(q *sql.Tx) {
+		userLock(ctx, q, p.UserID)
+		sessionDirectory(ctx, q, p.UserID, bot, session, "desk")
+	})
+	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path)
+	VALUES($1,$2,'desk',$3,'notes.md',10,$4,'/session/notes.md'),($5,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md')`, id(), p.UserID, session, digest("sample"), id())
+	url := "/api/v1/sessions/" + session + "/cache"
+	info := platformObject(t, callPlatformAs(t, a, p.Subject, "GET", url, "getSessionCache", "", false, 200))
+	if info["size_bytes"] != float64(10) || info["estimated"] != true {
+		t.Fatal("counted legacy files outside the managed store", info)
+	}
+	callPlatformAs(t, a, p.Subject, "DELETE", url+"?version="+info["version"].(string), "clearSessionCache", "", false, 200)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1", session)
+	f.fact("SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='desk' AND bot_id LIKE $2", p.UserID, bot+":"+session+":%")
+	if exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='old-device'", p.UserID) {
+		t.Fatal("external directory was scheduled for cleanup")
+	}
+	// Old unbound drafts never authorize filesystem operations or endless retries.
+	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path,deleting) VALUES($1,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md',true)`, id(), p.UserID, session, digest("sample"))
+	a.cleanupUploads(ctx, p.UserID, "old-device")
+	if exists(ctx, a.db, "SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND deleting", p.UserID, session) {
+		t.Fatal("unscoped cleanup left retrying forever")
+	}
 }

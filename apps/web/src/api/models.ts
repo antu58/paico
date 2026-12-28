@@ -206,6 +206,7 @@ export type Message = {
 };
 export const maxLocalFiles = 10;
 export type LocalFileRef = {
+  cleared?:boolean;
   node_id?: string;
   device_name: string;
   name: string;
@@ -219,7 +220,8 @@ export type Attachment = {
   mime_type: string;
   size_bytes: number;
   kind: "image" | "file";
-  content_url: string;
+  content_url?:string;
+  cleared?:boolean;
   deleting?:boolean;
 };
 export type AttachmentContext = { bot_id?: string; session_id?: string; client_upload_id?:string; target_node_id?:string };
@@ -477,9 +479,14 @@ export type ActiveChatStream = {
 };
 export type RunnerStartup = "pending" | "ready" | "failed";
 
+export type SessionCacheInfo = {size_bytes:number;estimated:boolean;version:string};
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
+  sessionCache?: {
+    get(session:Session): Promise<SessionCacheInfo>;
+    clear(session:Session,version:string): Promise<{pending:boolean}>;
+  };
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
   mcp: import("./mcp").McpClient;

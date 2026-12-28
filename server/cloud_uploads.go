@@ -104,6 +104,11 @@ func (a *app) sweepUploadDrafts(previous map[string][]string) (next map[string][
 func (a *app) cleanupUploads(ctx context.Context, user, node string) {
 	defer func() { _ = recover() }() // A lost RPC leaves its durable work for reconnect.
 	a.cleanupDirectories(ctx, user, node)
+	// Uploads from older installations have no managed generation. Forget
+	// retired receipts without touching the user's transfer destination.
+	exec(ctx, a.db, `DELETE FROM chat_uploads u WHERE user_id=$1 AND deleting AND ($2='' OR node_id=$2)
+		AND NOT EXISTS (SELECT FROM session_intent_receipts d WHERE d.scope='session-cache'
+		AND (d.user_id,d.session_id,d.intent_key)=(u.user_id,u.session_id,u.node_id))`, user, node)
 	var pending []protocol.Transfer
 	must(json.Unmarshal(many(ctx, a.db, `SELECT u.id,u.node_id AS target_node_id,u.session_id AS chat_session_id,u.filename AS file_name,u.size_bytes AS file_size,u.sha256,
 		d.bot_id AS chat_bot_id,d.result_id AS chat_cache_id FROM chat_uploads u JOIN session_intent_receipts d

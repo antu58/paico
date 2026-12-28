@@ -253,7 +253,7 @@ final class AppState: ObservableObject {
     @Published var titleEdit: SessionTitleEdit? {
         didSet { oldValue?.cancel() }
     }
-    @Published var conversationToDelete: Conversation?
+    @Published var sessionCleanup: SessionCleanup?
     @Published var newRecord: NewRecord?
     @Published var memberDeletionRequest: Bot?
     @Published var navigationRequest: Destination?

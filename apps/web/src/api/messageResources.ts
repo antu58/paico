@@ -21,8 +21,8 @@ export type TransferItem = ResourceFile & {
   retryable?: boolean;
 };
 export type ResourceCard = { schema: 1; id: string; rev: number; title: string } & (
-  | { kind: "files"; items: ResourceFile[] }
-  | { kind: "artifact"; versions: ResourceVersion[] }
+  | { kind: "files"; items: (ResourceFile & {status?:"cleared"})[] }
+  | { kind: "artifact"; status?:"cleared"; versions: ResourceVersion[] }
   | { kind: "transfer"; operation: "copy" | "move"; target_node_id: string;
       target_name: string; status: TransferStatus; items: TransferItem[] }
 );

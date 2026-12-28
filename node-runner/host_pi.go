@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"os"
@@ -165,19 +166,43 @@ func (p *piPool) put(c *chatProcess, success bool) {
 	p.Unlock()
 }
 
+func (c config) sessionEnv(env []string, bot, session, cache string) ([]string, *os.Root, error) {
+	if cache == "" {
+		return env, nil, nil
+	}
+	temp, err := c.sessionStore().Directory(bot, session, cache, true, "tmp")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		env = withEnv(env, key, temp.Name())
+	}
+	return env, temp, nil
+}
+
 func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*chatProcess, error) {
-	env := managedEnv(e)
-	if d.CacheID != "" {
-		temp, err := c.sessionStore().Directory(d.BotID, d.SessionID, d.CacheID, true, "tmp")
+	env, temp, err := c.sessionEnv(managedEnv(e), d.BotID, d.SessionID, d.CacheID)
+	if err != nil {
+		return nil, err
+	}
+	var dir string
+	var release func()
+	if temp != nil {
+		// Never share a process's fixed image filenames, even within one
+		// session. Keep generated files until an explicit cleanup.
+		name := ".pai-" + rand.Text()
+		if err := temp.Mkdir(name, 0700); err != nil {
+			temp.Close()
+			return nil, err
+		}
+		dir = filepath.Join(temp.Name(), name)
+		release = func() { temp.Remove(name); temp.Close() }
+	} else {
+		dir, err = os.MkdirTemp(c.StateDir, ".pai-")
 		if err != nil {
 			return nil, err
 		}
-		env = append(env, "TMPDIR="+temp.Name(), "TMP="+temp.Name(), "TEMP="+temp.Name())
-		temp.Close()
-	}
-	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
-	if err != nil {
-		return nil, err
+		release = func() { os.RemoveAll(dir) }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, c.HostNode, c.HostModule)
@@ -199,13 +224,13 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 		if in != nil {
 			in.Close()
 		}
-		os.RemoveAll(dir)
+		release()
 		return nil, err
 	}
 	proc := &chatProcess{dir: dir, in: in, cancel: cancel, frames: make(chan []byte), done: make(chan struct{})}
 	go func() {
 		defer close(proc.done)
-		defer os.RemoveAll(dir)
+		defer release()
 		defer cmd.Wait()
 		defer cancel()
 		defer close(proc.frames)

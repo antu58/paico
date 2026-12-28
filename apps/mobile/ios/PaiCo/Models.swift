@@ -1459,7 +1459,8 @@ struct ConnectorTestResult: Codable, Equatable {
 struct ConnectorStatus: Codable { var enabled: Bool; var configured: Bool; var status: String; var last_test_ok: Bool?; var last_tested_at: String?; var last_test_error: String? }
 struct Attachment: Codable, Identifiable, Equatable {
     var id: String; var filename: String; var mime_type: String; var size_bytes: Int64
-    var kind: String; var content_url: String
+    var kind: String; var content_url: String?
+    var cleared: Bool? = nil
     var deleting: Bool? = nil
     var isImage: Bool { kind == "image" }
     var sizeLabel: String { ByteCountFormatter.string(fromByteCount: size_bytes, countStyle: .file) }
@@ -1528,6 +1529,7 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
     var path: String
     var size_bytes: Int64
     var is_directory: Bool
+    var cleared: Bool? = nil
     var id: String { node_id + "\u{0}" + path }
     var fields: [String: Any] {
         ["node_id": node_id, "device_name": device_name, "name": name, "path": path,

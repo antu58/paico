@@ -226,8 +226,8 @@ const ProviderPool = "00000000000000000000000000000000"
 type Job struct {
 	SelectionRevision string `json:"selection_revision,omitempty"`
 
-	ImageCacheID    string                  `json:"image_cache_id,omitempty"`
-	ImageSession    string                  `json:"image_session,omitempty"`
+	CacheID         string                  `json:"cache_id,omitempty"`
+	SessionID       string                  `json:"image_session,omitempty"` // Existing session wire key, also scopes non-image temporary files.
 	Images          []json.RawMessage       `json:"images,omitempty"`
 	Permission      string                  `json:"permission,omitempty"`
 	NativeExecution bool                    `json:"native_execution_v1,omitempty"`

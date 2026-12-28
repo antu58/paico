@@ -6,7 +6,7 @@ export type PreviewWorkspace = Workspace & { first_chat_receipts?:Record<string,
 export function previewAttachmentIds(state: PreviewWorkspace): Set<string> {
   return new Set([
     ...(state.attachment_drafts || []).map(d => d.attachment.id),
-    ...state.sessions.flatMap(s => s.messages.flatMap(m => (m.attachments || []).map(a => a.id))),
+    ...state.sessions.flatMap(s => s.messages.flatMap(m => (m.attachments || []).filter(a => !a.cleared).map(a => a.id))),
   ]);
 }
 

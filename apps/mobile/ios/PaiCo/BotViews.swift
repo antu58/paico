@@ -905,7 +905,10 @@ struct BotChat: View {
                                 photo = Photo(id: attachment.id, title: attachment.filename, image: image)
                             }
                         }
-                        ForEach(message.local_files ?? []) { DeviceFileChip(file: $0) }
+                        ForEach(Array((message.local_files ?? []).enumerated()), id: \.offset) { _, file in
+                            if file.cleared == true { ClearedFile(name: file.name) }
+                            else { DeviceFileChip(file: file) }
+                        }
                         if let card = message.resource {
                             MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
                                 bottomScroll.pause(session.id)
@@ -1979,6 +1982,37 @@ struct AttachmentThumbnail: View {
     }
 }
 
+struct ClearedFile: View {
+    @EnvironmentObject private var p: Preferences
+    let name: String
+    var image = false
+    private var icon: String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        if image || ["png", "jpg", "jpeg", "webp", "gif", "heic"].contains(ext) { return "photo" }
+        if ["py", "js", "ts", "sh", "html", "css", "sql"].contains(ext) { return "chevron.left.forwardslash.chevron.right" }
+        return "doc.text"
+    }
+    var body: some View {
+        let status = p.text("文件已清理", "File cleared")
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 16)).foregroundStyle(SkiffTheme.muted)
+                .frame(width: 34, height: 34).background(SkiffTheme.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name).font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1).truncationMode(.middle)
+                Text(status).font(.caption).foregroundStyle(SkiffTheme.muted)
+            }
+        }
+        .frame(maxWidth: 226, alignment: .leading)
+        .padding(10)
+        .background(SkiffTheme.hover, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(SkiffTheme.hairlineBorder))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: name + "，" + status))
+        .accessibilityIdentifier("session-cleared-file")
+    }
+}
+
 struct AttachmentRow: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1988,6 +2022,10 @@ struct AttachmentRow: View {
     @State private var file: URL?
     @State private var loading = false
     var body: some View {
+        if attachment.cleared == true { ClearedFile(name: attachment.filename, image: attachment.isImage) }
+        else { available }
+    }
+    private var available: some View {
         Button {
             let owner = state.draftGeneration
             Task {

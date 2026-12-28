@@ -8,7 +8,7 @@ export function canvasSpec(message:Message):Spec|undefined {
       message.task_card || message.secret_export_card || message.question_card || message.card_status ||
       message.engine_switch || message.reply_kind==="question" ||
       message.execution_route || message.source || (message.attachment_count??0)!==0 || message.attachments?.length || message.local_files?.length ||
-      card?.kind!=="artifact" || card.id!==message.message_id) return;
+      card?.kind!=="artifact" || card.status==="cleared" || card.id!==message.message_id) return;
   const last=card.versions.at(-1);
   if (!last || !Number.isSafeInteger(last.version) || last.version<1 || last.version>50 || !Number.isSafeInteger(last.size_bytes) || last.mime_type!=="text/html" || !/\.html?$/i.test(last.name) ||
       last.size_bytes<1 || last.size_bytes>65536) return;

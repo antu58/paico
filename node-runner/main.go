@@ -925,6 +925,14 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		agentEnv = withCLIKeys(withEnv(localProcessEnv(agentEnv), "HOME", home), j.Engine)
 		agentEnv = withEnv(agentEnv, "USERPROFILE", home)
 	}
+	agentEnv, temp, err := c.sessionEnv(agentEnv, j.BotID, j.SessionID, j.CacheID)
+	if err != nil {
+		fail(protocol.ExecutionFailure("execution_failed", 0, false), "worker cache unavailable")
+		return
+	}
+	if temp != nil {
+		temp.Close()
+	}
 	promptJob := j
 	instruction, cleanup, err := host.WorkerDocument(j.Task)
 	if err != nil {

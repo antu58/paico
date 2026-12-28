@@ -37,7 +37,7 @@ data class MessageResource(
 ) {
     val path get() = "/api/v1/message-resources/" + enc(id)
     fun path(item: ResourceItem): String {
-        require(item in items)
+        require(status != "cleared" && item.status != "cleared" && item in items)
         return when (kind) {
             "files" -> "$path/files/${enc(item.id)}"
             "artifact" -> "$path/versions/${item.version}"

@@ -272,17 +272,13 @@ extension AppState {
             try await endpoint.resetConversation(self, id: id, status: status, needsYou: needsYou)
         }
     }
-    func requestConversationDeletion(_ c: Conversation) async {
-        guard let latest = conversations.first(where: { $0.id == c.id }), latest.is_main != true else { return }
-        if requiresDeleteConfirmation(latest) { conversationToDelete = latest }
-        else { await deleteConversation(latest) }
-    }
     func deleteConversation(_ c: Conversation) async {
         guard c.is_main != true, chatConversation(c.id)?.is_main != true else { return }
-        conversationToDelete = nil
+        sessionCleanup = nil
         await perform {
             try await endpoint.deleteConversation(self, c: c)
             clearDrafts(sessionID: c.id)
+            topics.invalidate(c.botID)
             conversations.removeAll { $0.id == c.id }
 
             if activeConversation == c.id { activeConversation = nil }

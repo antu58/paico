@@ -31,7 +31,7 @@ import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageAct
 import type { WorkspaceEvent } from "./api/notifications";
 import type { SearchPosition } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
-import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
+import { isChatImage, transferredDrafts, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
 import { useLocalChatTurns, type LocalTurn } from "./api/localChatTurns";
 import {mergeChatReceipt,reconcileWorkspace} from "./api/workspaceSync";
@@ -2076,7 +2076,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
     <TopicsContext.Provider value={topics.actions}>
-    <SessionTitles state={{...state,sessions:allSessions}} temporary={id=>!!drafts.byId(id)} lang={lang} api={api} saved={(original,updated)=>{
+    <SessionTitles state={{...state,sessions:allSessions}} temporary={id=>!!drafts.byId(id)} lang={lang} api={api} cleared={(s,pending)=>{
+      if(currentEpoch!==authEpoch.current)return;
+      const files=drafts.localFiles(s.session_id);
+      for(const file of files.files)if(transferredDrafts.has(file))files.remove(file.path,file.node_id);
+      attachmentDrafts.consume(s.draft_attachments??[]);
+      topics.invalidate(s.bot_id);
+      refreshAttachmentStorage({session_id:s.session_id,bot_id:s.bot_id,user_id:owner});
+      noticeSuccess(pending?(lang==="zh"?"文件已标记为已清理，设备上线后将自动释放空间。":"Files cleared. Space will be freed when the device reconnects.")
+        :(lang==="zh"?"会话缓存已清理":"Chat cache cleared"));
+    }} saved={(original,updated)=>{
       if(currentEpoch!==authEpoch.current)return;
       topics.rows.set(updated.session_id,{...original,title:updated.title,updated_at:updated.updated_at});
       topics.invalidate(original.bot_id);

@@ -5,11 +5,12 @@ import com.google.gson.JsonObject
 internal const val MAX_CHAT_DEVICE_FILES = 10
 
 data class DeviceFileRef(val node_id: String, val device_name: String, val name: String, val path: String,
-                         val size_bytes: Long, val is_directory: Boolean = false) {
+                         val size_bytes: Long, val is_directory: Boolean = false, val cleared: Boolean? = null) {
     internal val key get() = node_id to path
     internal companion object {
         fun from(row: JsonObject) = DeviceFileRef(row.str("node_id"), row.str("device_name"), row.str("name"),
-            row.str("path"), row.str("size_bytes").toLongOrNull() ?: 0L, row.str("is_directory") == "true")
+            row.str("path"), row.str("size_bytes").toLongOrNull() ?: 0L, row.str("is_directory") == "true",
+            true.takeIf { row.str("cleared") == "true" })
     }
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Download, FileText, RefreshCw, LoaderCircle, X } from "lucide-react";
+import { Download, FileCode2, FileText, Image as ImageIcon, RefreshCw, LoaderCircle, X } from "lucide-react";
 import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
@@ -67,9 +67,23 @@ export function AttachmentFile({attachment,api,onError}:{attachment:Attachment;a
   </button>;
 }
 
-export function MessageAttachments({attachments,api,onError}:{attachments?:Attachment[];api:ContentApi;onError:(message:string)=>void}) {
+export function ClearedFile({name,mime,zh}:{name:string;mime?:string;zh:boolean}) {
+  const Icon=mime?.startsWith("image/")||/\.(png|jpe?g|webp|gif|heic|avif)$/i.test(name) ? ImageIcon :
+    /\.(html?|js|ts|sh|py|css|sql|json)$/i.test(name) ? FileCode2 : FileText;
+  return <div className="attachment-file cleared-file">
+    <span className="cleared-file-icon"><Icon size={19} strokeWidth={1.6} aria-hidden/></span>
+    <span className="attachment-file-details">
+      <strong><Filename name={name}/></strong>
+      <small>{zh?"文件已清理":"File cleared"}</small>
+    </span>
+  </div>;
+}
+
+export function MessageAttachments({attachments,api,onError,zh=true}:{attachments?:Attachment[];zh?:boolean;api:ContentApi;onError:(message:string)=>void}) {
   if (!attachments?.length) return null;
-  return <div className="message-attachments">{attachments.map(attachment=>attachment.kind==="image"
+  return <div className="message-attachments">{attachments.map(attachment=>attachment.cleared
+    ? <ClearedFile key={attachment.id} name={attachment.filename} mime={attachment.mime_type} zh={zh}/>
+    : attachment.kind==="image"
     ? <AttachmentImage key={attachment.id} attachment={attachment} api={api}/>
     : <AttachmentFile key={attachment.id} attachment={attachment} api={api} onError={onError}/>)}</div>;
 }

@@ -536,3 +536,36 @@ printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"fore
 		}
 	}
 }
+
+func TestSessionCacheWorkerTemp(t *testing.T) {
+	c, j, _ := localFixture(t, "zcode", `set -eu
+test "$TMPDIR" = "$TMP" && test "$TEMP" = "$TMPDIR"
+printf 'script' > "$TMPDIR/example.py"
+printf 'project' > example.py
+printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
+	external := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, external)
+	}
+	j.BotID, j.SessionID, j.CacheID = strings.Repeat("c", 32), strings.Repeat("d", 32), strings.Repeat("e", 32)
+	conn, frames := workerSocket(t)
+	if q := runJob(context.Background(), c, &cache{}, conn, j); q != nil {
+		t.Fatal(q)
+	}
+	requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+	if result := requireFrame(t, frames, protocol.WorkerResult, j.ID); result.Status != "succeeded" {
+		t.Fatal(result)
+	}
+	store := c.sessionStore()
+	m := protocol.Message{UserID: c.UserID, NodeID: c.NodeID, BotID: j.BotID, SessionID: j.SessionID, Resource: &protocol.ResourceRPC{Op: "session_cache_size", Identity: j.CacheID}}
+	if size, err := store.Cache(m); err != nil || size != 6 {
+		t.Fatal("worker temporary file outside session", size, err)
+	}
+	m.Resource.Op = "clear_session_cache"
+	if _, err := store.Cache(m); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(j.Path, "example.py")); err != nil || string(body) != "project" {
+		t.Fatal("project changed", err)
+	}
+}

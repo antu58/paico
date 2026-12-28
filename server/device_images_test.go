@@ -72,7 +72,7 @@ func TestDeviceImageDispatch(t *testing.T) {
 				tx(f.ctx, f.a.db, func(db *sql.Tx) {
 					resumed := workerJob{Job: *j}
 					resumed.Images = nil
-					resumed.ImageSession = ""
+					resumed.SessionID = ""
 					f.a.resumeWorker(f.ctx, db, resumed, workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: id(), Guidance: "continue"}})
 				})
 				f.fact("SELECT FROM worker_commands WHERE worker_id=$1 AND jsonb_array_length(payload->'job'->'images')=2 AND payload->'job'->>'image_session'=$2", j.ID, f.origin)

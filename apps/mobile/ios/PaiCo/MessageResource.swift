@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct MessageResource: Codable, Equatable {
     enum Kind: String, Codable { case files, artifact, transfer }
     enum Action: String { case confirm, cancel, retry }
-    enum Status: String, Codable { case pending, running, completed, failed, partial, canceled }
+    enum Status: String, Codable { case pending, running, completed, failed, partial, canceled, cleared }
 
     struct Item: Codable, Equatable {
         let id, node_id, device_name: String?
@@ -58,16 +58,17 @@ struct MessageResource: Codable, Equatable {
             guard item.version == nil, Self.safeID(item.key), item.node_id?.isEmpty == false,
                   item.device_name?.isEmpty == false, !item.name.isEmpty, item.size_bytes >= 0 else { return false }
             if kind == .transfer {
-                guard item.status != nil, item.status != .partial, item.node_id != target_node_id,
+                guard item.status != nil, item.status != .partial, item.status != .cleared, item.node_id != target_node_id,
                       (0...item.size_bytes).contains(item.bytes_done ?? 0) else { return false }
             }
         }
-        return kind == .files || (status != nil && ["move", "copy"].contains(operation)
+        return kind == .files || (status != nil && status != .cleared && ["move", "copy"].contains(operation)
             && target_node_id?.isEmpty == false && target_name?.isEmpty == false)
     }
 
     var visibleItems: [Item] {
         let rows = items ?? []
+        if kind == .files { return rows.filter { $0.status != .cleared } }
         return kind == .transfer && status == .pending ? rows.filter { $0.status == .pending } : rows
     }
 
