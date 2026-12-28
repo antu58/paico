@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -374,7 +375,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		memoryTools(&data)
 		if t.memory != nil && len(t.memory.known) > 0 && slices.Contains(data.AllowedTools, "read_memory_index") {
-			data.MemoryRules += "已有长期记忆。写作、改稿须用 memory 核对格式偏好，主人明确禁查除外。内部查阅属于写作。跨项目未重申仍适用，本轮只覆盖冲突部分。未命中不代表无约定。"
+			data.MemoryRules += fmt.Sprintf("已有长期记忆。memory {} 索引含 %d 条。写作改稿包含内部查阅，须核对未重申的格式偏好，明确禁查除外。零匹配不算核对。本轮只覆盖冲突部分。", len(t.memory.known))
 		}
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {

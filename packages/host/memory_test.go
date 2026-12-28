@@ -521,7 +521,11 @@ func TestMemoryOnDemand(t *testing.T) {
 			t.Error("committed memory pushed into a new conversation")
 		}
 		implicit := strings.Contains(string(d.Input), "写份周报")
-		if implicit && (!strings.Contains(d.MemoryRules, "未重申") || !strings.Contains(d.MemoryRules, "格式") ||
+		if !strings.Contains(d.MemoryRules, "跨项目") || !strings.Contains(d.MemoryRules, "不扩大权限") {
+			t.Error("project scope must not change memory access or delegation")
+		}
+		if implicit && (!strings.Contains(d.MemoryRules, "memory {}") || !strings.Contains(d.MemoryRules, "2 条") ||
+			!strings.Contains(d.MemoryRules, "零匹配") || !strings.Contains(d.MemoryRules, "未重申") || !strings.Contains(d.MemoryRules, "格式") ||
 			!strings.Contains(d.MemoryRules, "冲突") || !strings.Contains(d.MemoryRules, "内部查阅") ||
 			!strings.Contains(d.MemoryRules, "明确禁查") || strings.Contains(string(marshal(d)), "双周中文周报")) {
 			t.Error("missing implicit preference rule or leaked preference")
@@ -544,6 +548,9 @@ func TestMemoryOnDemand(t *testing.T) {
 		var read struct{ Content string }
 		if err != nil || !index.OK || json.Unmarshal(index.Result, &read) != nil {
 			t.Error("memory unavailable on demand")
+		}
+		if rows, err := parseFacts(read.Content); err != nil || !strings.Contains(d.MemoryRules, fmt.Sprintf("%d 条", len(rows))) {
+			t.Error("stale count after commit or withdrawal")
 		}
 		pages <- read.Content
 		var input map[string]string
