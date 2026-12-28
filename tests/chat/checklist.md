@@ -3,6 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
+- [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
 - [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
 - [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。

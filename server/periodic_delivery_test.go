@@ -19,6 +19,7 @@ func TestPeriodicDelivery(t *testing.T) {
 			j, _ := claimScheduleTurn(f)
 			d := a.collaborationDispatcher()
 			body := "早报：发现 3 条精选"
+			question := strings.Repeat("精选", 1998) + "继续吗？"
 			var runErr error
 			switch mode {
 			case "long":
@@ -33,7 +34,7 @@ func TestPeriodicDelivery(t *testing.T) {
 			case "marker":
 				body = "NO_REPLY"
 			case "card":
-				args := map[string]any{"to": "owner", "task_id": j.Task, "description": "高分发现，继续吗？", "options": []string{"继续", "跳过"}}
+				args := map[string]any{"to": "owner", "task_id": j.Task, "description": question, "options": []string{"继续", "跳过"}}
 				op := digest(id())
 				for range 2 {
 					f.action(f.sender, "cards.send", args, 200, op)
@@ -78,7 +79,7 @@ func TestPeriodicDelivery(t *testing.T) {
 				f.fact("SELECT FROM session_messages WHERE session_id=$1 HAVING count(*)=1 AND bool_and(role='assistant' AND status='sent' AND content=$2 AND important)", j.Session, body)
 			case "card":
 				must(a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1 AND session_id=$2 AND kind='task-question' AND status='pending'", j.Task, j.Session).Scan(&card))
-				f.fact("SELECT FROM session_messages WHERE session_id=$1 HAVING count(*)=1 AND bool_and(id=$2 AND content='高分发现，继续吗？')", j.Session, card)
+				f.fact("SELECT FROM session_messages WHERE session_id=$1 HAVING count(*)=1 AND bool_and(id=$2 AND content=$3)", j.Session, card, question)
 			default:
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND unread_count=0 AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1) AND NOT EXISTS(SELECT FROM notification_intents) AND NOT EXISTS(SELECT FROM pending_outputs)", j.Session)
 				return

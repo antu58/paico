@@ -83,7 +83,7 @@ const call={tool:tool==='mount_skill'?'skills.mount':'mcp_servers.create',args};
   }
 });
 
-for(const count of [7,8,9])test('host tool limit: '+count+' requested', {skip}, t=>{
+for(const count of [11,12,13,14])test('host tool limit: '+count+' requested', {skip}, t=>{
   const cwd=mkdtempSync(join(tmpdir(),'pai-limit-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
   const executable=join(cwd,'managed');
@@ -91,19 +91,22 @@ for(const count of [7,8,9])test('host tool limit: '+count+' requested', {skip}, 
 const [rules,raw]=require('fs').readFileSync(0,'utf8').split('\\n');
 const {contracts,results}=JSON.parse(raw);
 const n=results.length;
-if(n===8){
+const retry=rules.includes('was not executed');
+if(n===12){
+  if(!rules.includes('natural language')||!rules.includes('tool JSON'))process.exit(1);
   if(contracts || !rules.includes('No tools') || rules.includes('Optional tool') || results.some((r,i)=>r.result!==i))process.exit(1);
 }else if(!contracts['tasks.list'])process.exit(1);
-console.log(JSON.stringify({result:n<${count}?'{"tool":"tasks.list","args":{}}':'done'}));
+console.log(JSON.stringify({result:n+Number(retry)<${count}?'{"tool":"tasks.list","args":{}}':'done'}));
 `,{mode:0o700});
   const turn={engine:'claude',input:{},allowed_tools:['list_tasks']};
-  const input=[{executable,turn,memory:''},...Array.from({length:8},(_,result)=>({ok:true,result}))].map(x=>JSON.stringify(x)).join('\n')+'\n';
+  const input=[{executable,turn,memory:''},...Array.from({length:12},(_,result)=>({ok:true,result}))].map(x=>JSON.stringify(x)).join('\n')+'\n';
   const r=spawnSync(process.execPath,[adapter],{cwd,input,encoding:'utf8',env:{},timeout:10000});
   const frames=r.stdout.trim().split('\n').map(JSON.parse);
-  assert.equal(frames.filter(f=>f.type==='tool').length,Math.min(count,8));
-  if(count===9){
-    assert.equal(frames.at(-1).code,'CLI_INVALID_TOOL');
-    assert.ok(!frames.some(f=>f.type==='stream'||f.type==='finish'));
+  assert.equal(frames.filter(f=>f.type==='tool').length,Math.min(count,12));
+  assert.ok(!frames.some(f=>f.text?.includes('tasks.list')));
+  if(count===14){
+    assert.equal(frames.at(-1).type,'finish');
+    assert.match(frames.at(-1).text,/未执行/);
   }else assert.deepEqual(frames.at(-1),{type:'finish',text:'done'});
 });
 
@@ -192,7 +195,10 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
     const {tools,contracts}=JSON.parse(run([backend]).text);
     assert.equal(tools,undefined);
     assert.ok(!contracts[backend]);
-    assert.equal(contracts['cards.send'].additionalProperties,false);
+    const card=contracts['cards.send'];
+    assert.equal(card.additionalProperties,false);
+    assert.ok(card.description.includes(catalog['cards.send'].targets[to.split(':')[0]].pattern+' → '+Object.keys(card.properties).filter(k=>k!=='to'&&k!=='description').sort().join(', ')));
+    if(to==='owner')assert.match(card.description,/options.*strings.*recommended.*zero-based/);
     assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
     assert.ok(!contracts['cards.send'].properties.lease_id);
     for(const key of ['engine','provider','model','thinking'])

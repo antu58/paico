@@ -335,6 +335,11 @@ func TestHostValidationRoutes(t *testing.T) {
 	const owner = "Allowed fields: to, description, task_id, task_code, expected_version, options, need_callback, recommended"
 	const pai = "Allowed fields: to, description, task_id, task_code, title, target_task_id, need_callback, attachments"
 	for _, tc := range []struct{ tool, args, reason, field string }{
+		{"ask_task", `{"to":"owner","description":"test","title":"synthetic-private"}`, "forbidden_field", owner},
+		{"ask_task", `{"to":"owner","description":"test","options":[{"label":"synthetic-private"}]}`, "invalid_field", "options[0]"},
+		{"ask_task", `{"to":"owner","description":"test","recommended":"synthetic-private"}`, "invalid_field", "recommended"},
+		{"ask_task", `{"to":"owner","description":"test","options":["a"],"recommended":1}`, "invalid_field", "recommended"},
+		{"ask_task", `{"to":"owner","description":"test","need_callback":false}`, "invalid_field", "need_callback"},
 		{"ask_task", `{"to":"owner","description":"test","secret_refs":["SYNTHETIC_PRIVATE"]}`, "forbidden_field", owner},
 		{"ask_task", `{"to":"owner","description":"test","synthetic-private":null}`, "unknown_field", owner},
 		{"send_to_bot", `{"to":"pai:desk","description":"test","options":["synthetic-private"]}`, "forbidden_field", pai},
@@ -382,6 +387,9 @@ func TestHostValidationRoutes(t *testing.T) {
 			if out.Code != code || json.Unmarshal(out.Result, &result) != nil || result.Reason != tc.reason || !strings.Contains(logs.String(), "event=host_tool code="+code+" reason="+tc.reason+"\n") {
 				t.Errorf("got reason %q code %q", result.Reason, out.Code)
 			}
+			if tc.tool == "ask_task" && (!strings.HasSuffix(result.Message, owner) || strings.Contains(tc.args, `"title"`) && !strings.Contains(result.Message, "Remove title")) {
+				t.Error("missing owner correction", result.Message)
+			}
 			if tc.reason == "forbidden_field" && tc.tool == "dispatch_worker" && !strings.Contains(result.Message, "options") {
 				t.Error("missing options removal hint")
 			}
@@ -426,6 +434,10 @@ func TestHostCardCorrection(t *testing.T) {
 }
 
 func TestCardCorrectionGrant(t *testing.T) {
+	hidden := cardCorrection(apiError{reason: argInvalidField, message: "invalid secret_refs[0]: expected string"}, "device", []string{"dispatch_worker"})
+	if strings.Contains(hidden.message, "secret_refs") || !strings.Contains(hidden.message, "Allowed fields:") {
+		t.Error("hidden field disclosed")
+	}
 	for _, reason := range []argumentReason{argForbiddenField, argUnknownField} {
 		e := apiError{status: 400, reason: reason, message: "synthetic-private"}
 		for _, tc := range []struct {

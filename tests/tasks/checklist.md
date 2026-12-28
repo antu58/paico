@@ -1,5 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1009 `TestHostValidationRoutes` 、`TestPeriodicDelivery/card` 和 `host.test.mjs` 核对 4000 字中文主人卡、分目标可见字段、主人选项类型和下标纠错。禁用或格式错误给出安全字段名和本目标合法集合，不回显陌生键值。
 - [自动] `TestDispatchTask/explicit` 单次执行成功的会话摘要只报告设备执行，仍在进行的父任务不报完成。
 - [自动] `Test671FailureReceipt`、`TestWorkerFailureFacts` 验证派工、任务、设备清单、实时检查和跨派回执都保留同一失败码、重试性和退出码。改写展示文案不改变事实，旧记录仍能读，其他会话不能看到终态细节。
 

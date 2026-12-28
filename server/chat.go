@@ -191,7 +191,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		return
 	case "ask_task":
 		scheduleFields(i, "task_id", "task_code", "question", "options", "recommended", "expected_version")
-		required(i.str("question"))
+		argument(i.str("question") != "", 400, argInvalidField, "description: expected a question")
 		i["status"] = mustJSON("needs-you")
 		taskResult(200, a.updateTaskTool(ctx, call, i))
 		return

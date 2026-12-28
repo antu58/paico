@@ -676,9 +676,6 @@ func (w *toolResponse) WriteHeader(s int)   { w.status = s }
 
 // Use the matched callback route, never the union exposed by cards.send.
 func cardCorrection(e apiError, kind string, grant []string) apiError {
-	if e.reason != argUnknownField && e.reason != argForbiddenField {
-		return e
-	}
 	op := actionCatalog["cards.send"]
 	route, ok := op.Targets[kind]
 	if !ok || !slices.Contains(grant, route.Backend) {
@@ -692,17 +689,25 @@ func cardCorrection(e apiError, kind string, grant []string) apiError {
 		}
 		fields = append(fields, k)
 	}
-	e.message = "Use only declared fields. "
-	if e.reason == argForbiddenField {
-		e.message = "Remove fields unavailable for this target. "
+	switch e.reason {
+	case "":
+		e.reason, e.message = "invalid_input", "Check the arguments against the tool schema."
+	case argUnknownField:
+		e.message = "Use only declared fields."
+	case argInvalidField, argInvalidLength:
+		if !visible("secret_refs") && strings.Contains(e.message, "secret_refs") {
+			e.message = "Remove fields unavailable for this target."
+		}
+	case argForbiddenField:
+		e.message = "Remove fields unavailable for this target."
 		for _, other := range op.Targets {
 			if slices.Contains(grant, other.Backend) && slices.Contains(other.Fields, e.forbiddenField) && visible(e.forbiddenField) {
-				e.message = "Remove " + e.forbiddenField + " for this target. "
+				e.message = "Remove " + e.forbiddenField + " for this target."
 				break
 			}
 		}
 	}
-	e.message += "Allowed fields: " + strings.Join(fields, ", ")
+	e.message += " Allowed fields: " + strings.Join(fields, ", ")
 	return e
 }
 

@@ -35,19 +35,19 @@ func (a *app) askTask(ctx context.Context, t *sql.Tx, user, task, session, quest
 	}
 	recommended := -1
 	if i["recommended"] != nil {
-		require(json.Unmarshal(i["recommended"], &recommended) == nil && recommended >= 0 && recommended < len(choices), 400, "invalid recommendation")
+		argument(json.Unmarshal(i["recommended"], &recommended) == nil && recommended >= 0 && recommended < len(choices), 400, argInvalidField, "recommended: expected a zero-based index in options")
 	}
 	labels := map[string]bool{}
 	options := []protocol.WorkerOption{}
 	for n, choice := range choices {
-		require(len([]rune(choice)) <= 120 && strings.TrimSpace(choice) != "", 400, "invalid option")
+		argument(len([]rune(choice)) <= 120 && strings.TrimSpace(choice) != "", 400, argInvalidField, "options["+strconv.Itoa(n)+"]: expected 1–120 characters")
 		label := a.connectorText(strings.TrimSpace(choice), "")
-		require(label != "" && !labels[label], 400, "duplicate or empty option")
+		argument(label != "" && !labels[label], 400, argInvalidField, "options["+strconv.Itoa(n)+"]: duplicate or empty option")
 		labels[label] = true
 		options = append(options, protocol.WorkerOption{ID: "choice-" + strconv.Itoa(n), Label: label, Recommended: n == recommended})
 	}
-	require(len([]rune(question)) <= 4000, 400, "question too long")
-	question = a.connectorText(required(question), "")
+	argument(question != "" && len([]rune(question)) <= 4000, 400, argInvalidLength, "description: expected 1–4000 characters")
+	question = a.connectorText(question, "")
 	var title, turn string
 	must(t.QueryRowContext(ctx, `SELECT i.title,coalesce(s.active_turn_id,'') FROM items i JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
  WHERE i.user_id=$1 AND i.id=$2 AND i.session_id=$3 AND s.deleting_at IS NULL`, user, task, session).Scan(&title, &turn))
