@@ -14,6 +14,13 @@
 
 镜像只在本机用 Docker Buildx 从锁定提交和[平台快照](../../platform/SYNC_MANIFEST.json)构建，核目标平台与摘要。禁止 GitHub Actions 构建镜像，禁止创建或使用 GitHub PR。只同步批准的跟踪文件，不打包工作区。整栈脚本会重建本地标签，不能当作免构建提升入口；无经审查的摘要绑定与免构建路径则停止提升。桌面、移动端改核签名包、架构、版本、构建号与渠道。
 
+## 构建与安装标识
+
+- **兼容**：沿用[Go 模块与运行标识](../../docs/okf/产品定位与范围.md#产品用语)，保留容器与服务名、数据库表及字段、API 路由。Web、桌面、派派运行时的工程包名分别为 `@paico/web`、`@paico/desktop`、`paico-bot-runtime`。
+- **配置**：以 [skiff.config.example.json](../../skiff.config.example.json) 为模板，网关、安装标识和部署地址只通过忽略的 `skiff.local.json` 或构建参数覆盖。iOS 可用 `apps/mobile/ios/Config/Local.xcconfig`，额外反代用 `deploy/dev/nginx.extra.conf`。
+- **分发**：按[应用标识与分发](../../docs/okf/services/多端客户端形态.md#应用标识与分发)核对 Bundle ID、applicationId、测试后缀、FileProvider 与签名隔离；换包按[推送客户端](../../docs/okf/services/多端客户端形态.md#推送客户端)保留逻辑标识、回调和深链，安排切换窗口。
+- **工程**：[macOS 打包与公证](../../apps/desktop/README.md#测试与打包)保留既有用户数据目录、Keychain 服务名、会话分区和 IPC 通道。[iOS 签名与测试](../../apps/mobile/ios/README.md#签名与测试)沿用 `PaiCo` 主模块和 Scheme。[Android 工程](../../apps/mobile/android/README.md#三步运行)源码位于 `apps/mobile/android/app/src/{main,test,androidTest}/java/com/paico/mobile/`。
+
 ## 四维漂移判据
 
 变更前对当前 Git，切换后对目标 Git，回退后对恢复版。固定项目名、工作目录、全套编排文件顺序、渲染器版本及覆盖来源，按实例只读提取白名单字段。计划差异须逐项获批，以下计划外差异必须为零：
