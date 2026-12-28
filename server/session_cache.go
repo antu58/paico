@@ -118,10 +118,12 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 		var size int64
 		must(a.db.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(v.body)),0) FROM artifact_versions v
 			JOIN session_messages m ON m.id=v.message_id WHERE v.user_id=$1 AND m.session_id=$2`, p.UserID, session).Scan(&size))
+		// Offline estimates exclude pre-upgrade receipts in the transfer
+		// directory, even if this node has since created a managed generation.
 		var dirs []cacheDirectory
 		must(json.Unmarshal(many(ctx, a.db, `SELECT d.intent_key AS node,d.result_id AS key,coalesce(sum(u.size_bytes),0) AS size
 			FROM session_intent_receipts d LEFT JOIN chat_uploads u ON (u.user_id,u.session_id,u.node_id)=(d.user_id,d.session_id,d.intent_key)
-			AND NOT u.deleting AND u.saved_path IS NOT NULL
+			AND NOT u.deleting AND strpos(replace(u.saved_path,chr(92),'/'),'/'||d.result_id||'/'||u.id||'/')>0
 			WHERE d.user_id=$1 AND d.bot_id=$2 AND d.session_id=$3 AND d.scope='session-cache' GROUP BY d.intent_key,d.result_id`, p.UserID, bot, session), &dirs))
 		estimated := false
 		for _, d := range dirs {

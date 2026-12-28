@@ -21,7 +21,7 @@ func TestSessionCache(t *testing.T) {
 	// The message, an external file, and the same named managed copy have distinct lifetimes.
 	mid, upload := id(), id()
 	files := []localFileRef{
-		{NodeID: "desk", DeviceName: "Laptop", Name: "note.py", Path: "/session/note.py", Source: "transferred", SizeBytes: 15},
+		{NodeID: "desk", DeviceName: "Laptop", Name: "note.py", Source: "transferred", SizeBytes: 15},
 		{NodeID: "desk", DeviceName: "Laptop", Name: "note.py", Path: "/project/note.py", Source: "reference", SizeBytes: 15},
 	}
 	var generation string
@@ -29,7 +29,8 @@ func TestSessionCache(t *testing.T) {
 		userLock(ctx, q, p.UserID)
 		generation = sessionDirectory(ctx, q, p.UserID, bot, main, "desk")
 	})
-	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,'desk',$3,'note.py',15,$4,'/session/note.py')`, upload, p.UserID, main, digest("temporary"))
+	files[0].Path = "/session/" + generation + "/" + upload + "/note.py"
+	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,'desk',$3,'note.py',15,$4,$5)`, upload, p.UserID, main, digest("temporary"), files[0].Path)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'保留聊天正文',$4)`, mid, main, f.turn, string(mustJSON(map[string]any{"local_files": files, "owner_workbench": true})))
 	c := a.calls[f.sender]
 	c.SourceMessageID = mid
@@ -104,12 +105,16 @@ func TestSessionCacheDraft(t *testing.T) {
 	a, p, ctx, bot, session := f.a, f.p, f.ctx, f.bots[0], id()
 	a.gatewayIP = "127.0.0.1"
 	exec(ctx, a.db, "INSERT INTO bot_sessions(user_id,id,bot_id,title,activated_at,attachment_only) VALUES($1,$2,$3,'draft',now(),true)", p.UserID, session, bot)
+	upload := id()
+	var path string
 	tx(ctx, a.db, func(q *sql.Tx) {
 		userLock(ctx, q, p.UserID)
-		sessionDirectory(ctx, q, p.UserID, bot, session, "desk")
+		key := sessionDirectory(ctx, q, p.UserID, bot, session, "desk")
+		path = `C:\session\` + key + `\` + upload + `\notes.md`
 	})
 	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path)
-	VALUES($1,$2,'desk',$3,'notes.md',10,$4,'/session/notes.md'),($5,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md')`, id(), p.UserID, session, digest("sample"), id())
+	VALUES($1,$2,'desk',$3,'notes.md',10,$4,$5),($6,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md'),
+	($7,$2,'desk',$3,'legacy.md',40,$4,'/received/legacy.md')`, upload, p.UserID, session, digest("sample"), path, id(), id())
 	url := "/api/v1/sessions/" + session + "/cache"
 	info := platformObject(t, callPlatformAs(t, a, p.Subject, "GET", url, "getSessionCache", "", false, 200))
 	if info["size_bytes"] != float64(10) || info["estimated"] != true {
