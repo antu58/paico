@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestRecommendedSkillSeeds(t *testing.T) {
@@ -62,7 +64,7 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 				if strings.HasPrefix(s.Slug, "engineering-") {
 					version := "2.0.2"
 					if s.Slug == "engineering-arch" {
-						version = "1.0.1"
+						version = "1.2.0"
 					}
 					if !strings.Contains(body, `version: "`+version+`"`) {
 						t.Fatal("wrong package version", s.Slug)
@@ -86,35 +88,37 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 	ctx := t.Context()
 	a.initRecommendedSkills(ctx)
 	a.testOwner(t, "platform-owner")
-	for slug, hashes := range map[string]struct{ old, last string }{
-		"engineering-arch": {"1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d", "c9120e92f8ff12d98a3662f0321d45b56e9a87d71d2c3ead59c294246a3883e5"},
+	for slug, hashes := range map[string][]string{
+		"engineering-arch": {"1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d", "c9120e92f8ff12d98a3662f0321d45b56e9a87d71d2c3ead59c294246a3883e5", "ad5e0fb647961bb06bac6acb80c65da4266e53efb9aa66f66a3cd875f2195793"},
 		"engineering-test": {"1c931decfbaa9a13234e9e6d61c415ff162bf1d35bcaec487d7f8377e5d1c90e", "8cc1b279017cb7ad18f82e69eab881f1108d4b540b4d850395a029b137ca0c17"},
 	} {
 		var key string
 		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", slug).Scan(&key))
 		copyID := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
-		// Restore the previous release's manifest, including reference-only edits.
-		_, current := loadRecommendedSeed(slug)
+		body, current := loadRecommendedSeed(slug)
 		refs := skillFileManifest(current)
-		for i, r := range refs {
-			switch r.Path {
-			case "assets/review-1pager.md":
-				refs[i].Size, refs[i].Hash = 1718, "92954834d89257f6ed22ac6c5ec20eaaacf6f42991e2567064c3794850bc2b9d"
-			case "scripts/validate_arch.py":
-				refs[i].Size, refs[i].Hash = 10751, "53e3f4183929a04bc80b07a60677b7fd9968582a10c6f74840ccf28c33b8d0b2"
+		if slug == "engineering-arch" {
+			// Both 1.0.1 handbook revisions shipped the same reference files.
+			refs = []protocol.SkillReference{
+				{Path: "agents/openai.yaml", Size: 331, Hash: "e6373ca5ab1c65eb7cda15e1d0431b89a821668316d64992711e9d028859559c"},
+				{Path: "assets/AGENTS.md", Size: 294, Hash: "33ed9a6ffb57a379f6cd614d047f01e6704c3e34503450c93a9cbe1b6ed70625"},
+				{Path: "assets/ARCHITECTURE.md", Size: 4091, Hash: "7347c9db342c75832a8acb36f7260153d2cbebf4e2d34bb3e8031c5372a61814"},
+				{Path: "assets/lesson-entry.md", Size: 877, Hash: "a5ed7096de4ac77f53b078ae20e94ece72c589c5b004ed33b96341609b5f40f8"},
+				{Path: "assets/review-1pager.md", Size: 1528, Hash: "bd9efa400f92dc36d7571dbcf95f240787c908fb2c6569bb4173f9cfaa395119"},
+				{Path: "scripts/validate_arch.py", Size: 10833, Hash: "18b706b8157b482d0b41feac4c553d8cca5933fd2c2c1cdd708aa18e2f003538"},
 			}
 		}
-		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, hashes.old, string(mustJSON(refs)))
-		a.initRecommendedSkills(ctx)
-		body, _ := loadRecommendedSeed(slug)
-		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND NOT enabled AND name='custom'`, key, digest(body)) {
-			t.Fatal("missed upgrade", slug)
-		}
-		// The last published revision only differs in SKILL.md.
-		exec(ctx, a.db, "UPDATE recommended_skills SET content_hash=$2 WHERE id=$1", key, hashes.last)
-		a.initRecommendedSkills(ctx)
-		if !exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2", key, digest(body)) {
-			t.Fatal("missed handbook update", slug)
+		for i, hash := range hashes {
+			previous := append([]protocol.SkillReference(nil), refs...)
+			if slug == "engineering-arch" && i == 0 {
+				previous[4].Size, previous[4].Hash = 1718, "92954834d89257f6ed22ac6c5ec20eaaacf6f42991e2567064c3794850bc2b9d"
+				previous[5].Size, previous[5].Hash = 10751, "53e3f4183929a04bc80b07a60677b7fd9968582a10c6f74840ccf28c33b8d0b2"
+			}
+			exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, hash, string(mustJSON(previous)))
+			a.initRecommendedSkills(ctx)
+			if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND references_manifest=$3::jsonb AND NOT enabled AND name='custom'`, key, digest(body), string(mustJSON(skillFileManifest(current)))) {
+				t.Fatal("missed upgrade", slug, hash)
+			}
 		}
 		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,content='custom body' WHERE id=$1`, key, digest("custom body"))
 		a.initRecommendedSkills(ctx)

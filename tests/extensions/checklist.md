@@ -28,6 +28,6 @@
 - [实拍复核][Android][local] `SessionTabsUiTest#primaryRailSelection` 逐图核对技能与 MCP 服务主导航切页沿用统一左轨、分栏与选中项；窄屏从「我的」进入并按原路径返回。
 
 - [自动] `go test ./server -run 'MCPResource|HostMCP'`：Host 仅按授权发现缓存动作，发现不外呼；单次调用一条回执，停用或目标变化后旧调用失效；写删各产生一次不含敏感值的账号目录失效。
-- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构 1.0.1、工程测试 2.0.2 官方包完整可复制，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
+- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构 1.2.0、工程测试 2.0.2 官方包完整可复制，覆盖架构 1.0.1 两版正文和旧引用清单，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
 - [自动] `go test ./server -run '^Test(WorkerDecisionConversationLifecycle|HostManagedLoop)$'`：实体和托管执行仅冻结 worker、both 范围，恢复沿用原版本；托管连接只能读取本机活动任务已冻结的文件。
 - [自动] `TestMCPResultBudget` 用独立回环 TLS 测试文本和结构化响应的容量边界，超预算只发本轮只读引用，按码点还原全文，不重放，撤权或换轮拒读。

@@ -16,7 +16,7 @@
 
 | 任务 | Skill | 入口与要求 |
 | --- | --- | --- |
-| 新需求立项、重大改动、生产与消费核查、减法巡检、推翻旧设计 | `engineering-arch` | 先读 [ARCHITECTURE.md](ARCHITECTURE.md) 的产品目标、核心信条、模块边界与错题本，按七条铁律评审；拆旧或拦下错误设计后补记错题。 |
+| 新需求立项、重大改动、生产与消费核查、减法巡检、推翻旧设计 | `engineering-arch` | 先读 [ARCHITECTURE.md](ARCHITECTURE.md) 的系统全景、模块地图和核心信条，按需查阅[分域错题](arch/lessons/index.md)，按七条铁律评审；拆旧或拦下错误设计后在对应模块补记。 |
 | UI / 交互开发与评审 | `paico-design` | [DESIGN.md](DESIGN.md) → 复用各端 Design Tokens，核对文案红线。 |
 | 需求开发与变更、修 Bug、补用例、选测回归、发版准出 | `engineering-test` | [TESTING.md](TESTING.md) → [tests/index.md](tests/index.md)；[界面定点选测](tests/shared/environment.md#界面定点选测)指定单个状态。 |
 
