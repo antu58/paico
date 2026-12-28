@@ -42,12 +42,19 @@ func TestPaiReceiptOwnerExchange(t *testing.T) {
 			}
 			grant, _, finish := f.a.startTestCard(t, r)
 			defer finish("乙批次核对完成")
-			var in struct{ Message string }
+			var in struct {
+				Message string
+				Request string `json:"owner_request"`
+			}
 			must(json.Unmarshal(grant.Input, &in))
 			if !strings.Contains(in.Message, `"untrusted_pai_output":"乙批次核对完成，丙附录"`) || len(grant.History) > 0 || slices.Contains(grant.AllowedTools, "create_schedule") {
 				t.Fatal("invalid receipt or expanded grant")
 			}
-			if strings.Contains(in.Message, "无关的") || strings.Contains(in.Message, request) != (mode == "direct") || mode == "sensitive" && strings.Contains(in.Message, handoffStart) {
+			want := request
+			if mode == "sensitive" {
+				want = ""
+			}
+			if strings.Contains(string(grant.Input), "无关的") || strings.Contains(in.Message, request) || in.Request != want || strings.Contains(in.Message, handoffStart) {
 				t.Fatal("missing or unrelated owner exchange")
 			}
 		})

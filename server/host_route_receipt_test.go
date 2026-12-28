@@ -151,10 +151,10 @@ func TestHostDispatchRoute(t *testing.T) {
 }
 
 func TestHostReceiptTask(t *testing.T) {
-	for _, when := range []string{"receipt", "followup"} {
+	for _, when := range []string{"receipt", "followup", "choice"} {
 		t.Run(when, func(t *testing.T) {
 			f := newCollaborationFixture(t)
-			m, next := f.startOwnerTurn("17 + 25")
+			m, next := f.startOwnerTurn("核对后让我选，再结项")
 			// Commit on the last available tool call; the adapter must still finish.
 			auditHost(t, m, next, `
  if(results.length<7)return call("tasks.list",{current_session_only:true})
@@ -169,7 +169,21 @@ func TestHostReceiptTask(t *testing.T) {
 			f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND version=1", j.Task)
 			d.runJob(f.ctx, r)
 			m = next(protocol.TurnStart)
-			source := `input.message.includes("17 + 25") && JSON.parse(input.message.split("\n").at(-2))`
+			version := 2
+			source := `input.owner_request==="核对后让我选，再结项" && JSON.parse(input.message.split("\n").at(-2))`
+			if when == "choice" {
+				auditHost(t, m, next, `const task=`+source+`;
+ if(!results.length && task)return call("cards.send",{to:"owner",task_id:task.task_id,description:"选哪个？",options:["A","B"]})`, "")
+				var q string
+				must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1 AND status='pending'", j.Task).Scan(&q))
+				api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+				answer := map[string]string{"task_id": j.Task, "question_id": q, "activity_id": q, "worker_id": q, "option_id": "choice-1"}
+				api.call(f.a.answerWorkerDecision, "POST", f.origin, string(mustJSON(answer)), "", 200)
+				owner, _ := f.claim()
+				d.runJob(f.ctx, owner)
+				m = next(protocol.TurnStart)
+				version = 4 // needs-you → doing → done
+			}
 			if when == "followup" {
 				auditHost(t, m, next, "")
 				f.a.recoverDispatchTasks(f.ctx)
@@ -178,9 +192,9 @@ func TestHostReceiptTask(t *testing.T) {
 				source = `input.receipt_tasks?.length===1 && input.receipt_tasks[0]`
 			}
 			auditHost(t, m, next, `const task=`+source+`;
-   if(!results.length && task?.status==="doing" && task.task_code?.startsWith("T-") && task.version===1)
+   if(!results.length && task?.status==="doing" && task.task_code?.startsWith("T-") && task.version>0)
     return call("tasks.update",{task_id:task.task_id,expected_version:task.version,status:"done"})`, "")
-			f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND version=2", j.Task)
+			f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND version=$2", j.Task, version)
 		})
 	}
 }
