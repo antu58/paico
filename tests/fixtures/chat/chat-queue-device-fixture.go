@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antu58/paico/packages/filerecv"
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -31,7 +32,7 @@ func main() {
 	}
 	ctx := context.Background()
 	probes := []protocol.AgentProbeStatus{{Engine: "codex", Found: true, Runnable: true, Available: true, Managed: true, SupportsChat: true, Status: "ready", Version: "0.180.0", Models: []protocol.AgentModelCapability{{ID: "fixture", SupportedThinkingLevels: []string{"medium"}}}}}
-	conn, reply, err := host.Dial(ctx, os.Args[1], in.Text(), protocol.Message{NodeVersion: protocol.NodeVersion{ClientVersion: "1.0.2", BuildNumber: 1}, UserID: os.Args[2], NodeID: node, Name: "Test desktop", HostProtocol: protocol.HostProtocol, NativeExecution: true, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}})
+	conn, reply, err := host.Dial(ctx, os.Args[1], in.Text(), protocol.Message{NodeVersion: protocol.NodeVersion{ClientVersion: "1.0.2", BuildNumber: 1}, UserID: os.Args[2], NodeID: node, Name: "Test desktop", HostProtocol: protocol.HostProtocol, NativeExecution: true, ChatUploads: true, SessionCache: true, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "desktop", SupportsAgents: true, MCPCapabilities: json.RawMessage("[]")}})
 	if err != nil {
 		log.Fatal("device registration failed")
 	}
@@ -47,7 +48,7 @@ func main() {
 	defer k.Close()
 	go func() { in.Scan(); conn.Close() }()
 	fmt.Println(node)
-	_ = conn.Run(ctx, host.Loop{Handle: k.Handle, Initial: protocol.Message{AgentProbes: &probes}, Dispatch: func(j protocol.Job) {
+	_ = conn.Run(ctx, host.Loop{Handle: uploadHandler(conn, k, host.SessionStore{State: root, Service: os.Args[1], User: os.Args[2], Node: node}), Initial: protocol.Message{AgentProbes: &probes}, Dispatch: func(j protocol.Job) {
 		_ = conn.StartWorker(j.ID, "", "")
 	}, Accept: func(m protocol.Message) error {
 		if m.Type != protocol.WorkerCancel {
@@ -102,5 +103,52 @@ func infer(ctx context.Context, d protocol.TurnStartPayload, _ string, _ *protoc
 		return "", ctx.Err()
 	case <-time.After(2 * time.Second):
 		return "普通聊天测试回复：" + in.Message, nil
+	}
+}
+
+// Core serializes uploads per owner. Keep each test copy inside the disposable
+// host's real session cache and return a receipt only after digest verification.
+func uploadHandler(conn *host.Connection, k *host.Kernel, store host.SessionStore) func(protocol.Message) bool {
+	var rx *filerecv.Receiver
+	return func(m protocol.Message) bool {
+		if m.Type != protocol.ResourceRequest {
+			// This synthetic host never installs skills on disk.
+			return k.Handle(m) || m.Type == "retire_skill" && m.UserID == store.User
+		}
+		out := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "INTERRUPTED"}
+		q, tr := m.Resource, m.Transfer
+		switch {
+		case tr == nil:
+			if size, err := store.Cache(m); err == nil {
+				q.SizeBytes = size
+				out.Resource, out.Error = q, ""
+			}
+		case q == nil || tr.TargetNodeID != node || tr.ChatSessionID != m.SessionID || !filerecv.Valid(*tr):
+		case q.Op == "begin" && rx == nil:
+			dir, err := store.Directory(tr.ChatBotID, tr.ChatSessionID, tr.ChatCacheID, true, tr.ID)
+			if err == nil {
+				if rx, err = filerecv.Open(dir, *tr); err == nil {
+					out.Error = ""
+				}
+			}
+		case rx != nil && rx.Matches(*tr):
+			switch q.Op {
+			case "write":
+				if q.Offset == rx.Written() && rx.WriteChunk(m.Data) == nil {
+					out.Resource, out.Error = &protocol.ResourceRPC{Offset: rx.Written()}, ""
+				}
+			case "commit", "abort":
+				if q.Op == "abort" {
+					out.Error = ""
+				} else if saved, err := rx.Publish(false); err == nil && rx.Verified() {
+					tr.SavedPath = saved
+					out.Transfer, out.Error = tr, ""
+				}
+				rx.Close()
+				rx = nil
+			}
+		}
+		_ = conn.Send(out)
+		return true
 	}
 }

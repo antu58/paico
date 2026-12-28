@@ -14,7 +14,7 @@
 
 - [自动] `LocalChatTurnsTest.exactAdmissionAndLegacyPaging` 与 `SyncDeltaTest.deviceWork` 验证原会话原键对账、分页互斥及思考占位边界。
 - [自动] `ModelPickerTest#fastIcon` 与 `SessionTabsTest.fourRingStatesUseCorrectPrioritySweepAndThemeColors` 验证速度档位闪电标与浅深主题状态环色值。
-- [自动] `MessageResourcePreviewTest` 联调验证资源鉴权请求、旧版本 rev 冲突与回读一致。
+- [自动] `MessageResourcePreviewTest` 在临时快照核对文件原始字节、取消和旧版本冲突。`CanvasGatewayTest` 在独立网关回读交互画布和静态快照，核对可用控件与只读边界。
 - [实拍复核] `ChatReplyUiTest#pendingLight`、`ChatReplyUiTest#pendingDark`、`ChatReplyUiTest#failureLight`、`ChatReplyUiTest#deviceLight` 与 `ChatReplyUiTest#repeatMessageCopy` 采集截图核对五击防重、待答消退、单条失败原因与连续复制提示。
 - [实拍复核] `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ReferenceReceiptUiTest#executionCardActions` 与 `RunningBookmarkUiTest#rotatePhoneSheet` 核对失败重发、展开执行卡与手机横屏运行浮层。
 - [实拍复核] `MessageResourceUiTest` 单选 `retryMove` / `switchVersion` 并联调 `fixtureDownload` / `fixtureCancel`，核对保存长度与原卡更新。

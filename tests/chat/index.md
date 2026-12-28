@@ -21,7 +21,7 @@
 
 - 编号套件 `Q-1`–`Q-4` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1`）；其中 `Q-1` 与 `Q-3` 另需仓库外只读计量文件 `PAICO_E2E_EVIDENCE_FILE`，`Q-3` 需独占合成检索页 `PAICO_SEARCH_FIXTURE`。
 - `api/verify.py` 专用于共享 dev 获准后的单条定向问答，需通过安全渠道提供 `PAICO_DEV_ACCOUNT` 与仓库外 0600 授权文件，禁止设置 `PAICO_E2E_ISOLATED=1`；本地角色或模型目录映射可保存在 `tests/chat/.local/models.json`（不含凭据）。
-- 附件、画布与排队 E2E 使用独立本机栈及 `tests/fixtures/canvas/v1.json`、`tests/fixtures/chat/chat-queue-device-fixture.go`；流式联调 `message-resource` 需另起 `sh server/test-message-resources.sh preview` 并导出 `RESOURCE_SNAPSHOT`。
+- 附件、画布与排队 E2E 在独立本机栈验证设备接收与会话清理，使用 `tests/fixtures/canvas/v1.json`、`tests/fixtures/chat/chat-queue-device-fixture.go`；流式联调 `message-resource` 需另起 `sh server/test-message-resources.sh preview` 并导出 `RESOURCE_SNAPSHOT`。
 
 ## 定向入口
 

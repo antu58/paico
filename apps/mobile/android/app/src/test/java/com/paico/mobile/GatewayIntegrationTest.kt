@@ -88,13 +88,25 @@ class GatewayIntegrationTest {
         client.request("/api/v1/bots/first", "POST", json("name" to "Android first Pai", "host_node_id" to hostId))
     }
 
-    private suspend fun member(client: AuthClient, name: String) = Bot.from(client.request("/api/v1/bots", "POST",
-        json("name" to name, "host_node_id" to hostId)).asJsonObject)
+    private suspend fun member(client: AuthClient, name: String): Bot = withTimeout(15_000) {
+        val draft = PaiDraft().apply {
+            this.name = name
+            purpose = "Local integration test"
+        }
+        var row = client.request("/api/v1/bots", "POST", draft.request(hostId)).asJsonObject
+        while (row.str("setup_status") == "initializing") {
+            delay(100)
+            row = client.request("/api/v1/bots/" + row.str("id")).asJsonObject
+        }
+        assertEquals("ready", row.str("setup_status"))
+        Bot.from(row)
+    }
 
     private suspend fun Repository.routeCard(session: String) = withTimeout(10_000) {
-        var rows = conversationMessages(session)
-        while (rows.none { it.execution_route != null }) { delay(100); rows = conversationMessages(session) }
-        rows.last { it.execution_route != null }
+        suspend fun pending() = conversationMessages(session).lastOrNull { it.execution_route != null && it.isPendingCard }
+        var card = pending()
+        while (card == null) { delay(100); card = pending() }
+        card
     }
 
     private fun mail(path: String): com.google.gson.JsonObject {
@@ -242,9 +254,6 @@ class GatewayIntegrationTest {
         assertEquals(firstPai.obj("bot")!!.str("id"), secretary.id)
         assertTrue(secretary.protected)
         assertTrue(initial.tasks.isEmpty())
-        try {
-            repository.delete("bots", secretary.id); fail("Secretary deletion accepted")
-        } catch (e: ApiFailure) { assertEquals(409, e.status) }
         val member = member(renewedClient, "Android documentation")
         val botId = member.id
         assertFalse(member.protected)
@@ -321,6 +330,8 @@ class GatewayIntegrationTest {
         repository.deleteBot(repository.load().bots.single { it.id == botId })
         assertFalse(repository.load().bots.any { it.id == botId })
         assertFalse(repository.load().sessions.any { it.id == kept.id })
+        repository.deleteBot(secretary)
+        assertTrue(repository.load().bots.isEmpty())
         renewedClient.logout()
         assertNull(store.value)
     }
@@ -344,9 +355,13 @@ class GatewayIntegrationTest {
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         webSocket.send(json("type" to "register", "user_id" to account.user_id, "node_id" to nodeId,
-                            "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2",
+                            "protocol_version" to 1, "host_protocol" to 1, "native_execution_v1" to true, "client_version" to "1.0.2",
                             "name" to "Lab desktop", "engines" to listOf("codex", "agy"), "detected_engines" to listOf("codex", "agy"),
-                            "agent_probes" to listOf("codex", "agy").map { json("engine" to it, "found" to true, "runnable" to true, "available" to true) },
+                            "agent_probes" to listOf("codex", "agy").map { engine ->
+                                json("engine" to engine, "found" to true, "runnable" to true, "available" to true,
+                                    "models" to listOf(json("id" to "fixture/$engine", "supports_worker" to true,
+                                        "supported_thinking_levels" to listOf(if (engine == "codex") "low" else "medium"))))
+                            },
                             "capabilities" to json("device_type" to "desktop", "supports_agents" to true,
                                 "mcp_capabilities" to emptyList<String>())).toString())
                     }
@@ -417,13 +432,16 @@ class GatewayIntegrationTest {
             awaitEvent { it.type == "node.updated" && it.resourceId == nodeId && it.payload.has("default_worker_engine") &&
                 it.payload.get("default_worker_engine").isJsonNull }
             awaitSnapshot { it.nodes.any { n -> n.node_id == nodeId && n.default_worker_engine == null } }
-            val conflict = requireNotNull(repo.confirmExecution(session.id, card, ExecutionConfirmation(nodeId)))
-            assertEquals("agent_unavailable", conflict.status)
-            assertEquals(nodeId, conflict.node_id)
-            assertTrue(conflict.engine.isNullOrEmpty())
+            val conflict = runCatching {
+                repo.confirmExecution(session.id, card, ExecutionConfirmation(nodeId))
+            }.exceptionOrNull() as ApiFailure
+            assertEquals(409, conflict.status)
+            assertEquals("ROUTE_CHANGED", conflict.body.str("code"))
+            assertEquals("expired", repo.conversationMessages(session.id).single { it.id == card.id }.card_status)
             assertTrue(repo.load().workers.none { it.bot_id == bot.id })
             repo.setDefaultWorker(currentNode(), "agy")
-            assertNull(repo.confirmExecution(session.id, repo.conversationMessages(session.id).last { it.execution_route != null }, ExecutionConfirmation(nodeId)))
+            repo.chat(bot.id, "Compile examples", session.id, execute = true)
+            assertNull(repo.confirmExecution(session.id, repo.routeCard(session.id), ExecutionConfirmation(nodeId)))
             val completed = awaitSnapshot { w -> w.workers.any { it.bot_id == bot.id && it.status == "succeeded" } &&
                 w.bots.any { it.id == bot.id && it.last_engine == "agy" && it.last_node_id == nodeId } }
             val worker = completed.workers.single { it.bot_id == bot.id }
@@ -624,7 +642,7 @@ class GatewayIntegrationTest {
             http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer $token").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send(json("type" to "register", "user_id" to user, "node_id" to desktop,
-                        "protocol_version" to 1, "host_protocol" to 1, "client_version" to "1.0.2", "name" to "Android test fixture",
+                        "protocol_version" to 1, "host_protocol" to 1, "native_execution_v1" to true, "client_version" to "1.0.2", "name" to "Android test fixture",
                         "engines" to emptyList<String>(), "detected_engines" to listOf("claude"), "capabilities" to json("device_type" to "desktop",
                             "supports_agents" to true, "supports_file_transfer" to true, "supports_terminal" to true,
                             "supports_remote_desktop" to true, "mcp_capabilities" to emptyList<String>())).toString())

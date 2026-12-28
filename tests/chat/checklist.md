@@ -83,7 +83,7 @@
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-3` 验证联网检索同时命中独立 `search_sources` URL 与独占合成页正文隐藏码。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-4` 验证普通引用不清待答、显式回答仅续原任务一次、同键重放幂等与抢答冲突保护。
 - [自动] `tests/chat/api/test_dev.py` 与 `tests/chat/api/verify.py` 验证双受众主体一致；建派只传名称、宿主、用途与幂等键，初始化成功才发问，失败或超时仍清理本次派派及关联资源，绝不单删主会话。
-- [自动] `tests/chat/e2e/verify_chat_queue.py` 与 `tests/chat/api/verify_sessions.py`、`tests/chat/api/verify_attachments.py` 在独立本机栈验证持久排队、取消同步删附件、选中打断保存片段、纯停止自动排空及后台设备任务不受停止影响。
+- [自动] `tests/chat/e2e/verify_chat_queue.py` 与 `tests/chat/api/verify_sessions.py`、`tests/chat/api/verify_attachments.py` 在独立本机栈验证按目标设备上传并校验附件、持久排队、取消同步删附件、选中打断保存片段、纯停止自动排空及后台设备任务不受停止影响。
 - [自动] `TestMemoryUpdateHistory`、`TestHostMemoryNet`：会话历史、分页与 SSE `message.created` 按提交顺序展示同一 system 消息，按消息 ID 重连去重；增量 `changed_message_ids` 精确命中本会话的 `sent` 空正文系统项，不改变预览、未读及当前轮；`memory_update` 仅含 added、edited、removed 净数，更正不拆分，失败、无变化及整理无提示，不含记忆正文或条目 ID，不发推送。
 - [人工必核] 四端重连、翻页与流式生成时，记忆更新在提交位置只显示一个居中不可点击胶囊，依添加、更正、移除顺序省略零项；无旧顶部提示或 Toast，不打断生成。
 - [自动] `TestSessionTitle`：主人保存去首尾空白后 1–60 个 Unicode 码点，空或超长 400，跨号 403；成功读回历史和列表新标题，产生本人 session.updated 增量事件，按原游标补同步命中新标题。

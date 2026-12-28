@@ -20,7 +20,7 @@ from workspace.api.verify_notifications import Stream
 BASE = "/api/v1"
 
 
-def verify_api(owner, bot, session, worker):
+def verify_api(owner, bot, session, worker, node):
     chat = BASE + "/bots/" + bot + "/chat"
     sp = BASE + "/sessions/" + session
     reader = Client(owner.token)
@@ -38,6 +38,7 @@ def verify_api(owner, bot, session, worker):
         boundary = "queue-" + secrets.token_hex(16)
         data = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"bot_id\"\r\n\r\n{bot}\r\n"
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"session_id\"\r\n\r\n{session}\r\n"
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"target_node_id\"\r\n\r\n{node}\r\n"
                 f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"queue-note.txt\"\r\n"
                 f"Content-Type: text/plain\r\n\r\nQueue attachment fixture.\r\n--{boundary}--\r\n").encode()
         req = urllib.request.Request(API + BASE + "/attachments", data, {
@@ -143,7 +144,7 @@ def main():
     email = "queue-" + secrets.token_hex(5) + "@skiff.test"
     owner = login(email)
     with device_fixture(owner) as node:
-        owner.request(BASE + "/nodes/queue-test-device","PATCH",{"default_worker_engine":"codex"})
+        owner.request(BASE + "/nodes/" + node, "PATCH", {"default_worker_engine": "codex"})
         bot = create_bot(owner, node, "Queue acceptance")["id"]
         session = owner.request(BASE + "/bots/" + bot + "/sessions", "POST", {}, 201)["id"]
         reply(owner, post(owner, bot, session, "SKIFF_QUEUE_TEST_DISPATCH"))
@@ -163,7 +164,7 @@ def main():
                         }, f)
                     subprocess.run(["node", str(Path(__file__).with_name("verify_chat_queue_browser.cjs")), str(config)], check=True)
             else:
-                verify_api(owner, bot, session, worker["id"])
+                verify_api(owner, bot, session, worker["id"], node)
         finally:
             owner.request(BASE + "/sessions/" + session + "/stop", "POST", {"cancel_queued": True})
             if owner.request(BASE + "/workers/" + worker["id"])["status"] in ("queued", "running"):

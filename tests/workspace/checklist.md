@@ -9,7 +9,7 @@
 - [自动] `TestPaiBootstrapAndCleanup` 与 `tests/shared/test_e2e_harness.py`：普通建派要求用途和幂等键，重放复用原派，初始化失败不开始对话；清场仅回收本次资源。首派仍走独立入口。
 - [自动] `TestNotificationSummary`、`TestNoticeGroupingAndTwoMinuteFallback` 校验普通正文不生成提醒，重要结果与原卡同轮合并，校验首段、Markdown、中文与组合 emoji 截断、图片和文件、空白与敏感信息回退，推送、桌面和重连摘要一致，待决卡优先。
 - [自动] `tests/workspace/api/check_contract.py` 离线校验事件主题、版本与契约声明一致，无漂移。
-- [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、秘书删除保护及账号隔离。
+- [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、禁止跨账号删除首派。
 - [自动] `TestPaiUpdateProfile`、`TestHostValidationRoutes`、`TestToolGrantCeiling`：仅主人工作台直发可更新当前派派人设或简介，未传字段保留，净变更只递增一次版本并产生 `bot.updated`；拒绝指定派派、空值、超长和明文凭据，参数错误返回 `INVALID_ARGUMENT` 和可纠正的原因，凭据命中 `unsafe_profile`，不回显正文。
 - [自动] `TestProfileHostGuard` 禁止将设备密钥和私有记忆写回资料，保留原有职责可增补。`TestHostManagedLoop`、`TestContextAnchors`、`TestToolPolicyHostProjection`、`Audit866HostToolParity`：本机与云端同一动作契约，提交后原轮完成、宿主 `SOUL.md` 原子刷新，续轮读取新人设；工作台增量可见新简介。
 - [自动] `TestPaisCreateHost`：主人直发建派缺省沿用当前宿主，精确 ID 优先，账号内唯一名称或别名忽略大小写和首尾空白；原卡和批准落库绑定同一真实 ID。重名只列匹配候选，未知、离线、不支持或引擎不可用分码且不出卡。
