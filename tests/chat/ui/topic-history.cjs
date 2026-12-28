@@ -64,10 +64,11 @@ module.exports = function history(main, message) {
       }
       return {times,empty,peak,furthest};
     });
-    await view.evaluate(el=>{el.scrollTop=el.scrollHeight;});
     await page.locator("#message-h1000").waitFor({state:"attached"});
-    await page.waitForFunction(()=>{const el=document.querySelector(".chat-scroll");return el.scrollHeight-el.scrollTop-el.clientHeight<2;});
-    const frame=await view.evaluateHandle(el=>{
+    const frame=await view.evaluateHandle(async el=>{
+      // A token can arrive before the scroll event from jumping to the tail.
+      await new Promise(requestAnimationFrame);
+      el.scrollTop=el.scrollHeight;
       const times=[];let id=0, drift=0, rewritten=0;
       const observer=new MutationObserver(records=>{rewritten+=records.length;});
       el.querySelectorAll("[data-message-id] .markdown").forEach(m=>observer.observe(m,{childList:true,characterData:true,subtree:true}));

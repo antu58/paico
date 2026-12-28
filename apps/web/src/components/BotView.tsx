@@ -376,12 +376,17 @@ function Composer({draft, field, session, state, lang, children}: {
   return <div className="composer-wrap">{children(text, mentions)}</div>;
 }
 
+function nearTail(view:HTMLElement) {
+  return view.scrollHeight - view.scrollTop - view.clientHeight < 96;
+}
+
 function StreamMarkdown({body,ended,scroll,pinned,lang}:{lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean;
   scroll:React.RefObject<HTMLDivElement|null>;pinned:React.RefObject<boolean>}) {
   const content=useSyncExternalStore(body.subscribe,body.read);
   useLayoutEffect(()=>{
     const view=scroll.current;
-    if(view && pinned.current)view.scrollTop=view.scrollHeight;
+    // A jump to the tail can still have its scroll event queued.
+    if(view && (pinned.current || nearTail(view)))view.scrollTop=view.scrollHeight;
   },[content,scroll,pinned]);
   return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
@@ -654,7 +659,7 @@ export function BotView({
     const onScroll = () => {
       // A queued scroll event can arrive after layout but before the observer.
       if (resize && (!width || !height || height !== view.clientHeight || width !== view.clientWidth)) return;
-      pinned.current = view.scrollHeight - view.scrollTop - view.clientHeight < 96;
+      pinned.current = nearTail(view);
       const id=lastScrollSession.current;
       if(!id)return;
       readingEarlier?.(pinned.current?undefined:id);
@@ -940,7 +945,7 @@ export function BotView({
         {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
-          if(!loadHistory || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || view.scrollHeight-view.clientHeight-view.scrollTop<96)return;
+          if(!loadHistory || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || nearTail(view))return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
           prepend.current=anchor;
           void loadHistory({id:anchor.id,before:anchor.before}).finally(()=>requestAnimationFrame(()=>{
