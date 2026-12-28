@@ -108,7 +108,7 @@ func TestLongDeviceContinuation(t *testing.T) {
 			}
 			send(protocol.Message{Type: protocol.WorkerRunning})
 			reauditWait(t, a, "SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
-			prompt, cleanup, err := host.WorkerDocument(resume.Job.Task)
+			prompt, cleanup, err := host.WorkerDocument(resume.Job.Task, nil)
 			must(err)
 			defer cleanup()
 			_, ref, _ := strings.Cut(prompt, "): ")

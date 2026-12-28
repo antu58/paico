@@ -9,11 +9,11 @@ import (
 
 func TestWorkerDocument(t *testing.T) {
 	short := strings.Repeat("a", 32<<10)
-	if got, _, err := WorkerDocument(short); err != nil || got != short {
+	if got, _, err := WorkerDocument(short, nil); err != nil || got != short {
 		t.Fatal("inline boundary changed")
 	}
 	body := short + "😀\r\nTAIL "
-	prompt, cleanup, err := WorkerDocument(body)
+	prompt, cleanup, err := WorkerDocument(body, nil)
 	if err != nil || strings.Contains(prompt, "TAIL") {
 		t.Fatal("instruction inlined")
 	}

@@ -540,6 +540,7 @@ printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"fore
 func TestSessionCacheWorkerTemp(t *testing.T) {
 	c, j, _ := localFixture(t, "zcode", `set -eu
 test "$TMPDIR" = "$TMP" && test "$TEMP" = "$TMPDIR"
+test -f "$TMPDIR"/paico-instruction-*/instruction.txt
 printf 'script' > "$TMPDIR/example.py"
 printf 'project' > example.py
 printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
@@ -547,6 +548,7 @@ printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		t.Setenv(key, external)
 	}
+	j.Task = strings.Repeat("T", protocol.MaxInlineInstructionBytes+1)
 	j.BotID, j.SessionID, j.CacheID = strings.Repeat("c", 32), strings.Repeat("d", 32), strings.Repeat("e", 32)
 	conn, frames := workerSocket(t)
 	if q := runJob(context.Background(), c, &cache{}, conn, j); q != nil {

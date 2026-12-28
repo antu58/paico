@@ -427,7 +427,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		}
 		for _, raw := range req.start.Resources {
 			var r map[string]string
-			if json.Unmarshal(raw, &r) != nil || r["path"] != "/managed/"+r["filename"] || r["mime_type"] == "" || len(r["sha256"]) != 64 {
+			if json.Unmarshal(raw, &r) != nil || r["path"] != "/managed/"+bot+"/sessions/"+session+"/"+req.start.CacheID+"/"+r["id"]+"/"+r["filename"] || r["mime_type"] == "" || len(r["sha256"]) != 64 {
 				t.Fatal("incomplete host attachment")
 			}
 			if r["id"] == image.ID && (r["mime_type"] != "image/png" || r["sha256"] != digest(string(png))) {

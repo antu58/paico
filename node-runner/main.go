@@ -931,10 +931,10 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if temp != nil {
-		temp.Close()
+		defer temp.Close()
 	}
 	promptJob := j
-	instruction, cleanup, err := host.WorkerDocument(j.Task)
+	instruction, cleanup, err := host.WorkerDocument(j.Task, temp)
 	if err != nil {
 		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task document unavailable")
 		return
@@ -1008,7 +1008,7 @@ launchStep:
 		_ = conn.Close()
 		return
 	}
-	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory))
+	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory), temp)
 	if err != nil {
 		fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), "decision document unavailable")
 		return

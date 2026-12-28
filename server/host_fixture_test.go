@@ -140,7 +140,8 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 					}
 					break
 				}
-				m.Transfer.SavedPath = "/managed/" + m.Transfer.FileName
+				tr := m.Transfer
+				tr.SavedPath = "/managed/" + tr.ChatBotID + "/sessions/" + tr.ChatSessionID + "/" + tr.ChatCacheID + "/" + tr.ID + "/" + tr.FileName
 				reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Transfer: m.Transfer, Resource: &protocol.ResourceRPC{Offset: m.Resource.Offset + int64(len(m.Data))}}
 			case protocol.HostSync:
 				var sync protocol.HostSyncPayload
