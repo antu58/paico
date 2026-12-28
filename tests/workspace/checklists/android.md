@@ -10,7 +10,7 @@
 - [自动] `HostFlowUiTest#paiLifecycle` 重试初始化后断流，实时快照失效，保留已确认的初始化状态和「正在配置派派…」，无操作入口。重连确认就绪后进入该派派的主会话，核对英文深色模型摘要，再验证删除流程。
 - [自动] `HostSyncTest.foregroundResumeCache` 与 `HostSyncTest.stableDisplayDuringReconnect` 验证回前台与重连期间缓存原位更新、不闪烁、撤权即清。
 - [自动] `PushIntegrationTest` 验证通知点击后在 SSE ready 竞态下准确路由回原 `session_id` 并拉取最新回复。
-- [自动] `GatewayIntegrationTest` 在独立本机栈结合 `tests/fixtures/chat/chat-queue-device-fixture.go` 验证新账号 Host v1 绑定、首派创建与同意图重放。普通派派带用途和幂等键创建，等初始化完成后编辑。删除技能后仍能上传并回读附件。撤销默认执行配置后，旧卡返回 409 并过期，不派发任务。重新发起再确认，按新设备配置执行。没有未完成任务时可删除最后一位派派。
+- [自动] `GatewayIntegrationTest` 在独立本机栈结合 `tests/fixtures/chat/chat-queue-device-fixture.go` 验证新账号 Host v1 绑定、首派创建与同意图重放。手机和每台模拟电脑分别登录，复用同一设备时才恢复原登录。普通派派带用途和幂等键创建，等初始化完成后编辑。删除技能后仍能上传并回读附件。撤销默认执行配置后，旧卡返回 409 并过期，不派发任务。重新发起再确认，按新设备配置执行。没有未完成任务时可删除最后一位派派。
 - [自动] `SoftAvatarCatalogTest.allRealAssetsAndMappingsAreComplete` 解码两种尺寸，旧名仍命中同一头像，停用款只读。
 - [实拍复核] `MemberProfileUiTest#rotateAvatarEditor`、`SidebarB2UiTest#busyLightAndDark` 与 `PaiInformationUiTest#phonePaiInformation` 采集手机和平板深浅截图，核对转屏头像编辑、侧栏对齐与派派信息页。
 - [实拍复核] `LauncherAssetsUiTest` 在手机和平板密度下核对三只彩色水母分离、单色伞盖空心与双眼实心。

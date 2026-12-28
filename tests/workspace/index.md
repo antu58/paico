@@ -11,7 +11,7 @@
 | 全端共通 | [共通契约](checklist.md) | 工作台全量/增量契约、首派与保护、SSE 通知合并与补推、事件平台契约、水母头像与文件权限 |
 | Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 前台恢复零闪烁矩阵、侧栏 Pattern B2、全局搜索、桌面窗体/图标与通知定位 |
 | iOS / iPadOS | [Apple 端](checklists/ios.md) | 冷启快照恢复、iPad 侧栏与导航、软头像拍摄矩阵、推送点击原会话定位与品牌图标 |
-| Android | [Android](checklists/android.md) | 独立网关建派与执行切换、断线重连稳态展示、侧栏与手机触控热区、头像旋转编辑、推送定位与启动图标 |
+| Android | [Android](checklists/android.md) | 独立网关多设备登录、建派与执行切换、断线重连稳态展示、侧栏与手机触控热区、头像旋转编辑、推送定位与启动图标 |
 
 ## 专属前置
 

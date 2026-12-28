@@ -116,13 +116,27 @@ class GatewayIntegrationTest {
             return connection.inputStream.bufferedReader().use { JsonParser.parseReader(it).asJsonObject }
         } finally { connection.disconnect() }
     }
-    private suspend fun codeFor(address: String): String {
+    private suspend fun runner(email: String) =
+        AuthClient(Gateway("http://127.0.0.1:28130", "skiff-local-cli"), MemorySessionStore()).also { it.loginTestDevice(email) }
+
+    // Each simulated device owns an interactive login, just like a real seat.
+    private suspend fun AuthClient.loginTestDevice(address: String): TokenSession {
+        val prior = mail("/api/v1/messages").rows("messages").map { it.str("ID") }.toSet()
+        try {
+            sendCode(address)
+        } catch (e: ApiFailure) {
+            if (e.status != 429 || e.retryAfter !in 1..120) throw e
+            delay((e.retryAfter + 1) * 1000L)
+            sendCode(address)
+        }
         repeat(100) {
             val messages = mail("/api/v1/messages").rows("messages")
-            val own = messages.firstOrNull { row -> row.rows("To").any { it.str("Address").equals(address, true) } }
+            val own = messages.firstOrNull { row ->
+                row.str("ID") !in prior && row.rows("To").any { it.str("Address").equals(address, true) }
+            }
             if (own != null) {
                 val message = mail("/api/v1/message/" + enc(own.str("ID")))
-                Regex("(?<![0-9])[0-9]{6}(?![0-9])").find(message.str("Text") + " " + message.str("HTML"))?.let { return it.value }
+                Regex("(?<![0-9])[0-9]{6}(?![0-9])").find(message.str("Text") + " " + message.str("HTML"))?.let { return checkNotNull(login(address, it.value)) }
             }
             delay(200)
         }
@@ -134,8 +148,7 @@ class GatewayIntegrationTest {
         val gateway = Gateway("http://127.0.0.1:28130", "skiff-local-cli")
         val store = MemorySessionStore()
         val observer = AuthClient(gateway, store)
-        observer.sendCode(email)
-        val session = observer.login(email, codeFor(email))
+        val session = observer.loginTestDevice(email)
         val repo = Repository(observer, email)
         val initial = repo.load()
         val account = requireNotNull(initial.account)
@@ -228,8 +241,7 @@ class GatewayIntegrationTest {
         val gateway = Gateway("http://127.0.0.1:28130", "skiff-local-cli")
         val transport = patchTransport(gateway)
         val client = AuthClient(gateway, store, transport)
-        client.sendCode(email)
-        client.login(email, codeFor(email))
+        client.loginTestDevice(email)
         val renewedClient = AuthClient(gateway, store, transport)
         assertNotNull(renewedClient.restore())
         val device = AndroidDevice(UUID.randomUUID().toString(), "Android integration", gateway.canonical)
@@ -245,7 +257,7 @@ class GatewayIntegrationTest {
         assertEquals(1, repository.load().nodes.count { it.node_id == local && it.online })
         checkDeviceTransfers(renewedClient, initial.account!!.user_id, local)
         assertTrue(initial.bots.isEmpty())
-        startHost(renewedClient, initial.account!!.user_id)
+        startHost(runner(email), initial.account!!.user_id)
         val firstPai = renewedClient.request("/api/v1/bots/first", "POST",
             json("name" to "Android first Pai", "host_node_id" to hostId)).asJsonObject
         assertTrue(firstPai.get("replayed").asBoolean)
@@ -340,8 +352,7 @@ class GatewayIntegrationTest {
         assumeTrue(System.getenv("SKIFF_GATEWAY_INTEGRATION") == "1")
         val gateway = Gateway("http://127.0.0.1:28130", "skiff-local-cli")
         val client = AuthClient(gateway, MemorySessionStore(), patchTransport(gateway))
-        client.sendCode(agentDefaultsEmail)
-        client.login(agentDefaultsEmail, codeFor(agentDefaultsEmail))
+        client.loginTestDevice(agentDefaultsEmail)
         val repo = Repository(client, agentDefaultsEmail)
         val initial = repo.load()
         val account = requireNotNull(initial.account)
@@ -350,7 +361,7 @@ class GatewayIntegrationTest {
         val frames = LinkedBlockingQueue<com.google.gson.JsonObject>()
         val http = OkHttpClient()
         // Protocol-only fixture: reports completion of a synthetic task without executing anything.
-        val socket = client.authorized { token ->
+        val socket = runner(agentDefaultsEmail).authorized { token ->
             http.newWebSocket(Request.Builder().url(gateway.transport + "/ws/node").header("Authorization", "Bearer $token").build(),
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -501,8 +512,7 @@ class GatewayIntegrationTest {
     @Test fun localGatewayTelemetryFromNodesAndWorkspace() = runBlocking {
         assumeTrue(System.getenv("SKIFF_GATEWAY_INTEGRATION") == "1")
         val client = AuthClient(Gateway("http://127.0.0.1:28130", "skiff-local-cli"), MemorySessionStore())
-        client.sendCode(telemetryEmail)
-        client.login(telemetryEmail, codeFor(telemetryEmail))
+        client.loginTestDevice(telemetryEmail)
         val device = AndroidDevice(UUID.randomUUID().toString(), "Telemetry Android", client.gateway.canonical)
         val repo = Repository(client, telemetryEmail, device)
         val initial = repo.load()
@@ -518,7 +528,7 @@ class GatewayIntegrationTest {
             QuotaWindow("Expired", 20.0, now.minusSeconds(60).toString())), updated_at = now.toString())
         val frames = LinkedBlockingQueue<String>()
         val http = OkHttpClient()
-        val socket = client.authorized { token ->
+        val socket = runner(telemetryEmail).authorized { token ->
             http.newWebSocket(Request.Builder().url(client.gateway.transport + "/ws/node").header("Authorization", "Bearer $token").build(),
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -530,7 +540,7 @@ class GatewayIntegrationTest {
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         val type = JsonParser.parseString(text).asJsonObject.str("type")
-                        if (type != "host.sync") frames.offer(type)
+                        if (type !in setOf("host.sync", "seat_drain", "seat_resume")) frames.offer(type)
                     }
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { frames.offer("failure") }
                 })
@@ -637,7 +647,7 @@ class GatewayIntegrationTest {
         val desktop = "android-fixture-" + UUID.randomUUID().toString().take(12)
         val http = OkHttpClient()
         val nodeFrames = LinkedBlockingQueue<String>()
-        val fixture = client.authorized { token ->
+        val fixture = runner(workspaceEmail).authorized { token ->
             val url = client.gateway.transport + "/ws/node"
             http.newWebSocket(Request.Builder().url(url).header("Authorization", "Bearer $token").build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
