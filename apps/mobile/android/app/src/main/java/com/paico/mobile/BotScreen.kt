@@ -541,7 +541,7 @@ private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?
     val source = conversation?.let { sourceLabel(model, it) }
     CenterAlignedTopAppBar(
         modifier = Modifier.testTag("page-top-bar"),
-        expandedHeight = if (source == null) 56.dp else 56.dp + 20.dp * LocalDensity.current.fontScale,
+        expandedHeight = if (source == null) 63.dp else 63.dp + 20.dp * LocalDensity.current.fontScale,
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = linear.canvas, scrolledContainerColor = linear.canvas, titleContentColor = linear.ink,

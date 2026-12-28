@@ -34,10 +34,10 @@
 
 ## 聊天顶栏的派派形象
 
-- [自动] `npm --prefix apps/web test -- PaiMotion` 验证三份原始透明动画和九份无损工作图集。每张图集含 48 帧 288×192 图像。伞盖和触手共用同一颜色与中性明暗公式，保留白眼、电脑和饰品原色。
+- [自动] `npm --prefix apps/web test -- PaiMotion` 验证三套可换色身体与八组独立贴片。逐帧核对时长、原点与上扩，伞盖和触手同源着色，恢复眼白高光与电脑原色。圆镜遮眼，工作屏幕遮镜框，实心处换体色不漏色。
 - [人工必核] Electron 1291×872、2 倍屏同帧原图及 1:1 裁切核对细节和整窗中点，另查 1 倍与高密度、深浅主题、切话题、隐藏、离线、减少动态与实播节奏。
 - [自动] `PaiMotion.test.tsx`、`TopicsTests/testHeaderMotion` 与 `PaiMotionTest` 核对同派派各话题。协作、公开工具步骤与本派派后台轮次优先，首个正文前思考，首字或同轮设备派发后退出思考。单独的设备排队、运行、等决定、待收回执与已删除或归属不符的会话均不触发工作。
-- [实拍复核] `tests/chat/ui/topics.audit.cjs`、`HostSetupTests/testPortraitActivity`、`ThinkingTimeUiTest#headerMotion` 在 Chrome、Electron、iPhone、iPad 和 Android 手机的深浅主题中，检查艾拉思考、工作与空闲打盹。其他颜色和饰品在首字前保留成片，工作时伞盖和触手同色，派出设备后立刻恢复原照。滚动时上缘渐隐、首条与末条完整可点。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs`、`HostSetupTests/testPortraitActivity`、`ThinkingTimeUiTest#headerMotion` 在 Chrome、Electron、iPhone、iPad 和 Android 手机的深浅主题中，检查预设和拍照形象的思考、工作与空闲打盹。核对紫、橙、蓝、绿、粉和纯黑的触手，耳机头梁、圆镜镜腿和惊醒时帆尖完整不漂，派出设备后立刻恢复原照。滚动时上缘渐隐、首条与末条完整可点。
 - [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
 - [人工必核] 大屏从非首页或聊天草稿打开通知和我的，一级点空白退出，二级点空白保持，返回恢复页面、侧栏、选中话题、滚动与草稿。切换二级项目不重复移动，处理待办直达原卡。核对深浅色、中英文、大字、窄分屏及设备、模型、派派详情的操作与确认。
 

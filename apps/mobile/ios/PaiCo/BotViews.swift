@@ -313,6 +313,7 @@ struct BotChat: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabletChatWindow) private var tabletWindow
+    @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.chatObscured) private var obscured
     var bot: Bot
     var requestedSession: String?
@@ -373,9 +374,26 @@ struct BotChat: View {
         [bot.displayName(chinese: p.chinese), current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
     }
 
+    private var inlinePortrait: Bool {
+        if #available(iOS 26.0, *) { return verticalSize != .compact }
+        return false
+    }
+
+    private var portrait: some View {
+        ChatPortrait(bot: bot, paused: obscured || detailsSheet || runningTask != nil || photo != nil ||
+                     camera || showPhotos || importing, size: 42)
+            .accessibilityLabel(headerTitle)
+    }
+
     var body: some View {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
+            if showsConversationToolbar && !inlinePortrait {
+                // Shorter bars need a little room below the native controls.
+                Color.clear.frame(height: verticalSize == .compact ? 15 : 5)
+                    .overlay(alignment: .bottom) { portrait }
+                    .allowsHitTesting(false)
+            }
             if showsConversationToolbar, let current {
                 let tabs = SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), choose: choose)
                 if #available(iOS 26.0, *), phone {
@@ -474,14 +492,14 @@ struct BotChat: View {
             }
             .skiffSheetNavigation()
         }
-        .navigationTitle(showsConversationToolbar ? headerTitle : "")
+        .navigationTitle(showsConversationToolbar && inlinePortrait ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(showsConversationToolbar ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            if showsConversationToolbar {
+            if showsConversationToolbar && inlinePortrait {
                 ToolbarItem(placement: .principal) {
-                    ChatPortrait(bot: bot, paused: obscured || detailsSheet || runningTask != nil || photo != nil ||
-                                 camera || showPhotos || importing, size: 42)
+                    // Align the 47 pt drawing slot with the safe top of the native 44 pt controls.
+                    portrait.frame(height: 44, alignment: .top)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {

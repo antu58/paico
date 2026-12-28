@@ -4,7 +4,7 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
-- [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 核对本派派跨话题的首字、公开工具步骤、后台轮次和协作。派出设备即回到静态成片，原版空闲满一分钟后打盹，其他形象仅工作时使用伞盖和触手同色的图集。重连不串轮，切话题不重播，遮挡、离线和减少动态时停止。另用 `ChatReply.audit.cjs` 的 thinking、steps、device 回放真实流事件，检查首字、公开步骤、设备派发与回执。
+- [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 核对本派派跨话题的首字、公开工具步骤、后台轮次和协作。派出设备即回到静态成片，各配色与饰品均支持三态，空闲满一分钟后打盹，头顶饰品不裁边。重连不串轮，切话题不重播，遮挡、离线和减少动态时停止。另用 `ChatReply.audit.cjs` 的 thinking、steps、device 回放真实流事件，检查首字、公开步骤、设备派发与回执。
 
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。

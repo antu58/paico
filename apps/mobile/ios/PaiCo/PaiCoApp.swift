@@ -1196,7 +1196,7 @@ struct Workbench: View {
 
     private func tabletConversation(_ activeBot: Bot?, settingUp: Bool) -> some View {
         VStack(spacing: 0) {
-            ZStack {
+            ZStack(alignment: .bottom) {
                 if let activeBot, !settingUp {
                     ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
                 }
@@ -1207,9 +1207,10 @@ struct Workbench: View {
                 }
                 .padding(.leading, 6)
                 .padding(.trailing, 18)
+                .frame(height: 48)
             }
-            .frame(height: 48)
-            .padding(.top, 12)
+            .frame(height: 54, alignment: .bottom)
+            .padding(.top, 6)
             if let active = tabs.active, !settingUp {
                 SessionTabBar(active: active) { openTab(active.botID, $0) }
             }

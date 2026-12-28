@@ -138,10 +138,9 @@ enum HostExample {
     }
 
     func testApplicationResources() throws {
-        for i in 0...8 {
-            let url = try XCTUnwrap(Bundle.main.url(forResource: "work-\(i)", withExtension: "webp", subdirectory: "motion"))
-            XCTAssertNotNil(UIImage(contentsOfFile: url.path))
-        }
+        let folder = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("motion"))
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertEqual(Set(files), Set(["ponder.pma", "work.pma", "nap.pma"] + (1...8).map { "ornament-\($0).pma" }))
         for color in [LinearStyle.canvas, LinearStyle.selectionBg] {
             var traits = EnvironmentValues()
             traits.colorScheme = .light

@@ -2,27 +2,23 @@ package com.paico.mobile
 
 import android.app.ActivityManager
 import android.content.res.AssetManager
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
-import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.Bitmap
 import android.os.PowerManager
-import android.widget.ImageView
-import androidx.compose.foundation.Canvas
+import android.os.SystemClock
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -84,114 +80,69 @@ internal fun PaiHeaderAvatar(model: AppModel, member: Bot, paused: Boolean) = ke
     val enabled = active && scale?.scaleFactor != 0f && remember(active) {
         context.getSystemService(PowerManager::class.java)?.isPowerSaveMode != true
     }
-    Box(Modifier.size(84.dp, 56.dp).testTag("pai-header").paiStatus(model, member)
-        .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
-        val animation = if (enabled && appearance != null) {
+    Box(Modifier.size(84.dp, 63.dp).testTag("pai-header").paiStatus(model, member)
+        .semantics { contentDescription = name }, contentAlignment = Alignment.BottomCenter) {
+        val image = if (enabled && appearance != null) {
             val activity by remember {
                 derivedStateOf {
                     paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) { chat ->
-                        // Observe visibility changes without subscribing to every text delta.
                         model.streamRow(chat.id)
                         model.liveChatStreams
                     }
                 }
             }
-            if (!appearance.original) {
-                if (activity == PaiMotion.Work) WorkPortrait(context.assets, appearance) { Avatar(model, member, 48.dp) }
-                else Avatar(model, member, 48.dp)
-                return@Box
-            }
-            var nap by remember { mutableStateOf(false) }
-            LaunchedEffect(activity) {
-                nap = false
-                while (activity == null) {
-                    delay(60_000)
-                    nap = true
-                    delay(8_000)
-                    nap = false
-                }
-            }
-            activity ?: PaiMotion.Nap.takeIf { nap }
+            key(activity) { portrait(context.assets, appearance, activity ?: PaiMotion.Nap) }
         } else null
-        val height = with(LocalDensity.current) { 56.dp.roundToPx() }
-        // Only the visible clip owns a native streaming decoder. Never cache a sequence of full bitmaps.
-        val drawable = animation?.let { motion ->
-            key(motion, height) {
-                produceState<AnimatedImageDrawable?>(null) {
-                    value = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val source = ImageDecoder.createSource(context.assets, "motion/${motion.name.lowercase()}.webp")
-                            ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                                if (height < info.size.height)
-                                    decoder.setTargetSize(height * info.size.width / info.size.height, height)
-                            } as? AnimatedImageDrawable
-                        }.getOrNull()
-                    }
-                }.value
-            }
-        }
-        if (drawable == null) Avatar(model, member, 48.dp)
-        else {
-            AndroidView(factory = { ImageView(it) }, modifier = Modifier.size(84.dp, 56.dp)
-                .testTag("pai-motion-$animation"), update = { image ->
-                if (image.drawable !== drawable) {
-                    image.setImageDrawable(drawable)
-                    drawable.repeatCount = if (animation == PaiMotion.Nap) 0 else AnimatedImageDrawable.REPEAT_INFINITE
-                    drawable.start()
-                }
-            })
-            DisposableEffect(drawable) { onDispose { drawable.stop() } }
+        if (image != null) {
+            image.Draw()
+        } else Box(Modifier.size(84.dp, 56.dp), contentAlignment = Alignment.Center) {
+            Avatar(model, member, 48.dp)
         }
     }
 }
 
-// The bell and tentacles share G/B lighting at R=0. Keep accessories,
-// eyes, screen and all alpha values unchanged, including partially covered edges.
-internal fun workPixel(pixel: Int, rgb: Int): Int {
-    if (pixel ushr 24 == 0 || pixel and 0xFF0000 != 0) return pixel
-    val gain = pixel ushr 8 and 255
-    val light = pixel and 255
-    fun channel(shift: Int) = minOf(255, ((rgb ushr shift and 255) * gain + 64) / 128 + light) shl shift
-    return (pixel and -0x1000000) or channel(16) or channel(8) or channel(0)
-}
+internal class PaiPortrait(frames: PaiFrames, private val motion: PaiMotion) {
+    private val bitmap = Bitmap.createBitmap(frames.pixels, frames.width, frames.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+    private val aspect = frames.aspect
+    private val extent = frames.extent
 
-private const val FRAME_WIDTH = 288
-private const val FRAME_HEIGHT = 192
-
-private fun workAtlas(assets: AssetManager, appearance: WorkAppearance): ImageBitmap? {
-    val (rgb, accessory) = appearance
-    val options = BitmapFactory.Options().apply { inMutable = true; inPremultiplied = false }
-    val image = assets.open("motion/work-$accessory.webp").use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-    val w = image.width
-    val h = image.height
-    if (w != FRAME_WIDTH * 8 || h != FRAME_HEIGHT * 6) return null
-    // Read straight RGB, then write premultiplied pixels for Canvas, one strip at a time.
-    val pixels = IntArray(w * FRAME_HEIGHT)
-    for (y in 0 until h step FRAME_HEIGHT) {
-        image.setPremultiplied(false)
-        image.getPixels(pixels, 0, w, 0, y, w, FRAME_HEIGHT)
-        for (i in pixels.indices) pixels[i] = workPixel(pixels[i], rgb)
-        image.setPremultiplied(true)
-        image.setPixels(pixels, 0, w, 0, y, w, FRAME_HEIGHT)
+    @Composable fun Draw() {
+        Image(bitmap, null, contentScale = ContentScale.FillBounds,
+            modifier = Modifier.size(56.dp * aspect, 56.dp * extent).testTag("pai-motion-$motion"))
     }
-    return image.asImageBitmap()
 }
 
 @Composable
-private fun WorkPortrait(assets: AssetManager, appearance: WorkAppearance, fallback: @Composable () -> Unit) {
-    val atlas by produceState<ImageBitmap?>(null) {
-        value = withContext(Dispatchers.Default) { runCatching { workAtlas(assets, appearance) }.getOrNull() }
-    }
-    val image = atlas ?: return fallback()
-    var frame by remember { mutableIntStateOf(0) }
-    LaunchedEffect(image) {
-        while (true) {
-            delay(if (frame % 3 == 2) 84L else 83L)
-            frame = (frame + 1) % 48
+private fun portrait(assets: AssetManager, look: PaiAppearance, motion: PaiMotion): PaiPortrait? {
+    val image by produceState<PaiPortrait?>(null) {
+        val nap = motion == PaiMotion.Nap
+        fun read(name: String) = assets.open("motion/$name.pma").use { it.readBytes() }
+        try {
+            do {
+                if (nap) delay(60_000)
+                withContext(Dispatchers.Default) {
+                    PaiFrames(read(motion.name.lowercase()), look,
+                        if (look.ornament > 0) read("ornament-${look.ornament}") else null)
+                }.use { frames ->
+                    do {
+                        for (index in 0 until frames.count) {
+                            val start = SystemClock.uptimeMillis()
+                            val (next, duration) = withContext(Dispatchers.Default) {
+                                val ms = frames.frame(index)
+                                PaiPortrait(frames, motion) to ms
+                            }
+                            value = next
+                            delay(maxOf(1, start + duration - SystemClock.uptimeMillis()))
+                        }
+                    } while (!nap)
+                }
+                value = null
+            } while (nap)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            value = null // A missing or incomplete pack keeps the original photo.
         }
     }
-    Canvas(Modifier.size(84.dp, 56.dp).testTag("pai-motion-Work")) {
-        drawImage(image, srcOffset = IntOffset(frame % 8 * FRAME_WIDTH, frame / 8 * FRAME_HEIGHT),
-            srcSize = IntSize(FRAME_WIDTH, FRAME_HEIGHT), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
-    }
+    return image
 }

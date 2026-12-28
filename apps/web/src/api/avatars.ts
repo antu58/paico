@@ -53,7 +53,6 @@ export function paiPortrait({avatar, avatar_filename, kind}: Partial<Pick<Bot,"a
     id, photo, editor:photo ? avatar! : id, thumbnail:thumbnails[id],
     color:shot?.[2] ?? look.color.slice(1), ornament:shot?.[3] ?? String(look.ornament),
     animate:!!(photo || (known && (ella || known !== ellaAvatarId))),
-    original:ella && (photo ? avatar!.startsWith("jelly:1:6068DE:0:-3300:-1600:") : known === ellaAvatarId),
   };
 }
 export function avatarImage(id?: string | null, highResolution = false): string {

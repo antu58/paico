@@ -797,6 +797,67 @@ extension HostSetupTests {
     }
 
     // Real chat headers and idle timer. Both appearances are captured within one play-through.
+    @MainActor func testPortraitSamples() async throws {
+        func residentKiB() -> Int {
+            var info = mach_task_basic_info()
+            var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
+                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &size)
+                }
+            }
+            return result == KERN_SUCCESS ? Int(info.resident_size / 1024) : -1
+        }
+        // Measure decoding before creating the separate, fixed-frame display matrix.
+        for action in [HeaderMotion.ponder, .work, .idle] {
+            let before = residentKiB(), start = DispatchTime.now().uptimeNanoseconds
+            let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: 0, ornament: 1)))
+            let loaded = DispatchTime.now().uptimeNanoseconds
+            var samples: [UInt64] = []
+            for i in 0..<frames.count {
+                let now = DispatchTime.now().uptimeNanoseconds
+                let image = await frames.frame(i)
+                samples.append((DispatchTime.now().uptimeNanoseconds - now) / 1000)
+                XCTAssertNotNil(image)
+            }
+            let first = samples[0]
+            samples.sort()
+            print("PaiFrames \(action.rawValue) frames=\(samples.count) loadUs=\((loaded-start)/1000) firstUs=\(first) " +
+                  "p50Us=\(samples[samples.count/2]) p95Us=\(samples[samples.count*95/100]) maxUs=\(samples.last!) " +
+                  "residentKiB=\(before)..\(residentKiB())")
+        }
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let size: CGFloat = pad ? 48 : 42
+        for (action, index) in [(HeaderMotion.ponder, 7), (.work, 2), (.idle, 55)] {
+            var frames: [HeaderFrames.Frame] = []
+            for rgb in [0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0] {
+                for id in [0, 1, 7, 8] {
+                    let clip = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: rgb, ornament: id)))
+                    let frame = await clip.frame(index)
+                    frames.append(try XCTUnwrap(frame))
+                }
+            }
+            let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(size * 1.5)), count: 4), spacing: 8) {
+                ForEach(frames.indices, id: \.self) { i in
+                    ChatPortraitFrame(frame: frames[i], size: size)
+                        .frame(height: size + (pad ? 6 : 5), alignment: .bottom)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(SkiffTheme.canvas.ignoresSafeArea())
+            window.rootViewController = UIHostingController(rootView: grid)
+            window.makeKeyAndVisible()
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                try await screenshot(window, "samples-\(style == .dark ? "dark" : "light")-\(action.rawValue)")
+            }
+        }
+    }
+
     @MainActor func testPortraitActivity() async throws {
         let (app, member) = try await noticeFixture()
         let p = app.preferences
@@ -847,7 +908,7 @@ extension HostSetupTests {
             func capture(_ clip: String, _ motion: HeaderMotion) async throws {
                 XCTAssertEqual(window.bounds.size, scene.coordinateSpace.bounds.size)
                 XCTAssertEqual(app.headerMotion(for: bot.id), motion)
-                XCTAssertEqual(bot.animation(for: motion) != nil, original || motion == .work)
+                XCTAssertEqual(bot.animation(for: motion)?.action, motion)
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     window.overrideUserInterfaceStyle = style
                     let shot = try await screenshot(window, "\(pad ? "pad" : "phone")-\(style == .dark ? "dark" : "light")-\(id)-\(clip)")
@@ -871,12 +932,10 @@ extension HostSetupTests {
                                            node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
             let sent = ContinuousClock.now
             try await capture("dispatched", .idle)
-            if original {
-                // Wait for the middle of nap, past its opening hold. Resume scrolling once it ends.
-                try await Task.sleep(until: sent + .seconds(64), clock: .continuous)
-                try await capture("nap", .idle)
-                try await Task.sleep(until: sent + .seconds(69), clock: .continuous)
-            }
+            // Wait for the middle of nap, past its opening hold. Resume scrolling once it ends.
+            try await Task.sleep(until: sent + .seconds(64), clock: .continuous)
+            try await capture("nap", .idle)
+            try await Task.sleep(until: sent + .seconds(69), clock: .continuous)
             app.searchMessageJump = .init(sessionID: chat.id, messageID: "plan-19")
             try await Task.sleep(for: .milliseconds(2_100)) // Let the jump highlight disappear before inspecting the fade.
             let list = try XCTUnwrap(history(window))

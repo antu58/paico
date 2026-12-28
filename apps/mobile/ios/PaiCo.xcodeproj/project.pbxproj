@@ -65,7 +65,9 @@
         "AA0000000000000000001041" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/SoftAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001042" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001041"; };
         "AA0000000000000000001011" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SoftAvatarCatalog.swift"; sourceTree = "<group>"; };
+        "AA0000000000000000001013" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaiFrames.swift"; sourceTree = "<group>"; };
         "AA0000000000000000001012" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001011"; };
+        "AA0000000000000000001014" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001013"; };
         DD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiCoUITests.swift; sourceTree = "<group>"; };
         DD0000000000000000000002 = { isa = PBXBuildFile; fileRef = DD0000000000000000000001; };
         DD0000000000000000000003 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PaiCoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -295,6 +297,7 @@
 			"isa" = "PBXGroup";
 			"children" = (
 				"AA0000000000000000001011",
+				"AA0000000000000000001013",
                 "AA0000000000000000001041",
                 "AA0000000000000000001051",
                 E11A00000000000000000001,
@@ -598,6 +601,7 @@
 			"buildActionMask" = 2147483647;
 			"files" = (
 				"AA0000000000000000001012",
+				"AA0000000000000000001014",
                 E11A00000000000000000002,
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
