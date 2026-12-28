@@ -115,10 +115,16 @@ func TestSessionCacheDraft(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path)
 	VALUES($1,$2,'desk',$3,'notes.md',10,$4,$5),($6,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md'),
 	($7,$2,'desk',$3,'legacy.md',40,$4,'/received/legacy.md')`, upload, p.UserID, session, digest("sample"), path, id(), id())
+	// Upgrades must also retain pending legacy cloud receipts until the
+	// tenant confirms the old managed copy has actually been removed.
+	legacy := id()
+	exec(ctx, a.db, `INSERT INTO agent_nodes(user_id,id,owner_subject,name,device_type) VALUES($1,'pc-tenant',$2,'fixture','cloud')`, p.UserID, p.Subject)
+	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path)
+	VALUES($1,$2,'pc-tenant',$3,'old.md',17,$4,$5)`, legacy, p.UserID, session, digest("sample"), "/workspace/uploads/"+session+"/"+legacy+"/old.md")
 	url := "/api/v1/sessions/" + session + "/cache"
 	info := platformObject(t, callPlatformAs(t, a, p.Subject, "GET", url, "getSessionCache", "", false, 200))
-	if info["size_bytes"] != float64(10) || info["estimated"] != true {
-		t.Fatal("counted legacy files outside the managed store", info)
+	if info["size_bytes"] != float64(27) || info["estimated"] != true {
+		t.Fatal("expected managed uploads only", info)
 	}
 	callPlatformAs(t, a, p.Subject, "DELETE", url+"?version="+info["version"].(string), "clearSessionCache", "", false, 200)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1", session)
@@ -128,8 +134,9 @@ func TestSessionCacheDraft(t *testing.T) {
 	}
 	// Old unbound drafts never authorize filesystem operations or endless retries.
 	exec(ctx, a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path,deleting) VALUES($1,$2,'old-device',$3,'legacy.md',40,$4,'/received/legacy.md',true)`, id(), p.UserID, session, digest("sample"))
-	a.cleanupUploads(ctx, p.UserID, "old-device")
-	if exists(ctx, a.db, "SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND deleting", p.UserID, session) {
+	a.cleanupUploads(ctx, p.UserID, "")
+	f.fact("SELECT FROM chat_uploads WHERE user_id=$1 AND id=$2 AND deleting", p.UserID, legacy)
+	if exists(ctx, a.db, "SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$2 AND deleting AND id<>$3", p.UserID, session, legacy) {
 		t.Fatal("unscoped cleanup left retrying forever")
 	}
 }

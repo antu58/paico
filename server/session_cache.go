@@ -23,17 +23,23 @@ func sessionDirectory(ctx context.Context, t *sql.Tx, user, bot, session, node s
 	return key
 }
 
+// A receipt from an older installation can coexist with a new generation.
+// The path only distinguishes the layout. No path is sent for deletion.
+const directoryUpload = `(d.user_id,d.session_id,d.intent_key)=(u.user_id,u.session_id,u.node_id)
+	AND (u.saved_path IS NULL OR strpos(replace(u.saved_path,chr(92),'/'),'/'||d.result_id||'/'||u.id||'/')>0)`
+const cloudUpload = `EXISTS (SELECT FROM agent_nodes n WHERE (n.user_id,n.id)=(u.user_id,u.node_id) AND n.device_type='cloud')`
+
 // A scoped cleanup key is deliberately not a bot ID. Never send one in
 // HostSync.Cleanup, where a bare bot ID retires the entire primary.
 func retireSessionDirectories(ctx context.Context, t *sql.Tx, user, bot, session string) {
 	exec(ctx, t, `WITH retired AS (
 		DELETE FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND ($3='' OR session_id=$3)
 		AND scope='session-cache' RETURNING user_id,bot_id,session_id,intent_key,result_id
-	) INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
+	), delegated AS (DELETE FROM chat_uploads u USING retired d WHERE `+directoryUpload+`)
+	INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
 	SELECT user_id,intent_key,bot_id||':'||session_id||':'||result_id FROM retired`, user, bot, session)
-	// The directory receipt now owns all of these uploads (including drafts).
-	// Do not replay an old per-file request against the next generation.
-	exec(ctx, t, `DELETE FROM chat_uploads u USING bot_sessions s WHERE (s.user_id,s.id)=(u.user_id,u.session_id)
+	// Pre-upgrade cloud copies still need their individual digest receipts.
+	exec(ctx, t, `UPDATE chat_uploads u SET deleting=true FROM bot_sessions s WHERE (s.user_id,s.id)=(u.user_id,u.session_id)
 		AND s.user_id=$1 AND s.bot_id=$2 AND ($3='' OR s.id=$3)`, user, bot, session)
 }
 
@@ -44,6 +50,9 @@ type cacheDirectory struct {
 }
 
 func (a *app) cacheRPC(ctx context.Context, user, bot, session, node, key, op string) (size int64, ok bool) {
+	if key == "" { // No generation on pre-upgrade hosts.
+		return 0, false
+	}
 	defer func() { _ = recover() }() // A missing reply leaves the durable cleanup intact.
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(user, node)]
@@ -121,10 +130,14 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 		// Offline estimates exclude pre-upgrade receipts in the transfer
 		// directory, even if this node has since created a managed generation.
 		var dirs []cacheDirectory
-		must(json.Unmarshal(many(ctx, a.db, `SELECT d.intent_key AS node,d.result_id AS key,coalesce(sum(u.size_bytes),0) AS size
-			FROM session_intent_receipts d LEFT JOIN chat_uploads u ON (u.user_id,u.session_id,u.node_id)=(d.user_id,d.session_id,d.intent_key)
-			AND NOT u.deleting AND strpos(replace(u.saved_path,chr(92),'/'),'/'||d.result_id||'/'||u.id||'/')>0
-			WHERE d.user_id=$1 AND d.bot_id=$2 AND d.session_id=$3 AND d.scope='session-cache' GROUP BY d.intent_key,d.result_id`, p.UserID, bot, session), &dirs))
+		must(json.Unmarshal(many(ctx, a.db, `WITH dirs AS (
+			SELECT * FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND scope='session-cache')
+			SELECT d.intent_key AS node,d.result_id AS key,coalesce(sum(u.size_bytes),0) AS size
+			FROM dirs d LEFT JOIN chat_uploads u ON `+directoryUpload+` AND NOT u.deleting AND u.saved_path IS NOT NULL
+			GROUP BY d.intent_key,d.result_id
+			UNION ALL SELECT u.node_id,'',sum(u.size_bytes) FROM chat_uploads u
+			WHERE u.user_id=$1 AND u.session_id=$3 AND NOT u.deleting AND u.saved_path IS NOT NULL AND `+cloudUpload+`
+			AND NOT EXISTS(SELECT FROM dirs d WHERE `+directoryUpload+`) GROUP BY u.node_id`, p.UserID, bot, session), &dirs))
 		estimated := false
 		for _, d := range dirs {
 			if n, ok := a.cacheRPC(ctx, p.UserID, bot, session, d.Node, d.Key, "session_cache_size"); ok {
@@ -151,7 +164,8 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 		})
 		a.invalidateHost(p, "", bot, session)
 	})
-	pending := exists(ctx, a.db, `SELECT FROM host_bot_cleanup WHERE user_id=$1 AND bot_id LIKE $2`, p.UserID, bot+":"+session+":%")
+	pending := exists(ctx, a.db, `SELECT FROM host_bot_cleanup WHERE user_id=$1 AND bot_id LIKE $2
+		UNION ALL SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$3 AND deleting`, p.UserID, bot+":"+session+":%", session)
 	jsonOut(w, 200, map[string]any{"pending": pending})
 }
 
