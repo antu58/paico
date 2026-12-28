@@ -33,10 +33,12 @@ async function issuePage(url,signal){
   }
   const html=Buffer.concat(chunks).toString();
   for(const [,data] of html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>(.*?)<\/script>/gis)){
-    const {url:source,headline,articleBody,datePublished}=JSON.parse(data);
+    const {url:source,headline,articleBody,datePublished,author}=JSON.parse(data);
     if(typeof source!=="string"||source.toLowerCase()!==url.toLowerCase())continue;
     if(![headline,articleBody,datePublished].every(v=>typeof v==="string"&&v.trim())||!Number.isFinite(Date.parse(datePublished)))break;
-    return {content:[{type:"text",text:headline+"\nPublished: "+datePublished+"\n"+source+"\n\n"+articleBody}]};
+    const name=author?.name;
+    const by=typeof name==="string"&&/^[a-z0-9][a-z0-9-]{0,38}$/i.test(name)&&author.url==="https://github.com/"+name?"\nAuthor: "+name:"";
+    return {content:[{type:"text",text:headline+by+"\nPublished: "+datePublished+"\n"+source+"\n\n"+articleBody}]};
   }
   throw Error("parse");
 }

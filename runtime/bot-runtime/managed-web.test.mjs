@@ -28,8 +28,10 @@ test("managed Pi loads only the two web tools and follows a search result throug
         res.writeHead(302,{Location:"https://10.0.0.1/"});
         return res.end();
       }
-      const post={headline:"Fixture issue",articleBody:"Original text",url:issue,datePublished:"2026-12-27T09:10:45Z"};
+      const post={author:{name:"first-reporter",url:"https://github.com/first-reporter"},headline:"Fixture issue",articleBody:"Original text",url:issue,datePublished:"2026-12-27T09:10:45Z"};
       if(req.url.endsWith("/2")){post.url="https://github.com"+req.url;delete post.datePublished}
+      if(req.url.endsWith("/5")){post.url="https://github.com"+req.url;post.author.name="wrong-name"}
+      if(req.url.endsWith("/6")){post.url="https://github.com"+req.url;delete post.author}
       res.setHeader("Content-Type","text/html");
       return res.end('<script type="application/ld+json">'+JSON.stringify(post)+'</script>Later reply 2026-12-28');
     }
@@ -141,6 +143,13 @@ test("managed Pi loads only the two web tools and follows a search result throug
   assert.match(post.result,/Fixture issue/);
   assert.match(post.result,/2026-12-27T09:10:45Z/);
   assert.match(post.result,/Original text/);
+  assert.match(post.result,/Author: first-reporter/);
+  for(const n of ["5","6"]){
+    const {ok,result}=await tenant("fetch_content",{url:issue.replace("71129",n)});
+    assert.equal(ok,true);
+    assert.match(result,/Original text/);
+    assert.doesNotMatch(result,/Author:|wrong-name|first-reporter/);
+  }
   assert.doesNotMatch(post.result,/Later reply/);
   for(const [args,code] of [
     [{url,forceClone:true},"arguments"],[{url:"file:///etc/passwd"},"policy"],[{url:"https://localhost"},"policy"],
@@ -149,6 +158,6 @@ test("managed Pi loads only the two web tools and follows a search result throug
     [{url:issue.replace("71129","3")},"parse"],[{url:issue.replace("71129","4")},"redirect"],
     [{url:"https://github.com/openai/codex"},"plugin"]
   ])assert.deepEqual(await tenant("fetch_content",args),{ok:false,code});
-  assert.deepEqual(tunnels,["mcp.exa.ai:443","article.example:443","github.com:443","article.example:443",
+  assert.deepEqual(tunnels,["mcp.exa.ai:443","article.example:443","github.com:443","github.com:443","github.com:443","article.example:443",
     "article.example:443","github.com:443","github.com:443","github.com:443"]);
 });
