@@ -89,7 +89,7 @@ process.on("message",async({id,name,args,access,model})=>{
     for(const value of credentials)if(content.some(c=>c.text.includes(value)))throw new Error();
     process.send({id,result:{content,code:issue?"issue":"ok"}});
   }catch(err){
-    if(code!=="policy")code=err instanceof SyntaxError?"parse":failure(err.cause?.code??err.message);
+    if(code!=="policy")code=err instanceof SyntaxError?"parse":failure(err.cause?.code||err.message);
     process.send({id,result:{isError:true,code,content:[{type:"text",text:"Web request blocked or unavailable"}]}});
   }
 });

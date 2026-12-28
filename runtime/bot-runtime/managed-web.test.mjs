@@ -58,8 +58,10 @@ test("managed Pi loads only the two web tools and follows a search result throug
     }
   });
   const proxy=createServer();
+  let denyTunnel=false;
   proxy.on("connect",(req,socket)=>{
     tunnels.push(req.url);
+    if(denyTunnel)return socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     tls.emit("connection",socket);
   });
@@ -174,4 +176,8 @@ test("managed Pi loads only the two web tools and follows a search result throug
   assert.deepEqual(await read("8"),{ok:false,code:"network"});
   assert.deepEqual(await read("9"),{ok:false,code:"http"});
   assert.deepEqual(attempts,["7","7","8","8","9"]);
+  denyTunnel=true;
+  const sent=tunnels.length;
+  assert.deepEqual(await read("7"),{ok:false,code:"network"});
+  assert.deepEqual(tunnels.slice(sent),["github.com:443"]);
 });
