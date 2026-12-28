@@ -8,7 +8,7 @@
 
 覆盖 Host v1 节点接入与重注册、托管 CLI 工具箱（Codex/Agy/Claude Code/Gemini CLI 等安装/登录/禁用/启用/升级）、本机原生执行、macOS 系统权限、设备环境变量密钥（`secret_refs` 本机注入与遮蔽）、存储遥测及节点手动更新。
 
-入口回归选 iOS 的 `PaiCoTests/HostWorkspaceTests`、`PaiCoTests/ModelSettingsTests/testModelRegistration`、`PaiCoTests/SeatLoginTests` 与 Android 的 `HostClientTest`、`SeatLoginTest`，另核 `go test -race -count=1 ./node-runner ./packages/filerecv ./packages/githubtool -run "Test(GitHub|Transfer|Resource|Receive|RemoteICE|STUN|InvalidReceiver)"`。
+入口回归选 iOS 的 `PaiCoTests/HostWorkspaceTests`、`PaiCoTests/ModelSettingsTests/testModelRegistration`、`PaiCoUITests/PaiCoUITests/testSettingsOpensAccountWithoutUsageRoute`、`PaiCoTests/SeatLoginTests` 与 Android 的 `HostClientTest`、`SeatLoginTest`，另核 `go test -race -count=1 ./node-runner ./packages/filerecv ./packages/githubtool -run "Test(GitHub|Transfer|Resource|Receive|RemoteICE|STUN|InvalidReceiver)"`。
 
 ## 各端清单
 

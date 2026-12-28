@@ -15,7 +15,8 @@ import UIKit
 
 @MainActor func showPaiSettings(_ app: XCUIApplication, account: Bool = false) {
     let phone = UIDevice.current.userInterfaceIdiom == .phone
-    let nav = app.buttons[phone ? "skiff-phone-tab-me" : "skiff-tablet-user-menu"].firstMatch
+    let nav = phone ? app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["我的", "Me"])).firstMatch
+                    : app.buttons["skiff-tablet-user-menu"].firstMatch
     XCTAssertTrue(nav.waitForExistence(timeout: 10))
     nav.tap()
     if !phone && !account {
