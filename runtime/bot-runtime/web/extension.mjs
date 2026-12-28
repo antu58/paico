@@ -35,12 +35,12 @@ export function proxyEnv(env){
 
 // Pi retains its MCP grant and account. The package gets only a separate
 // directory, no shell/child permissions, and no Pi commands or event hooks.
-export default async function web(pi){
+export default async function web(pi,tenant=false){
   const home=join(process.env.HOME,"agent","web");
   const cache=join(home,"cache");
   const {HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY}=process.env;
   const dir=fileURLToPath(new URL(".",import.meta.url));
-  const child=fork(join(dir,"worker.mjs"),[],{
+  const child=fork(join(dir,"worker.mjs"),tenant?["--tenant"]:[],{
     cwd:home,stdio:["ignore","ignore","ignore","ipc"],
     env:{HOME:cache,TMPDIR:cache,PI_CODING_AGENT_DIR:home,PI_WEB_ACCESS_CACHE_ROOT:cache,
       PI_OFFLINE:"1",HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY},

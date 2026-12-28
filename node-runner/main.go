@@ -53,6 +53,7 @@ type config struct {
 	workerIdle          time.Duration
 	workerLimit         time.Duration
 	toolbox             *toolbox
+	web                 *host.WebTools
 	agyModels           *agyModelsCache
 	Server              string            `json:"server"`
 	UserID              string            `json:"user_id"`
@@ -1017,6 +1018,9 @@ launchStep:
 		promptJob.Task += injection.prepare()
 	}
 	args := executionArguments(promptJob, e, d)
+	if e.managed == "pi-agent" {
+		args, agentEnv = c.piWeb(args, agentEnv)
+	}
 	if j.Engine == "agy" {
 		args = project.agyArguments(args, promptJob.SessionRef)
 	}
@@ -1357,6 +1361,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.NativeExecution = true
 	if c.checkRuntime(ctx) {
 		registration.HostProtocol = protocol.HostProtocol
+		c.web = c.openPiWeb(ctx)
+		registration.PiWebAccess = c.web != nil
 	}
 	c.projectHome(&registration)
 	osVersion := cachedOSVersion()
@@ -1435,7 +1441,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	generation := m.ConnectionID
 	var kernel *host.Kernel
 	if m.HostProtocol == protocol.HostProtocol && registration.HostProtocol == protocol.HostProtocol {
-		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Ready: c.chatReady, Run: c.runChat, ContainsSecret: store.ContainsValue, Invalidate: c.toolbox.pi.invalidate}, client.Send)
+		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Web: c.web, Ready: c.chatReady, Run: c.runChat, ContainsSecret: store.ContainsValue, Invalidate: c.toolbox.pi.invalidate}, client.Send)
 		if err != nil {
 			return err
 		}

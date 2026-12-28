@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -210,4 +211,25 @@ func (c config) startChat(e engine, pooled bool) (*chatProcess, error) {
 		}
 	}()
 	return proc, nil
+}
+
+func (c config) openPiWeb(ctx context.Context) *host.WebTools {
+	return host.OpenWebTools(ctx, c.HostNode, filepath.Join(filepath.Dir(c.HostModule), "web", "managed.mjs"), processProxyEnv(), false)
+}
+
+// Launch-time attachment also covers an existing slot and rollback. Never
+// install into settings.json or discover extensions from the working tree.
+func (c config) piWeb(args, env []string) ([]string, []string) {
+	if c.web == nil {
+		if len(args) == 0 {
+			args = append(piFlags, "--no-tools")
+		}
+		return args, env
+	}
+	if len(args) == 0 {
+		args = append(piFlags, "--tools", "web_search,fetch_content")
+	} else if i := slices.Index(args, "--tools"); i >= 0 {
+		args[i+1] += ",web_search,fetch_content"
+	}
+	return append(args, "--extension", filepath.Join(filepath.Dir(c.HostModule), "web", "device.mjs")), withEnv(env, "PAICO_WEB_NODE", c.HostNode)
 }

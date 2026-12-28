@@ -496,9 +496,10 @@ async function run({executable,script,turn,memory,codex}){
   }
   const tools=Object.keys(contracts);
   const pi=turn.engine==='pi-agent';
+  const periodic=turn.origin==='schedule'&&turn.input?.schedule_contract;
   const core={};
   if(pi){
-    for(const name of ['memory','memory.remember','memory.forget','suggest_topic_split'])
+    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
     if(contracts['resources.canvas']){
       const {description,required}=contracts['resources.canvas'];
@@ -527,7 +528,7 @@ async function run({executable,script,turn,memory,codex}){
   for(let i=0;;i++) {
     const final=i===8;
     const instruction=final?'No tools. Return only the final answer. ':
-      tools.length?'Optional tool request: {"tool":name,"args":object}. Only an explicit public assistant message may accompany a tool as top-level user_message (string); omit for tool-only steps. Otherwise return the answer. ':'';
+      tools.length?'Tool requests must be a single JSON object {"tool":name,"args":object}. Each contract describes args only. Never return bare arguments or fenced tool JSON. Only an explicit public assistant message may accompany a tool as top-level user_message (string); omit for tool-only steps. Otherwise return the answer. ':'';
     if(final)delete context.contracts;
     stage='inference';
     exitCode=undefined;
@@ -545,10 +546,13 @@ async function run({executable,script,turn,memory,codex}){
     stage='tool';
     let call;
     try{call=JSON.parse(text)}catch{}
+    if(periodic&&call?.to==='owner'&&typeof call.description==='string'&&call.description.trim()&&
+       Object.keys(call).every(k=>k==='to'||k==='description'||catalog['cards.send'].targets.owner.fields.includes(k)))
+      call={tool:'cards.send',args:call};
     if(!call?.tool){
       const receipt=turn.input?.untrusted_receipts?.length&&typeof call?.answer==='string'&&call.answer.trim()&&
         Array.isArray(call.reported_receipts)&&call.reported_receipts.every(id=>typeof id==='string')&&Object.keys(call).length===2;
-      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='owner_workbench'&&!receipt||call.args!==undefined||call.user_message!==undefined)||
+      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='schedule'||turn.origin==='owner_workbench'&&!receipt||call.args!==undefined||call.user_message!==undefined)||
          pi&&!call)throw new Failure('CLI_INVALID_TOOL');
       publish(text,receipt);
       return;
@@ -583,7 +587,9 @@ async function run({executable,script,turn,memory,codex}){
     flushProgress();
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
     write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message:streamed===undefined?user_message:undefined});
-    results.push(await receive());
+    const result=await receive();
+    if(periodic&&call.tool==='ask_task'&&result.ok)return publish('NO_REPLY',true);
+    results.push(result);
   }
 }
 try { await main() } catch(err) {

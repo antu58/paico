@@ -626,3 +626,32 @@ func TestReplyDeltas(t *testing.T) {
 		t.Error("repeated prefixes or lost recovery")
 	}
 }
+
+func TestPiWebGuard(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{private: []string{"private-note"}}}
+		k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+		if ready {
+			k.runtime.Web = &WebTools{}
+		}
+		k.runtime.ContainsSecret = func(s string) bool { return strings.Contains(s, "protected-value") }
+		k.runtime.Run = func(_ context.Context, d protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), call func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+			if (len(d.AllowedTools) == 1) != ready {
+				t.Fatal("wrong projection", d.AllowedTools)
+			}
+			for _, query := range []string{"private-note", "protected-value"} {
+				if _, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: marshal(map[string]string{"query": query})}); err != os.ErrPermission {
+					t.Fatal("unsafe call", err)
+				}
+			}
+			return "done", nil
+		}
+		k.send = func(m protocol.Message) error {
+			if m.Type == protocol.HostToolCall {
+				t.Fatal("forwarded to Core")
+			}
+			return nil
+		}
+		k.run(t.Context(), turn, protocol.TurnStartPayload{AllowedTools: []string{"web_search"}}, "")
+	}
+}

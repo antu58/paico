@@ -42,6 +42,9 @@ function bundleHost(resources, windows = false) {
   const entry = join(dir, "host.mjs");
   copyFileSync(join(root, "runtime/bot-runtime/host.mjs"), entry);
   copyFileSync(join(root, "runtime/bot-runtime/public.mjs"), join(dir, "public.mjs"));
+  const runtime = join(root, "runtime/bot-runtime");
+  npm(["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"], runtime);
+  execFileSync(process.execPath, ["bundle-web.mjs", join(dir, "web")], { cwd: runtime });
   const node = join(resources, windows ? "node.exe" : "node");
   if (windows) {
     // Windows x64 packages can also be assembled on macOS.
@@ -56,7 +59,10 @@ pathlib.Path(sys.argv[1]).write_bytes(data)
   } else {
     copyFileSync(process.execPath, node);
   }
-  execFileSync(windows && process.platform !== "win32" ? process.execPath : node, [entry, "--check"]);
+  const runner = windows && process.platform !== "win32" ? process.execPath : node;
+  execFileSync(runner, [entry, "--check"]);
+  if (!JSON.parse(execFileSync(runner, [join(dir, "web/managed.mjs")], { input: "{}", env: {} })).ok)
+    throw Error("Pi 联网扩展加载失败");
   return node;
 }
 

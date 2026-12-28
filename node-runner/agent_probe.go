@@ -893,6 +893,7 @@ func scanAgentModels(ctx context.Context, c config, localOnly bool, cache *agyMo
 	statuses := probeResolvedAgents(ctx, names, resolved, true, localOnly, cache, c.toolbox)
 	for i, p := range statuses {
 		statuses[i].SupportsChat = c.HostModule != "" && p.SupportsChat
+		statuses[i].PiWebAccess = p.Engine == "pi-agent" && p.SupportsChat && c.web != nil
 		statuses[i].PopulateModels()
 	}
 	result := []string{}

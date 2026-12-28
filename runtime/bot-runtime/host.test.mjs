@@ -51,6 +51,16 @@ const call={tool:tool==='mount_skill'?'skills.mount':'mcp_servers.create',args};
     assert.equal(result.status,0);
     assert.equal(JSON.parse(result.stdout.split('\n')[0]).tool,tool);
   }
+  const owner={to:'owner',task_code:'T-123',description:'Continue?',options:['Yes','No']};
+  const scheduled={origin:'schedule',allowed_tools:['ask_task'],input:{schedule_contract:'recurring'}};
+  const card=run(owner,scheduled,'{"ok":true}\n').stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(card[0].tool,'ask_task');
+  assert.deepEqual(card[0].args,owner);
+  assert.deepEqual(card.slice(1),[{type:'finish',text:'NO_REPLY'}]);
+  for(const args of [{...owner,to:'device'},{...owner,engine:'test'}]){
+    const r=run(args,scheduled);
+    assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');
+  }
   const save = {tool:'memory.remember',args:{fact:'Weekly digest\n- in Chinese'}};
   const ok = run(save,{},'{"ok":true,"result":{"staged":true}}\n');
   assert.equal(ok.status, 0);

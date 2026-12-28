@@ -40,6 +40,7 @@ type collaborationJob struct {
 
 	WorkerID, Schedule, From, Parent, Task, Attachments, ResultStatus string
 	Attempts                                                          int
+	periodic                                                          bool
 }
 
 // The leader owns startup recovery. Never replay a possible mutation. A
@@ -145,10 +146,11 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
        CASE WHEN q.kind='receipt' AND q.from_kind='pai' THEN coalesce((SELECT nullif(original.result_summary,'') FROM task_cards original
           WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.target_session_id,s.bot_id,u.subject,
        coalesce(q.target_task_id,''),
-       CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
+       CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),
+       EXISTS(SELECT FROM scheduled_tasks r WHERE (r.user_id,r.id)=(q.user_id,q.schedule_id) AND r.schedule_kind<>'once'),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
        `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
-			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
+			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.periodic, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
 		}
@@ -400,13 +402,25 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			runErr = context.DeadlineExceeded
 			reply = chatModelReply{}
 		}
+		if j.Schedule != "" {
+			text := strings.TrimSpace(reply.Text)
+			if privateEnvelope(text) || strings.Contains(text, `"tool"`) && strings.Contains(text, `"args"`) ||
+				strings.Contains(text, `"to"`) && strings.Contains(text, `"description"`) {
+				reply.Text, runErr = "", turnFailure{modelFailure: "cli_invalid_tool"}
+			} else if j.periodic && (runErr == nil || errors.Is(runErr, modelEmpty)) {
+				switch strings.TrimSuffix(strings.TrimSuffix(text, "。"), ".") {
+				case "", "NO_REPLY", "无新动态", "无新精选", "无新精选、不打扰", "无新精选，不打扰":
+					reply.Text, runErr = "", nil
+				}
+			}
+		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
 		success := runErr == nil && (state == "running" || state == "done")
 		if state != "running" || blocked {
 			runErr = nil
 		}
 		empty := strings.TrimSpace(reply.Text) == ""
-		if runErr == nil && state == "running" && empty && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
+		if runErr == nil && state == "running" && empty && !j.periodic && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
 		category := failureClass(runErr)
@@ -416,11 +430,14 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			reply.Text = d.app.searchRedact(d.app.sourceMask(ctx, t, j.User).text(reply.Text))
 		}
 		summary := d.app.receiptSafeText(reply.Text)
-		// Keep intermediate summaries on their cards. Recheck the closure
-		// under the account lock before publishing the original, uncut reply.
+		if j.periodic {
+			reply.Text = summary
+		}
+		// Revalidate the exact occurrence under the account lock. A periodic
+		// report completes one run, without closing the underlying task.
 		visible := state == "running" && runErr == nil && !empty
 		if visible && (j.Parent != "" || j.Kind == "request" && j.From != "admission") {
-			visible = (j.Schedule != "" || j.WorkerID != "") && exists(ctx, t, "SELECT"+cardBinding+` AND j.id=$6 AND (`+scheduleConclusion+`
+			visible = (j.Schedule != "" || j.WorkerID != "") && exists(ctx, t, "SELECT"+cardBinding+` AND j.id=$6 AND (`+scheduleConclusion+` OR `+periodicReport+`
 			 OR j.origin='schedule' AND `+runningCard+` AND EXISTS(SELECT`+scheduleRoot+`) AND `+importantBlock+`)
 			 AND (j.id=j.root_id OR j.parent_id=j.root_id)
 			 AND NOT EXISTS(SELECT FROM task_cards child WHERE child.user_id=j.user_id AND child.parent_id IN (j.root_id,j.id)

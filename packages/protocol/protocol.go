@@ -479,6 +479,7 @@ type CLIProgress struct {
 // AgentProbeStatus describes local installation and login/model readiness
 // without transmitting executable paths, arguments or credentials.
 type AgentProbeStatus struct {
+	PiWebAccess         bool                   `json:"pi_web_access,omitempty"`
 	SupportsChat        bool                   `json:"supports_chat,omitempty"`
 	Managed             bool                   `json:"managed,omitempty"`
 	LatestVersion       string                 `json:"latest_version,omitempty"`
@@ -536,6 +537,7 @@ type Message struct {
 	WorkerPermissions           bool                `json:"worker_permissions_v1,omitempty"`
 	NativeExecution             bool                `json:"native_execution_v1,omitempty"`
 	HostProtocol                int                 `json:"host_protocol,omitempty"`
+	PiWebAccess                 bool                `json:"pi_web_access,omitempty"`
 	ResolveModels               bool                `json:"resolve_models,omitempty"`
 	ManagedModels               bool                `json:"managed_models,omitempty"`
 	BotID                       string              `json:"bot_id,omitempty"`

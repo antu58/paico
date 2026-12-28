@@ -21,6 +21,8 @@
 
 设备答复与续跑对账（独占 PostgreSQL）：`go test -race -count=1 ./server -run '^Test(WorkerDecisionConversationLifecycle|ReauditWorkerReconcile|ReauditStartupWorkerReconcile|ReauditDurableNodeACKAndTerminalResult|DispatchTaskOfflineResumeCancel)$'`。
 
+托管 Pi 联网在 Node 24 下执行 `npm ci --prefix runtime/bot-runtime --ignore-scripts`、`go test -race ./node-runner ./server -run '^TestPiWeb'` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。
+
 ## 专属前置
 
 - 编号密钥套件 `S-1`–`S-4` 仅在独占隔离 HTTPS 栈运行（需 `PAICO_E2E_ISOLATED=1` 与在线就绪独占宿主 `PAICO_E2E_HOST`），仅使用随机合成值，严禁开启请求体记录或调试追踪。

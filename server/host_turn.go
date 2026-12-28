@@ -269,6 +269,7 @@ func (a *app) startHost(j *foregroundJob) {
 		if pass.direct && hints["internal_chat"] == true && hints["is_main"] != true {
 			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
 		}
+		hints["pi_web_access"] = x.n.piWebAccess && (data.Engine == "pi-agent" || data.Engine == protocol.ManagedEngine)
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
 		if slices.Contains(data.AllowedTools, "remember_fact") {
@@ -304,6 +305,9 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 		}
 		payload := map[string]any{"message": message}
+		if x.card != nil && x.card.periodic {
+			payload["schedule_contract"] = "Recurring task. The final report goes to the owner. NO_REPLY means silent. Finishing this run does not require closing the task; closing it stops future runs."
+		}
 		if x.call.DeviceReceipt {
 			continuation := "Continue the original task with this device result. Report verified outcomes; task status may settle automatically after this turn."
 			if data.MemoryMode == "read_write" {

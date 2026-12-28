@@ -1,5 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] #999 托管 Pi 新旧槽位、工具箱登录与设备执行共用只读联网扩展。主人和定时轮按授权调用 web_search、fetch_content，拒绝未授权来源、文件、克隆、混合 DNS 和跳往回环或元数据的重定向。见 `TestPiWeb`、`TestPiWebGuard`、`TestPiWebPolicy` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。
 - [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestDeviceWorkOwner` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
 - [自动] `HostWorkspaceTests/testApplicationResources`、`AppEditionTest` 分别验证两个移动端的独立应用入口。公开入口原样读取工作台，空注册不授予能力。验证账号切换、详情撤权和旧快照失效，应用包可加载 9 张工作图集，深浅色沿用画布和选中语义色。`ModelSettingsTests/testModelRegistration` 还要核验中英文报错只描述设备限制。原生系统标签栏只保留可见名称时，手机仍能进入「我的」和账号中心。

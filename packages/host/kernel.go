@@ -32,6 +32,7 @@ func (f RuntimeFailure) Error() string { return f.Code }
 
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
+	Web            *WebTools
 	Invalidate     func(bot, session string)
 	ContainsSecret func(string) bool
 	Ready          func(protocol.TurnEngine) bool
@@ -540,6 +541,9 @@ func StepStream(ctx context.Context) func(string, string) error {
 }
 
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
+	if k.runtime.Web == nil {
+		d.AllowedTools = slices.DeleteFunc(d.AllowedTools, IsWebTool)
+	}
 	m := t.frame
 	var seq int64
 	var saved []protocol.Credential
@@ -612,7 +616,8 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			return t.memory.tool(v), nil
 		}
 		profile := v.Tool == "update_self_profile"
-		if t.memory != nil || filter != nil || profile {
+		web := IsWebTool(v.Tool)
+		if t.memory != nil || filter != nil || profile || web {
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
 			var values strings.Builder
 			values.Write(v.Args)
@@ -631,7 +636,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 			text := values.String()
-			denied := filter != nil && filter.Redact(text) != text || profile && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
+			denied := filter != nil && filter.Redact(text) != text || (profile || web) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
 			if t.memory != nil {
 				// Only this Pai's own profile may retain existing SOUL lines.
 				for _, body := range t.memory.private {
@@ -647,6 +652,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 				return out, os.ErrPermission
 			}
+		}
+		if web {
+			return k.runtime.Web.Call(ctx, v), nil
 		}
 		if v.Tool == "save_secret" {
 			var arg struct{ Value string }

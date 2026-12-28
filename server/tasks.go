@@ -89,7 +89,7 @@ const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_hi
 
 const cardProjection = cardFields + `
     CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description),1600) END AS description,
-    ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND ` + resultOnRequest + ` THEN c.result_summary
+    ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND (c.from_kind='schedule' OR ` + resultOnRequest + `) THEN c.result_summary
         WHEN NOT c.need_callback AND owner.status<>'pending' THEN left(coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status),1600)
         WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary` + cardTables
 
@@ -115,7 +115,7 @@ const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.
          WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
     CASE WHEN c.kind='receipt' THEN c.progress_note
-         ELSE coalesce(nullif(left(c.result_summary,1600),''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
+         ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE left(c.result_summary,1600) END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
     c.updated_at,c.origin_message_id AS message_id,c.title AS action_title,w.failure
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)

@@ -38,7 +38,7 @@ var chatRequirements = map[string]struct {
 	"codex":    {"0.179.0", strings.Fields("--json --ignore-user-config --ignore-rules --strict-config --ephemeral --skip-git-repo-check --sandbox --config --disable --web-search --image")},
 	"gemini":   {"0.74.1", strings.Fields("--skip-trust --admin-policy --output-format --prompt")},
 	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --tools --disable-slash-commands --permission-mode --strict-mcp-config --mcp-config --setting-sources --no-session-persistence --input-format")},
-	"pi-agent": {managedTools["pi-agent"].minimum, append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "--print")},
+	"pi-agent": {managedTools["pi-agent"].minimum, append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "--print", "--extension", "--tools")},
 }
 
 func restrictedChat(name, version string) bool {
@@ -310,6 +310,9 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 	if c.DeviceType != "server" || !protocol.ManagedCLI(name) {
 		return os.ErrInvalid
 	}
+	if name == "pi-agent" && (action == "probe" || action == "login") {
+		c.web = c.openPiWeb(ctx)
+	}
 	switch action {
 	case "install", "update":
 		return c.toolbox.install(ctx, name, action, func(int64, int64) {})
@@ -337,6 +340,7 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 	case "probe":
 		p := c.toolbox.probe(ctx, name, false, nil)
 		p.SupportsChat = c.HostModule != "" && p.SupportsChat
+		p.PiWebAccess = p.SupportsChat && c.web != nil
 		p.PopulateModels()
 		return json.NewEncoder(os.Stdout).Encode(p)
 	case "login":
@@ -346,9 +350,13 @@ func (c config) localCLI(ctx context.Context, action, name, token string) error 
 		}
 		defer release()
 		args := managedTools[name].login
+		env := append(managedEnv(e), "NO_BROWSER=true")
+		if name == "pi-agent" {
+			args, env = c.piWeb(args, env)
+		}
 		cmd := exec.CommandContext(ctx, e.Executable, e.commandArgs(args)...)
 		cmd.Dir = progressFirst(e.home, managedHome())
-		cmd.Env = append(managedEnv(e), "NO_BROWSER=true")
+		cmd.Env = env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
 	}
