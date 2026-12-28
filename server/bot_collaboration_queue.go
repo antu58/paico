@@ -31,6 +31,7 @@ func (d *collaborationDispatcher) signal() {
 }
 
 type collaborationJob struct {
+	ownerMentions                                           []string
 	cancelable                                              map[string]string
 	hostJob                                                 *foregroundJob
 	peers                                                   []map[string]any
@@ -344,7 +345,13 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
 		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration, paiBody)
-	header = mask.json(header)
+	// Keep verified names out of the free-form handoff. Only the original
+	// owner turn can supply this context, never a field quoted in its body.
+	var metadata map[string]json.RawMessage
+	must(json.Unmarshal(mask.json(header), &metadata))
+	must(json.Unmarshal(metadata["owner_mentioned_pais"], &j.ownerMentions))
+	delete(metadata, "owner_mentioned_pais")
+	header = mustJSON(metadata)
 	// Never include unrelated work from the recipient or account.
 	target := firstConfigured(j.TargetTask, j.Task)
 	task := many(ctx, t, `SELECT bot_id<>$3 AS read_only,CASE WHEN bot_id=$3 THEN id END AS task_id,

@@ -225,6 +225,7 @@ type WorkerDecisionPayload struct {
 const ProviderPool = "00000000000000000000000000000000"
 
 type Job struct {
+	ThinkingOnce      bool   `json:"thinking_once,omitempty"`
 	SelectionRevision string `json:"selection_revision,omitempty"`
 
 	CacheID         string                  `json:"cache_id,omitempty"`

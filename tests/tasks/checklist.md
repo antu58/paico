@@ -90,3 +90,4 @@
 - [自动] `TestTaskHandoffs` 从原委派追到接收方的回执原卡，核对目标派派、话题和来源。已过期或上代确认不能冒充本代待办。Web `Tasks.test.tsx`、Apple `TaskCodesTests/testActionableHandoffs` 和 Android `TaskCodesTest.actionableHandoffs` 核对接力、并行与确认，不把设备的等待状态再算作第二张卡。
 - [实拍复核] `tests/tasks/ui/task-handoffs.audit.cjs` 通过本机预览的 `SKIFF_QA_URL` 和独立 `SKIFF_QA_DIR`，核对中英、宽窄、深浅主题的待确认数量、交接、触区和原卡定位。
 - [自动] #1024 `TestBotCollaborationDepthCycleAndOwnerScope` 来信标明来源任务只读，接收派拿它转派必须拒绝，独立派单按父卡接回原链。`TestOneWayCollaborationTargetsAnActiveTask` 定向来信仍可识别自己的任务。用 S16 核对逐级回执和原卡。
+- [自动] #1024 `TestCollaborationOwnerMentions` 主人直接点名的同链参与者独立于转述，伪造的来信字段、其他轮和受限来源不产生主人上下文。用 S16 验证无需重复申请同一范围内的转交。

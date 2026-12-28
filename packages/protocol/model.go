@@ -79,6 +79,11 @@ type ModelSelection struct {
 	Permission string `json:"permission,omitempty"`
 }
 
+// ThinkingOnly never allows a caller to choose a managed source or model.
+func (m ModelSelection) ThinkingOnly() bool {
+	return ValidThinkingLevel(m.Thinking) && m == (ModelSelection{Thinking: m.Thinking})
+}
+
 // PermissionMode describes a native execution choice, never a chat tool grant.
 type PermissionMode struct {
 	Key     string `json:"key"`

@@ -31,7 +31,11 @@ func (n *nodeConn) managedResolution(ctx context.Context, kind string, override 
 	if out.Speed != "standard" && out.Speed != "fast" {
 		return nil
 	}
-	if override != nil && (out.Source != "bot" || out.Provider != override.Provider || out.Model != override.Model ||
+	if kind == "worker" && override != nil {
+		if !override.ThinkingOnly() || out.Thinking != override.Thinking {
+			return nil
+		}
+	} else if override != nil && (out.Source != "bot" || out.Provider != override.Provider || out.Model != override.Model ||
 		override.Thinking != "" && out.Thinking != override.Thinking || out.Speed != protocol.ModelSpeed(override.Speed)) {
 		return nil
 	}

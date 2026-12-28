@@ -951,7 +951,11 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	}
 	var node *nodeConn
 	receipt := toolIntent(ctx)
-	bindings := a.managedWorkers(ctx, p, i.str("node_id"))
+	choice := workerOverride(i)
+	var bindings map[*nodeConn]*protocol.ModelResolution
+	if !issued || pass.direct || choice == (protocol.ModelSelection{}) {
+		bindings = a.managedWorkers(ctx, p, i.str("node_id"), choice)
+	}
 	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -985,7 +989,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			explicit = firstConfigured(explicit, proposal.Route.NodeID)
 			require(explicit != "", 400, "select a device")
 		}
-		route := a.routeWorker(ctx, t, p, bot, explicit, workerOverride(i), bindings)
+		route := a.routeWorker(ctx, t, p, bot, explicit, choice, bindings)
 		if origin.expected != nil && !origin.expected.approves(explicit, route) {
 			if origin.Activity != "" {
 				settleDecision(ctx, t, p.UserID, sourceSession, origin.Activity, "expired", nil)
@@ -1006,6 +1010,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		job.NodeID = route.NodeID
 		job.Engine = route.Engine
 		job.SelectionRevision = route.SelectionRevision
+		job.ThinkingOnce = route.Engine == protocol.ManagedEngine && choice.ThinkingOnly()
 		job.Model, job.Thinking, job.Provider, job.Speed = route.Model, route.Thinking, route.Provider, route.Speed
 		node = route.conn
 		job.NativeExecution = node.nativeExecution

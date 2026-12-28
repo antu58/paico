@@ -230,8 +230,13 @@ def model(f):
                 candidates.append((item['model'] == default['model'], node, item, levels[-3:]))
     if not candidates:
         if f.host.get('is_cloud_pc'):
-            resolved = route(f, bot, f.host, thinking='high')
-            f.check(resolved['status'] == 'override_unsupported', '托管云电脑明确拒绝单次覆盖')
+            first = route(f, bot, f.host)
+            if first['status'] == 'ready' and first.get('thinking'):
+                same = route(f, bot, f.host, thinking=first['thinking'])
+                f.check(same['status'] == 'ready' and all(same.get(k) == first.get(k)
+                        for k in ('provider', 'model', 'thinking', 'speed')), '只指定思考档位不更换云端来源')
+            denied = route(f, bot, f.host, model='paperboat-absent-' + uid()[:8])
+            f.check(denied['status'] == 'override_unsupported', '托管云电脑拒绝单次改模型')
         raise Blocked('没有可观测三档的实体设备目录')
     same, node, item, levels = min(candidates, key=lambda x: x[0])
     first = route(f, bot, node)

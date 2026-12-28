@@ -125,7 +125,14 @@ func selectExecutionNode(nodes []executionNode, explicit, remembered string) (ex
 
 // Ask before taking the account write lock. Bind the answer to the exact
 // transport: a reconnect cannot inherit a previous connection's authority.
-func (a *app) managedWorkers(ctx context.Context, p actor, explicit string) map[*nodeConn]*protocol.ModelResolution {
+func (a *app) managedWorkers(ctx context.Context, p actor, explicit string, override protocol.ModelSelection) map[*nodeConn]*protocol.ModelResolution {
+	var level *protocol.ModelSelection
+	if override != (protocol.ModelSelection{}) {
+		if !override.ThinkingOnly() {
+			return nil
+		}
+		level = &override
+	}
 	a.nodesMu.Lock()
 	n := a.nodes[nodeKey(p.UserID, explicit)]
 	a.nodesMu.Unlock()
@@ -133,7 +140,7 @@ func (a *app) managedWorkers(ctx context.Context, p actor, explicit string) map[
 		if !n.resolveModels {
 			return nil
 		}
-		return map[*nodeConn]*protocol.ModelResolution{n: n.managedResolution(ctx, "worker", nil)}
+		return map[*nodeConn]*protocol.ModelResolution{n: n.managedResolution(ctx, "worker", level)}
 	}
 	var choices map[*nodeConn]*protocol.ModelResolution
 	for _, h := range a.userHosts(p) {
@@ -141,14 +148,14 @@ func (a *app) managedWorkers(ctx context.Context, p actor, explicit string) map[
 			if choices == nil {
 				choices = make(map[*nodeConn]*protocol.ModelResolution)
 			}
-			choices[h] = h.managedResolution(ctx, "worker", nil)
+			choices[h] = h.managedResolution(ctx, "worker", level)
 		}
 	}
 	return choices
 }
 
 func (a *app) routeExecution(ctx context.Context, q querier, p actor, bot, explicit string) executionRoute {
-	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{}, a.managedWorkers(ctx, p, explicit))
+	return a.routeWorker(ctx, q, p, bot, explicit, protocol.ModelSelection{}, a.managedWorkers(ctx, p, explicit, protocol.ModelSelection{}))
 }
 
 func workerOverride(i input) protocol.ModelSelection {
@@ -298,7 +305,13 @@ func (a *app) routeWorker(ctx context.Context, q querier, p actor, bot, explicit
 	options := make([]executionNode, 0, len(nodes))
 	for idx := range nodes {
 		n := &nodes[idx]
-		c, status := n.worker(override)
+		choice := override
+		// Only the current managed host can resolve a one-job effort. An
+		// older or mismatched host still rejects the override in worker().
+		if m := managed[n.conn]; n.facts.ManagedModels && m != nil && override.ThinkingOnly() && m.Thinking == override.Thinking {
+			choice = protocol.ModelSelection{}
+		}
+		c, status := n.worker(choice)
 		if status == "ready" && n.facts.ManagedModels {
 			m := managed[n.conn]
 			if m == nil {
@@ -385,7 +398,8 @@ func (a *app) executionRouteHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	node := q.Get("node_id")
-	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), node, workerOverride(fields), a.managedWorkers(r.Context(), p, node))
+	choice := workerOverride(fields)
+	route := a.routeWorker(r.Context(), a.db, p, safeID(r.PathValue("id")), node, choice, a.managedWorkers(r.Context(), p, node, choice))
 	if route.Status == "ready" && route.Provider != "" {
 		route.Reasoning = firstConfigured(route.Thinking, "off")
 		route.Speed = firstConfigured(route.Speed, "standard")

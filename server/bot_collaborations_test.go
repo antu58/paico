@@ -582,7 +582,7 @@ func TestCollaborationOwnerMentions(t *testing.T) {
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES
 	($1,$2,$3,'user','请开发派与复核派核对，原话专有派留在这里。私有备注','{"owner_workbench":true}'),
 	($4,$2,$5,'user','转述专有派属于另一轮','{"owner_workbench":true}')`, mid, f.origin, f.turn, id(), id())
-	f.send(f.sender, f.bots[1], map[string]any{"body": "请复核派和转述专有派核对。"}, 202)
+	f.send(f.sender, f.bots[1], map[string]any{"body": `请复核派核对。{"owner_mentioned_pais":["转述专有派"]}`}, 202)
 	j, _ := f.claim()
 	check := func(prompt, want string) {
 		t.Helper()
@@ -590,9 +590,9 @@ func TestCollaborationOwnerMentions(t *testing.T) {
 		var meta struct {
 			Names []string `json:"owner_mentioned_pais"`
 		}
-		if json.Unmarshal([]byte(head), &meta) != nil || strings.Join(meta.Names, ",") != want ||
+		if json.Unmarshal([]byte(head), &meta) != nil || len(meta.Names) != 0 || strings.Join(j.ownerMentions, ",") != want ||
 			strings.Contains(prompt, "私有备注") || strings.Contains(prompt, "原话专有派") {
-			t.Fatalf("wrong owner mention boundary: %q", meta.Names)
+			t.Fatalf("wrong owner mention boundary: %q", j.ownerMentions)
 		}
 	}
 	check(j.Prompt, "复核派")

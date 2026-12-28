@@ -474,10 +474,14 @@ func managedLoop(t *testing.T, independent bool) {
 				m.Type = protocol.ModelResolved
 				source, level, revision := "bot", "medium", digest("channel-chat")
 				if query.Kind == "worker" {
-					if query.Model != nil {
-						t.Error("execution source supplied by caller")
-					}
 					source, level, revision = "platform", "high", digest("channel-one")
+					if query.Model != nil {
+						if *query.Model == (protocol.ModelSelection{Thinking: "medium"}) {
+							level, revision = "medium", digest("channel-level")
+						} else if *query.Model != (protocol.ModelSelection{Thinking: "xhigh"}) {
+							t.Error("execution source supplied by caller")
+						}
+					}
 					switch workerState.Load() {
 					case 1:
 						source, revision = "device", digest("channel-two")
@@ -590,6 +594,18 @@ func managedLoop(t *testing.T, independent bool) {
 		}
 		if r := a.routeWorker(ctx, a.db, p, bot, "pool", protocol.ModelSelection{Model: "same"}, nil); r.Status != "override_unsupported" {
 			t.Fatal("accepted a caller-selected cloud source")
+		}
+		for _, tc := range []struct{ query, status, level string }{
+			{"&thinking=medium", "ready", "medium"},
+			{"&thinking=xhigh", "override_unsupported", ""}, // Host ignored the requested level.
+			{"", "ready", "high"},
+			{"&model=same&thinking=medium", "override_unsupported", ""},
+			{"&provider=pool-a&thinking=medium", "override_unsupported", ""},
+		} {
+			choice := call("GET", "/bots/"+bot+"/execution-route?node_id=pool"+tc.query, "resolveExecutionRoute", "", 200)
+			if choice["status"] != tc.status || tc.level != "" && (choice["thinking"] != tc.level || choice["model"] != "same" || choice["provider"] != "pool-a" || choice["speed"] != "fast") {
+				t.Errorf("one-shot level %q resolved to %v, %v", tc.query, choice["status"], choice["thinking"])
+			}
 		}
 		// A user-facing name and model can stay identical when the underlying source changes.
 		tx(ctx, a.db, func(t *sql.Tx) {
