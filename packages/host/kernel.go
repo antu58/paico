@@ -374,7 +374,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		memoryTools(&data)
 		if t.memory != nil && len(t.memory.known) > 0 && slices.Contains(data.AllowedTools, "read_memory_index") {
-			data.MemoryRules += "已有长期记忆。写作、改稿须用 memory 核对格式等偏好，跨项目未重申也适用。本轮要求只覆盖冲突部分。未命中不代表无约定。"
+			data.MemoryRules += "已有长期记忆。写作、改稿须用 memory 核对格式偏好，主人明确禁查除外。内部查阅属于写作。跨项目未重申仍适用，本轮只覆盖冲突部分。未命中不代表无约定。"
 		}
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
