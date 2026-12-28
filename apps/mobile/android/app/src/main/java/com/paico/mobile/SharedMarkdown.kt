@@ -2,6 +2,15 @@ package com.paico.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -32,12 +41,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableCell
-import org.commonmark.ext.gfm.tables.TableHead
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.*
@@ -141,11 +150,12 @@ private fun MarkdownLine(
 }
 
 @Composable
-private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bold: Boolean = false, streaming: Boolean = false) {
+private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, bold: Boolean = false, streaming: Boolean = false,
+    style: TextStyle = MaterialTheme.typography.bodyLarge) {
     val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)
     val inlineCode = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, background = linear.raised)
     val rendered = remember(node, link, inlineCode) { buildAnnotatedString { appendInline(node, link, inlineCode) } }
-    MarkdownLine(rendered, streaming, modifier, weight = if (bold) FontWeight.SemiBold else null)
+    MarkdownLine(rendered, streaming, modifier, style, weight = if (bold) FontWeight.SemiBold else null)
 }
 
 // References and container blocks may change preceding paragraphs.
@@ -169,20 +179,20 @@ internal class StreamingMarkdown {
 }
 
 @Composable
-internal fun SharedMarkdown(note: String, readingMode: Boolean = false, streaming: Boolean = false) {
+internal fun SharedMarkdown(model: AppModel, note: String, readingMode: Boolean = false, streaming: Boolean = false) {
     val parser = if (streaming) remember { StreamingMarkdown() } else null
     val blocks = remember(note, streaming) { parser?.blocks(note) ?: parseMarkdown(note).children().toList() }
     var paused by remember(note) { mutableStateOf(false) }
     if (streaming) LaunchedEffect(note) { delay(2000); paused = true }
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(if (readingMode) 10.dp else 7.dp)) {
-            blocks.forEachIndexed { index, block -> MarkdownBlock(block, readingMode, streaming && !paused && index == blocks.lastIndex) }
+            blocks.forEachIndexed { index, block -> MarkdownBlock(model, block, readingMode, streaming && !paused && index == blocks.lastIndex) }
         }
     }
 }
 
 @Composable
-internal fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: Boolean) {
+internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boolean, streaming: Boolean) {
     when (node) {
         is Heading -> {
             val link = SpanStyle(color = linear.link, textDecoration = TextDecoration.Underline)
@@ -210,7 +220,7 @@ internal fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: 
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item.children().forEach { MarkdownBlock(it, readingMode, streaming && item.next == null && it.next == null) }
+                            item.children().forEach { MarkdownBlock(model, it, readingMode, streaming && item.next == null && it.next == null) }
                         }
                     }
                 }
@@ -221,13 +231,13 @@ internal fun MarkdownBlock(node: MarkdownNode, readingMode: Boolean, streaming: 
         is BlockQuote -> Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.width(2.dp).fillMaxHeight().clip(LinearTokens.xs).background(linear.strongBorder))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                node.children().forEach { MarkdownBlock(it, readingMode, streaming && it.next == null) }
+                node.children().forEach { MarkdownBlock(model, it, readingMode, streaming && it.next == null) }
             }
         }
         is ThematicBreak -> HorizontalDivider(color = linear.border)
         is HtmlBlock -> MarkdownLine(AnnotatedString(node.literal.trimEnd()), streaming, style = MaterialTheme.typography.bodyMedium)
-        is TableBlock -> MarkdownTable(node, streaming)
-        else -> node.children().forEach { MarkdownBlock(it, readingMode, streaming && it.next == null) }
+        is TableBlock -> MarkdownTable(model, node, streaming)
+        else -> node.children().forEach { MarkdownBlock(model, it, readingMode, streaming && it.next == null) }
     }
 }
 
@@ -240,26 +250,84 @@ private fun MarkdownCode(value: String, streaming: Boolean) {
     }
 }
 
+private fun MarkdownNode.cellText() = buildString { appendSummary(this@cellText) }.trim().replace('\t', ' ')
+
+internal fun TableBlock.tableText() = children().flatMap { it.children() }.joinToString("\n") { row ->
+    row.children().joinToString("\t") { it.cellText() }
+}
+
 @Composable
-private fun MarkdownTable(table: TableBlock, streaming: Boolean) {
+private fun MarkdownTable(model: AppModel, table: TableBlock, streaming: Boolean) {
+    val rows = remember(table) { table.children().flatMap { it.children() }.map { it.children().toList() }.toList() }
+    val count = rows.size - 1
+    var expanded by remember { mutableStateOf(false) }
+    var full by remember { mutableStateOf(false) }
+    @Composable fun CopyButton() {
+        IconButton({ model.copyText(table.tableText()) }) {
+            Icon(painterResource(R.drawable.ic_copy), model.t("复制表格", "Copy table"), Modifier.size(17.dp), tint = linear.secondary)
+        }
+    }
+    @Composable fun Content(large: Boolean) {
+        val style = if (large) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge
+        val widths = tableWidths(rows, style, large)
+        val width = widths.fold(0.dp) { a, b -> a + b }
+        Column(Modifier.width(width)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                CopyButton()
+                if (!large) IconButton({ full = true }) {
+                    Icon(painterResource(R.drawable.ic_table_expand), model.t("全屏查看表格", "View table full screen"),
+                        Modifier.size(19.dp), tint = linear.secondary)
+                }
+            }
+            TableGrid(rows, widths, width, style, if (large || expanded) rows.size else 11, streaming)
+            if (!large && count > 10) TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (expanded) model.t("收起", "Collapse") else model.t("展开全部 $count 行", "Show all $count rows"), color = linear.secondary)
+            }
+        }
+    }
+    Content(false)
+    if (full) ResourceFullscreen(model.t("表格", "Table"), model.t("关闭", "Close"), { full = false }) {
+        Box(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            contentAlignment = Alignment.TopCenter) { Content(true) }
+    }
+}
+
+@Composable
+private fun tableWidths(rows: List<List<MarkdownNode>>, style: TextStyle, large: Boolean): List<Dp> {
+    val measure = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(rows, style, large, measure, density) {
+        val bold = style.copy(fontWeight = FontWeight.SemiBold)
+        rows.first().indices.map { col ->
+            with(density) {
+                val width = rows.take(32).maxOf { row ->
+                    measure.measure(row.getOrNull(col)?.cellText().orEmpty().take(32), bold, softWrap = false).size.width
+                }
+                (width.toDp() + 26.dp).coerceIn(80.dp, if (large) 420.dp else 280.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableGrid(rows: List<List<MarkdownNode>>, widths: List<Dp>, width: Dp, style: TextStyle, limit: Int, streaming: Boolean) {
+    val scroll = rememberScrollState()
     Surface(color = linear.canvas, shape = LinearTokens.md, border = linearBorder, tonalElevation = 0.dp) {
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            table.children().forEach { section ->
-                section.children().forEach { row ->
-                    Row(Modifier.height(IntrinsicSize.Min)) {
-                        row.children().forEach { cell ->
-                            Surface(
-                                modifier = Modifier.fillMaxHeight(),
-                                color = if (section is TableHead) linear.panel else linear.canvas,
-                                border = linearBorder,
-                                tonalElevation = 0.dp
-                            ) {
-                                InlineMarkdown(cell, Modifier.width(132.dp).padding(8.dp), bold = section is TableHead,
-                                    streaming = streaming && section.next == null && row.next == null && cell.next == null)
-                            }
+        Box {
+            Column(Modifier.horizontalScroll(scroll).width(width)) {
+                rows.take(limit).forEachIndexed { index, row ->
+                    if (index != 0) HorizontalDivider(color = linear.hairline)
+                    Row(Modifier.fillMaxWidth().background(if (index == 0) linear.panel else linear.canvas)) {
+                        row.forEachIndexed { column, cell ->
+                            InlineMarkdown(cell, Modifier.width(widths[column]).padding(horizontal = 12.dp, vertical = 9.dp),
+                                style = style, bold = index == 0, streaming = streaming && index == rows.lastIndex && column == row.lastIndex)
                         }
                     }
                 }
+            }
+            if (scroll.canScrollForward) {
+                val fade = Brush.horizontalGradient(listOf(Color.Transparent, linear.canvas.copy(alpha = .94f)))
+                Box(Modifier.matchParentSize().wrapContentWidth(Alignment.End).width(22.dp).background(fade))
             }
         }
     }

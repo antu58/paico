@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -120,19 +119,13 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
             }
         }
         val placeholder: @Composable () -> Unit = {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            if (!busy && error.isEmpty() && rows != null) {
+                if (rows.isNullOrEmpty()) RiverEmpty(model, River.Crossing, t("暂无 MCP 服务", "No MCP servers yet"),
+                    subtitle = t("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."))
+                else RiverEmpty(model, River.Lookout, t("选择一个服务", "Select a server"))
+            } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                feedback()
-                if (!busy && error.isEmpty() && rows != null) {
-                    PageGlyph(Page.Mcp, 32.dp, linear.secondary)
-                    val empty = rows.isNullOrEmpty()
-                    Text(if (empty) t("暂无 MCP 服务", "No MCP servers yet") else t("选择一个服务", "Select a server"),
-                        style = MaterialTheme.typography.titleMedium, color = linear.ink)
-                    if (empty) Text(t("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."),
-                        color = linear.secondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) { feedback() }
         }
         Split(model, wide, detail != null, {
             if (!busy) {
@@ -140,7 +133,9 @@ internal fun McpScreen(model: AppModel, wide: Boolean) {
                 if (!reload) error = ""
             }
         }, {
-            if (!wide && rows.isNullOrEmpty()) placeholder()
+            if (wide && rows?.isEmpty() == true && !busy && error.isEmpty()) {
+                RiverEmpty(model, River.Drift, t("暂无服务", "No servers"))
+            } else if (!wide && rows.isNullOrEmpty()) placeholder()
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!wide) feedback()

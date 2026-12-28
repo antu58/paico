@@ -552,7 +552,7 @@ struct DeviceToolsSection: View {
                 identifier: "device-tools-heading")
                 Spacer(minLength: 8)
                 if tools.contains(where: { $0.manageable == true }) {
-                    Button { picker = true } label: { DeviceAddIcon() }
+                    Button { picker = true } label: { SectionAddIcon() }
                         .buttonStyle(.plain).accessibilityLabel(addLabel)
                         .accessibilityIdentifier("device-tool-add")
                         .disabled(!node.online || controller.disconnecting)

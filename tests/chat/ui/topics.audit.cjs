@@ -347,7 +347,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await more.tap();
       const details=loc(".phone-pai");
       await button(details,t("信息","Info")).waitFor();
-      await details.locator(".member-avatar-button img").evaluate(img=>img.decode());
+      await details.locator(".member-profile-heading").waitFor();
       await shot("details");
       await button(details,t("返回","Back")).tap();
       await selected("row0");

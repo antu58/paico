@@ -170,7 +170,7 @@ internal fun NotificationList(model: AppModel, modifier: Modifier) {
     ) {
         val rows = model.notificationCenter.pending
         val update = model.appUpdate
-        if (rows.isEmpty() && update == null) EmptyState(model.t("暂无待处理通知", "No pending notifications"), Modifier.height(130.dp))
+        if (rows.isEmpty() && update == null) RiverEmpty(model, River.Drift, model.t("暂无待处理通知", "No pending notifications"))
         else LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 18.dp)

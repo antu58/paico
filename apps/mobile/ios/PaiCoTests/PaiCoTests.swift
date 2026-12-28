@@ -591,6 +591,11 @@ final class DevicePreferencesTests: XCTestCase {
             var agent = try XCTUnwrap(node.externalAgent(engine.rawValue))
             agent.model = engine == .kimi ? "default" : "auto"
             agent.thinking = "high"
+            let stale = await app.saveAgent(nodeID: node.id, agent: agent)
+            XCTAssertFalse(stale)
+            let model = try XCTUnwrap(node.probe(engine.rawValue)?.models?.first { $0.id == agent.model })
+            agent.thinking = model.resolvedThinking(agent.thinking)
+            XCTAssertEqual(agent.thinking, "")
             let saved = await app.saveAgent(nodeID: node.id, agent: agent)
             XCTAssertTrue(saved)
             let result = app.workspace.nodes.first { $0.id == node.id }?.externalAgent(engine.rawValue)
@@ -8350,6 +8355,14 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(conversation.canReset, "A fresh retry has an old message date but a new update date")
         conversation.messages[3].status = "sent"
         XCTAssertFalse(conversation.canReset, "Protect the short interval before the server marks a new user message as sending")
+    }
+
+    func testLongTableCopyIncludesFoldedRows() {
+        let rows = [["编号", "判定"]] + (1...12).map { [String($0), "**通过**"] }
+        let text = NativeMarkdown.tableText(rows)
+        XCTAssertEqual(text.components(separatedBy: "\n").count, 13)
+        XCTAssertTrue(text.hasPrefix("编号\t判定\n1\t通过"))
+        XCTAssertTrue(text.hasSuffix("12\t通过"))
     }
 
     func testStageOneMarkdownBlocksAndSafeLinks() throws {

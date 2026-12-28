@@ -30,13 +30,20 @@ class DeviceToolsUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.page = Page.Nodes }
         compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
-        val toggle = compose.onNodeWithTag("device-accept-work")
+        compose.onNodeWithTag("device-accept-work").assertDoesNotExist()
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeLanguage(Language.zh); model.changeAppearance(theme) }
             for (paused in listOf(true, false)) {
-                toggle.performScrollTo().performClick()
+                compose.onNodeWithTag("node-more-menu").performClick()
+                val action = compose.onNodeWithText(if (paused) "暂停使用" else "允许使用").assertIsDisplayed()
+                captureUxScreenshot("device-menu-$theme-$paused")
+                action.performClick()
                 compose.waitUntil(10_000) { !model.busy && model.workspace.nodes.single { it.node_id == "demo-mac" }.workPaused == paused }
-                compose.onNodeWithText(if (paused) "接单已暂停" else "允许接单").assertIsDisplayed()
+                val status = if (paused) "已暂停使用" else "设备在线"
+                compose.onNode(hasText(status) and hasAnyAncestor(hasTestTag("resource-detail-pane"))).assertIsDisplayed()
+                if (paused && compose.onAllNodesWithTag("resource-list").fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNode(hasText(status) and hasAnyAncestor(hasTestTag("resource-list"))).assertIsDisplayed()
+                }
                 captureUxScreenshot("device-work-$theme-$paused")
             }
         }

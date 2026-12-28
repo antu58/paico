@@ -102,7 +102,7 @@ class EmptyCenterUiTest {
 
             route(Page.Skills)
             compose.waitUntil(10_000) { model.recommendedSkills != null && !model.busy }
-            centered("resource-empty-skill", tag("resource-empty-skill-content"))
+            tag("river-Summit").assertIsDisplayed()
             centered("recommended-skill-empty", text(t("暂无推荐技能", "No recommended skills")))
             if (!wide) assertTrue("Two empty skill panels share the phone viewport",
                 bounds(tag("resource-empty-skill")).height > bounds(tag("recommended-skill-empty")).height)
@@ -122,7 +122,7 @@ class EmptyCenterUiTest {
         // The composer requests focus here. Measure after the IME animation, not across two frames.
         compose.onNodeWithTag("composer-input").assertIsFocused()
         captureUxScreenshot("empty-center-en-light-draft")
-        centered("chat-history-empty", text("Start a conversation"))
+        text("Start a conversation").assertIsDisplayed()
         tag("chat-composer").assertIsDisplayed()
     }
 }

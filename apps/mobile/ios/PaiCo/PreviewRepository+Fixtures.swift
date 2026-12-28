@@ -263,6 +263,15 @@ extension PreviewRepository {
         if includeActiveWorkers || ProcessInfo.processInfo.arguments.contains("--preview-active-workers") {
             seedPreviewActiveWorkers(state)
         }
+        if state.storage.isIsolated && previewArgs.contains("--preview-long-table") {
+            var chat = state.previewMain("preview-bot")
+            let rows = (1...12).map { index in
+                let note = index == 3 ? "切换到窄屏后仍可横向滚动查看全部内容，并保留原始列顺序。" : "核对第 \(index) 项更新"
+                return "| T-\(String(format: "%03d", index)) | \(index == 3 ? "待确认" : "通过") | 全端 | \(note) | 12 月 |"
+            }
+            chat.messages = [ChatMessage(user: false, content: (["| 编号 | 判定 | 涉及端 | 说明 | 计划 |", "| --- | --- | --- | --- | --- |"] + rows).joined(separator: "\n"))]
+            state.conversations.upsert(chat)
+        }
         if state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-stream-resize") {
             seedPreviewStreamResize(state)
         }

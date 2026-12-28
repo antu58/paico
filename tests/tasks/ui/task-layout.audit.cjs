@@ -24,8 +24,8 @@ async function audit(page, platform, lang, theme, width, height) {
     localStorage.setItem("skiff.theme", theme);
     const state = JSON.parse(localStorage.getItem("skiff.preview.v2"));
     const notes = state.tasks[0];
-    const titles = lang === "zh" ? ["设计规范","移动端体验","发布日志","新手引导","用户研究","团队文档与共享资料整理"]
-      : ["Design system","Mobile experience","Release notes","Onboarding","Research","Team documentation and shared materials"];
+    const titles = lang === "zh" ? ["整理设计规范，检查工作台、任务详情与消息表格在手机和平板上的中英文长标题和深浅色显示","移动端体验","发布日志","新手引导","用户研究","团队文档与共享资料整理"]
+      : ["Review the design system across the workspace, tasks, and message tables on phones and tablets in both themes","Mobile experience","Release notes","Onboarding","Research","Team documentation and shared materials"];
     const summaries = lang === "zh" ? ["维护组件、图标与排版规范。","验证手机与平板布局。","","梳理首次登录流程。","收集与分析使用反馈。","同步资料并更新索引。"]
       : ["Maintain typography and components.","Test phone and tablet layouts.","","Review first login.","Collect feedback.","Refresh the index."];
     titles.forEach((name,i) => state.tasks.push({...notes, id:"sample-"+i, code:"T-"+(1000+i),
@@ -49,7 +49,19 @@ async function audit(page, platform, lang, theme, width, height) {
   assert.equal(metrics.counts.reduce((sum,n)=>sum+n,0),metrics.count);
   assert.equal(metrics.clipped,0);
   assert.equal(metrics.overflow,0);
-  if(width>=768) assert.equal(metrics.header,42);
+  const longTitle = list.locator(".macro-row strong").filter({hasText:/整理设计规范|Review the design system/});
+  const title = await longTitle.evaluate(el => ({
+    lines:el.clientHeight / parseFloat(getComputedStyle(el).lineHeight), clipped:el.scrollHeight > el.clientHeight
+  }));
+  assert.ok(title.lines <= 2);
+  if(width>=768) {
+    assert.ok(title.clipped);
+    assert.equal(metrics.header, platform==="chrome"?62:56);
+    const pane=page.locator(".app-shell > .context-sidebar.tasks-page");
+    assert.equal((await pane.boundingBox()).width,width<1200?200:264);
+    await page.locator(".main-area > .river-empty").waitFor();
+    assert.equal(await pane.locator(".structured-task[aria-current=true], .primary").count(),0);
+  }
   assert.equal(await list.locator('[data-status="blocked"].structured-task').count(),1);
   assert.equal(await list.locator(".task-timeline").count(),0);
   await shot("tasks");
@@ -57,6 +69,8 @@ async function audit(page, platform, lang, theme, width, height) {
   const detail=page.locator(".task-detail");
   await detail.waitFor();
   const box=await detail.boundingBox();
+  if(width>=768) assert.equal(box.x,(await page.locator(".tasks-page").boundingBox()).width+60);
+  else assert.equal(await list.isVisible(),false);
   assert.ok(box && box.x>=-1 && box.y>=-1 && box.x+box.width<=width+1 && box.y+box.height<=height+1);
   await shot("detail");
   await detail.locator("header .icon-button").last().click();

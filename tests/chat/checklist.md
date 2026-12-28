@@ -2,6 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [实拍复核] #1010 `tests/chat/ui/markdown-table.audit.js`、`PaiCoUITests/PaiCoUITests/testWideTableLight`、`ChatReplyUiTest#wideTableDark` 向会话输入编号、判定、涉及端和长描述共 12 行 Markdown 表格。检查浅表头、横分隔、短词不竖排、超长表头和连续网址不越过相邻列、长文换行不压到下一行、横滑至末列渐隐消失。默认 10 行，展开、收起、全屏、复制全表和关闭返回均可用，10 行以内不折叠。
 - [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
 - [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。

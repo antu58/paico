@@ -1276,7 +1276,8 @@ class HostFlowUiTest : HostFlowFixture() {
             })
         }
         resolve(initial, true)
-        snapshot.add("sessions", gson.toJsonTree(listOf(Conversation(session, id, "Notes").wire())))
+        val main = Conversation(session, id, "Notes", userId = "preview", isMain = true).wire()
+        snapshot.add("sessions", gson.toJsonTree(listOf(main)))
         val preview = PreviewEndpoint(false)
         val writes = mutableListOf<ModelSelection?>()
         val endpoint = object : Endpoint by preview {
@@ -1292,6 +1293,7 @@ class HostFlowUiTest : HostFlowFixture() {
                     bot.deepCopy()
                 }
                 "/api/v1/bots/$id/connectors" -> com.google.gson.JsonArray()
+                "/api/v1/bots/$id/topics" -> json("main_session" to main, "items" to emptyList<String>(), "has_more" to false)
                 "/api/v1/sessions/$session/messages" -> json("items" to emptyList<String>())
                 else -> preview.request(path, method, body)
             }
@@ -1307,6 +1309,7 @@ class HostFlowUiTest : HostFlowFixture() {
             val phase = if (en) "fallback-en" else "initial-zh"
             tag("host-chat").performScrollTo().assertContentDescriptionEquals("Codex · ${initial.model} · " +
                 if (en) "Medium" else "中")
+            compose.onNodeWithText(if (en) "Couldn’t load topics" else "无法加载话题").assertDoesNotExist()
             shot("model-info-$phase")
             tag("host-chat").performClick()
             tag("model-inherit").assertDoesNotExist()
@@ -1453,11 +1456,6 @@ class HostFlowUiTest : HostFlowFixture() {
             val indicators = compose.onAllNodes(hasStateDescription(status) or hasText(status), useUnmergedTree = true)
             compose.waitUntil(5_000) { indicators.fetchSemanticsNodes().indices.any { indicators[it].isDisplayed() } }
         }
-        fun avatarColored(): Boolean {
-            val pixels = compose.onNodeWithTag("member-avatar").captureToImage().toPixelMap()
-            val center = pixels[pixels.width / 2, pixels.height / 2]
-            return center.blue - center.red > 0.2f
-        }
         val owner = compose.onNodeWithTag("chat-avatar-default", useUnmergedTree = true)
         owner.assertDoesNotExist()
         compose.openChatMemberDetails("详情")
@@ -1468,17 +1466,15 @@ class HostFlowUiTest : HostFlowFixture() {
         compose.onNodeWithText("书房电脑").assertIsDisplayed()
         compose.onNode(hasStateDescription("在线") and hasTestTag("member-profile-name"), useUnmergedTree = true).assertIsDisplayed()
         shot("info")
-        assertEquals(true, avatarColored())
+        compose.onNodeWithTag("member-avatar").assertDoesNotExist()
         compose.onNodeWithText("离线").assertDoesNotExist()
         setOffline(true)
         val badge = compose.onNodeWithText("离线")
         badge.assertIsDisplayed()
-        assertEquals(false, avatarColored())
         shot("info-offline")
         stream?.close()
         compose.waitUntil(10_000) { model.hosts!!.sync.current == null }
         badge.assertIsDisplayed()
-        assertEquals(false, avatarColored())
         connect()
         compose.waitUntil(10_000) { model.hosts!!.sync.current != null }
         compose.closeChatMemberDetails("收起")
@@ -1490,7 +1486,7 @@ class HostFlowUiTest : HostFlowFixture() {
         shot("welcome-restored")
         compose.openChatMemberDetails("详情")
         badge.assertDoesNotExist()
-        assertEquals(true, avatarColored())
+        compose.onNodeWithTag("member-avatar").assertDoesNotExist()
         shot("info-restored")
         val entry = compose.onNodeWithTag("host-memory").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(220.dp)
         entry.assertHasNoClickAction()

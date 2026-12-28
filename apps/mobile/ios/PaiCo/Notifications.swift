@@ -610,7 +610,7 @@ struct NotificationList: View {
             if !update && notices.isEmpty {
                 let title = state.hasPendingNotifications ? p.text("该通知已处理", "Notification resolved") :
                     p.text("暂无待处理通知", "No pending notifications")
-                SkiffEmptyState(title: title, symbol: "bell")
+                RiverEmptyState(scene: .drift, title: title)
                     .accessibilityIdentifier("skiff-notifications-empty")
             } else {
                 ScrollView {

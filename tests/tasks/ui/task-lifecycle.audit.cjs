@@ -26,7 +26,7 @@ async function audit(page,platform,theme,lang,width=1440,height=900){
   };
   await openTasks(page,lang);
   const drawer=page.locator(".workspace-tasks"),modal=page.locator("dialog.modal[open]");
-  const filter=key=>drawer.locator(key==="active"?".task-filters button[aria-pressed]:not([data-status])":".task-filters button[data-status="+key+"]").click();
+  const filter=key=>drawer.locator(".task-filter-menu select").selectOption(key);
   const card=(scope,id)=>scope.locator(`[data-task-id="${id}"]`);
   const menu=async(scope,id)=>{await card(scope,id).locator(".task-more").click();const menu=page.locator(".task-action-menu");await menu.waitFor();await bounds(menu);return menu;};
   await drawer.waitFor();

@@ -125,11 +125,20 @@ function memberButton(name: string) {
   expect(row.getAttribute("aria-description")).toBe("主会话");
 }
 function heading() { return host.querySelector(".bot-workspace")?.getAttribute("aria-label"); }
+const taskFilter = () => host.querySelector<HTMLSelectElement>(".task-filter-menu select")!;
+const filterTasks = (value:string) => act(async()=>{
+  taskFilter().value=value;
+  taskFilter().dispatchEvent(new Event("change",{bubbles:true}));
+});
 function selected() { return host.querySelector(".bot-workspace")?.getAttribute("data-session-id"); }
 function titleButton(label: string) { return document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!; }
 async function openDetails(lang: "zh" | "en" = "zh") {
   await click(titleButton(lang === "zh" ? "展开派派详情" : "Expand Pai Details"));
   return document.querySelector<HTMLElement>(".bot-panel")!;
+}
+async function changeAvatar() {
+  await click(titleButton("派派更多操作"));
+  await click(titleButton("更换头像"));
 }
 async function openHistory(lang: "zh" | "en" = "zh") {
   const panel = document.querySelector<HTMLElement>(".bot-panel") ?? await openDetails(lang);
@@ -245,7 +254,7 @@ it("keeps a reconnect rollback when a late update receipt arrives",async()=>{
   await advance();
   await click([...host.querySelectorAll<HTMLButtonElement>(".list-row")].find(b=>b.textContent?.includes(mac.name))!);
   await click(titleButton("设备更多操作"));
-  await click(document.querySelector<HTMLButtonElement>(".node-menu button")!);
+  await click([...document.querySelectorAll<HTMLButtonElement>(".node-menu button")].find(b=>b.textContent==="客户端更新")!);
   await click(document.querySelector<HTMLButtonElement>("dialog .primary")!);
   fixture.sync=async()=>({...workspace,nodes:workspace.nodes.map(n=>n===mac?{...n,node_update:{...n.node_update!,result:"rolled_back"}}:n)});
   emit({type:"node.updated",event_id:"update",resource_type:"node",resource_id:mac.node_id,
@@ -337,6 +346,8 @@ it("keeps an empty device list quiet and recovers on the next automatic sync", a
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
   expect(host.querySelector(".river-empty,.device-sidebar button.host-action-row,[role=alert]")).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  await settlePanels();
+  expect(fixture.sync).toHaveBeenCalledTimes(2);
   expect(host.querySelector(".device-node-card")).not.toBeNull();
 });
 
@@ -373,7 +384,8 @@ describe("managed host", () => {
     await render();
     expect(list).not.toHaveBeenCalled();
     await click(titleButton("MCP servers"));
-    expect(host.querySelector(".mcp-page")?.textContent).toContain("No MCP servers yet");
+    expect(host.querySelector('.mcp-page [data-scene="crossing"]')?.textContent).toContain("No MCP servers yet");
+    expect(host.querySelector('.mcp-sidebar [data-scene="drift"]')).not.toBeNull();
     expect(document.querySelector("dialog")).toBeNull();
     expect(titleButton("MCP servers").getAttribute("aria-current")).toBe("page");
     await click(titleButton("Skills"));
@@ -956,7 +968,7 @@ describe("scheduled tasks", () => {
   it("keeps task filters and search on the return from schedules", async () => {
     await render();
     await click(titleButton("任务"));
-    await click(host.querySelector<HTMLButtonElement>(".task-filters [data-status=planned]")!);
+    await filterTasks("planned");
     await typeText(host.querySelector<HTMLInputElement>(".task-search input")!, "T-006");
     await click(host.querySelector<HTMLButtonElement>(".task-schedules")!);
     await click(titleButton("返回任务"));
@@ -1287,8 +1299,8 @@ describe("workspace title bar", () => {
     const row = member("开发派派");
     await click(row);
     await openDetails();
-    const images = [row.querySelector("img")!, ...document.querySelectorAll<HTMLImageElement>(".pai-motion .avatar img, .member-avatar-button img")];
-    expect(images).toHaveLength(3);
+    const images = [row.querySelector("img")!, ...document.querySelectorAll<HTMLImageElement>(".pai-motion .avatar img")];
+    expect(images).toHaveLength(2);
     for (const img of images) expect(img.src).toMatch(/02-design\.png\?v=[a-f0-9]{64}$/);
     const img = images[0];
     await act(async () => {img.dispatchEvent(new Event("error"));});
@@ -1301,7 +1313,7 @@ describe("workspace title bar", () => {
     await render();
     await openDetails();
     const sync = api.hosts!, base = sync.confirmed!;
-    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .pai-motion .avatar img, .member-avatar-button img")];
+    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .pai-motion .avatar img")];
     const sources = avatars.map(img=>img.src);
     const badge = () => document.querySelector(".member-profile-heading .pai-offline");
     const check = (offline:boolean) => {
@@ -1310,7 +1322,7 @@ describe("workspace title bar", () => {
       expect(document.querySelectorAll(".pai-offline")).toHaveLength(offline ? 1 : 0);
       expect(badge()?.textContent).toBe(offline ? "离线" : undefined);
     };
-    expect(document.querySelector(".member-avatar-button img")).not.toBeNull();
+    expect(document.querySelector(".member-profile .avatar")).toBeNull();
     expect(avatars.length).toBeGreaterThan(1);
     check(false);
     const offline = {...base, bots:base.bots.map(bot=>({...bot,online:false,host_online:false,availability:"host_offline" as const}))};
@@ -1374,8 +1386,7 @@ describe("workspace title bar", () => {
       await click(titleButton(page));
       expect(host.querySelector(".browser-shell.content-shell")).not.toBeNull();
       expect(host.querySelector(".workspace-titlebar,.bot-panel")).toBeNull();
-      const container = ["设备", "技能"].includes(page) ? ".context-sidebar" : ".main-area";
-      expect(host.querySelector(container + " .workspace-page-title")?.textContent).toBe(page);
+      expect(host.querySelector(".context-sidebar .workspace-page-title")?.textContent).toBe(page);
       expect(host.querySelector(".rail")).toBe(rail);
     }
     await click(titleButton("对话"));
@@ -1408,8 +1419,7 @@ describe("workspace title bar", () => {
       expect(host.querySelector(".workspace-titlebar")).toBe(titlebar);
       expect(titlebar.querySelector(".workspace-brand")).toBe(brand);
       expect(titlebar.querySelector(".workspace-page-header, h1, h2")).toBeNull();
-      const container = ["Devices", "Skills"].includes(page) ? ".context-sidebar" : ".main-area";
-      expect(host.querySelector(container + " .workspace-page-title")?.textContent).toBe(page);
+      expect(host.querySelector(".context-sidebar .workspace-page-title")?.textContent).toBe(page);
       expect(host.querySelectorAll(".workspace-page-header")).toHaveLength(1);
       if (page === "Skills") expect(host.querySelector(".sidebar-head")?.contains(titleButton("Add skill"))).toBe(true);
       expect(host.querySelector(".rail-brand")).toBeNull();
@@ -1433,7 +1443,8 @@ describe("workspace title bar", () => {
     expect(host.querySelector(".bot-workspace > .bot-panel .tabs")?.contains(titleButton("收起派派详情"))).toBe(true);
     await closeDetails();
     await click(titleButton("任务"));
-    expect(host.querySelector(".workspace-titlebar,.session-tabs,.context-sidebar,.panel-anchor")).toBeNull();
+    expect(host.querySelector(".workspace-titlebar,.session-tabs,.panel-anchor")).toBeNull();
+    expect(host.querySelector(".context-sidebar.tasks-page")).not.toBeNull();
   });
   it("preserves the original topic, draft and sidebar while switching rail details", async () => {
     await render();
@@ -1670,40 +1681,32 @@ describe("workspace title bar", () => {
     expect([info.textContent, history.textContent]).toEqual(["信息", "话题"]);
     expect(info.getAttribute("aria-pressed")).toBe("true");
     expect(history.getAttribute("aria-pressed")).toBe("false");
-    const avatarRow = panel.querySelector(".member-avatar-field")!;
-    expect(avatarRow.querySelector(".avatar")?.getAttribute("data-avatar-id")).toBe("mascot:ella");
-    expect(avatarRow.querySelector(".avatar img")?.getAttribute("src")).toContain("flat-avatars/png-512/00-ella.png");
-    expect(avatarRow.querySelector(".avatar canvas")).toBeNull();
+    expect(panel.querySelector(".member-profile .avatar, .member-avatar-button")).toBeNull();
     expect(host.querySelector('.sidebar-member-row .avatar[data-variant="transparent"] img')).not.toBeNull();
-    expect(avatarRow.querySelector('.avatar[data-variant="circle"]')).not.toBeNull();
-    expect(avatarRow.querySelector(".avatar-size-54")).not.toBeNull();
-    const avatarButton = avatarRow.querySelector<HTMLButtonElement>('button[aria-label="更换头像"]')!;
-    expect(avatarButton.firstElementChild?.classList.contains("avatar")).toBe(true);
-    expect(avatarButton.classList.contains("secondary")).toBe(false);
-    expect(avatarRow.querySelector(".field input")).toBeNull();
-    await click(avatarButton);
+    await changeAvatar();
     expect(document.querySelector("dialog[open] iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
     expect(document.querySelector(".pai-avatar-modal :is(.tabs, .avatar-picker)")).toBeNull();
     await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
     expect(panel.querySelector(".member-profile-heading strong")?.textContent).toBe(secretary.name);
-    expect(panel.querySelector(".member-profile-text p")?.textContent).toBe(secretary.summary);
+    expect(panel.querySelector(".member-profile p")?.textContent).toBe(secretary.summary);
     expect(panel.querySelector(".memory-change")).toBeNull();
     expect(panel.querySelector("input,textarea")).toBeNull();
     expect(panel.textContent).not.toContain("基本信息");
     expect(panel.querySelector(".host-memory")).toBeNull(); // Preview has no reader.
-    expect(avatarRow.querySelector("select")).toBeNull();
+    expect(panel.querySelector(".member-profile select")).toBeNull();
     expect(panel.querySelector(".primary.full-width, button[type=submit]")).toBeNull();
     expect(panel.textContent).not.toContain("internal-only");
     const removable = [...panel.querySelectorAll<HTMLButtonElement>(".compact-row button")];
     expect(removable).toHaveLength(1);
-    expect(removable[0].textContent).toBe("移除");
+    expect(removable[0].textContent).toBe("");
+    expect(removable[0].getAttribute("aria-label")).toBe("移除技能 技术文档");
     await click(removable[0]);
     expect(JSON.parse(localStorage.getItem("skiff.preview.v2")!).bots.find((b: {kind: string}) => b.kind === "secretary").skill_ids).toEqual([]);
     expect([...panel.querySelectorAll("h3")].some(h=>h.textContent?.includes("项目"))).toBe(false);
     expect(panel.textContent).not.toContain("删除派派");
     await click(history);
     expect(history.getAttribute("aria-pressed")).toBe("true");
-    expect(panel.querySelector(".member-avatar-field, .avatar, input, textarea")).toBeNull();
+    expect(panel.querySelector(".member-profile, .avatar, input, textarea")).toBeNull();
   });
   it.each(["darwin", "win32"])("preserves %s window controls and a single chat toolbar at 125% zoom", async platform => {
     const windows = platform === "win32";
@@ -2190,14 +2193,14 @@ describe("member profile autosave and skill picker", () => {
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(add()).toBeNull();
     await act(async () => window.dispatchEvent(new Event("online")));
-    expect(add()?.textContent).toBe("添加");
+    expect(add()?.textContent).toBe("");
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => window.dispatchEvent(new Event("offline")));
     expect([...panel.querySelectorAll(".section-heading")].map(row => row.textContent)).toEqual(["技能离线","连接器离线"]);
     expect(panel.querySelector(".section-heading button")).toBeNull();
     online.mockReturnValue(true);
     await act(async () => window.dispatchEvent(new Event("online")));
-    expect(add()?.textContent).toBe("添加");
+    expect(add()?.textContent).toBe("");
   });
 
   it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
@@ -2207,8 +2210,8 @@ describe("member profile autosave and skill picker", () => {
     const panel = await info();
     const mutate = vi.spyOn(api, "mutate");
     expect(panel.querySelector(".section-empty")).toBeNull();
-    expect(panel.querySelector('[aria-label="添加技能"]')?.textContent).toBe("添加");
-    expect(panel.querySelector('[aria-label="添加连接器"]')?.textContent).toBe("添加");
+    expect(panel.querySelector('[aria-label="添加技能"]')?.textContent).toBe("");
+    expect(panel.querySelector('[aria-label="添加连接器"]')?.textContent).toBe("");
     await click(panel.querySelector<HTMLButtonElement>('[aria-label="添加技能"]')!);
     const picker = document.querySelector<HTMLDialogElement>("dialog.skill-picker-modal[open]")!;
     expect(picker.textContent).toContain("未找到匹配的技能");
@@ -2406,7 +2409,7 @@ describe("personal skill library and recommendations", () => {
     await render();
     await click(titleButton("技能"));
     expect(host.textContent).not.toContain("internal-only");
-    expect(host.querySelector(".library-list-empty")?.textContent).toContain("暂无技能");
+    expect(host.querySelector('.sidebar-scroll [data-scene="summit"]')?.textContent).toContain("暂无技能");
     expect(host.querySelector(".recommended-library h1")?.textContent).toBe("平台推荐技能");
     expect(host.querySelectorAll(".recommended-library .recommended-row")).toHaveLength(6);
     await typeText(host.querySelector<HTMLInputElement>(".recommended-library input[type=search]")!,"自动化");
@@ -2661,10 +2664,11 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   await click(member("开发派派"));
   await click(findSession("开发派派", "Dev recent"));
   const panel = await openDetails();
-  const change = panel.querySelector<HTMLButtonElement>(".member-avatar-button")!;
+  expect(panel.querySelector(".member-profile img")).toBeNull();
+  const change = member("开发派派");
   const before = change.querySelector("img")!.src;
   const write = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("save failed"));
-  await click(change);
+  await changeAvatar();
   const frame = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   const result = vi.spyOn(frame,"postMessage");
   const send = (data: object, source: Window = frame) => window.dispatchEvent(new MessageEvent("message",{data,source,origin:"null"}));
@@ -2680,7 +2684,7 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   expect(document.querySelector(".pai-avatar-modal")).toBeNull();
   expect(change.querySelector("img")!.src).toBe("data:image/png;base64,"+avatarPhoto.split(":").at(-1));
   expect((await api.load()).bots.find(bot=>bot.bot_id==="bot-orange")?.avatar).toBe(save.avatar);
-  await click(change);
+  await changeAvatar();
   const reopened = document.querySelector<HTMLIFrameElement>(".pai-avatar-modal iframe")!.contentWindow!;
   await act(async()=>{send({type:"error"},reopened);});
   expect(document.querySelector(".pai-avatar-modal [role=alert]")?.textContent).toContain("暂时无法拍照");
@@ -2704,7 +2708,7 @@ it("reports avatar save failures and successes without changing the Pai profile 
   const before = (await api.load()).bots.find(bot => bot.bot_id === botId)!.avatar;
   const failingSave = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("fixture backend detail"));
 
-  await click(panel.querySelector<HTMLButtonElement>(".member-avatar-button")!);
+  await changeAvatar();
   const picker = document.querySelector<HTMLDialogElement>("dialog.pai-avatar-modal")!;
   await confirmAvatarPhoto();
   expect(failingSave.mock.calls[0][0].type).toBe("bot.save");
@@ -2794,7 +2798,7 @@ describe("global notifications and async member deletion", () => {
       await act(async () => vi.advanceTimersByTimeAsync(3300));
       expect(status()).toBeNull();
       await click(bell());
-      expect(center().textContent).toContain("暂无待处理通知");
+      expect(center().querySelector('.river-empty h3')?.textContent).toBe("暂无待处理通知");
       await act(async()=>document.body.dispatchEvent(new MouseEvent("pointerdown",{bubbles:true})));
       expect(center()).toBeNull();
       await click(host.querySelector<HTMLButtonElement>('.rail button[aria-label="任务"]')!);
@@ -3044,14 +3048,14 @@ describe("device activity and directed messages", () => {
     let finish!: (result:{tasks:Workspace["tasks"]})=>void;
     vi.spyOn(api,"listWorkspaceTasks").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
     await render();await click(titleButton("任务"));
-    await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="已完成")!);
+    await filterTasks("done");
     const past=fixture.task_history!.pop()!;
     fixture.tasks.push({...past,status:"doing",closed_at:null});
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     await act(async()=>{window.dispatchEvent(new StorageEvent("storage",{key:"skiff.preview.v2"}));await vi.advanceTimersByTimeAsync(150);});
     await act(async()=>finish({tasks:[past]}));
     expect(host.querySelector(".structured-task")).toBeNull();
-    await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="未完成")!);
+    await filterTasks("active");
     expect(host.querySelector('[data-task-id="task-preview-history"]')?.getAttribute("data-status")).toBe("doing");
   });
 });
@@ -3375,7 +3379,7 @@ it("shows remote devices without duplicate detail headers or lost actions",async
   expect(host.querySelector(".node-title-row .toggle")).toBeNull();
   expect(host.querySelector(".node-add-agent")?.getAttribute("title")).toBe("管理智能体");
   await click(host.querySelector<HTMLButtonElement>(".node-more")!);
-  expect([...document.querySelectorAll(".node-menu button")].map(b=>b.textContent)).toEqual(["客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
+  expect([...document.querySelectorAll(".node-menu button")].map(b=>b.textContent)).toEqual(["暂停使用","客户端更新","发送文件","开启终端","远程桌面","修改设备名称","删除设备"]);
   const remove=document.querySelector<HTMLButtonElement>(".node-menu .device-delete")!;
   expect(remove.disabled).toBe(true);
   await click(remove);
@@ -3387,38 +3391,21 @@ it("shows remote devices without duplicate detail headers or lost actions",async
   expect(host.querySelector(".detail-view > header")).toBeNull();expect(host.querySelector('.detail-title-row button[aria-label="技能更多操作"]')).not.toBeNull();
 });
 
-it("syncs the local runner switch with IPC, prevents repeated toggles and shows localized transient notices",async()=>{
-  let running=true,configured=true;
-  const status=()=>({running,configured,node_id:"node-mac"});
-  let finishStop!:()=>void;
-  const stopRunner=vi.fn(()=>new Promise<ReturnType<typeof status>>(resolve=>{finishStop=()=>{running=false;configured=false;resolve(status());};}));
-  const startRunner=vi.fn(async()=>{running=true;configured=true;return status();});
-  bridge.desktop={isDesktop:true,hostname:"MacBook Pro",runnerStatus:async()=>status(),stopRunner,startRunner} as unknown as DesktopBridge;
+it("pauses and restores the local device without stopping its host",async()=>{
+  const stopRunner=vi.fn(),startRunner=vi.fn();
+  bridge.desktop={isDesktop:true,hostname:"MacBook Pro",runnerStatus:async()=>({running:true,configured:true,node_id:"node-mac"}),stopRunner,startRunner} as unknown as DesktopBridge;
   await render();await click(titleButton("设备"));
-  await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(b=>b.textContent?.includes("MacBook Pro"))!);
-  const toggle=()=>host.querySelector<HTMLButtonElement>('.node-title-row [role="switch"]')!;
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  await click(toggle());expect(toggle().disabled).toBe(true);await click(toggle());expect(stopRunner).toHaveBeenCalledOnce();
-  api.hosts!.snapshot!.nodes.find(n=>n.node_id==="node-mac")!.online=false;
-  await act(async()=>{finishStop();await vi.advanceTimersByTimeAsync(140);});
-  expect(toggle().disabled).toBe(false);expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(document.querySelector(".toast")?.textContent).toContain("本机设备已停止");
-  expect(host.querySelector(".node-menu")).toBeNull();
-  api.hosts!.snapshot!.nodes.find(n=>n.node_id==="node-mac")!.online=true;
-  await click(toggle());await act(async()=>{await vi.advanceTimersByTimeAsync(140);});
-  expect(startRunner).toHaveBeenCalledOnce();expect(toggle().getAttribute("aria-checked")).toBe("true");
-  expect(document.querySelector(".toast")?.textContent).toContain("本机设备已启用");
-  // The native state is authoritative; foreground restoration reconciles it.
-  running=false;configured=false;
-  vi.spyOn(document,"hidden","get").mockReturnValue(false);
-  await act(async()=>window.dispatchEvent(new Event("focus")));
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
-  startRunner.mockImplementationOnce(async()=>status());
-  await click(toggle());expect(toggle().getAttribute("aria-checked")).toBe("false");
-  expect(document.querySelector(".toast")?.textContent).toContain("本机设备尚未配置，无法启用");
-  await click([...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(b=>b.textContent?.includes("Linux Server"))!);
-  expect(host.querySelector(".node-title-row .toggle")).toBeNull();
-  expect(host.querySelector(".node-add-agent")).toBeNull();
+  const row=()=>[...host.querySelectorAll<HTMLButtonElement>(".device-node-card")].find(b=>b.textContent?.includes("MacBook Pro"))!;
+  await click(row());
+  for (const label of ["暂停使用","允许使用"]) {
+    expect(host.querySelector('.node-title-row [role=switch],.device-work')).toBeNull();
+    await click(host.querySelector<HTMLButtonElement>(".node-title-row .node-more")!);
+    await click([...document.querySelectorAll<HTMLButtonElement>(".node-menu button")].find(b=>b.textContent===label)!);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(140);});
+    expect(row().textContent?.includes("已暂停使用")).toBe(label==="暂停使用");
+    expect(host.querySelector(".device-runtime")?.textContent?.includes("已暂停使用")).toBe(label==="暂停使用");
+  }
+  expect(stopRunner).not.toHaveBeenCalled();expect(startRunner).not.toHaveBeenCalled();
 });
 
 it("routes desktop receive success and failure into the unified toast queue",async()=>{
@@ -4793,6 +4780,19 @@ describe("tasks and workspace configuration",()=>{
   function fixture(){
     const state=previewStage2("zh");localStorage.setItem("skiff.preview.v2",JSON.stringify(state));return state;
   }
+  it("keeps the task sidebar and starts with an unselected detail pane",async()=>{
+    fixture();await render(820);await openTasks();
+    const sidebar=host.querySelector(".app-shell > .context-sidebar.tasks-page")!;
+    expect(sidebar.querySelector("button[aria-label=新建任务]")?.textContent).toBe("");
+    expect(sidebar.querySelector(".primary, [aria-current=true]")).toBeNull();
+    expect(host.querySelector(".main-area > .river-empty h3")?.textContent).toBe("选择一个任务");
+    await click(card(list(),"task-preview-release").querySelector<HTMLButtonElement>(".structured-task-link")!);
+    expect(host.querySelector(".app-shell > .context-sidebar")).toBe(sidebar);
+    expect(host.querySelector(".main-area > .task-detail h2")?.textContent).toBe(card(list(),"task-preview-release").querySelector("strong")?.textContent);
+    expect(host.querySelector("dialog.drawer")).toBeNull();
+    await click(host.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
+    expect(host.querySelector(".main-area > .river-empty")).not.toBeNull();
+  });
   it("keeps mobile navigation under Me and refreshes task attention on reconnect",async()=>{
     let state:Workspace=fixture(), emit!:(event?:WorkspaceEvent)=>void;
     const sync=vi.fn(async()=>state);
@@ -4804,11 +4804,11 @@ describe("tasks and workspace configuration",()=>{
     expect(sync).not.toHaveBeenCalled();
     await openTasks();
     expect(button(tabs,"我的").getAttribute("aria-current")).toBe("page");
-    await click(button(list(),"待你处理"));
+    await filterTasks("needs-you");
     host.querySelector(".tasks-scroll")!.scrollTop=105;
     await click(card(list(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
     await click(host.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
-    expect(button(list(),"待你处理").getAttribute("aria-pressed")).toBe("true");
+    expect(taskFilter().value).toBe("needs-you");
     expect(host.querySelector(".tasks-scroll")!.scrollTop).toBe(105);
     await click(titleButton("返回我的"));
     expect(titleButton("任务").textContent).toContain("待你处理");
@@ -4817,7 +4817,7 @@ describe("tasks and workspace configuration",()=>{
     expect(sync).toHaveBeenCalledOnce();
     expect(titleButton("任务").textContent).toBe("任务");
     await openTasks();
-    expect(button(list(),"待你处理").getAttribute("aria-pressed")).toBe("true");
+    expect(taskFilter().value).toBe("needs-you");
   });
   it("isolates mobile navigation when accounts share a task ID",async()=>{
     let state:Workspace=fixture(),emit!:(event?:WorkspaceEvent)=>void;
@@ -4825,7 +4825,7 @@ describe("tasks and workspace configuration",()=>{
     await render(390);
     await click(button(host.querySelector(".mobile-nav")!,"我的"));
     await openTasks();
-    await click(button(list(),"待你处理"));
+    await filterTasks("needs-you");
     await typeText(list().querySelector("input")!,"T-002");
     await click(list().querySelector<HTMLButtonElement>(".structured-task-link")!);
     expect(host.querySelector(".task-detail")).not.toBeNull();
@@ -4834,7 +4834,7 @@ describe("tasks and workspace configuration",()=>{
     await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
     expect(host.querySelector(".task-detail")).toBeNull();
     expect(list().querySelector("input")?.value).toBe("");
-    expect(button(list(),"未完成").getAttribute("aria-pressed")).toBe("true");
+    expect(taskFilter().value).toBe("active");
     expect(list().textContent).toContain(other.title);
     await click(titleButton("返回我的"));
     expect(titleButton("任务").textContent).toBe("任务");
@@ -4849,12 +4849,12 @@ describe("tasks and workspace configuration",()=>{
     expect([...view.querySelectorAll(".task-group > .task-label")].map(el=>el.textContent))
       .toEqual(["待你处理3","进行中2","待办1","待规划2"]);
     expect(card(view,"personal").querySelector(".avatar")).toBeNull();
-    await click(button(view,"待你处理"));
+    await filterTasks("needs-you");
     const blocked=card(view,"task-preview-api");
     expect(blocked.textContent).toContain("受阻");
     await click(blocked.querySelector<HTMLButtonElement>(".structured-task-link")!);
     await click(host.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
-    expect(button(view,"待你处理").getAttribute("aria-pressed")).toBe("true");
+    expect(taskFilter().value).toBe("needs-you");
   });
   it.each([true,false])("river empties distinguish a closed-only list (%s), load failure and no matches",async closed=>{
     const state=fixture();
@@ -4867,11 +4867,12 @@ describe("tasks and workspace configuration",()=>{
     expect(view.querySelector(".river-empty")).toBeNull();
     expect(view.textContent).not.toContain("重试");
     await act(async()=>window.dispatchEvent(new Event("online")));
+    expect(host.querySelector(".main-area > .river-empty h3")?.textContent).toBe("未选择任务");
     expect(view.querySelector('[data-scene="summit"] h3')?.textContent).toBe(closed?"暂无未完成的任务":"暂无任务");
     await typeText(view.querySelector("input")!,"T-9999");
     expect(view.querySelector('[data-scene="drift"] h3')?.textContent).toBe("没有匹配的任务");
     await click(button(view,"清除搜索"));
-    await click(button(view,"待你处理"));
+    await filterTasks("needs-you");
     expect(view.querySelector('[data-scene="drift"] h3')?.textContent).toBe("没有符合条件的任务");
     await click(button(view,"清除筛选"));
     expect(view.querySelector('[data-scene="summit"]')).not.toBeNull();
@@ -4882,20 +4883,20 @@ describe("tasks and workspace configuration",()=>{
     await render();await openTasks();
     const view=host.querySelector(".workspace-tasks")!;
     expect(load).not.toHaveBeenCalled();
-    await click(button(view,"已完成"));
+    await filterTasks("done");
     const id="task-preview-history";
     expect(card(view,id).dataset.status).toBe("done");
     expect(card(view,id).closest("ul")?.getAttribute("aria-label")).toBe("已完成");
     await menu(view,id);
     await click(button(document,"重新打开"));
     expect(card(view,id)).toBeNull();
-    await click(button(view,"未完成"));
+    await filterTasks("active");
     expect(card(view,id).dataset.status).toBe("doing");
   });
   it("separates planned tasks and lets owners find, start, create and cancel them",async()=>{
     fixture(); await render(); await openTasks();
     const view=host.querySelector(".workspace-tasks")!;
-    await click(button(view,"待规划"));
+    await filterTasks("planned");
     expect(view.querySelectorAll("[data-task-id]")).toHaveLength(2);
     const search=view.querySelector<HTMLInputElement>("input[type=search]")!;
     await typeText(search,"t-006");
@@ -4903,10 +4904,10 @@ describe("tasks and workspace configuration",()=>{
     expect(card(view,"task-preview-plan").textContent).toContain("T-006");
     await menu(view,"task-preview-plan");await click(button(document,"开始执行"));
     expect(card(view,"task-preview-plan")).toBeNull();
-    await click(button(view,"进行中"));
+    await filterTasks("doing");
     expect(card(view,"task-preview-plan").dataset.status).toBe("doing");
-    await typeText(search,""); await click(button(view,"未完成"));
-    await click(button(host,"新建任务"));
+    await typeText(search,""); await filterTasks("active");
+    await click(titleButton("新建任务"));
     await typeText(modal().querySelector("input")!,"整理变更记录");
     await click(button(modal(),"创建"));
     const created=list().querySelector<HTMLElement>('[data-task-code="T-011"]')!;
@@ -4914,7 +4915,7 @@ describe("tasks and workspace configuration",()=>{
     await menu(list(),created.dataset.taskId!);
     await click(button(document,"取消任务"));
     await click(button(modal(),"取消任务"));
-    await click(button(view,"已取消"));
+    await filterTasks("canceled");
     expect(card(list(),created.dataset.taskId!).dataset.status).toBe("canceled");
   });
   it("keeps one timeline row per activity, in stable order, with links only on sourced rows",async()=>{
@@ -4963,15 +4964,15 @@ describe("tasks and workspace configuration",()=>{
     await click(document.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
     await menu(list(),"task-preview-docs");await click(button(document,"标记完成"));
     expect(card(list(),"task-preview-docs")).toBeNull();
-    await click(button(list(),"已完成"));
+    await filterTasks("done");
     expect(card(list(),"task-preview-docs").dataset.status).toBe("done");
-    await click(button(list(),"未完成"));await menu(list(),"task-preview-release");await click(button(document,"取消任务"));
+    await filterTasks("active");await menu(list(),"task-preview-release");await click(button(document,"取消任务"));
     expect(modal().textContent).toContain("不会停止");
     await click(button(modal(),"取消任务"));
     expect((await api.load()).workers.find(w=>w.worker_id==="worker-stage2")?.status).toBe("running");
-    await click(button(list(),"已取消"));expect(card(list(),"task-preview-release").dataset.status).toBe("canceled");
+    await filterTasks("canceled");expect(card(list(),"task-preview-release").dataset.status).toBe("canceled");
     expect(card(list(),"task-preview-release").textContent).not.toContain("执行中");
-    await click(button(list(),"未完成"));await click(card(list(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
+    await filterTasks("active");await click(card(list(),"task-preview-config").querySelector<HTMLButtonElement>(".structured-task-link")!);
     await click(document.querySelector<HTMLButtonElement>(".task-timeline button")!);
     expect(selected()).toBe("session-workspace-stage2");
     expect(host.querySelector(".workspace-action-card")?.textContent).toContain("涉及的派派：研究员、负责人");
@@ -4988,17 +4989,17 @@ describe("tasks and workspace configuration",()=>{
     expect(button(document,"重新打开")).toBeUndefined();
     for(const label of ["标记完成","编辑标题/摘要","取消任务"])expect(button(document,label)).toBeTruthy();
     await click(card(view,"task-preview-config").querySelector<HTMLButtonElement>(".task-more")!);
-    await click(button(view,"已完成"));
+    await filterTasks("done");
     expect(card(view,done.id).dataset.status).toBe("done");
     await menu(view,done.id);expect(button(document,"重新打开")).toBeTruthy();
     expect(button(document,"取消任务")).toBeUndefined();
     await click(button(document,"重新打开"));
     expect(reopen).toHaveBeenCalledWith({type:"task.reopen",task_id:done.id,expected_version:done.version});
-    await click(button(list(),"未完成"));
+    await filterTasks("active");
     expect(card(view,done.id).dataset.status).toBe("doing");
     expect(card(view,done.id).textContent).not.toContain(done.summary);
     expect(view.querySelectorAll(`[data-task-id="${done.id}"]`)).toHaveLength(1);
-    await click(button(list(),"已取消"));
+    await filterTasks("canceled");
     expect(card(list(),canceled.id).dataset.status).toBe("canceled");
     // Simulate a delayed rejection. No optimistic status change, and the
     // original task remains available for retry.
@@ -5019,7 +5020,7 @@ describe("tasks and workspace configuration",()=>{
     expect(card(list(),canceled.id).textContent).not.toContain(canceled.summary);
     await menu(list(),canceled.id);await click(button(document,"重新打开"));
     expect(reopen.mock.calls.filter(([a])=>a.type==="task.reopen")).toHaveLength(3);
-    await click(button(list(),"未完成"));expect(card(list(),canceled.id).dataset.status).toBe("doing");
+    await filterTasks("active");expect(card(list(),canceled.id).dataset.status).toBe("doing");
     expect(card(list(),canceled.id).textContent).not.toContain(canceled.summary);
     expect(card(list(),canceled.id).textContent).not.toContain("执行中");
     expect(list().querySelectorAll(`[data-task-id="${canceled.id}"]`)).toHaveLength(1);
@@ -5067,7 +5068,7 @@ describe("tasks and workspace configuration",()=>{
     bridge.apiOverride={...api,load:async()=>state,sync:async()=>state,listWorkspaceTasks,subscribe:async(_uid,_signal,callback)=>{emit=callback;}};
     await render();await openTasks();
     const view=list();
-    await click(button(view,"已完成"));
+    await filterTasks("done");
     expect(card(view,past.id).textContent).toContain(past.title);
     past={...past,title:"历史任务进展已更新"};
     await act(async()=>{emit({event_id:"past",type:"task.updated",user_id:state.account!.user_id,resource_type:"task",resource_id:past.id,occurred_at:new Date().toISOString(),payload:{}});await vi.advanceTimersByTimeAsync(150);});

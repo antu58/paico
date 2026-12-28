@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -250,8 +251,10 @@ internal fun TaskCard(
     task: Task,
     surfaceColor: Color,
     openSource: (String, String) -> Unit,
-    detail: Boolean = false
+    open: (() -> Unit)? = null
 ) {
+    val detail = open == null
+    val compact = !detail && LocalWide.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var dialog by remember(task.id) { mutableStateOf<String?>(null) }
@@ -310,23 +313,23 @@ internal fun TaskCard(
                         modifier = Modifier.testTag("task-start-${task.id}")) { Text(model.t("开始执行", "Start task")) }
                 } else {
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("structured-task-link-${task.id}")
-                        .clickable(role = Role.Button) { model.taskDetail = task }.padding(2.dp),
+                        .clickable(role = Role.Button) { open?.invoke() }.padding(2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.padding(top = 3.dp)) { TaskStatusGlyph(task.status) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(task.title, style = MaterialTheme.typography.titleSmall, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(task.title, style = MaterialTheme.typography.titleSmall, fontSize = if (compact) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TaskCode(task.code)
-                                model.workspace.bots.find { it.id == task.bot_id }?.let {
-                                    Avatar(model, it, size = 14.dp)
+                                if (!compact || (reviews.isEmpty() && task.status != "blocked")) {
+                                    model.workspace.bots.find { it.id == task.bot_id }?.let { Avatar(model, it, size = 14.dp) }
+                                    Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                                 }
-                                Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                                 if (reviews.isNotEmpty()) Text(model.t("${reviews.size} 项待确认", "${reviews.size} to review"),
                                     style = MaterialTheme.typography.labelSmall, color = linear.warning)
                                 if (task.status == "blocked") Text(taskStatusLabel(model, task.status),
                                     style = MaterialTheme.typography.labelSmall, color = linear.danger)
-                                Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+                                if (!compact) Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                             }
                         }
                     }
@@ -565,8 +568,27 @@ internal fun NewPlanDialog(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun AllTasksScreen(model: AppModel) {
-    ReportDetailVisibility(false)
+internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, close: () -> Unit) {
+    val live = model.workspace.tasks.find { it.id == initial.id && (it.version ?: 0) >= (initial.version ?: 0) }
+    if (showHeader) BackHandler { close() }
+    var wasLive by remember(initial) { mutableStateOf(live != null) }
+    LaunchedEffect(initial, live) {
+        if (wasLive && live == null || !initial.active && live != null) close()
+        if (live != null) wasLive = true
+    }
+    Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("task-detail")) {
+        if (showHeader) PageTopBar(model, initial.code, back = close)
+        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
+            contentPadding = PaddingValues(12.dp)) {
+            item { TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation) }
+        }
+    }
+}
+
+@Composable
+internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
+    var selected by remember(model.workspaceAccount) { mutableStateOf<Task?>(null) }
+    val close = { selected = null }
     var creating by remember { mutableStateOf(false) }
     if (creating) NewPlanDialog(model) { creating = false }
     var filter by rememberSaveable { mutableStateOf(TaskFilter.Open) }
@@ -596,12 +618,9 @@ internal fun AllTasksScreen(model: AppModel) {
     val rows = (remote ?: open).filter {
         filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
     }
-    Column(Modifier.fillMaxSize().background(linear.canvas)) {
-        PageTopBar(model, pageTitle(model, Page.Tasks), back = if (LocalWide.current) null else ({ model.page = Page.Me })) {
-            LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }
-        }
-        Column(Modifier.widthIn(max = 750.dp).fillMaxWidth().align(Alignment.CenterHorizontally).weight(1f).imePadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Split(model, wide, selected != null, close, list = {
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = if (wide) 10.dp else 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             LinearInput(query, { query = it }, modifier = Modifier.fillMaxWidth().testTag("tasks-query"), singleLine = true,
                 placeholder = { Text(model.t("搜索编号或标题", "Search code or title")) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -636,8 +655,7 @@ internal fun AllTasksScreen(model: AppModel) {
                 rows.isEmpty() && status == "all" -> RiverEmpty(model, River.Summit,
                     if (remote.isNullOrEmpty()) model.t("暂无任务", "No tasks yet")
                     else model.t("暂无未完成的任务", "No open tasks"),
-                    Modifier.weight(1f).testTag("tasks-empty"),
-                    model.t("点右上角的 ＋ 新建任务", "Tap + to create a task"))
+                    Modifier.weight(1f).testTag("tasks-empty"))
                 rows.isEmpty() -> RiverEmpty(model, River.Drift,
                     if (query.isNotBlank()) model.t("没有找到相关任务", "No tasks found")
                     else model.t("没有符合条件的任务", "No matching tasks"), Modifier.weight(1f)) {
@@ -666,12 +684,22 @@ internal fun AllTasksScreen(model: AppModel) {
                             }
                         }
                         items(grouped, key = { it.id }) { task ->
-                            TaskCard(model, task, Color.Transparent, model::openSourceConversation)
-                            if (task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 25.dp), color = linear.border)
+                            TaskCard(model, task, if (selected?.id == task.id) linear.workspaceSelection else Color.Transparent,
+                                model::openSourceConversation) { focus.clearFocus(); selected = task }
+                            if (!wide && task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 25.dp), color = linear.border)
                         }
                     }
                 }
             }
         }
-    }
+    }, detail = {
+        selected?.let { task -> key(task.id) { TaskDetail(model, task, wide, close) } }
+    }, detailTitle = selected?.code.orEmpty(), page = Page.Tasks, actions = {
+        if (wide || selected == null) {
+            LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }
+        }
+    }, emptyDetail = {
+        RiverEmpty(model, River.Lookout, if (rows.isEmpty()) model.t("未选择任务", "No task selected")
+            else model.t("选择一个任务", "Select a task"))
+    })
 }

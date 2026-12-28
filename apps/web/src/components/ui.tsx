@@ -1,9 +1,10 @@
 import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
-import { memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
-import { ChevronDown, Copy } from "lucide-react";
+import { Children, isValidElement, memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
+import { ChevronDown, Copy, Maximize2 } from "lucide-react";
 import type { Root, Element } from "hast";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
+import { Modal } from "./overlays";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
 import type { Bot } from "../api/models";
@@ -180,23 +181,14 @@ type MarkdownProps = {
 };
 
 const MarkdownPart = memo(function MarkdownPart({content,readOnly,lang="zh",streaming,cache}:MarkdownProps) {
-  return (
-      <ReactMarkdown
-        rehypePlugins={streaming ? [streamCursor] : []}
-        remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]}
-        components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
-          pre: ({ children }) => <CopyBlock lang={lang}>{children}</CopyBlock>,
-          ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
-        }}
-      >
-        {content}
-      </ReactMarkdown>
-  );
+  const components = useMemo<Components>(()=>({
+    a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+    pre: ({children}) => <CopyBlock lang={lang}>{children}</CopyBlock>,
+    table: ({children}) => <MarkdownTable lang={lang}>{children}</MarkdownTable>,
+    ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
+  }),[lang,readOnly]);
+  return <ReactMarkdown rehypePlugins={streaming ? [streamCursor] : []}
+    remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]} components={components}>{content}</ReactMarkdown>;
 });
 
 export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false, cache }: MarkdownProps) {
@@ -218,6 +210,62 @@ export const Markdown = memo(function Markdown({ content, readOnly = false, lang
     </div>
   );
 });
+function elements(children:ReactNode) {
+  return Children.toArray(children).filter(isValidElement<{children:ReactNode;alt?:string}>);
+}
+
+function cellText(children:ReactNode):string {
+  return Children.map(children, child=>isValidElement<{children:ReactNode;alt?:string}>(child)
+    ? child.props.alt ?? cellText(child.props.children) : child)?.join("") ?? "";
+}
+
+function TableViewport({children,label}:{children:ReactNode;label:string}) {
+  const viewport=useRef<HTMLDivElement>(null);
+  const [more,setMore]=useState(false);
+  useEffect(()=>{
+    const view=viewport.current!;
+    const update=()=>setMore(view.scrollWidth-view.clientWidth-view.scrollLeft>1);
+    const observer=new ResizeObserver(update);
+    observer.observe(view);
+    observer.observe(view.firstElementChild!);
+    view.addEventListener("scroll",update);
+    return ()=>{observer.disconnect();view.removeEventListener("scroll",update);};
+  },[]);
+  return <div className="table-frame" data-more={more||undefined}>
+    <div ref={viewport} className="table-viewport" role="region" aria-label={label} tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  </div>;
+}
+
+function MarkdownTable({children,lang}:{children:ReactNode;lang:"zh"|"en"}) {
+  const zh=lang==="zh";
+  const copy=useCopyText(lang);
+  const [expanded,setExpanded]=useState(false);
+  const [full,setFull]=useState(false);
+  const [head,body]=elements(children);
+  const rows=elements(body?.props.children);
+  const label=zh?"表格":"Table";
+  const copyTable=()=>copy([...elements(head.props.children),...rows].map(row=>
+    elements(row.props.children).map(cell=>cellText(cell.props.children).replace(/[\t\r\n]+/g," ")).join("\t")
+  ).join("\n"));
+  const copyButton=<IconButton label={zh?"复制表格":"Copy table"} onClick={copyTable}><Copy size={15}/></IconButton>;
+  return <div className="markdown-table">
+    <div className="table-tools">
+      {copyButton}
+      <IconButton label={zh?"全屏查看表格":"View table full screen"} onClick={()=>setFull(true)}><Maximize2 size={15}/></IconButton>
+    </div>
+    <TableViewport label={label}>{head}<tbody>{expanded ? rows : rows.slice(0,10)}</tbody></TableViewport>
+    {rows.length>10 && <button type="button" className="table-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded ? (zh?"收起":"Collapse") : (zh?"展开全部 "+rows.length+" 行":"Show all "+rows.length+" rows")}
+      <ChevronDown size={14}/>
+    </button>}
+    {full && <Modal className="table-modal" title={label} close={()=>setFull(false)} closeLabel={zh?"关闭":"Close"} back={copyButton}>
+      <div className="markdown"><TableViewport label={label}>{children}</TableViewport></div>
+    </Modal>}
+  </div>;
+}
+
 function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" }) {
   const ref = useRef<HTMLPreElement>(null);
   const copy = useCopyText(lang);

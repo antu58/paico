@@ -34,16 +34,20 @@ class PaiInformationUiTest {
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }
         for (id in listOf("add-member-skills", "add-connector")) {
-            tag(id).assertTextEquals("＋ 添加").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            tag(id).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
+        tag("member-avatar").assertDoesNotExist()
+        tag("member-more").performClick()
+        tag("member-avatar").assertTextEquals("更换头像")
+        androidx.test.espresso.Espresso.pressBack()
         captureUxScreenshot("682-empty")
         compose.runOnIdle {
             state.changeLanguage(Language.en)
             state.changeAppearance(Appearance.dark)
         }
         compose.waitForIdle()
-        tag("add-member-skills").assertTextEquals("＋ Add")
-        tag("add-connector").assertTextEquals("＋ Add")
+        tag("add-member-skills").assertContentDescriptionEquals("Add skills")
+        tag("add-connector").assertContentDescriptionEquals("Add connector")
         captureUxScreenshot("bindings-en-dark")
         compose.runOnIdle {
             state.changeLanguage(Language.zh)
@@ -66,9 +70,13 @@ class PaiInformationUiTest {
         tag("mount-skill-skill-1").performClick()
         compose.onNodeWithText("保存").performClick()
         compose.waitUntil(5_000) { !state.busy && "skill-1" in state.workspace.bots.single { it.id == "bot-2" }.skills }
-        tag("unmount-skill-skill-1").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("member-skill-picker").fetchSemanticsNodes().isEmpty() }
+        val remove = tag("unmount-skill-skill-1").performScrollTo().assertIsDisplayed()
+        remove.assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        captureUxScreenshot("info-mounted")
+        remove.performClick()
         compose.waitUntil(5_000) { !state.busy && state.workspace.bots.single { it.id == "bot-2" }.skills.isEmpty() }
-        tag("add-member-skills").assertTextEquals("＋ 添加")
+        tag("add-member-skills").assertContentDescriptionEquals("添加技能")
     }
 
 }

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useTopics } from "../api/topics";
 import { PaiStatus } from "./PaiPresence";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
-import { SkillsEmptyIllustration } from "./SkillsEmptyIllustration";
+import { RiverEmpty } from "./RiverEmpty";
 import { SessionChannel } from "./SessionChannel";
 import { memberDisplayName } from "../api/memberNames";
 import {
@@ -124,7 +124,7 @@ export function WorkspaceSidebar({
   openMain,
   setCreation,
   closeList,
-  mergedHeader=false,
+  mobile,
   toggleList,
   retryRunner,
   retryingRunner=false,
@@ -135,7 +135,7 @@ export function WorkspaceSidebar({
   page: Page;
   lang: "zh" | "en";
   sidebarTitle: string;
-  openSearch?: ()=>void;
+  openSearch: ()=>void;
   sidebar: Session[];
   session?: Session;
   currentSkill?: Skill;
@@ -147,11 +147,12 @@ export function WorkspaceSidebar({
   openMain: (bot: Bot) => void;
   setCreation: (type: Creation) => void;
   closeList: () => void;
-  mergedHeader?:boolean;
+  mobile: boolean;
   toggleList?:ReactNode;
   retryRunner?:()=>void;
   retryingRunner?:boolean;
 }) {
+  const mergedHeader = mobile && page === "nodes";
   const devices = useDeviceDisplay(page === "nodes");
   const connection = useDeviceConnection(state.offline,page === "nodes");
   const skills = state.skills.filter(s=>s.builtin!==true);
@@ -232,7 +233,7 @@ export function WorkspaceSidebar({
           </div>
           <h2 className={page!=="bots"?"workspace-page-title":undefined}>{sidebarTitle}</h2>
         </div>
-        {page==="bots" && openSearch && <IconButton className="sidebar-search"
+        {page==="bots" && mobile && <IconButton className="sidebar-search"
           label={lang==="zh"?"全局搜索":"Global search"} onClick={openSearch}><Search size={19}/></IconButton>}
         {add && (
           <IconButton
@@ -256,13 +257,14 @@ export function WorkspaceSidebar({
       <div className="sidebar-scroll">
         {page === "bots" && (
           <>
+            {!state.bots.length && !state.loading && !state.offline && <RiverEmpty scene={mobile?"call":"drift"} title={lang==="zh"?"暂无派派":"No Pais"}/>}
             {state.bots.filter(b=>b.kind==="secretary").map(renderBot)}
             {state.bots.filter(b=>b.kind!=="secretary").map(renderBot)}
           </>
         )}
         {page === "skills" && (
           <>
-            {!skills.length&&<SkillsEmptyIllustration lang={lang}/>}
+            {!skills.length && !state.loading && !state.offline && <RiverEmpty scene="summit" title={lang==="zh"?"暂无技能":"No skills"}/>}
             {skills.map((s) => (
               <ListRow
                 key={s.skill_id}
@@ -284,7 +286,7 @@ export function WorkspaceSidebar({
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
               const device = devices?.nodes.find(d => d.node_id === n.node_id);
-              const status = connection ? undefined : !device ? "checking" : n.accepting_work===false ? "paused" : !device.online ? "offline" : active ? "running" : "standby";
+              const status = connection ? undefined : !device ? "checking" : n.accepting_work===false || device.worker_enabled===false ? "paused" : !device.online ? "offline" : active ? "running" : "standby";
               return <ManagedNodeActions key={n.node_id} node={n} lang={lang} mutate={mutate} quick protectedNode={active || (n.local && n.online)}>
                 {menu=><div className={"device-row"+(currentNode?.node_id===n.node_id?" selected":"")} data-status={status}>
                   <button type="button" className={"list-row device-node-card "+(currentNode?.node_id===n.node_id?"selected":"")} onClick={()=>select("nodes",n.node_id)}>
@@ -296,7 +298,7 @@ export function WorkspaceSidebar({
                       </span>
                       {!connection && <span className="device-status">
                         {status !== "checking" && <span className="status-dot"/>}
-                        {status === "paused" ? (lang==="zh"?"已暂停":"Paused") : status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
+                        {status === "paused" ? (lang==="zh"?"已暂停使用":"Paused") : status === "running" ? (lang==="zh"?"正在执行":"Running") : deviceAvailability(device,lang)}
                       </span>}
                     </span>
                   </button>
@@ -304,7 +306,7 @@ export function WorkspaceSidebar({
                 </div>}
               </ManagedNodeActions>;
             })}
-            {mergedHeader && !nodes.length && <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>}
+            {!nodes.length && <EmptyDevices lang={lang} loading={state.loading} offline={state.offline} sidebar={!mergedHeader}/>}
             {!connection && api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
           </Suspense>
         )}

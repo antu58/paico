@@ -379,7 +379,7 @@ class GlobalSearchUiTest {
                 compose.waitUntil(10_000) { compose.activity.display?.rotation == angle }
                 automation.waitForIdle(500, 5_000)
                 tag("task-detail").assertIsDisplayed()
-                assertEquals("T-007", m.taskDetail?.code)
+                compose.onNodeWithText("T-007").assertIsDisplayed()
                 captureUxScreenshot("task-rotation-$angle")
             }
             compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -426,7 +426,7 @@ class GlobalSearchUiTest {
                     if (completed) listOf(json("id" to "done", "status" to "done")) else emptyList())
                 val result = preview.request(path, method, body)
                 if (path.substringBefore('?') == "/api/v1/workspace") {
-                    listOf("bots", "nodes", "sessions", "tasks", "connectors").forEach {
+                    listOf("bots", "nodes", "sessions", "tasks", "connectors", "skills").forEach {
                         result.asJsonObject.add(it, com.google.gson.JsonArray())
                     }
                 }
@@ -446,6 +446,9 @@ class GlobalSearchUiTest {
                     tag("me-entry-Tasks").performClick()
                 } else compose.runOnIdle { m.page = page }
                 awaitTag("river-$scene")
+                if (page == Page.Tasks && !isPhone()) {
+                    compose.onNodeWithText(if (language == Language.en) "No task selected" else "未选择任务").assertIsDisplayed()
+                }
                 val panel = when (page) {
                     Page.Bots -> "member-list-empty"
                     Page.Nodes -> "node-list-empty"
@@ -460,8 +463,20 @@ class GlobalSearchUiTest {
             }
             compose.onNodeWithText(if (language == Language.en) "No tasks yet" else "暂无任务").assertIsDisplayed()
             tag("tasks-query").performTextReplacement("xyz")
+            awaitTag("river-Drift")
             tag("tasks-clear").performClick()
             awaitTag("tasks-empty")
+            if (isPhone()) androidx.test.espresso.Espresso.pressBack()
+            compose.runOnIdle { m.page = Page.Skills }
+            awaitTag("resource-empty-skill")
+            tag("river-Summit").assertIsDisplayed()
+            captureUxScreenshot("river-skills-$theme")
+            if (isPhone()) {
+                androidx.test.espresso.Espresso.pressBack()
+                tag("nav-Notifications").performClick()
+                awaitTag("river-Drift")
+                captureUxScreenshot("river-notifications-$theme")
+            }
         }
         completed = true
         compose.runOnIdle { m.page = Page.Nodes }

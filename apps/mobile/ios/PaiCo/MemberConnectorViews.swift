@@ -179,16 +179,7 @@ struct MemberConnectorSection: View {
                     .accessibilityIdentifier("skiff-connector-create-" + kind.rawValue)
             }
         } label: {
-            if inline { MemberAddLabel() } else {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(SkiffTheme.muted)
-                    .frame(width: 24, height: 24)
-                    .background(SkiffTheme.card, in: Circle())
-                    .overlay { Circle().strokeBorder(SkiffTheme.line, lineWidth: 1) }
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
+            SectionAddIcon()
         }
         .accessibilityLabel(p.text("添加连接器", "Add connector"))
         .accessibilityIdentifier("skiff-add-connector")

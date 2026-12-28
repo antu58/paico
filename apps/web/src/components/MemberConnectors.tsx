@@ -226,7 +226,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
       const channel = id as ConnectorKind;
       return {label: channel === "webhook" ? t("自定义 Webhook", "Custom Webhook") : connectorName(channel, lang),
         icon: <Icon size={16}/>, action: () => show({kind: "create", channel})};
-    })}><Plus size={16}/>{(phone || !rows.length) && t("添加","Add")}</ConnectorMenu>;
+    })}><Plus size={16}/></ConnectorMenu>;
   const section = <Section title={t("连接器", "Connectors")} action={rows.length ? add :
     status ? <span className="muted">{status}</span> : error || add}>
     {!!rows.length && <div className="member-connectors">{rows.map(c => {

@@ -71,7 +71,7 @@ async function audit(page, width, lang, theme, scene) {
     await shot("pai",panelBounds);
     await check("pai.tabs",panel.locator(".tabs button"));
     await check("pai.back",back);
-    await check("pai.avatar",panel.locator(".member-avatar-button"));
+    assert.equal(await panel.locator(".member-profile .avatar").count(), 0);
     await check("pai.more",panel.locator(".member-profile-heading button"));
     await panel.locator(".member-profile-heading button").tap();
     await check("pai.menu",loc(".agent-menu button"));
@@ -174,11 +174,11 @@ async function audit(page, width, lang, theme, scene) {
     await loc(".search-toolbar button").last().tap();
   }
   if (scene==="all" || scene==="tasks") {
-    const bounds = ".tasks-top,.tasks-scroll,.structured-tasks,.task-filters";
+    const bounds = ".tasks-top,.tasks-scroll,.workspace-tasks,.task-filters";
     await openTasks(page,lang,"tap");
     await loc(".workspace-tasks .structured-task").first().waitFor();
     await shot("tasks",bounds);
-    await check("tasks.filter",loc(".workspace-tasks .task-filter-menu, .workspace-tasks .task-filters button:visible"));
+    await check("tasks.filter",loc(".workspace-tasks .task-filter-menu select, .workspace-tasks .task-schedules"));
     await check("tasks.new",loc(".tasks-top button"));
     await check("tasks.more",loc(".workspace-tasks .task-more"));
     await check("tasks.detail",loc(".workspace-tasks .structured-task-link"));

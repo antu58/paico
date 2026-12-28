@@ -321,34 +321,39 @@ struct WorkspaceList: View {
     @ViewBuilder private var listContent: some View {
         if area == .skills && w.skills.isEmpty {
             if select != nil {
-                SkiffEmptyState(title: p.text("暂无技能", "No skills"), symbol: "sparkles")
+                RiverEmptyState(scene: .summit, title: p.text("暂无技能", "No skills"))
             } else if state.recommendedSkillsLoaded && state.recommendedSkills.isEmpty {
-                SkiffEmptyState(title: p.text("暂无技能", "No skills"),
-                                subtitle: p.text("暂无推荐技能", "No recommendations"),
-                                symbol: "sparkles")
+                RiverEmptyState(scene: .summit, title: p.text("暂无技能", "No skills"),
+                                subtitle: p.text("暂无推荐技能", "No recommendations"))
                     .recoveringRead(id: area) { await state.loadRecommendedSkills() }
             } else {
                 VStack(spacing: 0) {
-                    LibraryEmptyState(title: p.text("暂无技能", "No skills"), symbol: "sparkles")
-                        .padding(.vertical, 24)
-                        .frame(maxWidth: .infinity)
+                    RiverEmptyState(scene: .summit, title: p.text("暂无技能", "No skills"))
+                        .frame(height: 220)
                     SkiffHairlineDivider()
                     RecommendedSkillsHome(query: search)
                 }
             }
-        } else if area == .nodes && !embeddedSidebar && w.listedDevices.isEmpty {
-            PhysicalDevicesEmptyState(footer: deviceFooter)
+        } else if area == .nodes && w.listedDevices.isEmpty {
+            if embeddedSidebar {
+                if state.preview || state.hosts?.baseline != nil {
+                    RiverEmptyState(scene: .drift, title: p.text("尚未接入设备", "No connected devices"), footer: deviceFooter)
+                }
+            } else {
+                PhysicalDevicesEmptyState(footer: deviceFooter)
+            }
         } else if area == .bots && state.isHydratingWorkspace {
             chatSkeleton
-        } else if area == .bots, w.bots.isEmpty {
-            if embeddedSidebar { Color.clear } else { PaiEmptyView() }
         } else if area == .bots && w.orderedMembers.isEmpty {
-            if embeddedSidebar { Color.clear }
-            else { RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet")) }
+            if embeddedSidebar {
+                RiverEmptyState(scene: .drift, title: p.text("暂无派派", "No Pais"))
+            } else if w.bots.isEmpty {
+                PaiEmptyView()
+            } else {
+                RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
+            }
         } else if !search.isEmpty && !hasSearchResults {
-            SkiffEmptyState(title: p.text("未找到匹配内容", "No matching results"),
-                            subtitle: search,
-                            symbol: "magnifyingglass")
+            RiverEmptyState(scene: .drift, title: p.text("未找到匹配内容", "No matching results"), subtitle: search)
         } else {
             let rows = ScrollView {
                 LazyVStack(alignment: .leading, spacing: area == .bots ? 12 : area == .nodes && !embeddedSidebar ? 10 : 2) {
@@ -513,37 +518,6 @@ struct WorkspaceList: View {
 
 }
 
-struct LibraryEmptyState: View {
-    let title: String
-    let symbol: String
-    var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(SkiffTheme.sidebar)
-                    .frame(width: 68, height: 68)
-                    .rotationEffect(.degrees(-8))
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(SkiffTheme.canvas)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(SkiffTheme.line, lineWidth: 1)
-                    }
-                    .frame(width: 58, height: 58)
-                    .rotationEffect(.degrees(6))
-                Image(systemName: symbol)
-                    .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(SkiffTheme.muted)
-            }
-            .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-        }
-        .multilineTextAlignment(.center)
-    }
-}
-
 struct TaskStatusIcon: View {
     let status: String
     var body: some View {
@@ -678,6 +652,7 @@ struct TaskDetail: View {
     @Environment(\.dismiss) private var dismiss
     let initial: WorkspaceTask
     var source: String? = nil
+    var close: (() -> Void)?
     private var task: WorkspaceTask {
         guard let current = state.workspace.tasks.first(where: { $0.id == initial.id }),
               (current.version ?? 0) >= (initial.version ?? 0) else { return initial }
@@ -692,7 +667,9 @@ struct TaskDetail: View {
         .navigationTitle(task.code)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: state.workspace.tasks.contains { $0.id == initial.id }) { _, active in
-            if initial.isActive != active { dismiss() }
+            if initial.isActive != active {
+                if let close { close() } else { dismiss() }
+            }
         }
     }
 }
@@ -883,6 +860,7 @@ struct TaskCardView: View {
     @EnvironmentObject private var p: Preferences
     let task: WorkspaceTask
     var open: (() -> Void)?
+    var compact = false
     private var detail: Bool { open == nil }
     var source: String? = nil
 
@@ -914,10 +892,12 @@ struct TaskCardView: View {
     private var meta: some View {
         HStack(spacing: 6) {
             if !detail { code(task.code) }
-            if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
-                MemberAvatar(bot: bot, size: 14)
+            if !compact || (task.reviews.isEmpty && task.status != "blocked") {
+                if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
+                    MemberAvatar(bot: bot, size: 14)
+                }
+                Text(memberName).lineLimit(1)
             }
-            Text(memberName).lineLimit(1)
             if !detail && !task.reviews.isEmpty {
                 Text(p.text("\(task.reviews.count) 项待确认", "\(task.reviews.count) to review")).foregroundStyle(SkiffTheme.amber).fixedSize()
             }
@@ -925,7 +905,7 @@ struct TaskCardView: View {
                 Text(p.taskStatus(task.status)).foregroundStyle(SkiffTheme.statusAttention).fixedSize()
             }
             Spacer(minLength: 0)
-            Text(shortTaskTime(task.updated_at, p)).fixedSize()
+            if !compact { Text(shortTaskTime(task.updated_at, p)).fixedSize() }
         }.font(.caption).foregroundStyle(SkiffTheme.muted)
     }
 
@@ -1187,6 +1167,7 @@ struct TaskListView: View {
     @EnvironmentObject private var p: Preferences
     @State private var creating = false
     @Binding var list: TaskListState
+    var sidebarWidth: CGFloat?
     @State private var remote: [WorkspaceTask]?
     @State private var completed: Fetch?
     @FocusState private var focused: Bool
@@ -1207,10 +1188,7 @@ struct TaskListView: View {
                      revision: state.taskRevision)
     }
 
-    var body: some View {
-        let request = fetch
-        let fetched = request != nil && completed?.owner == request?.owner && completed?.filter == request?.filter ? remote : nil
-        let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: list.query)
+    private func taskList(_ rows: [WorkspaceTask], fetched: [WorkspaceTask]?, request: Fetch?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
                                  query: $list.query, focused: $focused, identifier: "skiff-task-query")
@@ -1245,53 +1223,26 @@ struct TaskListView: View {
                                 // Each section owns its lazy rows so moved tasks cannot reuse a stale status.
                                 LazyVStack(spacing: 0) {
                                     ForEach(items) { task in
-                                        TaskCardView(task: task, open: { list.selection = task })
+                                        let selected = sidebarWidth != nil && list.selection?.id == task.id
+                                        TaskCardView(task: task, open: { focused = false; list.selection = task }, compact: sidebarWidth != nil)
+                                            .padding(.leading, sidebarWidth == nil ? 0 : 8)
+                                            .background(selected ? SkiffTheme.tabletListSelection : Color.clear,
+                                                        in: RoundedRectangle(cornerRadius: 7))
+                                            .accessibilityAddTraits(selected ? .isSelected : [])
                                             .overlay(alignment: .bottom) {
-                                                if task.id != items.last?.id { Divider().padding(.leading, 24) }
+                                                if sidebarWidth == nil && task.id != items.last?.id { Divider().padding(.leading, 24) }
                                             }
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, sidebarWidth == nil ? 14 : 8)
                     .padding(.bottom, 14)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .frame(maxWidth: 900)
-        .navigationTitle(p.text("任务", "Tasks"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(p.text("新建任务", "New task"), systemImage: "plus") { creating = true }
-                    .accessibilityIdentifier("skiff-new-task")
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    ForEach(TaskFilter.allCases) { selection in
-                        Button {
-                            list.filter = selection
-                        } label: {
-                            selection.menuLabel(p)
-                        }
-                    }
-                    Divider()
-                    NavigationLink { SchedulesView() } label: {
-                        Label(p.text("定时任务", "Schedules"), systemImage: "clock.arrow.circlepath")
-                    }
-                    .accessibilityIdentifier("skiff-task-schedules")
-                } label: {
-                    filter.menuLabel(p)
-                }
-                .accessibilityIdentifier("skiff-task-filter")
-            }
-        }
-        .navigationDestination(isPresented: Binding(get: { list.selection != nil }, set: { if !$0 { list.selection = nil } })) {
-            if let selection = list.selection { TaskDetail(initial: selection) }
-        }
-        .sheet(isPresented: $creating) { NewTaskView() }
         .recoveringRead(id: request) {
             guard let request else { return true }
             let rows = try await state.loadTaskList(request.filter)
@@ -1300,6 +1251,82 @@ struct TaskListView: View {
             completed = request
             return true
         }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            ForEach(TaskFilter.allCases) { selection in
+                Button {
+                    list.filter = selection
+                } label: {
+                    selection.menuLabel(p)
+                }
+            }
+            Divider()
+            NavigationLink { SchedulesView() } label: {
+                Label(p.text("定时任务", "Schedules"), systemImage: "clock.arrow.circlepath")
+            }
+            .accessibilityIdentifier("skiff-task-schedules")
+        } label: {
+            filter.menuLabel(p)
+        }
+        .accessibilityIdentifier("skiff-task-filter")
+    }
+
+    var body: some View {
+        let request = fetch
+        let fetched = request != nil && completed?.owner == request?.owner && completed?.filter == request?.filter ? remote : nil
+        let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: list.query)
+        let taskRows = taskList(rows, fetched: fetched, request: request)
+        Group {
+            if let sidebarWidth {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TabletSidebarHeader {
+                            Text(Area.tasks.label(p)).font(.headline)
+                        } trailing: {
+                            TabletBarButton(symbol: "plus", label: p.text("新建任务", "New task")) { creating = true }
+                                .accessibilityIdentifier("skiff-new-task")
+                        }
+                        filterMenu.font(.subheadline).foregroundStyle(SkiffTheme.ink)
+                            .frame(minHeight: 44).padding(.horizontal, 16)
+                        taskRows
+                    }
+                    .modifier(TabletListPanel(width: sidebarWidth))
+                    VStack(spacing: 0) {
+                        if let selection = list.selection {
+                            HStack {
+                                Text(selection.code).font(.subheadline.monospaced()).foregroundStyle(SkiffTheme.muted)
+                                Spacer()
+                                TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) { list.selection = nil }
+                                    .accessibilityIdentifier("skiff-task-close")
+                            }.padding(.horizontal, 16).padding(.top, 12)
+                            TaskDetail(initial: selection, close: { list.selection = nil }).id(selection.id)
+                        } else {
+                            RiverEmptyState(scene: .lookout, title: rows.isEmpty
+                                            ? p.text("未选择任务", "No task selected") : p.text("选择一个任务", "Select a task"))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .toolbar(.hidden, for: .navigationBar)
+            } else {
+                taskRows
+                    .navigationTitle(p.text("任务", "Tasks"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(p.text("新建任务", "New task"), systemImage: "plus") { creating = true }
+                                .accessibilityIdentifier("skiff-new-task")
+                        }
+                        ToolbarItem(placement: .topBarLeading) { filterMenu }
+                    }
+                    .navigationDestination(isPresented: Binding(get: { list.selection != nil }, set: { if !$0 { list.selection = nil } })) {
+                        if let selection = list.selection { TaskDetail(initial: selection) }
+                    }
+            }
+        }
+        .sheet(isPresented: $creating) { NewTaskView() }
     }
 }
 

@@ -85,7 +85,7 @@ internal fun Split(
                 if (selected || wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("resource-detail-pane")) {
                     if (selected) detail()
                     else if (emptyDetail != null) emptyDetail()
-                    else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+                    else RiverEmpty(model, River.Lookout, model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
                 }
             }
         }
@@ -142,13 +142,11 @@ fun SkillScreen(model: AppModel, wide: Boolean) {
     val clear = { if (editing) { if (!model.busy) editing = false } else selected = "" }
     Split(model, wide, skill != null, clear, {
         if (skills.isEmpty()) {
-            if (wide || adding) ResourceEmpty(model.t("暂无技能", "No skills"))
+            if (wide || adding) RiverEmpty(model, River.Summit, model.t("暂无技能", "No skills"), Modifier.testTag("resource-empty-skill"))
             else Column(Modifier.fillMaxSize()) {
                 val emptyCatalog = model.recommendedSkills?.isEmpty() == true
-                ResourceEmpty(
-                    model.t("暂无技能", "No skills"),
-                    if (emptyCatalog) Modifier.weight(1f) else Modifier.fillMaxWidth().height(158.dp)
-                )
+                RiverEmpty(model, River.Summit, model.t("暂无技能", "No skills"),
+                    Modifier.testTag("resource-empty-skill").then(if (emptyCatalog) Modifier.weight(1f) else Modifier.height(220.dp)))
                 Box(Modifier.weight(1f)) { SkillRecommendations(model) }
             }
         } else {
@@ -264,7 +262,7 @@ private fun SkillDetail(model: AppModel, skill: Skill, wide: Boolean, edit: () -
         }
         if (hasBody) {
             if (hasIntro) HorizontalDivider(color = linear.border)
-            Box(Modifier.fillMaxWidth().testTag("skill-markdown")) { SharedMarkdown(skill.content, readingMode = true) }
+            Box(Modifier.fillMaxWidth().testTag("skill-markdown")) { SharedMarkdown(model, skill.content, readingMode = true) }
         }
         if (skill.references.isNotEmpty()) {
             if (hasIntro || hasBody) HorizontalDivider(color = linear.border)
@@ -415,12 +413,13 @@ internal fun NodeListCard(
     model: AppModel, node: Node, selected: Boolean, wide: Boolean,
     onAction: (NodeDetailAction) -> Unit, open: () -> Unit
 ) {
-    val activity = node.deviceActivity(model.workspace.workers)
+    val activity = if (node.isCloud && model.hosts?.sync?.baseline?.nodes?.get(node.node_id)?.workerEnabled == false)
+        DeviceActivity.Paused else node.deviceActivity(model.workspace.workers)
     val running = !node.isCloud && activity == DeviceActivity.Running
     val (status, dot) = when (activity) {
         DeviceActivity.Running -> model.t("正在执行", "Running") to linear.running
         DeviceActivity.Standby -> model.t("待命", "Standby") to ProfileStyle.verified
-        DeviceActivity.Paused -> model.t("已暂停", "Paused") to linear.weak
+        DeviceActivity.Paused -> model.t("已暂停使用", "Paused") to linear.weak
         DeviceActivity.Offline -> model.t("离线", "Offline") to linear.weak
     }
     Row(
@@ -541,6 +540,8 @@ internal fun DeviceHelpHeading(
     )
 }
 
+internal val LocalDeviceUse = staticCompositionLocalOf<MutableState<(() -> Unit)?>?> { null }
+
 @Composable
 fun NodeScreen(model: AppModel, wide: Boolean) {
     val client = model.hosts
@@ -591,6 +592,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
     fun selectAction(target: Node, action: NodeDetailAction) {
         client?.sync?.cancelAcquisition()
         when (action) {
+            NodeDetailAction.ToggleUse -> model.changeDeviceWork(target, target.workPaused)
             NodeDetailAction.Update -> updateOpen = true
             NodeDetailAction.SendFile -> {
                 fileTarget = target.node_id to target.created_at
@@ -606,6 +608,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
         }
     }
     val host = attached[node?.node_id]
+    val cloudUse = remember(client, node?.node_id, node?.created_at) { mutableStateOf<(() -> Unit)?>(null) }
     val authorized = node != null && model.authorized(node)
     val displayed = node != null && model.displaysOwned(node)
     val canConfigure = client == null || host?.online == true && host.capabilities.configureAgents
@@ -653,8 +656,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                 client.extensions.Acquisition(HostSlot.NodeListBanner, client.sync, model::refreshHosts)
             }
         }
-        if (nodes.isEmpty() && !wide) PhysicalDevicesEmptyState(model, footer)
-        else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+        if (nodes.isEmpty()) {
+            if (wide) RiverEmpty(model, River.Drift, model.workspaceEmptyTitle(model.t("尚未接入设备", "No connected devices")), action = footer)
+            else PhysicalDevicesEmptyState(model, footer)
+        } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = if (wide) 8.dp else 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 10.dp)
         ) {
@@ -684,7 +689,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 style = MaterialTheme.typography.headlineMedium, color = linear.ink,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
-                            if (!n.isCloud) NodeMoreMenu(model, n, ops, Modifier.padding(end = 12.dp)) { selectAction(n, it) }
+                            NodeMoreMenu(model, n, ops, Modifier.padding(end = 12.dp), cloudUse = cloudUse.value) { selectAction(n, it) }
                         }
                         val transfers = ops?.activeTransfersFor(n).orEmpty()
                         val transferIssues = ops?.transferIssuesFor(n).orEmpty()
@@ -694,18 +699,11 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 NodeDetailSection.DeviceInfo -> {
                                     DeviceGroup {
                                         Heading(model.t("设备信息", "Device Info")) {
+                                            val paused = n.workPaused || n.isCloud && host?.workerEnabled == false
                                             LinearStatus(
-                                                if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
-                                                color = if (n.online) linear.success else linear.secondary, dot = true
+                                                if (paused) model.t("已暂停使用", "Paused") else if (n.online) model.t("设备在线", "Device online") else model.t("设备离线", "Device offline"),
+                                                color = if (n.online && !paused) linear.success else linear.secondary, dot = true
                                             )
-                                        }
-                                        if (n.canSetDeviceWork && displayed) {
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(if (n.workPaused) model.t("接单已暂停", "Work paused") else model.t("允许接单", "Accept work"),
-                                                    modifier = Modifier.weight(1f), color = linear.ink)
-                                                LinearSwitch(!n.workPaused, { model.changeDeviceWork(n, it) },
-                                                    Modifier.testTag("device-accept-work"), enabled = model.authorized(n) && !model.busy)
-                                            }
                                         }
                                         if (n.alias.isNotBlank() && n.displayName != n.name) {
                                             Text(
@@ -743,7 +741,9 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                 NodeDetailSection.Agents -> if (client != null && (n.isCloud || !canConfigure)) {
                                     val section = client.extensions.managedAgentSection(n.node_id, client.sync)
                                     val agents = attached[n.node_id]?.agents.orEmpty().filter { it.enabled }
-                                    if (section != null) key(client.sync.account, n.node_id) { section() }
+                                    if (section != null) key(client.sync.account, n.node_id) {
+                                        CompositionLocalProvider(LocalDeviceUse provides cloudUse) { section() }
+                                    }
                                     else if (agents.isNotEmpty()) Panel {
                                         Heading(model.t("智能体", "Agents"))
                                         agents.forEach { agent ->
@@ -933,10 +933,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
             }
         }
     }, detailTitle = node?.let(model::nodeDisplayName).orEmpty(), page = Page.Nodes, actions = {
-        if (!wide && node != null && !node.isCloud) NodeMoreMenu(model, node, ops, Modifier.padding(end = 24.dp)) { selectAction(node, it) }
+        if (!wide && node != null) NodeMoreMenu(model, node, ops, Modifier.padding(end = 12.dp), cloudUse = cloudUse.value) { selectAction(node, it) }
     }, emptyDetail = {
         if (model.workspace.nodes.none(::visible)) PhysicalDevicesEmptyState(model)
-        else EmptyState(model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
+        else RiverEmpty(model, River.Lookout, model.t("选择一项", "Select an item"), Modifier.testTag("resource-detail-empty"))
     })
 
     if (stunDialog && ops != null) {

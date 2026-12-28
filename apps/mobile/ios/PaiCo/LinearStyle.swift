@@ -223,6 +223,16 @@ struct SkiffGroupedCard<Content: View>: View {
     }
 }
 
+struct SectionAddIcon: View {
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(SkiffTheme.muted)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 struct SkiffSectionHeader<Trailing: View>: View {
     let title: String
     @ViewBuilder let trailing: () -> Trailing

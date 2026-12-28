@@ -241,7 +241,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 }
             } else if ((wide || phoneChat) && !details) {
                 if (wide && model.workspaceBots.isEmpty()) EmptyPais(model, Modifier.weight(1f), ::startCreation)
-                else EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
+                else RiverEmpty(model, River.Call, model.t("选择一个派派", "Select a Pai"), Modifier.weight(1f))
             }
         }
         if (overlay) {
@@ -321,7 +321,8 @@ private fun MemberList(
             )
         })
         if (model.workspaceBots.isEmpty()) {
-            if (!wide) EmptyPais(model, Modifier.weight(1f), create)
+            if (wide) RiverEmpty(model, River.Drift, model.workspaceEmptyTitle(model.t("暂无派派", "No Pais")), Modifier.weight(1f))
+            else EmptyPais(model, Modifier.weight(1f), create)
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
@@ -697,7 +698,7 @@ private fun Chat(
         }
         val transcript = @Composable {
             if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
-                EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
+                RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("chat-history").padding(top = if (wide) 8.dp else 0.dp),
@@ -791,14 +792,14 @@ private fun Chat(
                                                     model.hosts?.sync?.isOffline(member) != true)
                                                     slot.thinkingSince?.let { ChatThinkingTime(it, model.display.english()) }
                                             }
-                                        } else if (message.id == live?.id && slot != null) LiveReply(slot)
+                                        } else if (message.id == live?.id && slot != null) LiveReply(model, slot)
                                         else if (message.pendingAnswer && message.replyTarget != null && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
-                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
+                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(model, text) }
                                         }
                                         else if (text != null && !(message.canvasEligible && text == message.resource?.title &&
-                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone")) SharedMarkdown(text)
+                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone")) SharedMarkdown(model, text)
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
@@ -914,8 +915,8 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 }
 
 @Composable
-private fun LiveReply(row: AppModel.StreamRow) {
-    SharedMarkdown(row.text, streaming = !row.ended)
+private fun LiveReply(model: AppModel, row: AppModel.StreamRow) {
+    SharedMarkdown(model, row.text, streaming = !row.ended)
 }
 
 @Composable
@@ -1079,7 +1080,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                             MessageQuote(it.id, source?.role, source?.draftQuoteText)
                         }
                         quote?.let { QuoteLink(model, it, session = conversation) }
-                        if (text != null) SharedMarkdown(text)
+                        if (text != null) SharedMarkdown(model, text)
                         MessageAttachments(model, conversation.id, message.attachments)
                         message.localFiles.forEach { DeviceFileChip(model, it) }
                         MessageStatusFooter(model, conversation, message, user = true)
@@ -1237,7 +1238,7 @@ private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
     val label = model.t("添加技能", "Add skills")
     if (phone || rows.isEmpty()) {
         MemberAddRow(title, { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
-            MemberAddButton(model, label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
+            MemberAddButton(label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
         }
     } else Heading(title) {
         LinearIconAction(glyph = "+", description = label, onClick = add, enabled = !model.busy, modifier = Modifier.testTag("add-member-skills"))
@@ -1249,12 +1250,9 @@ private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = linear.ink)
-            LinearTextButton(
-                onClick = { model.removeBotSkill(member.id, skill.id) },
-                modifier = Modifier.testTag("unmount-skill-${skill.id}"),
-                enabled = !model.busy,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-            ) { Text(model.t("移除", "Remove"), style = MaterialTheme.typography.labelSmall) }
+            LinearIconAction("×", model.t("移除技能 ${skill.name}", "Remove skill ${skill.name}"),
+                Modifier.testTag("unmount-skill-${skill.id}"), enabled = !model.busy, tint = linear.weak
+            ) { model.removeBotSkill(member.id, skill.id) }
         }
     }
 }

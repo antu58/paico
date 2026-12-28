@@ -134,7 +134,7 @@ function Secrets({node,lang,initial,client,live,offline}:Props & {initial:View; 
       </DeviceSectionHelp>
       {rows && <button type="button" className="icon-button node-add-agent" aria-label={t("添加环境变量","Add environment variable")}
         disabled={disabled} onClick={()=>live && setAction({kind:"add"})}>
-        <Plus size={15}/>
+        <Plus size={16}/>
       </button>}
     </div>
     {!rows && <p className="section-empty" role="status">

@@ -181,7 +181,7 @@ private fun FileDocument(model: AppModel, value: FileText, markdown: Boolean) {
                     val nodes = remember(block) { runCatching { fileMarkdown(block) }.getOrNull() }
                     if (nodes != null) {
                         Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            nodes.forEach { MarkdownBlock(it, true, false) }
+                            nodes.forEach { MarkdownBlock(model, it, true, false) }
                         }
                         return@items
                     }

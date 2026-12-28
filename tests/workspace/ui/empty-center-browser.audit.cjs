@@ -102,9 +102,9 @@ async function run() {
           if(!noShot) await shot(name);
         };
         const chat=async name=>{
-          await check(name,".chat-scroll",".chat-scroll .empty",true);
+          await check(name,".chat-scroll .river-empty",".chat-scroll .river-content");
           const centerX=center(await loc(".chat-scroll").boundingBox()).x;
-          for(const child of await loc(".chat-scroll .empty > *").all()) {
+          for(const child of await loc(".chat-scroll .river-content > :visible").all()) {
             assert.ok(Math.abs(center(await child.boundingBox()).x-centerX)<=2,prefix+"-"+name+" guide not on one axis");
           }
         };
@@ -144,14 +144,14 @@ async function run() {
           await page.reload(); await signedIn();
           if (want("chat","topics","info")) {
             if (mobile && await loc(".sidebar-pai-main:visible").count()) await loc(".sidebar-pai-main:visible").first().click();
-            await loc(".chat-scroll .empty p").waitFor();
+            await loc(".chat-scroll .river-content h3").waitFor();
             if (want("chat")) {
               await chat("chat-guide");
-              assert.equal(await loc(".chat-scroll .empty .primary, .session-select").count(),0);
+              assert.equal(await loc(".chat-scroll .river-content .primary, .session-select").count(),0);
               if(width===1440) {
                 // Match the minimum height of the workspace window (apps/desktop/src/main.ts).
                 await page.setViewportSize({width,height:560});
-                const scroll=loc(".chat-scroll"), guide=scroll.locator(".empty p");
+                const scroll=loc(".chat-scroll"), guide=scroll.locator(".river-content h3");
                 await guide.scrollIntoViewIfNeeded();
                 const b=await guide.boundingBox(), s=await scroll.boundingBox();
                 assert.ok(b.y>=s.y-1&&b.y+b.height<=s.y+s.height+1,"Guide clipped in a short window: "+JSON.stringify({b,s}));
@@ -186,7 +186,7 @@ async function run() {
           };
           if(want("skills","recommended","add")) {
             await openLibrary("技能","Skills");
-            if(want("skills")) await check("skill-sidebar",".sidebar-scroll",".library-list-empty",true,!mobile&&!scene);
+            if(want("skills")) await check("skill-sidebar",".sidebar-scroll .river-empty",".sidebar-scroll .river-content",false,!mobile&&!scene);
             if(want("recommended")) {
               if(mobile) await closeList();
               await loc(".recommended-library .recommended-row").first().waitFor();
@@ -234,7 +234,10 @@ async function run() {
             // Keep a historical session so first-time Host setup does not replace the workspace.
             const previous=await page.evaluate(async()=> (await import("/src/api/seed.ts")).previewSeed().sessions[0]);
             await patch({bots:[],sessions:[previous]});
-            await mainEmpty("no-members","call");
+            await loc('.main-area .river-empty[data-scene="call"]').waitFor();
+            assert.equal(await loc(".river-empty:visible").count(),mobile?1:2);
+            if(mobile) await check("no-members",".chat-sidebar .river-empty",".chat-sidebar .river-content");
+            else await mainEmpty("no-members","call");
           }
           if (want("account")) {
             // Remove only the synthetic preview token, in this memory-only fixture.

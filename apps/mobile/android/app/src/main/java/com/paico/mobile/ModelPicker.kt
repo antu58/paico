@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -175,24 +177,23 @@ internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean
 
 @Composable
 internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallback: String, chevron: Boolean = true) {
-    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, Modifier.padding(end = 8.dp), color = linear.ink)
-        if (value == null) {
-            Text(fallback, color = linear.secondary)
-        } else {
-            val description = buildAnnotatedString {
-                if (value.icon != null) { appendInlineContent("agent"); append("\u00a0") }
-                append(value.title.replace(" · ", "\u00a0· "))
-                if (value.fast) { append("\u00a0"); appendInlineContent("bolt") }
-            }
-            val slot = Placeholder(1.1.em, 1.1.em, PlaceholderVerticalAlign.TextCenter)
-            Text(description, Modifier.clearAndSetSemantics { contentDescription = value.spoken },
-                color = linear.secondary, inlineContent = mapOf(
-                    "agent" to InlineTextContent(slot) { ServiceIcon(value.icon) },
-                    "bolt" to InlineTextContent(slot) { FastIcon() }
-                ))
+    Text(title, Modifier.padding(end = 8.dp), color = linear.ink, maxLines = 1)
+    if (value == null) {
+        Text(fallback, Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    } else {
+        val description = buildAnnotatedString {
+            if (value.icon != null) { appendInlineContent("agent"); append("\u00a0") }
+            append(value.title.replace(" · ", "\u00a0· "))
+            if (value.fast) { append("\u00a0"); appendInlineContent("bolt") }
         }
+        val slot = Placeholder(1.1.em, 1.1.em, PlaceholderVerticalAlign.TextCenter)
+        Text(description, Modifier.weight(1f).clearAndSetSemantics { contentDescription = value.spoken },
+            textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = linear.secondary, inlineContent = mapOf(
+                "agent" to InlineTextContent(slot) { ServiceIcon(value.icon) },
+                "bolt" to InlineTextContent(slot) { FastIcon() }
+            ))
     }
     if (chevron) LinearChevronRight()
 }
@@ -323,7 +324,7 @@ internal fun ModelRow(
     var open by remember(deviceType) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        verticalAlignment = Alignment.CenterVertically) {
         ModelValue(title, if (missing && shown != null) shown.copy(title = shown.title + " · " + unavailable, fast = false) else shown, fallback)
     }
     if (!open) return
@@ -487,7 +488,7 @@ internal fun <T> ModelField(
                 if (fast) FastIcon()
                 Text(current ?: fallback?.takeIf { it.isNotBlank() } ?: "—",
                     Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = linear.ink,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    textAlign = TextAlign.End)
             }
             if (options.isNotEmpty()) LinearChevronDown()
         }

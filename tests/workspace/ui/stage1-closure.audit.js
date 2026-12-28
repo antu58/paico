@@ -168,7 +168,7 @@ module.exports=async initial=>{
           await device.getByText("离线",{exact:true}).waitFor();
           if(mobile)assert.equal(await tab.locator(".mobile-nav button.active").count(),1);
           await device.click();
-          await tab.locator(".detail-inner .device-notice").filter({hasText:"这台设备已离线"}).waitFor();
+          await tab.locator(".detail-inner .device-notice").filter({hasText:"设备离线"}).waitFor();
           await shot("offline");
         }
       }

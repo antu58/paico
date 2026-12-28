@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -12,39 +11,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.net.URI
-
-@Composable
-internal fun ResourceEmpty(text: String, modifier: Modifier = Modifier.fillMaxSize()) {
-    Box(modifier.fillMaxSize().testTag("resource-empty-skill"), contentAlignment = Alignment.Center) {
-        Column(Modifier.testTag("resource-empty-skill-content").padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val outline = linear.secondary.copy(alpha = 0.76f)
-            val panel = linear.raised
-            val detail = linear.tertiaryBorder
-            Canvas(Modifier.size(100.dp, 80.dp)) {
-                val u = size.width / 100f
-                fun p(x: Float, y: Float) = Offset(x*u, y*u)
-                fun line(x: Float, y: Float, x2: Float, y2: Float) =
-                    drawLine(outline, p(x,y), p(x2,y2), 1.4f*u, StrokeCap.Round)
-                fun card(x: Float, y: Float, w: Float, h: Float) {
-                    drawRoundRect(panel, p(x,y), Size(w*u,h*u), CornerRadius(7*u))
-                    drawRoundRect(detail, p(x,y), Size(w*u,h*u), CornerRadius(7*u), style = Stroke(1.2f*u))
-                }
-                drawCircle(panel, 32*u, p(50f,39f))
-                card(33f,16f,43f,56f); card(24f,10f,43f,56f)
-                line(34f,25f,56f,25f); line(34f,34f,55f,34f); line(34f,43f,49f,43f)
-                line(34f,52f,53f,52f)
-                listOf(p(13f,14f), p(85f,63f), p(89f,16f)).forEach {
-                    drawCircle(detail, 2*u, it)
-                }
-            }
-            Text(text, style = MaterialTheme.typography.bodySmall, color = linear.secondary, textAlign = TextAlign.Center)
-        }
-    }
-}
 
 internal fun connectorKindLabel(model: AppModel, kind: String) = when (kind) {
     "wechat" -> model.t("企业微信", "WeCom")

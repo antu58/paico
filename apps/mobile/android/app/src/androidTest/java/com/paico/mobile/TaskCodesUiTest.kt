@@ -53,10 +53,16 @@ class TaskCodesUiTest {
             assertEquals(positions.sorted(), positions)
             openTasks()
             tag("structured-task-personal").assertIsDisplayed()
+            if (wide) tag("river-Lookout").assertIsDisplayed()
             shot("tasks", theme)
             tag("task-timeline").assertDoesNotExist()
             tag("structured-task-link-task-preview-release").performClick()
             tag("task-timeline").assertIsDisplayed()
+            if (wide) {
+                val left = tag("all-tasks").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val right = tag("resource-detail-pane").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                check(left.right <= right.left)
+            }
             val origin = "task-activity-device_run-w-stage2-run"
             tag(origin).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(240.dp)
             compose.onNodeWithText(if (english) "View chat ›" else "查看对话 ›").assertDoesNotExist()
@@ -123,7 +129,7 @@ class TaskCodesUiTest {
                             Surface(Modifier.fillMaxSize(), color = linear.canvas) {
                                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
                                     .verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                    TaskCard(model, task, linear.canvas, { _, _ -> }, detail = true)
+                                    TaskCard(model, task, linear.canvas, { _, _ -> })
                                 }
                             }
                         }
@@ -167,7 +173,8 @@ class TaskCodesUiTest {
         tag("all-tasks").performScrollToKey("task-preview-plan")
         tag("structured-task-link-task-preview-plan").performScrollTo().performClick()
         tag(start).assertIsDisplayed()
-        compose.onNode(hasText("T-006") and hasAnyAncestor(hasTestTag("task-detail")), useUnmergedTree = true).assertIsDisplayed()
+        if (has("resource-list")) compose.onNode(hasText("T-006") and hasAnyAncestor(hasTestTag("task-detail")), useUnmergedTree = true).assertIsDisplayed()
+        else compose.onNodeWithText("T-006").assertIsDisplayed()
         shot("plan")
         tag(start).performClick()
         compose.waitUntil(10_000) { model.workspace.tasks.any { it.code == "T-006" && it.status == "doing" } }
@@ -192,7 +199,7 @@ class TaskCodesUiTest {
         tag("task-cancel-confirm-task-preview-notes").performClick()
         compose.waitUntil(10_000) { model.workspace.tasks.none { it.code == "T-007" } }
 
-        compose.waitUntil(10_000) { model.taskDetail == null }
+        compose.waitUntil(10_000) { !has("task-detail") }
         if (!has("rail-Bots")) { back(); tag("nav-Bots").performClick() }
         tag("global-search-open").performClick()
         tag("global-search-query").performTextReplacement("t-007")

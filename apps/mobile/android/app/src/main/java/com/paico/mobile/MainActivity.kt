@@ -6,7 +6,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -450,7 +449,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                                         Page.Bots -> CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {
                                             BotScreen(model, wide, dual)
                                         }
-                                        Page.Tasks -> AllTasksScreen(model)
+                                        Page.Tasks -> AllTasksScreen(model, wide)
                                         Page.Skills -> SkillScreen(model, wide)
                                         Page.Mcp -> McpScreen(model, wide)
                                         Page.Nodes -> NodeScreen(model, wide)
@@ -471,22 +470,8 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             }
         }
         model.taskDetail?.let { initial ->
-            val live = model.workspace.tasks.find { it.id == initial.id && (it.version ?: 0) >= (initial.version ?: 0) }
-            val close = { model.taskDetail = null }
-            BackHandler { close() }
-            var wasLive by remember(initial) { mutableStateOf(live != null) }
-            LaunchedEffect(initial, live) {
-                if (wasLive && live == null || !initial.active && live != null) close()
-                if (live != null) wasLive = true
-            }
-            Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane).testTag("task-detail"), color = linear.canvas) {
-                Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-                    PageTopBar(model, initial.code, back = close)
-                    LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
-                        contentPadding = PaddingValues(12.dp)) {
-                        item { TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, detail = true) }
-                    }
-                }
+            Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane), color = linear.canvas) {
+                TaskDetail(model, initial, showHeader = true) { model.taskDetail = null }
             }
         }
         if (menu != null) CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {

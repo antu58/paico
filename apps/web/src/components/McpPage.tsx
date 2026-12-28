@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Pencil, Server, Plus, Scan, Trash2 } from "lucide-react";
+import { ChevronLeft, Pencil, Plus, Scan, Trash2 } from "lucide-react";
+import { RiverEmpty } from "./RiverEmpty";
 import { mcpEndpoint, mcpHeaders, mcpPatch, type McpClient, type McpInput, type McpServer } from "../api/mcp";
 import { Modal } from "./overlays";
 import { Toggle } from "./ui";
@@ -131,7 +132,9 @@ export function McpPage({client,lang,mobile,close,offlineNotice}:Props) {
     <button className="icon-button" title={add} aria-label={add} disabled={!rows||busy||conflict}
       onClick={()=>{fail(undefined);edit("add");}}><Plus size={20}/></button>
   </header>;
+  const empty = rows?.length===0 && !failure && !busy;
   const list=<div className="sidebar-scroll">
+    {empty && <RiverEmpty scene="drift" title={t("暂无服务","No servers")}/>}
     {rows?.map(r=><div className={"mcp-row"+(r.id===row?.id?" selected":"")} key={r.id}>
       <button disabled={busy||conflict} aria-current={r===row?"true":undefined} onClick={()=>{fail(undefined);select(r.id);}}>
         <strong title={r.name}>{r.name}</strong>
@@ -171,10 +174,10 @@ export function McpPage({client,lang,mobile,close,offlineNotice}:Props) {
           {row.tools.length?<ul className="profile-card mcp-tools">{row.tools.map(tool=><Tool key={tool.name} t={t} tool={tool}/>)}</ul>
             :<div className="mcp-empty">{t("暂无工具","No tools available")}</div>}
       </section> : rows?.length ? mobile ? list :
-        <div className="mcp-empty"><Server size={28}/>{t("选择一个服务","Select a server")}</div>
-        : rows && !failure && !busy && <div className="mcp-empty"><Server size={28}/>
-          <strong>{t("暂无 MCP 服务","No MCP servers yet")}</strong>
-          {t("启用后，所有派派都能按需使用","Once enabled, all Pais can use the server as needed.")}</div>}
+        <RiverEmpty scene="lookout" title={t("选择一个服务","Select a server")}/>
+        : empty && <RiverEmpty scene="crossing" title={t("暂无 MCP 服务","No MCP servers yet")}>
+          <p>{t("启用后，所有派派都能按需使用","Once enabled, all Pais can use the server as needed.")}</p>
+        </RiverEmpty>}
     </main>
     {editing && <Editor row={editing==="edit"?row:undefined} t={t} back={back} pending={pending} conflict={conflict} error={error}
     save={input=>{

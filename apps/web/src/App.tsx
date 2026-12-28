@@ -1858,7 +1858,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const sidebarTitle = pageName(page, lang);
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
-  const showList = page !== "notifications" && page !== "profile" && page!=="tasks" && page !== "schedules";
+  const showList = page !== "notifications" && page !== "profile" && page !== "schedules";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
   const sessionTabs=bot && titleTabs.some(s=>!s.is_main) &&
     <SessionTabs lang={lang} bot={bot} tabs={titleTabs} activeId={session?.session_id}
@@ -1942,16 +1942,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           stream={visibleStream}
           streamStore={liveChatsRef}
         />
-      ) : state.loading ? <Empty title={lang==="zh"?"正在载入对话…":"Loading chats…"}/> : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : (
+      ) : state.loading ? <Empty title={lang==="zh"?"正在载入对话…":"Loading chats…"}/> : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : chatList ? null : (
         <RiverEmpty scene="call" title={lang === "zh" ? "还没有派派" : "No Pais yet"}>
-          {!chatList && <button className="primary" onClick={() => setCreation("bot")}>
+          <button className="primary" onClick={() => setCreation("bot")}>
             {lang === "zh" ? "新建派派" : "New Pai"}
-          </button>}
+          </button>
         </RiverEmpty>
       )
-    ) : page === "tasks" ? (
-          <WorkspaceTasks position={taskPosition} back={mobile ? ()=>switchPage("profile") : undefined} schedules={()=>switchPage("schedules")} historyRevision={taskHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
-            key={userId} mutate={mutate} openTask={openTaskChat} state={state} lang={lang}/>
     ) : page === "skills" ? (
       currentSkill ? (
         <SkillView
@@ -2047,7 +2044,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const listSidebar = (
     <WorkspaceSidebar
       configuring={settingUp && bot.bot_id!==failedSetup ? bot.bot_id : undefined}
-      openSearch={mobile ? openSearch : undefined}
+      openSearch={openSearch}
       mutate={mutate}
       state={state}
       page={page}
@@ -2064,7 +2061,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       openMain={openMain}
       setCreation={setCreation}
       closeList={() => setDrawer(false)}
-      mergedHeader={compactDevices}
+      mobile={mobile}
       toggleList={!desktop&&toggleSidebar&&<PanelToggle lang={lang} side="left" open toggle={toggleSidebar}/>}
       retryRunner={!state.offline && (runner==="failed" || retryingRunner) ? ()=>void retryRunner().catch(()=>{
         if(currentEpoch===authEpoch.current)noticeError(lang==="zh"?"刷新设备失败，请重试。":"Couldn’t refresh devices. Try again.");
@@ -2124,7 +2121,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           <div className="account-wrap">{accountButton}</div>
         </div>
       </nav>}
-      {page === "mcp" ? (
+      {page === "tasks" ? (
+        <Suspense><WorkspaceTasks key={userId} position={taskPosition} back={mobile ? ()=>switchPage("profile") : undefined}
+          schedules={()=>switchPage("schedules")} historyRevision={taskHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
+          mutate={mutate} openTask={openTaskChat} state={state} lang={lang} offlineNotice={offlineNotice}/></Suspense>
+      ) : page === "mcp" ? (
         <Suspense><McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
           close={()=>switchPage("profile")} offlineNotice={offlineNotice}/></Suspense>
       ) : <>

@@ -89,7 +89,7 @@ async function audit(page,scene,platform,width,height,lang,theme) {
     await nav(t("任务","Tasks"));
     await header("tasks");
     await loc(".task-search input").focus();
-    await selected(".task-filters [aria-pressed=true]");
+    assert.equal(await loc(".task-filter-menu select").inputValue(),"active");
     await verifyFocus(".task-search");
     await shot("tasks");
     await loc(".task-schedules").click();

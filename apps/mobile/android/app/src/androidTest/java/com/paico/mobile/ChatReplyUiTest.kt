@@ -40,7 +40,7 @@ class ChatReplyUiTest {
     }
 
     private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
-                     workspace: ((JsonObject) -> Unit)? = null) {
+                     table: String? = null, workspace: ((JsonObject) -> Unit)? = null) {
         val fixture = PreviewEndpoint(dark)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
@@ -64,6 +64,7 @@ class ChatReplyUiTest {
                     else "**访谈安排**\n先介绍原型，再请参与者试用新版会话列表，最后留出时间讨论体验。我会把建议整理好，在明天的例会上同步。")
             }
         }
+        if (table != null) rows = listOf(line("table", table, table))
         if (failures.isNotEmpty()) rows = listOf(rows.first { it.id == "u" }) + failures
         val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
         val endpoint = object : Endpoint by fixture {
@@ -126,7 +127,44 @@ class ChatReplyUiTest {
         waitFor { app.preview && app.signedIn && !app.busy }
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         waitFor { app.viewedConversation == "s-1" && !app.busy }
-        if (failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
+        if (table == null && failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
+    }
+
+    @Test fun wideTableLight() = wideTable(false)
+    @Test fun wideTableDark() = wideTable(true)
+
+    private fun wideTable(dark: Boolean) {
+        val rows = (1..12).map { index ->
+            val note = if (index == 3) "切换到窄屏后仍可横向滚动查看全部内容，并保留原始列顺序。" else "核对第 $index 项更新"
+            "| T-${index.toString().padStart(3, '0')} | ${if (index == 3) "待确认" else "通过"} | 全端 | $note | 12 月 |"
+        }
+        val table = (listOf("| 编号 | 判定 | 涉及端 | 说明 | 计划 |", "| --- | --- | --- | --- | --- |") + rows).joinToString("\n")
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
+        open(dark = dark, table = table)
+        val theme = if (dark) "dark" else "light"
+        val expand = compose.onNodeWithText(model.t("展开全部 12 行", "Show all 12 rows"))
+        val full = compose.onNodeWithContentDescription(model.t("全屏查看表格", "View table full screen"))
+        val last = compose.onNodeWithText("T-012")
+        last.assertDoesNotExist()
+        full.performScrollTo().assertIsDisplayed()
+        shot("table-$theme-folded")
+        full.performClick()
+        tag("resource-fullscreen").assertIsDisplayed()
+        last.assertExists()
+        shot("table-$theme-full")
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "phone") {
+            val end = compose.onNode(hasText("计划") and hasAnyAncestor(hasTestTag("resource-fullscreen")))
+            end.assertIsNotDisplayed()
+            end.performScrollTo().assertIsDisplayed()
+            shot("table-$theme-end")
+        }
+        compose.onNodeWithContentDescription(model.t("关闭", "Close")).performClick()
+        compose.onNodeWithContentDescription(model.t("复制表格", "Copy table")).performClick()
+        assertTrue(clipboard.text.orEmpty().lines().last().startsWith("T-012\t"))
+        expand.performScrollTo().performClick()
+        last.performScrollTo().assertIsDisplayed()
+        shot("table-$theme-expanded")
     }
 
     @Test fun publicSteps() {

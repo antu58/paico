@@ -18,7 +18,7 @@ async(page)=>{
  await sidebar.locator(".sidebar-pai-main").filter({hasText:"开发助手"}).waitFor();if(!await page.locator(".bot-panel").count())await page.getByRole("button",{name:"展开派派详情"}).click();await page.locator(".bot-panel").getByRole("button",{name:"信息",exact:true}).click();
  check(!/SOUL.md|MEMORY.md|Worker|思考强度/.test(await page.locator(".bot-panel").innerText()),"legacy member fields");
  await go("任务");
- await page.locator(".tasks-top .primary").click();
+ await page.locator(".tasks-top .new-task").click();
  await dlg().locator("input").fill("核对验收记录");
  await dlg().getByRole("button",{name:"创建",exact:true}).click();
  const row=page.locator(".structured-task").filter({hasText:"核对验收记录"});

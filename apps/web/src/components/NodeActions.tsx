@@ -19,6 +19,8 @@ import {
   Trash2,
   Pencil,
   ArrowDownCircle,
+  Pause,
+  Play,
 } from "lucide-react";
 import { ManagedLogin, loginChallenge, loginEnd, type Challenge } from "./ManagedLogin";
 import type { ITheme, Terminal } from "@xterm/xterm";
@@ -491,6 +493,12 @@ function DesktopSession({ node, close, lang }: { node: Node; close: () => void; 
   );
 }
 
+export function DeviceUseAction({lang, paused, onClick}: {lang:Lang; paused:boolean; onClick:()=>void}) {
+  const Icon = paused ? Play : Pause;
+  return <button type="button" onClick={onClick}><Icon size={16}/>
+    {paused ? (lang==="zh"?"允许使用":"Allow Use") : (lang==="zh"?"暂停使用":"Pause Use")}</button>;
+}
+
 export function NodeActions({
   node,
   lang="zh",
@@ -500,6 +508,7 @@ export function NodeActions({
   onDelete,
   onRename,
   onUpdate,
+  onUse,
   updateAvailable,
   children,
 }: {
@@ -512,6 +521,7 @@ export function NodeActions({
   onDelete?:()=>void;
   onRename?:()=>void;
   onUpdate?:()=>void;
+  onUse?:()=>Promise<boolean>;
   updateAvailable?:boolean;
   children?:(menu:ReactNode)=>ReactNode;
 }) {
@@ -535,6 +545,7 @@ export function NodeActions({
     }
   }, [session]);
   const [uploading, setUploading] = useState(false);
+  const [savingUse,setSavingUse] = useState(false);
   const allowed = node.owned !== false;
   useLayoutEffect(()=>{
     if (!allowed || node.accepting_work===false) { setMenuOpen(false); setSession(null); }
@@ -551,9 +562,13 @@ export function NodeActions({
     closeMenu();sessionOpened.current=true;setSession(value);
   }
   const menu=(hasCapabilities||canDelete)?<>
-    <button type="button" ref={anchor} disabled={pending && !api.hosts?.deviceDisplay} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();if(!pending)setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
+    <button type="button" ref={anchor} disabled={savingUse || pending && !api.hosts?.deviceDisplay} className={quick?"icon-button node-quick":"icon-button node-more"} aria-label={quick?nodeDisplayName(node,lang)+" · "+t("更多","More"):t("设备更多操作","More device actions")} title={t("更多","More")} aria-expanded={menuOpen} aria-haspopup="true" onClick={event=>{event.stopPropagation();if(!pending)setMenuOpen(v=>!v);}}><Ellipsis size={18}/>{updateAvailable&&<span className="update-dot" title={t("有更新","Update available")}/>}</button>
     {menuOpen&&<Popover anchor={anchor} label={t("设备操作","Device actions")} close={closeMenu} className="agent-menu node-menu" placement="below"
       onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
+      {onUse&&<DeviceUseAction lang={lang} paused={node.accepting_work===false} onClick={()=>{
+        closeMenu();anchor.current?.focus();setSavingUse(true);
+        void onUse().finally(()=>setSavingUse(false));
+      }}/>}
       {onUpdate&&<><button type="button" onClick={()=>{closeMenu();anchor.current?.focus();onUpdate();}}><ArrowDownCircle size={16}/>{t("客户端更新","Client update")}</button><div className="node-menu-divider"/></>}
       {canSend&&<button type="button" disabled={uploading} onClick={()=>{closeMenu();anchor.current?.focus();picker.current?.click();}}><FileUp size={16}/>{quick?t("发文件","Send file"):t("发送文件","Send file")}</button>}
       {canTerminal&&<button type="button" onClick={()=>openSession("terminal")}><TerminalSquare size={16}/>{quick?t("打开 SSH","Open SSH"):t("开启终端","Open terminal")}</button>}

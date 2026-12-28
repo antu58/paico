@@ -9,7 +9,7 @@ import { ManagedCLI, useAgentLogin } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
 import { Plus, Ellipsis } from "lucide-react";
 import {
   type Agent,
@@ -37,6 +37,8 @@ import { ResetCardsDialog } from "./ResetCardsDialog";
 import { DeviceNotice, useDeviceConnection, AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
   useDeviceDisplay, useHostBaseline, useHostValue, useWorkspaceNode, type Device } from "./HostDevices";
 
+export const DeviceActionsTarget = createContext<HTMLDivElement | null>(null);
+
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending"|"interrupted">) {
   const {state,lang,mobile,openList,notificationEntry} = props;
   const node=useWorkspaceNode(props.node);
@@ -52,6 +54,8 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
     (!connection || connection !== "denied" && node.owned && !node.ephemeral && !baseline.ephemeral) &&
     api.hosts && hostExtensions(api.hosts).registered?.["node.detail"]?.({slot:"node.detail",nodeId:node.node_id,deviceType:"cloud",lang,
       owner:state.account?.user_id,createdAt:node.created_at,readOnly:!!connection});
+  const [actions,setActions]=useState<HTMLDivElement|null>(null);
+  const slot=cloud && <div className="node-title-actions" ref={setActions}/>;
   const computer = node.type==="device" && !node.ephemeral && ["desktop","server"].includes(node.device_type ?? "");
   const cached = canManageDevice(node,baseline) ? baseline : undefined;
   const physical = offline ? undefined : cached;
@@ -59,14 +63,16 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   const pending = baseline?.owned && !live && (!!physical || !connection);
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
   return <div className="detail-view">
-    {mobile && <DetailHeader title={title} openList={openList} notificationEntry={notificationEntry}/>}
+    {mobile && <DetailHeader title={title} openList={openList} notificationEntry={<>{notificationEntry}{slot}</>}/>}
     <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
       {/* A targeted SSE refresh suspends commands (including portalled menus), not the controls' appearance. */}
       <div className="node-detail-main" aria-busy={pending} onSubmitCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}
         onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
           {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
-          <DeviceSummary {...props} node={node} connection={connection} device={connection ? cached : device}>{cloud}</DeviceSummary>}
+          <DeviceSummary {...props} actions={slot} node={node} connection={connection} device={connection ? cached : device}>
+            {cloud && <DeviceActionsTarget.Provider value={actions}>{cloud}</DeviceActionsTarget.Provider>}
+          </DeviceSummary>}
       </div>
       {((computer && node.accepting_work!==false) || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={offline} userId={state.account?.user_id}/>}
     </div></div>
@@ -97,29 +103,21 @@ function DeviceDetail({
   mobile?: boolean;
   onUpdateAccepted?:()=>void;
 }) {
-  const {show} = useToast();
   const connected=!!useDeviceDisplay();
   const unavailable = pending && !connected;
   const [probeOpen,setProbeOpen]=useState(false);
   const [runnerState,setRunnerState]=useState<RunnerState>();
-  const [busy, setBusy] = useState(false);
-  const runnerBusy=useRef(false);
-  const runnerRevision=useRef(0);
-  // Workspace SSE changes, visibility restoration and the IPC result are the
-  // synchronization points; no business-state polling is needed.
   useEffect(()=>{
-    if(!connected||!desktop||deviceType(node)!=="desktop")return;
-    let live=true;
+    if(!connected||!desktop||deviceType(node)!=="desktop"||!node.local)return;
+    let revision=0;
     const sync=()=>{
-      if(runnerBusy.current)return;
-      const revision=++runnerRevision.current;
-      void desktop?.runnerStatus().then(r=>{if(live&&!runnerBusy.current&&revision===runnerRevision.current)setRunnerState(r);}).catch(()=>{});
+      const current=++revision;
+      void desktop?.runnerStatus().then(r=>{if(current===revision)setRunnerState(r);}).catch(()=>{});
     };
-    const foreground=()=>{if(!document.hidden)sync();};
     const unsubscribe=desktop.onRunnerChange?.(sync);
-    sync();window.addEventListener("focus",foreground);window.addEventListener("pageshow",foreground);document.addEventListener("visibilitychange",foreground);
-    return()=>{live=false;unsubscribe?.();window.removeEventListener("focus",foreground);window.removeEventListener("pageshow",foreground);document.removeEventListener("visibilitychange",foreground);};
-  },[node.node_id,node.online,node.device_type,busy,connected]);
+    sync();
+    return()=>{revision++;unsubscribe?.();};
+  },[node.node_id,node.online,node.device_type,node.local,connected]);
   const [agentDraft, setAgentDraft] = useState<Agent | null>(null);
   const [agentDelete, setAgentDelete] = useState<Agent | null>(null);
   const [resetId,setResetId]=useState<string>();
@@ -155,59 +153,21 @@ function DeviceDetail({
       (Date.parse(resetQuota.quota.updated_at||"")||0)>=(Date.parse(a.quota?.updated_at||"")||0)?{...a,quota:resetQuota.quota}:a;
   }
   const storageAction = writable && desktop?.skillCacheStats && desktop.clearSkillCache && <SkillCacheSetting lang={lang}/>;
-  const runnerLabel=t("本机设备","Local device");
-  const workLabel=t("允许接单","Accept work");
-  async function runner(start: boolean) {
-    if (pending || !desktop || !writable || runnerBusy.current) return;
-    runnerBusy.current=true;runnerRevision.current++;setBusy(true);
-    const failed=()=>start?t("本机设备启用失败，请重试。","Could not start the local device. Please try again."):t("本机设备停止失败，请重试。","Could not stop the local device. Please try again.");
-    try {
-      let r=await desktop.runnerStatus();
-      if(r.running!==start){
-        // Stopping clears the native runner configuration. Reuse the existing
-        // authenticated node.save path before restarting, not stale credentials.
-        if(start&&!r.configured&&api.mode==="remote"&&!await mutate({type:"node.save",node:{...node,local:true}},()=>{})){
-          setRunnerState(r);show(failed(), {tone:"error"});return;
-        }
-        r=await (start?desktop.startRunner():desktop.stopRunner());
-      }
-      setRunnerState(r);
-      if(r.running!==start){
-        show(start&&!r.configured?t("本机设备尚未配置，无法启用。","The local device is not configured yet."):failed(), {tone:"error"});return;
-      }
-      if(api.mode==="preview"&&node.online!==r.running)await mutate({type:"node.save",node:{...node,online:r.running}},()=>{});
-      show(start?t("本机设备已启用","Local device started"):t("本机设备已停止","Local device stopped"), {tone:"success"});
-    } catch {
-      // A failed IPC can still have changed the native state. Re-read it.
-      try{setRunnerState(await desktop.runnerStatus());}catch{/* keep the last confirmed value */}
-      show(failed(), {tone:"error"});
-    } finally {
-      runnerBusy.current=false;setBusy(false);
-    }
-  }
   return (
     <>
           <ManagedNodeActions key={node.node_id} node={node} lang={lang} transferRevision={transferRevision} mutate={mutate} onUpdate={paused?undefined:update.onUpdate} updateAvailable={!paused && update.updateAvailable}>
             {menu=><>
               <div className="detail-title-row node-title-row">
                 <h1>{hostDeviceName(node,lang)}</h1>
-                {(writable||menu)&&<div className="node-title-actions">
-                  {writable&&<div className="device-process" title={runnerLabel}>{t("本机进程","Local process")}<Toggle label={runnerLabel} checked={runnerState!.running} disabled={unavailable||busy||state.offline} onChange={value=>void runner(value)}/></div>}
-                  {menu}
-                </div>}
+                {menu && <div className="node-title-actions">{menu}</div>}
               </div>
-              {["desktop","server"].includes(device.device_type) && <div className="device-work">
-                <span>{paused?t("接单已暂停","Work paused"):workLabel}</span>
-                <Toggle label={workLabel} checked={!paused} disabled={pending||busy||state.offline}
-                  onChange={accepting_work=>{void mutate({type:"node.work",node_id:node.node_id,accepting_work});}}/>
-              </div>}
-              {!device.online || interrupted ? <>
+              {(!device.online && !paused) || interrupted ? <>
                 <DeviceNotice reason={interrupted ? "interrupted" : "device"} lang={lang}/>
                 {node.os_version && <span className="muted small">{node.os_version}</span>}
                 {update.notice}
               </> : <Section title={t("设备信息", "Device Info")}>
                 {node.alias?.trim()&&node.alias.trim()!==node.name&&<p className="device-original-name muted"><span>{t("原名称","Original name")}</span><span>{node.name}</span></p>}
-                <DeviceRuntime node={node} lang={lang}/>
+                <DeviceRuntime node={node} lang={lang} paused={paused}/>
                 {!paused && device.host_attached && !device.host_ready && <p className="muted" role="status">{deviceAvailability(device,lang)}</p>}
                 {update.notice}
               </Section>}
@@ -222,7 +182,7 @@ function DeviceDetail({
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} lang={lang}/>
                 {canAdd && <button disabled={unavailable} type="button" className="icon-button node-add-agent" title={manageLabel}
-                  aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={15}/></button>}
+                  aria-label={manageLabel} onClick={()=>setProbeOpen(true)}><Plus size={16}/></button>}
               </>}>
                 {detailCLIs.map(row=>{
                   const a=node.agents.find(agent=>agent.kind===row.engine);
@@ -334,7 +294,8 @@ function DeviceActions({mutate, ...props}: ActionProps) {
   const [renaming,setRenaming]=useState(false);
 
   return <>
-    <NodeActions {...props} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>
+    <NodeActions {...props} onUse={!props.quick && ["desktop","server"].includes(deviceType(node))
+      ? ()=>mutate({type:"node.work",node_id:node.node_id,accepting_work:node.accepting_work===false}) : undefined} onDelete={()=>setNodeDelete(true)} onRename={()=>setRenaming(true)}/>
     {renaming&&<RenameDeviceDialog pending={props.pending} node={node} lang={lang} close={()=>setRenaming(false)} save={(alias,onError)=>mutate({type:"node.rename",node_id:node.node_id,alias},onError)}/>}
     {nodeDelete && !props.protectedNode && (
       <Modal title={t("删除设备","Delete device")} closeLabel={t("关闭","Close")} close={() => setNodeDelete(false)}>

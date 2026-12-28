@@ -1,4 +1,5 @@
 import { useToast } from "./Toast";
+import { RiverEmpty } from "./RiverEmpty";
 import { useEffect, useRef, useState } from "react";
 import { Box, Check, ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
 import { matchesSkillQuery } from "../api/skillSearch";
@@ -109,7 +110,8 @@ export function RecommendedSkills({lang,skills,install,onBusy}:{lang:Lang;skills
       <div className="recommended-list">
         {catalog.status==="loading" && <p className="recommended-empty muted" role="status">{t("正在加载…","Loading…")}</p>}
         {catalog.status==="error" && <div className="recommended-empty"><p role="alert">{t("暂时无法加载推荐技能","Could not load recommended skills")}</p><button type="button" className="secondary" onClick={()=>setRetry(n=>n+1)}>{t("重试","Retry")}</button></div>}
-        {catalog.status==="ready" && !results.length && <p className="recommended-empty muted">{t("未找到匹配的技能","No matching skills")}</p>}
+        {catalog.status==="ready" && !results.length && <RiverEmpty scene={query.trim()?"drift":"lookout"}
+          title={query.trim()?t("未找到匹配的技能","No matching skills"):t("暂无推荐技能","No recommendations")}/>}
         {results.map(row => {
           const installed = row.installed || installedRecommendations.has(row.id);
           const open = expanded===row.id;

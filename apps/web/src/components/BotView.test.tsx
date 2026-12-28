@@ -4,6 +4,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotView } from "./BotView";
+import { Markdown } from "./ui";
 import { AgentApproval } from "./AgentApproval";
 import { previewSeed } from "../api/seed";
 import { createPreviewApi } from "../api/preview";
@@ -11,6 +12,40 @@ import { emptySession } from "../api/sessions";
 import type { Message } from "../api/models";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("folds only long tables and copies every row even while folded",async()=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const writeText=vi.fn(async()=>{});
+  vi.stubGlobal("navigator",{clipboard:{writeText}});
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;};
+  const host=document.createElement("div");
+  document.body.append(host);
+  const root=createRoot(host);
+  const draw=(n:number)=>act(async()=>root.render(<Markdown content={["|编号|判定|","|---|---|",
+    ...Array.from({length:n},(_,i)=>"|"+(i+1)+"|**通过**|")].join("\n")}/>));
+  const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
+  try {
+    await draw(10);
+    expect(host.querySelector("[aria-expanded]")).toBeNull();
+    await draw(12);
+    expect(host.querySelector("tbody")?.rows.length).toBe(10);
+    expect(host.textContent).toContain("展开全部 12 行");
+    await click('[aria-label="复制表格"]');
+    expect(writeText).toHaveBeenCalledWith(["编号\t判定",...Array.from({length:12},(_,i)=>(i+1)+"\t通过")].join("\n"));
+    await click('[aria-label="全屏查看表格"]');
+    expect(document.querySelector("dialog tbody")?.querySelectorAll("tr")).toHaveLength(12);
+    await click('dialog [aria-label="关闭"]');
+    expect(host.querySelector("tbody")?.rows.length).toBe(10);
+    await click('[aria-expanded=false]');
+    expect(host.querySelector("tbody")?.rows.length).toBe(12);
+    await click('[aria-expanded=true]');
+    expect(host.querySelector("tbody")?.rows.length).toBe(10);
+  } finally {
+    act(()=>root.unmount());host.remove();
+  }
+});
 
 it("shows the approval scope in both languages and waits for a live notification stream",()=>{
   const message:Message={message_id:"m",role:"assistant",content:"",created_at:"",question_card:{

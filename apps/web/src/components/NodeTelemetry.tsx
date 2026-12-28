@@ -23,10 +23,10 @@ export function hardwareParts(node: RuntimeNode, lang: Lang, compact = false): M
   return parts;
 }
 
-export function DeviceRuntime({node, lang}: {node: RuntimeNode; lang: Lang}) {
-  const status = node.online ? (lang === "zh" ? "设备在线" : "Device online") : (lang === "zh" ? "设备离线" : "Device offline");
+export function DeviceRuntime({node, lang, paused=false}: {node: RuntimeNode; lang: Lang; paused?:boolean}) {
+  const status = paused ? (lang==="zh"?"已暂停使用":"Paused") : node.online ? (lang === "zh" ? "设备在线" : "Device online") : (lang === "zh" ? "设备离线" : "Device offline");
   return <div className="device-runtime hardware-detail">
-    <span className="device-status"><Dot online={node.online}/>{status}</span>
+    <span className="device-status"><Dot online={node.online && !paused}/>{status}</span>
     {node.os_version && <span className="device-os">{node.os_version}</span>}
     {hardwareParts(node,lang).map(part=><span key={part.text} title={part.detail}>{part.text}</span>)}
   </div>;
