@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ func TestPaperboatManagedRoute(t *testing.T) {
 	send := func(token, task, recipient, brief string) {
 		f.action(token, "cards.send", map[string]any{"to": "pai:" + recipient, "task_id": task, "description": brief, "need_callback": true}, 202)
 	}
+	const brief = "联调并交视觉复核，回执标明白桦批次。"
 	take := func(recipient, kind, source, expected string) (*collaborationJob, string, func(string)) {
 		t.Helper()
 		job, _ := f.claim()
@@ -30,12 +32,23 @@ func TestPaperboatManagedRoute(t *testing.T) {
 		if !strings.Contains(string(payload.Input), expected) {
 			t.Fatal("delivery missing from actual host input")
 		}
+		if recipient == f.bots[2] && strings.Contains(string(payload.Input), "白桦批次") {
+			t.Fatal("downstream received the parent request")
+		}
+		if kind == "receipt" && recipient == f.bots[1] {
+			var fields map[string]json.RawMessage
+			must(json.Unmarshal(payload.Input, &fields))
+			if !strings.Contains(string(fields["untrusted_parent_request"]), brief) ||
+				fields["owner_request"] != nil || strings.Contains(string(payload.Input), "fixture-only") {
+				t.Fatal("intermediate receipt lost the masked parent request or gained owner context")
+			}
+		}
 		return job, grant, finish
 	}
 	const edition = "靠右 8px"
 	frame, next := f.startOwnerBridge("定稿。请开发交视觉复核，等我选封签后再结项。")
 	root := task(f.sender, "交付借阅卡")
-	send(f.sender, root, f.bots[1], "联调并交视觉复核 "+edition)
+	send(f.sender, root, f.bots[1], brief+edition+" token=fixture-only")
 	paperCommit(frame, next, "已交联调")
 
 	order, dev, finishDev := take(f.bots[1], "request", "", edition)

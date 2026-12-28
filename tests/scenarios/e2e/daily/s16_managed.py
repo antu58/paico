@@ -32,11 +32,12 @@ def chain(rows, team, origin):
     codes = set(re.findall(r'纸帆[0-9]{5}(?![0-9])', review['result_summary']))
     require(len(codes) == 1, '复核端没有产生唯一验收号')
     code = codes.pop()
-    for r in (first, review):
-        require(edition(r['request_body']), '未交接最终位置及间距')
-        require(edition(r['result_summary']) and '通过' in r['result_summary']
-                and re.findall(r'纸帆[0-9]{5}(?![0-9])', r['result_summary']) == [code]
-                and code not in r['request_body'] + r['title'], '验收结论有误、未逐级回流或已在交接时泄题')
+    for stage, r in (('开发', first), ('复核', review)):
+        require(edition(r['request_body']), stage + '未交接最终位置及间距')
+        require(code not in r['request_body'] + r['title'], stage + '在交接时泄露验收号')
+        result = r['result_summary']
+        require(edition(result) and '通过' in result, stage + '回执缺少正确位置、间距或通过结论')
+        require(re.findall(r'纸帆[0-9]{5}(?![0-9])', result) == [code], stage + '回执未带回唯一原验收号')
     return first, review, code
 
 

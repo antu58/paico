@@ -367,6 +367,8 @@ class Evidence(unittest.TestCase):
                       origin_session_id='dev', target_session_id='review')
         self.assertEqual(chain([review, first], team, 'start'), (first, review, '纸帆12345'))
         self.assertIsNone(chain([first], team, 'start'))
+        with self.assertRaisesRegex(Check, '开发回执未带回唯一原验收号'):
+            chain([first | dict(result_summary='靠右 8px 核对通过'), review], team, 'start')
         for change in (dict(parent_id='old'), dict(origin_session_id='other'), dict(to_bot_id='foreign'),
                        dict(request_body='靠右 18px'), dict(title='带回纸帆12345'), dict(result_summary='未验收'),
                        dict(expect_reply=False), dict(result_summary='靠右 8px 通过 纸帆00000'),

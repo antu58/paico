@@ -92,3 +92,4 @@
 - [实拍复核] `tests/tasks/ui/task-handoffs.audit.cjs` 通过本机预览的 `SKIFF_QA_URL` 和独立 `SKIFF_QA_DIR`，核对中英、宽窄、深浅主题的待确认数量、交接、触区和原卡定位。
 - [自动] #1024 `TestBotCollaborationDepthCycleAndOwnerScope` 来信标明来源任务只读，接收派拿它转派必须拒绝，独立派单按父卡接回原链。`TestOneWayCollaborationTargetsAnActiveTask` 定向来信仍可识别自己的任务。用 S16 核对逐级回执和原卡。
 - [自动] #1024 `TestCollaborationOwnerMentions` 主人直接点名的同链参与者独立于转述，伪造的来信字段、其他轮和受限来源不产生主人上下文。用 S16 验证无需重复申请同一范围内的转交。
+- [自动] #1024 `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S16` 的[隔离用例](../scenarios/e2e/testdata/paperboat_managed_test.go) 让上游只交给中间派一个批次。下游不得收到批次，中间派处理复核回执时能找回本棒委托，不得带入主人原话或敏感字段。用 S16 另核逐级回传、原卡拍板与跨项目记忆。
