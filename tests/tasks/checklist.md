@@ -15,7 +15,7 @@
 - [自动] `TestPaiBootstrapAndCleanup/TemporaryHistory` 在隔离库用创建请求明确区分临时和普通派派，拒绝同键切换保留策略、非法标记和带在途任务的删除。临时对象删除后查不到已完成、已取消任务和对应动态，普通派派删除后仍可查到原任务与动态。
 
 - [自动] `TestWorkerDomainFactAndReceipt`、`TestToolIntentReclaimAndIndependentCalls`、`TestReferenceReceiptProjection`、`TestBotCollaborationBackgroundPoolAndScopedWake` 验证重复投递不增回执，完整原件保留，普通结论在窗口结束后按序一次发布。
-- [自动] #1001 `TestPeriodicDelivery` 回放周期早报，活动与会话完整保留超过 1600 字的正文，一轮一次提醒。空报与明确静默无消息无提醒，工具参数不进会话和动态。主人原卡待答期间仍可运行下次，迟答绑定原卡。`runtime/bot-runtime/host.test.mjs` 通过本地宿主回放定时主人卡，拒绝跨目标参数。
+- [自动] #1001 `TestPeriodicDelivery` 回放周期早报，活动与会话完整保留超过 1600 字的正文，一轮一次提醒。空报与明确静默无消息无提醒，工具参数不进会话和动态。主人原卡待答期间仍可运行下次，迟答绑定原卡。`TestSchedulesPostgres` 在同一快照确认第二次请求已领取且运行结束，再核对两条未读汇报和两张原卡。`runtime/bot-runtime/host.test.mjs` 通过本地宿主回放定时主人卡，拒绝跨目标参数。
 - [自动] `Test653ScheduleConclusion` 一次性定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。
 - [自动] `TestOutputImportance` 核验同文案下任务进度、普通失败、有验收条件的进行中或受阻任务失败与结项，`TestOutputScheduleBlock` 核对一次性定时执行受阻的实际消息数、任务状态和提醒数。
 - [自动] `TestDeviceHandoffReceiptHistory` 核对 Host 真实续轮输入，普通回执在释放前无消息，释放后原轮只有一条正文。

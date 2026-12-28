@@ -332,7 +332,7 @@ func TestSchedulesPostgres(t *testing.T) {
 	}
 	run(p, cron.ID, 202)
 	wait(func() bool {
-		return get(p, cron.ID).RunningAt == nil && !exists(ctx, db, `SELECT 1 FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND request_id IS NOT NULL`, p.UserID, cron.ID)
+		return exists(ctx, db, `SELECT FROM scheduled_tasks WHERE user_id=$1 AND id=$2 AND request_id IS NULL AND running_at IS NULL`, p.UserID, cron.ID)
 	})
 	if s := get(p, cron.ID); s.SessionID == nil || *s.SessionID != *initialSession {
 		t.Fatal("session not reused")
