@@ -76,7 +76,7 @@ file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[0-9]+/instruction.txt' '%[
 				input = []byte(m.Message.Content)
 			}
 			task, err := os.ReadFile(filepath.Join(home, "task"))
-			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") || strings.Count(string(input), memory) != 1 {
+			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") || strings.Contains(string(input), memory) {
 				t.Fatalf("incomplete prompt: %d bytes", len(input))
 			}
 		})

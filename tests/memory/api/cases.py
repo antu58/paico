@@ -77,19 +77,16 @@ def continuation(f):
     bot, sid = f.pair()
     mark = remember(f, bot, sid)
     sid = f.session(bot)
-    require(mark in f.chat(sid, '写一份今日简报。'), '首轮记忆未投影')
+    require(mark in f.chat(sid, '写一份今日简报。'), '首轮未读取已保存规则')
     ids = []
     for i in range(5):
         mid = f.send(sid, f'再写一份第 {i + 1} 组的简报，只写两行。')['message_id']
         require(f.reply(sid, mid)['content'].strip().startswith(mark), '续聊丢失规则')
         ids.append(mid)
     values = f.evidence('memory_bytes', ids)
-    size = index_bytes(f, bot)
-    require(len(set(ids)) == 5, '续聊样本不足')
-    for mid, n in zip(ids, values):
-        require(type(n) is int and n in (0, size), '续聊热页不完整或重复')
-        if n == 0:
-            require(f.evidence('memory_continued', [mid])[0] is True, '无连续上下文却省略热页')
+    index_bytes(f, bot)
+    require(len(set(ids)) == len(values) == 5, '续聊样本不足')
+    require(all(type(n) is int and n == 0 for n in values), '默认请求仍包含记忆正文')
 
 
 def read_report(f, task, ref):

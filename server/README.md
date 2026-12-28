@@ -312,7 +312,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 主人直发由 Core 依模型窗口、已装配输入与 Host 帧余量分配历史预算。近期消息与回读保留普通工作路径，遮罩凭据及其路径；超过 10 KiB 或序列化后超过 12 KiB 改为头尾预览；`context.read` 以 `query` 检索同会话原话（最多 8 个脱敏命中），或按本轮同会话 `message_id` 与零基码点 `offset` 只读脱敏正文，每段最多 4096 码点，可用 `next_offset` 续读、`previous_message_id` 回溯。每次回读都复核当前主人和来源，不读 CLI 文件。
 
-历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。身份规则、SOUL.md 与已提交 MEMORY.md 在宿主独立重注，不参与整理。段内固定契约、身份、热页基线和摘要排在动态状态前，新增记忆追加到尾部；换段、授权变化、改口撤回、引擎变更或宿主重建时重新锚定。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
+历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。宿主在每次推理保留极简引导和一份 SOUL.md。`memory` 按需检索已提交的本派派记忆。挂载技能只下发编号、名称、摘要、版本、哈希和 `skills.read` 标识，命中后按本轮版本分页读取正文和清单内的参考文件。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
 
 仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id}`，只转贴，不启动问答轮次。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
 
@@ -350,6 +350,8 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 每个话题独立按 `position` 升序展示，允许跳号。排队输入在实际认领时取得新位置，编辑内容保留原位。`revision` 表示当前话题版本，`turn_revision` 标记最近一次发轮，轮次结束后保留。消息时间只用于显示。同轮回复用 `reply_to_message_id`，活动卡用 `activity_turn_id` 对应用户消息的 `turn_id`。
 
 直发 `delivery:"interrupt"` 和队列提升可传观察到的 `turn_id`。不传时记下服务端收到请求时的活动轮，宿主准备期间轮次变化返回 409 `TURN_CHANGED`。归档话题发送或重试前需先恢复，否则返回 409 `TOPIC_ARCHIVED`。
+
+主人前台对话的公开过渡文字按出现顺序保留。工具活动复用 `message.created` 增量，按 `activity_turn_id` 归组，空正文系统消息的 `tool_steps[]` 只含 `id,label,label_en,status`。状态为 `running/succeeded/failed/canceled`。轻工具同轮一行，设备执行、派派协作及决策等成功后由原卡接替。派工成功和重放都回读 `task_code` 与设备 `status`。状态暂不可读时仍保留提交回执。
 
 消息 `status` 为 queued/sending/failed/sent，失败返回简短 `error`；`turn_id` 标识实际生成轮次，尚未认领时为空。正常和停止后的助手消息可通过 `reply_to_message_id` 关联用户消息。停止时原用户消息为 sent，非空部分助手回复标记 `interrupted:true`，无文本时不新增助手消息。同会话排队消息以 `created_at,id` FIFO 认领，重启恢复仍未认领的消息；已开始而实际失败的原用户消息与附件保留供重试。停止生成以 `active_turn_id` 为准，不能使用会话 status 推断（设备任务或派派协作仍可使会话 running）。侧栏排序与快捷位见[四端交互规则](../docs/okf/services/多端客户端形态.md#会话草稿与确认)。
 

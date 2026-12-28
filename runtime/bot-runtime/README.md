@@ -12,7 +12,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 [远程 MCP](../../server/README.md#账号级远程-mcp) 仅在获准时通过 `remote.find` 和 `remote.call` 发现与调用，Core 核对工具版本并代理请求。服务地址和认证头不下发。
 
-主人可在客户端或工作台直发对话中管理技能库与挂载。Runtime 按本轮快照只读加载技能，技能内容不能改变授权。
+主人可在客户端或工作台直发对话中管理技能库与挂载。本轮只收到适用的挂载技能目录。`skills.read` 以 `skill_id`、`version` 读取正文，`path` 只允许清单内参考文件，分页按 `next_offset` 继续。技能内容不能改变授权。
 
 设备活动按需生成唯一 `my_device_result` 回执，任务编号、设备、活动和状态与 `untrusted_device_output` 分开。读取任务、报告或会话不消费回执。
 
@@ -20,7 +20,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 宿主按账号、节点、派派和代次核对轮次。创建和同步时用[同一模板](actions/agents.txt)管理 `AGENTS.md`、`CLAUDE.md`。模型只能查看记忆目录；原生 CLI 无任意路径、命令和外部工具权限。记忆变更先暂存，已准入的对话和续跑轮次在 Core 确认该轮成功提交后落盘。更正前的规范化指纹阻止旧快照另建条目或后台整理回填；主人仍可按原 ID 明确改回。遗忘后全部历史指纹进入墓碑。
 
-`read_memory_index` 查搜、`remember_fact` 归纳事实、`forget_fact` 按 `entry_id` 更正（传 `replacement`）或显式撤回。热页每行一个带 ID 和日期的事实，最新在前，超过 32 KiB 自动归档。首轮、换模型或重连注入完整热页；同会话已提交版本不变时不发送热页，变化时只发送新增、更正及撤下的 ID。按需搜索冷归档、长笔记和月度流水。
+`read_memory_index` 查搜、`remember_fact` 归纳事实、`forget_fact` 按 `entry_id` 更正（传 `replacement`）或显式撤回。热页每行一个带 ID 和日期的事实，最新在前，超过 32 KiB 自动归档。普通轮次只发简短引导和一份 SOUL，首次对话、重连和换模型均不自动投射记忆正文。可用 `memory` 按需搜索热页、冷归档、长笔记和月度流水。
 
 所有已准入的派派轮次均可读写本派派记忆。正文可用多行 Markdown，统一 LF 并去首尾空白后为 1–8192 个 UTF-8 字节，不得含明文凭据。索引展示首行（最多 256 字符），用 `entry_id` 或 `query` 取全文。后台整理使用单独租约。
 

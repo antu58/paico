@@ -44,7 +44,7 @@ func TestHostMemoryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, _ := p.load("AGENTS.md")
-	if other, _ := p.load("CLAUDE.md"); strings.Contains(rules, "pais.list") || !strings.Contains(rules, "MEMORY.md") || other != rules {
+	if other, _ := p.load("CLAUDE.md"); !strings.Contains(rules, "协作") || !strings.Contains(rules, "MEMORY.md") || !strings.Contains(rules, "偏好") || !strings.Contains(rules, "memory.remember") || strings.Count(rules, "\n") > 8 || other != rules {
 		t.Fatal("template not restored")
 	}
 	if st, e := os.Stat(p.dir); e != nil || st.Mode().Perm()&0077 != 0 {
@@ -451,29 +451,6 @@ func TestHostLegacyMemory(t *testing.T) {
 	}
 }
 
-func TestContextPrefix(t *testing.T) {
-	k := Kernel{}
-	d := protocol.TurnStartPayload{BotID: nonce(), SessionID: nonce(), Origin: "owner_workbench", TurnEngine: protocol.TurnEngine{Engine: "pi-agent"}, MemoryMode: "read_only"}
-	check := func(page string, want int) {
-		t.Helper()
-		k.freezeMemory(&d, page)
-		if d.MemoryDeltaBytes != want {
-			t.Fatalf("delta=%d want=%d", d.MemoryDeltaBytes, want)
-		}
-	}
-	check("base", 0)
-	check("新增\nbase", len("新增\n"))
-	check("edited", 0)
-	check("second-edited", 7)
-	d.Engine = "agy"
-	check("third-second-edited", 0)
-	d.History = []json.RawMessage{json.RawMessage(`{"role":"summary","sections":{}}`)}
-	check("next-third-second-edited", 0)
-	k.invalidate(d.BotID, d.SessionID)
-	check("after-next-third-second-edited", 0)
-	check("", 0)
-}
-
 func TestContextAnchors(t *testing.T) {
 	state, bot, session := t.TempDir(), nonce(), nonce()
 	for i, engine := range []string{"pi-agent", "agy", "codex"} {
@@ -483,7 +460,7 @@ func TestContextAnchors(t *testing.T) {
 		wantUsage := protocol.TokenUsage{Input: 20, Cached: 5, Output: 7}
 		rt := Runtime{Ready: func(protocol.TurnEngine) bool { return true }, Run: func(_ context.Context, d protocol.TurnStartPayload, page string, usage *protocol.TokenUsage, _ func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 			*usage = wantUsage
-			if strings.Count(d.MemoryRules, actions.Agents) != 1 || d.Soul != wantSoul || page != wantPage || page == "" || len(d.AllowedTools) != 0 || len(d.History) != 1 || strings.Contains(string(d.History[0]), wantSoul) {
+			if strings.Count(d.MemoryRules, actions.Agents) != 1 || d.Soul != wantSoul || page != "" || len(d.AllowedTools) != 0 || len(d.History) != 1 || strings.Contains(string(d.History[0]), wantSoul) {
 				t.Errorf("%s: stale, missing or duplicated anchors or new grants", engine)
 			}
 			return "done", nil
@@ -525,7 +502,7 @@ func TestContextAnchors(t *testing.T) {
 	}
 }
 
-func TestHostMemorySessionDeltas(t *testing.T) {
+func TestMemoryOnDemand(t *testing.T) {
 	gen, bot, session := nonce(), nonce(), nonce()
 	frames := make(chan protocol.Message, 8)
 	pages := make(chan string, 1)
@@ -533,7 +510,29 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		if !strings.Contains(d.MemoryRules, "SOUL.md") || d.Soul == "" {
 			t.Error("missing fixed rules")
 		}
-		pages <- page
+		if page != "" || strings.Contains(string(marshal(d)), "existing") {
+			t.Error("committed memory pushed into a new conversation")
+		}
+		if strings.Contains(string(d.Input), "之前定过什么") {
+			if !strings.Contains(d.MemoryRules, "偏好") || !strings.Contains(d.MemoryRules, "memory") {
+				t.Error("missing query guidance")
+			}
+			result, err := tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"query": "周报"})})
+			var hits []struct{ Text string }
+			if err != nil || !result.OK || json.Unmarshal(result.Result, &hits) != nil || len(hits) != 1 {
+				t.Error("missing or unrelated preference")
+				pages <- ""
+				return "", err
+			}
+			pages <- hits[0].Text
+			return hits[0].Text, nil
+		}
+		index, err := tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{})})
+		var read struct{ Content string }
+		if err != nil || !index.OK || json.Unmarshal(index.Result, &read) != nil {
+			t.Error("memory unavailable on demand")
+		}
+		pages <- read.Content
 		var input map[string]string
 		json.Unmarshal(d.Input, &input)
 		if input["op"] != "" {
@@ -571,7 +570,9 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 		if args == nil {
 			args = map[string]string{}
 		}
-		args["message"] = "周五想看中文总结"
+		if args["message"] == "" {
+			args["message"] = "请记住，周五想看中文总结"
+		}
 		m.Payload = marshal(protocol.TurnStartPayload{TurnEngine: e, Origin: "owner_workbench", AllowedTools: []string{"read_memory_index", "remember_fact", "forget_fact"}, MemoryMode: "read_write", Input: marshal(args), ExpiresAt: time.Now().Add(time.Minute)})
 		k.Handle(m)
 		if f := <-frames; f.Type != protocol.TurnFinish {
@@ -600,10 +601,13 @@ func TestHostMemorySessionDeltas(t *testing.T) {
 	}
 	first := run("one", nil)
 	if !strings.Contains(first, "existing") || run("one", nil) != first {
-		t.Fatal("stateless second turn lost the committed hot page")
+		t.Fatal("explicit reads did not see the committed page")
 	}
 	if run("one", map[string]string{"op": "remember_fact", "fact": "每周中文周报"}) != first {
 		t.Fatal("uncommitted changes visible")
+	}
+	if answer := run("one", map[string]string{"message": "关于周报，之前定过什么？"}); answer != "每周中文周报" {
+		t.Fatal("wrong preference", answer)
 	}
 	rows, e := parseFacts(run("one", nil))
 	if e != nil || len(rows) != 2 {

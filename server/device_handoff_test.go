@@ -267,7 +267,7 @@ func TestDispatchProgress(t *testing.T) {
 		r := map[string]any{"accepted": true}
 		dispatchProgress(r, state, "", nil)
 		switch state {
-		case "queued", "", "unknown":
+		case "", "unknown":
 			if r["status"] != nil {
 				t.Fatal(r)
 			}

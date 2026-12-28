@@ -56,7 +56,7 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "location hints", "destructive", "OS denial", "device_question", `"type":"device_blocked","reason":`, "memory/<topic>.md"} {
+	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "destructive", "OS denial", "device_question", `"type":"device_blocked","reason":`, "memory/<topic>.md"} {
 		if !strings.Contains(context, rule) {
 			t.Fatalf("missing Worker rule %q", rule)
 		}
@@ -88,8 +88,8 @@ func TestRouterMemoryTemplateRefresh(t *testing.T) {
 		if strings.Contains(prompt, "background task executor") {
 			t.Fatal("duplicate identity")
 		}
-		if !strings.Contains(prompt, saved) {
-			t.Fatalf("%s lost shared memory", kind)
+		if strings.Contains(prompt, saved) {
+			t.Fatalf("%s injected private notes", kind)
 		}
 		if strings.Count(prompt, routerRules) != 1 || strings.Contains(prompt, "You execute background tasks on this device") {
 			t.Fatalf("%s duplicated rules", kind)
@@ -446,7 +446,7 @@ func TestOversizedRouterMemoryDoesNotBlockTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rules, err := routerContextFor(config{StateDir: state, Name: "fixture"}, false)
-	if err != nil || !strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "MEMORY.md") || len(rules) > 10<<10 || strings.Contains(rules, "�") {
+	if err != nil || strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "MEMORY.md") || len(rules) > 4096 || strings.Contains(rules, "�") {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(file)

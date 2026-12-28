@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
@@ -56,14 +57,7 @@ func (a *app) readSkillReference(w http.ResponseWriter, r *http.Request) {
 		must(err)
 		var manifest []protocol.SkillReference
 		must(json.Unmarshal(raw, &manifest))
-		for _, ref := range manifest {
-			if ref.Path == rel {
-				dir := skillDirectoryPath(a.root, false, p.UserID, "skill-files", key, strconv.Itoa(version))
-				body = readSkillFiles(dir, []protocol.SkillReference{ref})[rel]
-				return
-			}
-		}
-		fail(404, "skill file not found")
+		body = a.skillReference(p.UserID, key, version, rel, manifest)
 	})
 	binary := !utf8.Valid(body)
 	content := ""
@@ -71,6 +65,70 @@ func (a *app) readSkillReference(w http.ResponseWriter, r *http.Request) {
 		content = string(body)
 	}
 	jsonOut(w, 200, map[string]any{"path": rel, "size": len(body), "content": content, "binary": binary})
+}
+
+func (a *app) skillReference(user, key string, version int, rel string, manifest []protocol.SkillReference) []byte {
+	for _, ref := range manifest {
+		if ref.Path == rel {
+			dir := skillDirectoryPath(a.root, false, user, "skill-files", key, strconv.Itoa(version))
+			return readSkillFiles(dir, []protocol.SkillReference{ref})[rel]
+		}
+	}
+	fail(404, "skill file not found")
+	return nil
+}
+
+// The issued index and every subsequent read share the same live mount scope.
+const chatSkills = `
+ FROM bot_skills bs JOIN skills s ON (s.user_id,s.id)=(bs.user_id,bs.skill_id)
+ JOIN LATERAL (SELECT * FROM skill_versions WHERE user_id=s.user_id AND skill_id=s.id ORDER BY version DESC LIMIT 1) v ON true
+ WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
+ AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3)`
+
+func (a *app) readChatSkill(ctx context.Context, c callContext, i input) map[string]any {
+	key, version, rel := safeID(i.str("skill_id")), intField(i, "version", 0), i.str("path")
+	require(rel == "" || rel == "SKILL.md" || skillRelativePath(rel), 400, "invalid skill file path")
+	user := c.Actor.UserID
+	var result map[string]any
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		require(c.host != nil && c.host.live(ctx, t), 403, "expired turn")
+		issued := false
+		for _, skill := range c.host.skills {
+			if skill.ID == key && skill.Version == version {
+				issued = true
+				break
+			}
+		}
+		require(issued, 403, "skill not available in this turn")
+		var body, hash string
+		var raw []byte
+		err := t.QueryRowContext(ctx, `SELECT v.content,v.content_hash,v.references_manifest`+chatSkills+` AND s.id=$4 AND v.version=$5`, user, c.Bot, c.origin() == originBusinessEvent, key, version).Scan(&body, &hash, &raw)
+		require(err != sql.ErrNoRows, 403, "skill no longer available")
+		must(err)
+		require(digest(body) == hash, 409, "skill integrity check failed")
+		var refs []protocol.SkillReference
+		must(json.Unmarshal(raw, &refs))
+		field := "content"
+		if rel != "" && rel != "SKILL.md" {
+			data := a.skillReference(user, key, version, rel, refs)
+			if utf8.Valid(data) {
+				body = string(data)
+			} else {
+				body, field = base64.StdEncoding.EncodeToString(data), "content_base64"
+			}
+		}
+		result = textReportPage(i, body, field)
+		delete(result, "report_id")
+		if (rel == "" || rel == "SKILL.md") && i["offset"] == nil && len(refs) > 0 {
+			paths := make([]string, len(refs))
+			for i, ref := range refs {
+				paths[i] = ref.Path
+			}
+			result["references"] = paths
+		}
+	})
+	return result
 }
 
 func publicIP(ip netip.Addr) bool {

@@ -16,7 +16,7 @@ import (
 )
 
 // Host v1 has no tokenizer. Reserve room for local rules,
-// the full hot page, tool contracts, results and output. The wire limit applies
+// granted tool contracts, results and output. The wire limit applies
 // independently, including the current input, skills, resources and profile.
 func contextBudget(contextWindow int, fixed int) int {
 	window := protocol.CleanContextWindow(contextWindow)

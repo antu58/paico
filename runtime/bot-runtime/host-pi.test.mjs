@@ -188,6 +188,7 @@ else {
   writeFileSync(join(opts.cwd,'more'),'');
   assert.deepEqual(await next(),{...first,text:'一二'});
   writeFileSync(join(opts.cwd,'finish'),'');
+  assert.deepEqual(await next(),{type:'discovery',operation_id:first.operation_id});
   assert.deepEqual(await next(),{type:'stream',text:'final'});
   assert.equal((await next()).type,'finish');
   p.stdin.end();

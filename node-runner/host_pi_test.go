@@ -47,7 +47,7 @@ if(['--version','--help'].includes(arg)) {
  send({id,type:'response',command:type,success:true,data:type==='new_session'?{cancelled:false}:{disposition:'started'}});
  if(type==='new_session'){dirty=false;return}
  if(type!=='prompt'||dirty||!process.argv.includes('--no-tools')||!process.argv.includes('--no-session'))process.exit(2);
- if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.split("committed-page").length!==2)process.exit(3);
+ if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.includes("committed-page"))process.exit(3);
  dirty=true;
  const url=message.match(/http:\/\/127[.]0[.]0[.]1:[0-9]+/);
  if(url){require('node:http').get(url[0],res=>{

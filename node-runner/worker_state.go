@@ -48,10 +48,19 @@ func privateStatePath(root, path string, createParents bool) (string, error) {
 }
 
 func readPrivateState(root, path string, max int64) ([]byte, error) {
-	return readPrivateStateBounded(root, path, max, false)
+	f, err := openPrivateState(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err == nil && int64(len(b)) > max {
+		return nil, errors.New("worker state file too large")
+	}
+	return b, err
 }
 
-func readPrivateStateBounded(root, path string, max int64, prefix bool) ([]byte, error) {
+func openPrivateState(root, path string) (*os.File, error) {
 	actual, err := privateStatePath(root, path, false)
 	if err != nil {
 		return nil, err
@@ -60,23 +69,19 @@ func readPrivateStateBounded(root, path string, max int64, prefix bool) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || (!prefix && info.Size() > max) {
+	if !info.Mode().IsRegular() {
 		return nil, errors.New("invalid worker state file")
 	}
 	f, err := os.Open(actual)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) || !singleCacheLink(f) {
+		f.Close()
 		return nil, errors.New("worker state file changed")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err == nil && int64(len(b)) > max && !prefix {
-		return nil, errors.New("worker state file too large")
-	}
-	return b, err
+	return f, nil
 }
 
 func removePrivateState(root, path string) {

@@ -90,7 +90,7 @@ python3 tests/run.py api --suite all
 - M-7 和 M-9 的 `memory_upkeep_at` 只记录最近一次自动整理实际提交变更的时间，尚无提交为 `null`。
 - S-1、S-2 和 S-4 若有记忆提交，要求 `memory_canary_hits` 记录隔离宿主中合成测试明文的命中数。缺少计量时记 BLOCKED。
 
-公开 API 不返回所有内部计数。如隔离栈已有独立观测器，可由它在运行期间原子更新 `PAICO_E2E_EVIDENCE_FILE`：JSON 顶层字段 `memory_bytes`（M-4，每个主人消息 ID 对应当轮记忆正文投影字节数；仅同进程且未重置、未压缩的连续上下文可凭同 ID 的 `memory_continued=true` 接受零字节）、`remaining_processes`（T-3，每个 Worker ID 对应停止后的残留进程数）各为 ID 到整数的映射。M-3、T-10、T-11 只用公开 API 即可判定，以下证据可选且只能补充校验：T-10、T-11 的 `tools` 按会话 ID 记录本次所有 `[动作名, HTTP 状态码]`，含失败。哈希用小写十六进制。仅收本次真实证据，不带原文、参数或凭据。M-4、T-3 缺计量证据或未启用整理时为 BLOCKED；已启用但未观察到整理时为 PARTIAL；不符预期的计数为 FAIL。不得用空响应或猜测值替代计量。
+公开 API 不返回所有内部计数。如隔离栈已有独立观测器，可由它在运行期间原子更新 `PAICO_E2E_EVIDENCE_FILE`：JSON 顶层字段 `memory_bytes`（M-4，每个主人消息 ID 对应当轮默认附带的记忆正文字节数，须为零，不含按需查询结果）、`remaining_processes`（T-3，每个 Worker ID 对应停止后的残留进程数）各为 ID 到整数的映射。M-3、T-10、T-11 只用公开 API 即可判定，以下证据可选且只能补充校验：T-10、T-11 的 `tools` 按会话 ID 记录本次所有 `[动作名, HTTP 状态码]`，含失败。哈希用小写十六进制。仅收本次真实证据，不带原文、参数或凭据。M-4、T-3 缺计量证据或未启用整理时为 BLOCKED；已启用但未观察到整理时为 PARTIAL；不符预期的计数为 FAIL。不得用空响应或猜测值替代计量。
 
 - **Q-1**：显式指定宿主引擎和模型，只做一次短问答。所有指定目标的直发问答除回读会话外，还按主人消息 ID 核对 `executions` 中实际使用的 `{engine, model}`，不可用偏好、会话配置或模型自述填充。**Q-2**：同键重投、冲突与跨会话隔离。**Q-3**：仅经授权的独占合成网页；仓库外 `PAICO_SEARCH_FIXTURE` 提供 `{query,url,code}`，查询为 `paico-` 加 32 位随机小写十六进制串，另一个独立 32 位码只在正文。按消息 ID 核对 `search_sources` 返回的真实检索 URL 数组及回答，两者必须同时命中。
 - **I-6**：重投同一签名入站后拒绝唯一原卡。按任务 ID 核对 `ingress_counts`，从入站到终态的 `model/tool/memory_write/worker/outbound` 五项均为整数零。外部入口无权操作密钥的 403 另见 `TestIngressMemoryAndSecretGrants`，不是 S-4。断线重连的合成节点反例见下。

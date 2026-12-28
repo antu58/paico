@@ -163,6 +163,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.readMCPResult(ctx, call, i))
 		return
+	case "read_skill":
+		require(modelAction, 403, "use_action required")
+		taskResult(200, a.readChatSkill(ctx, call, i))
+		return
 	case "read_context":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.readContext(ctx, call, i))
@@ -287,25 +291,29 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})
 		if modelAction || call.host != nil || call.IngressID != "" {
-			var state, summary string
+			var state, summary, taskCode string
 			var failure []byte
 			var wake bool
-			err := a.db.QueryRowContext(ctx, `SELECT w.status,
+			err := a.db.QueryRowContext(ctx, `SELECT w.status,i.code,
                 CASE WHEN w.failure IS NULL AND w.status IN ('failed','canceled') THEN w.log_summary ELSE '' END,
                 w.failure,c.need_callback AND c.status<>'canceled'
-                FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &summary, &failure, &wake)
+                FROM workers w JOIN task_cards c USING(user_id,id) JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+                WHERE w.user_id=$1 AND w.id=$2`, p.UserID, job.ID).Scan(&state, &taskCode, &summary, &failure, &wake)
 			if err != nil {
 				// Dispatch has committed. Do not make a failed status read an invitation to resubmit.
 				log.Printf("worker status unavailable after dispatch: %T", err)
 				state, wake, failure = "", false, nil
 			}
-			message := "Submitted to device. Acceptance alone does not establish queue or running status. Execution may pause for owner confirmation or permission."
+			message := "Submitted to device. Execution may pause for owner confirmation or permission."
+			if err != nil {
+				message += " Current device status unavailable."
+			}
 			if wake {
 				message += " Completion starts a new turn automatically."
 			}
 			receipt := map[string]any{"accepted": true, "replayed": replayed, "activity": job.ID, "device": job.NodeID, "task_id": job.TaskID, "engine": job.Engine, "provider": job.Provider, "model": job.Model, "thinking": job.Thinking, "handoff": message}
 			if err == nil {
-				receipt["automatic_receipt"] = wake
+				receipt["task_code"], receipt["automatic_receipt"] = taskCode, wake
 			}
 			dispatchProgress(receipt, state, summary, failure)
 			jsonOut(w, 202, receipt)
@@ -317,10 +325,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	}
 }
 
-// A queue observation can expire before the model even receives the result.
+// A replay reads the current device state, even when the task is still queued.
 func dispatchProgress(receipt map[string]any, state, summary string, failure []byte) {
 	switch state {
-	case "running", "waiting_user", "succeeded", "failed", "canceled":
+	case "queued", "running", "waiting_user", "succeeded", "failed", "canceled":
 		receipt["status"] = state
 		if f := readWorkerFailure(failure, state, summary); f != nil {
 			receipt["failure"] = f

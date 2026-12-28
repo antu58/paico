@@ -87,16 +87,31 @@ const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.
 
 const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_history->-1 ? 'guidance' THEN left(w.log_summary,240) ELSE c.progress_note END`
 
-const cardProjection = cardFields + `
-    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE left(coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description),1600) END AS description,
-    ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND (c.from_kind='schedule' OR ` + resultOnRequest + `) THEN c.result_summary
-        WHEN NOT c.need_callback AND owner.status<>'pending' THEN left(coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status),1600)
-        WHEN NOT c.need_callback THEN left(c.result_summary,1600) END AS result_summary` + cardTables
+// Static SQL expressions only. Inspect the final 200 characters of a
+// bounded prefix, preserving the complete stored task and report.
+func cardPreview(expr string) string {
+	return `(SELECT CASE WHEN length(src)<=1600 THEN src ELSE
+		rtrim(left(src,1399)||coalesce(substring(tail FROM '^.*(?:[。！？!?\r\n]|\.[[:space:]])'),
+			substring(tail FROM '^.*[[:space:]]'),tail),E' \t\r\n')||'…' END
+		FROM (SELECT left(` + expr + `,1601) AS src) p
+		CROSS JOIN LATERAL (SELECT substr(src,1400,200) AS tail) cut)`
+}
 
-const chatCardProjection = cardFields + `
-    CASE WHEN ` + referenceCard + ` THEN '' ELSE left(c.description,1600) END AS description,
+// Legacy device deliveries already hold a redacted 1600-character prefix.
+// Only consult the original length. Never splice in the unredacted log.
+var resultPreview = cardPreview(`CASE WHEN length(c.result_summary)=1600 AND length(left(w.log_summary,1601))>1600
+	THEN c.result_summary||'…' ELSE c.result_summary END`)
+
+var cardProjection = cardFields + `
+    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE ` + cardPreview(`coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description)`) + ` END AS description,
+    ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND (c.from_kind='schedule' OR ` + resultOnRequest + `) THEN c.result_summary
+        WHEN NOT c.need_callback AND owner.status<>'pending' THEN ` + cardPreview(`coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status)`) + `
+        WHEN NOT c.need_callback THEN ` + resultPreview + ` END AS result_summary` + cardTables
+
+var chatCardProjection = cardFields + `
+    CASE WHEN ` + referenceCard + ` THEN '' ELSE ` + cardPreview("c.description") + ` END AS description,
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
-    CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN left(c.result_summary,1600) END AS result_summary,
+    CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN ` + resultPreview + ` END AS result_summary,
     CASE WHEN ` + chatResult + ` AND w.failure IS NOT NULL THEN w.failure->>'reason'
     WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
         AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)
@@ -108,14 +123,14 @@ const chatCardProjection = cardFields + `
 
 // A receipt is a separate handoff. Its anchor lives in the receiver's
 // conversation. Keep the result on the original request, once.
-const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
+var taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
     CASE WHEN c.kind='receipt' THEN c.to_bot_id ELSE coalesce(c.from_bot_id,c.to_bot_id) END AS bot_id,
     CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
     CASE WHEN c.kind='receipt' THEN 'receipt' WHEN c.to_kind='device' THEN 'device_run'
          WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
     CASE WHEN c.kind='receipt' THEN c.progress_note
-         ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE left(c.result_summary,1600) END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
+         ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE ` + resultPreview + ` END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
     c.updated_at,c.origin_message_id AS message_id,c.title AS action_title,w.failure
     FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
@@ -124,7 +139,7 @@ const taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.
     LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
     WHERE c.user_id=$1 AND (c.kind='request' OR (` + referenceCard + `))`
 
-const taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
+var taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (

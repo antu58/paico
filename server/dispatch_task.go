@@ -59,7 +59,7 @@ SELECT i.epoch,r.status,r.reason FROM items i LEFT JOIN LATERAL (
  ORDER BY (s.status IS NULL) DESC,(c.status='failed') DESC,(c.to_kind='device') DESC,c.created_seq DESC LIMIT 1
  ) r ON true WHERE i.user_id=$1 AND i.id=$2 AND `+dispatchReady+` FOR UPDATE OF i)
  UPDATE items i SET status=CASE r.status WHEN 'failed' THEN 'blocked' WHEN 'canceled' THEN 'canceled' ELSE 'done' END,
- summary=CASE WHEN r.status IN ('failed','done') THEN left(r.reason,1600) ELSE i.summary END,
+ summary=CASE WHEN r.status IN ('failed','done') THEN `+cardPreview("r.reason")+` ELSE i.summary END,
  cancel_reason=CASE WHEN r.status='canceled' THEN r.reason ELSE '' END
  FROM ready r WHERE i.user_id=$1 AND i.id=$2 AND i.epoch=r.epoch`, user, task)
 }

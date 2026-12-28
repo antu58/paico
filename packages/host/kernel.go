@@ -66,7 +66,6 @@ type Kernel struct {
 	offers           map[string]reservation
 	turns            map[string]*localTurn
 	nightly          map[string]*upkeep
-	prefixes         map[string]memoryPrefix
 	draining         bool
 	seatDrain        bool
 }
@@ -231,43 +230,7 @@ func (k *Kernel) sync(m protocol.Message) {
 	k.nightLocked(time.Now())
 }
 
-type memoryPrefix struct {
-	bot, scope, digest string
-	size               int
-}
-
-// MEMORY.md prepends new facts. Only keep a digest of the segment's base;
-// edits, withdrawals, changed authority and new handoffs re-anchor immediately.
-func (k *Kernel) freezeMemory(d *protocol.TurnStartPayload, page string) {
-	d.MemoryDeltaBytes = 0
-	if d.Origin != "owner_workbench" || d.MemoryMode == "" || d.MemoryMode == "none" {
-		return
-	}
-	var head struct{ Role string }
-	var summary json.RawMessage
-	if len(d.History) > 0 && json.Unmarshal(d.History[0], &head) == nil && head.Role == "summary" {
-		summary = d.History[0]
-	}
-	engine := d.TurnEngine
-	engine.MessageID = ""
-	scope := checksum(string(marshal([]any{engine, d.Soul, d.MemoryRules, d.AllowedTools, summary})))
-	p := k.prefixes[d.SessionID]
-	if n := len(page) - p.size; p.bot == d.BotID && p.scope == scope && n >= 0 && checksum(page[n:]) == p.digest {
-		d.MemoryDeltaBytes = n
-		return
-	}
-	if k.prefixes == nil || len(k.prefixes) >= 256 {
-		k.prefixes = map[string]memoryPrefix{}
-	}
-	k.prefixes[d.SessionID] = memoryPrefix{d.BotID, scope, checksum(page), len(page)}
-}
-
 func (k *Kernel) invalidate(bot, session string) {
-	for id, p := range k.prefixes {
-		if (bot == "" || bot == p.bot) && (session == "" || session == id) {
-			delete(k.prefixes, id)
-		}
-	}
 	if k.runtime.Invalidate != nil {
 		k.runtime.Invalidate(bot, session)
 	}
@@ -366,7 +329,6 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostTimeout, Stage: "setup"}, "")
 			return true
 		}
-		content := ""
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
 		data.BotID, data.SessionID = m.BotID, m.SessionID
@@ -383,7 +345,8 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 		} else if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
 			var err error
-			t.memory, content, err = p.beginMemory(m.TurnID, data.MessageID, nil)
+			// Retain the local privacy guard and edit fence. Conversation prompts pull facts through memory.
+			t.memory, _, err = p.beginMemory(m.TurnID, data.MessageID, nil)
 			if err != nil {
 				cancel()
 				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"}, "")
@@ -402,7 +365,6 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 		}
 		memoryTools(&data)
-		k.freezeMemory(&data, content)
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()
@@ -412,7 +374,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 				delete(k.turns, m.TurnID)
 			}
 		})
-		k.wg.Go(func() { k.run(ctx, t, data, content) })
+		k.wg.Go(func() { k.run(ctx, t, data) })
 	default:
 		t := k.turns[m.TurnID]
 		if t == nil || !sameTurn(m, t.frame) {
@@ -534,6 +496,14 @@ func isolatedQuestion(origin string) bool {
 }
 
 type stepKey struct{}
+type discoveryKey struct{}
+
+// ReportDiscovery covers the local schema lookup that never enters the tool callback.
+func ReportDiscovery(ctx context.Context, op string) {
+	if report, _ := ctx.Value(discoveryKey{}).(func(string)); report != nil {
+		report(op)
+	}
+}
 
 // StepStream is scoped to the synchronous runtime invocation.
 func StepStream(ctx context.Context) func(string, string) error {
@@ -541,7 +511,7 @@ func StepStream(ctx context.Context) func(string, string) error {
 	return send
 }
 
-func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload, page string) {
+func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload) {
 	if k.runtime.Web == nil {
 		d.AllowedTools = slices.DeleteFunc(d.AllowedTools, IsWebTool)
 	}
@@ -589,7 +559,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			if _, err := hex.DecodeString(op); err != nil || len(op) != 64 {
 				return os.ErrInvalid
 			}
-			previous = ""
+			if previous != "" {
+				stream("")
+			}
 			seq++
 			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil {
 				return err
@@ -598,8 +570,30 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		return nil
 	}
 	ctx = context.WithValue(ctx, stepKey{}, step)
-	tool := func(v protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
-		var out protocol.ToolResultPayload
+	activity := func(op, name, status string) {
+		if d.Origin != "owner_workbench" || ctx.Err() != nil || len(op) != 64 {
+			return
+		}
+		if _, err := hex.DecodeString(op); err != nil {
+			return
+		}
+		// A plain public prefix belongs before this action, even when an
+		// adapter supplied no separate user_message.
+		if status == "running" && previous != "" {
+			prefix := previous
+			stream("")
+			if name != "save_secret" {
+				_ = step(op, prefix)
+			}
+		}
+		seq++
+		_ = k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Tool: name, Status: status})
+	}
+	ctx = context.WithValue(ctx, discoveryKey{}, func(op string) {
+		activity(op, "find_actions", "running")
+		activity(op, "find_actions", "succeeded")
+	})
+	tool := func(v protocol.ToolCallPayload) (out protocol.ToolResultPayload, err error) {
 		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
@@ -610,6 +604,14 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				return out, err
 			}
 		}
+		activity(v.OperationID, v.Tool, "running")
+		defer func() {
+			status := "failed"
+			if err == nil && out.OK {
+				status = "succeeded"
+			}
+			activity(v.OperationID, v.Tool, status)
+		}()
 		if protocol.IsMemoryTool(v.Tool) {
 			if t.memory == nil || filter != nil {
 				return memoryFailure(memoryDenied("memory unavailable during credential handling"), len(v.Args), v.Tool != "read_memory_index"), nil
@@ -685,7 +687,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	started := time.Now()
 	var usage protocol.TokenUsage
-	text, err := k.runtime.Run(ctx, d, page, &usage, stream, tool)
+	text, err := k.runtime.Run(ctx, d, "", &usage, stream, tool)
 	if isolatedQuestion(d.Origin) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
 		text = ""
 	}

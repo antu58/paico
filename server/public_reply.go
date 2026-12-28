@@ -49,16 +49,22 @@ func (s *liveChatStream) hasPrefix() bool {
 func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage) {
 	c := x.call
 	stream := a.chatStreams.get(c.Actor.UserID, c.Session, c.Turn)
-	if stream == nil {
-		return
-	}
 	var v struct {
 		protocol.TurnStreamPayload
 		Args json.RawMessage `json:"args"` // legacy steps may carry private args
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&v) != nil || v.Seq <= x.seq || (v.Delta == nil) == (v.Text == nil) {
+	if decoder.Decode(&v) != nil || v.Seq <= x.seq {
+		return
+	}
+	if v.Tool != "" || v.Status != "" {
+		if v.Args == nil && v.Text == nil && v.Delta == nil && x.card == nil && (stream != nil || v.Status != "running") {
+			a.toolActivity(ctx, x, v.TurnStreamPayload)
+		}
+		return
+	}
+	if stream == nil || (v.Delta == nil) == (v.Text == nil) {
 		return
 	}
 	if v.Delta != nil && (x.gap || v.Seq != x.seq+1) {
@@ -75,7 +81,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 			if !x.publicSource(ctx, t) || exists(ctx, t, deviceHandoff, c.Session, c.Turn) {
 				return
 			}
-			body := a.searchRedact(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))
+			body := a.searchRedact(redactContextPaths(a.receiptSafeText(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))))
 			mid := digest("step:" + c.Session + ":" + c.Turn + ":" + v.StepID)[:32]
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
                 VALUES($1,$2,'assistant',$3,jsonb_build_object('activity_turn_id',$4::text,'step_source',$5::text,'thinking_ms',$6::bigint),clock_timestamp())
