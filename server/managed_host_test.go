@@ -477,10 +477,10 @@ func managedLoop(t *testing.T, independent bool) {
 					if query.Model != nil {
 						t.Error("execution source supplied by caller")
 					}
-					source, level, revision = "device", "high", digest("channel-one")
+					source, level, revision = "platform", "high", digest("channel-one")
 					switch workerState.Load() {
 					case 1:
-						revision = digest("channel-two")
+						source, revision = "device", digest("channel-two")
 					case 2:
 						m.Payload = mustJSON(map[string]any{})
 						return c.Send(m) == nil
@@ -578,8 +578,14 @@ func managedLoop(t *testing.T, independent bool) {
 		}
 	}
 	if independent {
+		exec(ctx, a.db, `UPDATE agent_nodes SET default_worker_engine='codex',worker_selection_required=true,
+ default_worker_model='{"engine":"codex","provider":"old","model":"retired"}' WHERE user_id=$1 AND id='pool'`, p.UserID)
+		node := call("GET", "/nodes/pool", "getNode", "", 200)
+		if node["default_worker_model"] != nil || node["worker_selection_required"] != nil {
+			t.Error("managed host exposed obsolete local execution defaults")
+		}
 		current := a.routeExecution(ctx, a.db, p, bot, "pool")
-		if current.Status != "ready" || current.Provider != "pool-a" || current.Model != "same" || current.Thinking != "high" || current.Speed != "fast" {
+		if current.Status != "ready" || current.InheritedFrom != "platform" || current.Provider != "pool-a" || current.Model != "same" || current.Thinking != "high" || current.Speed != "fast" {
 			t.Error("worker preview did not resolve the actual model")
 		}
 		if r := a.routeWorker(ctx, a.db, p, bot, "pool", protocol.ModelSelection{Model: "same"}, nil); r.Status != "override_unsupported" {

@@ -186,6 +186,9 @@ func (a *app) executionNodes(ctx context.Context, q querier, p actor) []executio
 		must(rows.Scan(&node.ID, &node.Paused, &node.Name, &node.DeviceType, &node.DefaultWorkerEngine, &model, &h.WorkerSelectionRequired,
 			&node.Online, &h.ConnectionID, &h.ManagedModels, &probes, &node.UpdateRequired, &node.Draining, &agents))
 		h.DeviceType = node.DeviceType
+		if h.ManagedModels {
+			node.DefaultWorkerEngine, model, h.WorkerSelectionRequired = nil, nil, false
+		}
 		if node.DefaultWorkerEngine != nil {
 			h.DefaultWorkerEngine = *node.DefaultWorkerEngine
 		}

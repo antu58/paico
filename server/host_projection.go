@@ -72,7 +72,10 @@ func (a *app) hosts(ctx context.Context, q querier, p actor, nodes ...string) ho
 		var probes, agents, bots, chat, worker []byte
 		var supports bool
 		must(rows.Scan(&h.NodeID, &h.DeviceType, &h.Paused, &h.Protocol, &at, &h.ConnectionID, &h.Owned, &h.Online, &h.DefaultWorkerEngine, &probes, &supports, &chat, &worker, &h.WorkerSelectionRequired, &h.ManagedModels, &agents, &bots))
-		if chat != nil && !h.ManagedModels {
+		if h.ManagedModels {
+			chat, worker, h.DefaultWorkerEngine, h.WorkerSelectionRequired = nil, nil, "", false
+		}
+		if chat != nil {
 			must(json.Unmarshal(chat, &h.DefaultChatModel))
 		}
 		if worker != nil {
