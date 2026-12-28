@@ -329,7 +329,7 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	// A mention is provenance, not a grant. Only confirm names already in the
 	// handoff against the exact owner turn. Never forward the owner's text.
 	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,
-        c.task_id,c.attachments,c.need_callback AS expect_reply,
+        c.task_id AS source_task_id,c.attachments,c.need_callback AS expect_reply,
         (SELECT jsonb_agg(DISTINCT p.name)
          FROM task_cards r JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(r.user_id,r.from_bot_id,r.origin_session_id)
          JOIN session_messages m ON m.session_id=s.id AND m.id=r.origin_message_id
@@ -347,7 +347,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 	header = mask.json(header)
 	// Never include unrelated work from the recipient or account.
 	target := firstConfigured(j.TargetTask, j.Task)
-	task := many(ctx, t, `SELECT id,code,title,description,summary FROM items WHERE user_id=$1 AND id=$2`, j.User, target)
+	task := many(ctx, t, `SELECT bot_id<>$3 AS read_only,CASE WHEN bot_id=$3 THEN id END AS task_id,
+		CASE WHEN bot_id=$3 THEN code END AS task_code,title,description,summary
+		FROM items WHERE user_id=$1 AND id=$2`, j.User, target, j.Bot)
 	return fmt.Sprintf("Collaboration · %s\nTask: %s\n%s", header, mask.json(task), paiBody)
 }
 

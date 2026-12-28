@@ -191,7 +191,7 @@ func TestOneWayCollaborationTargetsAnActiveTask(t *testing.T) {
 	run := func() {
 		t.Helper()
 		j, _ := f.claim()
-		if j.Session != target || j.TargetTask != task || !strings.Contains(j.Prompt, task) || !strings.Contains(j.Prompt, `"expect_reply":false`) {
+		if j.Session != target || j.TargetTask != task || !strings.Contains(j.Prompt, `"task_id":"`+task+`"`) || !strings.Contains(j.Prompt, `"read_only":false`) || !strings.Contains(j.Prompt, `"expect_reply":false`) {
 			t.Fatal(j.Prompt)
 		}
 		if !d.saveOutcome(j, chatModelReply{Text: "Updated the task context"}, nil) {

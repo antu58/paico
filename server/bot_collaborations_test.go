@@ -275,10 +275,17 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 	f := newCollaborationFixture(t)
 	f.send(f.sender, f.bots[0], nil, 409)
 	x := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
-	_, b := f.claim()
+	j, b := f.claim()
+	if !strings.Contains(j.Prompt, `"source_task_id":"`+j.Task+`"`) || strings.Contains(j.Prompt, `"task_id":"`+j.Task+`"`) || !strings.Contains(j.Prompt, `"read_only":true`) {
+		t.Error("source task looks writable by recipient")
+	}
+	f.send(b, f.bots[2], map[string]any{"task_id": j.Task}, 403)
 	f.send(b, f.bots[0], nil, 409)
 	f.send(b, f.bots[2], map[string]any{"depends_on_id": x["id"]}, 409)
-	f.send(b, f.bots[2], nil, 202)
+	child := f.send(b, f.bots[2], nil, 202)["collaboration"].(map[string]any)
+	if child["task_id"] == j.Task || child["parent_id"] != x["id"] || child["root_id"] != x["id"] {
+		t.Fatal("handoff must retain the original parent on a separate task")
+	}
 	_, c := f.claim()
 	f.send(c, f.bots[1], nil, 409)
 	f.send(c, f.bots[3], nil, 202)
