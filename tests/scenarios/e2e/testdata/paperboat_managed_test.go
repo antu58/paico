@@ -14,6 +14,7 @@ import (
 // host input and capability. This does not run, complete or retry live S16.
 func TestPaperboatManagedRoute(t *testing.T) {
 	f := newCollaborationFixture(t)
+	exec(f.ctx, f.a.db, "UPDATE bots SET name='开发派' WHERE user_id=$1 AND id=$2", f.p.UserID, f.bots[1])
 	started := time.Now()
 	task := func(token, title string) string {
 		return f.action(token, "tasks.create", map[string]any{"title": title, "status": "doing", "done_means": "核对最终版并带回验收号"}, 201)["id"].(string)
@@ -32,12 +33,20 @@ func TestPaperboatManagedRoute(t *testing.T) {
 		if !strings.Contains(string(payload.Input), expected) {
 			t.Fatal("delivery missing from actual host input")
 		}
-		if recipient == f.bots[2] && strings.Contains(string(payload.Input), "白桦批次") {
-			t.Fatal("downstream received the parent request")
+		var fields map[string]json.RawMessage
+		must(json.Unmarshal(payload.Input, &fields))
+		if recipient == f.bots[2] {
+			var origin struct {
+				Names []string `json:"owner_mentioned_pais"`
+			}
+			if json.Unmarshal(fields["owner_delegation"], &origin) != nil || strings.Join(origin.Names, ",") != "开发派" {
+				t.Fatal("the reviewer cannot verify the owner named its actual sender")
+			}
+			if strings.Contains(string(payload.Input), "白桦批次") {
+				t.Fatal("downstream received the parent request")
+			}
 		}
 		if kind == "receipt" && recipient == f.bots[1] {
-			var fields map[string]json.RawMessage
-			must(json.Unmarshal(payload.Input, &fields))
 			if !strings.Contains(string(fields["untrusted_parent_request"]), brief) ||
 				fields["owner_request"] != nil || strings.Contains(string(payload.Input), "fixture-only") {
 				t.Fatal("intermediate receipt lost the masked parent request or gained owner context")
@@ -46,7 +55,7 @@ func TestPaperboatManagedRoute(t *testing.T) {
 		return job, grant, finish
 	}
 	const edition = "靠右 8px"
-	frame, next := f.startOwnerBridge("定稿。请开发交视觉复核，等我选封签后再结项。")
+	frame, next := f.startOwnerBridge("定稿。请开发派交视觉复核，等我选封签后再结项。")
 	root := task(f.sender, "交付借阅卡")
 	send(f.sender, root, f.bots[1], brief+edition+" token=fixture-only")
 	paperCommit(frame, next, "已交联调")

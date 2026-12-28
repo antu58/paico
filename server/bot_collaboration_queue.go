@@ -327,21 +327,22 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		}
 		return string(header) + "\n" + d.app.receiptSafeText(mask.text(j.Body))
 	}
-	// A mention is provenance, not a grant. Only confirm names already in the
-	// handoff against the exact owner turn. Never forward the owner's text.
+	// The authenticated sender is already on the card, even if the body omits
+	// its name. Confirm mentions against the owner turn without granting access.
 	header := one(ctx, t, `SELECT c.id,c.purpose AS kind,c.title,f.name AS sender,c.from_bot_id AS from_pai_id,b.name AS recipient,c.to_bot_id AS to_pai_id,
         c.task_id AS source_task_id,c.attachments,c.need_callback AS expect_reply,
         (SELECT jsonb_agg(DISTINCT p.name)
          FROM task_cards r JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(r.user_id,r.from_bot_id,r.origin_session_id)
          JOIN session_messages m ON m.session_id=s.id AND m.id=r.origin_message_id
          JOIN session_messages u ON u.session_id=s.id AND u.turn_id=m.queue_input->>'activity_turn_id'
-         JOIN bots p ON p.user_id=r.user_id AND p.deleted_at IS NULL AND p.id NOT IN (c.from_bot_id,c.to_bot_id)
+         JOIN bots p ON p.user_id=r.user_id AND p.deleted_at IS NULL AND p.id<>c.to_bot_id
          WHERE (r.user_id,r.id)=(c.user_id,c.root_id) AND r.parent_id IS NULL
            AND c.origin='owner_workbench' AND r.origin='owner_workbench' AND r.grant_ref IS NULL AND c.grant_ref IS NULL
            AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted
            AND u.role='user' AND u.status='sent' AND NOT u.interrupted AND NOT u.webhook_origin AND u.history_audience=''
            AND u.queue_input @> '{"owner_workbench":true}' AND NOT u.queue_input ?| array['sensitive','source','failed_source']
-           AND p.name<>'' AND strpos($3,p.name)>0 AND strpos(u.content,p.name)>0) AS owner_mentioned_pais
+           AND p.name<>'' AND (p.id=c.from_bot_id OR strpos($3,p.name)>0)
+           AND strpos(u.content,p.name)>0) AS owner_mentioned_pais
 		FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
 		JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
 		WHERE c.user_id=$1 AND c.id=$2`, j.User, j.Collaboration, paiBody)
