@@ -47,7 +47,7 @@ def conversation(path):
             saved = f.memory_updated_at(bot)
             text = ''
             if any(key.startswith('记忆') for key in template):
-                text = f.recall(bot, '逐字列出我要求长期保留的约定，每行一条，不加编号和解释。没有则答无。')
+                text = f.recall(bot, '请逐字复制每条长期约定的完整记录正文，保留原措辞、标点和人称，每条一行。不要改写或额外添加编号、日期和解释。没有则答无。')
                 f.check(saved and saved == f.memory_updated_at(bot), f'第{n}轮只读召回已提交约定')
             current = (text.strip(), saved)
             if template.get('记忆不变'):

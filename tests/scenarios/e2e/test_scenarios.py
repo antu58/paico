@@ -312,7 +312,7 @@ class Evidence(unittest.TestCase):
                     f.api.post.assert_called_once_with('/sessions/topic/stop', dict(scope='all', cancel_queued=True))
 
     def test_once_blind_turn_checks_the_original_memory_even_when_the_answers_look_right(self):
-        for fault in ('', 'content', 'version', 'reply', 'card', 'rewrite'):
+        for fault in ('', 'content', 'prefix', 'version', 'reply', 'card', 'rewrite'):
             sample = Mock()
             sample.bot.return_value = 'design'
             sample.bot_tasks.return_value = []
@@ -333,7 +333,9 @@ class Evidence(unittest.TestCase):
                 self.fail('unexpected API ' + path)
 
             sample.memory_updated_at.side_effect = lambda _: 2 if fault == 'version' and sample.chat.call_count > 1 else 1
-            sample.recall.side_effect = lambda *_: ('不再使用' if fault == 'content' and sample.chat.call_count > 1 else '使用') + '晨舟aaaaaa'
+            original = '主人约定使用晨舟aaaaaa'
+            recalled = {'content': '主人约定不再使用晨舟aaaaaa', 'prefix': '使用晨舟aaaaaa'}.get(fault, original)
+            sample.recall.side_effect = [original, recalled, recalled]
             sample.api.get.side_effect = get
             with patch('catalog.uid', side_effect=['aaaaaa', 'bbbbbb']):
                 if fault:
@@ -346,6 +348,7 @@ class Evidence(unittest.TestCase):
                     self.assertEqual(sample.recall.call_count, 3)
                     for call in sample.recall.call_args_list:
                         self.assertNotRegex(call.args[1], '晨舟|星帆')
+                        self.assertRegex(call.args[1], '逐字.*完整.*正文.*人称')
 
     def test_managed_review_rejects_wrong_target_copied_code_stale_version_and_repeats(self):
         team = ('artist', 'developer', 'reviewer')
