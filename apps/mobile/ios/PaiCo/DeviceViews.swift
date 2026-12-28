@@ -14,17 +14,6 @@ extension Workspace {
     }
 }
 
-extension Node {
-    @MainActor func capabilityLabels(_ p: Preferences) -> String {
-        var values: [String] = []
-        if supports_file_transfer == true { values.append(p.text("文件", "Files")) }
-        if supports_terminal == true { values.append(p.text("终端", "Terminal")) }
-        if supports_remote_desktop == true { values.append(p.text("桌面", "Desktop")) }
-        if supports_agents == true || !engines.isEmpty { values.append(p.text("智能体", "Agents")) }
-        return values.joined(separator: " · ")
-    }
-}
-
 enum DeviceActivity { case running, standby, offline, paused }
 
 extension Node {

@@ -25,6 +25,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 
 - 记忆提示选 `chrome-zh-light-split` 或 `chrome-en-light-large`，粘贴选 `chrome` 或 `electron`，话题状态选 `light-390`。独立任务与成员信息分开选 `tasks-light-1440-920`、`members-dark-390-844`。
 - 多组合脚本按启动前给出的 `SKIFF_QA_CASE` 精确选一项，例如 `SKIFF_QA_CASE=chrome-light-zh-1440 python3 tests/run.py tests/chat/ui/chat-queue-browser.audit.cjs typing`。缺选择、拼错或零命中不通过。设备重置用 `DEVICE_CASE=chrome-light`。
+- 任务卡选 `SKIFF_QA_CASE=web-zh-light python3 tests/run.py tests/chat/ui/first-person-cards.audit.cjs --actions`。远程工作台使用本机生产包和合成数据，指定回环预览地址 `SKIFF_QA_URL` 后选 `SKIFF_QA_CASE=1440x900-dark-model-save python3 tests/run.py tests/workspace/ui/remote-surfaces.audit.js`。
 - MCP 与会话切换用“平台 主题 动作”，如 `python3 tests/run.py tests/extensions/ui/mcp-browser.audit.cjs chrome dark refresh`。只有共享外壳大改或最终发版才显式选 `--all`，上面的环境变量入口用 `all`。全量不能混用旧的端或语言过滤。定点通过只代表所选项。
 - 原生用方法名点测，例如 iOS `-only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese`、Android `McpUiTest#retryEmptyLightChinese`。同一次检查不叠跑整类与其中的单例。截图命令失败时旧图不算证据。发布另按受影响端核验。
 

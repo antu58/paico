@@ -19,7 +19,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["--event-contract"]:
     raise SystemExit(0)
 
 from login import API, Client, login_registered as login
-from shared.host_fixture import ROOT, create_bot, device_fixture, eventually
+from shared.host_fixture import ROOT, create_bot, device_fixture, eventually, fixture_binary
 
 BASE = "/api/v1"
 
@@ -134,8 +134,7 @@ def verify(owner, other, node):
         (tmp/".codex").mkdir()
         (tmp/".codex"/"auth.json").write_text('{"fixture":true}')
         (tmp/".codex"/"config.toml").write_text('model = "fixture-model"\n')
-        runner=tmp/"runner"
-        subprocess.run(["go","build","-o",str(runner),"./node-runner"],cwd=ROOT,check=True)
+        runner=fixture_binary("./node-runner")
         cfg=tmp/"node.json"
         cfg.write_text(json.dumps({"server":API,"user_id":me["user_id"],"node_id":"audit-pc","name":"Audit fixture",
                                    "device_type":"desktop","state_dir":str(tmp/"state"),"host_node":shutil.which("node"),

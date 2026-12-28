@@ -64,6 +64,8 @@ internal fun deviceFailureHint(reason: String): Pair<String, String>? = when (re
     "云端智能体未安装或无法启动，请切换智能体或联系管理员", "当前模型不可用，请在云端模型设置中切换模型",
     "当前模型额度不足，请切换模型或联系管理员", "当前模型额度不足，请检查账号额度或切换模型" ->
         "请检查设备上的智能体。" to "Check the agent on the device."
+    "TURN_CHANGED" -> "当前轮次已变化，请确认后重试。" to "The active turn changed. Check the chat and try again."
+    "TOPIC_ARCHIVED" -> "话题已归档，请先恢复话题。" to "This topic is archived. Restore it first."
     "CLOUD_STORAGE_QUOTA_EXCEEDED" -> "存储空间不足，请释放空间后重试。" to "Storage is full. Free up space and try again."
     else -> null
 }
@@ -564,9 +566,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             realTextDrafts = if (text.isEmpty()) realTextDrafts - target.conversation else realTextDrafts + (target.conversation to text)
         }
     }
-    internal fun submitComposerText(target: Selection, text: String, interrupt: Boolean, queue: Boolean = false) {
+    internal fun submitComposerText(target: Selection, text: String, observedTurn: String?, queue: Boolean = false) {
         if (selection != target || composerText(target) != text) return
-        send(text, execute = false, interrupt = interrupt, queue = queue)
+        send(text, execute = false, observedTurn = observedTurn, queue = queue)
     }
     // Lists observe membership, not the text or client message ID of each edit.
     private val draftRows by derivedStateOf(structuralEqualityPolicy()) { newSessionDrafts.entries.mapValues { it.value.render() } }
@@ -2769,7 +2771,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         removed.forEach(::clearSessionAttachments)
         attachmentDrafts = (attachmentDrafts.filterKeys { it in localIds } + sessions.associate { session ->
             val local = drafts(session.id)
-            val reserved = outbox.rows.filter { it.id == session.id && (!it.failed || it.reply == null) }.flatMap { it.attachments }.map { it.id }.toSet()
+            val reserved = outbox.rows.filter { it.id == session.id }.flatMap { it.attachments }.map { it.id }.toSet() -
+                local.mapNotNull { it.attachment?.id }.toSet()
             val authoritative = session.draft_attachments.filterNot { it.id in reserved }
                 .associateBy { it.id }.toMutableMap()
             fun slot(attachment: Attachment, key: String) =
@@ -3136,7 +3139,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return false
     }
 
-    fun send(input: String, execute: Boolean, agent: Agent? = null, interrupt: Boolean = false, queue: Boolean = false) {
+    fun send(input: String, execute: Boolean, agent: Agent? = null, observedTurn: String? = null, queue: Boolean = false) {
         if (repository == null || !canSubmitChat(selection.bot)) return
         val target = selection
         val id = target.conversation
@@ -3159,12 +3162,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 return
             }
         }
-        if (first != null && (outbox.has(id) || first.preparingAttachments || interrupt)) return
+        if (first != null && (outbox.has(id) || first.preparingAttachments || observedTurn != null)) return
         if (first == null && book.sessions.none { it.id == id && it.botId == target.bot && it.closedAt.isEmpty() && it.deletingAt.isEmpty() }) return
         if (!canSendAttachments(id) || target.bot.isBlank() || execute && slots.isNotEmpty() ||
             input.isBlank() && slots.isEmpty()) return
-        val plain = LocalSend(draftAccountScope, target, input, slots, execute, agent, interrupt && reply?.question != true,
-            first, textRevisions[id], reply = reply, explicitQueue = queue && reply?.question != true)
+        val plain = LocalSend(draftAccountScope, target, input, slots, execute, agent, observedTurn != null && reply?.question != true,
+            first, textRevisions[id], reply = reply, explicitQueue = queue && reply?.question != true,
+            observedTurn = observedTurn)
         val turn = try {
             canvasFor(id)?.let { it.state.prepare(plain, it::drain) } ?: plain
         } catch (_: Exception) {
@@ -3210,16 +3214,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         deliver(turn)
     }
 
-    private fun restoreSend(turn: LocalSend) {
+    private fun restoreSend(turn: LocalSend): Boolean {
         val draft = sessionDraft(turn.target)
-        val text = draft?.text?.ifEmpty { turn.text }.orEmpty()
-        val slots = (drafts(turn.id) + turn.slots).distinctBy { it.attachment?.id ?: it.deviceFile?.key ?: it.localId }
-        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = text, submitting = false))
-        else if (textRevisions[turn.id] == turn.revision) {
+        if (textRevisions[turn.id] != turn.revision || composerText(turn.target).isNotEmpty() || hasDrafts(turn.id)) {
+            if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(submitting = false))
+            return false
+        }
+        if (draft != null) newSessionDrafts = newSessionDrafts.put(draft.copy(text = turn.text, submitting = false))
+        else {
             realTextDrafts = turn.submission.restore(realTextDrafts, textRevisions[turn.id])
             turn.reply?.let { replyDrafts[turn.id] = it }
         }
-        setDrafts(turn.id, slots)
+        setDrafts(turn.id, turn.slots)
+        return true
     }
 
     private fun deliver(turn: LocalSend) = launchChat(turn.target) { repo, id ->
@@ -3291,9 +3298,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 }
                 canvasFor(turn.id)?.invalidate()
             }
-            turn.canvas?.discard(turn)
-            outbox = outbox.finish(turn)
-            restoreSend(turn)
+            if (restoreSend(turn)) {
+                turn.canvas?.discard(turn)
+                outbox = outbox.finish(turn)
+            } else outbox = outbox.fail(turn, LocalSend.Failure.Rejected)
             if (failure?.status == 409) {
                 val hint = deviceFailureHint(code.orEmpty())
                     ?: ("消息未发送，请核对会话和内容。" to "Message not sent. Check the conversation and content.")
@@ -3320,9 +3328,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (e is SessionExpired) resetWorkspace()
                     else {
                         runCatching { refreshChatMutation(repo, sessionId) }
-                        // A 409 means the queue item was already claimed.
-                        if ((e as? ApiFailure)?.status != 409 &&
-                            !suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
+                        if (repository !== repo) return@launch
+                        if (e is ApiFailure && e.status == 409) {
+                            deviceFailureHint(e.chatCode)?.let { showOperationToast(it.first, it.second, error = true) }
+                        } else if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
                     }
                 }
             } finally {
@@ -3377,8 +3386,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun cancelQueuedMessage(sessionId: String, messageId: String) =
         chatControl(sessionId, messageId) { repo -> repo.cancelQueuedMessage(sessionId, messageId) }
-    fun interruptQueuedMessage(sessionId: String, messageId: String) =
-        chatControl(sessionId, messageId) { repo -> repo.interruptQueuedMessage(sessionId, messageId) }
+    fun interruptQueuedMessage(chat: Conversation, messageId: String) {
+        val observedTurn = liveChatStreams.foregroundTurn(chat) ?: chat.activeTurnId
+        chatControl(chat.id, messageId) { repo -> repo.interruptQueuedMessage(chat.id, messageId, observedTurn) }
+    }
 
     fun retryMessage(sessionId: String, messageId: String) = chatControl(sessionId, messageId) { repo ->
         if (book.sessions.find { it.id == sessionId && it.topicStatus != "archived" }?.message(messageId)?.allowsRetry == true)

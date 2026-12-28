@@ -134,5 +134,8 @@ export function useAttachmentDrafts(api: SkiffApi, workspace: Workspace | null, 
     await Promise.all(entries.map(upload));
   }
 
-  return { drafts, forScope: (scope?: DraftScope) => scope ? drafts.filter(d=>matches(d,scope)) : [], add, remove, consume };
+  function hasOtherFiles(session:string,reserved:Set<string>) {
+    return current.current.some(d=>d.session_id===session&&!reserved.has(d.attachment?.id??""));
+  }
+  return { drafts, hasOtherFiles, forScope: (scope?: DraftScope) => scope ? drafts.filter(d=>matches(d,scope)) : [], add, remove, consume };
 }

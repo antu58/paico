@@ -34,3 +34,7 @@ export function cleanClientError(error: unknown, lang: Lang): string {
   }
   return message;
 }
+
+export class RemoteRequestError extends Error {
+  constructor(message:string,readonly status:number,readonly message_id?:string,readonly code?:string,readonly responseStatus?:string){super(message);}
+}

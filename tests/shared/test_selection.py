@@ -81,6 +81,7 @@ class Selection(unittest.TestCase):
             ('workspace/ui/sidebar-pattern-b-browser', [], {'SKIFF_QA_LANG':'fr'}, 'Unknown SKIFF_QA_LANG'),
             ('workspace/ui/web-member-panel.audit.js', [], {'SKIFF_QA_CASE':'darwin-1440-light/manage'}, 'No matching'),
             ('workspace/ui/overlay-browser.audit.js', [], {}, 'No matching'),
+            ('workspace/ui/remote-surfaces.audit.js', [], {'SKIFF_QA_CASE':'1440x900-dark-model-typo'}, 'No matching'),
             ('workspace/ui/desktop-window-audit.cjs', ['--legacy-overlay'], {}, '不支持'),
             ('tasks/ui/task-lifecycle', [], {'SKIFF_QA_SURFACE':'chrome'}, '不支持'),
             ('workspace/ui/global-search-browser', [], {'SKIFF_QA_MATRIX': 'typo'}, 'No matching'),

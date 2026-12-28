@@ -309,7 +309,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
       };
       expire(expires);
       active.set(id,slot);
-      return {grant,saved,source,origin,theme(){},restore:view.restore,async flush(){drain();},
+      return {grant,saved,source,origin,theme(){},restore:view.restore,pending:()=>pending!==undefined,async flush(){drain();},
         present(node,receive){send=receive;node.replaceChildren(view.panel);return ready;},
         close(){disconnect?.();clearTimeout(timer);clearTimeout(frame);if(active.get(id)===slot)active.delete(id);view.panel.remove();}
       };

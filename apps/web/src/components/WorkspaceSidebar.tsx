@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useTopics } from "../api/topics";
 import { PaiStatus } from "./PaiPresence";
 import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
@@ -28,10 +28,11 @@ import type { DraftPreviews } from "../api/chatDrafts";
 import { DraftPreview } from "./SessionList";
 import { SessionMore } from "./SessionTitle";
 import { SessionSource } from "./CollaborationCard";
-import { ManagedNodeActions } from "./NodeView";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
 import { DeviceNotice, useDeviceConnection, EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
+
+const ManagedNodeActions = lazy(() => import("./NodeView").then(m => ({default: m.ManagedNodeActions})));
 
 export type Page =
   | "bots"
@@ -278,7 +279,7 @@ export function WorkspaceSidebar({
           </>
         )}
         {page === "nodes" && (
-          <>
+          <Suspense>
             {mergedHeader && !!nodes.length && connection && <DeviceNotice reason={connection} lang={lang}/>}
             {nodes.map(n=>{
               const active = state.workers.some(w=>w.node_id===n.node_id && ["queued","running","waiting_user"].includes(w.status));
@@ -305,7 +306,7 @@ export function WorkspaceSidebar({
             })}
             {mergedHeader && !nodes.length && <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>}
             {!connection && api.hosts && <HostExtension extensions={hostExtensions(api.hosts)} slot="node.list.banner" lang={lang}/>}
-          </>
+          </Suspense>
         )}
       </div>
       {page === "nodes" && retryRunner && (

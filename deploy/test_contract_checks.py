@@ -8,6 +8,11 @@ from verify_gateway_contract import running, verify
 from contract_checks import verify_chat_queue_contract, verify_host_contract
 
 
+SKIFF_ACCESS = {"alternatives": [{"requirements": [
+    {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
+]}]}
+
+
 class GatewayContractTest(unittest.TestCase):
     def setUp(self):
         core = {"business_routes": [{"service": "skiff", "path_prefix": "/api", "upstreams": ["http://skiff-server:8080"],
@@ -83,9 +88,6 @@ class HostContractTest(unittest.TestCase):
 
 class ChatQueueContractTest(unittest.TestCase):
     def setUp(self):
-        oauth = {"alternatives": [{"requirements": [
-            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-        ]}]}
         operations = [
             ("POST", "/api/v1/bots/{id}/chat", "plainChat"),
             ("POST", "/api/v1/sessions/{id}/stop", "stopChatSession"),
@@ -95,7 +97,7 @@ class ChatQueueContractTest(unittest.TestCase):
         self.route = {
             "path_prefix": "/api",
             "upstreams": ["http://skiff-server:8080"],
-            "operations": [dict(method=method, path_template=path, operation_id=op, security=oauth)
+            "operations": [dict(method=method, path_template=path, operation_id=op, security=SKIFF_ACCESS)
                            for method, path, op in operations],
         }
         self.contract = {"business_routes": [self.route]}
@@ -122,13 +124,10 @@ class ChatQueueContractTest(unittest.TestCase):
 class VisibilityContractTest(unittest.TestCase):
     def test_visibility_is_an_authenticated_core_write(self):
         from contract_checks import verify_connector_contract
-        oauth = {"alternatives": [{"requirements": [
-            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-        ]}]}
         public = {"alternatives": [{"requirements": []}]}
         root = "/api/v1/bots/{id}/connectors"
         item = root + "/{connectorId}"
-        operations = [dict(method=m, path_template=p, security=oauth) for m, p in [
+        operations = [dict(method=m, path_template=p, security=SKIFF_ACCESS) for m, p in [
             ("GET", root), ("POST", root), ("PATCH", item), ("DELETE", item),
             ("GET", item + "/status"), ("POST", item + "/test"),
             ("POST", item + "/rotate-secret"), ("POST", "/api/v1/sessions/{id}/close"),
@@ -140,10 +139,10 @@ class VisibilityContractTest(unittest.TestCase):
         operations.append(dict(method="POST", path_template="/api/v1/notifications/visibility", security=public))
         with self.assertRaises(SystemExit):
             verify_connector_contract(contract)
-        operations[-1]["security"] = oauth
+        operations[-1]["security"] = SKIFF_ACCESS
         verify_connector_contract(contract)
         for path in ("/api/v1/connectors", "/api/v1/bots/{id}/webhooks/{webhookId}/test"):
-            operations.append(dict(method="POST", path_template=path, security=oauth))
+            operations.append(dict(method="POST", path_template=path, security=SKIFF_ACCESS))
             with self.assertRaises(SystemExit):
                 verify_connector_contract(contract)
             operations.pop()
@@ -152,10 +151,7 @@ class VisibilityContractTest(unittest.TestCase):
 class SecretsContractTest(unittest.TestCase):
     def test_secret_routes_require_oauth(self):
         from contract_checks import verify_secrets_contract
-        oauth = {"alternatives": [{"requirements": [
-            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-        ]}]}
-        ops = [dict(method=method, path_template="/api/v1/nodes/{nodeId}/secrets" + suffix, operation_id=name, security=oauth)
+        ops = [dict(method=method, path_template="/api/v1/nodes/{nodeId}/secrets" + suffix, operation_id=name, security=SKIFF_ACCESS)
                for method, suffix, name in [("GET", "", "listNodeSecrets"), ("PUT", "/{name}", "putNodeSecret"),
                                             ("DELETE", "/{name}", "deleteNodeSecret")]]
         contract = {"business_routes": [{"path_prefix": "/api", "upstreams": ["http://skiff-server:8080"], "operations": ops}]}
@@ -164,17 +160,14 @@ class SecretsContractTest(unittest.TestCase):
             op["security"] = {"alternatives": [{"requirements": []}]}
             with self.assertRaises(SystemExit):
                 verify_secrets_contract(contract)
-            op["security"] = oauth
+            op["security"] = SKIFF_ACCESS
 
 
 class SearchContractTest(unittest.TestCase):
     def test_search_requires_exact_oauth_operation(self):
         from contract_checks import verify_search_contract
-        oauth = {"alternatives": [{"requirements": [
-            {"scheme": "oauth2", "type": "oauth2", "scopes": ["skiff.access"]}
-        ]}]}
         operation = dict(method="GET", path_template="/api/v1/search",
-                         operation_id="searchWorkspace", security=oauth)
+                         operation_id="searchWorkspace", security=SKIFF_ACCESS)
         route = dict(path_prefix="/api", upstreams=["http://skiff-server:8080"],
                      operations=[operation])
         contract = dict(business_routes=[route])

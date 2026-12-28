@@ -87,7 +87,7 @@ export function PaiAvatarDialog({value, lang, ella, close, save}: Props) {
 }
 
 // Creation forms own their draft. Nothing is written until the form is submitted.
-export function NewPaiAvatar({value, fallback, lang, ella, disabled, change}: Pick<Props, "lang"|"ella"> & {
+export function NewPaiAvatar({value, fallback, lang, disabled, change}: Pick<Props, "lang"> & {
   value?: string; fallback: string;
   disabled?: boolean; change: (avatar: string) => void;
 }) {
@@ -98,10 +98,10 @@ export function NewPaiAvatar({value, fallback, lang, ella, disabled, change}: Pi
       {value === undefined ? <span className="avatar avatar-size-54" data-variant="circle">
         <img src={import.meta.env.BASE_URL + "jelly-avatar/first-pai.png"} alt="" draggable={false}
           onError={({currentTarget:img})=>{if (!img.src.startsWith("data:")) img.src=paiPortrait({avatar:fallback}).thumbnail;}}/>
-      </span> : <Avatar bot={{avatar:value,kind:ella?"secretary":"member",color:"teal"}} variant="circle" size={54}/>}
+      </span> : <Avatar bot={{avatar:value,kind:"member",color:"teal"}} variant="circle" size={54}/>}
       <Camera size={13} aria-hidden="true"/>
     </button>
-    {open && <PaiAvatarDialog value={value ?? fallback} lang={lang} ella={ella} close={()=>setOpen(false)}
+    {open && <PaiAvatarDialog value={value ?? fallback} lang={lang} ella={false} close={()=>setOpen(false)}
       save={async avatar=>{change(avatar);return true;}}/>}
   </>;
 }

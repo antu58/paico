@@ -31,7 +31,7 @@ it.each(["login_required", "access_denied", "ordinary", "disabled", "403"])("sho
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<IdentityPage login={false} />));
+    await act(async () => root.render(<IdentityPage />));
     expect(document.title).toBe("404");
     expect(container.textContent).toMatch(/^404 · (页面不存在|Page not found)$/);
     expect(container.querySelector("a,button,form")).toBeNull();
@@ -59,7 +59,7 @@ it("keeps the public menu and gates only row extensions by grant and Identity su
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<IdentityPage login={false} extensions={extensions}/>));
+    await act(async () => root.render(<IdentityPage extensions={extensions}/>));
     expect(container.querySelector("mark")).toBeNull();
     const more=container.querySelectorAll<HTMLButtonElement>("td button[aria-haspopup]");
     expect(more).toHaveLength(2);
@@ -113,7 +113,7 @@ it("opens an authorized static page from the login hash and unmounts it on revoc
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
-    await act(async () => root.render(<IdentityPage login={false} extensions={extensions}/>));
+    await act(async () => root.render(<IdentityPage extensions={extensions}/>));
     expect([...container.querySelectorAll<HTMLAnchorElement>("nav a")].map(a=>a.hash)).toEqual(["#users-panel","#skiff-skills-panel","#push-panel","#extra-panel","#other-panel"]);
     expect(container.querySelector("nav a[aria-current]")?.getAttribute("href")).toBe("#extra-panel");
     expect(container.querySelector("main#extra-panel h1")?.textContent).toBe("Fixture");
@@ -137,7 +137,7 @@ it.each(["#skiff-cloud-agents-panel","#skiff-cloud-storage-panel"])("keeps retir
   const container=document.createElement("div");
   const root=createRoot(container);
   try {
-    await act(async()=>root.render(<IdentityPage login={false}/>));
+    await act(async()=>root.render(<IdentityPage/>));
     expect(container.querySelector("nav [aria-current]")?.getAttribute("href")).toBe("#users-panel");
     expect([...container.querySelectorAll("nav a")].map(a=>a.getAttribute("href")))
       .toEqual(["#users-panel","#skiff-skills-panel","#push-panel"]);

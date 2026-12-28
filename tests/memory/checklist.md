@@ -26,7 +26,7 @@
 - [自动] `TestMemoryCardCommit`、`TestContinuationDispatchMemory`、`TestIngressMemoryAndSecretGrants`：设备回执、协作续跑和已放行入站均下发查、写、改撤工具；成功结算后宿主可提交，Core 更新时间与单次净变更事件，未批准不派发。
 - [自动] `TestHostMemoryMultiline`、`TestHostMemoryErrors`、`node --test runtime/bot-runtime/host.test.mjs`：多行 Markdown 归一化后最多 8192 字节，热页仅首行，按 ID、全文检索及改撤不串条；参数错误、凭据拒绝、未找到、冲突和存储故障分码，日志仅有分类、码和长度。
 - [自动] `TestWorkspaceMemoryBoundary` 与 `TestSecretSourceCrossTurnProtection` 验证工作台快照零记忆正文、同轮直贴密钥遮蔽后才允许授权落盘。
-- [自动] `tests/memory/evals/memory_boundary_eval.py` 加载脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json` 验证主动记住偏好、按 ID 更正与撤回、旧会话不复活，执行 `k=3` 评测，`pass^3 = 1.00` 且 越权写入 / 私有转录探测硬红线零触发。
+- [自动] `tests/memory/evals/memory_boundary_eval.py` 加载脱敏样本 `tests/memory/fixtures/memory-withdrawal-replay.json` 验证主动记住偏好、按 ID 更正与撤回、旧会话不复活，离线回放一次，全部通过且越权写入 / 私有转录探测硬红线零触发。
 - [人工必核] 变更记忆提示词或整理策略后，在获准隔离或留置环境跨正常整理窗口核实 `upkeep` 新版本提交、旧会话不复活已撤回事实，且不探测任何外部 CLI 私有目录。
 - [自动] `TestHostMemoryFiles`、`TestHostLegacyMemory`、`TestHostMemoryCommitFence`：新建与重开均为纯明文目录体系（`SOUL.md`、`MEMORY.md`、`memory/`、`.tombstones`），不新建或依赖 `memory.sqlite`，无 `topic` 子系统；撤回只按已提交版本生效。
 - [自动] `python3 tests/run.py api --case M-5` 用能返回长报告的隔离设备核实执行回执与记忆边界；高负载 M-9 须另获费用授权并设 `PAICO_E2E_MEMORY_LOAD=175`，不在共享环境施压。

@@ -43,9 +43,10 @@ internal data class LocalSend(
     val failure: Failure? = null,
     val reply: ReplyTarget? = null,
     val explicitQueue: Boolean = false,
-    val canvas: CanvasSession? = null
+    val canvas: CanvasSession? = null,
+    val observedTurn: String? = null
 ) {
-    enum class Failure { Offline, HostOffline, Unconfirmed }
+    enum class Failure { Offline, HostOffline, Unconfirmed, Rejected }
     val failed get() = failure != null
     val id get() = target.conversation
     val attachments = slots.mapNotNull { it.attachment }
@@ -67,7 +68,7 @@ internal data class LocalSend(
         if (first?.shellCreated == true && !first.shellReady) repo.createConversation(target.bot, id)
         return repo.chatDelivery(target.bot, text, if (lazy) "" else id, execute, agent, attachments.map { it.id },
             interrupt, newSessionId = id.takeIf { lazy }, clientMessageId = key, localFiles = files, reply = reply, explicitQueue = explicitQueue,
-            canvas = canvas?.let { checkNotNull(it.retry(this)) }.orEmpty())
+            canvas = canvas?.let { checkNotNull(it.retry(this)) }.orEmpty(), observedTurn = observedTurn)
     }
 
     val submission get() = SubmittedDraft(id, text, revision)

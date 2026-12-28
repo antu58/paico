@@ -10,7 +10,7 @@ import {HostRoute,RefreshHostContext} from "./components/HostRoute";
 import {RiverEmpty} from "./components/RiverEmpty";
 import {EmptyDevices} from "./components/HostDevices";
 import { watchSystemZone } from "./api/systemZone";
-import { createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   ArrowDownCircle,
   Bell,
@@ -26,10 +26,10 @@ import {
   Search,
 } from "lucide-react";
 import { api, nodeApi } from "./api";
-import { displayChat, presentOnce, viewing } from "./api/visibility";
+import { canReadChat, displayChat, presentOnce, viewing } from "./api/visibility";
 import { SkiffPushPresence, stablePushDeviceId, createPushNotifications, pageActive, parsePushLink, validPushTarget, type PushTarget, eventPush, shouldSuppress } from "./api/push";
 import type { WorkspaceEvent } from "./api/notifications";
-import { GlobalSearch, type SearchPosition } from "./components/GlobalSearch";
+import type { SearchPosition } from "./components/GlobalSearch";
 import type { SearchHit } from "./api/search";
 import { isChatImage, uploadDeviceFile } from "./api/deviceFiles";
 import { nodeNameForId } from "./api/nodeNames";
@@ -55,10 +55,7 @@ import {
   uid,
 } from "./api/models";
 import { desktop } from "./desktop";
-import { AddSkillDialog, RecommendedSkills } from "./components/AddSkillDialog";
-import { McpPage } from "./components/McpPage";
-import { AccountCenter } from "./components/AccountCenter";
-import { SettingsDialog, ProfileHero, ProfilePreferences, ProfileAbout, type SettingsTab } from "./components/SettingsDialog";
+import type { SettingsTab } from "./components/SettingsDialog";
 import { UserAvatar, useUserAvatar } from "./components/UserAvatar";
 import { clearUserAvatarCache, prepareUserAvatarUpload } from "./api/userAvatar";
 import { p2pFailure, type Transfer } from "./api/nodeCapabilities";
@@ -76,7 +73,6 @@ import { mainSession, useTopicDirectory } from "./api/topicDirectory";
 import { BotView, type Mutate } from "./components/BotView";
 import { RemoteRequestError } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
-import { SchedulesPage } from "./components/SchedulesPage";
 import { devicePreviews, PastedText, useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { SessionTabs } from "./components/SessionTabs";
@@ -89,10 +85,6 @@ import { RailMenu } from "./components/RailMenu";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
-import {
-  NodeView,
-  SkillView,
-} from "./components/DetailViews";
 import { Empty, IconButton } from "./components/ui";
 import { Drawer, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
@@ -100,13 +92,24 @@ import { AppIcon } from "./components/AppIcon";
 import { currentLanguage, useLanguagePreference, useThemePreference, type Lang } from "./preferences";
 import { useSystemFavicon } from "./app-icon";
 
-import {
-  LoginScreen,
-  type Creation,
-} from "./components/WorkspaceDialogs";
+import type { Creation } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
 import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
+
+const LoginScreen = lazy(() => import("./components/WorkspaceDialogs").then(m => ({default: m.LoginScreen})));
+const GlobalSearch = lazy(() => import("./components/GlobalSearch").then(m => ({default: m.GlobalSearch})));
+const AddSkillDialog = lazy(() => import("./components/AddSkillDialog").then(m => ({default: m.AddSkillDialog})));
+const RecommendedSkills = lazy(() => import("./components/AddSkillDialog").then(m => ({default: m.RecommendedSkills})));
+const McpPage = lazy(() => import("./components/McpPage").then(m => ({default: m.McpPage})));
+const AccountCenter = lazy(() => import("./components/AccountCenter").then(m => ({default: m.AccountCenter})));
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.SettingsDialog})));
+const ProfileHero = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileHero})));
+const ProfilePreferences = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfilePreferences})));
+const ProfileAbout = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileAbout})));
+const SchedulesPage = lazy(() => import("./components/SchedulesPage").then(m => ({default: m.SchedulesPage})));
+const NodeView = lazy(() => import("./components/NodeView").then(m => ({default: m.NodeView})));
+const SkillView = lazy(() => import("./components/DetailViews").then(m => ({default: m.SkillView})));
 
 function NavTasks({size=24}: {size?:number|string}) {
   return <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -195,7 +198,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
     }
   },[state]);
-  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Set<string>; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
+  const pushRef = useRef<{presence:SkiffPushPresence; notices:ReturnType<typeof createPushNotifications>; seen:Map<string,"ready"|"closed">; active:()=>boolean; target?:PushTarget}|undefined>(undefined);
   const schedulePush = useRef<(() => void) | undefined>(undefined);
   const openPush = useRef<(target:PushTarget|null)=>void>(()=>{});
   function queuePush(target:PushTarget|null) {
@@ -226,7 +229,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(authIdentity()!==identity || pushRef.current!==binding)return;
       queuePush(parsePushLink(link));
     });
-    const binding={presence,notices,seen:new Set<string>(),active};
+    const binding={presence,notices,seen:new Map<string,"ready"|"closed">(),active};
     pushRef.current=binding;
     const update=()=>void presence.update();
     const stop=()=>presence.stop();
@@ -301,7 +304,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }
   const userAvatarUrl = useUserAvatar(state?.account?.user_id, state?.profile, api.readUserAvatar);
   const [documentVisible, setDocumentVisible] = useState(
-    () => !document.hidden,
+    canReadChat,
   );
   const [selected, setSelected] = useState<Partial<Record<Page, string>>>({});
   const mobile = useMediaQuery("(max-width: 767px)");
@@ -519,15 +522,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       refreshingHosts = false,
       retryDelay = 100;
     const domains=new Set<string>(),sessionIds=new Set<string>();
+    const rememberNotice=(seen:Map<string,"ready"|"closed">,tag:string,status:"ready"|"closed")=>{
+      if(seen.size>=1024)seen.delete(seen.keys().next().value!);
+      seen.set(tag,status);
+    };
     const deliverReminder=async(event:WorkspaceEvent)=>{
       const push=pushRef.current, next=workspaceRef.current;
       if(!push||!next)return;
       const notice=eventPush(event,next,lang==="en");
-      if(!notice?.tag||push.seen.has(notice.tag))return;
-      if(push.seen.size>=1024)push.seen.delete(push.seen.values().next().value!);
-      push.seen.add(notice.tag);
+      const tag=notice?.tag;
+      if(!tag||push.seen.has(tag))return;
+      rememberNotice(push.seen,tag,"ready");
       if(shouldSuppress(notice,(await viewing())<60000,visibleChatRef.current))return;
-      await presentOnce(event.user_id+"."+notice.tag,()=>{if(push===pushRef.current)push.notices.notify(notice);});
+      await presentOnce(event.user_id+"."+tag,()=>{
+        if(push===pushRef.current&&push.seen.get(tag)==="ready")push.notices.notify(notice);
+      });
     };
     const schedule = () => {
       pending = true;
@@ -628,7 +637,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let connected=false;
     const tracking=()=>(api.mode==="preview" || connected) && !document.hidden && navigator.onLine!==false;
     const pause=()=>updateLiveChats(pauseThinking(liveChatsRef.current));
-    const restoreStreams=()=>{
+    let restoreTimer:ReturnType<typeof setTimeout>|undefined;
+    const restoreStreams=(retry=0)=>{
+      clearTimeout(restoreTimer);
       if(!api.activeStreams||!isCurrent())return;
       if(restoring){restoreAgain=true;return;}
       const attempt=new AbortController();restoring=attempt;
@@ -639,10 +650,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         updateLiveChats(next);
         for(const [id,chat] of next)if(!chat.closed&&chat!==before.get(id))sessionIds.add(id);
         if(sessionIds.size)schedule();
-      }).catch(()=>{/* A later ready event or sequence gap retries restoration. */}).finally(()=>{
+      }).catch(()=>{ /* Keep the prefix until the next snapshot. */ }).finally(()=>{
         if(restoring!==attempt)return;
         restoring=undefined;
-        if(restoreAgain&&isCurrent()){restoreAgain=false;restoreStreams();}
+        if(!isCurrent())return;
+        if(restoreAgain){restoreAgain=false;restoreStreams();return;}
+        const gaps=()=>[...liveChatsRef.current.values()].some(row=>row.gap&&!row.closed&&!row.ended);
+        if(retry<3 && gaps())restoreTimer=setTimeout(()=>{
+          if(gaps())restoreStreams(retry+1);
+        },500*2**retry);
       });
     };
     const resync = () => {
@@ -730,9 +746,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         if(event.type==="notice.ready"){void deliverReminder(event).catch(()=>{});return;}
         if(event.type==="notice.closed"){
           const tag=event.payload.notice_id;
-          if(typeof tag==="string"&&/^[a-f0-9]{32}$/.test(tag)){
-            pushRef.current?.seen.add(tag);
-            void desktop?.clearPushNotices?.(tag).catch(()=>{});
+          const push=pushRef.current;
+          if(push&&typeof tag==="string"&&/^[a-f0-9]{32}$/.test(tag)){
+            rememberNotice(push.seen,tag,"closed");
+            push.notices.close(tag);
           }
           return;
         }
@@ -791,7 +808,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       window.removeEventListener("paico:host-resume",resume);
       schedulePush.current = undefined;
       requestDeviceSync.current = undefined;
-      controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();
+      controller.abort();disconnectStream();snapshotController?.abort();restoring?.abort();clearTimeout(restoreTimer);
       clearTimeout(timer);
       window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", foreground);
@@ -1176,11 +1193,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   },[state,botId,sessionId,selectedSession,session?.session_id,creation,draftSession]);
   useEffect(() => {
-    const listener = () => setDocumentVisible(!document.hidden);
-    document.addEventListener("visibilitychange", listener);
-    return () => document.removeEventListener("visibilitychange", listener);
-  }, []);
-  useEffect(() => {
     if (
       !session ||
       !session.unread_count || inHistory || chatTask || searchTask ||
@@ -1193,7 +1205,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
-      if (cancelled) return;
+      if (cancelled || !canReadChat()) return;
       if (session.revision===undefined && mutationLock.current) {
         timer = setTimeout(read, 150);
         return;
@@ -1302,7 +1314,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const viewedSession = page === "bots" && !inHistory && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
-  useEffect(()=>displayChat(viewedSession),[viewedSession,state?.account?.user_id]);
+  useEffect(()=>displayChat(viewedSession,setDocumentVisible),[viewedSession,state?.account?.user_id]);
   useEffect(()=>setChatTask(undefined),[sessionId,page]);
   const taskDetail=chatTask&&state?.tasks.find(t=>t.id===chatTask);
   const hit=searchTask?.account===state?.account?.user_id ? searchTask?.task : undefined;
@@ -1469,6 +1481,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(session.historyFocus)void loadHistory({id:session.session_id,latest:true});
     return sendTo({bot,session,draft:draftSession?activeDraft:undefined},content,agent_id,dispatch,attachments,delivery,localFiles);
   }
+  function chatConflict(code?:string) {
+    if(code==="TURN_CHANGED")return lang==="zh"?"当前轮次已变化，请确认后重试。":"The active turn changed. Check the chat and try again.";
+    if(code==="TOPIC_ARCHIVED")return lang==="zh"?"话题已归档，请先恢复话题。":"This topic is archived. Restore it first.";
+  }
   async function sendTo(
     {bot,session,draft}:{bot:Bot;session:Session;draft?:ChatDraft},
     content:string,
@@ -1491,6 +1507,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     const replyKey=!retry && reply ? composer.replyKey(JSON.stringify([content,attachments.map(a=>a.id),localFiles,delivery])) : undefined;
     const lazySession=retry?.lazySession ?? Boolean(draft&&!draft.preparationAttempted&&!draft.prepared);
     const turn = localTurns.begin({bot_id:bot.bot_id,session_id:id,lazySession,content,attachments,
+      turn_id:delivery==="interrupt" ? visibleStream?.turn_id || session.active_turn_id || undefined : undefined,
       local_files:localFiles,agent_id,dispatch,delivery,reply},retry,replyKey);
     if(!turn)return false;
     const {controller,clientMessageId} = turn;
@@ -1520,7 +1537,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const sent = await api.send(
         {
           ...(lazySession?{new_session_id:id,bot_id:bot.bot_id}:{session_id:id,bot_id:bot.bot_id}),client_message_id:clientMessageId,
-          content, agent_id, dispatch, delivery, reply, canvas:turn.canvas,
+          content, agent_id, dispatch, delivery, turn_id:turn.turn_id, reply, canvas:turn.canvas,
           signal:controller.signal, attachment_ids:attachments.map(a=>a.id),
           ...(localFiles.length?{local_files:localFiles}:{}),
           onAccepted(message, authoritative) {
@@ -1568,16 +1585,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch (e) {
       if (controller.signal.aborted||epoch!==authEpoch.current||workspaceRef.current?.account?.user_id!==state?.account?.user_id||
         !workspaceRef.current?.bots.some(b=>b.bot_id===bot.bot_id&&!b.deleting_at)) return true;
-      const restore=()=>{
-        if(epoch!==authEpoch.current||controller.signal.aborted)return false;
-        settle?.(false);
-        if(draft)drafts.update(draft,{clientMessageId:undefined,text:draft.text||originalText||content});
-        if(retry){
-          if(!draft&&!reply&&!drafts.composer(id).read())drafts.composer(id).setText(content);
-          drafts.localFiles(id).add(localFiles);
-        }
-        return false;
-      };
       if (turn.accepted) return true;
       if(e instanceof RemoteRequestError && e.status===409 && e.code==="PAI_HOST_OFFLINE" && !e.message_id){
         localTurns.fail(turn,"hostOffline");
@@ -1615,17 +1622,27 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         return true; // The outbox now owns the text and all references.
       }
       report(e.status===409?"conflict":"failure");
-      restore();
+      // Only an untouched composer can take the whole rejected intent back.
+      const files=drafts.localFiles(id);
+      const reserved=localTurns.reservedAttachments(id);
+      const changed=files.files.length || attachmentDrafts.hasOtherFiles(id,reserved);
+      const current=drafts.composer(id);
+      const emptyRetry=retry && !reply && !current.read() && !current.reply;
+      if(!changed && (draft ? !draft.text : settle?.(false) || emptyRetry)){
+        if(draft)drafts.update(draft,{clientMessageId:undefined,text:originalText||content});
+        else if(emptyRetry)current.setText(content);
+        if(retry)files.add(localFiles);
+      }else localTurns.fail(turn,"rejected");
       const {code}=e;
-      const hint=quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
+      const hint=chatConflict(code)??quotaErrorMessage(code,lang)??attachmentErrorMessage(code,lang);
       noticeError(hint??(code === "APPROVAL_EXPIRED" || code === "SESSION_ENGINE_UNAVAILABLE" || code === "HOST_AGENT_UNAVAILABLE" || code === "SESSION_CLOSED"
         ? cleanClientError(e,lang)
         : e.status===409 ? (lang==="zh"?"消息未发送，请核对会话和内容。":"Message not sent. Check the conversation and content.")
         : (lang === "zh" ? "消息未发送，请检查内容和附件后重试。" : "Check the message and attachments, then try again.")));
-      return false;
+      return !!turn.failed;
     } finally {
       // Ambiguous replies retain their original key for manual retry or a late SSE.
-      settle?.(!reply||!turn.failed||!!turn.accepted);
+      settle?.(!reply||!turn.failed||turn.failed==="rejected"||!!turn.accepted);
       if(draft)drafts.update(draft,{submitting:false});
       if(!turn.failed)localTurns.finish(turn);
     }
@@ -1658,6 +1675,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
       if(error instanceof RemoteRequestError&&error.status===409) {
+        const hint=chatConflict(error.code);
+        if(hint)noticeError(hint);
         try {
           const next=await (api.sync?.({sessionIds:[action.session_id]})??api.load());
           if(epoch===authEpoch.current){setState(prev=>reconcileWorkspace(prev,next));updateLiveChats(settleLiveChats(liveChatsRef.current,before,next));}
@@ -1769,7 +1788,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       </div>
     </>);
   if (!state.account && api.auth)
-    return <LoginScreen login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} />;
+    return <Suspense><LoginScreen auth={api.auth} login={() => load(true)} callbackError={callbackError} lang={lang} language={language} setLanguage={setLanguage} theme={resolvedTheme} /></Suspense>;
   if (!state.account)
     return (<>
       <div className="loading-screen">
@@ -2106,8 +2125,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </div>
       </nav>}
       {page === "mcp" ? (
-        <McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
-          close={()=>switchPage("profile")} offlineNotice={offlineNotice}/>
+        <Suspense><McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
+          close={()=>switchPage("profile")} offlineNotice={offlineNotice}/></Suspense>
       ) : <>
       {showList &&
         (mobile
@@ -2124,7 +2143,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       <main className={"main-area"+(compactDevices?" device-list-page":"")+(offlineNotice?" offline-main":"")}>
         {offlineNotice}
         {chatList && listSidebar}
-        {!chatList && mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong></header>}{compactDevices ? listSidebar : chatList && bot ? null : detail}
+        {!chatList && mobileEmptyHeader && <header className="topbar mobile-empty-header">{page !== "nodes" && <IconButton label={lang==="zh"?"展开列表":"Open list"} onClick={()=>setDrawer(true)}><PanelLeftOpen size={19}/></IconButton>}<strong>{sidebarTitle}</strong></header>}{compactDevices ? listSidebar : chatList && bot ? null : <Suspense>{detail}</Suspense>}
       </main>
       </>}
       {pendingDeleteMember && <DeleteMemberDialog name={pendingDeleteMember.name} lang={lang} close={() => setPendingDeleteMember(undefined)} remove={async onError => {
@@ -2161,19 +2180,21 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           );
         })}
       </nav>}
+      <Suspense>
       {creation === "skill" && <AddSkillDialog lang={lang} skills={personalSkills} close={()=>setCreation(null)}
         create={createSkill} install={installSkill}/>}
       {creation === "bot" && <CreateHostedPai lang={lang} bots={state.bots} close={()=>setCreation(null)}
         refresh={refreshHosts} created={created}/>}
       {accountDialog}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
+      </Suspense>
       {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
         <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
       </TaskDrawer>}
       {searchDetail && <TaskDrawer wide side="right" label={searchDetail.title} close={backToSearch}>
         <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
       </TaskDrawer>}
-      {searchOpen && <GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/>}
+      {searchOpen && <Suspense><GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/></Suspense>}
     </div>
     </SessionTitles>
     </TopicsContext.Provider>

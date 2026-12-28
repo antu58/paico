@@ -72,11 +72,13 @@ extension AppState {
         submittedDrafts[send.sessionID] = send.id
     }
 
-    private func restoreDraft(_ send: LocalSend) {
-        guard submittedDrafts[send.sessionID] == send.id else { return }
+    @discardableResult
+    private func restoreDraft(_ send: LocalSend) -> Bool {
+        guard submittedDrafts[send.sessionID] == send.id, drafts(for: send.sessionID).isEmpty else { return false }
         restoreDraftIfEmpty(sessionID: send.sessionID, text: send.message.content, attachments: send.slots)
         selectReply(send.reply, in: send.sessionID)
         submittedDrafts[send.sessionID] = send.id
+        return true
     }
 
     // Outbox entries never enter the authoritative workspace or assistant streams.
@@ -92,8 +94,9 @@ extension AppState {
         let dispatch: Bool
         let agent: AgentChoice?
         let interrupt: Bool
+        let observedTurn: String?
         let explicitQueue: Bool
-        enum Failure { case offline, hostOffline, unconfirmed }
+        enum Failure { case offline, hostOffline, unconfirmed, rejected }
         var failure: Failure?
         var failed: Bool { failure != nil }
 
@@ -177,6 +180,7 @@ extension AppState {
         var send = LocalSend(id: key, account: account, bot: bot, sessionID: id,
                              lazySession: draft != nil && draft?.shell == nil && draft?.shellRequested == false,
                              message: user, slots: slots, reply: reply, dispatch: dispatch, agent: agent, interrupt: reply?.question == true ? false : interrupt,
+                             observedTurn: interrupt ? activeReply(in: row) ?? row.active_turn_id : nil,
                              explicitQueue: explicitQueue && reply?.question != true)
         if let host = canvasHost, host.state.scope == send.scope, draft == nil, reply == nil,
            !dispatch, agent == nil, hasDraftText(message) {
@@ -299,7 +303,7 @@ extension AppState {
                 guard let index = localSends.firstIndex(where: { $0.id == send.id }) else { return }
                 localSends[index].failure = reason
                 if case .unconfirmed = reason { observe(.unconfirmed) }
-                if send.reply != nil { restoreDraft(send) }
+                if send.reply != nil && reason != .rejected { restoreDraft(send) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 accepted = false
             }
@@ -330,7 +334,7 @@ extension AppState {
                 revision += 1
                 admitted(send, user: result.message)
                 if result.message != nil {
-                    mergeAdmission(result, sessionID: id, observedTurn: previous.active_turn_id)
+                    mergeAdmission(result, sessionID: id, observedTurn: send.observedTurn ?? previous.active_turn_id)
                     requestSync(workspace: true, transfers: false, refreshTasks: send.reply != nil, sessionIDs: [id])
                     return
                 }
@@ -398,8 +402,8 @@ extension AppState {
                 }
                 if case SkiffError.http(409, _) = error { observe(.conflict) }
                 else { observe(.failure) }
-                restoreDraft(send)
-                discardRejected(send)
+                if restoreDraft(send) { discardRejected(send) }
+                else { fail(.rejected) }
                 if let draft = newChatDraft(for: id) { newChatDrafts[draft.storageKey]?.submitting = false }
                 if case SkiffError.http(409, "HOST_AGENT_UNAVAILABLE") = error {
                     showLocalToast(zh: "请在派派所在设备上启用并登录支持对话的智能体。", en: "Enable a chat agent and sign in on this Pai’s device.",
@@ -407,9 +411,8 @@ extension AppState {
                     accepted = false
                     return
                 }
-                if case SkiffError.http(409, _) = error {
-                    showLocalToast(zh: "消息未发送，请核对会话和内容。", en: "Message not sent. Check the conversation and content.",
-                                   resourceType: "session", resourceID: id, error: true)
+                if case SkiffError.http(409, let code) = error {
+                    showChatConflict(code, sessionID: id)
                     accepted = false
                     return
                 }
@@ -482,11 +485,22 @@ extension AppState {
         }
     }
 
-    func interruptQueuedMessage(sessionID: String, messageID: String) async {
+    func showChatConflict(_ code: String, sessionID: String, queued: Bool = false) {
+        let hint: (String, String)
+        switch code {
+        case "TURN_CHANGED": hint = ("当前轮次已变化，请确认后重试。", "The active turn changed. Check the chat and try again.")
+        case "TOPIC_ARCHIVED": hint = ("话题已归档，请先恢复话题。", "This topic is archived. Restore it first.")
+        default:
+            if queued { return }
+            hint = ("消息未发送，请核对会话和内容。", "Message not sent. Check the conversation and content.")
+        }
+        showLocalToast(zh: hint.0, en: hint.1, resourceType: "session", resourceID: sessionID, error: true)
+    }
+
+    func interruptQueuedMessage(sessionID: String, messageID: String, observedTurn: String?) async {
         guard conversations.first(where: { $0.id == sessionID })?.messages.contains(where: { $0.id == messageID && $0.allowsQueuedActions }) == true,
               queueActions.insert(messageID).inserted else { return }
         defer { queueActions.remove(messageID) }
-        let observedTurn = conversations.first { $0.id == sessionID }?.active_turn_id
         await perform(chatSession: sessionID, concurrentChat: true) {
             try await endpoint.interrupt(self, sessionID: sessionID, messageID: messageID, observedTurn: observedTurn)
         }
@@ -515,7 +529,7 @@ extension AppState {
     func retryMessage(sessionID: String, messageID: String) async -> Bool {
         guard let current = conversations.first(where: { $0.id == sessionID }), !turnIsActive(in: current) else { return false }
         return await perform(chatSession: sessionID) {
-            guard let c = conversations.firstIndex(where: { $0.id == sessionID }),
+            guard let c = conversations.firstIndex(where: { $0.id == sessionID && !$0.archived }),
                   let m = conversations[c].messages.firstIndex(where: { $0.id == messageID && $0.allowsRetry }) else { throw SkiffError.invalidInput }
             try await endpoint.retry(self, sessionID: sessionID, messageID: messageID, c: c, m: m)
         }

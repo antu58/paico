@@ -36,7 +36,7 @@ type Edit = {json:string; id:string; at:number; reserved?:string};
 type Entry = {
   work:Work; rev:number; json:string; dirty?:Edit; conflict?:boolean;
   timer?:ReturnType<typeof setTimeout>; saving?:Promise<void>; flush?:()=>Promise<void>;
-  restore?:(json:string)=>void;
+  pending?:()=>boolean; restore?:(json:string)=>void;
   expires?:number; delivered?:number;
   savedId?:string; held?:Map<string,Edit>;
   writing?:Edit; request?:AbortController;
@@ -86,7 +86,7 @@ export class CanvasState {
     this.opening.clear();
     for (const id of this.entries.keys()) this.revoke(id);
   }
-  open(work:Work, saved:Saved, flush:()=>Promise<void>, restore:(json:string)=>void) {
+  open(work:Work, saved:Saved, flush:()=>Promise<void>, restore:(json:string)=>void, pending?:()=>boolean) {
     if (!this.active(this.owner,this.session) || !same(saved,work) || !revision(saved.state_rev) ||
         !work.message_id || !revision(work.version) || !work.version) throw Error("INVALID_SCOPE");
     const json=canvasJSON(saved.state);
@@ -98,7 +98,7 @@ export class CanvasState {
     };
     this.entries.set(work.message_id,entry);
     entry.expires=saved.expires_at;
-    entry.flush=flush;
+    entry.flush=flush; entry.pending=pending;
     entry.restore=undefined;
     this.receive(saved);
     entry.restore=restore;
@@ -119,7 +119,7 @@ export class CanvasState {
       detach:()=>{
         if(entry.flush===flush) {
           clearTimeout(entry.timer);
-          entry.flush=undefined; entry.restore=undefined;
+          entry.flush=undefined; entry.pending=undefined; entry.restore=undefined;
           entry.request?.abort();
         }
       }
@@ -187,18 +187,22 @@ export class CanvasState {
   }
   async freeze(key:string):Promise<FrozenCanvas|undefined> {
     if (!key || !this.active(this.owner,this.session)) throw Error("INVALID_SCOPE");
-    let entries:Entry[]=[];
-    const drain=async()=>{
-      if(this.opening.size)await Promise.all(this.opening);
-      entries=[...this.entries.values()].filter(e=>e.flush && this.live(e));
-      await Promise.all(entries.map(async e=>{await e.flush?.();await e.saving;}));
-    };
     let timer:ReturnType<typeof setTimeout>|undefined;
+    const timeout=()=>new Promise<never>((_,reject)=>{
+      timer=setTimeout(()=>reject(Error("INTERRUPTED")),1500);
+    });
+    let entries:Entry[];
     try {
-      await Promise.race([
-        drain(),
-        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error("INTERRUPTED")),1500);})
-      ]);
+      const deadline=this.opening.size ? timeout() : undefined;
+      if (deadline) await Promise.race([Promise.all(this.opening),deadline]);
+      // Only the trusted host knows about coalesced inputs not yet reported to edit().
+      entries=[...this.entries.values()].filter(e=>e.flush && this.live(e));
+      const waits:Promise<void>[]=[];
+      for (const e of entries) {
+        if (e.pending?.()!==false) waits.push(e.flush!().then(()=>e.saving));
+        else if (e.saving) waits.push(e.saving);
+      }
+      if (waits.length) await Promise.race([Promise.all(waits),deadline??timeout()]);
     } finally { clearTimeout(timer); }
     if (!this.active(this.owner,this.session)) throw Error("ACCESS_REVOKED");
     if (entries.some(e=>!this.live(e) && e.dirty)) throw Error("ACCESS_REVOKED");

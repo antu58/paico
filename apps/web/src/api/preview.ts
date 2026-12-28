@@ -31,7 +31,6 @@ import type { WorkspaceEvent } from "./notifications";
 import { executionIntent, previewRoute, memberSummary } from "./bootstrap";
 import { currentLanguage } from "../preferences";
 import { migratePreviewConnectors, previewConnectors } from "./previewConnectors";
-import { parsePaiCreationMessage } from "./paiCreation";
 const supportedEngine = (value: string) => supportedAgents.some(({engine}) => engine === value);
 function upsert<T>(list: T[], value: T, id: keyof T): T[] {
   return list.some((x) => x[id] === value[id])
@@ -729,29 +728,16 @@ export function createPreviewApi(
     const s=load(), session=s.sessions.find(x=>x.session_id===sessionId)!;
     const message=session.messages.find(m=>m.message_id===messageId)!;
     const content=message.content;
-    const hasLocalFiles=Boolean(message.local_files?.length);
     const bot=s.bots.find(b=>b.bot_id===session.bot_id);
     const agent=s.nodes.flatMap(n=>n.agents.map(a=>({...a,node:n}))).find(a=>a.agent_id===req.agent_id);
     const pending=session.messages.some(hasPendingCard);
-    const creation=!hasLocalFiles&&bot&&bot.kind==="secretary"&&parsePaiCreationMessage(content);
-    const route=!pending&&!creation&&bot?.kind==="member"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
+    const route=!pending&&bot?.kind==="member"&&req.dispatch?previewRoute(s,bot,s.nodes.find(n=>content.includes(nodeDisplayName(n))||content.includes(n.name))?.node_id):undefined;
     const zh=currentLanguage()==="zh";
-    let creationReply: string | undefined;
-    if(creation&&s.account){
-      const member=previewPai(s,creation.description,creation.lang);
-      save({...s,bots:[...s.bots,member]});
-      const event:WorkspaceEvent={event_id:uid("event"),type:"bot.created",user_id:s.account.user_id,
-        resource_type:"bot",resource_id:member.bot_id,occurred_at:now(),payload:{}};
-      listeners.forEach(listener=>listener(event));
-      creationReply=creation.lang==="zh"?
-        `已为你创建 **${member.name}**。\n\n**自我介绍**\n\n${member.summary}\n\n我已将你的完整描述写入 TA 的自我认知。你现在可以在派派列表中找到 TA，直接开始对话。`:
-        `I've created **${member.name}** for you.\n\n**Introduction**\n\n${member.summary}\n\nYour full description is part of this Pai’s self-identity. You can find your new Pai in the list and start a chat.`;
-    }
-    const response=creationReply??(route?route.message:
+    const response=route?route.message:
       zh?"收到，我会先确认目标和交付范围，再整理需要核对的内容，方便你随时跟进。\n\n**本地预览模式**：当前不会调用真实模型。\n\n"+
       (req.dispatch?"设备："+(agent?nodeDisplayName(agent.node,currentLanguage()):"未选择")+"。":"")+"连接后端后，将在这里实时呈现回复、任务状态与待确认事项。":
       "Got it. I'll review the goals and deliverables, then organize the details that need checking so you can follow along.\n\n**Local preview**: no real model is called.\n\n"+
-      (req.dispatch?"Device: "+(agent?nodeDisplayName(agent.node,currentLanguage()):"Not selected")+". ":"")+"Once connected, replies, task progress and confirmations will appear here.");
+      (req.dispatch?"Device: "+(agent?nodeDisplayName(agent.node,currentLanguage()):"Not selected")+". ":"")+"Once connected, replies, task progress and confirmations will appear here.";
     let stream:ActiveChatStream={session_id:sessionId,bot_id:session.bot_id,turn_id:turn,seq:0,text:""};
     streams.set(sessionId,stream);
     emit(session,"chat.stream.start",{turn_id:turn,seq:0});

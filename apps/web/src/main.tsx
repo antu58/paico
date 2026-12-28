@@ -1,5 +1,4 @@
 import { createRoot } from "react-dom/client";
-import App from "./App";
 import { basePath, isOperations } from "./routes";
 import "./styles.css";
 import { initializeDesktopAuth } from "./api/auth";
@@ -10,12 +9,17 @@ const operations = isOperations(location.pathname);
 const login = location.pathname === "/login/";
 if (!operations && !login && location.hash === "#account") sessionStorage.setItem("paico.openAccount", "1");
 async function start() {
-  if (operations || login) {
-    const { IdentityPage } = await import("#identity-page");
-    root.render(<IdentityPage login={login} />);
+  if (login) {
+    const { LoginPage } = await import("./components/WorkspaceDialogs");
+    root.render(<LoginPage />);
     return;
   }
-  await initializeDesktopAuth();
+  if (operations) {
+    const { IdentityPage } = await import("#identity-page");
+    root.render(<IdentityPage />);
+    return;
+  }
+  const [{default: App}] = await Promise.all([import("./App"), initializeDesktopAuth()]);
   root.render(<App />);
 }
 void start()

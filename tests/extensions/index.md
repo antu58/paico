@@ -2,7 +2,7 @@
 
 隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestWorkerRoundTrips$'`，同一批派工固定最新技能版本、内容摘要及引用，排除内置、已删、未挂载和仅对话技能。
 
-[总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
+[总索引](../index.md) · [公共环境](../shared/environment.md) · [界面定点选测](../shared/environment.md#界面定点选测) · [测试清单](checklist.md)
 
 覆盖三层技能资产（内部技能、平台推荐技能、个人副本）、派派技能挂载与原会话热换版、节点只读技能缓存，以及账号级远程 MCP 服务注册、刷新、停用、删除、工具发现分页、结果容量与独立账本反证。账号级远程 MCP 与技能同级（宽屏主导航、手机「我的 → 扩展」），不依赖云节点。
 

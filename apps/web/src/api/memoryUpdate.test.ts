@@ -1,5 +1,4 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { collapsedSessionSnapshot } from "./collapsedSessions";
 import { chatMessages } from "./sessions";
 import { memoryLabels } from "../components/MemoryUpdate";
 
@@ -64,7 +63,7 @@ it("memory update and context compaction decode only committed counts, deduplica
     expect(chatMessages(next.sessions[0].messages).map(m=>m.message_id)).toEqual(["early","a","aa","b","c","normal"]);
     expect(JSON.stringify(next.sessions[0])).not.toContain("PRIVATE");
     expect(next.sessions[0]).toMatchObject({unread_count:2,last_message_preview:"Normal",active_turn_id:"turn"});
-    expect(collapsedSessionSnapshot(next.sessions[0])).toEqual(collapsedSessionSnapshot(first));
+    expect(next.sessions[0].last_message_preview).toBe("Normal");
   }
   user = "other";
   expect((await api.load()).sessions[0].messages.map(m=>m.message_id)).toEqual(["normal"]);

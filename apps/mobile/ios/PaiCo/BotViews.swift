@@ -947,7 +947,7 @@ struct BotChat: View {
                                     .foregroundStyle(SkiffTheme.muted)
                             }
                         }
-                        if message.replyFailed && !session.archived {
+                        if (message.replyFailed || message.allowsRetry) && !session.archived {
                             FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                         }
                     }
@@ -1809,7 +1809,10 @@ private struct ChatActivityBar: View {
             Text(message.content.isEmpty ? p.text("附件", "Attachment") : message.content)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if message.allowsQueuedActions {
-                Button { Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id) } } label: {
+                Button {
+                    let turn = state.activeReply(in: session) ?? session.active_turn_id
+                    Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id, observedTurn: turn) }
+                } label: {
                     Text(p.text("引导", "Steer")).foregroundStyle(SkiffTheme.accentText)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
@@ -3091,6 +3094,8 @@ private struct SendFailureIndicator: ViewModifier {
                 } message: {
                     if state.networkAvailable == false {
                         Text(p.text("网络未连接，请联网后重发。", "You’re offline. Reconnect before resending."))
+                    } else if failure == .rejected {
+                        Text(p.text("消息未发送，要重发吗？", "Message not sent. Resend?"))
                     } else if failure == .offline {
                         Text(p.text("发送时网络未连接，要重发吗？", "You were offline. Resend this message?"))
                     } else if failure == .hostOffline {
@@ -3115,7 +3120,7 @@ struct FailedMessageActions: View {
     var disabled = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            let reason = message.failureReason
+            let reason = message.user ? p.text("发送失败", "Delivery failed") : message.failureReason
             Label(reason.isEmpty ? p.text("回复失败，请重试", "The reply failed. Try again.") : p.cliHint(reason) ?? reason, systemImage: "exclamationmark.circle")
                 .font(.system(size: 12))
                 .foregroundStyle(SkiffTheme.danger)

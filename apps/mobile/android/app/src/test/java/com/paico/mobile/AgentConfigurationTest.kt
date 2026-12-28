@@ -113,7 +113,8 @@ class AgentConfigurationTest {
             val agent = requireNotNull(node.externalAgent(engine))
             val catalog = agentCatalog(node, agent)
             val model = if (engine == "kimi") "default" else "auto"
-            assertEquals(EffectiveAgentConfig(model, "high"), effectiveAgentConfig(catalog, agent.copy(thinking = "high")))
+            assertEquals(model, effectiveModel(catalog, agent.model))
+            assertEquals("high", effectiveThinking(catalog, model, "high"))
             assertFalse(validAgentSelection(catalog, model, "high"))
             assertTrue(validAgentSelection(catalog, model, ""))
             repo.configureAgent(node, agent, model, "")

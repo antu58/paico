@@ -12,6 +12,7 @@ type Intent = {
   local_files: LocalFileRef[];
   agent_id: string;
   dispatch?: boolean;
+  turn_id?: string;
   delivery: "queue" | "interrupt" | "enqueue";
 };
 export type LocalTurn = Intent & {
@@ -20,7 +21,7 @@ export type LocalTurn = Intent & {
   clientMessageId: string;
   startedAt: string;
   accepted?: string;
-  failed: false | "offline" | "unconfirmed" | "hostOffline";
+  failed: false | "offline" | "rejected" | "unconfirmed" | "hostOffline";
 };
 
 // Never put provisional messages in a workspace snapshot or match by content.
@@ -45,7 +46,7 @@ export function useLocalChatTurns(account?:string) {
       if (outstanding(intent.session_id).some(t => !t.failed)) return;
       if (replyKey) retry = turns.get(replyKey);
       if (retry && (!retry.failed || turns.get(retry.clientMessageId) !== retry)) return;
-      const turn:LocalTurn = {...intent, canvas:retry?.canvas, clientMessageId:retry?.clientMessageId ?? replyKey ?? chatID(),
+      const turn:LocalTurn = {...intent, turn_id:retry ? retry.turn_id : intent.turn_id, canvas:retry?.canvas, clientMessageId:retry?.clientMessageId ?? replyKey ?? chatID(),
         startedAt:retry?.startedAt ?? new Date().toISOString(), controller:new AbortController(), failed:false};
       turns.set(turn.clientMessageId, turn);
       render();

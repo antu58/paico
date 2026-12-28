@@ -2122,6 +2122,12 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(app.chatConversation(id)?.messages.filter { $0.user }.count, 1)
             XCTAssertEqual((requests.last! as NSDictionary), (requests[requests.count - 2] as NSDictionary))
             try await capture(sceneName + "-Confirmed")
+            let index = try XCTUnwrap(app.conversations.firstIndex { $0.id == id })
+            var queued = try XCTUnwrap(app.conversations[index].messages.first { $0.user })
+            queued.status = "failed"
+            app.conversations[index].messages = [queued]
+            XCTAssertTrue(queued.allowsRetry)
+            try await capture(sceneName + "-QueueFailure")
             show(MemberInformation(bot: bot), app: app)
             try await capture(sceneName + "-Host")
         }
@@ -2131,6 +2137,17 @@ final class PaiCoTests: XCTestCase {
                 Attachment(id: key, filename: key, mime_type: "text/plain", size_bytes: 1, kind: "file", content_url: ""))
         }
         let ref = DeviceFileRef(node_id: "desktop", device_name: "Desktop", name: "notes", path: "/notes", size_bytes: 3, is_directory: false)
+        app.attachmentDrafts[id] = slots
+        app.setDraftText("setup", sessionID: id)
+        let rejected = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "setup", dispatch: false, agent: nil))
+        app.setDraftText("next", sessionID: id)
+        await app.deliver(rejected)
+        app.reconcileDrafts(sessionID: id, attachments: slots.compactMap(\.attachment))
+        XCTAssertEqual(app.localSends.first?.slots, slots)
+        XCTAssertEqual(app.draftText(for: id), "next")
+        XCTAssertTrue(app.drafts(for: id).isEmpty)
+        app.discardSend(rejected.id)
+        app.setDraftText("", sessionID: id)
         app.attachmentDrafts[id] = slots + [.init(filename: "notes", size: 3, image: false, deviceFile: ref)]
         let first = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil, interrupt: true))
         XCTAssertNil(app.beginSend(bot: bot, conversation: id, message: "same", dispatch: false, agent: nil))
@@ -2164,7 +2181,9 @@ final class PaiCoTests: XCTestCase {
         app.setDraftText("later", sessionID: draft)
         await app.deliver(setup)
         XCTAssertEqual(app.draftText(for: draft), "later")
-        XCTAssertTrue(app.localSends.isEmpty)
+        XCTAssertEqual(app.localSends.first?.message.content, "setup")
+        XCTAssertTrue(app.localSends.first?.failed == true)
+        app.discardSend(setup.id)
         app.setDraftText("conflict", sessionID: draft)
         _ = await app.send(bot: bot, conversation: draft, message: "conflict", dispatch: false, agent: nil)
         let replacement = try XCTUnwrap(app.newChat(bot.id))
@@ -9713,7 +9732,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertEqual(queued.last?.attachments?.first?.filename, "queue.txt")
         await app.cancelQueuedMessage(sessionID: id, messageID: queued[0].id)
         XCTAssertFalse(try session().messages.contains { $0.id == queued[0].id })
-        await app.interruptQueuedMessage(sessionID: id, messageID: queued[1].id)
+        await app.interruptQueuedMessage(sessionID: id, messageID: queued[1].id, observedTurn: oldTurn)
         let afterInterrupt = try session()
         let newTurn = try XCTUnwrap(afterInterrupt.active_turn_id)
         XCTAssertNotEqual(oldTurn, newTurn)
@@ -9786,8 +9805,15 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
                 case "/api/v1/bots/\(HostExample.bot)/chat":
                     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
-                    XCTAssertEqual(fields["delivery"] as? String, "queue")
                     let text = try XCTUnwrap(fields["message"] as? String)
+                    if text == "Late" {
+                        XCTAssertEqual(fields["delivery"] as? String, "interrupt")
+                        XCTAssertEqual(fields["turn_id"] as? String, "old-turn")
+                        return (409, MockProtocol.json(["code": "TURN_CHANGED"]))
+                    }
+                    XCTAssertEqual(fields["delivery"] as? String, "queue")
+                    XCTAssertNil(fields["turn_id"])
+                    if text == "Archived" { return (409, MockProtocol.json(["code": "TOPIC_ARCHIVED"])) }
                     var message = ChatMessage(id: text, user: true, content: text)
                     message.client_message_id = fields["client_message_id"] as? String
                     if text == "Older gateway" {
@@ -9814,7 +9840,8 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (409, MockProtocol.json(["error": "already claimed"]))
                 case "/api/v1/sessions/s/queue/promote/interrupt":
                     XCTAssertEqual(request.httpMethod, "POST")
-                    XCTAssertTrue(body(request).isEmpty)
+                    let fields = try JSONSerialization.jsonObject(with: body(request)) as? [String: String]
+                    XCTAssertEqual(fields, ["turn_id": "claimed-turn"])
                     stopFixture("claimed-turn")
                     let i = try XCTUnwrap(server.messages.firstIndex { $0.id == "promote" })
                     server.active_turn_id = "new-turn"; server.messages[i].turn_id = "new-turn"; server.messages[i].status = "sending"
@@ -9853,6 +9880,16 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(try session().foregroundBusy)
         await app.stopAll(sessionID: "s")
         XCTAssertEqual(allRequests, 0)
+        app.setDraftText("Late", sessionID: "s")
+        let late = try XCTUnwrap(app.beginSend(bot: bot, conversation: "s", message: "Late", dispatch: false, agent: nil, interrupt: true))
+        app.conversations[0].active_turn_id = "newer"
+        await app.deliver(late)
+        XCTAssertEqual(app.draftText(for: "s"), "Late")
+        XCTAssertTrue(app.operationToasts.contains { $0.title.contains("轮次已变化") })
+        app.setDraftText("Archived", sessionID: "s")
+        await app.send(bot: bot, conversation: "s", message: "Archived", dispatch: false, agent: nil)
+        XCTAssertEqual(app.draftText(for: "s"), "Archived")
+        XCTAssertTrue(app.operationToasts.contains { $0.title.contains("话题已归档") })
         for text in ["cancel", "claimed", "promote"] {
             app.setDraftText(text, sessionID: "s")
             let admitted = await app.send(bot: bot, conversation: "s", message: text, dispatch: false, agent: nil)
@@ -9870,7 +9907,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertNil(app.error)
         XCTAssertEqual(try session().messages.first { $0.id == "claimed" }?.status, "sending")
         XCTAssertEqual(try session().active_turn_id, "claimed-turn")
-        await app.interruptQueuedMessage(sessionID: "s", messageID: "promote")
+        try await app.interruptQueuedMessage(sessionID: "s", messageID: "promote", observedTurn: session().active_turn_id)
         XCTAssertEqual(try session().active_turn_id, "new-turn")
         XCTAssertEqual(try session().messages.first { $0.id == "promote" }?.status, "sending")
         XCTAssertTrue(try session().messages.contains { $0.id == "stopped-old-turn" && $0.interrupted == true })
@@ -10275,7 +10312,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertTrue(failure.allowsRetry)
         XCTAssertEqual(collab.source?.label(p), "From Delivery assistant")
         await state.cancelQueuedMessage(sessionID: sessionID, messageID: collab.id)
-        await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id)
+        await state.interruptQueuedMessage(sessionID: sessionID, messageID: collab.id, observedTurn: nil)
         XCTAssertEqual(message(collab.id)?.status, "queued")
         XCTAssertTrue(message("feedback-forward")?.allowsQueuedActions == true)
         for (channel, expected) in [("feishu", "Feishu"), ("wechat", "WeCom"), ("webhook", "Webhook"), ("session", "another chat")] {

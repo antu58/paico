@@ -215,6 +215,38 @@ class ChatReplyUiTest {
         compose.onAllNodesWithText(result, substring = true, useUnmergedTree = true).assertCountEquals(1)
     }
 
+    @Test fun rejectedAttachmentStaysWithOriginal() {
+        open(attachments = true)
+        fail = 409
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        admission = gate
+        draft("first")
+        click("composer-send")
+        waitFor { posts.size == 1 }
+        draft("next")
+        gate.complete(Unit)
+        waitFor { !model.outbox.sending("s-1") }
+        tag("composer-input").assertTextContains("next")
+        assertFalse(model.hasDrafts("s-1"))
+        val failed = model.outbox.rows.single()
+        assertEquals("first", failed.text)
+        assertEquals("f", failed.attachments.single().id)
+        click("local-failed")
+        click("local-retry")
+        waitFor { posts.size == 2 && !model.outbox.sending("s-1") }
+        assertEquals(posts.first(), posts.last())
+        tag("composer-input").assertTextContains("next")
+        assertFalse(model.hasDrafts("s-1"))
+    }
+
+    @Test fun archivedFailure() {
+        open(failures = listOf(Message("assistant", "Unavailable", "failed", status = "failed", createdAt = time))) {
+            it.rows("sessions").first { row -> row.str("id") == "s-1" }.addProperty("topic_status", "archived")
+        }
+        compose.onNodeWithText("Unavailable").assertIsDisplayed()
+        tag("retry-failed").assertDoesNotExist()
+    }
+
     @Test fun failureLight() = failure(false)
     @Test fun failureDark() = failure(true)
 
@@ -224,7 +256,8 @@ class ChatReplyUiTest {
         open(dark, failures = reasons.mapIndexed { i, reason ->
             Message("assistant", if (i == 0) "" else reason, "failed$i", status = "failed",
                 error = reason, replyToMessageId = "u", retryable = true, createdAt = time)
-        })
+        } + Message("user", if (dark) "Send the notes" else "发送会议记录", "queued", status = "failed", createdAt = time))
+        tag("retry-queued").assertIsDisplayed().assertIsEnabled()
         reasons.forEachIndexed { i, reason ->
             compose.onAllNodesWithText(reason, useUnmergedTree = true).assertCountEquals(1)
             tag("retry-failed$i").assertIsDisplayed().assertIsEnabled()

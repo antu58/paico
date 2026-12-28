@@ -364,8 +364,10 @@ class MessageResourceUiTest {
         open("transfer", states.mapIndexed { index, code ->
             item.copy(id = "f$index", name = "文件 $index.txt", status = if (code.isEmpty()) "completed" else "failed",
                 error_code = code, retryable = index < 2)
-        }, status = "partial")
-        for (detail in listOf("送达未确认，请先核对接收目录", "已送达，源文件保留", "设备忙，请稍后重试", "存储空间不足", "已完成")) {
+        }, dark = dark, status = "partial")
+        val details = if (dark) listOf("Delivery unconfirmed", "Delivered, source retained", "Device busy", "Personal cloud storage is full", "Completed")
+            else listOf("送达未确认，请先核对接收目录", "已送达，源文件保留", "设备忙，请稍后重试", "个人云空间不足，请清理文件后重试", "已完成")
+        for (detail in details) {
             compose.onNodeWithText(detail, substring = true).assertIsDisplayed()
         }
         tag("resource-retry").assertDoesNotExist()

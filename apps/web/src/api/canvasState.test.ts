@@ -298,3 +298,25 @@ it("does not send an edit undone before the first save or misclassify a lost PUT
   expect(issue).not.toHaveBeenCalledWith("conflict","m");
   expect((await state.freeze("recovered"))!.payload("u","s","recovered")[0]).toMatchObject({edit_id:s.edit_id,base_rev:2});
 });
+
+it("skips clean previews but drains a coalesced first edit and carries saved changes",async()=>{
+  vi.useFakeTimers();
+  const {state}=setup();
+  const clean=vi.fn(async()=>{});
+  state.open(work,saved,clean,vi.fn(),()=>false);
+  const timer=vi.spyOn(globalThis,"setTimeout");
+  expect(await state.freeze("clean")).toBeUndefined();
+  expect(clean).not.toHaveBeenCalled();
+  expect(timer).not.toHaveBeenCalled();
+  timer.mockRestore();
+  let pending=true;
+  const second={...work,message_id:"second"};
+  const drain=vi.fn(async()=>{pending=false;frame.edit('{"radius":9}');});
+  const frame=state.open(second,{...saved,...second},drain,vi.fn(),()=>pending);
+  state.receive({...saved,state_rev:2,edit_id:"remote",state:'{"radius":7}',saved_at:Date.now()});
+  const frozen=await state.freeze("both");
+  expect(frozen?.payload("u","s","both").map(s=>s.state)).toEqual([{radius:7},{radius:9}]);
+  expect(clean).not.toHaveBeenCalled();
+  expect(drain).toHaveBeenCalledTimes(1);
+  state.close();
+});

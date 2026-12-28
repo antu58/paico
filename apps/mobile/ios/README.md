@@ -35,24 +35,27 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 真机调试在本机选择签名团队和可用的 Bundle ID。APNs 需要启用 Push Notifications；正式应用通过 TestFlight / App Store 分发。不要提交本机配置、签名身份或证书。
 
-从仓库根目录运行单元测试。先用 `xcrun simctl list devices available` 找到已有模拟器，设置 `SIMULATOR_ID` 为它的 UDID。
+从仓库根目录[定点选测](../../../tests/shared/environment.md#界面定点选测)，示例只核对浅色中文空态。先用 `xcrun simctl list devices available` 找到已有模拟器，设置 `SIMULATOR_ID` 为它的 UDID。
 
 ```sh
 (
   set -e
   : "${SIMULATOR_ID:?请选择已有模拟器}"
-  trap 'xcrun simctl shutdown "$SIMULATOR_ID"' EXIT
-  OUT=$(python3 tests/run.py --start)
-  xcrun simctl bootstatus "$SIMULATOR_ID" -b
+  RUN_DIR=$(python3 tests/run.py --start)
+  if ! xcrun simctl list devices booted | grep -Fq "$SIMULATOR_ID"; then
+    xcrun simctl boot "$SIMULATOR_ID"
+    trap 'xcrun simctl shutdown "$SIMULATOR_ID"' EXIT
+  fi
+  xcrun simctl bootstatus "$SIMULATOR_ID"
   xcodebuild -project apps/mobile/ios/PaiCo.xcodeproj -scheme PaiCo \
     -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-    -derivedDataPath "$OUT/DerivedData" -resultBundlePath "$OUT/tests.xcresult" -parallel-testing-enabled NO \
-    -maximum-concurrent-test-simulator-destinations 1 -only-testing:PaiCoTests \
+    -derivedDataPath "$RUN_DIR/DerivedData" -resultBundlePath "$RUN_DIR/tests.xcresult" -parallel-testing-enabled NO \
+    -maximum-concurrent-test-simulator-destinations 1 -only-testing:PaiCoUITests/MCPServersUITests/testEmptyLightChinese \
     CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
 )
 ```
 
-将测试目标替换为 `-only-testing:PaiCoUITests` 可运行 UI 测试。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
+只复用隔离测试设备，需重启核验的身份用例仍按各自步骤执行。测试存储、推送和接口见[客户端契约](../../../docs/okf/services/多端客户端形态.md)与[服务接口](../../../server/README.md)。
 
 智能体登录选测使用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.auth812`，串行运行 iPhone、iPad。选 `PaiCoTests/DeviceToolsTests/testManagedLoginChallenge` 和 `PaiCoTests/PaiCoTests/testTicketAndTerminalFrames` 检查网址、验证码、终端消息与模拟票据。选 `PaiCoUITests/DeviceToolsUITests/testManagedLogin` 实拍 GitHub 和 Codex 的中英、深浅及大字布局，比较按钮位置并检查下滑、切回、复制、取消和登录成功。选 `PaiCoUITests/DeviceToolsUITests/testManagedLoginURLOnlyAndExpiry` 检查 Claude 仅网址、过期和重试。UI 用例只在隔离预览内解析合成的终端输出并注入结果，不启动真实授权。
 

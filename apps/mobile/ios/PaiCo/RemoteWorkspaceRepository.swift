@@ -535,7 +535,9 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         let attachments = userMessage.attachments ?? []
         var fields: [String: Any] = ["message": message, (lazySession ? "new_session_id" : "session_id"): conversation, "client_message_id": key, "execute": dispatch,
                                       "attachment_ids": attachments.map(\.id), "delivery": interrupt ? "interrupt" : "queue"]
-        if let send = state.localSends.first(where: { $0.id == key }), let canvas = send.canvas {
+        let send = state.localSends.first { $0.id == key }
+        if interrupt, !lazySession, let turn = send?.observedTurn, !turn.isEmpty { fields["turn_id"] = turn }
+        if let send, let canvas = send.canvas {
             guard state.canvasHost?.state === canvas, send.sessionID == conversation, send.bot.id == bot.id,
                   send.account == state.workspace.account?.user_id, send.message == userMessage,
                   reply == nil, !dispatch, !lazySession, agent == nil else { throw SkiffError.invalidResponse }
@@ -567,9 +569,12 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
 
     func interrupt(_ state: AppState, sessionID: String, messageID: String, observedTurn: String?) async throws {
         do {
-            let result: ChatResponse = try await state.repository.write(state.sessionPath(sessionID, suffix: "/queue/" + HTTPClient.segment(messageID) + "/interrupt"), "POST")
+            let result: ChatResponse = try await state.repository.write(state.sessionPath(sessionID, suffix: "/queue/" + HTTPClient.segment(messageID) + "/interrupt"), "POST",
+                observedTurn.flatMap { $0.isEmpty ? nil : ["turn_id": $0] })
             state.mergeAdmission(result, sessionID: sessionID, observedTurn: observedTurn)
-        } catch SkiffError.http(409, _) { /* A competing client already claimed this message. */ }
+        } catch SkiffError.http(409, let code) {
+            state.showChatConflict(code, sessionID: sessionID, queued: true)
+        }
         try await state.reload(sessionIDs: [sessionID])
     }
 

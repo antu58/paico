@@ -34,11 +34,10 @@
 按[测试导航](../../../TESTING.md#预检与补齐)选测，在 `apps/mobile/android/` 中执行：
 
 ```sh
-./gradlew testDebugUnitTest testUiTestUnitTest
-./gradlew connectedDebugAndroidTest   # 需要模拟器或测试设备，使用独立测试包
 ./gradlew :app:testDebugUnitTest --tests com.paico.mobile.ModelPickerTest
-./gradlew :app:connectedUiTestAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.ModelPickerUiTest
 ```
+
+界面选测见[定向截图](#定向截图)，例如 `McpUiTest#addFormDarkEnglish`。
 
 联调[本机服务栈](../../../deploy/local/README.md)时可运行 `SKIFF_GATEWAY_INTEGRATION=1 ./gradlew testDebugUnitTest assembleDebug --rerun-tasks`。若服务栈在另一工作树，设置 `SKIFF_LOCAL_DEPLOY_DIR` 指向它的 `deploy/local`。
 
@@ -61,11 +60,11 @@
 从仓库根目录执行，连接唯一隔离测试设备，传入独立 `runId`，只拉取本轮截图。按需替换末尾的类名或 `类名#方法`。单动作示例只验列表失败重试；空表单用 `McpUiTest#addFormDarkEnglish`。核对报告中该方法通过 1 条、本轮目标图 1 张，零命中不通过。
 
 ```sh
-OUT=$(python3 tests/run.py --start) || exit 1
+RUN_DIR=$(python3 tests/run.py --start) || exit 1
 (cd apps/mobile/android && ./gradlew :app:connectedUiTestAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.runId="${OUT##*/}" \
+  -Pandroid.testInstrumentationRunnerArguments.runId="${RUN_DIR##*/}" \
   -Pandroid.testInstrumentationRunnerArguments.class=com.paico.mobile.McpUiTest#retryEmptyLightChinese) || exit 1
-adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
+adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 ```
 
 ### 退出登录和注销账号
@@ -111,7 +110,7 @@ adb pull "/sdcard/Download/paico-tests/${OUT##*/}" "$OUT/android"
 
 ### 对话工作台与折叠屏
 
-复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${OUT##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。
+复用一台空闲的现有只读模拟器。按 [MessageResourceUiTest](app/src/androidTest/java/com/paico/mobile/MessageResourceUiTest.kt) 文件头配置独立包、回环网关和 `ANDROID_SERIAL`，用 `am instrument` 传入 `-e runId "${RUN_DIR##*/}" -e viewport tablet -e class com.paico.mobile.SessionTabsUiTest#方法名`。每次只选目标方法，检查 `OK (1 test)`，从本轮截图目录的 `skiff-android-ux` 拉取图片。若临时调整尺寸、密度或旋转，结束后恢复原值。
 
 - `railOverlay` 核对平板通知和头像菜单的悬停与点按。头像菜单只含账号和设置，从账号页查看用量和扩展、取消退出，设置卡可滚动查看语言、外观、更新和关于。返回原话题后核对草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
 - 用 `ThinkingTimeUiTest#headerMotion` 在开启动画的设备上检查跨话题打断打盹、切换时保持播放、工作优先、后台停止和历史芒果、珊瑚及耳机头像的静态与工作形象。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest` 检查跨账号和派派隔离。

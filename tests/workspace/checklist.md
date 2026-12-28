@@ -42,3 +42,6 @@
 
 - [自动] `python3 -B scripts/sync-platform-base.py --check` 校验平台快照。用 `go -C platform/push-platform test -overlay ../../tests/workspace/fixtures/apns.json ./internal/push -run '^TestSummaryAlert$'` 验证派派推送的标题、正文和原会话深链完整进入 APNs 载荷。
 - [自动] `TestRedisPublisher` 验证连续 100 次发布只建一条连接，订阅独立。失败丢弃坏连接，未确认事件保留原重放语义，取消等待不发布。
+
+- [实拍复核] 对生产包用 Chrome 查看登录页和工作台资源请求。登录页不加载工作台和管理面板，进入工作台不加载未打开的搜索、设置、定时与设备详情。首次打开后检查焦点、关闭和数据回读。用 `SKIFF_QA_CASE=1440x900-dark-model-save` 定点运行 `tests/workspace/ui/remote-surfaces.audit.js`，全组须显式选 `all`。
+- [实拍复核] `apps/desktop/scripts/package-mac.cjs` 签名包实开检查深浅窗口和两种分辨率托盘图标。Android `HostFlowUiTest#chatIdentity` 按可见的联网状态、主题、长名称截图，不按固定时间猜测页面就绪。

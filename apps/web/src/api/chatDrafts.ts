@@ -151,12 +151,14 @@ export function useChatDrafts(accountScope: string | undefined) {
           const marker=Symbol();
           entries.set(id,marker);changed();
           return (ok:boolean)=>{
-            if(entries!==texts.current||entries.get(id)!==marker)return;
-            if(!ok && !replies.current.has(id)){
+            if(entries!==texts.current||entries.get(id)!==marker)return false;
+            const restore=!ok && !replies.current.has(id);
+            if(restore){
               if(reply)replies.current.set(id,reply);
               if(typeof original==="string")entries.set(id,original);else entries.delete(id);
             }else entries.delete(id);
             changed();
+            return restore;
           };
         },
       };

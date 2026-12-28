@@ -444,7 +444,7 @@ export type Action =
   | { type: "session.retry"; session_id:string; message_id:string }
   | { type: "session.stop"; session_id:string; turn_id:string; scope?:"turn" }
   | { type: "session.stop"; session_id:string; scope:"all" }
-  | { type: "session.queue.cancel" | "session.queue.interrupt"; session_id:string; message_id:string }
+  | { type: "session.queue.cancel" | "session.queue.interrupt"; session_id:string; message_id:string; turn_id?:string }
   | { type: "account.login" | "account.logout" };
 export type SendMessage = ({
   session_id: string; bot_id?: string; new_session_id?: never; client_message_id?: string;
@@ -460,6 +460,7 @@ export type SendMessage = ({
   attachment_ids?: string[];
   local_files?: LocalFileRef[];
   delivery?: "queue" | "interrupt" | "enqueue";
+  turn_id?: string;
   onAccepted?: (message: Message, session: Session) => void;
 };
 export type WorkspaceSyncOptions = { canCommit?:()=>boolean; receiptBot?:string; admission?: { session: Session; key: string; quote?: string; onCanvasReceipt?: (message:Message)=>void }; signal?: AbortSignal; domains?: string[]; sessionIds?: string[]; historyId?: string; history?: { id: string; before?: string; after?: string; through?: string; latest?: boolean } };
