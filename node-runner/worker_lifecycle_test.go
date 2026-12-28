@@ -537,12 +537,39 @@ printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"fore
 	}
 }
 
+func TestWorkerWorkspacesDir(t *testing.T) {
+	home := t.TempDir()
+	c := config{StateDir: testDir(t, filepath.Join(home, "state"))}
+	alias := filepath.Join(home, "alias")
+	if err := os.Symlink(c.StateDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	defaultRoot := filepath.Join(home, ".paico", "workspaces")
+	for input, want := range map[string]string{
+		"../sibling":    defaultRoot,
+		"~/custom root": filepath.Join(home, "custom root"),
+		filepath.Join(c.StateDir, "hosts", "bot", "sessions"): defaultRoot,
+		filepath.Join(alias, "hosts", "bot", "sessions"):      defaultRoot,
+	} {
+		t.Setenv("PAICO_WORKSPACES_DIR", input)
+		if got := c.workerWorkspacesDir(home); got != want {
+			t.Fatalf("workspace root for %q: got %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestSessionCacheWorkerTemp(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "git trees")
+	t.Setenv("PAICO_WORKSPACES_DIR", root)
 	c, j, _ := localFixture(t, "zcode", `set -eu
 test "$TMPDIR" = "$TMP" && test "$TEMP" = "$TMPDIR"
 test -f "$TMPDIR"/paico-instruction-*/instruction.txt
 printf 'script' > "$TMPDIR/example.py"
 printf 'project' > example.py
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+git init -q
+git -c user.name=Test -c user.email=test@localhost commit --allow-empty -qm seed
+git worktree add -q --detach "$PAICO_WORKSPACES_DIR/project/topic" HEAD
 printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
 	external := t.TempDir()
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
@@ -566,6 +593,9 @@ printf '%s\n' '{"type":"worker_result","summary":"done"}'`)
 	m.Resource.Op = "clear_session_cache"
 	if _, err := store.Cache(m); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "project", "topic", ".git")); err != nil {
+		t.Fatal("worktree lost after session cleanup", err)
 	}
 	if body, err := os.ReadFile(filepath.Join(j.Path, "example.py")); err != nil || string(body) != "project" {
 		t.Fatal("project changed", err)

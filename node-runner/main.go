@@ -197,6 +197,24 @@ func expandUserHome(path string) string {
 	return protocol.ExpandDeviceHome(strings.TrimSpace(path), home)
 }
 
+func (c config) workerWorkspacesDir(home string) string {
+	root := filepath.Clean(protocol.ExpandDeviceHome(strings.TrimSpace(os.Getenv(host.WorkspacesEnv)), home))
+	if filepath.IsAbs(root) && strings.IndexFunc(root, unicode.IsControl) < 0 {
+		// A new root can still alias session storage through an existing parent.
+		base := root
+		for filepath.Dir(base) != base {
+			if _, err := os.Lstat(base); !os.IsNotExist(err) {
+				break
+			}
+			base = filepath.Dir(base)
+		}
+		if real := existingProjectDir(base); real != "" && !unsafeRepo(c, filepath.Join(real, strings.TrimPrefix(root, base))) {
+			return root
+		}
+	}
+	return filepath.Join(home, ".paico", "workspaces")
+}
+
 func resolveTaskDir(c config, j protocol.Job) (string, string, error) {
 	target := taskTarget(j)
 	home, err := os.UserHomeDir()
@@ -973,6 +991,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	userHome, _ := os.UserHomeDir()
+	agentEnv = withEnv(agentEnv, host.WorkspacesEnv, c.workerWorkspacesDir(userHome))
 	promptJob.Task += fmt.Sprintf("\nDevice user_home: %q. Working directory: %q. Changes are immediate; shell ~ may refer to a managed profile.", userHome, cwd)
 	if j.Engine == "gemini" {
 		agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", "false")

@@ -18,11 +18,13 @@ func TestWorkerPrivateInput(t *testing.T) {
 	for _, name := range protocol.ExternalEngines() {
 		t.Run(name, func(t *testing.T) {
 			home := isolatedAgentHome(t)
+			t.Setenv("PAICO_WORKSPACES_DIR", "")
 			seedAccountCLIs(t, home)
 			t.Setenv("PAICO_MANAGED_HOME", home)
 			script := fmt.Sprintf(`printf '%%s\0' "$@" > '%[1]s/argv'
+printf '%%s' "$PAICO_WORKSPACES_DIR" > '%[1]s/workspaces'
 /bin/cat > '%[1]s/input'
-file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[0-9]+/instruction.txt' '%[1]s/input')
+file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[[:alnum:]]+/instruction.txt' '%[1]s/input')
 /bin/cat "$file" > '%[1]s/task'
 `, home)
 			c, j, _ := localFixture(t, name, script)
@@ -74,6 +76,13 @@ file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[0-9]+/instruction.txt' '%[
 					t.Fatal("invalid stream input")
 				}
 				input = []byte(m.Message.Content)
+			}
+			root, err := os.ReadFile(filepath.Join(home, "workspaces"))
+			if err != nil || string(root) != filepath.Join(home, ".paico", "workspaces") || strings.Count(string(input), "$PAICO_WORKSPACES_DIR/<repo>/<name>") != 1 || !strings.Contains(string(input), "never beside the main checkout") {
+				t.Fatal("missing default workspace root or worktree rule")
+			}
+			if _, err := os.Stat(string(root)); !os.IsNotExist(err) {
+				t.Fatal("worker launch created an unused workspace")
 			}
 			task, err := os.ReadFile(filepath.Join(home, "task"))
 			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") || strings.Count(string(input), memory) != 1 {

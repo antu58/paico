@@ -101,6 +101,8 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 
 Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工具登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
+需要临时 Git 工作树时，只能建在 `$PAICO_WORKSPACES_DIR/<repo>/<name>`，不得散落在主仓旁或会话缓存中。节点默认使用系统用户的 `~/.paico/workspaces`，不随托管 CLI 的 HOME 改变。可在启动节点前用 `PAICO_WORKSPACES_DIR` 指定独立的绝对路径或 `~/` 路径；相对路径或与节点状态目录重叠的覆盖回退到默认值。节点不预建工作树，清理会话缓存不回收工作树。
+
 注册和心跳上报本机探测清单 `detected_engines` 及真实系统版本 `os_version`。普通文件夹和 Git 项目采用同一路径，保留依赖、未跟踪文件和 Git 忽略文件；节点不代替用户提交或推送。历史 `state_dir/worktrees/` 中已有的副本和成果保留，用户可自行取回，不自动删除。设备只发起出站 WebSocket；非本机地址必须使用 HTTPS/WSS。
 
 Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，目录 0500、文件 0400，缓存命中仍重新验证哈希。删除/升级后由服务端通知回收；每个 Worker 的版本引用与退休记录持久化，等待用户确认及重连时仍保留，任务终态或取消后释放。文件权限不是同 UID 的硬沙箱。

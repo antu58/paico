@@ -1,5 +1,7 @@
 # 设备节点、托管智能体、原生执行与本机密钥（devices）
 
+临时 Git 工作树：`go test -race -count=1 ./node-runner -run '^Test(WorkerPrivateInput|SealedWorkerRules|WorkerWorkspacesDir|SessionCacheWorkerTemp)$'`；桌面构建并安装运行时依赖后 `node --test apps/desktop/test/managed-agent.test.cjs runtime/bot-runtime/pi-worker.test.mjs`。
+
 `go test -race -count=1 ./server ./node-runner -run '^Test(671FailureReceipt|WorkerFailureFacts|WorkerCodexDeliveryEvidence|WorkerPermissionBoundary|WorkerPermissionLifecycle|PermissionStopsWithTool|WorkerDecisionConversationLifecycle)$'` 在隔离 PostgreSQL 和本地设备回放。`TestWorkerCodexDeliveryEvidence`、`TestWorkerPermissionBoundary`、`TestWorkerDecisionConversationLifecycle` 验证无关警告不改成功、失败进程不留待批卡，原生批准须绑定有效期内的原进程、原请求和原连接。
 
 接单开关按 [iPhone 和 iPad 用例](checklists/ios.md) 核对深浅色切换。托管粘贴文本的分段读取见[共通清单](checklist.md)。

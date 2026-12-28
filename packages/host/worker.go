@@ -16,6 +16,9 @@ import (
 const (
 	WorkerIdleTimeout = 10 * time.Minute
 	WorkerMaxDuration = time.Hour
+
+	WorkspacesEnv = "PAICO_WORKSPACES_DIR"
+	WorktreeRule  = "Create temporary Git worktrees only at $" + WorkspacesEnv + "/<repo>/<name> (physical device default: ~/.paico/workspaces), never beside the main checkout or in a session cache.\n"
 )
 
 // Serialize each transition with the active set. A heartbeat cannot overtake

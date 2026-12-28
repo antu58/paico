@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -24,7 +25,7 @@ const deviceRules = deviceBoundary + `Ask only to resolve genuine ambiguity (kin
 One JSON line in the user's language with type=device_question, title, summary, kind.
 `
 const sealedRules = deviceBoundary + "This credential-bound run cannot suspend. If confirmation is needed, report blocked without acting.\n"
-const localRouterEnvironment = "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
+const localRouterEnvironment = host.WorktreeRule + "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
 const routerRules = deviceRules + localRouterEnvironment
 
 func executionRules(sealed bool) string {
