@@ -17,6 +17,7 @@
 
 - [自动] `TestPaiBootstrapAndCleanup/TemporaryHistory` 在隔离库用创建请求明确区分临时和普通派派，拒绝同键切换保留策略、非法标记和带在途任务的删除。临时对象删除后查不到已完成、已取消任务和对应动态，普通派派删除后仍可查到原任务与动态。
 
+- [自动] #1024 `TestCollaborationOwnerMentions` 只投影起始主人消息与本次来信共同提到的同账号派派名，不带原话，不从其他轮次、敏感消息或外部来源推断。S16 真实对话接力复核两次交接、回执与记忆归属。
 - [自动] `TestWorkerDomainFactAndReceipt`、`TestToolIntentReclaimAndIndependentCalls`、`TestReferenceReceiptProjection`、`TestBotCollaborationBackgroundPoolAndScopedWake` 验证重复投递不增回执，完整原件保留，普通结论在窗口结束后按序一次发布。
 - [自动] #1001 `TestPeriodicDelivery` 回放周期早报，活动与会话完整保留超过 1600 字的正文，一轮一次提醒。空报与明确静默无消息无提醒，工具参数不进会话和动态。主人原卡待答期间仍可运行下次，迟答绑定原卡。`TestSchedulesPostgres` 在同一快照确认第二次请求已领取且运行结束，再核对两条未读汇报和两张原卡。`runtime/bot-runtime/host.test.mjs` 通过本地宿主回放定时主人卡，拒绝跨目标参数。
 - [自动] `Test653ScheduleConclusion` 一次性定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。

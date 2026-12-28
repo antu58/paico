@@ -565,3 +565,34 @@ func TestBotCollaborationWaitingFollowUpDoesNotBlockReceipts(t *testing.T) {
 	f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending'", pending)
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='补充'", followUp.ID)
 }
+
+func TestCollaborationOwnerMentions(t *testing.T) {
+	f := newCollaborationFixture(t)
+	for i, name := range []string{"设计派", "开发派", "复核派", "原话专有派", "转述专有派"} {
+		exec(f.ctx, f.a.db, "UPDATE bots SET name=$3 WHERE user_id=$1 AND id=$2", f.p.UserID, f.bots[i], name)
+	}
+	mid := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES
+	($1,$2,$3,'user','请开发派与复核派核对，原话专有派留在这里。私有备注','{"owner_workbench":true}'),
+	($4,$2,$5,'user','转述专有派属于另一轮','{"owner_workbench":true}')`, mid, f.origin, f.turn, id(), id())
+	f.send(f.sender, f.bots[1], map[string]any{"body": "请复核派和转述专有派核对。"}, 202)
+	j, _ := f.claim()
+	check := func(prompt, want string) {
+		t.Helper()
+		head, _, _ := strings.Cut(strings.TrimPrefix(prompt, "Collaboration · "), "\n")
+		var meta struct {
+			Names []string `json:"owner_mentioned_pais"`
+		}
+		if json.Unmarshal([]byte(head), &meta) != nil || strings.Join(meta.Names, ",") != want ||
+			strings.Contains(prompt, "私有备注") || strings.Contains(prompt, "原话专有派") {
+			t.Fatalf("wrong owner mention boundary: %q", meta.Names)
+		}
+	}
+	check(j.Prompt, "复核派")
+	for _, flags := range []string{`{"owner_workbench":true,"sensitive":[]}`, `{"owner_workbench":true,"source":{"kind":"forward"}}`, `{}`} {
+		exec(f.ctx, f.a.db, "UPDATE session_messages SET queue_input=$2::jsonb WHERE id=$1", mid, flags)
+		tx(f.ctx, f.a.db, func(t *sql.Tx) {
+			check(f.a.collaborationDispatcher().prompt(f.ctx, t, j), "")
+		})
+	}
+}
