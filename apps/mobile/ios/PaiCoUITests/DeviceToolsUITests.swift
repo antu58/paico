@@ -56,11 +56,17 @@ final class DeviceToolsUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
             (phone ? app.tabBars.buttons["设备"] : app.buttons["skiff-rail-nodes"]).firstMatch.tap()
             app.buttons["skiff-node-row-preview-mac"].tap()
-            let toggle = app.switches["device-accept-work"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.switches["device-accept-work"].exists)
             for paused in [true, false] {
-                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-                let label = paused ? "接单已暂停" : "允许接单"
+                app.buttons["skiff-node-more"].tap()
+                let item = app.buttons[paused ? "暂停使用" : "允许使用"].firstMatch
+                XCTAssertTrue(item.waitForExistence(timeout: 5))
+                let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                menu.name = "work-\(theme)-menu-\(paused ? "pause" : "allow")"
+                menu.lifetime = .keepAlways
+                add(menu)
+                item.tap()
+                let label = paused ? "已暂停使用" : "设备在线"
                 XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch.waitForExistence(timeout: 5))
                 let shot = XCTAttachment(screenshot: app.screenshot())
                 shot.name = "work-\(theme)-\(paused ? "paused" : "enabled")"

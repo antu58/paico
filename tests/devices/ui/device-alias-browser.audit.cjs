@@ -81,7 +81,7 @@ async function audit(page, {theme,lang,width,desktop=false}) {
   await input(dialog).fill("  "+alias+"  ");
   await capture("rename-dialog");
   await save(dialog);await checkName(alias);
-  await page.getByText(t("这台设备已离线","This device is offline"), {exact:true}).waitFor();
+  await page.getByText(t("设备离线","Device offline"), {exact:true}).waitFor();
   await capture("saved");
   dialog=await openRename();assert.equal(await input(dialog).inputValue(),alias);
   await input(dialog).fill("");await save(dialog);await checkName(server);

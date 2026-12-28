@@ -2,7 +2,6 @@ package com.paico.mobile
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,8 +23,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,14 +42,12 @@ internal fun MemberAddRow(title: String, icon: @Composable () -> Unit, action: @
 }
 
 @Composable
-internal fun MemberAddButton(model: AppModel, label: String, tag: String, status: String?, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun MemberAddButton(label: String, tag: String, status: String?, enabled: Boolean = true, onClick: () -> Unit) {
     if (status != null) {
         Text(status, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
         return
     }
-    TextButton(onClick, Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag).semantics { contentDescription = label }, enabled = enabled) {
-        Text(model.t("＋ 添加", "＋ Add"), color = if (enabled) linear.railActiveFg else linear.weak)
-    }
+    LinearIconAction("+", label, Modifier.testTag(tag), enabled = enabled, onClick = onClick)
 }
 
 internal fun AppModel.bindingStatus(member: Bot): String? = when {
@@ -69,62 +64,53 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
     var avatarPicker by remember(model.activeRepository, member.id) { mutableStateOf(false) }
     var menu by remember(member.id) { mutableStateOf(false) }
     var editing by remember(member.id) { mutableStateOf<String?>(null) }
-    Row(
+    Column(
         Modifier.fillMaxWidth().testTag("member-profile").padding(if (phone) 16.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            Modifier.testTag("member-avatar")
-                .clickable(enabled = !model.busy && member.deletingAt.isEmpty(), role = Role.Button) { avatarPicker = true }
-                .semantics { contentDescription = model.t("更换头像", "Change avatar") }
-        ) {
-            Avatar(model, member, if (phone) 60.dp else 50.dp, variant = AvatarVariant.Circle)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val offline = model.hosts?.sync?.isOffline(member) == true
-                    val name = Modifier.weight(1f, fill = false).testTag("member-profile-name")
-                    Text(
-                        model.memberName(member),
-                        if (offline) name else name.paiStatus(model, member),
-                        style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    if (offline) LinearStatus(model.t("离线", "Offline"))
-                }
-                if (member.deletingAt.isNotEmpty()) {
-                    Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                } else Box {
-                    LinearIconAction(
-                        glyph = "⋯",
-                        description = model.t("派派更多操作", "More Pai actions"),
-                        onClick = { menu = true },
-                        enabled = !model.busy,
-                        modifier = Modifier.testTag("member-more")
-                    )
-                    LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
-                        LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                        LinearDropdownItem(
-                            text = model.t("删除", "Delete"),
-                            danger = true,
-                            onClick = { menu = false; deleteMember() }
-                        )
-                    }
-                }
-            }
-            if (member.summary.isNotBlank()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val offline = model.hosts?.sync?.isOffline(member) == true
+                val name = Modifier.weight(1f, fill = false).testTag("member-profile-name")
                 Text(
-                    member.summary,
-                    Modifier.testTag("member-profile-summary"),
-                    color = linear.secondary,
-                    style = MaterialTheme.typography.bodySmall
+                    model.memberName(member),
+                    if (offline) name else name.paiStatus(model, member),
+                    style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                if (offline) LinearStatus(model.t("离线", "Offline"))
             }
+            if (member.deletingAt.isNotEmpty()) {
+                Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+            } else Box {
+                LinearIconAction(
+                    glyph = "⋯",
+                    description = model.t("派派更多操作", "More Pai actions"),
+                    onClick = { menu = true },
+                    enabled = !model.busy,
+                    modifier = Modifier.testTag("member-more")
+                )
+                LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    LinearDropdownItem(model.t("更换头像", "Change avatar"), { menu = false; avatarPicker = true }, Modifier.testTag("member-avatar"))
+                    LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
+                    LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                    LinearDropdownItem(
+                        text = model.t("删除", "Delete"),
+                        danger = true,
+                        onClick = { menu = false; deleteMember() }
+                    )
+                }
+            }
+        }
+        if (member.summary.isNotBlank()) {
+            Text(
+                member.summary,
+                Modifier.testTag("member-profile-summary"),
+                color = linear.secondary,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
     if (avatarPicker && member.deletingAt.isEmpty()) MemberAvatarEditor(model, member) { avatarPicker = false }

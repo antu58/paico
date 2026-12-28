@@ -21,7 +21,7 @@
 
 ## 定向入口
 
-聊天顶部使用 `npm --prefix apps/web test -- PaiMotion` 核验资源与身份隔离，运行[话题矩阵](../chat/ui/topics.audit.cjs)比对 Chrome 和 Electron 中的动作与静态降级。
+聊天顶部使用 `npm --prefix apps/web test -- PaiMotion` 核验动作资源、触手颜色与身份隔离，用 `SKIFF_QA_CASE=chrome-1280-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs` 定向拍摄[话题矩阵](../chat/ui/topics.audit.cjs)。平台可换成 electron，主题可换成 dark。Apple 选 `HostSetupTests/testPortraitActivity`，Android 选 `ThinkingTimeUiTest#headerMotion`。
 
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
 

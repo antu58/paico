@@ -147,8 +147,8 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
                 contentPadding = PaddingValues(6.dp)) {
                 if (news) {
                     if (pending.isEmpty() && update == null) item {
-                        Text(model.t("暂无待处理通知", "No pending notifications"),
-                            Modifier.focusable().padding(14.dp), color = linear.secondary)
+                        RiverEmpty(model, River.Drift, model.t("暂无待处理通知", "No pending notifications"),
+                            Modifier.height(224.dp).focusable())
                     }
                     if (update != null) item {
                         LinearDropdownItem(update.title(model.display.english()), { entry = "update" },

@@ -218,7 +218,7 @@ export function DeviceToolsSection({client,node,lang,offline,pending,resume,paus
         "Once connected, Pai can use services like GitHub on this computer within the permissions you grant.")}</p>
     </DeviceSectionHelp>
     {tools?.some(tool=>tool.manageable) && <button type="button" className="icon-button node-add-tool" title={addLabel}
-      aria-label={addLabel} onClick={()=>setPicker(true)} disabled={pending||busy||!available}><Plus size={15}/></button>}
+      aria-label={addLabel} onClick={()=>setPicker(true)} disabled={pending||busy||!available}><Plus size={16}/></button>}
   </>}>
     {added.map(tool=><div className="device-tool" key={tool.id} aria-busy={paused || busy}>
       {tool.id==="github" ? <ServiceMark provider={tool.id}/> : <Plug size={17} aria-hidden/>}

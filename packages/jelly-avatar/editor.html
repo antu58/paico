@@ -190,7 +190,7 @@ function project(obj,M,center,light,baseColor){
    let color=col[t+k],edge=kind===0?(k===0?.37:.31):(k===0?.14:k===1?.12:.15)
    if(!original){
     let x=baseColor[k]
-    color=(x*clamp(1+tone*.94,0,1)+(1-x)*clamp(tone,0,.94)*.78+clamp(-tone,0,.8)*(k===0?0:k===1?-.03:.15))*(kind===1?.94:1)
+    color=(x*clamp(1+tone*.94,0,1)+(1-x)*clamp(tone,0,.94)*.78)*(kind===1?.94:1)
     edge=kind===0?.12+.12*x:.055+.08*x
    }
    q[u+3+k]=srgb(ao*(pigment*linear[clamp(Math.round(color*255),0,255)]+edge*side*(kind===0?.69:.55)))

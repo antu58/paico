@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
+import android.view.ActionMode
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.drawWithContent
@@ -51,6 +53,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -60,6 +69,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -68,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -204,7 +217,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 if (conversationVisible) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         Column(Modifier.then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 8.dp) else Modifier)) {
-                            ChatHeader(model, bot, conversation, wide,
+                            ChatHeader(model, bot, conversation, wide, paused = overlay || model.canvasWindow != null,
                                 back = if (!wide) ::backToList else if (showMemberList || overlay) null else ({
                                     if (pinned) {
                                         if (!roomForList) detailsMemberId = ""
@@ -241,7 +254,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 }
             } else if ((wide || phoneChat) && !details) {
                 if (wide && model.workspaceBots.isEmpty()) EmptyPais(model, Modifier.weight(1f), ::startCreation)
-                else EmptyState(model.t("选择或新建派派", "Choose or create a Pai"), Modifier.weight(1f))
+                else RiverEmpty(model, River.Call, model.t("选择一个派派", "Select a Pai"), Modifier.weight(1f))
             }
         }
         if (overlay) {
@@ -321,7 +334,8 @@ private fun MemberList(
             )
         })
         if (model.workspaceBots.isEmpty()) {
-            if (!wide) EmptyPais(model, Modifier.weight(1f), create)
+            if (wide) RiverEmpty(model, River.Drift, model.workspaceEmptyTitle(model.t("暂无派派", "No Pais")), Modifier.weight(1f))
+            else EmptyPais(model, Modifier.weight(1f), create)
         } else {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().testTag("member-list"),
@@ -523,7 +537,7 @@ internal fun sessionTitle(model: AppModel, s: Conversation) = when {
 }
 
 @Composable
-private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, back: (() -> Unit)?, onDetails: (() -> Unit)?) {
+private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, paused: Boolean, back: (() -> Unit)?, onDetails: (() -> Unit)?) {
     val source = conversation?.let { sourceLabel(model, it) }
     CenterAlignedTopAppBar(
         modifier = Modifier.testTag("page-top-bar"),
@@ -535,7 +549,7 @@ private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?
         ),
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PaiHeaderAvatar(model, member)
+                PaiHeaderAvatar(model, member, paused)
                 source?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.muted) }
             }
         },
@@ -686,10 +700,18 @@ private fun Chat(
         }
         val transcript = @Composable {
             if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
-                EmptyState(model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
+                RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
+                val canvas = linear.canvas
                 LazyColumn(
-                    Modifier.fillMaxSize().testTag("chat-history").padding(top = if (wide) 8.dp else 0.dp),
+                    Modifier.fillMaxSize().testTag("chat-history").drawWithCache {
+                        val height = if (wide) 20.dp.toPx() else 16.dp.toPx()
+                        val gradient = Brush.verticalGradient(listOf(canvas, canvas.copy(alpha = 0f)), endY = height)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(gradient, size = size.copy(height = height))
+                        }
+                    }.padding(top = if (wide) 8.dp else 0.dp),
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
@@ -780,14 +802,17 @@ private fun Chat(
                                                     model.hosts?.sync?.isOffline(member) != true)
                                                     slot.thinkingSince?.let { ChatThinkingTime(it, model.display.english()) }
                                             }
-                                        } else if (message.id == live?.id && slot != null) LiveReply(slot)
+                                        } else if (message.id == live?.id && slot != null) LiveReply(model, slot)
                                         else if (message.pendingAnswer && message.replyTarget != null && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
-                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { SharedMarkdown(text) }
+                                            }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                                SharedMarkdown(model, text, reply = message.role == "assistant")
+                                            }
                                         }
                                         else if (text != null && !(message.canvasEligible && text == message.resource?.title &&
-                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone")) SharedMarkdown(text)
+                                            canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone"))
+                                            SharedMarkdown(model, text, reply = message.role == "assistant")
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
@@ -903,8 +928,8 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 }
 
 @Composable
-private fun LiveReply(row: AppModel.StreamRow) {
-    SharedMarkdown(row.text, streaming = !row.ended)
+private fun LiveReply(model: AppModel, row: AppModel.StreamRow) {
+    SharedMarkdown(model, row.text, streaming = !row.ended, reply = true)
 }
 
 @Composable
@@ -1068,7 +1093,9 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                             MessageQuote(it.id, source?.role, source?.draftQuoteText)
                         }
                         quote?.let { QuoteLink(model, it, session = conversation) }
-                        if (text != null) SharedMarkdown(text)
+                        if (text != null) {
+                            if (message.source == null) UserMessageBody(model, text) else SharedMarkdown(model, text)
+                        }
                         MessageAttachments(model, conversation.id, message.attachments)
                         message.localFiles.forEach { DeviceFileChip(model, it) }
                         MessageStatusFooter(model, conversation, message, user = true)
@@ -1079,6 +1106,72 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled }, user = true,
                 message = message, modifier = if (sending) Modifier.testTag("local-sending")
                 .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
+        }
+    }
+}
+
+@Composable
+private fun UserMessageBody(model: AppModel, content: String) {
+    var reading by rememberSaveable(content) { mutableStateOf(false) }
+    val blocks = remember(content) { messageBlocks(content) }
+    // Allow half a line for fallback fonts and per-line rounding at large font scales.
+    val lines = rememberTextMeasurer(cacheSize = 1).measure("\n".repeat(7), MaterialTheme.typography.bodyLarge)
+    val previewHeight = with(LocalDensity.current) { lines.getLineBottom(5).toDp() }
+    // Resolve the visible branch during measurement, before the history anchors this row.
+    SubcomposeLayout { constraints ->
+        val body = subcompose("body") { Box { MarkdownDocument(model, blocks) } }.single().measure(constraints)
+        val visible = if (body.height <= lines.size.height + lines.getLineBottom(0) / 2) body else subcompose("preview") {
+            Column {
+                Box(Modifier.height(previewHeight).clipToBounds().clearAndSetSemantics {}
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val mask = Brush.verticalGradient(0.62f to Color.Black, 1f to Color.Transparent)
+                        onDrawWithContent { drawContent(); drawRect(mask, blendMode = BlendMode.DstIn) }
+                    }) {
+                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { MarkdownDocument(model, blocks.take(6)) }
+                    // Keep links, code and table controls inside the clipped document out of the hit path.
+                    Spacer(Modifier.matchParentSize().clickable { reading = true })
+                }
+                val count = remember(content) { content.codePointCount(0, content.length) }
+                Text(model.t("查看全文（$count 字）", "Read more ($count characters)"),
+                    Modifier.testTag("message-read-more").clickable(role = Role.Button) { reading = true }
+                        .heightIn(min = 48.dp).wrapContentHeight(),
+                    style = MaterialTheme.typography.labelLarge, color = linear.link)
+            }
+        }.single().measure(constraints)
+        layout(visible.width, visible.height) { visible.placeRelative(0, 0) }
+    }
+    if (reading) ResourceFullscreen(model.t("消息全文", "Full message"), model.t("关闭", "Close"), { reading = false }, actions = {
+        val focus = LocalFocusManager.current
+        // Compose may release the selection handles while Android still owns a floating action mode.
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        var selection by remember(window) { mutableStateOf<ActionMode?>(null) }
+        DisposableEffect(window) {
+            val original = window.callback
+            window.callback = object : Window.Callback by original {
+                override fun onActionModeStarted(mode: ActionMode) {
+                    original.onActionModeStarted(mode)
+                    if (mode.type == ActionMode.TYPE_FLOATING) selection = mode
+                }
+                override fun onActionModeFinished(mode: ActionMode) {
+                    if (selection === mode) selection = null
+                    original.onActionModeFinished(mode)
+                }
+            }
+            onDispose { window.callback = original }
+        }
+        IconButton({
+            if (model.copyText(content)) {
+                focus.clearFocus()
+                selection?.finish()
+            }
+        }) {
+            Icon(painterResource(R.drawable.ic_copy), model.t("复制全文", "Copy full text"), Modifier.size(19.dp))
+        }
+    }) {
+        Box(Modifier.testTag("message-reader").verticalScroll(rememberScrollState()).padding(20.dp),
+            contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, blocks, reply = true) }
         }
     }
 }
@@ -1226,7 +1319,7 @@ private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
     val label = model.t("添加技能", "Add skills")
     if (phone || rows.isEmpty()) {
         MemberAddRow(title, { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
-            MemberAddButton(model, label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
+            MemberAddButton(label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
         }
     } else Heading(title) {
         LinearIconAction(glyph = "+", description = label, onClick = add, enabled = !model.busy, modifier = Modifier.testTag("add-member-skills"))
@@ -1238,12 +1331,9 @@ private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(skill.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = linear.ink)
-            LinearTextButton(
-                onClick = { model.removeBotSkill(member.id, skill.id) },
-                modifier = Modifier.testTag("unmount-skill-${skill.id}"),
-                enabled = !model.busy,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-            ) { Text(model.t("移除", "Remove"), style = MaterialTheme.typography.labelSmall) }
+            LinearIconAction("×", model.t("移除技能 ${skill.name}", "Remove skill ${skill.name}"),
+                Modifier.testTag("unmount-skill-${skill.id}"), enabled = !model.busy, tint = linear.weak
+            ) { model.removeBotSkill(member.id, skill.id) }
         }
     }
 }

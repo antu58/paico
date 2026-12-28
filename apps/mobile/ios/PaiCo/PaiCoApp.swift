@@ -1116,7 +1116,7 @@ struct Workbench: View {
                 case .bots:
                     NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .tasks:
-                    NavigationStack { taskList }
+                    NavigationStack { TaskListView(list: $tasks, sidebarWidth: sidebarWidth).id(state.workspace.account?.user_id) }
                     .id(area)
                 case .nodes:
                     tabletNodesArea
@@ -1227,8 +1227,7 @@ struct Workbench: View {
         VStack(spacing: 0) {
             ZStack {
                 if let activeBot, !settingUp {
-                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail || state.showsGlobalSearch ||
-                                 state.showsNotificationCenter || state.newRecord != nil || state.titleEdit != nil)
+                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
                 }
                 HStack {
                     if !sidebarOpen { sidebarToggle }
@@ -1673,9 +1672,8 @@ private struct TabletIconRail: View {
                         .accessibilityIdentifier("skiff-rail-notice")
                 }
                 if !state.hasPendingNotifications {
-                    Text(p.text("暂无待处理通知", "No pending notifications"))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    RiverEmptyState(scene: .drift, title: p.text("暂无待处理通知", "No pending notifications"))
+                        .frame(height: 224)
                         .accessibilityIdentifier("skiff-notifications-empty")
                 }
             } else {
@@ -1793,7 +1791,7 @@ struct TabletChatWorkspace: View {
             } else if let bot = activeBot, state.hosts?.baseline?.bots[bot.id]?.needsSetup == true {
                 PaiSetupStatus(bot: bot)
             } else if activeBot == nil {
-                RiverEmptyState(scene: .call, title: p.text("还没有派派", "No Pais yet"))
+                RiverEmptyState(scene: .call, title: p.text("选择一个派派", "Select a Pai"))
             } else if let active = tabs.active, let bot = activeBot {
                 // Keep task details inside the active conversation pane.
                 NavigationStack {

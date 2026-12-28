@@ -155,11 +155,11 @@ async function audit(page, scene, width, theme, lang) {
         const connector = button(panel, t("添加连接器", "Add connector"));
         await connector.waitFor();
         if (theme === "light" || width < 768) for (const action of [add, connector]) {
-          assert.equal(await action.innerText(), t("添加","Add"));
+          assert.equal(await action.innerText(), "");
           assert(await action.evaluate(el=>{
             const plus = el.querySelector("svg").getBoundingClientRect();
             const row = el.closest(".section");
-            return el.clientHeight >= 44 && el.clientWidth >= 44 && plus.right < el.getBoundingClientRect().right - 20
+            return el.clientHeight >= 44 && el.clientWidth >= 44 && plus.width === 16
               && (row.querySelector(".compact-row, .member-connector") !== null || row.offsetHeight <= 56);
           }));
         }
@@ -229,7 +229,8 @@ async function audit(page, scene, width, theme, lang) {
           await panel.getByRole("menuitem", {name:t("飞书", "Feishu"), exact:true}).click();
           await modal.locator(".toast").waitFor();
           await page.keyboard.press("Escape");
-          await button(panel, t("更换头像", "Change avatar")).click();
+          await button(panel, t("派派更多操作", "More Pai actions")).click();
+          await button(page, t("更换头像", "Change avatar")).click();
           const camera = modal.frameLocator("iframe");
           await camera.locator("#capture").click();
           await camera.locator("#save").click();

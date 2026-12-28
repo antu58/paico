@@ -69,6 +69,7 @@ internal object LinearTokens {
     val xl = RoundedCornerShape(16.dp)
     val xxl = RoundedCornerShape(24.dp)
     val pill = RoundedCornerShape(50)
+    val replyBody = type(13.5f, line = 1.62f)
     val mono = TextStyle(
         fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp, lineHeight = 19.sp, letterSpacing = 0.sp
@@ -109,6 +110,14 @@ internal data class LinearPalette(
     val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else Color(0xFFC44249)
     val paiAvatar: Color get() = composerControlBg
     val paiHeading: Color get() = if (dark) Color(0xFF969DAC) else Color(0xFF5E6575)
+    val replyText: Color get() = if (dark) Color(0xFFE6E8EC) else Color(0xFF1F2329)
+    val replyMuted: Color get() = if (dark) Color(0xFFC8CFD9) else muted
+    val replyMarker: Color get() = if (dark) Color(0xFF666C77) else Color(0xFF8A909E)
+    val replyLine: Color get() = if (dark) Color(0xFF1C1E23) else Color(0xFFECEEF2)
+    val replyCode: Color get() = if (dark) Color(0xFFB4B9FF) else Color(0xFF3B46A8)
+    val replyCodeBg: Color get() = railActiveFg.copy(alpha = if (dark) .13f else .09f)
+    val replyWarning: Color get() = if (dark) Color(0xFFE7C996) else Color(0xFF6B4819)
+    val replyWarningBg: Color get() = warning.copy(alpha = if (dark) .1f else .07f)
 }
 
 internal val LinearDark = LinearPalette(

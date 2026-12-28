@@ -170,6 +170,16 @@ class AuditClosureTest {
         assertEquals(listOf("a", "b"), visibleConversations(listOf(ordinary, equal)).map { it.id })
     }
 
+    @Test fun tableCopyIncludesAllFoldedRows() {
+        val input = "|编号|判定|\n|---|---|\n" + (1..12).joinToString("\n") { "|$it|**通过**|" }
+        val table = parseMarkdown(input).firstChild as TableBlock
+        assertEquals("编号\t判定\n" + (1..12).joinToString("\n") { "$it\t通过" }, table.tableText())
+        assertTrue(numericColumn(sequenceOf("", " -42 ", "1,024", "+5.25%", "90％")))
+        assertFalse(numericColumn(sequenceOf("", "  ")))
+        assertFalse(numericColumn(sequenceOf("1", "T-012")))
+        assertFalse(numericColumn(sequenceOf("12,34")))
+    }
+
     @Test fun markdownParsesBlocksAndOnlyAllowsSafeWebLinks() {
         val doc = parseMarkdown("# Heading\n\n1. **bold**\n2. _italic_\n\n| A | B |\n| - | - |\n| X | Y |\n\n```text\ncode\n```")
         val blocks = generateSequence(doc.firstChild) { it.next }.toList()

@@ -252,7 +252,7 @@ struct FilePreviewScreen: View {
             Text(FilePreview.inline(text))
                 .font(level == 1 ? .title : level == 2 ? .title2 : .headline)
                 .fontWeight(.semibold).accessibilityAddTraits(.isHeader)
-        case .listItem(let marker, let text):
+        case .listItem(let marker, let text, _):
             HStack(alignment: .firstTextBaseline) { Text(verbatim: marker); Text(FilePreview.inline(text)) }
         case .quote(let text):
             Text(FilePreview.inline(text)).foregroundStyle(LinearStyle.muted).padding(.leading)

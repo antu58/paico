@@ -74,14 +74,17 @@ internal fun nodeDetailSections(node: Node, details: HostNode? = null): List<Nod
     if (node.isPhysical && node.device_type in setOf("desktop", "server")) add(NodeDetailSection.Secrets)
 }
 
-internal enum class NodeDetailAction { Update, SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }
+internal enum class NodeDetailAction { ToggleUse, Update, SendFile, ReceiveFolder, ResetReceiveFolder, ConnectionSettings, Terminal, Desktop, Rename, Delete }
 
 internal fun nodeDetailActions(
     node: Node, hasOperations: Boolean, localNode: String?,
     hasCustomReceiveFolder: Boolean = false
 ): List<NodeDetailAction> = buildList {
     if (node.isTemporary) return@buildList
-    if (node.canSetDeviceWork && !node.workPaused) add(NodeDetailAction.Update)
+    if (node.canSetDeviceWork) {
+        add(NodeDetailAction.ToggleUse)
+        if (!node.workPaused) add(NodeDetailAction.Update)
+    }
     if (hasOperations && !node.isCloud) {
         if (node.canTransfer) {
             if (node.node_id == localNode) {
@@ -105,13 +108,16 @@ private fun moreDescription(model: AppModel, update: Boolean) =
 @Composable
 internal fun NodeMoreMenu(
     model: AppModel, node: Node, ops: NodeOperations?, modifier: Modifier = Modifier,
-    quick: Boolean = false, onAction: (NodeDetailAction) -> Unit
+    quick: Boolean = false, cloudUse: (() -> Unit)? = null, onAction: (NodeDetailAction) -> Unit
 ) {
     val client = model.hosts
     val host = client?.sync?.baseline?.nodes?.get(node.node_id)
     val authorized = client == null || client.sync.current?.nodes?.containsKey(node.node_id) == true
-    if (client != null && (host?.owned != true || node.isCloud)) return
-    val actions = nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
+    if (client != null && host?.owned != true) return
+    val actions = if (node.isCloud) {
+        if (quick || cloudUse == null) return
+        listOf(NodeDetailAction.ToggleUse)
+    } else nodeDetailActions(node, ops != null, ops?.localNode, ops?.tree != null).filter {
         if (client != null && it == NodeDetailAction.Update && (host?.selfUpdate != true || !host.online || node.device_type != "desktop")) return@filter false
         !quick || it == NodeDetailAction.SendFile || it == NodeDetailAction.Terminal ||
             it == NodeDetailAction.Rename || it == NodeDetailAction.Delete
@@ -134,6 +140,8 @@ internal fun NodeMoreMenu(
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
                 }
                 val label = when (action) {
+                    NodeDetailAction.ToggleUse -> if (node.workPaused || node.isCloud && host?.workerEnabled == false)
+                        model.t("允许使用", "Allow Use") else model.t("暂停使用", "Pause Use")
                     NodeDetailAction.Update -> model.t("客户端更新", "Client update")
                     NodeDetailAction.SendFile -> if (quick) model.t("发文件", "Send file") else model.t("发送文件", "Send file")
                     NodeDetailAction.ReceiveFolder -> model.t("选择接收目录", "Receive folder")
@@ -147,6 +155,7 @@ internal fun NodeMoreMenu(
                 val enabled = when (action) {
                     NodeDetailAction.SendFile -> ops != null && (ops.connected || (quick && ops.demo)) && !ops.uploading
                     NodeDetailAction.ConnectionSettings -> ops != null && !ops.demo && ops.records.isEmpty() && !ops.uploading
+                    NodeDetailAction.ToggleUse -> !model.busy && (node.isCloud || model.authorized(node))
                     NodeDetailAction.Rename -> !model.busy
                     NodeDetailAction.Delete -> !model.busy && model.workspace.canDeleteNode(node) &&
                         (!quick || model.workspace.workers.none { it.node_id == node.node_id && it.active })
@@ -161,7 +170,12 @@ internal fun NodeMoreMenu(
                     danger = action == NodeDetailAction.Delete,
                     enabled = enabled,
                     modifier = Modifier.testTag(if (action == NodeDetailAction.Delete) "delete-device" else "node-action-${action.name}"),
-                    onClick = { if (authorized) { expanded = false; onAction(action) } }
+                    onClick = {
+                        if (authorized) {
+                            expanded = false
+                            if (node.isCloud) cloudUse?.invoke() else onAction(action)
+                        }
+                    }
                 )
             }
         }
@@ -170,26 +184,7 @@ internal fun NodeMoreMenu(
 
 @Composable
 internal fun DeviceAddAction(label: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.padding(end = 12.dp).size(48.dp)
-            .testTag(tag)
-            .semantics { contentDescription = label }, enabled = enabled
-    ) {
-        Surface(
-            Modifier.size(24.dp),
-            shape = LinearTokens.pill,
-            color = Color.Transparent,
-            border = BorderStroke(1.dp, linear.strongBorder),
-            tonalElevation = 0.dp
-        ) {
-            val color = linear.secondary
-            Canvas(Modifier.padding(6.dp)) {
-                drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.4.dp.toPx(), StrokeCap.Round)
-                drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 1.4.dp.toPx(), StrokeCap.Round)
-            }
-        }
-    }
+    LinearIconAction("+", label, Modifier.padding(end = 12.dp).testTag(tag), enabled = enabled, onClick = onClick)
 }
 
 @Composable

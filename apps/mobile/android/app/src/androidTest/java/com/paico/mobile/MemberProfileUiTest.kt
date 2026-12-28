@@ -111,7 +111,7 @@ class MemberProfileUiTest {
         fun current() = model.workspace.bots.single { it.id == "bot-1" }.avatarId
         val editor = compose.onNodeWithTag("jelly-editor")
         fun open() {
-            compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+            openAvatarEditor()
             compose.awaitJellyEditor()
             assertEquals("true", compose.editorScript("state.yaw===-33 && state.tilt===-16"))
         }
@@ -177,7 +177,7 @@ class MemberProfileUiTest {
         org.junit.Assume.assumeTrue(compose.activity.resources.configuration.smallestScreenWidthDp < 600)
         val model = init()
         openInfo(model, "bot-1", "s-1")
-        compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+        openAvatarEditor()
         compose.awaitJellyEditor()
         compose.editorScript("""document.querySelector('[data-style="7"]').click();canvas.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))""")
         assertEquals("true", compose.editorScript("state.acc===7 && state.yaw!==-33"))
@@ -202,7 +202,7 @@ class MemberProfileUiTest {
     @Test fun replacingTheSessionClosesTheEditorWithoutApplyingItsDraft() {
         val model = init()
         openInfo(model, "bot-1", "s-1")
-        compose.onNodeWithTag("member-avatar").performScrollTo().performClick()
+        openAvatarEditor()
         compose.onNodeWithTag("jelly-editor").assertIsDisplayed()
         compose.waitUntil(15_000) { compose.editorScript("!!document.querySelector('#editing:not([hidden])')") == "true" }
         compose.editorScript("$('capture').click()")
@@ -263,6 +263,11 @@ class MemberProfileUiTest {
         shot("soft-avatar-member-list-light")
     }
 
+    private fun openAvatarEditor() {
+        compose.onNodeWithTag("member-more").performScrollTo().performClick()
+        compose.onNodeWithTag("member-avatar").performClick()
+    }
+
     @Test fun ellaExclusiveAvatarSurvivesCancellationAcrossThemes() {
         val model = init()
         val ellaId = SoftAvatarCatalog.ELLA_ID
@@ -271,10 +276,9 @@ class MemberProfileUiTest {
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
         shot("ella-member-list-light")
         openInfo(model, "secretary", "")
-        val avatar = compose.onNodeWithTag("member-avatar")
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(theme) }
-            avatar.performScrollTo().performClick()
+            openAvatarEditor()
             compose.awaitJellyEditor()
             assertEquals("true", compose.editorScript("state.color==='#6068DE'"))
             compose.editorScript("document.querySelector('[data-style=\"8\"]').click()")
@@ -332,10 +336,9 @@ class MemberProfileUiTest {
             compose.onNodeWithText(if (english) "Rename" else "修改名称").assertIsDisplayed()
             shot("profile-menu-$name")
             androidx.test.espresso.Espresso.pressBack()
-            val avatar = compose.onNodeWithTag("member-avatar")
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
-            avatar.performScrollTo().performClick()
+            openAvatarEditor()
             compose.awaitJellyEditor()
             shot("editor-$name")
             compose.tapEditorButton("capture")
@@ -398,9 +401,7 @@ class MemberProfileUiTest {
         openInfo(model, "bot-1", "s-1")
         val name = compose.onNodeWithTag("member-profile-name")
         val summary = compose.onNodeWithTag("member-profile-summary")
-        val avatar = compose.onNodeWithTag("member-avatar")
-        avatar.assertIsDisplayed().assertContentDescriptionEquals("Change avatar")
-        assertTrue(avatar.fetchSemanticsNode().boundsInRoot.right < name.fetchSemanticsNode().boundsInRoot.left)
+        compose.onNodeWithTag("member-avatar").assertDoesNotExist()
         compose.onNodeWithText("Change avatar").assertDoesNotExist()
         compose.onNodeWithText("Edit").assertDoesNotExist()
         compose.onNodeWithText("Save").assertDoesNotExist()
@@ -422,7 +423,7 @@ class MemberProfileUiTest {
         compose.onNodeWithText("Save").performClick()
         ready(model) { model.workspace.bots.single { it.id == "bot-1" }.summary == "Coordinates Android delivery" }
         hideKeyboard()
-        avatar.performScrollTo().performClick()
+        openAvatarEditor()
         compose.awaitJellyEditor()
         compose.tapEditorButton("capture")
         compose.tapEditorButton("save")
@@ -432,7 +433,7 @@ class MemberProfileUiTest {
         compose.closeChatMemberDetails()
         compose.openChatMemberDetails()
         compose.onNodeWithText("Info").performClick()
-        avatar.performScrollTo().assertIsDisplayed()
+        name.performScrollTo().assertIsDisplayed()
         shot("member-info-dark")
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
         shot("member-info-light")

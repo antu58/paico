@@ -558,6 +558,11 @@ async function audit(origin,electron) {
       assert.equal(dismissals,before);
     }
   };
+  const changeAvatar=async()=>{
+    assert.equal(await page.locator(".member-profile .avatar").count(),0);
+    await page.locator(".member-profile-heading button").click();
+    await page.getByRole("button",{name:/^(更换头像|Change avatar)$/}).click();
+  };
   const verifyPresence=async(width,en)=>{
     const phone=width<768, prefix=[electron?"electron":"web",width,en?"dark-en":"light-zh"].join("-");
     if(electron)await app.evaluate(({BrowserWindow},w)=>BrowserWindow.getAllWindows()[0].setSize(w,840),width);
@@ -583,12 +588,12 @@ async function audit(origin,electron) {
     const draft=en?"Friday afternoon":"周五下午";
     if(!phone){await input.fill(draft);await info();}
     if(electron && width===1440){
-      await page.locator(".member-avatar-button").click();
+      await changeAvatar();
       const camera=page.frameLocator(".pai-avatar-modal iframe");
       await camera.locator('[data-style="1"]').click();
       await camera.locator("#capture").click();
       await camera.locator("#save").click();
-      await visible(".member-avatar-button [data-avatar-mode=photo]");
+      await visible(".pai-motion > .avatar[data-avatar-mode=photo]");
       await page.locator(".toast-close").click();
     }
     const avatar=page.locator(".pai-motion > .avatar img").first();
@@ -612,7 +617,7 @@ async function audit(origin,electron) {
       const badge=page.locator(".member-profile-heading .pai-offline");
       assert.equal(await badge.count(),off?1:0);
       if(off)assert.equal(await badge.innerText(),en?"Offline":"离线");
-      const images=page.locator(".sidebar-pai-main img,.pai-motion > .avatar img,.member-avatar-button img");
+      const images=page.locator(".sidebar-pai-main img,.pai-motion > .avatar img");
       await images.evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
       assert(await images.evaluateAll((imgs,off)=>imgs.length>=2 && imgs.every(img=>img.naturalWidth &&
         getComputedStyle(img).filter===(off?"grayscale(1)":"none") && getComputedStyle(img).opacity==="1"),off));
@@ -795,7 +800,8 @@ async function audit(origin,electron) {
         Object.assign(pai,{online:false,host_online:false,availability:"host_offline",effective_chat:null});
         await afterSync(()=>emit("node.updated"));
         await visible(".member-profile-heading .pai-offline");
-        assert.equal(await panel.locator(".member-avatar-button img").evaluate(img=>getComputedStyle(img).filter),"grayscale(1)");
+        assert.equal(await panel.locator(".member-profile .avatar").count(),0);
+        assert.equal(await page.locator(".pai-motion > .avatar img").first().evaluate(img=>getComputedStyle(img).filter),"grayscale(1)");
         await shot(prefix+"-offline");
       }
     } finally {await close();}
@@ -1963,7 +1969,7 @@ async function audit(origin,electron) {
     await visible(".host-profile");
     assert.equal(reads,0);
     await verifyChoice();
-    await page.locator(".member-avatar-button").click();
+    await changeAvatar();
     const camera=page.frameLocator(".pai-avatar-modal iframe");
     await camera.locator("#hex").fill("#BF814A");
     await camera.locator('[data-style="4"]').click();
@@ -1971,16 +1977,16 @@ async function audit(origin,electron) {
     mode="photo-rejected";
     await camera.locator("#save").click();
     await page.getByText("头像保存失败，请重试。").waitFor();
-    assert.equal(await page.locator(".member-avatar-button [data-avatar-mode=photo]").count(),0);
+    assert.equal(await page.locator(".pai-motion > .avatar[data-avatar-mode=photo]").count(),0);
     await camera.locator("#still").waitFor();
     await shot("web-avatar-retry");
     mode="success";
     await camera.locator("#save").click();
-    await visible(".member-avatar-button [data-avatar-mode=photo]");
+    await visible(".pai-motion > .avatar[data-avatar-mode=photo]");
     assert.match(state.bots[0].avatar,/^jelly:1:BF814A:4:-3300:-1600:iVBOR/);
     await shot("web-avatar-readback");
     state.bots[0].avatar="mascot:design";emit("bot.updated");
-    await visible('.member-avatar-button [data-avatar-id="mascot:design"]');
+    await visible('.pai-motion > .avatar[data-avatar-id="mascot:design"]');
     assert.equal(await button("长期记忆").count(),0);
     await page.locator(".host-profile").getByText("长期记忆").waitFor();await shot("web-memory");
     emit("bot.updated");

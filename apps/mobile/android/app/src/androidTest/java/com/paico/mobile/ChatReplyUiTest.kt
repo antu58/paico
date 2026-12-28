@@ -1,9 +1,16 @@
 package com.paico.mobile
 
 import android.graphics.Bitmap
+import android.view.Choreographer
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonElement
@@ -12,6 +19,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Real Compose host with isolated synthetic messages. See README for single-action selectors. */
 class ChatReplyUiTest {
@@ -40,7 +48,7 @@ class ChatReplyUiTest {
     }
 
     private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
-                     workspace: ((JsonObject) -> Unit)? = null) {
+                     table: String? = null, workspace: ((JsonObject) -> Unit)? = null) {
         val fixture = PreviewEndpoint(dark)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
         fun line(id: String, zh: String, en: String, user: Boolean = false) =
@@ -64,10 +72,15 @@ class ChatReplyUiTest {
                     else "**访谈安排**\n先介绍原型，再请参与者试用新版会话列表，最后留出时间讨论体验。我会把建议整理好，在明天的例会上同步。")
             }
         }
+        if (table != null) rows = listOf(line("table", table, table))
         if (failures.isNotEmpty()) rows = listOf(rows.first { it.id == "u" }) + failures
         val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/sessions/s-1/retry") {
+                    posts.add(requireNotNull(body))
+                    return JsonObject()
+                }
                 if (path == "/api/v1/bots/bot-1/chat") {
                     val post = requireNotNull(body)
                     posts.add(post)
@@ -126,7 +139,310 @@ class ChatReplyUiTest {
         waitFor { app.preview && app.signedIn && !app.busy }
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         waitFor { app.viewedConversation == "s-1" && !app.busy }
-        if (failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
+        if (table == null && failures.isEmpty() && workspace == null) tag("pending-replies").assertIsDisplayed()
+    }
+
+    private val markdown by lazy {
+        InstrumentationRegistry.getInstrumentation().context.assets.open("reply.md").bufferedReader().use { it.readText() }
+    }
+
+    private fun openReport(dark: Boolean, live: Boolean = false) = open(dark) { snapshot ->
+        val running = live && rows.none { it.id == "reply" }
+        rows = listOf(Message("user", "请核对 `CODE_1020` 并列出明细。", "ask", createdAt = time))
+        if (!running) rows += Message("assistant", markdown, "reply", createdAt = time, turnId = "review")
+        snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+            if (running) {
+                addProperty("active_turn_id", "review")
+                addProperty("status", "running")
+            }
+            addProperty("needs_you", false)
+            add("messages", gson.toJsonTree(rows.map { it.wire() }))
+        }
+    }
+
+    @Test fun messageReaderLight() = messageReader(false)
+    @Test fun messageReaderDark() = messageReader(true)
+
+    private fun messageReader(dark: Boolean) {
+        val source = "请逐项复核，标明需要补充的材料。🧭\n\n" + markdown
+        val eight = "周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果"
+        val nine = eight + "\n确认交付 🧭"
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
+        open(dark) { snapshot ->
+            rows = listOf(Message("user", eight, "eight"),
+                Message("user", nine, "nine", status = "failed", attachments = listOf(Attachment("f", "Notes.txt", "text/plain", 32, "file", ""))),
+                Message("user", source, "mine", createdAt = time, replyKind = "message"),
+                Message("assistant", model.t("我会把缺少的样本和复查结果分开列出。", "I’ll list missing samples and review results separately."), "ack", createdAt = time))
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("needs_you", false)
+                add("messages", gson.toJsonTree(rows.map { it.wire() }))
+            }
+        }
+        fun shotPart(name: String) = shot("reader-$name")
+        fun trigger(text: String): SemanticsNodeInteraction {
+            val count = text.codePointCount(0, text.length)
+            return compose.onNodeWithText(model.t("查看全文（$count 字）", "Read more ($count characters)"))
+        }
+        val reader = hasAnyAncestor(hasTestTag("message-reader"))
+        fun inside(value: String) = compose.onNode(reader and hasText(value))
+        val history = tag("chat-history")
+        val action = trigger(source)
+        if (!action.isDisplayed()) history.performScrollToNode(hasTestTag("message-copy-mine"))
+        action.performScrollTo().assertTouchTarget()
+        val y = action.fetchSemanticsNode().positionInRoot.y
+        shotPart("bubble")
+        action.performTouchInput { click() }
+        val title = inside("交付检查记录").assertIsDisplayed()
+        shotPart("top")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        title.performTouchInput { longClick() }
+        automation.waitForIdle(500, 3000)
+        compose.onAllNodes(isPopup()).assertCountEquals(2)
+        shotPart("selected")
+        compose.onNodeWithContentDescription(model.t("复制全文", "Copy full text")).assertIsDisplayed().performTouchInput { click() }
+        assertEquals(source, clipboard.text)
+        compose.onNodeWithText(model.t("已复制", "Copied")).assertIsDisplayed()
+        automation.waitForIdle(500, 3000)
+        compose.onAllNodes(isPopup()).assertCountEquals(0)
+        shotPart("copied")
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        inside("bash").performScrollTo().assertIsDisplayed()
+        val full = compose.onNode(reader and hasContentDescription(model.t("全屏查看表格", "View table full screen")))
+        full.performScrollTo()
+        inside("历史").assertDoesNotExist()
+        shotPart("code")
+        full.performClick()
+        compose.onNodeWithText("历史").assertExists()
+        shotPart("table")
+        androidx.test.espresso.Espresso.pressBack()
+        inside(model.t("展开全部 12 行", "Show all 12 rows")).performScrollTo().performClick()
+        inside("历史").assertExists()
+        compose.onNode(reader and hasText("模块并更新报告。", substring = true)).performScrollTo().assertIsDisplayed()
+        shotPart("end")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("message-reader").assertDoesNotExist()
+        assertEquals(y, action.fetchSemanticsNode().positionInRoot.y, 2f)
+        click("message-copy-mine")
+        assertEquals(2, clipboard.writes)
+        assertEquals(source, clipboard.text)
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -48f) }
+        history.performScrollToIndex(0)
+        trigger(eight).assertDoesNotExist()
+        compose.onNodeWithText(eight).assertIsDisplayed()
+        shotPart("boundary")
+        history.performScrollToNode(hasTestTag("retry-nine"))
+        tag("message-copy-nine").assertDoesNotExist()
+        tag("retry-nine").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Notes.txt", substring = true).assertIsDisplayed()
+        shotPart("retry")
+        trigger(nine).performScrollTo().performClick()
+        inside(nine).assertIsDisplayed()
+        shotPart("plain")
+        compose.onNodeWithContentDescription(model.t("关闭", "Close")).performClick()
+        tag("retry-nine").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        waitFor { posts.isNotEmpty() }
+        assertEquals("nine", posts.single().str("message_id"))
+    }
+
+    @Test fun markdownReplyLight() = markdownReply(false)
+    @Test fun markdownReplyDark() = markdownReply(true)
+
+    private fun layout(part: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(part, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single()
+    }
+
+    private fun tableEnd(scope: SemanticsMatcher) {
+        val horizontal = SemanticsProperties.HorizontalScrollAxisRange
+        val grid = compose.onNode(scope and SemanticsMatcher.keyIsDefined(horizontal), useUnmergedTree = true)
+        val axis = grid.fetchSemanticsNode().config[horizontal]
+        if (axis.maxValue() > 0f) grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(axis.maxValue(), 0f) }
+        compose.waitForIdle()
+        assertEquals(axis.maxValue(), axis.value())
+    }
+
+    @Test fun markdownFirstHeading() {
+        val label = "各个模块完成全部测试后的离线复验通过率和剩余待检查内容"
+        open(dark = true, table = "## 复验结果\n\n| $label | 比例 |\n|---|---|\n| 完成 | **90％** |\n| 跟进 | `-1.5%` |")
+        val heading = compose.onNodeWithText("复验结果").assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(tag("message-body-table").fetchSemanticsNode().positionInRoot.y, heading.positionInRoot.y)
+        assertEquals(1, layout(label).lineCount)
+        assertFalse(layout(label).hasVisualOverflow)
+        for (value in listOf("90％", "-1.5%")) {
+            val number = layout(value)
+            assertEquals(TextAlign.Right, number.layoutInput.style.textAlign)
+            assertEquals(1, number.lineCount)
+            assertFalse(number.hasVisualOverflow)
+        }
+        tableEnd(hasAnyDescendant(hasText("比例")))
+        compose.onNodeWithText("-1.5%", substring = true).assertIsDisplayed()
+        shot("markdown-first-heading")
+    }
+
+    private fun markdownReply(dark: Boolean) {
+        val theme = if (dark) "dark" else "light"
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
+        openReport(dark)
+        fun text(part: String) = compose.onNodeWithText(part, substring = true, useUnmergedTree = true)
+        val history = tag("chat-history")
+        fun show(part: String, scene: String) {
+            val y = text(part).fetchSemanticsNode().positionInRoot.y - history.fetchSemanticsNode().positionInRoot.y
+            history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, y - with(compose.density) { 24.dp.toPx() }) }
+            text(part).assertIsDisplayed()
+            shot("markdown-$theme-$scene")
+        }
+        tag("message-reply").assertExists()
+        // Disengage auto-follow while the bottom spacer is still visible, then jump to the user.
+        history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, with(compose.density) { -12.dp.toPx() }) }
+        history.performScrollToIndex(0)
+        tag("message-ask").assertIsDisplayed()
+        // The semantics tree can reach the top one frame before the screenshot surface.
+        val committed = AtomicBoolean()
+        compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            view.viewTreeObserver.registerFrameCommitCallback { committed.set(true) }
+            view.invalidate()
+        }
+        waitFor { committed.get() }
+        shot("markdown-$theme-top")
+        assertEquals(15.sp, layout("请核对").layoutInput.style.fontSize)
+        assertEquals(13.5.sp, layout("本轮核对了").layoutInput.style.fontSize)
+        assertFalse(layout("reports/mobile/").hasVisualOverflow)
+        assertTrue(layout("reports/mobile/").lineCount > 1)
+        show("报告保存在", "path")
+        show("一、检查范围", "list")
+        show("二、复验步骤", "code")
+        val copy = compose.onNodeWithContentDescription(model.t("复制代码", "Copy code"))
+        copy.assertIsDisplayed().performClick()
+        assertEquals(markdown.substringAfter("```bash\n").substringBefore("\n```"), clipboard.text)
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "large") {
+            val horizontal = SemanticsProperties.HorizontalScrollAxisRange
+            val code = compose.onNode(SemanticsMatcher.keyIsDefined(horizontal) and
+                hasAnyDescendant(hasText("for target", substring = true)), useUnmergedTree = true)
+            code.performTouchInput { swipeLeft() }
+            assertTrue(code.fetchSemanticsNode().config[horizontal].value() > 0f)
+            shot("markdown-$theme-code-end")
+        }
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        show("三、模块明细", "table")
+        assertEquals(TextAlign.Right, layout("88.9%").layoutInput.style.textAlign)
+        assertEquals("tnum", layout("128").layoutInput.style.fontFeatureSettings)
+        val last = compose.onNodeWithText("历史")
+        last.assertDoesNotExist()
+        compose.onNodeWithContentDescription(model.t("全屏查看表格", "View table full screen")).performClick()
+        tag("resource-fullscreen").assertIsDisplayed()
+        last.assertExists()
+        shot("markdown-$theme-full")
+        val inFull = hasAnyAncestor(hasTestTag("resource-fullscreen"))
+        tableEnd(inFull)
+        compose.onNode(hasText("负责人") and inFull).assertIsDisplayed()
+        shot("markdown-$theme-end")
+        compose.onNodeWithContentDescription(model.t("关闭", "Close")).performClick()
+        compose.onNodeWithContentDescription(model.t("复制表格", "Copy table")).performClick()
+        assertEquals(13, clipboard.text.lines().size)
+        assertEquals("历史\t101\t100%\t返回阅读位置\t小陈", clipboard.text.lines().last())
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        compose.onNodeWithText(model.t("展开全部 12 行", "Show all 12 rows")).performScrollTo().performClick()
+        val collapse = compose.onNodeWithText(model.t("收起", "Collapse")).performScrollTo()
+        last.assertIsDisplayed()
+        shot("markdown-$theme-expanded")
+        collapse.performClick()
+        last.assertDoesNotExist()
+        history.performScrollToIndex(rows.size)
+        shot("markdown-$theme-bottom")
+    }
+
+    @Test fun markdownStream() {
+        val prefix = markdown.substringBefore("```bash")
+        val chunks = markdown.removePrefix(prefix).chunked(5)
+        openReport(false, live = true)
+        fun delta(seq: Int, value: String) = model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.delta", "s-1",
+            json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "review", "seq" to seq, "delta" to value)))
+        compose.runOnIdle { delta(1, prefix) }
+        tag("chat-history").performTouchInput { swipeDown() }.performScrollToIndex(0)
+        val title = compose.onNodeWithText("交付检查记录")
+        val anchor = title.assertIsDisplayed().fetchSemanticsNode()
+        val reply = tag("message-stream-review").fetchSemanticsNode()
+        val before = anchor.positionInRoot.y
+        val frames = mutableListOf<Triple<Long, Float, Int>>()
+        val done = AtomicBoolean()
+        compose.runOnUiThread {
+            val clock = Choreographer.getInstance()
+            clock.postFrameCallback(object : Choreographer.FrameCallback {
+                override fun doFrame(time: Long) {
+                    if (frames.size == chunks.size) return done.set(true)
+                    delta(frames.size + 2, chunks[frames.size])
+                    frames += Triple(time, anchor.positionInRoot.y, reply.size.height)
+                    clock.postFrameCallback(this)
+                }
+            })
+        }
+        compose.waitUntil(30_000) { done.get() }
+        InstrumentationRegistry.getInstrumentation().targetContext.openFileOutput("markdown-stream.csv", 0).bufferedWriter().use { file ->
+            file.appendLine("frameNs,anchorY,height")
+            frames.forEach { (time, y, height) -> file.appendLine("$time,$y,$height") }
+        }
+        assertTrue(frames.map { it.third }.distinct().size > 10)
+        assertTrue(frames.all { it.second == before })
+        assertEquals(before, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y)
+        assertEquals(markdown, model.streamRow("s-1")?.text)
+        compose.onAllNodesWithText("补齐离线样本后", substring = true).assertCountEquals(1)
+        shot("markdown-stream-reading")
+        compose.runOnIdle {
+            rows += Message("assistant", markdown, "reply", createdAt = time, turnId = "review")
+            model.receiveLiveStream(WorkspaceEvent("end", "chat.stream.end", "s-1",
+                json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "review", "seq" to chunks.size + 2,
+                    "message_id" to "reply", "status" to "completed")))
+        }
+        waitFor { model.streamRow("s-1") == null }
+        tag("message-reply").assertExists()
+        assertEquals(before, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y)
+        shot("markdown-stream-settled")
+        tag("chat-history").performScrollToIndex(rows.size)
+        compose.onNodeWithText("补齐离线样本后", substring = true).assertIsDisplayed()
+        shot("markdown-stream-tail")
+    }
+
+    @Test fun wideTableLight() = wideTable(false)
+    @Test fun wideTableDark() = wideTable(true)
+
+    private fun wideTable(dark: Boolean) {
+        val rows = (1..12).map { index ->
+            val note = if (index == 3) "切换到窄屏后仍可横向滚动查看全部内容，并保留原始列顺序。" else "核对第 $index 项更新"
+            "| T-${index.toString().padStart(3, '0')} | ${if (index == 3) "待确认" else "通过"} | 全端 | $note | 12 月 |"
+        }
+        val table = (listOf("| 编号 | 判定 | 涉及端 | 说明 | 计划 |", "| --- | --- | --- | --- | --- |") + rows).joinToString("\n")
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
+        open(dark = dark, table = table)
+        val theme = if (dark) "dark" else "light"
+        val expand = compose.onNodeWithText(model.t("展开全部 12 行", "Show all 12 rows"))
+        val full = compose.onNodeWithContentDescription(model.t("全屏查看表格", "View table full screen"))
+        val last = compose.onNodeWithText("T-012")
+        last.assertDoesNotExist()
+        full.performScrollTo().assertIsDisplayed()
+        shot("table-$theme-folded")
+        full.performClick()
+        tag("resource-fullscreen").assertIsDisplayed()
+        last.assertExists()
+        shot("table-$theme-full")
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "phone") {
+            val end = compose.onNode(hasText("计划") and hasAnyAncestor(hasTestTag("resource-fullscreen")))
+            end.assertIsNotDisplayed()
+            end.performScrollTo().assertIsDisplayed()
+            shot("table-$theme-end")
+        }
+        compose.onNodeWithContentDescription(model.t("关闭", "Close")).performClick()
+        compose.onNodeWithContentDescription(model.t("复制表格", "Copy table")).performClick()
+        assertTrue(clipboard.text.orEmpty().lines().last().startsWith("T-012\t"))
+        expand.performScrollTo().performClick()
+        last.performScrollTo().assertIsDisplayed()
+        shot("table-$theme-expanded")
     }
 
     @Test fun publicSteps() {

@@ -1,3 +1,4 @@
+import { RiverEmpty } from "./RiverEmpty";
 import { PanelToggle } from "./WorkspaceTitleBar";
 import {composerTyping} from "../api/visibility";
 import { PaiStatus, usePaiPresence } from "./PaiPresence";
@@ -56,7 +57,6 @@ import {
   type Node as DeviceNode,
 } from "../api/models";
 import {
-  Avatar,
   Empty,
   Field,
   IconButton,
@@ -185,6 +185,39 @@ function MessageTimestamp({value, lang, text, sending, reply, question}: {value?
       {time}
     </time>}
   </div>;
+}
+
+function UserMessageBody({content,lang,cache}:{
+  content:string;lang:"zh"|"en";cache:ReturnType<typeof chatMarkdownCache>;
+}) {
+  const preview=useRef<HTMLDivElement>(null);
+  const [folded,setFolded]=useState(false);
+  const [open,setOpen]=useState(false);
+  const copy=useCopyText(lang);
+  const zh=lang==="zh";
+  useLayoutEffect(()=>{
+    // Measure the uncapped document, so resizing a folded bubble can also un-fold it.
+    const body=preview.current!.firstElementChild!;
+    const measure=()=>setFolded(body.getBoundingClientRect().height>8*parseFloat(getComputedStyle(body).lineHeight)+0.5);
+    measure();
+    if(typeof ResizeObserver==="undefined")return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(body);
+    return ()=>observer.disconnect();
+  },[content]);
+  const count=useMemo(()=>folded ? Array.from(content).length : 0,[content,folded]);
+  return <>
+    <div className="message-preview" ref={preview} inert={folded}>
+      <Markdown preserveLines {...{content,lang,cache}}/>
+    </div>
+    {folded && <button type="button" className="read-message" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
+      {zh ? `查看全文（${count} 字）` : `Read more (${count} characters)`}
+    </button>}
+    {open && <Modal className="message-reader" title={zh?"消息全文":"Full message"} close={()=>setOpen(false)}
+      closeLabel={zh?"关闭":"Close"} back={<IconButton label={zh?"复制全文":"Copy full text"} onClick={()=>copy(content)}><Copy size={17}/></IconButton>}>
+      <Markdown preserveLines reply readOnly {...{content,lang,cache}}/>
+    </Modal>}
+  </>;
 }
 
 function MessageSource({source, lang}: {source: NonNullable<Message["source"]>; lang: "zh" | "en"}) {
@@ -318,8 +351,8 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
   const offline = useSyncExternalStore(watchNetwork, () => navigator.onLine === false, () => false);
   const unavailable = bot.deleting_at ? (zh?"删除中…":"Deleting…") : state.offline || offline ? (zh?"离线":"Offline") : state.loading ? (zh?"加载中…":"Loading…") : "";
   const skills = <Section title={zh?"技能":"Skills"} action={!mounted.length && unavailable ? <span className="muted">{unavailable}</span> :
-        <IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/>{(phone || !mounted.length) && (zh?"添加":"Add")}</IconButton>}>
-        {mounted.map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><button type="button" className="text-button" onClick={()=>void saveBot({add:[],remove:[s.skill_id]})}>{zh?"移除":"Remove"}</button></div>)}
+        <IconButton className="member-skill-add" label={zh?"添加技能":"Add skills"} onClick={()=>setSkillsOpen(true)}><Plus size={16}/></IconButton>}>
+        {mounted.map(s=><div className="compact-row" key={s.skill_id}><span>{s.name}</span><IconButton className="member-remove" label={(zh?"移除技能 ":"Remove skill ")+s.name} onClick={()=>void saveBot({add:[],remove:[s.skill_id]})}><X size={15}/></IconButton></div>)}
       </Section>;
   const connectors = connectorApi && openConnectorSession && <MemberConnectors phone={phone} key={bot.bot_id} botId={bot.bot_id} snapshot={bot.connectors} api={connectorApi} lang={lang}
         syncVersion={connectorSyncVersion} unavailable={unavailable} openSession={openConnectorSession}/>;
@@ -335,21 +368,17 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     </div>
     <div className="panel-scroll">{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
-        <div className="member-avatar-field">
-          <button className="member-avatar-button" type="button" disabled={Boolean(bot.deleting_at||state.offline)} aria-label={zh?"更换头像":"Change avatar"} title={zh?"更换头像":"Change avatar"} onClick={()=>setAvatarOpen(true)}><Avatar bot={bot} variant="circle" size={phone?62:54}/></button>
-          <div className="member-profile-text">
-            <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
-              <PaiStatus info bot={bot} lang={lang}/>
-              {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
-            </div>
-            {bot.summary&&<p>{bot.summary}</p>}
+          <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
+            <PaiStatus info bot={bot} lang={lang}/>
+            {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
           </div>
+          {bot.summary&&<p>{bot.summary}</p>}
           {menuOpen&&!bot.deleting_at&&<Popover className="agent-menu" label={zh?"派派更多操作":"More Pai actions"} anchor={menuAnchor} placement="below" close={()=>setMenuOpen(false)}>
             <button onClick={()=>edit("name")}>{zh?"修改名称":"Rename"}</button>
+            <button aria-label={zh?"更换头像":"Change avatar"} onClick={()=>{setMenuOpen(false);setAvatarOpen(true);}}>{zh?"更换头像":"Change avatar"}</button>
             <button onClick={()=>edit("summary")}>{zh?"编辑简介":"Edit summary"}</button>
             <button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>
           </Popover>}
-        </div>
       </div>
       {editing&&<Modal title={editing==="name"?(zh?"修改名称":"Rename"):(zh?"编辑简介":"Edit summary")} close={()=>setEditing(undefined)} closeLabel={zh?"关闭":"Close"} dismissible={!saving} onSubmit={saveProfile} footer={<div className="actions"><button type="button" className="secondary ghost" disabled={saving} onClick={()=>setEditing(undefined)}>{zh?"取消":"Cancel"}</button><button className="primary" disabled={saving} type="submit">{zh?"保存":"Save"}</button></div>}>
         {editing==="name"?<input autoFocus aria-label={zh?"名称":"Name"} aria-invalid={Boolean(editError)} value={value} maxLength={60} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/>:<><textarea autoFocus aria-label={zh?"简介":"Summary"} aria-invalid={Boolean(editError)} rows={4} maxLength={120} value={value} disabled={saving} onChange={e=>{setValue(e.target.value);setEditError("");}}/><small className="member-summary-count">{value.length}/120</small></>}
@@ -386,7 +415,7 @@ function StreamMarkdown({body,ended,scroll,pinned,lang}:{lang:"zh"|"en";body:Ret
     const view=scroll.current;
     if(view && pinned.current)view.scrollTop=view.scrollHeight;
   },[content,scroll,pinned]);
-  return <Markdown lang={lang} content={content} streaming={!ended}/>;
+  return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
 
 function ComposerOverlay({scroll, children}: {scroll: React.RefObject<HTMLDivElement | null>; children: React.ReactNode}) {
@@ -883,7 +912,7 @@ export function BotView({
             {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
               <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
           </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
-            : <Markdown lang={lang} content={running.reply} streaming={!running.ended} />}
+            : <Markdown reply lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
   );
@@ -918,7 +947,7 @@ export function BotView({
           </div>}
           <div className="chat-heading" tabIndex={-1} title={author}>
             <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} state={state}
-              sessions={sessions} offline={!!state.offline || paiOffline || singleDetail}/>
+              sessions={sessions} streams={streamStore?.current} offline={!!state.offline || paiOffline || singleDetail}/>
             <strong className="sr-only">{author}</strong>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>
@@ -963,9 +992,9 @@ export function BotView({
               </div>
             ) : (
               !running && (
-                session ? <Empty title={zh?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
+                session ? <RiverEmpty scene="call" title={zh?`和 ${memberDisplayName(bot,lang)} 开始对话`:`Start a chat with ${memberDisplayName(bot,lang)}`}>
                   <p>{zh ? "告诉派派你想完成什么，开始协作。" : "Tell your Pai what you want to accomplish."}</p>
-                </Empty> : retryMain ? <Empty title={zh?"主会话加载失败":"Couldn’t load Main"}>
+                </RiverEmpty> : retryMain ? <Empty title={zh?"主会话加载失败":"Couldn’t load Main"}>
                   <button type="button" className="secondary" onClick={retryMain}>{zh?"重试":"Retry"}</button>
                 </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
@@ -998,7 +1027,9 @@ export function BotView({
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
               const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
-              const markdown = text && !canvasTitle && <Markdown lang={lang} content={text} cache={markdownCache} />;
+              const markdown = text && !canvasTitle && (m.role==="user" && !m.source
+                ? <UserMessageBody content={text} lang={lang} cache={markdownCache}/>
+                : <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache}/>);
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");

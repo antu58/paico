@@ -4,6 +4,7 @@ import UIKit
 final class MCPServersUITests: XCTestCase {
     @MainActor func testManagement() { verify([true, false]) }
     @MainActor func testEmptyLightChinese() { verify([true], only: "empty") }
+    @MainActor func testEmptyDarkEnglish() { verify([false], only: "empty") }
     @MainActor func testAddFormDarkEnglish() { verify([false], only: "form") }
 
     @MainActor private func verify(_ languages: [Bool], only: String? = nil) {
@@ -35,6 +36,9 @@ final class MCPServersUITests: XCTestCase {
             XCTAssertTrue(app.buttons["mcp-add"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts[zh ? "暂无 MCP 服务" : "No MCP servers yet"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.textFields["mcp-name"].exists)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                XCTAssertTrue(app.staticTexts[zh ? "暂无服务" : "No servers"].exists)
+            }
             if only != "form" { snapshot("empty") }
             if only == "empty" { return }
             tap("mcp-add")

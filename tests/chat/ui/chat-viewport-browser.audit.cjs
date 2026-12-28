@@ -99,7 +99,7 @@ async function verify(browser, lang, theme) {
     await resize(320,568);
     await openTasks(page,lang);
     for(const button of await page.locator(".tasks-top button").all()) await inside(button);
-    await page.locator(".tasks-top .primary").click();
+    await page.locator(".tasks-top .new-task").click();
     await inside(page.locator("dialog[open]").last());
     console.log("PASS", lang, theme);
   } finally {

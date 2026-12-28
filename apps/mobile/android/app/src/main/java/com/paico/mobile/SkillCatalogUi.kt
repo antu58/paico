@@ -131,7 +131,7 @@ private fun RecommendedSkillCatalog(model: AppModel, showSearch: Boolean = true)
                 }
             }
             if (filtered.isEmpty() && catalog != null) {
-                EmptyState(
+                RiverEmpty(model, if (query.isBlank()) River.Lookout else River.Drift,
                     if (query.isBlank()) model.t("暂无推荐技能", "No recommended skills")
                     else model.t("未找到技能", "No matching skills"),
                     Modifier.weight(1f).testTag("recommended-skill-empty")
@@ -208,7 +208,7 @@ private fun RecommendedSkillCard(model: AppModel, skill: RecommendedSkill, expan
                     }
                     else -> {
                         Text(model.t("正文", "Content"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Box(Modifier.fillMaxWidth().testTag("recommended-content-${skill.id}")) { SharedMarkdown(skill.content, readingMode = true) }
+                        Box(Modifier.fillMaxWidth().testTag("recommended-content-${skill.id}")) { SharedMarkdown(model, skill.content, readingMode = true) }
                         if (skill.references.isNotEmpty()) SkillReferenceList(model, skill.references)
                     }
                 }
@@ -319,7 +319,7 @@ private fun SkillReferenceDialog(model: AppModel, skillId: String, reference: Sk
                         when {
                             item.binary -> Text(model.t("该文件无法预览", "This file cannot be previewed"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
                             item.content.isEmpty() -> Text(model.t("空文件", "Empty file"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
-                            reference.path.endsWith(".md", ignoreCase = true) -> SharedMarkdown(item.content, readingMode = true)
+                            reference.path.endsWith(".md", ignoreCase = true) -> SharedMarkdown(model, item.content, readingMode = true)
                             else -> SelectionContainer { Text(item.content, style = LinearTokens.mono) }
                         }
                     }

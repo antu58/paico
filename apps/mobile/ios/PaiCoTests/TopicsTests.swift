@@ -84,19 +84,46 @@ import XCTest
         XCTAssertEqual(state.headerMotion(for: "other"), .idle)
         let worker = Worker(id: "w", bot_id: bot, task: "", status: "running", node_id: "n", engine: "", log_summary: "", session_id: "main")
         state.workspace.workers = [worker]
-        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.workspace.workers[0].status = "waiting_user"
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.conversations.removeLast()
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 1, active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
-        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity?.running_workers = 0
         state.conversations[0].runtime_activity?.active_collaborations = 1
         XCTAssertEqual(state.headerMotion(for: bot), .work)
         state.conversations[0].runtime_activity?.active_collaborations = 0
         state.conversations[0].runtime_activity?.pending_receipts = 1
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
+
+        state.workspace.schedules = [.init(id: "daily", user_id: "owner", creator_bot_name: "", executor_bot_id: bot,
+                                           executor_bot_name: "", schedule_kind: "once", content: "", running_at: "now")]
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.workspace.schedules.removeAll()
+        var step = ChatMessage(user: false, content: "查找中")
+        step.activity_turn_id = "tools"
+        state.conversations[0].active_turn_id = "tools"
+        state.conversations[0].messages = [step]
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        var sent = ChatMessage(user: false, content: "")
+        sent.task_card = .init(id: "device", kind: "request", created_at: "now", created_seq: 1, from_kind: "pai",
+                               to_kind: "device", status: "running", description: "", need_callback: true)
+        sent.activity_turn_id = "tools"
+        state.conversations[0].messages.append(sent)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        state.conversations[0].active_turn_id = "receipt"
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations[0].turn_revision = 7
+        state.conversations[0].history_pending = true
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations[0].history_pending = nil
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        var ask = ChatMessage(user: true, content: "你好")
+        ask.turn_id = "receipt"
+        state.conversations[0].messages.append(ask)
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
 
         for (motion, frames) in [(HeaderMotion.idle, 192), (.ponder, 168), (.work, 96)] {
             let decoder = try XCTUnwrap(HeaderFrames(motion, pixelWidth: 189))
@@ -159,7 +186,7 @@ import XCTest
                                                        active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity?.running_workers = 2
-        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity?.running_workers = 1
         state.conversations[1].active_turn_id = "thinking"
         var first = waiting
@@ -177,9 +204,9 @@ import XCTest
         state.conversations[1].deleting_at = nil
         state.workspace.workers.append(second)
         state.workspace.workers[1].status = "canceled"
-        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.activeConversation = "old"
-        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.workspace.workers[2].status = "succeeded"
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.conversations[1].active_turn_id = nil

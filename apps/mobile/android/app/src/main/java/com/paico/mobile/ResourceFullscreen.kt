@@ -29,7 +29,8 @@ import androidx.core.view.WindowCompat
 
 /** The dialog owns focus and back handling. Leave the transcript and its text editor mounted. */
 @Composable
-internal fun ResourceFullscreen(title: String, closeLabel: String, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun ResourceFullscreen(title: String, closeLabel: String, close: () -> Unit,
+                                actions: @Composable RowScope.() -> Unit = {}, content: @Composable () -> Unit) {
     KeyboardDismissDialog(onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
@@ -52,7 +53,8 @@ internal fun ResourceFullscreen(title: String, closeLabel: String, close: () -> 
             LinearTopBar(
                 tag = "attachment-top-bar",
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) },
-                navigationIcon = { LinearIconAction("×", closeLabel, Modifier.focusRequester(focus), onClick = close) }
+                navigationIcon = { LinearIconAction("×", closeLabel, Modifier.focusRequester(focus), onClick = close) },
+                actions = actions
             )
             Box(Modifier.fillMaxWidth().weight(1f), propagateMinConstraints = true) { content() }
         }

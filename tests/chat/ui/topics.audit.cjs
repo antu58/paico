@@ -10,7 +10,8 @@ const desktop = resolve(__dirname, "../../../apps/desktop");
 const {createPageServer} = require(join(desktop, "dist/page-server"));
 const {resolveDesktopTestUserData, assertDesktopUserData} = require(join(desktop, "test/auth-session-harness.cjs"));
 const workspace = require("../../../packages/protocol/testdata/host-v1/http.json").complete.body;
-workspace.bots[0].avatar = require("../../../server/assets/default-photos.json")["mascot:ella"];
+const photos = require("../../../server/assets/default-photos.json");
+workspace.bots[0].avatar = photos["mascot:ella"];
 const out = realpathSync(process.env.SKIFF_QA_DIR);
 const phoneOnly = process.env.PAICO_PHONE_ONLY === "1";
 assert(process.env.PAICO_PHONE_ONLY === undefined || ["0","1"].includes(process.env.PAICO_PHONE_ONLY), "Invalid PAICO_PHONE_ONLY");
@@ -18,7 +19,7 @@ assert(!phoneOnly || process.env.SKIFF_QA_CASE!=="all","conflicting PAICO_PHONE_
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
-async function check(platform, width, theme, lang, chrome, count=31, portrait) {
+async function check(platform, width, theme, lang, chrome, count=31, portrait, palette) {
   const app = platform === "electron", mobile = width < 768;
   const t = (zh, en) => lang === "zh" ? zh : en;
   const name = [platform, width, theme, lang].join("-");
@@ -27,7 +28,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
     updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
   const height=portrait?872:820;
   const workers=[];
-  const bots=portrait?[{...workspace.bots[0],avatar:portrait}]:workspace.bots;
+  const bots=portrait || palette ? [{...workspace.bots[0],avatar:portrait ?? photos["mascot:design"]}] : workspace.bots;
   const main=row(workspace.onboarding.first_session_id,"default",null);
   const split={proposal_id:"proposal",status:"pending",title:t("项目排期","Project schedule"),context_summary:t("整理里程碑和交付日期。","Collect milestones and delivery dates.")};
   const message=(id,fields)=>({id,session_id:main.id,role:"assistant",content:"compatibility text",status:"sent",created_at:now,...fields});
@@ -35,6 +36,12 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
     message("regular",{content:t("周三上午还有空。","Wednesday morning is free.")}),
     message("note",{topic_message:{source_session_id:"source",source_bot_id:bot,ask:false,conclusion:t("已确认场地","Venue confirmed")}}),
     message("proposal",{topic_split:split})];
+  if(palette) {
+    const lines=["周末想去看展，顺便逛一下附近的书店。","先去市美术馆看水彩展，午饭后沿河散步，最后到书店休息。",
+      "美术馆几点开门？","周六上午九点开门。建议从南门入馆，二层是常设展，三层是临时展厅。",
+      "把上午的安排再放慢一点。","那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。"];
+    main.messages=Array.from({length:24},(_,i)=>message("plan"+i,{role:i%2?"assistant":"user",content:lines[i%lines.length]}));
+  }
   const long=t("跨设备协作中的设计评审、历史记录整理和会前资料准备清单","Design review and meeting notes across devices");
   const topics=Array.from({length:count},(_,i)=>row("row"+i,i<2?long:i<5?i+" "+long:t("备忘 ","Notes ")+i));
   if(mobile && count)topics[0].messages=[message("list",{session_id:"row0",
@@ -140,22 +147,24 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await page.waitForLoadState();
     } else {
       relay = createPageServer({webRoot:resolve(desktop,"../web/dist"), packaged:true, gateway:()=>url, proxyFor:async()=>undefined});
-      browser = await chrome.newContext({viewport:{width,height}, hasTouch:mobile, serviceWorkers:"block"});
+      browser = await chrome.newContext({viewport:{width,height}, deviceScaleFactor:palette?2:1, hasTouch:mobile, serviceWorkers:"block"});
       page = await browser.newPage();
       await page.goto(await relay.pageURL());
     }
     page.setDefaultTimeout(5500);
     page.on("pageerror", error => unexpected.push(error.name));
     await page.emulateMedia({reducedMotion:"reduce"});
-    await page.evaluate(async ({theme,lang,app}) => {
+    await page.addInitScript(({theme,lang})=>{
       localStorage.setItem("skiff.theme",theme);
       localStorage.setItem("skiff.language",lang);
+    },{theme,lang});
+    await page.evaluate(async app => {
       const login = {token:"synthetic", loginId:"fixture", email:"tester@example.test", expiresAt:Date.now()+900000};
       if (app) {
         const {baseUrl,clientId} = await window.skiffDesktop.serverSettings();
         await window.skiffDesktop.storeAuthSession({...login,gateway:baseUrl,clientId});
       } else localStorage.setItem("skiff.auth.session", JSON.stringify(login));
-    }, {theme,lang,app});
+    },app);
     await page.reload();
     const loc = selector => page.locator(selector);
     const button = (scope, label) => scope.getByRole("button", {name:label,exact:true});
@@ -164,8 +173,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      if (!process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
-        await page.screenshot({path:join(out,name+"-"+step+".png"),scale:"css"});
+      if (palette || !process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
+        await page.screenshot({path:join(out,name+"-"+step+".png"),scale:palette?"device":"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
     const proposal=loc(".topic-split"),create=proposal.locator(".primary");
@@ -197,6 +206,87 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await tap(rows.nth(index));
     };
     await heading.waitFor();
+    if(palette) {
+      assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
+      const scroll=loc(".chat-scroll"), motion=loc(".pai-motion [data-motion]");
+      const photo=loc('.pai-motion [data-avatar-mode="photo"] img');
+      const runtime={running:true,active_turn:false,running_workers:0,active_collaborations:0,pending_receipts:0,queued_messages:0};
+      await page.clock.install();
+      await page.emulateMedia({reducedMotion:"no-preference"});
+      await loc("#message-plan15").waitFor({state:"attached"});
+      const still=async()=>{
+        await motion.waitFor({state:"detached"});
+        await photo.waitFor();
+        await page.waitForFunction(src=>document.querySelector(".pai-motion img")?.src===src,
+          "data:image/png;base64,"+bots[0].avatar.split(":").at(-1));
+        await photo.evaluate(img=>img.decode());
+      };
+      for(const id of ["ella","visual-orange","panda","lion","rabbit","black"]) {
+        const original=id==="ella";
+        bots[0].avatar=photos["mascot:"+id];
+        workers.length=0;
+        delete main.runtime_activity;
+        topics[0].runtime_activity={...runtime,active_turn:true};
+        await reconnect();
+        if(original)await loc('.pai-motion img[data-motion="ponder"]').waitFor();
+        else await still();
+        await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+        await shot(id+"-ponder");
+        topics[0].runtime_activity={...runtime,active_collaborations:1};
+        await reconnect();
+        await loc('.pai-motion [data-motion="work"]').waitFor();
+        if(!original) {
+          const first=await motion.evaluate(c=>c.toDataURL());
+          await page.clock.fastForward(1040);
+          assert.notEqual(await motion.evaluate(c=>c.toDataURL()),first);
+          await motion.evaluate((canvas,hex)=>{
+            const rgb=[0,2,4].map(k=>parseInt(hex.slice(k,k+2),16));
+            const data=canvas.getContext("2d").getImageData(0,0,288,192).data;
+            // Opaque samples on the bell, short tentacle and reaching arm, clear of the computer.
+            for(const [x0,x1,y0,y1] of [[74,99,101,112],[40,91,136,172],[100,155,136,178]]){
+              let seen=0;
+              for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+                const at=(288*y+x)*4;
+                if(data[at+3]!==255)continue;
+                seen++;
+                for(let k=0;k<3;k++){
+                  const j=(k+1)%3,d=rgb[k]-rgb[j],v=data[at+k]-data[at+j];
+                  if(d===0?v!==0:v*d<0)throw Error("Colour mismatch at "+[x,y]);
+                }
+              }
+              if(!seen)throw Error("Missing portrait region");
+            }
+          },bots[0].avatar.split(":")[2]);
+        }
+        await shot(id+"-work");
+        delete topics[0].runtime_activity;
+        main.runtime_activity={...runtime,running_workers:1};
+        workers.push({id:"visit",bot_id:bot,session_id:main.id,task:"整理周末参观计划",engine:"codex",node_id:"mac",updated_at:now,status:"running"});
+        await reconnect();
+        await still();
+        await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
+        await shot(id+"-dispatched");
+        await scroll.evaluate(el=>{
+          const line=el.querySelector("#message-plan15 .message-content");
+          el.scrollTop+=line.getBoundingClientRect().top-el.getBoundingClientRect().top+4;
+        });
+        assert(await scroll.evaluate(el=>el.scrollTop>0 && el.scrollTop+el.clientHeight<el.scrollHeight &&
+          getComputedStyle(el).maskImage.includes("linear-gradient")));
+        await shot(id+"-scroll");
+        await page.clock.fastForward(60_100);
+        if(original){
+          await loc('.pai-motion img[data-motion="nap"]').waitFor();
+          // WebP playback uses real time. Skip the 1.6-second opening hold for this still.
+          await page.waitForTimeout(3600);
+          await shot(id+"-nap");
+          await page.clock.fastForward(8100);
+        }
+        await still();
+      }
+      assert.deepEqual(unexpected,[]);
+      console.log("PASS portrait activity and tint",name);
+      return;
+    }
     const visible=Math.min(4,count);
     const green=theme==="light"?"rgb(38, 139, 73)":"rgb(82, 191, 120)";
     if(count)await rows.nth(visible-1).waitFor();
@@ -257,6 +347,9 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await loc("#message-active .worker-card").waitFor();
       assert.equal(await loc("#message-old, #message-older").count(),0);
       const work=loc('.pai-motion canvas[data-motion="work"]');
+      assert.equal(await work.count(),0);
+      topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
+      await reconnect();
       await work.waitFor();
       const playing=await work.elementHandle();
       const frame=()=>work.evaluate(c=>c.toDataURL());
@@ -272,6 +365,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
       assert(await playing.evaluate(el=>el.isConnected));
       await shot("remaining");
+      const collaboration=topics[1].runtime_activity;
+      delete topics[1].runtime_activity;
       workers.at(-1).status="succeeded";
       await reconnect();
       await work.waitFor({state:"detached"});
@@ -279,6 +374,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       assert.equal(await photo.getAttribute("src"),original);
       await shot("restored");
       workers[0].status="running";
+      topics[1].runtime_activity=collaboration;
       await page.reload();
       await work.waitFor();
       await shot("reload");
@@ -296,7 +392,6 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       const motion=loc(".pai-motion [data-motion]");
       const expectClip=async clip=>{
         await loc('.pai-motion [data-motion="'+clip+'"]').waitFor();
-        await motion.evaluate(img=>img.decode());
         await shot(clip);
       };
       await page.emulateMedia({reducedMotion:"no-preference"});
@@ -317,7 +412,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await tap(tab(1));
       await selected("row0");
       assert(await playing.evaluate(el=>el.isConnected));
-      topics[2].runtime_activity={...runtime,active_turn:false,running_workers:1};
+      topics[2].runtime_activity={...runtime,active_turn:false,active_collaborations:1};
       await reconnect();
       await expectClip("work");
       await page.emulateMedia({reducedMotion:"reduce"});
@@ -347,7 +442,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
       await more.tap();
       const details=loc(".phone-pai");
       await button(details,t("信息","Info")).waitFor();
-      await details.locator(".member-avatar-button img").evaluate(img=>img.decode());
+      await details.locator(".member-profile-heading").waitFor();
       await shot("details");
       await button(details,t("返回","Back")).tap();
       await selected("row0");
@@ -710,6 +805,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
 
 (async()=>{
   const cases = [
+    ...["chrome","electron"].flatMap(platform=>["light","dark"].map(theme=>[platform,1280,theme,"zh",1,true])),
     ...["chrome","electron"].flatMap(platform=>[[platform,1291,"light","zh",4],[platform,1291,"dark","en",1]]),
     ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],
     ["chrome",960,"dark","en",4], ["chrome",1360,"light","zh"], ["chrome",1360,"dark","en"],
@@ -720,26 +816,38 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait) {
     row=>row.slice(0,4).join("-"));
   let chrome;
   try {
-    for (const [platform,width,theme,lang,count] of selected) {
+    for (const [platform,width,theme,lang,count,palette] of selected) {
       const photo=width===1291 && count===4;
-      if (platform==="chrome" || photo) chrome ??= await chromium.launch({channel:"chrome",args:["--use-mock-keychain"]});
+      if (platform==="chrome" || photo || palette) chrome ??= await chromium.launch({channel:"chrome",args:["--use-mock-keychain"]});
       let portrait;
-      if(photo){
-        // Use the real offline editor to capture an independent photo, never a customer avatar.
+      if(photo || palette){
+        // Ask the bundled editor for a genuine, independent photo, including its static fallback.
         const editor=await chrome.newPage();
         await editor.goto(require("node:url").pathToFileURL(resolve(desktop,"../../packages/jelly-avatar/editor.html")).href);
-        portrait=await editor.evaluate(async()=>{
-          let saved;
-          window.Ella={postMessage:value=>{saved=JSON.parse(value).avatar}};
-          await window.ellaOpen("jelly:1:393878:1:-3300:-1600:","zh",true);
+        const saved=await editor.evaluate(async black=>{
+          let result;
+          window.Ella={postMessage:value=>{result=JSON.parse(value).avatar}};
+          await window.ellaOpen(black?"jelly:1:000000:7:-3300:-1600:":"jelly:1:393878:1:-3300:-1600:","zh",true);
           document.getElementById("capture").click();
+          if(black){
+            const c=document.querySelector("canvas"),y=Math.ceil(c.height*.7);
+            const p=c.getContext("2d").getImageData(0,y,c.width,c.height-y).data;
+            let seen=0;
+            for(let i=0;i<p.length;i+=4)if(p[i+3]){
+              seen++;
+              if(p[i]!==p[i+1] || p[i]!==p[i+2])throw Error("Non-neutral tentacle shadow");
+            }
+            if(!seen)throw Error("No tentacles");
+          }
           document.getElementById("save").click();
-          return saved;
-        });
+          return result;
+        },palette);
         await editor.close();
-        assert.match(portrait,/^jelly:1:393878:1:/);
+        assert.match(saved,palette ? /^jelly:1:000000:7:/ : /^jelly:1:393878:1:/);
+        if(palette) photos["mascot:black"]=saved;
+        else portrait=saved;
       }
-      await check(platform,width,theme,lang,chrome,count,portrait);
+      await check(platform,width,theme,lang,chrome,count,portrait,palette);
     }
   } finally { await chrome?.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -591,6 +591,11 @@ final class DevicePreferencesTests: XCTestCase {
             var agent = try XCTUnwrap(node.externalAgent(engine.rawValue))
             agent.model = engine == .kimi ? "default" : "auto"
             agent.thinking = "high"
+            let stale = await app.saveAgent(nodeID: node.id, agent: agent)
+            XCTAssertFalse(stale)
+            let model = try XCTUnwrap(node.probe(engine.rawValue)?.models?.first { $0.id == agent.model })
+            agent.thinking = model.resolvedThinking(agent.thinking)
+            XCTAssertEqual(agent.thinking, "")
             let saved = await app.saveAgent(nodeID: node.id, agent: agent)
             XCTAssertTrue(saved)
             let result = app.workspace.nodes.first { $0.id == node.id }?.externalAgent(engine.rawValue)
@@ -1681,32 +1686,7 @@ final class PaiCoTests: XCTestCase {
     @MainActor func testJellyWebKitCaptureAndProfileReadback() async throws {
         // Exercise the actual bundled renderer and bridge, then use the resulting
         // token for a complete PATCH / workspace readback on a synthetic account.
-        let shot = expectation(description: "WebKit frozen portrait")
-        var token: String?
-        let editor = JellyAvatarEditor(avatar: "mascot:narwhal", chinese: false, ella: false, save: {
-            token = $0
-            shot.fulfill()
-            return true
-        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { XCTFail("Renderer failed") })
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let bridge = editor.makeCoordinator()
-        config.userContentController.add(bridge, name: "ella")
-        config.userContentController.addUserScript(WKUserScript(source: """
-            const originalOpen = window.ellaOpen;
-            window.ellaOpen = async (...args) => {
-                await originalOpen(...args);
-                document.getElementById('capture').click();
-                document.getElementById('save').click();
-            };
-            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: config)
-        view.navigationDelegate = bridge
-        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html"))
-        view.loadHTMLString(try String(contentsOf: url, encoding: .utf8), baseURL: nil)
-        await fulfillment(of: [shot], timeout: 15)
-        let photo = try XCTUnwrap(token)
+        let photo = try await captureJellyPhoto("mascot:narwhal")
         XCTAssertTrue(photo.hasPrefix("jelly:1:388DE4:8:-3300:-1600:"))
         let png = try XCTUnwrap(Data(base64Encoded: String(photo.split(separator: ":").last ?? "")))
         // WebKit canvas exports may include EXIF. Only RGBA pixel chunks can be synced.
@@ -8352,6 +8332,86 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(conversation.canReset, "Protect the short interval before the server marks a new user message as sending")
     }
 
+    @MainActor func testUserMessageBody() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let original = try "请逐项复核，标明需要补充的材料。🧭\n\n" + String(contentsOf: file, encoding: .utf8)
+        let row = ChatMessage(user: true, content: original)
+        XCTAssertEqual(original.unicodeScalars.count, 1020)
+        XCTAssertTrue(app.copyText(try XCTUnwrap(row.transcriptText)))
+        XCTAssertEqual(board.string, original)
+
+        let text = String(repeating: "i", count: 405)
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            let body = UIHostingController(rootView: UserMessageBody(content: text)
+                .environmentObject(app).environmentObject(app.preferences).dynamicTypeSize(size))
+            let full = UIHostingController(rootView: MarkdownText(content: text).font(.callout).dynamicTypeSize(size))
+            let wide = CGSize(width: 580, height: 3000)
+            let narrow = CGSize(width: 126, height: 3000)
+            XCTAssertEqual(body.sizeThatFits(in: wide).height, full.sizeThatFits(in: wide).height, accuracy: 1)
+            XCTAssertLessThan(body.sizeThatFits(in: narrow).height, full.sizeThatFits(in: narrow).height)
+        }
+    }
+
+    @MainActor func testMarkdownReplyLayout() throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let blocks = NativeMarkdown.blocks(try String(contentsOf: file, encoding: .utf8))
+        let list = try XCTUnwrap(blocks.firstIndex { if case .listItem = $0 { true } else { false } })
+        guard case .listItem("•", _, 2) = blocks[list + 1] else { return XCTFail("Lost nested item") }
+        XCTAssertEqual(blocks[list + 1].replyGap(after: blocks[list]), 4)
+        let section = MarkdownBlock.heading(2, "标题")
+        XCTAssertEqual(section.replyGap(after: nil), 0)
+        XCTAssertEqual(section.replyGap(after: .paragraph("正文")), 18)
+        XCTAssertEqual(MarkdownBlock.heading(3, "小节").replyGap(after: section), 7)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        guard let code = blocks.first(where: { if case .code = $0 { true } else { false } }),
+              case .code(let value) = code else { return XCTFail("Missing code") }
+        let parsed = NativeMarkdown.codeParts(value, reply: true)
+        XCTAssertEqual(parsed.language, "bash")
+        XCTAssertTrue(app.copyText(parsed.code))
+        XCTAssertEqual(board.string, "for target in web desktop ios android; do\n  printf '%s\\n' \"$target\"\ndone")
+        XCTAssertEqual(NativeMarkdown.codeParts("swift title=demo\n  line\n", reply: true).code, "  line\n")
+        guard let table = blocks.first(where: { if case .table = $0 { true } else { false } }),
+              case .table(let rows) = table else { return XCTFail("Missing table") }
+        XCTAssertEqual(NativeMarkdown.numericColumns(rows), [1, 2])
+        XCTAssertEqual(NativeMarkdown.numericColumns([
+            ["空", "占比", "编号", "数值", "错误格式"],
+            ["", "-1.5%", "2", "**+1,280.50**", "12,34"],
+            [" ", "  ", "T-001", "`2`", "2"],
+            ["", "+3.4％", "", "  0 ", ""]
+        ]), [1, 3])
+        XCTAssertTrue(app.copyText(NativeMarkdown.tableText(rows)))
+        XCTAssertTrue(board.string?.hasSuffix("历史\t101\t100%\t返回阅读位置\t小陈") == true)
+    }
+
+    @MainActor func testMarkdownReplyCursorWidth() {
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            for source in ["复核本次记录并更新报告", "末尾 `CODE_1020`"] {
+                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).dynamicTypeSize(size))
+                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).dynamicTypeSize(size))
+                let full = end.sizeThatFits(in: CGSize(width: 1024, height: 999))
+                for width in [full.width, 88] {
+                    let limit = CGSize(width: width, height: 999)
+                    XCTAssertEqual(live.sizeThatFits(in: limit), end.sizeThatFits(in: limit), "\(size) \(source) at \(width)pt")
+                }
+            }
+        }
+    }
+
+    func testLongTableCopyIncludesFoldedRows() {
+        let rows = [["编号", "判定"]] + (1...12).map { [String($0), "**通过**"] }
+        let text = NativeMarkdown.tableText(rows)
+        XCTAssertEqual(text.components(separatedBy: "\n").count, 13)
+        XCTAssertTrue(text.hasPrefix("编号\t判定\n1\t通过"))
+        XCTAssertTrue(text.hasSuffix("12\t通过"))
+    }
+
     func testStageOneMarkdownBlocksAndSafeLinks() throws {
         let source = "# Heading\n\n1. one\n- **two**\n\n| Name | Value |\n| --- | :---: |\n| a | b |\n\n```swift\nlet x = 1\n```"
         XCTAssertEqual(NativeMarkdown.blocks(source), [
@@ -9548,6 +9608,35 @@ final class LiveGatewayTests: XCTestCase {
 }
 
 extension XCTestCase {
+    @MainActor func captureJellyPhoto(_ initial: String) async throws -> String {
+        let shot = expectation(description: "WebKit frozen portrait")
+        var token: String?
+        let editor = JellyAvatarEditor(avatar: initial, chinese: false, ella: false, save: {
+            token = $0
+            shot.fulfill()
+            return true
+        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { XCTFail("Renderer failed") })
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let bridge = editor.makeCoordinator()
+        config.userContentController.add(bridge, name: "ella")
+        config.userContentController.addUserScript(WKUserScript(source: """
+            const originalOpen = window.ellaOpen;
+            window.ellaOpen = async (...args) => {
+                await originalOpen(...args);
+                document.getElementById('capture').click();
+                document.getElementById('save').click();
+            };
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: config)
+        view.navigationDelegate = bridge
+        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html"))
+        view.loadHTMLString(try String(contentsOf: url, encoding: .utf8), baseURL: nil)
+        await fulfillment(of: [shot], timeout: 15)
+        return try XCTUnwrap(token)
+    }
+
     func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil, bot: String = "b") throws -> WorkspaceEvent {
         var payload: [String: Any] = ["session_id": "s", "bot_id": bot, "turn_id": turn, "seq": seq]
         if let delta { payload["delta"] = delta }
@@ -12114,7 +12203,7 @@ final class SoftAvatarTests: XCTestCase {
             await app.receiveWorkspaceEvent(try event("start", status, 0))
             XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
             await app.receiveWorkspaceEvent(try event("delta", status, 1, delta: "reply"))
-            XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
+            XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
             await app.receiveWorkspaceEvent(try event("end", status, 2, status: status))
             XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
         }
@@ -12124,7 +12213,7 @@ final class SoftAvatarTests: XCTestCase {
         app.workspace.workers = [.init(id: "job", bot_id: bot.id, task: "", status: "running", node_id: "n",
                                        engine: "", log_summary: "", session_id: id)]
         await app.receiveWorkspaceEvent(try event("end", "next", 1, status: "failed"))
-        XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
         app.workspace.workers.removeAll()
         XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
     }

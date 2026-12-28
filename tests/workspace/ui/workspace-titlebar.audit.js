@@ -93,7 +93,8 @@ module.exports = async page => {
         if(full || scene==="tasks"){
           await loc(".rail").getByRole("button",{name:theme==="dark"?"Tasks":"任务",exact:true}).click();
           await loc(".workspace-tasks .structured-task-link").first().click();
-          await checkPlane(".task-split > .task-detail");
+          await checkPlane(".app-shell > .tasks-page",pane);
+          await checkPlane(".main-area > .task-detail");
           await shot("task-detail");
         }
         if(full || scene==="devices"){

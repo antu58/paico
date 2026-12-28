@@ -5,6 +5,7 @@ import type { UserNotification } from "../api/models";
 import { notificationCopy } from "../api/notifications";
 import { UpdateCard, useAppUpdate } from "./AppUpdate";
 import { RailMenu } from "./RailMenu";
+import { RiverEmpty } from "./RiverEmpty";
 import { Modal } from "./overlays";
 
 import { useToast } from "./Toast";
@@ -74,7 +75,7 @@ export function NotificationCenter({ lang, standalone, open, setOpen, page, noti
     if (!open) select(undefined);
     else if (selection && !detail) setOpen(false);
   },[selection, open, !!detail, setOpen]);
-  const content=count===0 ? <p className="notification-empty">{zh?"暂无待处理通知":"No pending notifications"}</p> : <>
+  const content=count===0 ? <RiverEmpty scene="drift" title={zh?"暂无待处理通知":"No pending notifications"}/> : <>
     {standalone ? release : candidate && <button className="notification-item" onClick={()=>select("update")}>
       <strong>{zh?"客户端更新":"Client update"}</strong><span>{candidate.label}</span>
     </button>}

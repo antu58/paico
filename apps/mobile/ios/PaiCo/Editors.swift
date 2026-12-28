@@ -70,7 +70,7 @@ struct AddSkillSheet: View {
             } else {
                 let matches = state.recommendedSkills.filter { $0.matches(search) }
                 if matches.isEmpty {
-                    SkiffEmptyState(title: p.text("暂无匹配技能", "No matching skills"), symbol: "magnifyingglass")
+                    RiverEmptyState(scene: .drift, title: p.text("暂无匹配技能", "No matching skills"))
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 8) {
@@ -142,9 +142,9 @@ struct RecommendedSkillsHome: View {
     private var catalog: some View {
         Group {
             if state.recommendedSkillsLoaded && state.recommendedSkills.isEmpty {
-                SkiffEmptyState(title: p.text("暂无推荐技能", "No recommendations"), symbol: "sparkles")
+                RiverEmptyState(scene: .lookout, title: p.text("暂无推荐技能", "No recommendations"))
             } else if state.recommendedSkillsLoaded && !state.recommendedSkills.contains(where: { $0.matches(query ?? search) }) {
-                SkiffEmptyState(title: p.text("暂无匹配技能", "No matching skills"), symbol: "magnifyingglass")
+                RiverEmptyState(scene: .drift, title: p.text("暂无匹配技能", "No matching skills"))
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {

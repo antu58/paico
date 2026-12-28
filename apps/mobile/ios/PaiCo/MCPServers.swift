@@ -299,15 +299,19 @@ struct MCPServersView: View {
                                 .disabled(locked || directory.rows == nil)
                                 .accessibilityIdentifier("mcp-add")
                         }
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(directory.rows ?? []) { row in
-                                    serverRow(row)
-                                        .padding(.horizontal, 10).padding(.vertical, 6)
-                                        .background(row.id == directory.selected ? SkiffTheme.tabletListSelection : Color.clear,
-                                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                }
-                            }.padding(.horizontal, 8)
+                        if directory.rows?.isEmpty == true && directory.failure == nil && !directory.busy {
+                            RiverEmptyState(scene: .drift, title: p.text("暂无服务", "No servers"))
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(directory.rows ?? []) { row in
+                                        serverRow(row)
+                                            .padding(.horizontal, 10).padding(.vertical, 6)
+                                            .background(row.id == directory.selected ? SkiffTheme.tabletListSelection : Color.clear,
+                                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
+                                }.padding(.horizontal, 8)
+                            }
                         }
                     }
                     .modifier(TabletListPanel(width: sidebarWidth))
@@ -379,11 +383,10 @@ struct MCPServersView: View {
             CenteredPanel { feedback }
         } else if let rows = directory.rows {
             if rows.isEmpty {
-                SkiffEmptyState(title: p.text("暂无 MCP 服务", "No MCP servers yet"),
-                                subtitle: p.text("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."),
-                                symbol: "server.rack")
+                RiverEmptyState(scene: .crossing, title: p.text("暂无 MCP 服务", "No MCP servers yet"),
+                                subtitle: p.text("启用后，所有派派都能按需使用", "Once enabled, all Pais can use it as needed."))
             } else {
-                SkiffEmptyState(title: p.text("选择一个服务", "Select a server"), symbol: "server.rack")
+                RiverEmptyState(scene: .lookout, title: p.text("选择一个服务", "Select a server"))
             }
         } else { CenteredPanel { ProgressView() } }
     }

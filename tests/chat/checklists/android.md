@@ -4,6 +4,9 @@
 
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
+- [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、渐隐、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。
+- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
+- [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
 - [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `SyncDeltaTest.deviceWork` 主人轮出现独立步骤正文后停止等待动画，仍可打断，正式终答单独显示。
 
@@ -80,10 +83,10 @@
 ## 沉浸对话
 
 - [实拍复核] `ThinkingTimeUiTest#headerMotion` 使用开启动画的模拟器，以测试时钟推进到打盹、另一话题来信、工作接手，逐图核对三段透明动画与换话题保持同一播放控件，后台停止。再切换为服务端 `mascot:panda` 耳机 3D 照片，逐图核对静止、另一会话执行、操作电脑不同帧、切话题不重播及任务结束恢复静止。保留原颜色和饰品，旧标识静止和工作时都用对应的立体形象。
-- [自动] `PaiMotionTest` 和 `JellyPhotoTest` 核对同派派跨会话执行优先、思考次之、无工作回静止、其他账号、派派与自定义头像隔离。设备和协作的 queued、running 均为执行，等待用户或仅排队消息不单独触发。协作目标会话尚未载入时按目标派派归属，已确认其他账号时忽略。未载入的发起会话依 from_bot_id 与 expect_reply 识别，已知会话冲突时不跨派派。并发执行中取消一项不停播，最后一项结束后按思考或静止显示。首次快照与重连一致。
+- [自动] `PaiMotionTest` 和 `JellyPhotoTest` 核对跨话题的协作、工具步骤和后台轮次优先于首字前思考，单独设备派发、运行和待批均保持空闲。已结束的消息流移除后，过期摘要不能重启思考。未载入的协作按两端派派与回执要求判断，已知会话冲突时不跨账号或派派。切换照片、旧预设与自定义体色时，伞盖和触手沿用同一着色规则。
 - [实拍复核] `TopicsUiTest#navigation` 逐图检查上方派派和下方标签居中，单主会话隐藏标签、长按关闭及草稿复原。正文、用户气泡与输入框两缘齐平，底部渐隐，不留重复署名空位，浅深色均无彩色聚焦光圈。
 - [人工必核] 空闲一分钟后仅播放一轮打盹，工作即时打断。切话题不从头播放，系统减少动画、退后台、离线时回到真实静态头像，回前台按最新状态展示。
-- [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 用服务端默认头像核对静止、工作、恢复静止，保留非默认头像。
+- [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 核对首字与设备派发后停止思考，原版播放三态，其他颜色和饰品只在真实工作时播放同色图集。深浅主题下检查滚动列表的上下缘。
 
 - [实拍复核] `SessionTabsUiTest#workspaceThemeComposerStates` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦仅加深细边，框外不投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
 

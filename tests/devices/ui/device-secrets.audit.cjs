@@ -236,7 +236,7 @@ async function audit({ page, open, shot }, platform, theme) {
   state.onboarding.ready_host_node_ids=[];
   Object.assign(state.bots[0],{online:false,host_online:false,availability:"host_offline",effective_chat:null});
   await page.evaluate(()=>window.qa.update());
-  await page.locator(".device-notice").filter({hasText:t("这台设备已离线","This device is offline")}).waitFor();
+  await page.locator(".device-notice").filter({hasText:t("设备离线","Device offline")}).waitFor();
   assert.equal(await section.count(),0);
   assert.deepEqual(await calls(),["GET","PUT","PUT","PUT","DELETE"]);
   assert.equal(await password.count(),0);

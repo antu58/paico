@@ -21,6 +21,7 @@ class McpUiTest {
     @Test fun lightChinese() = verify(Language.zh, Appearance.light)
     @Test fun darkEnglish() = verify(Language.en, Appearance.dark)
 
+    @Test fun retryEmptyDarkEnglish() = verify(Language.en, Appearance.dark, "empty")
     @Test fun retryEmptyLightChinese() = verify(Language.zh, Appearance.light, "empty")
     @Test fun addFormDarkEnglish() = verify(Language.en, Appearance.dark, "form")
 
@@ -113,6 +114,8 @@ class McpUiTest {
         empty.assertIsDisplayed()
         node("name").assertDoesNotExist()
         assertEquals(2, loads)
+        compose.onNodeWithTag("river-Crossing", useUnmergedTree = true).assertIsDisplayed()
+        if (wide) compose.onNodeWithTag("river-Drift", useUnmergedTree = true).assertIsDisplayed()
         if (only != "form") shot("empty")
         if (only == "empty") return
         click("add")

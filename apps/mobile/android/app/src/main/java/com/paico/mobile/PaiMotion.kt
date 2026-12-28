@@ -31,18 +31,15 @@ internal enum class PaiMotion { Work, Ponder, Nap }
 
 internal fun paiMotion(
     bot: String, owner: String?, sessions: List<Conversation>, workspace: Workspace,
-    replying: (String) -> Boolean
+    streams: (Conversation) -> LiveChatStreams = { LiveChatStreams() }
 ): PaiMotion? {
     if (workspace.account != null && workspace.account.user_id != owner) return null
     fun owns(row: Conversation) = row.botId == bot && row.deletingAt.isBlank() && (row.userId.isEmpty() || row.userId == owner)
-    fun belongs(worker: Worker) = worker.bot_id == bot && (worker.user_id.isNullOrBlank() || worker.user_id == owner)
-    // An execution may arrive before its session. Never override a known ownership mismatch.
     fun accepts(id: String?) = sessions.none { it.id == id && !owns(it) }
-    fun executing(status: String) = status == "queued" || status == "running"
-    if (workspace.workers.any { belongs(it) && executing(it.status) && accepts(it.session_id) })
-        return PaiMotion.Work
+    if (workspace.schedules.any { it.running && it.executor_bot_id == bot &&
+            (it.user_id.isEmpty() || it.user_id == owner) && accepts(it.session_id) }) return PaiMotion.Work
     for (order in workspace.collaborations) {
-        if (!executing(order.status)) continue
+        if (order.status != "queued" && order.status != "running") continue
         if (order.to_bot_id == bot && accepts(order.target_session_id)) return PaiMotion.Work
         if (order.expect_reply && accepts(order.origin_session_id) &&
             (order.from_bot_id == bot || order.from_bot_id.isBlank() && sessions.any { it.id == order.origin_session_id && owns(it) }))
@@ -51,26 +48,37 @@ internal fun paiMotion(
     var thinking = false
     for (row in sessions) {
         if (!owns(row)) continue
-        val activity = row.runtimeActivity
-        // The server also counts workers paused for confirmation in running_workers.
-        val workers = activity?.running_workers ?: 0
-        if ((activity?.active_collaborations ?: 0) > 0 || workers > 0 && workers > workspace.workers.count {
-                it.session_id == row.id && it.status == "waiting_user" && belongs(it)
-            }) return PaiMotion.Work
-        if (activity?.active_turn == true || !row.activeTurnId.isNullOrBlank() || replying(row.id)) thinking = true
+        if ((row.runtimeActivity?.active_collaborations ?: 0) > 0) return PaiMotion.Work
+        val chats = streams(row)
+        val live = chats.entryFor(row)
+        val turn = chats.foregroundTurn(row)
+        if (turn == null) {
+            if (row.activeTurnId == null && live == null && row.runtimeActivity?.active_turn == true) thinking = true
+            continue
+        }
+        if (live?.stream?.turnId == turn && live.stream.text.isNotBlank()) continue
+        val steps = row.messages.filter { it.activityTurnId == turn }
+        if (steps.any { it.task_card?.kind == "request" && it.task_card.to_kind == "device" }) continue
+        if (steps.any { it.role == "assistant" && it.task_card == null && it.question_card == null &&
+                it.execution_route == null && it.text.isNotBlank() }) return PaiMotion.Work
+        if (live?.stream?.turnId == turn && live.showedBody) continue
+        // A missing cursor means that only the session summary has arrived.
+        if (live == null && row.turnRevision != null && row.beforeCursor != null &&
+            row.messages.none { it.role == "user" && it.turnId == turn }) return PaiMotion.Work
+        thinking = true
     }
     return if (thinking) PaiMotion.Ponder else null
 }
 
 @Composable
-internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, model.workspaceAccount?.user_id, member.id, member.avatar, member.avatar_filename, member.protected) {
+internal fun PaiHeaderAvatar(model: AppModel, member: Bot, paused: Boolean) = key(model.topics, model.workspaceAccount?.user_id, member.id, member.avatar, member.avatar_filename, member.protected) {
     val context = LocalContext.current
     val name = model.memberName(member)
     val focused = LocalWindowInfo.current.isWindowFocused
     val appearance = remember { model.softAvatarCatalog.appearance(member) }
     val allowed = remember { appearance != null &&
         context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true }
-    val active = allowed && model.foreground && focused && model.hosts?.sync?.isOffline(member) != true &&
+    val active = allowed && !paused && model.foreground && focused && model.hosts?.sync?.isOffline(member) != true &&
         !model.globalSearchOpen && model.taskDetail == null && model.railMenu == null
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val enabled = active && scale?.scaleFactor != 0f && remember(active) {
@@ -81,8 +89,10 @@ internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, m
         val animation = if (enabled && appearance != null) {
             val activity by remember {
                 derivedStateOf {
-                    paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) {
-                        model.streamRow(it)?.ended == false && model.liveChatStreams.entries[it]?.stream?.botId == member.id
+                    paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) { chat ->
+                        // Observe visibility changes without subscribing to every text delta.
+                        model.streamRow(chat.id)
+                        model.liveChatStreams
                     }
                 }
             }
@@ -135,7 +145,7 @@ internal fun PaiHeaderAvatar(model: AppModel, member: Bot) = key(model.topics, m
     }
 }
 
-// Lossless WebP carries lighting in G/B only where R is zero. Keep accessories,
+// The bell and tentacles share G/B lighting at R=0. Keep accessories,
 // eyes, screen and all alpha values unchanged, including partially covered edges.
 internal fun workPixel(pixel: Int, rgb: Int): Int {
     if (pixel ushr 24 == 0 || pixel and 0xFF0000 != 0) return pixel

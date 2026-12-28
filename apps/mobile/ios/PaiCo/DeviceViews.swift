@@ -61,9 +61,10 @@ struct NodeListRow: View {
     let open: () -> Void
 
     var body: some View {
+        let paused = node.workPaused || (node.isCloud && state.hosts?.baseline?.nodes[node.id]?.worker_enabled == false)
         let running = !node.isCloud && node.deviceActivity(workers: state.workspace.workers) == .running
-        let dot = node.workPaused ? SkiffTheme.weak : running ? SkiffTheme.statusRunning : node.online ? ProfileStyle.verified : SkiffTheme.weak
-        let status = node.workPaused ? p.text("已暂停", "Paused") : running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
+        let dot = paused ? SkiffTheme.weak : running ? SkiffTheme.statusRunning : node.online ? ProfileStyle.verified : SkiffTheme.weak
+        let status = paused ? p.text("已暂停使用", "Paused") : running ? p.text("正在执行", "Running") : node.online ? p.text("待命", "Standby") : p.text("离线", "Offline")
         let size: CGFloat = compact ? 28 : 36
         return HStack(spacing: 0) {
             Button(action: open) {
@@ -525,16 +526,6 @@ private struct NodeQuotaRow: View {
     }
 }
 
-struct DeviceAddIcon: View {
-    var body: some View {
-        Image(systemName: "plus")
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(SkiffTheme.accentText)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-    }
-}
-
 struct DeviceHelpHeading: View {
     @EnvironmentObject private var p: Preferences
     @State private var open = false
@@ -635,6 +626,7 @@ struct NodeDetail: View {
 
     private func detail(_ node: Node) -> some View {
         let host = state.hosts?.baseline?.nodes[node.id]
+        let paused = node.workPaused || (node.isCloud && host?.worker_enabled == false)
         let preview = state.preview
         let interactive = preview || state.hosts?.current?.nodes[node.id] != nil
         let unavailable = !preview && state.hosts?.deviceDisplay?.nodes[node.id] == nil
@@ -648,9 +640,9 @@ struct NodeDetail: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack(spacing: 8) {
                                     Circle()
-                                        .fill(node.online ? SkiffTheme.success : SkiffTheme.weak)
+                                        .fill(node.online && !paused ? SkiffTheme.success : SkiffTheme.weak)
                                         .frame(width: 7, height: 7)
-                                    Text(node.online ? p.text("设备在线", "Device online") : p.text("设备离线", "Device offline"))
+                                    Text(paused ? p.text("已暂停使用", "Paused") : node.online ? p.text("设备在线", "Device online") : p.text("设备离线", "Device offline"))
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(node.online ? SkiffTheme.ink : SkiffTheme.muted)
                                     Spacer(minLength: 8)
@@ -662,17 +654,6 @@ struct NodeDetail: View {
                                             .truncationMode(.tail)
                                             .accessibilityIdentifier("skiff-node-os-version")
                                     }
-                                }
-                                if node.canSetDeviceWork, preview || host?.owned == true {
-                                    Toggle(isOn: Binding(get: { !node.workPaused }, set: { enabled in
-                                        Task { await state.setDeviceWork(node, enabled: enabled) }
-                                    })) {
-                                        Text(node.workPaused ? p.text("接单已暂停", "Work paused") : p.text("允许接单", "Accept work"))
-                                            .font(.system(size: 15, weight: .medium))
-                                    }
-                                    .tint(SkiffTheme.accent)
-                                    .disabled(!interactive || state.busy)
-                                    .accessibilityIdentifier("device-accept-work")
                                 }
                                 if let status = node.updateNotice(p) {
                                     Text(status)
@@ -729,7 +710,7 @@ struct NodeDetail: View {
                                 Spacer(minLength: 8)
                                 if node.canManageExternalAgents {
                                     Button { managingAgents = true } label: {
-                                        DeviceAddIcon()
+                                        SectionAddIcon()
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(p.text("管理智能体", "Manage agents"))
@@ -1268,6 +1249,14 @@ private struct NodeDetailMenu: View {
 
     var body: some View {
         Menu {
+            if !quick && node.canSetDeviceWork {
+                Button { Task { await state.setDeviceWork(node, enabled: node.workPaused) } } label: {
+                    Label(node.workPaused ? p.text("允许使用", "Allow Use") : p.text("暂停使用", "Pause Use"),
+                          systemImage: node.workPaused ? "play" : "pause")
+                }
+                .disabled(state.busy)
+                .accessibilityIdentifier("device-use")
+            }
             if !node.workPaused, clientMenu, let openUpdate {
                 Button(action: openUpdate) { Label(p.text("客户端更新", "Client update"), systemImage: "arrow.triangle.2.circlepath") }
                 Divider()

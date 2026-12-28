@@ -189,16 +189,13 @@ extension AppState {
         func matches(_ chat: Conversation) -> Bool {
             chat.botID == bot && chat.deleting_at == nil && (chat.user_id == nil || chat.user_id == owner)
         }
-        func owns(_ worker: Worker) -> Bool {
-            worker.bot_id == bot && (worker.user_id == nil || worker.user_id == owner)
-        }
-        // Active work can precede hydration of its session. An explicit mismatch always wins.
+        // A collaboration can precede hydration of its session. A known mismatch always wins.
         func accepts(_ id: String?) -> Bool {
             guard let id, let chat = conversations.first(where: { $0.id == id }) else { return true }
             return matches(chat)
         }
-        if workspace.workers.contains(where: {
-            owns($0) && ($0.status == "running" || $0.status == "queued") && accepts($0.session_id)
+        if workspace.schedules.contains(where: {
+            $0.running && $0.executor_bot_id == bot && ($0.user_id.isEmpty || $0.user_id == owner) && accepts($0.session_id)
         }) || workspace.collaborations.contains(where: {
             $0.executing && (($0.from_bot_id == bot && $0.expectsReply && accepts($0.origin_session_id)) ||
                              ($0.to_bot_id == bot && accepts($0.target_session_id)))
@@ -206,14 +203,22 @@ extension AppState {
         var thinking = false
         for chat in conversations where matches(chat) {
             if (chat.runtime_activity?.active_collaborations ?? 0) > 0 { return .work }
-            if let workers = chat.runtime_activity?.running_workers, workers > 0 {
-                // SessionActivitySQL also counts devices waiting for a decision.
-                let waiting = workspace.workers.lazy.filter {
-                    owns($0) && $0.session_id == chat.id && $0.status == "waiting_user"
-                }.count
-                if workers > waiting { return .work }
+            let entry = liveChatStreams.entry(for: chat)
+            guard let turn = activeReply(in: chat) else {
+                if chat.active_turn_id == nil && entry == nil && chat.runtime_activity?.active_turn == true { thinking = true }
+                continue
             }
-            if chat.runtime_activity?.active_turn == true || activeReply(in: chat) != nil { thinking = true }
+            if entry?.stream.turn_id == turn && entry?.visible == true { continue }
+            let steps = chat.messages.lazy.filter { $0.activity_turn_id == turn }
+            if steps.contains(where: { $0.task_card?.kind == "request" && $0.task_card?.to_kind == "device" }) { continue }
+            if steps.contains(where: {
+                $0.role == "assistant" && $0.task_card == nil && $0.question_card == nil && $0.execution_route == nil &&
+                    $0.content.contains { !$0.isWhitespace }
+            }) { return .work }
+            if entry?.stream.turn_id == turn && entry?.showedBody == true { continue }
+            if entry == nil && chat.turn_revision != nil && chat.history_pending != true &&
+                !chat.messages.contains(where: { $0.user && $0.turn_id == turn }) { return .work }
+            thinking = true
         }
         return thinking ? .ponder : .idle
     }
@@ -247,7 +252,7 @@ actor HeaderFrames {
         }
     }
 
-    // Tint one lossless sheet off the main thread. G is body shading, B is the highlight.
+    // Tint one lossless sheet off the main thread. G shades both bell and tentacles. B is the highlight.
     // CGContext premultiplies both channels by alpha, so the result must be capped at alpha too.
     private func tint(_ rgb: Int) -> CGImage? {
         guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == 288 * 8, image.height == 192 * 6,
@@ -300,7 +305,8 @@ actor HeaderFrames {
             for index in 0..<count {
                 guard !Task.isCancelled, let next = frame(index) else { return }
                 await show(next.image)
-                deadline = max(.now, deadline) + next.delay
+                // Include decoding in the frame budget without replaying a backlog after a stall.
+                deadline = max(.now, deadline + next.delay)
                 do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             }
         } while motion != .idle

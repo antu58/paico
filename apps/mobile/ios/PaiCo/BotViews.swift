@@ -389,13 +389,7 @@ struct BotChat: View {
                     if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
                         messageList(current).id(current.id)
                     } else {
-                        CenteredPanel {
-                            VStack(spacing: 14) {
-                                Text(p.text("开始一段新对话", "Start a conversation"))
-                                    .font(.headline)
-                                    .foregroundStyle(SkiffTheme.ink)
-                            }
-                        }
+                        RiverEmptyState(scene: .call, title: p.text("开始一段新对话", "Start a conversation"))
                     }
                 } else {
                     if requestedSession == nil {
@@ -482,10 +476,12 @@ struct BotChat: View {
         }
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(showsConversationToolbar ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
             if showsConversationToolbar {
                 ToolbarItem(placement: .principal) {
-                    ChatPortrait(bot: bot, paused: detailsSheet || runningTask != nil || photo != nil, size: 42)
+                    ChatPortrait(bot: bot, paused: obscured || detailsSheet || runningTask != nil || photo != nil ||
+                                 camera || showPhotos || importing, size: 42)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -894,9 +890,13 @@ struct BotChat: View {
                                 if let openTopic { openTopic(target) } else { choose(target) }
                             }
                         } else if let text {
-                            MarkdownText(content: text)
-                                .font(.callout)
-                                .foregroundStyle(SkiffTheme.ink)
+                            if message.user && message.source == nil {
+                                UserMessageBody(content: text)
+                            } else {
+                                MarkdownText(content: text, reply: message.role == "assistant")
+                                    .font(.callout)
+                                    .foregroundStyle(SkiffTheme.ink)
+                            }
                         }
                         ForEach(message.attachments ?? []) { attachment in
                             AttachmentRow(attachment: attachment) { image in
@@ -1055,6 +1055,11 @@ struct BotChat: View {
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0, scroll: scroll) }))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
+            .clipped()
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [SkiffTheme.canvas, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 20).allowsHitTesting(false)
+            }
             .overlay(alignment: .bottom) {
                 LinearGradient(colors: [.clear, SkiffTheme.canvas], startPoint: .top, endPoint: .bottom)
                     .frame(height: 24).allowsHitTesting(false)
@@ -3262,7 +3267,18 @@ private struct PendingTaskCard: View {
 // Parse blocks locally, never load HTML or remote images. Inline formatting
 // is handled by Foundation; only explicit HTTP(S) links are interactive.
 enum MarkdownBlock: Equatable {
-    case paragraph(String), heading(Int, String), listItem(String, String), quote(String), code(String), table([[String]])
+    case paragraph(String), heading(Int, String), listItem(String, String, indent: Int = 0), quote(String), code(String), table([[String]])
+
+    func replyGap(after previous: MarkdownBlock?) -> CGFloat {
+        guard let previous else { return 0 }
+        switch (previous, self) {
+        case (_, .heading(2, _)): return 18
+        case (.heading, _): return 7
+        case (.listItem, .listItem): return 4
+        case (.table, _): return 12
+        default: return 8
+        }
+    }
 }
 enum NativeMarkdown {
     static func summary(_ source: String) -> String {
@@ -3313,6 +3329,34 @@ enum NativeMarkdown {
             if let link = run.link, !safeLink(link) { value[run.range].link = nil }
         }
         return value
+    }
+    static func tableText(_ rows: [[String]]) -> String {
+        rows.map { row in
+            row.map { String(inline($0).characters).replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+    static func numericColumns(_ rows: [[String]]) -> Set<Int> {
+        guard let header = rows.first else { return [] }
+        let number = #/[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?[%％]?/#
+        return Set(header.indices.filter { column in
+            var found = false
+            for row in rows.dropFirst() {
+                var value = row[column].trimmingCharacters(in: .whitespaces)
+                if value.isEmpty { continue }
+                if value.hasPrefix("**") || value.hasPrefix("`") { value = String(inline(value).characters) }
+                guard value.wholeMatch(of: number) != nil else { return false }
+                found = true
+            }
+            return found
+        })
+    }
+    static func codeParts(_ content: String, reply: Bool) -> (language: String, code: String) {
+        guard let newline = content.firstIndex(of: "\n") else { return ("", content) }
+        let info = content[..<newline]
+        let language = reply ? String(info.prefix { !$0.isWhitespace }) : String(info)
+        let valid = language.wholeMatch(of: #/[a-zA-Z0-9_+.#-]*/#) != nil
+        if !valid && !reply { return ("", content) }
+        return (valid ? language : "", String(content[content.index(after: newline)...]))
     }
     static func safeLink(_ url: URL) -> Bool {
         ["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil && url.user == nil && url.password == nil
@@ -3381,7 +3425,8 @@ enum NativeMarkdown {
             if let marker = trimmed.range(of: #"^(?:[-+*]|[0-9]{1,9}[.)])\s+"#, options: .regularExpression) {
                 flush()
                 let label = String(trimmed[marker]).trimmingCharacters(in: .whitespaces)
-                result.append(.listItem(["-", "+", "*"].contains(label) ? "•" : label, String(trimmed[marker.upperBound...])))
+                let indent = line.prefix(while: \.isWhitespace).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+                result.append(.listItem(["-", "+", "*"].contains(label) ? "•" : label, String(trimmed[marker.upperBound...]), indent: indent))
                 i += 1; continue
             }
             paragraph.append(line); i += 1
@@ -3391,28 +3436,57 @@ enum NativeMarkdown {
     }
 }
 
+private struct CodeRun: TextAttribute {}
+
 private struct StreamingText: View {
     let text: Text
     let streaming: Bool
+    var tintCode = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let cursor = Image(uiImage: UIGraphicsImageRenderer(size: CGSize(width: 4, height: 15)).image { _ in
-        UIBezierPath(roundedRect: CGRect(x: 2, y: 0, width: 2, height: 15), cornerRadius: 1).fill()
-    }.withRenderingMode(.alwaysTemplate))
-
-    private func line(_ alpha: Double) -> Text {
-        let ink = LinearStyle.adaptive(dark: 0x8E98FF, light: 0x5E6AD2)
-        let mark = Text(Self.cursor).foregroundStyle(ink.opacity(alpha)).baselineOffset(-2)
-        return Text("\(text)\u{2060}\(mark)")
+    @ViewBuilder private var cursor: some View {
+        let mark = Capsule().fill(LinearStyle.adaptive(dark: 0x8E98FF, light: 0x5E6AD2))
+        if reduceMotion {
+            mark
+        } else {
+            TimelineView(.animation(minimumInterval: 1 / 24)) { tick in
+                mark.opacity(0.68 + 0.32 * cos(tick.date.timeIntervalSinceReferenceDate * 4))
+            }
+        }
     }
 
     var body: some View {
-        if !streaming { text }
-        else if reduceMotion { line(1) }
-        else {
-            TimelineView(.animation(minimumInterval: 1 / 24)) { tick in
-                line(0.68 + 0.32 * cos(tick.date.timeIntervalSinceReferenceDate * 4))
+        if streaming || tintCode {
+            // Decorate the native text after layout, without changing selection or wrapping.
+            text.backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
+                if let entry = layouts.first {
+                    GeometryReader { proxy in
+                        let origin = proxy[entry.origin]
+                        if tintCode {
+                            Path { path in
+                                for line in entry.layout {
+                                    for run in line where run[CodeRun.self] != nil {
+                                        let rect = run.typographicBounds.rect.insetBy(dx: -3, dy: -1)
+                                        path.addRoundedRect(in: rect, cornerSize: CGSize(width: 4, height: 4))
+                                    }
+                                }
+                            }
+                            .fill(SkiffTheme.replyCodeBg)
+                            .offset(x: origin.x, y: origin.y)
+                        }
+                        if streaming, let line = entry.layout.last {
+                            let rect = line.typographicBounds.rect
+                            let x = line.last?.layoutDirection == .rightToLeft ? rect.minX - 4 : rect.maxX + 2
+                            cursor.frame(width: 2, height: max(1, rect.height - 2))
+                                .offset(x: origin.x + x, y: origin.y + rect.minY + 1)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
+        } else {
+            text
         }
     }
 }
@@ -3446,67 +3520,337 @@ private struct StreamText: View {
 
     var body: some View {
         if let entry = state.liveChatStreams.entries[sessionID], entry.signal === signal {
-            MarkdownText(content: entry.stream.text, streaming: !entry.ended, parser: parser)
-                .font(.callout)
-                .foregroundStyle(SkiffTheme.ink)
+            MarkdownText(content: entry.stream.text, reply: true, streaming: !entry.ended, parser: parser)
         }
+    }
+}
+
+private struct ReplyStyle: Equatable {
+    let scale: CGFloat
+    func font(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: size * scale, weight: weight, design: design)
+    }
+}
+
+private struct MarkdownInline: View, Equatable {
+    let source: String
+    let reply: ReplyStyle?
+    let tail: Bool
+    var reading = false
+    var list = false
+
+    private var text: Text {
+        var value = NativeMarkdown.inline(source)
+        for run in value.runs {
+            let intent = run.inlinePresentationIntent
+            if intent?.contains(.code) == true {
+                value[run.range].font = reply?.font(12, design: .monospaced) ?? .system(size: reading ? 13 : 12.5, design: .monospaced)
+                if reply != nil {
+                    value[run.range].foregroundColor = SkiffTheme.replyCode
+                } else {
+                    value[run.range].backgroundColor = SkiffTheme.hover
+                }
+            } else if let reply, list, intent?.contains(.stronglyEmphasized) == true {
+                value[run.range].font = reply.font(13.5, .semibold)
+                value[run.range].foregroundColor = SkiffTheme.ink
+                value[run.range].inlinePresentationIntent?.remove(.stronglyEmphasized)
+            }
+        }
+        if reply != nil, source.contains("`") {
+            return value.runs.reduce(Text("")) { line, run in
+                let part = Text(AttributedString(value[run.range]))
+                let span = run.inlinePresentationIntent?.contains(.code) == true ? part.customAttribute(CodeRun()) : part
+                return Text("\(line)\(span)")
+            }
+        }
+        return Text(value)
+    }
+
+    var body: some View {
+        StreamingText(text: text, streaming: tail, tintCode: reply != nil && source.contains("`"))
     }
 }
 
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let reading: Bool
+    let reply: ReplyStyle?
     let tail: Bool
 
-    private func inlineText(_ source: String) -> Text {
-        var value = NativeMarkdown.inline(source)
-        for run in value.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            value[run.range].font = .system(size: reading ? 13 : 12.5, design: .monospaced)
-            value[run.range].backgroundColor = SkiffTheme.hover
-        }
-        return Text(value)
+    private func inline(_ source: String, list: Bool = false) -> some View {
+        MarkdownInline(source: source, reply: reply, tail: tail, reading: reading, list: list)
+            .textSelection(.enabled)
     }
 
     var body: some View {
         switch block {
-        case .paragraph(let text): StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
+        case .paragraph(let text):
+            if let reply, text.unicodeScalars.first == "⚠" {
+                inline(text).font(reply.font(13, .semibold)).foregroundStyle(SkiffTheme.replyWarning)
+                    .padding(.vertical, 6).padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SkiffTheme.replyWarningBg, in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                inline(text)
+            }
         case .heading(let level, let text):
-            StreamingText(text: inlineText(text), streaming: tail)
-                .font(level == 1 ? .system(size: 20, weight: .semibold) : level == 2 ? .system(size: 17, weight: .semibold) : .system(size: 15, weight: .semibold))
+            let size: CGFloat = level == 1 ? 16 : level == 2 ? 14 : 13.5
+            let title = inline(text)
+                .font(reply?.font(size, level < 3 ? .bold : .semibold)
+                      ?? .system(size: level == 1 ? 20 : level == 2 ? 17 : 15, weight: .semibold))
                 .padding(.top, reading ? 4 : 0)
-                .accessibilityAddTraits(.isHeader).textSelection(.enabled)
-        case .listItem(let marker, let text):
-            HStack(alignment: .top, spacing: 8) {
-                Text(marker).foregroundStyle(SkiffTheme.muted)
-                StreamingText(text: inlineText(text), streaming: tail).textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+            if reply != nil { title.foregroundStyle(SkiffTheme.ink) } else { title }
+        case .listItem(let marker, let text, let indent):
+            let item = HStack(alignment: reply == nil ? .top : .firstTextBaseline, spacing: reply == nil ? 8 : 5) {
+                Text(marker).foregroundStyle(reply == nil ? SkiffTheme.muted : SkiffTheme.replyMarker)
+                    .frame(minWidth: reply == nil ? nil : 11, alignment: .leading)
+                inline(text, list: true)
             }
+            if reply != nil {
+                item.foregroundStyle(SkiffTheme.replyMuted).padding(.leading, CGFloat(min(8, indent)) * 8)
+            } else { item }
         case .quote(let text):
-            HStack(alignment: .top, spacing: 10) {
-                UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
-                    .fill(SkiffTheme.lineStrong).frame(width: 3)
-                StreamingText(text: inlineText(text), streaming: tail).foregroundStyle(SkiffTheme.muted).textSelection(.enabled)
-                    .padding(.vertical, 3)
+            if let reply {
+                inline(text).font(reply.font(12.5)).foregroundStyle(SkiffTheme.replyMuted)
+                    .padding(.vertical, 4).padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SkiffTheme.card, in: Rectangle())
+                    .overlay(alignment: .leading) { Rectangle().fill(SkiffTheme.railActiveFg).frame(width: 2) }
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2)
+                        .fill(SkiffTheme.lineStrong).frame(width: 3)
+                    inline(text).foregroundStyle(SkiffTheme.muted).padding(.vertical, 3)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
-        case .code(let code): CodeBlock(content: code, streaming: tail)
-        case .table(let rows):
-            ScrollView(.horizontal) {
-                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
-                                StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail && index == rows.count - 1 && column == row.count - 1)
-                                    .font(index == 0 ? .system(size: 13, weight: .semibold) : .system(size: 13))
-                                    .textSelection(.enabled)
-                                    .padding(8)
-                                    .frame(minWidth: 72, maxWidth: 200, alignment: .leading)
+        case .code(let code): CodeBlock(content: code, reply: reply, streaming: tail)
+        case .table(let rows): MarkdownTable(rows: rows, reply: reply, streaming: tail)
+        }
+    }
+}
+
+private struct MarkdownTable: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let rows: [[String]]
+    let reply: ReplyStyle?
+    let streaming: Bool
+    @State private var expanded = false
+    @State private var full = false
+
+    private var copyButton: some View {
+        Button { state.copyText(NativeMarkdown.tableText(rows)) } label: {
+            Label(p.text("复制表格", "Copy table"), systemImage: "doc.on.doc")
+        }
+        .labelStyle(.iconOnly)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer()
+                copyButton
+                Button { full = true } label: {
+                    Label(p.text("全屏查看表格", "View table full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(TableToolStyle())
+            MarkdownGrid(rows: rows, reply: reply, limit: expanded ? rows.count : 11, streaming: streaming)
+            if rows.count > 11 {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Text(expanded ? p.text("收起", "Collapse") : p.text("展开全部 \(rows.count - 1) 行", "Show all \(rows.count - 1) rows"))
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .fullScreenCover(isPresented: $full) {
+            NavigationStack {
+                ScrollView {
+                    MarkdownGrid(rows: rows, reply: reply, limit: rows.count, streaming: streaming, large: true)
+                        .padding(16)
+                }
+                .skiffCanvasBackground()
+                .navigationTitle(p.text("表格", "Table"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { copyButton }
+                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { full = false } }
+                }
+            }
+        }
+    }
+}
+
+private struct TableToolStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 15, weight: .medium))
+            .foregroundStyle(configuration.isPressed ? SkiffTheme.ink : SkiffTheme.muted)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+}
+
+// A horizontal scroll view proposes no width. Measure the wrapped cell before Grid chooses its row height.
+private struct MarkdownCell: Layout {
+    let maximum: CGFloat
+    let numeric: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let cell = subviews[0]
+        let width = min(maximum, max(76, ceil(cell.sizeThatFits(.unspecified).width)))
+        return CGSize(width: width, height: cell.sizeThatFits(.init(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let origin = CGPoint(x: numeric ? bounds.maxX : bounds.minX, y: bounds.minY)
+        subviews[0].place(at: origin, anchor: numeric ? .topTrailing : .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+private struct MarkdownGrid: View {
+    let rows: [[String]]
+    let reply: ReplyStyle?
+    let limit: Int
+    let streaming: Bool
+    var large = false
+    @State private var overflow = false
+
+    var body: some View {
+        let numeric = reply == nil ? [] : NativeMarkdown.numericColumns(rows)
+        let font: Font = large ? .title3 : reply?.font(12.5) ?? .subheadline
+        let header = large ? font.weight(.semibold) : reply?.font(11.5, .semibold) ?? font.weight(.semibold)
+        let radius: CGFloat = reply == nil ? 10 : 8
+        ScrollView(.horizontal) {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                Color.clear.containerRelativeFrame(.horizontal).frame(height: 0)
+                ForEach(0..<min(limit, rows.count), id: \.self) { index in
+                    if index > 0 {
+                        SkiffHairlineDivider(color: reply != nil && index > 1 ? SkiffTheme.replyRule : SkiffTheme.line)
+                            .gridCellUnsizedAxes(.horizontal)
+                    }
+                    GridRow {
+                        ForEach(rows[index].indices, id: \.self) { column in
+                            let cell = rows[index][column]
+                            let tail = streaming && index == rows.count - 1 && column == rows[index].count - 1
+                            let number = numeric.contains(column)
+                            let face = index == 0 ? header : font
+                            MarkdownCell(maximum: reply != nil && index == 0 ? .infinity : large ? 420 : 280, numeric: number) {
+                                Group {
+                                    if let reply {
+                                        MarkdownInline(source: cell, reply: reply, tail: tail).equatable()
+                                            .foregroundStyle(index == 0 ? SkiffTheme.muted : SkiffTheme.replyInk)
+                                    } else {
+                                        StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail)
+                                    }
+                                }
+                                .font(number ? face.monospacedDigit() : face)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, reply == nil ? 12 : 10).padding(.vertical, reply == nil ? 9 : 6)
+                                .accessibilityAddTraits(index == 0 ? .isHeader : [])
                             }
+                            .frame(maxWidth: .infinity, alignment: number ? .trailing : .leading)
                         }
-                        SkiffHairlineDivider().gridCellUnsizedAxes(.horizontal)
+                    }
+                    .background {
+                        if index == 0 {
+                            if reply != nil { SkiffTheme.card } else { ContainerRelativeShape().fill(SkiffTheme.sidebar) }
+                        }
                     }
                 }
             }
-            .linearPanel(SkiffTheme.card, radius: 8)
+            .onGeometryChange(for: Bool.self) {
+                $0.frame(in: .scrollView(axis: .horizontal)).maxX > ($0.bounds(of: .scrollView(axis: .horizontal))?.width ?? 0) + 1
+            } action: { overflow = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .overlay(alignment: .trailing) {
+            if overflow {
+                LinearGradient(colors: [.clear, (reply == nil ? SkiffTheme.card : SkiffTheme.canvas).opacity(0.94)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 22).allowsHitTesting(false)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        .linearPanel(reply == nil ? SkiffTheme.card : SkiffTheme.canvas, radius: radius)
+    }
+}
+
+// Offer a height to ViewThatFits without forcing short bubbles to fill it or capping the button.
+private struct MessageBodyLimit: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews[0].sizeThatFits(.init(width: proposal.width, height: height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: .init(width: proposal.width, height: height))
+    }
+}
+
+struct UserMessageBody: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @ScaledMetric(relativeTo: .callout) private var fontHeight: CGFloat = 20
+    @State private var reading = false
+    let content: String
+
+    var body: some View {
+        let parsed = NativeMarkdown.blocks(content)
+        let plain = parsed.allSatisfy { if case .paragraph = $0 { true } else { false } }
+        let blocks = plain ? [MarkdownBlock.paragraph(content)] : parsed
+        let document = MarkdownText(content: content, parsed: blocks).fixedSize(horizontal: false, vertical: true)
+        let line = fontHeight + 3
+        MessageBodyLimit(height: 8 * line) {
+            ViewThatFits(in: .vertical) {
+                document
+                VStack(alignment: .leading, spacing: 0) {
+                    document.frame(height: 6 * line, alignment: .top)
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    let count = content.unicodeScalars.count
+                    Button { reading = true } label: {
+                        Text(p.text("查看全文（\(count) 字）", "Read more (\(count) characters)"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SkiffTheme.accentText)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(SkiffTheme.ink)
+        .fullScreenCover(isPresented: $reading) {
+            NavigationStack {
+                ScrollView {
+                    MarkdownText(content: content, reply: true, parsed: blocks)
+                        .frame(maxWidth: 780, alignment: .leading)
+                        .padding(20)
+                }
+                .accessibilityIdentifier("skiff-message-reader")
+                .skiffCanvasBackground()
+                .navigationTitle(p.text("消息全文", "Full message"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { state.copyText(content) } label: {
+                            Label(p.text("复制全文", "Copy full text"), systemImage: "doc.on.doc")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { reading = false } }
+                }
+            }
         }
     }
 }
@@ -3514,19 +3858,42 @@ private struct MarkdownBlockView: View, Equatable {
 struct MarkdownText: View {
     let content: String
     var reading = false
+    var reply = false
     var streaming = false
     var parser: StreamingBlocks? = nil
+    var parsed: [MarkdownBlock]? = nil
     @State private var paused = false
+    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 13.5
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: reading ? 12 : 8) {
-            let blocks = (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
+    private func document(_ style: ReplyStyle?) -> some View {
+        VStack(alignment: .leading, spacing: reply ? 0 : reading ? 12 : 8) {
+            let blocks = parsed ?? (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
             ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                 let tail = streaming && !paused && offset == blocks.count - 1
-                MarkdownBlockView(block: block, reading: reading, tail: tail).equatable()
+                let view = MarkdownBlockView(block: block, reading: reading, reply: style, tail: tail).equatable()
+                let gap = reply ? block.replyGap(after: offset == 0 ? nil : blocks[offset - 1]) : 0
+                if gap > 0 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if case .heading(2, _) = block { SkiffHairlineDivider(color: SkiffTheme.replyRule) }
+                        view
+                    }
+                    .padding(.top, gap)
+                } else {
+                    view
+                }
             }
         }
-        .lineSpacing(reading ? 4 : 3)
+    }
+
+    var body: some View {
+        Group {
+            if reply {
+                let style = ReplyStyle(scale: replySize / 13.5)
+                document(style).font(.system(size: replySize)).lineSpacing(5 * style.scale).foregroundStyle(SkiffTheme.replyInk)
+            } else {
+                document(nil).lineSpacing(reading ? 4 : 3)
+            }
+        }
         .task(id: streaming ? content : nil) {
             paused = false
             guard streaming else { return }
@@ -3541,42 +3908,44 @@ private struct CodeBlock: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let content: String
+    let reply: ReplyStyle?
     var streaming = false
 
-    private var parsed: (language: String, code: String) {
-        guard let newline = content.firstIndex(of: "\n") else { return ("", content) }
-        let first = String(content[..<newline]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard first.isEmpty || first.range(of: #"^[a-zA-Z0-9_+.#-]+$"#, options: .regularExpression) != nil else { return ("", content) }
-        return (first, String(content[content.index(after: newline)...]))
-    }
-
     var body: some View {
+        let parsed = NativeMarkdown.codeParts(content, reply: reply != nil)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(parsed.language.isEmpty ? p.text("代码", "Code") : parsed.language)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(reply?.font(11, design: .monospaced) ?? .system(size: 11.5, design: .monospaced))
+                    .lineLimit(reply == nil ? nil : 1)
                 Spacer()
                 Button {
                     state.copyText(parsed.code)
                 } label: {
                     Label(p.text("复制", "Copy"), systemImage: "doc.on.doc")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(minHeight: 34)
+                        .font(reply?.font(11, .medium) ?? .system(size: 11.5, weight: .medium))
+                        .fixedSize(horizontal: reply != nil, vertical: false)
+                        .frame(minWidth: reply == nil ? nil : 44, minHeight: reply == nil ? 34 : 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(reply == nil ? p.text("复制", "Copy") : p.text("复制代码", "Copy code"))
             }
             .foregroundStyle(SkiffTheme.muted)
-            .padding(.horizontal, 12)
-            SkiffHairlineDivider()
+            .padding(.horizontal, reply == nil ? 12 : 10)
+            SkiffHairlineDivider(color: reply == nil ? SkiffTheme.line : SkiffTheme.replyRule)
             ScrollView(.horizontal) {
-                StreamingText(text: Text(parsed.code), streaming: streaming)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(SkiffTheme.ink)
+                let code = StreamingText(text: Text(parsed.code), streaming: streaming)
+                    .font(reply?.font(12, design: .monospaced) ?? .system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(reply == nil ? SkiffTheme.ink : SkiffTheme.replyInk)
                     .textSelection(.enabled)
-                    .padding(12)
+                    .padding(.horizontal, reply == nil ? 12 : 11)
+                    .padding(.vertical, reply == nil ? 12 : 9)
+                if let reply { code.fixedSize().lineSpacing(3.5 * reply.scale) } else { code }
             }
+            .fixedSize(horizontal: false, vertical: reply != nil)
         }
-        .linearPanel(SkiffTheme.sidebar, radius: 8)
+        .linearPanel(reply == nil ? SkiffTheme.sidebar : SkiffTheme.card, radius: reply == nil ? 8 : 7)
     }
 }
 
@@ -3880,19 +4249,6 @@ struct MemberSettingRow<Content: View>: View {
     }
 }
 
-struct MemberAddLabel: View {
-    @EnvironmentObject private var p: Preferences
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "plus")
-            Text(p.text("添加", "Add"))
-        }
-        .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.railActiveFg)
-        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-    }
-}
-
 struct MemberInformation: View {
     @Environment(\.inlinePaiDetails) private var inline
     @EnvironmentObject private var p: Preferences
@@ -3922,6 +4278,8 @@ struct MemberInformation: View {
 
     private var memberMenu: some View {
         Menu {
+            Button(p.text("更换头像", "Change avatar"), systemImage: "camera") { avatarSheet = true }
+                .accessibilityIdentifier("skiff-member-avatar")
             Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
             Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
             Divider()
@@ -3941,48 +4299,38 @@ struct MemberInformation: View {
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     private var profile: some View {
-        HStack(alignment: phone || inline ? .center : .top, spacing: phone ? 14 : 12) {
-            Button { avatarSheet = true } label: {
-                MemberAvatar(bot: bot, size: inline ? 54 : phone ? 60 : 64, variant: .circle)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(p.text("更换头像", "Change avatar"))
-            .accessibilityIdentifier("skiff-member-avatar")
-            .disabled(state.busy || bot.deleting_at != nil)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(bot.displayName(chinese: p.chinese))
-                        .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("skiff-member-name")
-                        .accessibilityValue(state.paiStatusLabel(bot))
-                    if state.paiPresence(bot)?.offline == true {
-                        Text(p.text("离线", "Offline"))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(SkiffTheme.muted)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(ProfileStyle.subtle, in: RoundedRectangle(cornerRadius: 5))
-                            .fixedSize()
-                            .accessibilityHidden(true)
-                    }
-                    Spacer(minLength: 4)
-                    if bot.deleting_at != nil {
-                        Text(p.text("删除中…", "Deleting…"))
-                            .font(.system(size: 12))
-                            .foregroundStyle(SkiffTheme.muted)
-                    } else if requestDeletion == nil {
-                        memberMenu.frame(minWidth: 44, minHeight: 44)
-                    }
-                }
-                if let summary = bot.summary, !summary.isEmpty {
-                    Text(summary)
-                        .font(phone ? .subheadline : .system(size: 13))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+                Text(bot.displayName(chinese: p.chinese))
+                    .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(SkiffTheme.ink)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("skiff-member-name")
+                    .accessibilityValue(state.paiStatusLabel(bot))
+                if state.paiPresence(bot)?.offline == true {
+                    Text(p.text("离线", "Offline"))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(SkiffTheme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("skiff-member-summary")
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(ProfileStyle.subtle, in: RoundedRectangle(cornerRadius: 5))
+                        .fixedSize()
+                        .accessibilityHidden(true)
                 }
+                Spacer(minLength: 4)
+                if bot.deleting_at != nil {
+                    Text(p.text("删除中…", "Deleting…"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(SkiffTheme.muted)
+                } else if requestDeletion == nil {
+                    memberMenu.frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            if let summary = bot.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(phone ? .subheadline : .system(size: 13))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("skiff-member-summary")
             }
         }
     }
@@ -3999,7 +4347,7 @@ struct MemberInformation: View {
         let selectedSkills = state.workspace.skills.filter { mounts.contains($0.id) }
         return Group {
             MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills"), status: selectedSkills.isEmpty ? bindingStatus : nil) {
-                Button { addSkill = true } label: { MemberAddLabel() }
+                Button { addSkill = true } label: { SectionAddIcon() }
                     .buttonStyle(.plain)
                     .accessibilityLabel(p.text("添加技能", "Add skills"))
                     .accessibilityIdentifier("skiff-member-add-skills")
@@ -4020,15 +4368,15 @@ struct MemberInformation: View {
                     Button(role: .destructive) {
                         Task { _ = await state.setBotSkill(botID: bot.id, skillID: skill.id, mounted: false) }
                     } label: {
-                        Image(systemName: "minus.circle")
-                            .font(.system(size: 15))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(SkiffTheme.muted)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(state.busy)
-                    .accessibilityLabel(p.text("移除技能", "Remove skill"))
+                    .accessibilityLabel(p.text("移除技能 " + skill.name, "Remove skill " + skill.name))
                     .accessibilityIdentifier("skiff-member-remove-skill-" + skill.id)
                 }
                 .padding(.leading, phone ? 50 : 14)

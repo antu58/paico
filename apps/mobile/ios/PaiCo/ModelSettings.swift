@@ -453,17 +453,9 @@ struct ModelSummaryRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Text(title)
-                    Spacer(minLength: 0)
-                    value
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                    value
-                }.padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            Text(title).fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
+            value.lineLimit(1).truncationMode(.tail)
             if disclosure {
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(SkiffTheme.weak)
             }

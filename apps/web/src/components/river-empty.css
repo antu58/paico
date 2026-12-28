@@ -37,6 +37,8 @@
   .river-empty .river-content img { display: none; }
   .river-content { gap: 4px; padding-block: 4px; }
 }
-.main-area:has(> .river-empty), .device-sidebar .sidebar-scroll:has(> .river-empty),
-.workspace-tasks:has(> .river-empty) { display: flex; flex-direction: column; }
-.workspace-tasks:has(> .river-empty) { height: 100%; }
+.river-content p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.main-area:has(> .river-empty), .sidebar-scroll:has(> .river-empty),
+.recommended-list:has(> .river-empty), .notification-page:has(.river-empty) { display: flex; flex-direction: column; }
+.notification-items:has(> .river-empty) { flex: 1; min-height: 0; }
+.notification-center .notification-items:has(> .river-empty) { height: min(28dvh, 252px); }

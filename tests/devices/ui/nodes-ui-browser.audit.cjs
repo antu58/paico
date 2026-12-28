@@ -137,7 +137,7 @@ async function run() {
           await list().locator(".device-node-card").filter({hasText:device}).click();
           const detail=page.locator(".detail-inner");
           await detail.getByText(version,{exact:true}).waitFor();
-          const status=online?t("设备在线","Device online"):t("这台设备已离线","This device is offline");
+          const status=online?t("设备在线","Device online"):t("设备离线","Device offline");
           assert.equal(await detail.locator(online?".device-runtime .device-status":".device-notice").innerText(),status);
           assert.equal(await page.locator(".hardware-detail").getByText(/^CPU /).count(),0);
           if(!online)await screenshot("offline");

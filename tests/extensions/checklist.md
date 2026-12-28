@@ -1,5 +1,6 @@
 # 技能资产与账号级远程 MCP · 测试清单
 
+- [实拍复核] #1010 `McpUiTest#retryEmptyLightChinese` 空 MCP 服务和技能库核对列表与详情各自的沿河插画、唯一添加操作、深浅主题。挂载技能用加号，解除挂载用带对象名的图标，确认后回读。
 - [自动] `TestAuditDeletedSkillRetainedUntilLastWorkerTerminal` 核对已删除技能由最后一个执行保留，过期重试回执不释放文件，当前代次结束才回收。
 - [自动] `TestWorkerRoundTrips` 同一批派工固定最新技能版本、内容摘要及引用，排除内置、已删、未挂载和仅对话技能。
 

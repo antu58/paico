@@ -51,13 +51,18 @@ async function checkShutter(camera) {
 
 // Test the actual isolated renderer, including cancellation after a capture and
 // re-opening from the saved image. No model code should run in a list row.
+async function openAvatarMenu(page) {
+  await page.locator(".member-profile-heading button").click();
+  await page.getByRole("button",{name:/更换头像|Change avatar/}).click();
+}
+
 async function takePhoto(page, name, touch = false) {
   const dialog = page.locator(".pai-avatar-modal");
   const camera = dialog.frameLocator("iframe"), model = camera.locator("#model");
-  const profile = page.locator(".member-avatar-field img");
+  const profile = page.locator(".pai-motion .avatar img");
   const original = await profile.getAttribute("src");
   const open = async () => {
-    await page.locator(".member-avatar-button").click();
+    await openAvatarMenu(page);
     await model.waitFor();
     assert.equal(await dialog.locator(".tabs, .avatar-picker").count(),0);
     assert.equal(await camera.locator("#presets").count(),0);
@@ -259,9 +264,9 @@ async function run() {
           }else if(kind==="retry"){
             await page.locator(".sidebar-pai-main").nth(1).click();
             await info();
-            const avatar=page.locator(".member-avatar-field .avatar img");
+            const avatar=page.locator(".pai-motion .avatar img");
             const original=await avatar.getAttribute("src");
-            await page.locator(".member-avatar-button").click();
+            await openAvatarMenu(page);
             const editor=page.frameLocator(".pai-avatar-modal iframe");
             await editor.locator("#capture").waitFor();
             await editor.locator("#model").evaluate(()=>send("error"));
@@ -283,7 +288,7 @@ async function run() {
             }
             if(mobile)assert.equal(await page.locator(".compact-chat-heading .status-dot").count(),0);
             await info();
-            await checkAvatarFrames(page,".member-avatar-field .avatar",theme,true);
+            assert.equal(await page.locator(".member-profile .avatar").count(),0);
             if(kind==="list")await shot("info");
             if(mobile)await takePhoto(page,"touch-"+theme,true);
             if(kind==="camera"){
@@ -355,7 +360,7 @@ async function electronFlow(){
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(780,560));
       await p.waitForFunction(()=>innerWidth===780);
       await p.locator(".toast").first().waitFor({state:"hidden"});
-      await p.locator(".member-avatar-button").click();
+      await openAvatarMenu(p);
       const camera=p.frameLocator(".pai-avatar-modal iframe");
       await camera.locator("#capture").waitFor();
       await camera.locator('[data-style="8"]').click();

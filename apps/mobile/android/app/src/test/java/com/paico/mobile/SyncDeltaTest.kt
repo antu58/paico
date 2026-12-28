@@ -7,6 +7,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.renderer.html.HtmlRenderer
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -179,6 +181,29 @@ class SyncDeltaTest {
         }
         assertTrue(first !== parser.blocks("改写").single())
         assertEquals(1, parser.blocks("```\ncode\n\ncode\n```").size)
+        val report = "# 标题\n\n- **列表**\n  - 子项\n\n```sh\nls\n\npwd\n```\n\n"
+        val closed = parser.blocks(report + "说明")
+        assertEquals(4, closed.size)
+        repeat(100) {
+            val next = parser.blocks(report + "说明\n\n|A|B|\n|---|---|\n|1|$it|")
+            assertTrue(closed.take(3).indices.all { i -> closed[i] === next[i] })
+            assertEquals(5, next.size)
+        }
+        val label = "[see][target]\n\n"
+        parser.blocks(label)
+        assertTrue(parser.blocks(label + "[target]: https://example.org").first().firstChild is org.commonmark.node.Link)
+    }
+
+    @Test fun streamParserMatchesEachPrefix() {
+        val source = "- 第一项\n\n- 第二项\n\n  - 子项\n\n1. 起点\n\n2. 终点\n\n" +
+            "> 引用\n\n> 继续\n\n```sh\nls\n\npwd\n```\n\n正文\n\n| A | B |\n|---|---|\n|1|2|\n\n" +
+            "[链接][target]\n\n[target]: https://example.org"
+        val parser = StreamingMarkdown()
+        val renderer = HtmlRenderer.builder().extensions(listOf(TablesExtension.create())).build()
+        for (length in 1..source.length) {
+            val text = source.take(length)
+            assertEquals(text, renderer.render(parseMarkdown(text)), parser.blocks(text).joinToString("") { renderer.render(it) })
+        }
     }
 
     @Test fun thinkingTime() {

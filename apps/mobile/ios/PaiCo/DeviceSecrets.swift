@@ -197,7 +197,7 @@ struct DeviceSecretsContent: View {
                     if model.task != nil { ProgressView().controlSize(.small) }
                     else {
                         Button { if model.enabled { model.edit = .init(row: nil) } } label: {
-                            DeviceAddIcon()
+                            SectionAddIcon()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(p.text("添加环境变量", "Add environment variable"))

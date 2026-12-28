@@ -1,9 +1,10 @@
 import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
-import { memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
-import { ChevronDown, Copy } from "lucide-react";
+import { Children, isValidElement, memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
+import { ChevronDown, Copy, Maximize2 } from "lucide-react";
 import type { Root, Element } from "hast";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
+import { Modal } from "./overlays";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
 import type { Bot } from "../api/models";
@@ -176,34 +177,74 @@ export function chatMarkdownCache(): Plugin {
 }
 
 type MarkdownProps = {
-  content:string; readOnly?:boolean; lang?:"zh"|"en"; streaming?:boolean; cache?:Plugin;
+  content:string; reply?:boolean; readOnly?:boolean; preserveLines?:boolean; lang?:"zh"|"en"; streaming?:boolean; cache?:Plugin;
 };
 
-const MarkdownPart = memo(function MarkdownPart({content,readOnly,lang="zh",streaming,cache}:MarkdownProps) {
-  return (
-      <ReactMarkdown
-        rehypePlugins={streaming ? [streamCursor] : []}
-        remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]}
-        components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {children}
-            </a>
-          ),
-          pre: ({ children }) => <CopyBlock lang={lang}>{children}</CopyBlock>,
-          ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
-        }}
-      >
-        {content}
-      </ReactMarkdown>
-  );
+// Format the fresh HTML tree, never the source shared with user messages.
+function replyMarkup() {
+  const tags=(node:Element)=>node.children.filter(child=>child.type==="element");
+  function format(tree:Root|Element) {
+    for(const node of tree.children) {
+      if(node.type!=="element") continue;
+      if(["ul","ol","li","blockquote"].includes(node.tagName)) format(node);
+      const first=node.children[0];
+      if(node.tagName==="p" && first?.type==="text" && first.value.startsWith("⚠"))
+        node.properties.className=["reply-warning"];
+      if(node.tagName!=="table") continue;
+      const [head,...rows]=tags(node).flatMap(tags).map(tags);
+      head.forEach((header,column)=>{
+        let numeric=false;
+        for(const row of rows) {
+          let cell=row[column].children;
+          if(!cell.length) continue;
+          while(cell.length===1 && cell[0].type==="element") cell=cell[0].children;
+          if(cell.length!==1 || cell[0].type!=="text" || !/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?[%％]?$/.test(cell[0].value)) return;
+          numeric=true;
+        }
+        if(!numeric) return;
+        header.properties.align="right";
+        for(const row of rows) row[column].properties.align="right";
+      });
+    }
+  }
+  return format;
+}
+
+// The Markdown parser otherwise discards blank lines between plain paragraphs.
+function plainLines() {
+  return (tree:Root,file:unknown)=>{
+    if(tree.children.every(node=>node.type==="text" ||
+      (node.type==="element" && node.tagName==="p" && node.children.every(child=>child.type==="text")))) {
+      tree.children=[{type:"element",tagName:"p",properties:{},children:[{type:"text",value:String(file)}]}];
+    }
+  };
+}
+
+const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache}:MarkdownProps) {
+  const components = useMemo<Components>(()=>({
+    a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+    pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,
+    table: ({children}) => <MarkdownTable reply={reply} lang={lang}>{children}</MarkdownTable>,
+    ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
+  }),[lang,readOnly,reply]);
+  return <ReactMarkdown rehypePlugins={[...(preserveLines ? [plainLines] : []), ...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
+    remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]} components={components}>{content}</ReactMarkdown>;
 });
 
-export const Markdown = memo(function Markdown({ content, readOnly = false, lang = "zh", streaming = false, cache }: MarkdownProps) {
-  // References, HTML, indented blocks, lists and fences can cross blank lines.
-  // Fall back to a single document for them and for the durable handoff.
-  const parts = streaming && !/^(?:[ \t>]|[-+*]\s|\d+[.)]\s|`{3}|~{3})|<|\[/m.test(content)
-    ? content.split(/\n{2,}/).filter(Boolean) : [content];
+// A late link definition or HTML can affect the whole document. Keep lists,
+// quotes and code intact, but reuse complete paragraphs before their first block.
+function streamParts(content:string) {
+  if(/[<\[]/.test(content)) return [content];
+  const block=content.search(/^(?:[ \t>]|[-+*]\s|\d+[.)]\s|`{3}|~{3})/m);
+  const end=block<0 ? content.length : content.lastIndexOf("\n\n",block);
+  if(end<0) return [content];
+  const parts=content.slice(0,end).split(/\n{2,}/).filter(Boolean);
+  if(block>=0) parts.push(content.slice(end+2));
+  return parts;
+}
+
+export const Markdown = memo(function Markdown({ content, reply, readOnly = false, preserveLines, lang = "zh", streaming = false, cache }: MarkdownProps) {
+  const parts=streaming ? streamParts(content) : [content];
   const [paused, setPaused] = useState(false);
   useEffect(() => {
     if (!streaming) return;
@@ -212,20 +253,79 @@ export const Markdown = memo(function Markdown({ content, readOnly = false, lang
     return () => clearTimeout(timer);
   }, [content, streaming]);
   return (
-    <div className="markdown">
-      {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly}
+    <div className={reply?"markdown reply-markdown":"markdown"}>
+      {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly} reply={reply} preserveLines={preserveLines}
         streaming={streaming && !paused && i===parts.length-1} cache={cache}/>)}
     </div>
   );
 });
-function CopyBlock({ children, lang }: { children: ReactNode; lang: "zh" | "en" }) {
+function elements(children:ReactNode) {
+  return Children.toArray(children).filter(isValidElement<{children:ReactNode;alt?:string}>);
+}
+
+function cellText(children:ReactNode):string {
+  return Children.map(children, child=>isValidElement<{children:ReactNode;alt?:string}>(child)
+    ? child.props.alt ?? cellText(child.props.children) : child)?.join("") ?? "";
+}
+
+function TableViewport({children,label}:{children:ReactNode;label:string}) {
+  const viewport=useRef<HTMLDivElement>(null);
+  const [more,setMore]=useState(false);
+  useEffect(()=>{
+    const view=viewport.current!;
+    const update=()=>setMore(view.scrollWidth-view.clientWidth-view.scrollLeft>1);
+    const observer=new ResizeObserver(update);
+    observer.observe(view);
+    observer.observe(view.firstElementChild!);
+    view.addEventListener("scroll",update);
+    return ()=>{observer.disconnect();view.removeEventListener("scroll",update);};
+  },[]);
+  return <div className="table-frame" data-more={more||undefined}>
+    <div ref={viewport} className="table-viewport" role="region" aria-label={label} tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  </div>;
+}
+
+function MarkdownTable({children,lang,reply}:{children:ReactNode;lang:"zh"|"en";reply?:boolean}) {
+  const zh=lang==="zh";
+  const copy=useCopyText(lang);
+  const [expanded,setExpanded]=useState(false);
+  const [full,setFull]=useState(false);
+  const [head,body]=elements(children);
+  const rows=elements(body?.props.children);
+  const label=zh?"表格":"Table";
+  const copyTable=()=>copy([...elements(head.props.children),...rows].map(row=>
+    elements(row.props.children).map(cell=>cellText(cell.props.children).replace(/[\t\r\n]+/g," ")).join("\t")
+  ).join("\n"));
+  const copyButton=<IconButton label={zh?"复制表格":"Copy table"} onClick={copyTable}><Copy size={15}/></IconButton>;
+  return <div className="markdown-table">
+    <div className="table-tools">
+      {copyButton}
+      <IconButton label={zh?"全屏查看表格":"View table full screen"} onClick={()=>setFull(true)}><Maximize2 size={15}/></IconButton>
+    </div>
+    <TableViewport label={label}>{head}<tbody>{expanded ? rows : rows.slice(0,10)}</tbody></TableViewport>
+    {rows.length>10 && <button type="button" className="table-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded ? (zh?"收起":"Collapse") : (zh?"展开全部 "+rows.length+" 行":"Show all "+rows.length+" rows")}
+      <ChevronDown size={14}/>
+    </button>}
+    {full && <Modal className="table-modal" title={label} close={()=>setFull(false)} closeLabel={zh?"关闭":"Close"} back={copyButton}>
+      <div className={reply?"markdown reply-markdown":"markdown"}><TableViewport label={label}>{children}</TableViewport></div>
+    </Modal>}
+  </div>;
+}
+
+function CopyBlock({ children, lang, reply }: { children: ReactNode; lang: "zh" | "en"; reply?: boolean }) {
   const ref = useRef<HTMLPreElement>(null);
   const copy = useCopyText(lang);
+  const language = isValidElement<{className?:string}>(children) && children.props.className?.replace(/^language-/, "");
+  const label = lang==="zh"?"复制代码":"Copy code";
+  const button = <button type="button" onClick={() => copy((reply ? ref.current?.textContent : ref.current?.innerText) || "")} title={label} aria-label={label}>
+    <Copy size={14} /> {lang==="zh"?"复制":"Copy"}
+  </button>;
   return (
     <div className="code-block">
-      <button onClick={() => copy(ref.current?.innerText || "")} title={lang==="zh"?"复制代码":"Copy code"} aria-label={lang==="zh"?"复制代码":"Copy code"}>
-        <Copy size={14} /> {lang==="zh"?"复制":"Copy"}
-      </button>
+      {reply ? <div className="code-head"><span>{language || (lang==="zh"?"代码":"Code")}</span>{button}</div> : button}
       <pre ref={ref}>{children}</pre>
     </div>
   );

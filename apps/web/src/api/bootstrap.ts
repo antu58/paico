@@ -19,7 +19,7 @@ export function previewRoute(state:Workspace,bot:Bot,explicit?:string,explicitEn
  if(!selected)return{status:"select_node",message:"请选择本次设备。",options};
  const result={node_id:selected.node_id,node_name:nodeDisplayName(selected)};
  const target=explicitEngine || defaultKind(selected);
- if(selected.accepting_work===false)return{...result,status:"device_paused",message:"设备已暂停接单，请主人在设备页手动开启。",options};
+ if(selected.accepting_work===false)return{...result,status:"device_paused",message:"设备已暂停使用，请主人在设备详情的更多菜单中允许使用。",options};
  if(!selected.online)return{...result,status:"node_offline",engine:target,message:"设备离线",options};
  const agent=available(selected).find(a=>a.kind===target);
  if(!agent)return{...result,status:"agent_unavailable",engine:target,message:"请检查设备的默认智能体配置。",options};

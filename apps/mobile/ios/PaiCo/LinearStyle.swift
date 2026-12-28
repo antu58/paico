@@ -49,6 +49,16 @@ enum LinearStyle {
     static let muted = adaptive(dark: 0x8A8F98, light: 0x5E6470)
     static let weak = adaptive(dark: 0x878C96, light: 0x69707C)
 
+    // Assistant replies
+    static let replyInk = adaptive(dark: 0xE6E8EC, light: 0x1F2329)
+    static let replyMuted = adaptive(dark: 0xC8CFD9, light: 0x363B45)
+    static let replyMarker = adaptive(dark: 0x666C77, light: 0x8A909E)
+    static let replyRule = adaptive(dark: 0x1C1E23, light: 0xECEEF2)
+    static let replyCode = adaptive(dark: 0xB4B9FF, light: 0x3B46A8)
+    static let replyCodeBg = adaptive(dark: 0xA4AAFF, light: 0x5E6AD2, darkAlpha: 0.13, lightAlpha: 0.09)
+    static let replyWarning = adaptive(dark: 0xE7C996, light: 0x6B4819)
+    static let replyWarningBg = adaptive(dark: 0xD5AF76, light: 0x916326, darkAlpha: 0.1, lightAlpha: 0.07)
+
     // Single chromatic accent (Linear lavender-blue)
     static let accent = Color(uiColor: rgb(0x5E6AD2))
     static let accentStrong = Color(uiColor: rgb(0x7170FF))
@@ -220,6 +230,16 @@ struct SkiffGroupedCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .linearPanel(fill, radius: radius)
+    }
+}
+
+struct SectionAddIcon: View {
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(SkiffTheme.muted)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }
 

@@ -90,12 +90,14 @@ module.exports = async (page) => {
       await page.mouse.move(1000, 60);
       if(full)await shot("sessions");
       await button(panel(), "信息").click();
-      assert(await panel().locator(".member-avatar-field .avatar").count() === 1, "Avatar missing");
-      assert(await button(panel().locator(".member-avatar-field"), "更换头像").count() === 1, "Avatar action not aligned");
-      assert(await panel().locator(".member-profile-heading strong").innerText() === "艾拉" && await panel().locator(".member-profile-text p").count(), "Name or summary missing");
+      assert(await panel().locator(".member-profile .avatar").count() === 0, "Redundant profile avatar");
+      await button(panel(), "派派更多操作").click();
+      assert(await button(page, "更换头像").count() === 1, "Avatar action missing");
+      await page.keyboard.press("Escape");
+      assert(await panel().locator(".member-profile-heading strong").innerText() === "艾拉" && await panel().locator(".member-profile p").count(), "Name or summary missing");
       const protectedSkill = panel().locator(".compact-row").filter({ hasText: "device-onboarding" });
       assert(await protectedSkill.count() === 0, "Protected removal exposed");
-      assert(await button(panel(), "移除").count() === 1, "Ordinary skill removal missing");
+      assert(await panel().locator(".member-remove").count() === 1, "Ordinary skill removal missing");
       assert(await button(panel(), "保存").count() === 0 && await button(panel(), "删除派派").count() === 0, "Incorrect secretary actions");
       await shot("info");
       await button(header(), "收起派派详情").click();
