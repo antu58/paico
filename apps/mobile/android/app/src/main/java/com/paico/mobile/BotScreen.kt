@@ -672,8 +672,8 @@ private fun Chat(
     val latestMessages by rememberUpdatedState(messages)
     LaunchedEffect(list, conversation?.id) {
         fun layout() = with(list.layoutInfo) {
-            // Track a growing row pushing chat-bottom out of view, not an arbitrary row reached by scrolling.
-            val tail = visibleItemsInfo.lastOrNull()?.takeIf { it.index == totalItemsCount - 2 }
+            // A new line can consume bottom padding while chat-bottom is still visible.
+            val tail = visibleItemsInfo.lastOrNull { it.index == totalItemsCount - 2 }
             Triple(totalItemsCount, latestContent, viewportSize to tail?.size)
         }
         var previous = layout()
@@ -684,7 +684,7 @@ private fun Chat(
             if (count > 0 && model.searchMessageTarget?.sessionId != conversation?.id) {
                 when {
                     !canScroll -> followBottom = true
-                    current == previous -> followBottom = false
+                    current == previous || (count == previous.first && current.third.second == null) -> followBottom = false
                     followBottom && count > 1 && !latestMessages.onlyPillsInserted(previousMessages, count - previous.first) ->
                         list.requestScrollToItem(count - 1)
                 }

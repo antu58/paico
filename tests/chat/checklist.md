@@ -107,7 +107,7 @@
 - [自动] #1033 `TestActionBridgeReplay` 在真实跨运行时动作目录上核对拆题建议后未绑定任务的重复问题返回 409，保留其他任务的原卡操作。宿主专属的两项网页动作不能借用该轮授权。
 - [自动] #1033 `TestTopicSplitDecision` 在确认后重放原轮提议、流式步骤、追问和最终答复。原卡只收起一次，后续直发、打断或转题使旧建议失效，旧卡不可再确认。四端尾页、定位页收到乱序待决状态仍不可操作。
 - [自动] #1033 `TestSessionAttachmentsPostgres` 把带截图和文件的消息拆到新话题、转到已有话题。回读完整内容，拒绝跨账号和跨会话重绑，删除目标保留原件，删除来源后引用失效。无关旧图、草稿和敏感消息不得带入。
-- [实拍复核] #1033 `tests/chat/ui/topics.audit.cjs` 调用 `tests/chat/ui/topic-history.cjs`，与 `TopicsTests/testThousandMessageHistory`、`ChatReplyUiTest#thousandMessageHistory` 一起验证千条含 Markdown、代码和步骤的会话。首屏只取最近一页，翻页保持阅读位置，快速回底立即收首字不跳动，连续出字时记录旧消息解析次数、帧间隔和内存。
+- [实拍复核] #1033 `tests/chat/ui/topics.audit.cjs` 调用 `tests/chat/ui/topic-history.cjs`，与 `TopicsTests/testThousandMessageHistory`、`ChatReplyUiTest#thousandMessageHistory` 一起验证千条含 Markdown、代码和步骤的会话。首屏只取最近一页，翻页保持阅读位置，快速回底立即收首字不跳动，跨多屏出字到最后一字仍贴底，连续出字时记录旧消息解析次数、帧间隔和内存。
 - [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 对照发送、等候、确认、切换的原图，核对运行设备、截图和文件，原卡不会再次询问。iPhone 和 iPad 逐帧检查上缘、末行、输入框与渐隐。
 
 - [自动] `npm --prefix apps/web test -- topicDirectory` 归档或删除后台标签后，重连及乱序刷新均以目录为准，保留主会话、未清理和首屏外有效话题。恢复不自动打开。

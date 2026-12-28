@@ -322,6 +322,7 @@ class ChatReplyUiTest {
         assertEquals("", chat().earlierCursor)
         val loaded = Debug.getPss()
         history.performScrollToIndex(504)
+        tag("message-h506").assertIsDisplayed()
         val node = history.fetchSemanticsNode()
         val position = node.config[SemanticsProperties.VerticalScrollAxisRange]
         val bounds = node.boundsInRoot
@@ -377,6 +378,7 @@ class ChatReplyUiTest {
             records.forEach { file.appendLine(it) }
         }
         shot("thousand-tail")
+        assertEquals("Follow streaming text past one viewport", position.maxValue(), position.value(), 1f)
     }
 
     @Test fun markdownStream() {
