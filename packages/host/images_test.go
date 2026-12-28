@@ -13,7 +13,9 @@ import (
 
 func TestTurnImages(t *testing.T) {
 	root, session, id := t.TempDir(), nonce(), nonce()
-	dir := filepath.Join(root, "uploads", session, id)
+	s := SessionStore{State: root, User: nonce(), Node: "desk"}
+	bot, cache := nonce(), nonce()
+	dir := filepath.Join(hostRoot(root, s.Service, s.User, s.Node), bot, "sessions", session, cache, id)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +28,7 @@ func TestTurnImages(t *testing.T) {
 	check := func(path, mime, sum string, want int) {
 		t.Helper()
 		r := marshal(map[string]string{"id": id, "filename": "file", "path": path, "mime_type": mime, "sha256": sum})
-		images, err := TurnImages(protocol.TurnStartPayload{SessionID: session, Resources: []json.RawMessage{r}}, root, "uploads")
+		images, err := s.TurnImages(protocol.TurnStartPayload{BotID: bot, SessionID: session, CacheID: cache, Resources: []json.RawMessage{r}})
 		if want < 0 {
 			if err == nil || len(images) != 0 {
 				t.Fatal("unsafe image")

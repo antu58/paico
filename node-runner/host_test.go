@@ -210,7 +210,8 @@ esac
 			}
 			if !interrupt && kind == "server" {
 				body := []byte(strings.Repeat("😀", 5000) + "TAIL")
-				tr := protocol.Transfer{ID: strings.Repeat("2", 32), TargetNodeID: c.NodeID, ChatSessionID: frame.SessionID, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(body)), SHA256: hash(body)}
+				start.CacheID = strings.Repeat("3", 32)
+				tr := protocol.Transfer{ChatBotID: bot, ChatCacheID: start.CacheID, ID: strings.Repeat("2", 32), TargetNodeID: c.NodeID, ChatSessionID: frame.SessionID, FileName: "Paste-00000000-0000-4000-a000-000000000000.txt", FileSize: int64(len(body)), SHA256: hash(body)}
 				receiver, err := c.receiveFile(tr)
 				if err != nil {
 					t.Fatal(err)

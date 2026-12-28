@@ -933,7 +933,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	defer cleanup()
 	promptJob.Task = instruction
-	taskText, err := host.WorkerTask(promptJob, c.ReceivedDir)
+	taskText, err := c.sessionStore().WorkerTask(promptJob)
 	if err != nil {
 		fail(protocol.ExecutionFailure("image_unavailable", 0, false), "")
 		return
@@ -1393,6 +1393,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.MessageResources = true
 	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
+	registration.SessionCache = registration.ChatUploads
 	registration.ProbeAgentsSupported = true
 	registration.RegisterModels = c.StateDir != ""
 	registration.ManagedCLISupported = c.toolbox != nil

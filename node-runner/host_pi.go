@@ -68,17 +68,17 @@ func (p *piPool) drop(c *chatProcess, graceful bool) {
 
 func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatProcess, error) {
 	if cfg.UserID == "" || d.BotID == "" || d.SessionID == "" {
-		return cfg.startChat(e, false)
+		return cfg.startChat(e, d, false)
 	}
 	if d.Engine != "pi-agent" {
 		p.invalidate(d.BotID, d.SessionID)
-		return cfg.startChat(e, false)
+		return cfg.startChat(e, d, false)
 	}
 	// Bind the verified host scope, not model-supplied identity. Start a
 	// fresh in-memory RPC session; only the process and static profile stay hot.
 	selection := d.TurnEngine
 	selection.MessageID = ""
-	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools})
+	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, d.CacheID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools})
 	key := hash(raw)
 	var profile [3]os.FileInfo
 	for i, name := range []string{"auth.json", "models.json", "settings.json"} {
@@ -126,11 +126,11 @@ func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatP
 	}
 	if len(p.clients) >= 2 {
 		if oldest == nil { // Active turns are never evicted.
-			return cfg.startChat(e, false)
+			return cfg.startChat(e, d, false)
 		}
 		p.drop(oldest, true)
 	}
-	c, err := cfg.startChat(e, true)
+	c, err := cfg.startChat(e, d, true)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,16 @@ func (p *piPool) put(c *chatProcess, success bool) {
 	p.Unlock()
 }
 
-func (c config) startChat(e engine, pooled bool) (*chatProcess, error) {
+func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*chatProcess, error) {
+	env := managedEnv(e)
+	if d.CacheID != "" {
+		temp, err := c.sessionStore().Directory(d.BotID, d.SessionID, d.CacheID, true, "tmp")
+		if err != nil {
+			return nil, err
+		}
+		env = append(env, "TMPDIR="+temp.Name(), "TMP="+temp.Name(), "TEMP="+temp.Name())
+		temp.Close()
+	}
 	dir, err := os.MkdirTemp(c.StateDir, ".pai-")
 	if err != nil {
 		return nil, err
@@ -175,7 +184,7 @@ func (c config) startChat(e engine, pooled bool) (*chatProcess, error) {
 	if pooled {
 		cmd.Args = append(cmd.Args, "--pi-rpc")
 	}
-	cmd.Env, cmd.Dir = managedEnv(e), dir
+	cmd.Env, cmd.Dir = env, dir
 	configureProcess(cmd)
 	in, err := cmd.StdinPipe()
 	var out io.ReadCloser

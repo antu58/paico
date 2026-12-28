@@ -27,13 +27,21 @@ func TestDeviceImageDispatch(t *testing.T) {
 	t.Setenv("FILE_SEED_CLIENT_SECRET", "fixture-only")
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 	root := t.TempDir()
+	store := host.SessionStore{State: root, User: f.p.UserID, Node: "fixture-host"}
+	var cache string
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		userLock(f.ctx, t, f.p.UserID)
+		cache = sessionDirectory(f.ctx, t, f.p.UserID, api.bot, f.origin, store.Node)
+	})
 	paths := map[string][]byte{}
 	upload := func(name string, width int) string {
 		var b bytes.Buffer
 		must(png.Encode(&b, image.NewRGBA(image.Rect(0, 0, width, 3))))
 		id := api.upload(name, b.String())
-		path := filepath.Join(root, "PaiCo", f.p.UserID, f.origin, id, name)
-		must(os.MkdirAll(filepath.Dir(path), 0700))
+		dir, err := store.Directory(api.bot, f.origin, cache, true, id)
+		must(err)
+		path := filepath.Join(dir.Name(), name)
+		dir.Close()
 		must(os.WriteFile(path, b.Bytes(), 0600))
 		exec(f.ctx, f.a.db, "UPDATE chat_uploads SET saved_path=$2 WHERE id=$1", id, path)
 		paths[path] = b.Bytes()
@@ -55,7 +63,7 @@ func TestDeviceImageDispatch(t *testing.T) {
 		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "dispatch_worker", Args: mustJSON(args)})))
 		if count > 0 {
 			j := next("dispatch").Job
-			task, err := host.WorkerTask(*j, root)
+			task, err := store.WorkerTask(*j)
 			if err != nil || len(j.Images) != count {
 				t.Fatal(err, len(j.Images))
 			}
@@ -82,7 +90,7 @@ func TestDeviceImageDispatch(t *testing.T) {
 				}
 				if count == 1 {
 					must(os.WriteFile(path, []byte("changed"), 0600))
-					if _, err := host.WorkerTask(*j, root); err == nil {
+					if _, err := store.WorkerTask(*j); err == nil {
 						t.Fatal("changed image accepted")
 					}
 				}
@@ -119,10 +127,18 @@ func TestChatUploadLifecycle(t *testing.T) {
 	var b bytes.Buffer
 	must(png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 3, 2))))
 	root := t.TempDir()
+	store := host.SessionStore{State: root, User: f.p.UserID, Node: "fixture-host"}
+	var cache string
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		userLock(f.ctx, t, f.p.UserID)
+		cache = sessionDirectory(f.ctx, t, f.p.UserID, api.bot, f.origin, store.Node)
+	})
 	upload := func() localFileRef {
 		key := id()
-		path := filepath.Join(root, "PaiCo", f.p.UserID, f.origin, key, "shot.png")
-		must(os.MkdirAll(filepath.Dir(path), 0700))
+		dir, err := store.Directory(api.bot, f.origin, cache, true, key)
+		must(err)
+		path := filepath.Join(dir.Name(), "shot.png")
+		dir.Close()
 		must(os.WriteFile(path, b.Bytes(), 0600))
 		exec(f.ctx, f.a.db, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256,saved_path) VALUES($1,$2,'fixture-host',$3,'shot.png',$4,$5,$6)`, key, f.p.UserID, f.origin, b.Len(), digest(b.String()), path)
 		return localFileRef{NodeID: "fixture-host", DeviceName: "Laptop", Name: "shot.png", SizeBytes: int64(b.Len()), Path: path}
@@ -137,7 +153,8 @@ func TestChatUploadLifecycle(t *testing.T) {
 	var payload protocol.TurnStartPayload
 	must(json.Unmarshal(frame.Payload, &payload))
 	payload.SessionID = frame.SessionID
-	images, err := host.TurnImages(payload, root, "PaiCo", f.p.UserID)
+	payload.BotID = frame.BotID
+	images, err := store.TurnImages(payload)
 	if err != nil || len(images) != 1 || !bytes.Equal(images[0].Data, b.Bytes()) {
 		t.Errorf("verified screenshot missing: %v", err)
 	}

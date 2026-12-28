@@ -75,6 +75,7 @@ const standaloneDeclaration = `{"schema":1,"kind":"html","mode":"standalone","co
 // candidate. GET /canvas must still authorize the exact bytes under resourceScope.
 // Never retry a rejected declaration or expose a grant for an earlier version.
 const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
+ AND m.queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'
  AND NOT (m.queue_input ? 'canvas_checked')
  AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'
  AND m.queue_input#>'{resource_card,versions,-1,canvas}' IS NULL
@@ -86,6 +87,7 @@ const resourceScope = ` FROM session_messages m JOIN bot_sessions s ON s.id=m.se
  JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
  WHERE s.user_id=$1 AND u.subject=$2 AND u.deleted_at IS NULL AND m.id=$3 AND m.role='assistant'
  AND s.activated_at IS NOT NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL
+ AND m.queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'
  AND m.status='sent' AND NOT m.interrupted AND m.queue_input ? 'resource_card' AND ` + workbenchSession
 
 func loadResource(ctx context.Context, q querier, p actor, key string) resourceRecord {
@@ -364,7 +366,7 @@ func (a *app) messageResource(w http.ResponseWriter, r *http.Request) {
 	}
 	if file := r.PathValue("file"); file != "" {
 		idx := slices.IndexFunc(card.Items, func(item resourceItem) bool { return item.ID == file })
-		require(card.Kind == "files" && idx >= 0, 404, "NOT_FOUND: file not found")
+		require(card.Kind == "files" && idx >= 0 && card.Items[idx].Status != "cleared", 404, "NOT_FOUND: file not found")
 		a.readMessageFile(w, r, p, &rec, idx)
 		return
 	}

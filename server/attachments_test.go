@@ -385,7 +385,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		t.Fatal("upload notification missing")
 	}
 	w := get(draft, owner, 200)
-	if !bytes.Equal(w.Body.Bytes(), png) || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "private, max-age=3600" {
+	if !bytes.Equal(w.Body.Bytes(), png) || w.Header().Get("Content-Type") != "image/png" || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatal("unsafe image content response")
 	}
 	get(draft, "attachment-other", 404)
@@ -595,10 +595,33 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	db.SetMaxOpenConns(0)
 	unsent, _ := upload("unsent.txt", []byte("retain until explicit removal"), second, 201)
 	fixture.check(t, 4)
+	cacheURL := "/api/v1/sessions/" + second + "/cache"
+	preview := platformObject(t, call("GET", cacheURL, "getSessionCache", owner, nil, "", 200))
+	if preview["size_bytes"] != float64(usage()) {
+		t.Fatal("double-counted attachment storage", preview)
+	}
+	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", "attachment-other", nil, "", 403)
+	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", owner, nil, "", 200)
+	fixture.check(t, 0)
+	for _, item := range []attachmentMetadata{unsent, file, image2, fileOnly} {
+		get(item, owner, 404)
+	}
+	for _, response := range []*httptest.ResponseRecorder{
+		call("GET", "/api/v1/sessions/"+second+"/messages", "listChatSessionMessages", owner, nil, "", 200),
+		call("GET", "/api/v1/workspace", "workspaceSnapshot", owner, nil, "", 200),
+	} {
+		data := response.Body.String()
+		if !strings.Contains(data, "follow up") || !strings.Contains(data, file.Filename) || !strings.Contains(data, image2.Filename) || !strings.Contains(data, fileOnly.Filename) || strings.Count(strings.ReplaceAll(data, " ", ""), `"cleared":true`) != 3 || strings.Contains(data, unsent.ID) || strings.Contains(data, "/attachments/"+image2.ID) {
+			t.Fatal("cleared message did not retain original labels or exposed live content")
+		}
+	}
+	fresh, _ := upload("next.png", png, second, 201)
+	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", owner, nil, "", 409)
+	get(fresh, owner, 200)
 	batch := id()
 	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)`, batch, user, bot)
 	upload("another.png", png, batch, 201)
-	fixture.check(t, 5)
+	fixture.check(t, 2)
 	db.SetMaxOpenConns(1)
 	call("DELETE", "/api/v1/bots/"+bot, "delete_bots", owner, nil, "", 204)
 	db.SetMaxOpenConns(0)

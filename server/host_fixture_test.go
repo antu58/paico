@@ -97,7 +97,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	probes[0].PopulateModels()
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, node)
 	must(err)
-	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", WorkerImages: true, ChatUploads: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", WorkerImages: true, ChatUploads: true, SessionCache: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}
@@ -132,6 +132,14 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			case protocol.DeviceSecrets:
 				reply = store.Reply(m)
 			case protocol.ResourceRequest:
+				if m.Transfer == nil {
+					if m.Resource.Op == "clear_session_cache" {
+						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Resource: m.Resource}
+					} else {
+						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "INTERRUPTED"}
+					}
+					break
+				}
 				m.Transfer.SavedPath = "/managed/" + m.Transfer.FileName
 				reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Transfer: m.Transfer, Resource: &protocol.ResourceRPC{Offset: m.Resource.Offset + int64(len(m.Data))}}
 			case protocol.HostSync:

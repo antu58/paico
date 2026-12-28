@@ -129,6 +129,7 @@ type TurnReadyPayload = PaiPreparedPayload
 // Start follows committed admission. Embedded documents are scoped by Core;
 // no authority, credentials or memory are inferred from model input.
 type TurnStartPayload struct {
+	CacheID string `json:"cache_id,omitempty"`
 	TurnEngine
 	BotID, SessionID string            `json:"-"` // Local scope from the verified frame, never the prompt.
 	Origin           string            `json:"origin"`

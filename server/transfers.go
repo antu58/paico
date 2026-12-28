@@ -93,9 +93,10 @@ func (a *app) transfers(w http.ResponseWriter, r *http.Request) {
 		requireNotDraining(ctx, q, p.UserID, source, target)
 		if i["session_id"] != nil || i["bot_id"] != nil {
 			t.ChatSessionID = safeID(i.str("session_id"))
-			host := a.uploadHost(ctx, q, p, safeID(i.str("bot_id")), t.ChatSessionID, target)
+			bot := safeID(i.str("bot_id"))
+			host := a.uploadHost(ctx, q, p, bot, t.ChatSessionID, target)
 			require(!host.TrustedCloud && size > 0, 400, "invalid chat transfer")
-			trackUpload(ctx, q, p.UserID, target, t.Transfer)
+			trackUpload(ctx, q, p.UserID, bot, target, &t.Transfer)
 		}
 		err := q.QueryRowContext(ctx, "SELECT COALESCE(NULLIF(alias, ''), name) FROM agent_nodes WHERE user_id=$1 AND id=$2 AND owner_subject=$3 AND online AND supports_file_transfer AND (device_type IN ('desktop','server','ios','android') OR device_type='cloud' AND host_protocol=1)", p.UserID, target, p.Subject).Scan(&t.TargetName)
 		require(err != sql.ErrNoRows, 409, "NODE_OFFLINE: 目标设备当前离线，无法点对点传输")

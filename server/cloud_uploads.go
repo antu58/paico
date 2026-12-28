@@ -24,7 +24,9 @@ func (a *app) uploadHost(ctx context.Context, q querier, p actor, bot, session, 
 	return h.conn
 }
 
-func trackUpload(ctx context.Context, q querier, user, node string, t protocol.Transfer) {
+func trackUpload(ctx context.Context, q *sql.Tx, user, bot, node string, t *protocol.Transfer) {
+	t.ChatBotID = bot
+	t.ChatCacheID = sessionDirectory(ctx, q, user, bot, t.ChatSessionID, node)
 	exec(ctx, q, `INSERT INTO chat_uploads(id,user_id,node_id,session_id,filename,size_bytes,sha256) VALUES($1,$2,$3,$4,$5,$6,$7)`, t.ID, user, node, t.ChatSessionID, t.FileName, t.FileSize, t.SHA256)
 }
 
@@ -76,7 +78,13 @@ func (a *app) sweepUploadDrafts(previous map[string][]string) (next map[string][
 			userLock(ctx, t, user)
 			exec(ctx, t, `UPDATE chat_uploads u SET deleting=true WHERE u.user_id=$1 AND u.id=ANY($2) AND `+draftUpload, user, pq.Array(ids))
 		})
-		a.cleanupUploads(ctx, user, "")
+	}
+	// Retry lost replies even when the original connection stayed online.
+	var pending []struct{ User string }
+	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "user" FROM host_bot_cleanup WHERE strpos(bot_id,':')>0
+		UNION SELECT user_id FROM chat_uploads WHERE deleting`), &pending))
+	for _, row := range pending {
+		a.cleanupUploads(ctx, row.User, "")
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT u.user_id,u.id FROM chat_uploads u WHERE `+draftUpload)
 	must(err)
@@ -95,8 +103,12 @@ func (a *app) sweepUploadDrafts(previous map[string][]string) (next map[string][
 // from a message, a local reference, or even the host's saved_path receipt.
 func (a *app) cleanupUploads(ctx context.Context, user, node string) {
 	defer func() { _ = recover() }() // A lost RPC leaves its durable work for reconnect.
+	a.cleanupDirectories(ctx, user, node)
 	var pending []protocol.Transfer
-	must(json.Unmarshal(many(ctx, a.db, `SELECT id,node_id AS target_node_id,session_id AS chat_session_id,filename AS file_name,size_bytes AS file_size,sha256 FROM chat_uploads WHERE user_id=$1 AND deleting AND ($2='' OR node_id=$2)`, user, node), &pending))
+	must(json.Unmarshal(many(ctx, a.db, `SELECT u.id,u.node_id AS target_node_id,u.session_id AS chat_session_id,u.filename AS file_name,u.size_bytes AS file_size,u.sha256,
+		d.bot_id AS chat_bot_id,d.result_id AS chat_cache_id FROM chat_uploads u JOIN session_intent_receipts d
+		ON (d.user_id,d.session_id,d.intent_key)=(u.user_id,u.session_id,u.node_id) AND d.scope='session-cache'
+		WHERE u.user_id=$1 AND u.deleting AND ($2='' OR u.node_id=$2)`, user, node), &pending))
 	for _, t := range pending {
 		a.nodesMu.Lock()
 		n := a.nodes[nodeKey(user, t.TargetNodeID)]

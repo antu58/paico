@@ -272,6 +272,7 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 			require(op != nil || !exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 		}
 		validate(conn)
+		a.requireCacheIdle(ctx, conn, p.UserID, key)
 		a.deleteAttachmentFiles(ctx, conn, p.UserID, key, false)
 		tx(ctx, conn, func(t *sql.Tx) {
 			userLock(ctx, t, p.UserID)
@@ -282,6 +283,7 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 			}
 			validate(t)
 			exec(ctx, t, `UPDATE connector_inbox SET state='done',body='',reply_text='',sender_id='',reply_id='' WHERE user_id=$1 AND session_id=$2`, p.UserID, key)
+			retireSessionDirectories(ctx, t, p.UserID, bot, key)
 			changed(ctx, t, `DELETE FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3`, p.UserID, p.Subject, key)
 			if op != nil {
 				op.complete(ctx, t, p.UserID)

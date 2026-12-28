@@ -135,6 +135,8 @@ def verify_host_contract(contract):
         ("GET", "/api/v1/bots/{id}/topics", "listTopics"),
         ("POST", "/api/v1/bots/{id}/topics", "createTopic"),
         ("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic"),
+        ("GET", "/api/v1/sessions/{id}/cache", "getSessionCache"),
+        ("DELETE", "/api/v1/sessions/{id}/cache", "clearSessionCache"),
         ("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit"),
         ("GET", "/api/v1/message-resources/{id}", "getMessageResource"),
         ("GET", "/api/v1/message-resources/{id}/files/{file}", "readMessageFile"),

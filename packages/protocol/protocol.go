@@ -112,6 +112,8 @@ type ICEServer struct {
 }
 
 type Transfer struct {
+	ChatBotID        string      `json:"chat_bot_id,omitempty"`
+	ChatCacheID      string      `json:"chat_cache_id,omitempty"`
 	ChatSessionID    string      `json:"chat_session_id,omitempty"`
 	ICEServers       []ICEServer `json:"ice_servers,omitzero"`
 	BytesTransferred *int64      `json:"bytes_transferred,omitempty"`
@@ -224,6 +226,7 @@ const ProviderPool = "00000000000000000000000000000000"
 type Job struct {
 	SelectionRevision string `json:"selection_revision,omitempty"`
 
+	ImageCacheID    string                  `json:"image_cache_id,omitempty"`
 	ImageSession    string                  `json:"image_session,omitempty"`
 	Images          []json.RawMessage       `json:"images,omitempty"`
 	Permission      string                  `json:"permission,omitempty"`
@@ -544,6 +547,7 @@ type Message struct {
 	HostEpoch                   int64               `json:"host_epoch,omitempty"`
 	TurnID                      string              `json:"turn_id,omitempty"`
 	Payload                     json.RawMessage     `json:"payload,omitempty"`
+	SessionCache                bool                `json:"session_cache,omitempty"`
 	ChatUploads                 bool                `json:"chat_uploads,omitempty"`
 	WorkerImages                bool                `json:"worker_images,omitempty"`
 	MessageResources            bool                `json:"message_resources,omitempty"`

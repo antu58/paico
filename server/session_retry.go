@@ -66,7 +66,7 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 			must(rows.Err())
 		}()
 		require(oldTurn.Valid || messageStatus == "failed", 409, "该消息不是可重试的对话请求")
-		require(len(selected) == expectedAttachments, 409, "原附件正在删除，请完成会话删除")
+		require(len(selected) == expectedAttachments && !exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND queue_input->'local_files' @> '[{"cleared":true}]'`, key, messageID), 409, "ATTACHMENT_CLEARED: 文件已清理，请重新上传。")
 		failure := exists(ctx, t, `SELECT 1 FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed' AND (id=$3 OR $2=$3) AND queue_input->>'retryable'='true'`, key, messageID, requested)
 		if messageStatus == "sent" && !failure {
 			err := t.QueryRowContext(ctx, `SELECT id,content,thinking FROM session_messages WHERE session_id=$1 AND reply_to_message_id=$2 AND role='assistant' AND status='sent' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id)) AND NOT interrupted`, key, messageID).Scan(&replyID, &reply, &thinking)

@@ -6,6 +6,8 @@
 - [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
 - [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
+- [自动] #1011 `TestSessionCache`、`TestSessionAttachmentsPostgres`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。主会话和归档话题显式清理、删除话题联动、归档保留、忙碌与越权拒绝、清理大小、草稿与作品撤权、离线重连、迟到重试不碰新目录。实读消息、原件、记忆、技能、项目、接收目录和外部链接目标。
+- [实拍复核] #1011 `session-cache.audit.cjs`、`SessionCacheTests`、`SessionCacheUiTest`。逐端检查深浅色和宽窄屏，清理前后图片、长文件名、普通附件、网页与脚本保留名称，清理后无请求或可点击预览。主会话更多菜单只提供清理，话题删除确认说明释放大小和保留范围。
 - [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。
 - [自动] `TestQuotaTransfer` 云空间不足保留专用错误码，释放空间后可重试。
 - [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。
