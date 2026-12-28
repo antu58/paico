@@ -109,10 +109,19 @@ func TestDeviceImageDispatch(t *testing.T) {
 	send([]string{id()}, -1)
 	send([]string{"/tmp/untrusted.png"}, -1)
 	send(nil, 2)
+	send([]string{}, 0)
 	send([]string{second, second}, 1)
 	exec(f.ctx, f.a.db, "UPDATE chat_uploads SET node_id='other' WHERE id=$1", first)
 	send(nil, -1)
-	f.fact("SELECT FROM workers HAVING count(*)=2")
+	f.fact("SELECT FROM workers HAVING count(*)=3")
+
+	// A chat host may display the screenshot while its execution engine only accepts text.
+	f.a.nodesMu.Lock()
+	f.a.nodes[nodeKey(f.p.UserID, target)].workerImages = false
+	f.a.nodesMu.Unlock()
+	send([]string{second}, -1)
+	send(nil, 0)
+	f.fact("SELECT FROM workers w JOIN task_cards c USING(id) HAVING count(*)=4 AND count(*) FILTER (WHERE jsonb_array_length(c.attachments)=0)=2")
 
 	target = "macbook"
 	f.a.connectTestHostID(t, f.p, target)

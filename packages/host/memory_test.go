@@ -521,7 +521,8 @@ func TestMemoryOnDemand(t *testing.T) {
 			t.Error("committed memory pushed into a new conversation")
 		}
 		implicit := strings.Contains(string(d.Input), "写份周报")
-		if implicit && (!strings.Contains(d.MemoryRules, "未重申") || !strings.Contains(d.MemoryRules, "格式") || strings.Contains(string(marshal(d)), "双周中文周报")) {
+		if implicit && (!strings.Contains(d.MemoryRules, "未重申") || !strings.Contains(d.MemoryRules, "格式") ||
+			!strings.Contains(d.MemoryRules, "冲突") || strings.Contains(string(marshal(d)), "双周中文周报")) {
 			t.Error("missing implicit preference rule or leaked preference")
 		}
 		if implicit || strings.Contains(string(d.Input), "之前定过什么") {

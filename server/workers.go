@@ -1063,22 +1063,20 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			}
 		}
 		var images []string
-		if call.host != nil && call.host.n.host.node == job.NodeID {
+		if node.workerImages && call.host != nil && call.host.n.host.node == job.NodeID {
 			images = call.host.imageIDs
 		}
 		if raw := i["attachments"]; raw != nil {
 			var selected []string
 			require(json.Unmarshal(raw, &selected) == nil && selected != nil && len(selected) <= 32, 400, "invalid attachments")
-			if len(selected) > 0 {
-				var unique []string
-				for _, id := range selected {
-					require(slices.Contains(images, id), 409, "image_unavailable")
-					if !slices.Contains(unique, id) {
-						unique = append(unique, id)
-					}
+			var unique []string
+			for _, id := range selected {
+				require(slices.Contains(images, id), 409, "image_unavailable")
+				if !slices.Contains(unique, id) {
+					unique = append(unique, id)
 				}
-				images = unique
 			}
+			images = unique
 		}
 		if sourceSession != "" && node.chatUploads && (job.NativeExecution || len(images) > 0) {
 			job.SessionID = sourceSession
@@ -1086,7 +1084,6 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		if len(images) > 0 {
 			bindWorkerImages(ctx, t, &job, images, call.SourceMessageID)
-			require(node.workerImages, 409, "update_required")
 		}
 		if refs == nil {
 			refs = []string{}

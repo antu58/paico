@@ -161,7 +161,11 @@ func (op actionContract) actionInput(i input) (string, input) {
 	var data input
 	argument(json.Unmarshal(i["input"], &data) == nil, 400, argInvalidObject, "expected input object")
 	if i.raw("action") == "cards.send" {
+		kind, _, _ := strings.Cut(data.raw("to"), ":")
 		for _, field := range []string{"attachments", "secret_refs", "options"} {
+			if kind == "device" && field == "attachments" {
+				continue // An explicit empty list means text only.
+			}
 			var refs []json.RawMessage
 			if json.Unmarshal(data[field], &refs) == nil && refs != nil && len(refs) == 0 {
 				delete(data, field)

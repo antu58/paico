@@ -26,7 +26,7 @@
 - [自动] `TestDeviceHandoffReceiptHistory` 核对 Host 真实续轮输入，普通回执在释放前无消息，释放后原轮只有一条正文。
 - [自动] `TestHostValidation`、`TestAudit866HostToolParity`：400/422 保留 invalid_arguments，续轮收到契约内的具体原因，单一动作的陌生键提示只列当前对象字段。空、异常、超长和敏感内容安全降级，日志只记固定分类，权限、冲突与限流语义不变。
 - [自动] `TestHostValidationRoutes`、`TestHostCardCorrection`、`TestCardCorrectionGrant` 经 Host 回调和本地脚本化模型续轮核对设备、主人、派派的禁用与陌生字段提示。列表只含当前目标与本轮授权交集，无密钥列表权时隐藏引用字段，不回显陌生键、输入值或越权字段。经 Host 真调用校验设备禁用字段、附件索引、长度、枚举及陌生字段。400/422 只回传固定分类与契约提示，捕获日志核对分类和脱敏。
-- [自动] `TestDeviceImageDispatch`、`TestDeviceAttachments`、`TestTurnImages`：带图直发经工具续轮派工，核对当前消息、卡片、执行输入与原图字节，同机默认附本轮原图，显式选择去重；跨机默认只派任务、不传图或路径，显式跨机索图、过期和越界引用拒绝。
+- [自动] `TestDeviceImageDispatch`、`TestDeviceAttachments`、`TestTurnImages`：带图直发经工具续轮派工，核对当前消息、卡片、执行输入与原图字节，同机支持传图才默认附本轮原图，显式选择去重，空数组只派文字；跨机默认只派任务、不传图或路径，显式跨机索图、过期和越界引用拒绝。
 - [自动] `TestDispatchProgress`、`TestAsyncDeviceReport`、`TestDeviceHandoffPendingDecision`、`TestDeviceHandoffReceiptHistory`：派工后回读实际 task_code 与 queued/running 状态，状态未知仅确认提交，待决卡与快速终态保留。
 - [自动] `TestHostWorkerNative/blocked`、`TestDispatchTask/blocked`、`TestFailureConclusionPreservesEvidence`、`TestNativeReadReplay`、`Test671FailureReceipt`：设备显式受阻即使进程正常退出也按失败结算，安全短原因经脱敏进入任务与回执，无原因仍兼容；回执后自动建单落 blocked，无完成事件。正文引述受阻协议不误判。
 - [自动] `TestDispatchTask/retry`、`TestHostDispatchConflict`：自动建单超时后在回执轮或原代受阻后重派，成功且回执处理完才结项并更新摘要。并行失败、续跑失败、其他阻断与显式管理任务不误结。
@@ -68,7 +68,7 @@
 - [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/host-pi.test.mjs` 验按授权发现卡片与任务动作。
 
 - [自动] `go test ./server -run WorkerDecisionConversationLifecycle`：升级前只审预启动问题选重试或改目录，原卡结清、提示重发、只发取消不启动 CLI；新卡仍冻结技能并正常恢复。
-- [自动] `go test ./server -run DeviceAttachments`：同一正文，派派可带附件；设备仅可省略或传空数组，旧非空输入不得建单。
+- [自动] `go test ./server -run DeviceAttachments`：同一正文分设备、协作、主人三类目标，设备空数组显式不传图。非同机或不支持时只派文字，显式索图拒绝且不建单。
 - [人工必核] dev 轻载体 01–05：单向委托只回一次；打回重审按原任务多轮修订后终签；并行两派各回一次再汇总；不点名按在手任务查表交接；运行中追加引导后取消，不再启动或冒报成功。
 - [人工必核] dev 轻载体 10：一次性短定时仅触发一次；用真实文件引用跨机复制，对照两端内容摘要与目标，不能把本机路径当交付。
 - [人工必核] 在 iPhone 和 iPad 打开受阻任务，列表和详情各显示一次受阻，失败动态不显示为待确认或已取消。完成标准为空或只有空白时不显示标签，有值时和长摘要均能换行。
